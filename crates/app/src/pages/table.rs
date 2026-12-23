@@ -44,6 +44,10 @@ pub trait Rows {
     fn ticked(&self, _id: usize) -> bool {
         false
     }
+    /// Column `col`'s width while there are no rows, where the reference's was measured.
+    fn empty_width(&self, _col: usize) -> Option<f32> {
+        None
+    }
     /// Drawn in the quieter ink: an item that is off.
     fn dim(&self, _id: usize) -> bool {
         false
@@ -515,6 +519,11 @@ fn natural(ui: &Ui, t: &Table, ids: &[usize], levels: &[u8], rows: &dyn Rows) ->
     let column = |(n, col): (usize, &Col)| {
         if n == 0 && rows.boxes().is_some() {
             return BOX_COL;
+        }
+        if ids.is_empty()
+            && let Some(measured) = rows.empty_width(n)
+        {
+            return measured;
         }
         let title = measure(ui, col.title) + TITLE_ROOM;
         if col.fill {

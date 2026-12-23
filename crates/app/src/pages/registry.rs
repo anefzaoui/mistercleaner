@@ -258,6 +258,10 @@ impl Rows for State {
         })
     }
 
+    fn empty_width(&self, col: usize) -> Option<f32> {
+        [42.0, 67.0, 52.0, 90.0, 51.0].get(col).copied()
+    }
+
     fn ticked(&self, id: usize) -> bool {
         self.scan.issues.get(id).is_some_and(|i| i.ticked)
     }

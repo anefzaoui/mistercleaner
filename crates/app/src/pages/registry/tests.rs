@@ -113,7 +113,14 @@ fn before_a_scan_the_page_is_as_the_reference() {
             .any(|(s, _)| s.contains('%') || s.contains("found"))
     );
     let title = |t: &str| drawn.iter().find(|(s, _)| s == t).map(|(_, at)| *at);
-    assert_eq!(title("Problem"), Some(pos2(386.0, 126.0)));
+    for (name, x) in [
+        ("Problem", 386.0),
+        ("Data", 453.0),
+        ("Registry Key", 505.0),
+        ("User", 595.0),
+    ] {
+        assert_eq!(title(name), Some(pos2(x, 126.0)), "{name}");
+    }
     assert!(
         drawn
             .iter()
