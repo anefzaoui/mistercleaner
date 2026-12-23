@@ -8,7 +8,7 @@ use mcl_changes::{NamedValue, RegValue};
 use crate::text::{is_clean, low, may_mean_another, text, unquoted, within};
 use crate::{Doubt, Pc, There};
 
-/// The variables that mean the same for every account.
+/// The variables that Windows sets itself and that mean the same for every account.
 const FOR_ALL: [&str; 12] = [
     "systemroot",
     "windir",
@@ -310,14 +310,7 @@ impl Judge<'_> {
     /// Every spelling `written`, a path or a command line, can mean. None when it has a variable
     /// that nobody knows, or in everyone's entry one that isn't the same for every account.
     fn spellings(&self, written: &str) -> Vec<String> {
-        let odd = written.matches('%').count() > 1
-            && self.everyones
-            && written
-                .split('%')
-                .skip(1)
-                .step_by(2)
-                .any(|name| !FOR_ALL.contains(&name.to_lowercase().as_str()));
-        if odd {
+        if self.everyones && !only_windows_variables(written) {
             return Vec::new();
         }
         let two = self.pc.two_views();
@@ -358,8 +351,17 @@ impl Judge<'_> {
         };
         let doubts = self.spellings(path);
         let doubts = doubts.iter().filter_map(|s| doubt_of(s, &low(&windows)));
-        doubts.min()
+        // Another variable is known as it was when this program started, not as it is now.
+        let old = (!only_windows_variables(path)).then_some(Doubt::NotUnderstood);
+        doubts.chain(old).min()
     }
+}
+
+/// Whether every variable in `written` is one of [`FOR_ALL`].
+fn only_windows_variables(written: &str) -> bool {
+    let mut names = written.split('%').skip(1).step_by(2);
+    written.matches('%').count() < 2
+        || names.all(|name| FOR_ALL.contains(&name.to_lowercase().as_str()))
 }
 
 /// What speaks against `path`, whole and with its variables filled in; `windows`: Windows' folder

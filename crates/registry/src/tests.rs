@@ -355,6 +355,29 @@ fn a_program_without_its_ending_isnt_ticked() {
     }
 }
 
+/// This program knows such a variable as it was at its start; Windows may have another by now.
+#[test]
+fn a_path_with_another_variable_isnt_ticked() {
+    let run = hkcu(&current("Run"));
+    let expand = |text: &str| RegValue {
+        kind: RegValue::EXPAND_SZ,
+        ..RegValue::sz(text)
+    };
+    for (path, why) in [
+        (r"%TOOLS%\a.exe", Some(Doubt::NotUnderstood)),
+        (r"%ProgramFiles%\%TOOL%\a.exe", Some(Doubt::NotUnderstood)),
+        (r"%ProgramFiles%\Gone\a.exe", None),
+        (r"%programdata%\Gone\a.exe", None),
+    ] {
+        let mut pc = FakePc::default();
+        pc.variable("TOOLS", r"C:\Old Tools");
+        pc.variable("TOOL", "Tool");
+        pc.variable("ProgramData", r"C:\ProgramData");
+        pc.value(&run, "A", expand(path));
+        assert_eq!(doubt(&found(&pc)), why, "{path}");
+    }
+}
+
 /// `HKCU\Software\Classes` is a link on every Windows, and no link is followed: what is in it is
 /// read under its own name, and found, told and fixed under the one people know.
 #[test]
