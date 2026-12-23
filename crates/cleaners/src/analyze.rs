@@ -56,7 +56,8 @@ pub struct Limits {
     /// Folder entries looked at, across every item; each once, however many rules list its folder
     /// (what listing one again costs is time, which has its own limit).
     pub max_entries: u64,
-    /// Targets listed, across every item.
+    /// Targets listed, across every item, one that several rules list each time: what bounds the
+    /// memory.
     pub max_targets: usize,
     /// Folders below an item's folder.
     pub max_depth: usize,
@@ -68,7 +69,7 @@ impl Default for Limits {
     fn default() -> Limits {
         Limits {
             max_entries: 500_000,
-            max_targets: 200_000,
+            max_targets: 300_000,
             max_depth: 64,
             max_time: Duration::from_secs(60),
         }
