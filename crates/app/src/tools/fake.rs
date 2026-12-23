@@ -16,6 +16,7 @@ pub struct FakePc {
     refused: Vec<(Hive, String)>,
     app_paths: BTreeMap<String, String>,
     network: Vec<char>,
+    variables: BTreeMap<String, String>,
     pub seven: bool,
     pub only_32_bit: bool,
     asked: RefCell<Vec<PathBuf>>,
@@ -49,6 +50,16 @@ impl FakePc {
 
     pub fn online(self, p: &str) -> FakePc {
         self.put(p, Look::Online)
+    }
+
+    /// Something Windows doesn't let anyone look at.
+    pub fn denied(self, p: &str) -> FakePc {
+        self.put(p, Look::Unknown)
+    }
+
+    pub fn variable(mut self, name: &str, value: &str) -> FakePc {
+        self.variables.insert(name.to_lowercase(), value.into());
+        self
     }
 
     pub fn link(self, p: &str, to: &str) -> FakePc {
@@ -93,6 +104,10 @@ impl FakePc {
         self
     }
 
+    pub fn asked(&self) -> Vec<PathBuf> {
+        self.asked.borrow().clone()
+    }
+
     pub fn opened(&self) -> Vec<PathBuf> {
         self.opened.borrow().clone()
     }
@@ -116,6 +131,9 @@ impl FakePc {
 
 impl System for FakePc {
     fn env(&self, name: &str) -> Option<String> {
+        if let Some(v) = self.variables.get(&name.to_lowercase()) {
+            return Some(v.clone());
+        }
         Some(
             match name.to_lowercase().as_str() {
                 "systemroot" | "windir" => r"C:\Windows",
@@ -144,6 +162,9 @@ impl System for FakePc {
 }
 
 impl Pc for FakePc {
+    fn account(&self) -> Option<String> {
+        Some("someone".into())
+    }
     fn has_32_bit_view(&self) -> bool {
         !self.only_32_bit
     }
