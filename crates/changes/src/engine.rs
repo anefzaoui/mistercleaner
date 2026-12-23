@@ -2635,7 +2635,9 @@ impl<S: System> Engine<S> {
     /// A cut can leave the first lines of a write: a set of which a part was to be deleted for good
     /// goes whole, since half a database is worth nothing. Not after damage, where nothing is deleted.
     fn go_on_with_sets(&mut self) -> Result<(), EngineError> {
-        let gone = |s: &&StepView| matches!(s.status, Status::Purging | Status::Purged);
+        // Only one still to be settled says so: after damage none is, and a part of the set that is
+        // gone by then says nothing of the rest.
+        let gone = |s: &&StepView| s.status == Status::Purging;
         let mut intents = Vec::new();
         for b in self.batches.values() {
             let begun: HashSet<u32> = b

@@ -273,6 +273,47 @@ fn a_set_is_freed_whole_or_not_at_all_wherever_it_is_cut() {
     }
 }
 
+/// After damage nothing is deleted, whichever line it hit: what is left of a set that was being deleted
+/// stays held, at that start and at the next.
+#[test]
+fn damage_in_the_middle_of_a_sets_deletion_deletes_no_more() {
+    let half = || {
+        let (env, mut engine) = a_set();
+        env.fake.crash_after(1);
+        assert!(catch_unwind(AssertUnwindSafe(|| engine.purge_batch(1))).is_err());
+        drop(engine);
+        let held = [2, 3, 4].map(|n| env.dir().join(HOLDING).join("b1").join(format!("{n}")));
+        assert_eq!(held.clone().map(|f| exists(&env, &f)), [false, true, true]);
+        (env, held)
+    };
+    let count = {
+        let (env, _) = half();
+        let journal = fs::read(env.dir().join(FILE)).expect("journal");
+        journal.iter().filter(|b| **b == b'\n').count()
+    };
+    for hurt in 0..count {
+        let (env, held) = half();
+        let path = env.dir().join(FILE);
+        let journal = fs::read(&path).expect("journal");
+        let mut lines: Vec<Vec<u8>> = journal
+            .split_inclusive(|b| *b == b'\n')
+            .map(<[u8]>::to_vec)
+            .collect();
+        let middle = lines[hurt].len() / 2;
+        lines[hurt][middle] ^= 1;
+        fs::write(&path, lines.concat()).expect("damaged");
+        drop(Engine::open_damaged(env.fake.clone(), env.config()).expect("opens"));
+        let left = || held.clone().map(|f| exists(&env, &f));
+        assert_eq!(left(), [false, true, true], "line {hurt}, at once");
+        drop(env.reopen());
+        assert_eq!(
+            left(),
+            [false, true, true],
+            "line {hurt}, at the next start"
+        );
+    }
+}
+
 /// One of a set that isn't settled keeps the others.
 #[test]
 fn a_set_with_something_unsettled_is_kept_whole() {
