@@ -22,8 +22,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use super::{
-    ADMIN_OWNERS, CHANGE_RIGHTS, Kind, admin_without_split_token, entry_kind, final_path,
-    is_elevated, kept_owner, open_dir, open_path, owner_of, programs_rights, user_sid,
+    CHANGE_RIGHTS, Kind, admin_without_split_token, entry_kind, final_path, is_elevated,
+    kept_owner, open_dir, open_path, owner_of, programs_rights, user_sid,
 };
 
 /// The program a helper is a run of.
@@ -228,8 +228,7 @@ fn only_admins_change(folder: &OwnedHandle) -> bool {
     let Some(owner) = owner_of(folder) else {
         return false;
     };
-    let no_split = !ADMIN_OWNERS.contains(&owner.as_str()) && admin_without_split_token();
-    kept_owner(&owner, user_sid().as_deref(), no_split)
+    kept_owner(&owner, user_sid().as_deref(), admin_without_split_token())
         .and_then(|others| programs_rights(folder, others))
         .is_some_and(|rights| rights & CHANGE_RIGHTS == 0)
 }
