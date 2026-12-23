@@ -56,7 +56,8 @@ does over a stand-in on a made-up PC, in debug and `dev` builds.
   administrator rights and stay; when only those are ticked, the button is off and the line beside it
   says why.
 - **The question**, "Fix 9 registry issues?": a tick for a backup file, on at first, with the file's name;
-  that Undo works without it; what stays, and what changed since the scan. Continue or Cancel.
+  that Undo works without it; what stays, how many can't be fixed now (the list says why) and how many
+  went since the scan. Continue or Cancel.
 - **The issues one by one**, "Issue 1 of 9": what is wrong, the entry, its data, whose it is, why it is
   listed and what the fix removes. Previous, Next and "Fix this issue" are small buttons above that; "Fix
   all 9 issues" and Close are the box's own. A fixed issue goes on to the next.
@@ -68,7 +69,9 @@ does over a stand-in on a made-up PC, in debug and `dev` builds.
 - **The result** is in the line above the list, with Undo and the file's name. What was fixed or was gone
   already leaves the list; what was left stays in it, unticked, with the reason in its tip.
 - **Undo** puts back everything of the last fix. An entry with something in its place again is left
-  as it is; a box names each of those, with the backup file that has it.
+  as it is; a box names each of those, with the backup file that has its names and values.
+- **An undo that stopped in the middle of a key** says that only a part of it is back, and the next one
+  puts back the rest. When another program wrote something in that part since, it is left as it is.
 - After an undo the line asks for a new scan: rows don't come back by themselves.
 - **"Past fixes"**, a button beside the scan's once there is a fix, shows the earlier ones in the panel that
   Custom Clean has for its earlier cleans: the date, the number of entries and what can still be done.
