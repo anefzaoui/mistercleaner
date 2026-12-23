@@ -477,6 +477,12 @@ pub fn startup(ui: &mut Ui, r: Rect, st: &mut State) {
     }
 
     // The buttons, all off, and why.
+    const {
+        assert!(
+            !crate::abilities::SWITCH_STARTUP,
+            "these buttons start nothing yet"
+        )
+    };
     let x = p.right(879.0);
     for (name, y) in [("Enable", 103.0), ("Disable", 141.0), ("Delete", 179.0)] {
         off(
