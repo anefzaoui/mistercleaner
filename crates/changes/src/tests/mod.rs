@@ -15,6 +15,7 @@ use crate::{
 mod again;
 mod apps;
 mod batch;
+mod counted;
 mod crash;
 mod cuts;
 mod damage;

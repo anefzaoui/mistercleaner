@@ -308,6 +308,14 @@ between would make the journal's word untrue. If it can't be, the undo isn't don
 A change whose undo can't be saved whole (a key whose security can't be read) is skipped, not
 made without it.
 
+**Counted, and stopped** (`RunProgress::counted`, `RunProgress::stop`): a preview, a batch, an undo and a
+deletion for good each count their changes from 0, those left or failed too, for a page to show
+(`preview_counted`, `run_with_progress`, `undo_batch_counted`, `purge_batch_counted`; a `RunProgress` of
+its own for each). All four can be stopped, never inside a set. A stopped preview is none: a part would
+look like the whole. A batch stops between two changes. An undo and a deletion stop between two chunks,
+since a chunk's intents are written first, and what they didn't begin is in their report (`not_begun`):
+it stands as before, to be undone or deleted later.
+
 **Failure halfway:** the first change that fails stops the batch (`Outcome::Halted`). The
 changes before it stay made; the rest of its chunk is journalled as not made; the caller offers
 `undo_batch`. The engine doesn't undo by itself: the person sees what was done and decides, and an
