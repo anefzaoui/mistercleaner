@@ -17,7 +17,9 @@ use crate::model::{
 };
 use crate::progress::{CancelledPoint, NoRestorePoint, RestorePointResult, RunProgress, RunStage};
 use crate::protect::{absolute, normal, within};
-use crate::system::{ErrorKind, FileId, KeyInfo, RestorePoint, SysError, SysResult, System};
+use crate::system::{
+    EntryKind, ErrorKind, FileId, KeyInfo, OnDisk, RestorePoint, SysError, SysResult, System, Taken,
+};
 
 /// The SID of the fake's current account: `HKCU` is `HKU\` this.
 pub const SID: &str = "S-1-5-21-1111111111-2222222222-3333333333-1001";
@@ -30,6 +32,7 @@ pub enum Op {
     DeleteEmptyKey,
     DeleteKey,
     ImportKey,
+    FlushKey,
     Move,
     DeleteTree,
     DeleteFolder,
@@ -73,6 +76,18 @@ struct FakeEntry {
     reparse: bool,
     /// Its own security descriptor (SDDL); hard links share it, a rename keeps it.
     security: String,
+    marks: Marks,
+}
+
+/// What a file has besides (hard links share it).
+#[derive(Clone, Copy, Debug, Default)]
+struct Marks {
+    /// The time of any change; 0: the time it was written.
+    changed: u64,
+    read_only: bool,
+    cloud: bool,
+    /// A program has it open.
+    open: bool,
 }
 
 #[derive(Debug)]
@@ -90,6 +105,8 @@ struct Failure {
 #[derive(Debug, Default)]
 struct FakeState {
     keys: BTreeMap<String, FakeKey>,
+    /// The keys as they are on the disk: what a power cut leaves ([`FakeSystem::power_cut`]).
+    keys_on_disk: BTreeMap<String, FakeKey>,
     /// Link keys a test made, as (link, target) ids; Windows' own are in [`links`].
     key_links: Vec<(String, String)>,
     files: BTreeMap<String, FakeEntry>,
@@ -105,6 +122,8 @@ struct FakeState {
     cancelled_point: CancelledPoint,
     /// Folders other accounts could write (normal form): [`System::secure_dir`] refuses them.
     insecure: Vec<String>,
+    /// Folders with something in them that another program has open (normal form).
+    busy: Vec<String>,
     /// Folders [`System::secure_dir`] holds open (normal form): no one can take them away or
     /// put a junction in their place.
     pinned: Vec<String>,
@@ -112,6 +131,8 @@ struct FakeState {
     volumes: Vec<(String, u64)>,
     /// Folders (normal form) on a file system without stable file ids (FAT, exFAT, a share).
     no_ids: Vec<String>,
+    /// Paths (normal form) whose real path can't be told.
+    unresolved: Vec<String>,
     now_ms: u64,
     /// The account Mister Cleaner runs as, when it isn't [`SID`].
     account: Option<String>,
@@ -435,6 +456,7 @@ impl FakeSystem {
                 id,
                 reparse: false,
                 security: PLAIN_SDDL.to_owned(),
+                marks: Marks::default(),
             };
             st.files.insert(key[..2].to_owned(), root);
         }
@@ -453,6 +475,7 @@ impl FakeSystem {
                 id,
                 reparse: false,
                 security: PLAIN_SDDL.to_owned(),
+                marks: Marks::default(),
             },
         );
     }
@@ -509,6 +532,52 @@ impl FakeSystem {
         }
     }
 
+    /// Something of the file that isn't its content changes (a time, an attribute), as another
+    /// program would do it.
+    pub fn stir(&self, path: &Path) {
+        self.mark(path, |_| {});
+    }
+
+    pub fn set_read_only(&self, path: &Path) {
+        self.mark(path, |m| m.read_only = true);
+    }
+
+    pub fn keep_in_cloud(&self, path: &Path) {
+        self.mark(path, |m| m.cloud = true);
+    }
+
+    /// Another program gives the file other rights.
+    pub fn set_security(&self, path: &Path, sddl: &str) {
+        let key = self.key(path);
+        let mut st = self.state.borrow_mut();
+        let id = st.files.get(&key).map(|e| e.id);
+        for e in st.files.values_mut().filter(|e| Some(e.id) == id) {
+            e.security = sddl.to_owned();
+        }
+    }
+
+    /// Another program opens the file, and keeps it open.
+    pub fn open_elsewhere(&self, path: &Path) {
+        let key = self.key(path);
+        if let Some(e) = self.state.borrow_mut().files.get_mut(&key) {
+            e.marks.open = true;
+        }
+    }
+
+    fn mark(&self, path: &Path, f: impl Fn(&mut Marks)) {
+        let key = self.key(path);
+        let mut st = self.state.borrow_mut();
+        st.now_ms += 1;
+        let now = st.now_ms * 10_000;
+        let Some(id) = st.files.get(&key).map(|e| e.id) else {
+            return;
+        };
+        for e in st.files.values_mut().filter(|e| e.id == id) {
+            f(&mut e.marks);
+            e.marks.changed = now;
+        }
+    }
+
     /// `alias` is another name of `real` (a short 8.3 name): not a link, the same folder.
     pub fn short_name(&self, alias: &Path, real: &Path) {
         self.state
@@ -535,6 +604,15 @@ impl FakeSystem {
     /// A folder other accounts can write (made by a standard program, or with a loose DACL).
     pub fn make_insecure(&self, path: &Path) {
         self.state.borrow_mut().insecure.push(normal(path));
+    }
+
+    /// A virus scanner has something in the folder open, or lets it go again.
+    pub fn scan_folder(&self, path: &Path, open: bool) {
+        let mut st = self.state.borrow_mut();
+        st.busy.retain(|p| *p != normal(path));
+        if open {
+            st.busy.push(normal(path));
+        }
     }
 
     /// Where a key is for a call of [`System`]: refused when a link key is anywhere on its way,
@@ -619,6 +697,11 @@ impl FakeSystem {
         u64::from(letter.to_ascii_lowercase() as u8)
     }
 
+    /// Where `path` really is can't be told ([`System::canonical_path`] fails).
+    pub fn unresolved(&self, path: &Path) {
+        self.state.borrow_mut().unresolved.push(normal(path));
+    }
+
     /// What is at and under `folder` has no stable file id ([`System::file_id`] says none).
     pub fn without_ids(&self, folder: &Path) {
         self.state.borrow_mut().no_ids.push(normal(folder));
@@ -689,6 +772,18 @@ impl FakeSystem {
     /// process "dies" between a change and its journal record.
     pub fn crash_after(&self, n: usize) {
         self.state.borrow_mut().crash_after = Some(n);
+    }
+
+    /// Windows wrote its registry to the disk by itself, as it does every few seconds.
+    pub fn registry_written(&self) {
+        let mut st = self.state.borrow_mut();
+        st.keys_on_disk = st.keys.clone();
+    }
+
+    /// The power went and came back: the registry is as it was last put on the disk.
+    pub fn power_cut(&self) {
+        let mut st = self.state.borrow_mut();
+        st.keys = st.keys_on_disk.clone();
     }
 
     // ---- Looking ----
@@ -788,6 +883,61 @@ impl FakeSystem {
             st.services, st.tasks, st.packages
         ));
         out
+    }
+
+    /// The move itself, on what the caller checked.
+    fn relocate(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        into: FileId,
+    ) -> SysResult<()> {
+        verify(self, from, expected, false)?;
+        // The destination, as the real system checks it on the handles it opens: no link on
+        // its way, and the folder it goes into the one the engine checked.
+        let changed = |why: &str| Err(SysError::new(ErrorKind::Changed, why.to_owned()));
+        if self.link_on_path(to)?.is_some() {
+            return changed("a link is on the destination's way");
+        }
+        let nearest = to
+            .ancestors()
+            .skip(1)
+            .find_map(|a| self.file_id(a).ok().flatten());
+        if !nearest.is_some_and(|n| n.volume == into.volume && n.id == into.id) {
+            return changed("the destination's folder isn't the one checked");
+        }
+        // A rename within one volume only, as the contract says.
+        if self.file_id(from)?.is_some_and(|f| f.volume != into.volume) {
+            return Err(SysError::new(
+                ErrorKind::Unsupported,
+                "a move across volumes",
+            ));
+        }
+        {
+            let mut st = self.state.borrow_mut();
+            let (f, t) = (resolve(&st, from), resolve(&st, to));
+            if !st.files.contains_key(&f) {
+                return Err(not_found("source"));
+            }
+            if st.files.contains_key(&t) {
+                return Err(
+                    SysError::new(ErrorKind::AlreadyExists, "destination exists").with_code(183),
+                );
+            }
+            let moving: Vec<String> = st.files.keys().filter(|k| within(k, &f)).cloned().collect();
+            for k in moving {
+                if let Some(mut e) = st.files.remove(&k) {
+                    let rest = &k[f.len()..];
+                    let dest = format!("{t}{rest}");
+                    let shown = format!("{}{rest}", to.to_string_lossy());
+                    e.path = PathBuf::from(shown);
+                    st.files.insert(dest, e);
+                }
+            }
+        }
+        self.did(Op::Move);
+        Ok(())
     }
 
     /// Before a mutating call: an injected failure, if one is due.
@@ -1056,6 +1206,13 @@ impl System for FakeSystem {
         Ok(())
     }
 
+    fn reg_flush(&mut self, _key: &RegKey) -> SysResult<()> {
+        self.check(Op::FlushKey).map_err(|f| f.error)?;
+        self.registry_written();
+        self.did(Op::FlushKey);
+        Ok(())
+    }
+
     fn raised(&self) -> SysResult<bool> {
         Ok(self.state.borrow().raised)
     }
@@ -1078,6 +1235,9 @@ impl System for FakeSystem {
         }
         // The folder and every one above it.
         let n = normal(path);
+        if self.state.borrow().busy.contains(&n) {
+            return Err(SysError::new(ErrorKind::InUse, "open in another program").with_code(32));
+        }
         if self.state.borrow().insecure.iter().any(|i| within(&n, i)) {
             return Err(SysError::new(
                 ErrorKind::AccessDenied,
@@ -1118,7 +1278,18 @@ impl System for FakeSystem {
     }
 
     fn canonical_path(&self, path: &Path) -> SysResult<PathBuf> {
-        let real = self.key(path);
+        if self.state.borrow().unresolved.contains(&normal(path)) {
+            return Err(SysError::new(ErrorKind::AccessDenied, "no real path"));
+        }
+        let mut real = self.key(path);
+        // A link at the path itself is followed too, unlike everywhere else.
+        while let Some(target) = {
+            let st = self.state.borrow();
+            let at = st.aliases.iter().find(|(a, _, link)| *link && *a == real);
+            at.map(|(_, target, _)| resolve(&st, Path::new(target)))
+        } {
+            real = target;
+        }
         if self.state.borrow().files.contains_key(&real) || real != normal(path) {
             Ok(PathBuf::from(real))
         } else {
@@ -1217,6 +1388,7 @@ impl System for FakeSystem {
                     reparse: false,
                     // A new file in the holding area: its folder's security.
                     security: crate::system::HELD_SECURITY.to_owned(),
+                    marks: Marks::default(),
                 },
             );
         }
@@ -1283,53 +1455,88 @@ impl System for FakeSystem {
             return Err(e);
         }
         self.check(Op::Move).map_err(|f| f.error)?;
-        verify(self, from, expected, false)?;
-        // The destination, as the real system checks it on the handles it opens: no link on
-        // its way, and the folder it goes into the one the engine checked.
-        let changed = |why: &str| Err(SysError::new(ErrorKind::Changed, why.to_owned()));
-        if self.link_on_path(to)?.is_some() {
-            return changed("a link is on the destination's way");
-        }
-        let nearest = to
-            .ancestors()
-            .skip(1)
-            .find_map(|a| self.file_id(a).ok().flatten());
-        if !nearest.is_some_and(|n| n.volume == into.volume && n.id == into.id) {
-            return changed("the destination's folder isn't the one checked");
-        }
-        // A rename within one volume only, as the contract says.
-        if self.file_id(from)?.is_some_and(|f| f.volume != into.volume) {
-            return Err(SysError::new(
-                ErrorKind::Unsupported,
-                "a move across volumes",
-            ));
-        }
-        {
-            let mut st = self.state.borrow_mut();
-            let (f, t) = (resolve(&st, from), resolve(&st, to));
-            if !st.files.contains_key(&f) {
-                return Err(not_found("source"));
-            }
-            if st.files.contains_key(&t) {
-                return Err(
-                    SysError::new(ErrorKind::AlreadyExists, "destination exists").with_code(183),
-                );
-            }
-            let moving: Vec<String> = st.files.keys().filter(|k| within(k, &f)).cloned().collect();
-            for k in moving {
-                if let Some(mut e) = st.files.remove(&k) {
-                    let rest = &k[f.len()..];
-                    let dest = format!("{t}{rest}");
-                    let shown = format!("{}{rest}", to.to_string_lossy());
-                    e.path = PathBuf::from(shown);
-                    st.files.insert(dest, e);
-                }
-            }
-        }
-        self.did(Op::Move);
-        Ok(())
+        self.relocate(from, to, expected, into)
     }
 
+    fn look(&self, path: &Path) -> SysResult<Option<OnDisk>> {
+        let Some(id) = self.file_id(path)? else {
+            return match self.path_info(path)? {
+                Some(_) => Err(SysError::new(ErrorKind::Changed, "no stable identity")),
+                None => Ok(None),
+            };
+        };
+        let key = self.key(path);
+        let st = self.state.borrow();
+        Ok(st.files.get(&key).map(|e| OnDisk {
+            id,
+            kind: match (e.reparse, e.info.dir) {
+                (true, _) => EntryKind::Link,
+                (_, true) => EntryKind::Folder,
+                _ => EntryKind::File,
+            },
+            size: e.info.size,
+            created: 0,
+            modified: e.info.modified,
+            changed: e.marks.changed.max(e.info.modified),
+            read_only: e.marks.read_only,
+            cloud: e.marks.cloud,
+        }))
+    }
+
+    fn take_file(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        seen: &OnDisk,
+        security: Option<&str>,
+        into: FileId,
+        lock: Option<&str>,
+    ) -> SysResult<Taken> {
+        if let Some(e) = invalid_path(from).or_else(|| invalid_path(to)) {
+            return Err(e);
+        }
+        self.check(Op::Move).map_err(|f| f.error)?;
+        verify(self, from, seen.id, false)?;
+        let key = self.key(from);
+        if self
+            .state
+            .borrow()
+            .files
+            .get(&key)
+            .is_some_and(|e| e.marks.open)
+        {
+            return Err(SysError::new(ErrorKind::InUse, "open in another program").with_code(32));
+        }
+        let changed = |why: &str| Err(SysError::new(ErrorKind::Changed, why.to_owned()));
+        if self.look(from)? != Some(*seen) {
+            return changed("it changed since the preview");
+        }
+        if security.is_some() && self.security(from).as_deref() != security {
+            return changed("its rights changed");
+        }
+        let back = from
+            .parent()
+            .map(|p| self.file_id(p))
+            .transpose()?
+            .flatten();
+        self.relocate(from, to, seen.id, into)?;
+        let Some(lock) = lock else {
+            return Ok(Taken::Held);
+        };
+        if let Err(e) = self.set_file_security(to, seen.id, lock) {
+            let back = back.ok_or_else(|| not_found("its folder"))?;
+            return match self.move_path(to, from, seen.id, back) {
+                Ok(()) => Err(e),
+                Err(_) => Ok(Taken::Unlocked),
+            };
+        }
+        if let (Some(id), Some(own)) = (self.file_id(to)?, security)
+            && id.links > 1
+        {
+            self.set_file_security(to, id, own)?;
+        }
+        Ok(Taken::Held)
+    }
     fn delete_empty_folder(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
         self.check(Op::DeleteFolder).map_err(|f| f.error)?;
         if !self.folder_is_empty(path, expected)? {

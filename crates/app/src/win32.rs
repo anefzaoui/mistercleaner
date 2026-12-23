@@ -3130,6 +3130,30 @@ pub fn machine_folders() -> crate::cleaning::account::Machine {
     }
 }
 
+/// This account's Local AppData, from Windows itself: never from the environment, which any
+/// program of the account can set for what it starts.
+pub fn local_app_data() -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath};
+    let mut at: *mut u16 = std::ptr::null_mut();
+    // SAFETY: the folder's id is a constant; no token: this process's account; `at` receives the
+    // path, or null.
+    let r =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, std::ptr::null_mut(), &mut at) };
+    let path = (r >= 0 && !at.is_null()).then(|| {
+        // SAFETY: Windows gave a NUL-terminated path; it is read up to its NUL.
+        let units = unsafe {
+            let len = (0..).take_while(|i| *at.add(*i) != 0).count();
+            std::slice::from_raw_parts(at, len)
+        };
+        std::path::PathBuf::from(std::ffi::OsString::from_wide(units))
+    });
+    // SAFETY: Windows allocated it, also when it failed (null then, which is allowed).
+    unsafe { CoTaskMemFree(at.cast()) };
+    path.filter(|p| p.is_absolute())
+}
+
 /// The name of the account this program runs as.
 fn user_name() -> Option<String> {
     use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
@@ -4169,7 +4193,7 @@ fn walk_or_missing(
     };
     walk.rule = make.map(Descriptor::of).transpose().map_err(|e| {
         let why = format!("can't be made (its access rule: {e})");
-        (walk.refused(why), false)
+        (walk.refused(mcl_ipc::Cause::NotMade, why), false)
     })?;
     walk.to(&full, true)
         .map_err(|refused| (refused, walk.missing))
@@ -4195,11 +4219,8 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    fn refused(&self, why: String) -> mcl_ipc::Refused {
-        mcl_ipc::Refused {
-            why: format!("{} {why}: not used", self.full.display()),
-            busy: false,
-        }
+    fn refused(&self, cause: mcl_ipc::Cause, why: impl std::fmt::Display) -> mcl_ipc::Refused {
+        mcl_ipc::Refused::new(cause, format!("{} {why}: not used", self.full.display()))
     }
 
     fn reached(
@@ -4209,18 +4230,18 @@ impl Walk<'_> {
         e: &std::io::Error,
     ) -> mcl_ipc::Refused {
         self.missing = missing(e);
-        mcl_ipc::Refused {
-            why: if last {
-                format!("{} {}: not used", self.full.display(), not_opened(e))
-            } else {
-                format!(
-                    "{} can't be reached: {} {}: not used",
-                    self.full.display(),
-                    at.display(),
-                    not_opened(e)
-                )
-            },
-            busy: busy(e),
+        let cause = if busy(e) {
+            mcl_ipc::Cause::Busy
+        } else {
+            mcl_ipc::Cause::NotReached
+        };
+        if last {
+            self.refused(cause, not_opened(e))
+        } else {
+            self.refused(
+                cause,
+                format!("can't be reached: {} {}", at.display(), not_opened(e)),
+            )
         }
     }
 
@@ -4233,6 +4254,7 @@ impl Walk<'_> {
         path: &std::path::Path,
         end: bool,
     ) -> Result<std::os::windows::io::OwnedHandle, mcl_ipc::Refused> {
+        use mcl_ipc::Cause;
         use std::os::windows::ffi::OsStrExt;
         use std::path::Component;
         use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
@@ -4241,26 +4263,32 @@ impl Walk<'_> {
         for _ in 0..2 {
             match parts.next() {
                 Some(part @ (Component::Prefix(_) | Component::RootDir)) => root.push(part),
-                _ if end => return Err(self.refused("is not a full path".into())),
+                _ if end => return Err(self.refused(Cause::Path, "is not a full path")),
                 _ => {
-                    return Err(self.refused(format!(
-                        "passes through a link that leads to {}, not a full path",
-                        path.display()
-                    )));
+                    return Err(self.refused(
+                        Cause::LinkNotFollowed,
+                        format!(
+                            "passes through a link that leads to {}, not a full path",
+                            path.display()
+                        ),
+                    ));
                 }
             }
         }
         let mut here = open_dir(&root, true).map_err(|e| self.reached(&root, false, &e))?;
         while let Some(part) = parts.next() {
             let Component::Normal(name) = part else {
-                return Err(self.refused("has `.` or `..` in its path".into()));
+                return Err(self.refused(Cause::Path, "has `.` or `..` in its path"));
             };
             if name.encode_wide().any(|c| c == u16::from(b':')) {
-                return Err(self.refused("has a `:` in a folder's name".into()));
+                return Err(self.refused(Cause::Path, "has a `:` in a folder's name"));
             }
             let last = end && parts.peek().is_none();
             let at = beneath(&here, name).map_err(|e| {
-                self.refused(format!("can't be reached (a folder on its way: {e})"))
+                self.refused(
+                    Cause::NotReached,
+                    format!("can't be reached (a folder on its way: {e})"),
+                )
             })?;
             // As the log shows it: without `\\?\`.
             let shown = {
@@ -4272,10 +4300,13 @@ impl Walk<'_> {
             // it while it was empty is caught here, whether the name could then be opened in it or
             // not (once something is in it, no link can be put on it).
             let changed = |walk: &Self| {
-                walk.refused(format!(
-                    "can't be reached: {} was changed into a link while it was walked",
-                    shown.parent().unwrap_or(&shown).display()
-                ))
+                walk.refused(
+                    Cause::Changed,
+                    format!(
+                        "can't be reached: {} was changed into a link while it was walked",
+                        shown.parent().unwrap_or(&shown).display()
+                    ),
+                )
             };
             let still = |next: Option<&std::os::windows::io::OwnedHandle>| {
                 entry_kind(&here).ok() == Some(Kind::Folder) && next.is_none_or(|n| is_in(n, &here))
@@ -4289,9 +4320,10 @@ impl Walk<'_> {
                         }
                         Err(_) if !still(None) => return Err(changed(self)),
                         Err(e) => {
-                            return Err(
-                                self.refused(format!("can't be made ({}: {e})", shown.display()))
-                            );
+                            return Err(self.refused(
+                                Cause::NotMade,
+                                format!("can't be made ({}: {e})", shown.display()),
+                            ));
                         }
                         made => made,
                     }
@@ -4311,35 +4343,45 @@ impl Walk<'_> {
                     Ok(Kind::Link) if link_kept(&next, Some(&here)) => {
                         self.links += 1;
                         if self.links > MOST_LINKS {
-                            return Err(self.refused("passes through too many links".into()));
+                            return Err(self
+                                .refused(Cause::LinkNotFollowed, "passes through too many links"));
                         }
                         let target = link_target(&next).map_err(|e| {
-                            self.refused(format!(
-                                "passes through a link at {} that isn't followed ({e})",
-                                shown.display()
-                            ))
+                            self.refused(
+                                Cause::LinkNotFollowed,
+                                format!(
+                                    "passes through a link at {} that isn't followed ({e})",
+                                    shown.display()
+                                ),
+                            )
                         })?;
                         self.way.push(next);
                         self.to(&target, false)?
                     }
                     Ok(Kind::Link) => {
-                        return Err(self.refused(format!(
-                            "passes through a link at {} (a junction, symbolic link or mount \
+                        return Err(self.refused(
+                            Cause::Link,
+                            format!(
+                                "passes through a link at {} (a junction, symbolic link or mount \
                              point) an administrator doesn't keep",
-                            shown.display()
-                        )));
+                                shown.display()
+                            ),
+                        ));
                     }
                     Ok(Kind::File) => {
-                        return Err(self.refused(format!(
-                            "passes through {}, which is not a folder",
-                            shown.display()
-                        )));
+                        return Err(self.refused(
+                            Cause::NotAFolder,
+                            format!("passes through {}, which is not a folder", shown.display()),
+                        ));
                     }
                     Err(e) => {
-                        return Err(self.refused(format!(
-                            "can't be reached: {} can't be looked at ({e})",
-                            shown.display()
-                        )));
+                        return Err(self.refused(
+                            Cause::NotChecked,
+                            format!(
+                                "can't be reached: {} can't be looked at ({e})",
+                                shown.display()
+                            ),
+                        ));
                     }
                 }
             };
@@ -4408,11 +4450,13 @@ fn hold_with(
     make: Option<&str>,
     step: &mut dyn FnMut(&std::path::Path),
 ) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), mcl_ipc::Refused> {
-    let refused = |why: &str| format!("{} {why}: not used", dir.display());
+    let refused = |cause, why: &str| {
+        mcl_ipc::Refused::new(cause, format!("{} {why}: not used", dir.display()))
+    };
     let h = walk(dir, make, step)?;
-    plain_folder(&h).map_err(|why| refused(&why))?;
+    plain_folder(&h).map_err(|(cause, why)| refused(cause, &why))?;
     if elevated {
-        kept_from_user_programs(&h).map_err(|n| refused(n.why()))?;
+        kept_from_user_programs(&h).map_err(|n| refused(n.cause(), n.why()))?;
     }
     let path = final_path(&h).unwrap_or_else(|_| dir.to_owned());
     Ok((h, path))
@@ -4504,7 +4548,7 @@ pub fn persons_file(dir: &std::path::Path, name: &str) -> PersonsFile {
     };
     match plain_folder(&folder) {
         Ok(()) => read_theirs(&folder, name),
-        Err(why) => PersonsFile::Left(format!("{} {why}", dir.display())),
+        Err((_, why)) => PersonsFile::Left(format!("{} {why}", dir.display())),
     }
 }
 
@@ -4607,13 +4651,17 @@ fn not_opened(e: &std::io::Error) -> String {
 }
 
 /// Whether the entry open as `h` is a plain folder: not a link (a junction, symbolic link or
-/// mount point) nor a file; else why not, in words for the log.
-fn plain_folder(h: &std::os::windows::io::OwnedHandle) -> Result<(), String> {
+/// mount point) nor a file; else which reason, and why in words for the log.
+fn plain_folder(h: &std::os::windows::io::OwnedHandle) -> Result<(), (mcl_ipc::Cause, String)> {
+    use mcl_ipc::Cause;
     match entry_kind(h) {
         Ok(Kind::Folder) => Ok(()),
-        Ok(Kind::Link) => Err("is a link (a junction, symbolic link or mount point)".into()),
-        Ok(Kind::File) => Err("is not a folder".into()),
-        Err(e) => Err(format!("can't be looked at ({e})")),
+        Ok(Kind::Link) => Err((
+            Cause::Link,
+            "is a link (a junction, symbolic link or mount point)".into(),
+        )),
+        Ok(Kind::File) => Err((Cause::NotAFolder, "is not a folder".into())),
+        Err(e) => Err((Cause::NotChecked, format!("can't be looked at ({e})"))),
     }
 }
 
@@ -4656,6 +4704,15 @@ impl NotKept {
             }
             NotKept::Rights => "can be changed by the account's programs that aren't elevated",
             NotKept::Unknown(why) => why,
+        }
+    }
+
+    /// Which reason it is, for mcl-ipc.
+    fn cause(self) -> mcl_ipc::Cause {
+        match self {
+            NotKept::Owner => mcl_ipc::Cause::Owner,
+            NotKept::Rights => mcl_ipc::Cause::Rights,
+            NotKept::Unknown(_) => mcl_ipc::Cause::NotChecked,
         }
     }
 }
@@ -7812,6 +7869,7 @@ pub(crate) mod tests {
             Err(why) => {
                 assert!(!elevated);
                 assert!(why.why.contains("wasn't elevated"), "{why}");
+                assert_eq!(why.cause, mcl_ipc::Cause::Owner);
             }
         }
         // Windows' own folder: owned by TrustedInstaller, read only to the account's programs.
@@ -7828,16 +7886,27 @@ pub(crate) mod tests {
         let refused = hold(&link, false).unwrap_err();
         assert!(!refused.busy, "a link is no busy folder: {refused}");
         assert!(refused.why.contains("is a link"), "{refused}");
+        assert_eq!(refused.cause, mcl_ipc::Cause::Link);
         let file = tmp.path().join("file");
         std::fs::write(&file, b"x").unwrap();
-        let why = hold(&file, false).unwrap_err().why;
-        assert!(why.contains("is not a folder"), "{why}");
+        let refused = hold(&file, false).unwrap_err();
+        assert!(refused.why.contains("is not a folder"), "{refused}");
+        assert_eq!(refused.cause, mcl_ipc::Cause::NotAFolder);
+        let refused = hold(&file.join("sub"), false).unwrap_err();
+        assert_eq!(refused.cause, mcl_ipc::Cause::NotAFolder, "{refused}");
+        // Not there, and nothing makes it.
+        let refused = hold(&target.join("none"), false).unwrap_err();
+        assert_eq!(refused.cause, mcl_ipc::Cause::NotReached, "{refused}");
+        // Not a full path.
+        let refused = hold(std::path::Path::new(r"\\?\C:"), false).unwrap_err();
+        assert_eq!(refused.cause, mcl_ipc::Cause::Path, "{refused}");
         // Through the link, which the account's programs made: refused too (#83).
         let refused = hold(&link.join("sub"), false).unwrap_err();
         assert!(
             refused.why.contains("passes through a link at"),
             "{refused}"
         );
+        assert_eq!(refused.cause, mcl_ipc::Cause::Link);
     }
 
     /// A junction swapped in on the way after the path's text was checked (#83): the account's
@@ -7966,6 +8035,7 @@ pub(crate) mod tests {
         let refused = got.unwrap_err();
         assert!(!refused.busy, "{refused}");
         assert!(refused.why.contains("changed into a link"), "{refused}");
+        assert_eq!(refused.cause, mcl_ipc::Cause::Changed);
     }
 
     /// A link's target is read from the link itself (#83, found in the review of #96): a
@@ -8213,6 +8283,7 @@ pub(crate) mod tests {
         });
         let refused = hold(&dir, false).unwrap_err();
         assert!(refused.busy, "{refused}");
+        assert_eq!(refused.cause, mcl_ipc::Cause::Busy);
         let why = refused.why;
         assert!(
             why.contains("is open in another program that doesn't let it be shared"),

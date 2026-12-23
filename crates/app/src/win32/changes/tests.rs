@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use mcl_changes::{
-    ErrorKind, FileId, HELD_SECURITY, KeyInfo, PackageId, PackageKind, RegKey, RegRoot, RegTree,
-    RegValue, StartType, SysError, SysResult, System,
+    ErrorKind, FileId, HELD_SECURITY, KeyInfo, OnDisk, PackageId, PackageKind, RegKey, RegRoot,
+    RegTree, RegValue, StartType, SysError, SysResult, System, Taken,
 };
 
 use super::super::tests::{junction, scratch};
@@ -18,6 +18,7 @@ mod cancel;
 mod engine;
 mod helper;
 mod start;
+mod take;
 mod vm;
 
 // ---- Helpers ----
@@ -659,7 +660,11 @@ fn links_on_a_path_are_found_and_resolved() {
             .unwrap(),
         None
     );
-    // Its canonical path follows it; a missing path is NotFound.
+    // Its canonical path follows it, a link at the path itself too; a missing path is NotFound.
+    assert_eq!(
+        sys.canonical_path(&j).unwrap(),
+        sys.canonical_path(&real).unwrap()
+    );
     assert_eq!(
         sys.canonical_path(&j.join("in"))
             .unwrap()
@@ -1018,6 +1023,58 @@ fn the_engine_folder_is_made_checked_and_held() {
     again.secure_dir(&dir).unwrap();
     drop((sys, again));
     std::fs::rename(s.path().join("Mister Cleaner"), &renamed).unwrap();
+}
+
+/// The person's own engine keeps its folder in their profile: made with their rule, owned by an
+/// account that is trusted, held, and refused when it is a link, leads through one, holds one, or
+/// lets other people change it.
+#[test]
+fn the_persons_own_folder_is_made_checked_and_held() {
+    let s = scratch();
+    let sid = sid();
+    let dir = s.path().join("Mister Cleaner").join("changes");
+    let holding = dir.join("holding");
+    let refused = |dir: &Path, what: &str| {
+        let mut sys = Win32System::with_person_top(s.path());
+        let e = sys.own_dir(dir).expect_err(what);
+        assert_eq!(e.kind, ErrorKind::AccessDenied, "{what}: {e}");
+    };
+    let mut sys = Win32System::with_person_top(s.path());
+    sys.own_dir(&dir).unwrap();
+    std::fs::create_dir_all(holding.join("b1")).unwrap();
+    sys.own_dir(&holding).unwrap();
+    assert!(std::fs::rename(&dir, s.path().join("x")).is_err());
+    assert!(std::fs::rename(&holding, dir.join("x")).is_err());
+    // What is made in it is the account's, and nobody else may change it.
+    std::fs::write(dir.join("journal.jsonl"), b"{}").unwrap();
+    std::fs::remove_dir(holding.join("b1")).unwrap();
+    drop(sys);
+    // Another account may write a batch folder.
+    let real = s.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    std::fs::create_dir(holding.join("b2")).unwrap();
+    set_rule(
+        &holding.join("b2"),
+        &format!("D:P(A;OICI;FA;;;{sid})(A;OICI;0x1301bf;;;BU)"),
+    );
+    refused(&holding, "a batch folder others may write");
+    std::fs::remove_dir(holding.join("b2")).unwrap();
+    // A batch folder, the holding folder, a file of the engine's, and a folder on the way are links.
+    junction(&holding.join("b2"), &real);
+    refused(&holding, "a batch folder that is a link");
+    std::fs::remove_dir(holding.join("b2")).unwrap();
+    std::fs::remove_dir(&holding).unwrap();
+    junction(&holding, &real);
+    refused(&dir, "a holding folder that is a link");
+    refused(&holding, "a holding folder that is a link, itself");
+    std::fs::remove_dir(&holding).unwrap();
+    junction(&s.path().join("j"), &real);
+    refused(&s.path().join("j").join("changes"), "a link on the way");
+    assert!(!real.join("changes").exists());
+    // Outside the profile's folder, or that folder itself.
+    let outside = scratch();
+    refused(&outside.path().join(unique()), "outside");
+    refused(s.path(), "the top itself");
 }
 
 #[test]
@@ -1598,6 +1655,7 @@ impl System for Probe {
         self.sys.reg_key(key)
     }
     fn reg_set_value(&mut self, key: &RegKey, name: &str, value: &RegValue) -> SysResult<()> {
+        self.before("reg_set_value", Path::new(name));
         self.sys.reg_set_value(key, name, value)
     }
     fn reg_delete_value(&mut self, key: &RegKey, name: &str) -> SysResult<()> {
@@ -1610,10 +1668,16 @@ impl System for Probe {
         self.sys.reg_export_key(key)
     }
     fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
+        self.before("reg_delete_key", Path::new(&key.path));
         self.sys.reg_delete_key(key)
     }
     fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+        self.before("reg_import_key", Path::new(&key.path));
         self.sys.reg_import_key(key, tree)
+    }
+    fn reg_flush(&mut self, key: &RegKey) -> SysResult<()> {
+        self.before("reg_flush", Path::new(&key.path));
+        self.sys.reg_flush(key)
     }
     fn secure_dir(&mut self, path: &Path) -> SysResult<()> {
         self.sys.secure_dir(path)
@@ -1649,6 +1713,27 @@ impl System for Probe {
             _ => sddl,
         };
         self.sys.set_file_security(path, expected, sddl)
+    }
+    fn look(&self, path: &Path) -> SysResult<Option<OnDisk>> {
+        self.sys.look(path)
+    }
+    fn take_file(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        seen: &OnDisk,
+        security: Option<&str>,
+        into: FileId,
+        lock: Option<&str>,
+    ) -> SysResult<Taken> {
+        self.before("take_file", from);
+        let lock = match &self.held_as {
+            Some(own) if lock == Some(HELD_SECURITY) => Some(own.as_str()),
+            _ => lock,
+        };
+        let taken = self.sys.take_file(from, to, seen, security, into, lock);
+        self.before("take_file is done", to);
+        taken
     }
     fn move_path(
         &mut self,

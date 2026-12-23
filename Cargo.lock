@@ -2281,7 +2281,7 @@ checksum = "4facc753ae494aeb6e3c22f839b158aebd4f9270f55cd3c79906c45476c47ab4"
 
 [[package]]
 name = "mcl-app"
-version = "0.1.0"
+version = "0.1.0-pre.1"
 dependencies = [
  "eframe",
  "egui",
@@ -2291,6 +2291,7 @@ dependencies = [
  "mcl-crash",
  "mcl-debloat",
  "mcl-ipc",
+ "mcl-registry",
  "mcl-settings",
  "mcl-sysinfo",
  "mcl-update",
@@ -2308,7 +2309,7 @@ dependencies = [
 
 [[package]]
 name = "mcl-changes"
-version = "0.1.0"
+version = "0.1.0-pre.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2318,7 +2319,7 @@ dependencies = [
 
 [[package]]
 name = "mcl-cleaners"
-version = "0.1.0"
+version = "0.1.0-pre.1"
 dependencies = [
  "regex",
  "roxmltree",
@@ -2328,7 +2329,7 @@ dependencies = [
 
 [[package]]
 name = "mcl-crash"
-version = "0.1.0"
+version = "0.1.0-pre.1"
 dependencies = [
  "async-trait",
  "breakpad-symbols",
@@ -2353,11 +2354,11 @@ dependencies = [
 
 [[package]]
 name = "mcl-debloat"
-version = "0.1.0"
+version = "0.1.0-pre.1"
 
 [[package]]
 name = "mcl-ipc"
-version = "0.1.0"
+version = "0.1.0-pre.1"
 dependencies = [
  "craft-atomic",
  "dirs 7.0.0",
@@ -2368,8 +2369,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-registry"
+version = "0.1.0-pre.1"
+dependencies = [
+ "mcl-changes",
+]
+
+[[package]]
 name = "mcl-settings"
-version = "0.1.0"
+version = "0.1.0-pre.1"
 dependencies = [
  "craft-atomic",
  "serde",
@@ -2381,11 +2389,11 @@ dependencies = [
 
 [[package]]
 name = "mcl-sysinfo"
-version = "0.1.0"
+version = "0.1.0-pre.1"
 
 [[package]]
 name = "mcl-update"
-version = "0.1.0"
+version = "0.1.0-pre.1"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -2402,7 +2410,7 @@ dependencies = [
 
 [[package]]
 name = "mcl-version"
-version = "0.1.0"
+version = "0.1.0-pre.1"
 dependencies = [
  "serde_json",
  "winresource",
