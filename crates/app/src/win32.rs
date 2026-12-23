@@ -8,9 +8,11 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
+/// One job with administrator rights (#217): the helper and its start, in a file of its own.
+pub mod adminjob;
+
 /// The change engine's Windows side (#18): `mcl_changes::System` for real, in a file of its own
 /// (`win32/changes.rs`), part of this module.
-pub mod adminjob;
 pub mod changes;
 
 /// The administrators' folder, for what no other program may change or read (#177, #19), in a file
