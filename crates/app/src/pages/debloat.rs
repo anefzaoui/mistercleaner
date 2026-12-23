@@ -140,13 +140,13 @@ impl View {
         self.places.get(&id).map(|i| &self.rows[*i])
     }
 
-    /// A heading's words: "Games (3 apps, 604 MB)".
+    /// A heading's words: "Games: 3 apps, 604 MB".
     fn heading(&self, id: usize) -> String {
         let Some(group) = Group::ALL.into_iter().find(|g| *g as usize == id) else {
             return String::new();
         };
         let total = self.groups.get(&group).copied().unwrap_or_default();
-        format!("{} ({})", group.label(), total_text(&total))
+        format!("{}: {}", group.label(), total_text(&total))
     }
 }
 
@@ -431,6 +431,7 @@ fn soon(id: &str) -> Option<&'static [&'static str]> {
 }
 
 const SEARCH_W: f32 = 200.0;
+const HINT: &str = "Search apps";
 
 fn apps_page(ui: &mut Ui, r: Rect, st: &mut State) {
     let t = theme::get();
@@ -439,11 +440,15 @@ fn apps_page(ui: &mut Ui, r: Rect, st: &mut State) {
         pos2(r.max.x - 16.0 - SEARCH_W, r.min.y + 10.0),
         vec2(SEARCH_W, 24.0),
     );
-    search_box(ui, search, &mut st.search);
+    // Without an app there is nothing to search, nor to remove later.
+    let listed =
+        matches!(&now, Now::Apps(l) if l.as_ref().as_ref().is_ok_and(|a| !a.apps.is_empty()));
+    if listed {
+        search_box(ui, search, &mut st.search);
+    }
     if let Now::Apps(list) = &now {
         st.look(list);
     }
-    let listed = matches!(&now, Now::Apps(l) if l.is_ok());
     heading(ui, r, "Apps", "");
     if listed {
         let at = r.min + vec2(16.0, 38.0);
@@ -476,12 +481,14 @@ fn apps_page(ui: &mut Ui, r: Rect, st: &mut State) {
         let at = frame.min + vec2(13.0, 25.0 + 1.0 + 8.0 + 18.0);
         line(ui, at, more, t.panel_dim);
     }
-    line(
-        ui,
-        pos2(r.min.x + 16.0, r.max.y - 28.0),
-        "This page only shows your apps. Removing them, with a way to get them back, comes next.",
-        t.text_dim,
-    );
+    if listed {
+        line(
+            ui,
+            pos2(r.min.x + 16.0, r.max.y - 28.0),
+            "This page only shows your apps. Removing them, with a way to get them back, comes next.",
+            t.text_dim,
+        );
+    }
 }
 
 /// The search box: finds apps by name, publisher or package name.
@@ -496,10 +503,18 @@ fn search_box(ui: &mut Ui, r: Rect, words: &mut String) {
         .margin(egui::Margin::ZERO)
         .font(w::font(crate::metrics::FONT_UI))
         .text_color(t.text)
-        .hint_text(egui::RichText::new("Search apps").color(t.text_dim))
         .desired_width(r.width() - 12.0)
         .char_limit(200);
+    let empty = words.is_empty();
     let got = inner.add(edit);
+    // Its name for screen readers, beside the text in it, which egui gives.
+    ui.ctx()
+        .accesskit_node_builder(got.id, |n| n.set_label(HINT));
+    if empty {
+        // Drawn here: egui's own hint is faded for its light look, unreadable in the dark theme.
+        let at = r.min + vec2(8.0, 5.0);
+        text::draw(ui, at, HINT, UI, t.text_dim, t.box_fill);
+    }
     let edge = if got.has_focus() {
         t.accent
     } else {
@@ -671,6 +686,8 @@ mod tests {
         copied: Vec<String>,
         /// The names of the rows and controls, as screen readers get them.
         said: Vec<String>,
+        /// The search box's name and text, as screen readers get them.
+        typed: (Option<String>, Option<String>),
     }
 
     impl Page {
@@ -684,6 +701,7 @@ mod tests {
                 drawn: Vec::new(),
                 copied: Vec::new(),
                 said: Vec::new(),
+                typed: (None, None),
             }
         }
 
@@ -715,6 +733,11 @@ mod tests {
                 })
                 .collect();
             if let Some(update) = out.platform_output.accesskit_update.take() {
+                let boxes = update.nodes.iter().map(|(_, n)| n);
+                let mut boxes = boxes.filter(|n| n.role() == egui::accesskit::Role::TextInput);
+                if let Some(n) = boxes.next() {
+                    self.typed = (n.label().map(str::to_owned), n.value().map(str::to_owned));
+                }
                 let names = update.nodes.iter();
                 self.said = names
                     .filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_owned))
@@ -774,9 +797,10 @@ mod tests {
             p.order(&NAMES),
             ["Ant Hill", "Zebra Run", "Boat", "Tea Timer"]
         );
+        assert!(p.said.iter().any(|s| s == HINT), "{:?}", p.said);
         for words in [
-            "Games (2 apps, 45 MB)",
-            "Other apps (2 apps, at least 3.0 MB)",
+            "Games: 2 apps, 45 MB",
+            "Other apps: 2 apps, at least 3.0 MB",
             "1.10.0.0",
             "Harbour",
             "40 MB",
@@ -837,6 +861,7 @@ mod tests {
         p.frame(vec![]);
         assert_eq!(p.st.search, "ant");
         assert_eq!(p.order(&NAMES), ["Ant Hill"]);
+        assert_eq!(p.typed, (Some(HINT.into()), Some("ant".into())));
         // A row the search hides isn't selected any more: nothing is done to what isn't seen.
         assert_eq!(p.st.table.list.sel.focus(), None);
     }
@@ -870,6 +895,8 @@ mod tests {
         p.until("read", |p| !p.shows("Reading the list"));
         assert!(p.shows("This Windows has no Store apps"));
         assert!(p.shows("Windows 8"));
+        // Nothing to search, and no word about removing.
+        assert!(!p.shows(HINT) && !p.shows("This page only shows"));
         assert!(!p.shows("0 apps"));
         assert!(!p.said.iter().any(|s| s.starts_with("0 apps")));
         let said = |words: &str| p.said.iter().any(|s| s.starts_with(words));
