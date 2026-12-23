@@ -294,8 +294,18 @@ fn vm_works_until_the_power_goes() {
         }
         // The newest batch stays: from the second round on, one is dropped.
         if kind == "rewritten" || round % 20 == 0 {
+            let before = size();
             say(&mut log, &format!("round {round}: rewrite"));
-            engine.compact().expect("compact");
+            let now = engine.compact().expect("compact");
+            dropped += now;
+            let line = format!("  journal: {now} dropped, {before} to {} bytes", size());
+            say(&mut log, &line);
+            assert!(now == 0 || size() < before, "{line}");
+            // Else the cuts in this kind would test no rewrite at all.
+            assert!(
+                kind != "rewritten" || round < 20 || dropped > 0,
+                "nothing left the journal"
+            );
         }
     }
 }
