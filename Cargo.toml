@@ -209,19 +209,22 @@ overflow-checks = false
 
 # The egui and winit forks at the commits Mister Download Manager's main uses (its Cargo.toml says
 # what each commit changes), so both programs draw with the same code. Only the crates MCL builds
-# with: OpenGL (glow), no wgpu. Move them together with MDM's.
+# with: OpenGL (glow), no wgpu. Move them together with MDM's. Each has one more commit here than
+# there, which changes nothing for an app that doesn't take it: egui (branch mcl/wgl-only) has
+# `NativeOptions::wgl_only`, for an app that draws with WGL only, as this one does; winit (branch
+# mcl/system-library-paths) names Windows' own libraries by their full path.
 # winit: storytold's craft fork at a517b38 with one change (anefzaoui/winit, branch
 # fix/windows-taskbar-created-reentrancy): `TaskbarCreated` no longer holds the window-state lock
 # across Explorer's COM call, where a second one re-entered and hung the window thread.
 [patch.crates-io]
-ecolor = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-emath = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-epaint = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-epaint_default_fonts = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-egui = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-egui-winit = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-egui_glow = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-eframe = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+ecolor = { git = "https://github.com/anefzaoui/egui.git", rev = "493020e2cdcb4c58d3fca11dba2cc8d76ab23a4e" }
+emath = { git = "https://github.com/anefzaoui/egui.git", rev = "493020e2cdcb4c58d3fca11dba2cc8d76ab23a4e" }
+epaint = { git = "https://github.com/anefzaoui/egui.git", rev = "493020e2cdcb4c58d3fca11dba2cc8d76ab23a4e" }
+epaint_default_fonts = { git = "https://github.com/anefzaoui/egui.git", rev = "493020e2cdcb4c58d3fca11dba2cc8d76ab23a4e" }
+egui = { git = "https://github.com/anefzaoui/egui.git", rev = "493020e2cdcb4c58d3fca11dba2cc8d76ab23a4e" }
+egui-winit = { git = "https://github.com/anefzaoui/egui.git", rev = "493020e2cdcb4c58d3fca11dba2cc8d76ab23a4e" }
+egui_glow = { git = "https://github.com/anefzaoui/egui.git", rev = "493020e2cdcb4c58d3fca11dba2cc8d76ab23a4e" }
+eframe = { git = "https://github.com/anefzaoui/egui.git", rev = "493020e2cdcb4c58d3fca11dba2cc8d76ab23a4e" }
 winit = { git = "https://github.com/anefzaoui/winit.git", rev = "9e77170f03902f0a0a1e32edc3897d3f4e77fb0a" }
 # Windows 7's build (docs/windows-7.md): windows-link, through which windows-rs (windows-core,
 # windows-result...) names each function's DLL, with one change that acts on Rust's win7 targets
