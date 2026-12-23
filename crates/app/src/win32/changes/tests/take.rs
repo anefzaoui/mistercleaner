@@ -119,6 +119,148 @@ fn a_file_another_program_has_open_is_left_whatever_it_shares() {
     assert_eq!(run(&w, &mut engine, &names[1..3]).done, vec![1, 2]);
 }
 
+/// A program can have only an extra stream of the file open: with deletion shared, Windows opens
+/// the file itself alone all the same, and that program would go on writing into a moved file.
+#[test]
+fn a_file_with_only_an_extra_stream_open_is_left() {
+    for share in [0, SHARE_READ_WRITE, SHARE_ALL] {
+        for write in [false, true] {
+            let w = world(&["a.tmp"]);
+            let note = |n: &str| PathBuf::from(format!("{}:{n}", w.work().join("a.tmp").display()));
+            // More than one, and enough of them that their list is long.
+            for i in 0..40 {
+                std::fs::write(note(&format!("{i}{}", "n".repeat(200))), b"kept").unwrap();
+            }
+            std::fs::write(note("z note"), b"note").unwrap();
+            let mut engine = open(&w);
+            let theirs = std::fs::OpenOptions::new()
+                .read(!write)
+                .write(write)
+                .share_mode(share)
+                .open(note("z note"))
+                .unwrap();
+            let report = run(&w, &mut engine, &["a.tmp"]);
+            let what = format!("share {share}, write {write}: {report:?}");
+            assert_eq!(report.left, vec![(1, Left::InUse)], "{what}");
+            drop(theirs);
+            assert_eq!(run(&w, &mut engine, &["a.tmp"]).done, vec![1], "{what}");
+        }
+    }
+}
+
+/// The mark Windows puts on a downloaded file is a stream too, which nobody has open.
+#[test]
+fn a_file_marked_as_downloaded_goes_and_comes_back_with_its_mark() {
+    let w = world(&["a.tmp"]);
+    let mark = PathBuf::from(format!(
+        "{}:Zone.Identifier",
+        w.work().join("a.tmp").display()
+    ));
+    std::fs::write(&mark, b"[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+    let mut engine = open(&w);
+    assert_eq!(run(&w, &mut engine, &["a.tmp"]).done, vec![1]);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(
+        std::fs::read(&mark).unwrap(),
+        b"[ZoneTransfer]\r\nZoneId=3\r\n"
+    );
+}
+
+/// A file in this process's memory, every handle to it closed.
+struct Mapped(windows_sys::Win32::System::Memory::MEMORY_MAPPED_VIEW_ADDRESS);
+
+impl Mapped {
+    fn new(path: &Path, write: bool) -> Mapped {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::Memory::{
+            CreateFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE, MapViewOfFile, PAGE_READONLY,
+            PAGE_READWRITE,
+        };
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(write)
+            .share_mode(SHARE_ALL)
+            .open(path)
+            .unwrap();
+        let (pages, access) = match write {
+            true => (PAGE_READWRITE, FILE_MAP_WRITE),
+            false => (PAGE_READONLY, FILE_MAP_READ),
+        };
+        // SAFETY: an open file that isn't empty; the mapping's handle is owned once.
+        let mapping = unsafe {
+            let h = CreateFileMappingW(
+                file.as_raw_handle(),
+                std::ptr::null(),
+                pages,
+                0,
+                0,
+                std::ptr::null(),
+            );
+            assert!(!h.is_null());
+            OwnedHandle::from_raw_handle(h)
+        };
+        // SAFETY: the mapping just made, the whole of it.
+        let view = unsafe { MapViewOfFile(mapping.as_raw_handle(), access, 0, 0, 0) };
+        assert!(!view.Value.is_null());
+        Mapped(view)
+    }
+
+    fn first(&self) -> u8 {
+        // SAFETY: the view is mapped until the drop, and holds at least one byte.
+        unsafe { self.0.Value.cast::<u8>().read_volatile() }
+    }
+}
+
+impl Drop for Mapped {
+    fn drop(&mut self) {
+        // SAFETY: the view mapped in `new`, unmapped once.
+        unsafe { windows_sys::Win32::System::Memory::UnmapViewOfFile(self.0) };
+    }
+}
+
+/// A program can close a file and still have it in its memory. One that can write there keeps it
+/// where it is. One that only reads doesn't: the file goes, and what that program reads stays.
+#[test]
+fn a_file_mapped_to_be_written_is_left_after_its_handle_was_closed() {
+    let w = world(&["written.tmp", "read.tmp"]);
+    let written = Mapped::new(&w.work().join("written.tmp"), true);
+    let read = Mapped::new(&w.work().join("read.tmp"), false);
+    let mut engine = open(&w);
+    let report = run(&w, &mut engine, &["written.tmp", "read.tmp"]);
+    assert_eq!(report.left, vec![(1, Left::InUse)], "{report:?}");
+    assert_eq!(report.done, vec![2]);
+    assert_eq!((written.first(), read.first()), (b'c', b'c'));
+    drop((written, read));
+    assert_eq!(run(&w, &mut engine, &["written.tmp"]).done, vec![1]);
+}
+
+/// The process ends between the lock and the count of the file's names, with another name made
+/// just then: the next start opens that one to its owner again.
+#[test]
+fn the_next_start_gives_another_names_rights_back() {
+    let w = world(&["a.tmp"]);
+    let sys = Win32System::new();
+    let rule = sddl(&sys, &w.work().join("a.tmp"));
+    let other = w.root().join("kept.txt");
+    let mut system = w.system();
+    let made = other.clone();
+    system.hook = Some(Box::new(move |what, held| {
+        if what == "take_file is done" {
+            std::fs::hard_link(held, &made).unwrap();
+            panic!("the process ends here");
+        }
+    }));
+    let mut engine = Engine::open(system, w.config()).expect("engine opens").0;
+    let preview = engine.preview("Test", vec![clean(&w, "a.tmp")]);
+    let ended = std::panic::AssertUnwindSafe(|| engine.run(&preview, &mut yes));
+    assert!(std::panic::catch_unwind(ended).is_err());
+    drop(engine);
+    assert_ne!(sddl(&sys, &other), rule);
+    let _engine = open(&w);
+    assert_eq!(sddl(&sys, &other), rule);
+}
+
 /// Windows lets a loaded library be opened to be deleted, and renamed: only asking to write it
 /// too shows that it runs.
 #[test]
