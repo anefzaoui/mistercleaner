@@ -105,11 +105,7 @@ pub fn system_lines() -> (String, String) {
     if build >= 22000 {
         os = os.replacen("Windows 10", "Windows 11", 1);
     }
-    let bits = if cfg!(target_pointer_width = "64") {
-        "64-bit"
-    } else {
-        "32-bit"
-    };
+    let bits = windows_kind(cfg!(target_pointer_width = "64"), windows_is_64_bit().ok());
     let cpu = reg_string(
         r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
         "ProcessorNameString",
@@ -128,7 +124,37 @@ pub fn system_lines() -> (String, String) {
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect();
-    (format!("{os} {bits}"), parts.join(", "))
+    (
+        format!("{os} {bits}").trim_end().to_owned(),
+        parts.join(", "),
+    )
+}
+
+/// Windows' own kind, for its name: "64-bit", "32-bit", or nothing when Windows didn't say. Not this
+/// program's: the 32-bit program runs on both. `on_64_bit`: what Windows answered a 32-bit program.
+fn windows_kind(program_64: bool, on_64_bit: Option<bool>) -> &'static str {
+    match on_64_bit {
+        // A 64-bit program runs on a 64-bit Windows only.
+        _ if program_64 => "64-bit",
+        Some(true) => "64-bit",
+        Some(false) => "32-bit",
+        None => "",
+    }
+}
+
+/// Whether this Windows is 64-bit: a 64-bit program runs only there; a 32-bit one asks whether it
+/// runs under WOW64 (`IsWow64Process`).
+fn windows_is_64_bit() -> std::io::Result<bool> {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, IsWow64Process};
+    if cfg!(target_pointer_width = "64") {
+        return Ok(true);
+    }
+    let mut wow64 = 0;
+    // SAFETY: the current process's pseudo handle and a local for the answer.
+    if unsafe { IsWow64Process(GetCurrentProcess(), &mut wow64) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(wow64 != 0)
 }
 
 // ---- Text drawn by GDI, as classic Win32 controls draw it (ClearType), for exact pixels. ----
@@ -8666,6 +8692,24 @@ pub(crate) mod tests {
             w(r"\\server\share\x").as_slice()
         );
         assert_eq!(plain(&w(r"C:\x")).as_ref(), w(r"C:\x").as_slice());
+    }
+
+    /// The 32-bit program says of a 64-bit Windows that it is 64-bit (#244).
+    #[test]
+    fn windows_kind_is_not_the_programs() {
+        assert_eq!(windows_kind(false, Some(true)), "64-bit");
+        assert_eq!(windows_kind(false, Some(false)), "32-bit");
+        assert_eq!(windows_kind(false, None), "", "a guess");
+        assert_eq!(windows_kind(true, Some(true)), "64-bit");
+        assert_eq!(windows_kind(true, None), "64-bit");
+        // This Windows, asked by this program: System Info asks it another way.
+        let said = system_lines().0;
+        let kind = match mcl_sysinfo::os::OsSystem::arch(&OsWin).windows {
+            "x86" => "32-bit",
+            _ => "64-bit",
+        };
+        assert!(said.ends_with(kind), "{said}");
+        assert!(windows_version().contains(&said));
     }
 
     #[test]

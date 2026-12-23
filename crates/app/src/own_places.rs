@@ -8,11 +8,27 @@
 //! also when it isn't there or this run doesn't use it: another copy may.
 //!
 //! Not listed: the folder of a second copy that is somewhere else, such as a portable one in another
-//! folder. Nothing tells this copy where that is.
+//! folder. Nothing tells this copy where that is; Analyze knows it by its marker when it meets it
+//! ([`COPIES`], #239), and its plan names what it met for the change engine.
 
 use std::path::{Path, PathBuf};
 
-use mcl_cleaners::{NotProtected, OwnFolders};
+use mcl_cleaners::{Copies, NotProtected, OwnFolders};
+
+/// A portable copy in any other folder: its marker, and what it brings and saves beside it, as the
+/// zip has it.
+const COPIES: Copies = Copies {
+    marker: mcl_ipc::PORTABLE_MARKER,
+    others: &[
+        "mistercleaner.exe",
+        "data",
+        "README.txt",
+        "LICENSE.txt",
+        "ATTRIBUTION.txt",
+        "THIRD-PARTY.txt",
+        "licences",
+    ],
+};
 
 /// The change engine's folder for the person's own changes, in their Local AppData.
 const PERSON_CHANGES: &str = "Mister Cleaner Changes";
@@ -54,7 +70,8 @@ impl OwnPlaces {
             .split_first()
             .ok_or_else(|| NotProtected("the program's own folder isn't known".into()))?;
         let links = crate::cleaning::account::hard_links();
-        let own = OwnFolders::new(program, None, others.iter().cloned(), links)?;
+        let own =
+            OwnFolders::new(program, None, others.iter().cloned(), links)?.with_copies(COPIES);
         Ok(self
             .holding
             .iter()
