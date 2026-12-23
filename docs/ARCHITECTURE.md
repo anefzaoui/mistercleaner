@@ -314,7 +314,8 @@ deletion for good each count their changes from 0, those left or failed too, for
 its own for each). All four can be stopped, never inside a set. A stopped preview is none: a part would
 look like the whole. A batch stops between two changes. An undo and a deletion stop between two chunks,
 since a chunk's intents are written first, and what they didn't begin is in their report (`not_begun`):
-it stands as before, to be undone or deleted later.
+it stands as before, to be undone or deleted later. One whose deletion had begun earlier can't be undone
+any more, so it is among the failed ones, for the next deletion.
 
 **Failure halfway:** the first change that fails stops the batch (`Outcome::Halted`). The
 changes before it stay made; the rest of its chunk is journalled as not made; the caller offers
@@ -537,6 +538,14 @@ file id, volume and final path on that handle with what the engine checked, and 
 by handle), copies, empties or writes back through it. A swap between the check and the call is
 `ErrorKind::Changed`: nothing done, the change skipped. Within a batch, two changes overlap when
 their paths do or their file ids do (a short 8.3 name and the long one are one place).
+
+**No database by mistake.** Every file to clean has its first 16 bytes read on the handle that moves it
+(`System::take_file`), and one that starts like a database (SQLite, a registry hive, ESE) stays
+(`Left::Changed`), as does one that can't be read (`Left::Refused`): its log or its index would stay
+behind. It can have become one since the files were sorted, or have a size for which `group` below doesn't
+open a file. Only the files of a real set go without this look, and the caller has to name them
+(`Preview::known_database`): forgetting it keeps a file and never loses one. A browser's other file
+(`Kind::BrowserFile`) is a set of one and is never named so.
 
 **Written by another program meanwhile.** A chunk is checked together and made one after another, and
 so is its undo, so each place is looked at again right before it is written. A registry value, a
