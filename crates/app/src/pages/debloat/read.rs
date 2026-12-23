@@ -17,8 +17,6 @@ use crate::pages::sysinfo::{Once, Slot};
 pub const LIST_LIMIT: Duration = Duration::from_secs(20);
 /// How long all the sizes together may take; the apps left then have none.
 const SIZES_LIMIT: Duration = Duration::from_secs(120);
-/// Not drawn for this long: the next time is a new visit, and the list is read again.
-const VISIT_ENDS: Duration = Duration::from_secs(2);
 /// New sizes are shown this often, not one frame for each.
 const SHOW_EVERY: Duration = Duration::from_millis(150);
 
@@ -72,9 +70,10 @@ pub struct Facts {
     /// The list the sizes are of, and the number of its measuring: an older one stops.
     measured: Option<Arc<Result<Apps, NoList>>>,
     measuring: Arc<AtomicU64>,
-    drawn: Option<Instant>,
-    /// Not drawn for this long: the next time is a new visit ([`VISIT_ENDS`]).
-    visit_ends: Duration,
+    /// The window's frame the page was last in. A later one without it: the page was left, and
+    /// the next time is a new visit. Never told by the clock: a window nothing happens in isn't
+    /// drawn, and the list would go at the first move of the mouse after a pause.
+    drawn: Option<u64>,
 }
 
 impl Default for Facts {
@@ -86,7 +85,6 @@ impl Default for Facts {
             measured: None,
             measuring: Arc::default(),
             drawn: None,
-            visit_ends: VISIT_ENDS,
         }
     }
 }
@@ -106,18 +104,17 @@ impl Facts {
     pub fn from(source: Source) -> Facts {
         Facts {
             source,
-            // No visit ends by itself in a test, however long the machine stops for.
-            visit_ends: Duration::MAX,
             ..Facts::default()
         }
     }
 
     /// The page is drawn now: reads what isn't read yet on this visit, and says what is.
     pub fn now(&mut self, ctx: &egui::Context) -> Now {
-        if self.drawn.is_some_and(|t| t.elapsed() > self.visit_ends) {
+        let frame = ctx.cumulative_pass_nr();
+        if self.drawn.is_some_and(|last| frame > last + 1) {
             self.list.forget(LIST_LIMIT);
         }
-        self.drawn = Some(Instant::now());
+        self.drawn = Some(frame);
         let list = self.source.list;
         self.list.start(ctx, "Store apps", move || {
             let read = list();
@@ -356,25 +353,35 @@ mod tests {
         assert_eq!(f.size("Two_1"), Size::Bytes(3));
     }
 
+    /// The list in the window's next frame that has it, one at a time as the window draws them.
+    fn frames(ctx: &egui::Context, f: &mut Facts) -> Arc<Result<Apps, NoList>> {
+        let end = soon();
+        loop {
+            let mut now = Now::Reading;
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| now = f.now(ui.ctx()));
+            if let Now::Apps(list) = now {
+                return list;
+            }
+            assert!(Instant::now() < end, "never read");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The list stays while the page does, however long nothing is drawn; a frame without the
+    /// page ends the visit.
     #[test]
-    fn a_new_visit_reads_the_list_again() {
+    fn a_new_visit_reads_the_list_again_and_a_pause_does_not() {
         let size: ReadSize = |_, _| Some(1);
         let mut f = Facts::from(Source { list: two, size });
-        let is = |n: &Now, _: &Facts| matches!(n, Now::Apps(_));
-        let Now::Apps(first) = until(&mut f, "read", is) else {
-            unreachable!()
-        };
-        // The same visit: the same list.
-        let Now::Apps(same) = until(&mut f, "read", is) else {
-            unreachable!()
-        };
-        assert!(Arc::ptr_eq(&first, &same));
-        // The page wasn't drawn for longer than a visit lasts; one frame begins the new one.
-        f.visit_ends = Duration::ZERO;
-        std::thread::sleep(Duration::from_millis(1));
-        f.now(&egui::Context::default());
-        f.visit_ends = Duration::MAX;
-        let again = until(&mut f, "read again", is);
-        assert!(matches!(again, Now::Apps(l) if !Arc::ptr_eq(&first, &l)));
+        let ctx = egui::Context::default();
+        let first = frames(&ctx, &mut f);
+        // Longer than System Info's visits last (2 s): nothing was drawn, so nobody left.
+        std::thread::sleep(Duration::from_millis(2100));
+        assert!(Arc::ptr_eq(&first, &frames(&ctx, &mut f)));
+        // Another page's frame.
+        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+        let again = frames(&ctx, &mut f);
+        assert!(!Arc::ptr_eq(&first, &again));
+        assert!(Arc::ptr_eq(&again, &frames(&ctx, &mut f)));
     }
 }
