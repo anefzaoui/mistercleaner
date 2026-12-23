@@ -27,8 +27,8 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   `tools/dev/shot.ps1 -KeepLog` keeps the copy's log beside the shot; `-Data <folder>` gives it a
   data folder that stays, to close a copy and open it again on what it saved.
 - The settings and the bar above the page: `tools/dev/shot.ps1 -Seed <folder>` puts a
-  `settings.json` (or its backups) in the test copy's data folder first; `MCL_SETTINGS_BAR=rights` and
-  `rights-release` show a folder this copy may only read; `MCL_SETTINGS_BAR=unsaved`
+  `settings.json` (or its backups) in the test copy's data folder first; `MCL_SETTINGS_BAR=rights`
+  shows a folder this copy may only read, `place` a copy started as administrator without a folder; `MCL_SETTINGS_BAR=unsaved`
   shows a save that failed, `fresh` clicks "Start with new settings" (with a seeded file from a
   newer version), `alone` shows a copy that may not be the only one (debug and `dev` builds).
 - System Info's states are shown by switches too: `MCL_FACTS_SCROLL=<points>` scrolls,
@@ -40,6 +40,15 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   lower case with dashes>` (`sysinfo-cores`, `sysinfo-modules`; `sysinfo-pci-devices-2` is that section's second
   table), then `MCL_LIST_SORT=<column>[,desc]` and `MCL_LIST_HEADER=<column>,hot|pressed`, the
   columns counted from 0 as the table first shows them (the cores' Load comes a second later).
+- Tools > Startup (`-Section tools/startup`): `MCL_TOOLS_DEMO=1` lists made-up programs instead of what
+  starts on this PC (use it for every shot; a copy on a test profile does so by itself); `none`,
+  `reading`, `late`, `failed`, `unread`, `tasks`, `menu` and `services` show its other states. Its list's
+  name for `MCL_LIST` is `startup`.
+- Debloat > Apps lists the Store apps of the account it runs in: a shot that is published uses made-up
+  ones, `MCL_APPS_DEMO=apps`, or a state of the page (`win7`, `none`, `account`, `error`, `reading`).
+  `MCL_APPS_SEARCH=<words>` fills the search box, and `MCL_APPS_ICONS=<folder>` holds the made-up
+  apps' icons (`Paper Boat.ico`); debug and `dev` builds. The real list is compared with
+  `Get-AppxPackage` in a test machine (the ignored test `vm_the_real_list` in `win32/apps.rs`).
 - Build with `. tools/dev/env.ps1` first (it applies this machine's `tools/dev/local.ps1`).
 - Test copies are **debug builds**, started through `tools/dev/shot.ps1`. A plain release
   hands its launch to a copy of Mister Cleaner that is already running, whatever
@@ -62,6 +71,12 @@ cargo clippy --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+The end-to-end crash tests (`crates/crash/tests/e2e.rs`) run `examples/crashy.exe`. `cargo test -p
+mcl-crash` and `--workspace` build it; `cargo test -p mcl-crash --test e2e` doesn't, nor does adding
+`--example crashy` (that builds another program). To run them alone, or to see one fail with its fix
+taken out, run `cargo build -p mcl-crash --example crashy` first, each time the code changed: else the
+old program is tested.
+
 A change to Windows calls (`win32.rs`), a dependency or the build's settings is also built for
 Windows 7 ([docs/windows-7.md](../../../docs/windows-7.md)): its x86 check compiles 32-bit, where
 a reference into a struct only 32-bit Windows packs is an error, and the import check fails on a
@@ -74,6 +89,12 @@ tools/win7/cargo.ps1 -Arch x86 check --locked --workspace --all-targets
 tools/win7/cargo.ps1 -Arch x64 build --locked --release -p mcl-app
 python -I tools/ci/win7_imports.py check <target folder>/x86_64-win7-windows-msvc/release
 ```
+
+A change to the guard on Claude Code sessions ([.claude/hooks](../../hooks/README.md)) is run as a
+plain script, never by turning it on in a session where others work:
+`python -I -m unittest discover -s .claude/hooks/tests`, and one command judged with
+`python -I .claude/hooks/guard.py --command "<command>"` (add `--powershell` for PowerShell). It only
+reads the command; nothing runs.
 
 A test that fails now and then is a bug: never rerun it until it passes. Find why, or delete it
 and say why.

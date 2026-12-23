@@ -470,7 +470,7 @@ fn verify(
     let Some(id) = identity(h)? else {
         return Err(changed("its file system gives no stable identity"));
     };
-    if id.volume != expected.volume || id.id != expected.id {
+    if !id.same(&expected) {
         return Err(changed("another file or folder is there now"));
     }
     if single && id.links > 1 {
@@ -1470,10 +1470,9 @@ fn list(h: &OwnedHandle) -> SysResult<Vec<OsString>> {
 /// read-only file that way).
 fn mark_deleted(h: &OwnedHandle) -> SysResult<()> {
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_DISPOSITION_FLAG_DELETE,
-        FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
-        FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FileDispositionInfo,
-        FileDispositionInfoEx, SetFileInformationByHandle,
+        FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+        FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FileDispositionInfoEx,
+        SetFileInformationByHandle,
     };
     let ex = FILE_DISPOSITION_INFO_EX {
         Flags: FILE_DISPOSITION_FLAG_DELETE
@@ -1492,6 +1491,16 @@ fn mark_deleted(h: &OwnedHandle) -> SysResult<()> {
     {
         return Ok(());
     }
+    mark_deleted_plainly(h)
+}
+
+/// [`mark_deleted`] where Windows doesn't have the newer way: a read-only mark is put back when
+/// Windows refuses the deletion (a folder that isn't empty).
+fn mark_deleted_plainly(h: &OwnedHandle) -> SysResult<()> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_DISPOSITION_INFO, FileDispositionInfo,
+        SetFileInformationByHandle,
+    };
     let info = by_handle(h)?;
     if info.dwFileAttributes & FILE_ATTRIBUTE_READONLY != 0 {
         let left = info.dwFileAttributes & !FILE_ATTRIBUTE_READONLY;
@@ -1518,7 +1527,17 @@ fn mark_deleted(h: &OwnedHandle) -> SysResult<()> {
         )
     } == 0
     {
-        return Err(last_error("it couldn't be deleted"));
+        let refused = last_error("it couldn't be deleted");
+        if info.dwFileAttributes & FILE_ATTRIBUTE_READONLY != 0 {
+            let _ = set_basic(
+                h,
+                Basic {
+                    attributes: info.dwFileAttributes,
+                    ..Basic::default()
+                },
+            );
+        }
+        return Err(refused);
     }
     Ok(())
 }
@@ -1675,6 +1694,9 @@ fn copy_content(from: &OwnedHandle, to: &OwnedHandle) -> SysResult<u64> {
     target.seek(SeekFrom::Start(0)).map_err(fail)?;
     let n = std::io::copy(&mut source, &mut target).map_err(fail)?;
     target.set_len(n).map_err(fail)?;
+    // On the disk before anything counts on it: the original is emptied next, and a power cut can
+    // leave a file of the right size that holds only zeros.
+    target.sync_all().map_err(fail)?;
     Ok(n)
 }
 
@@ -1925,9 +1947,13 @@ impl Default for Rules {
 }
 
 /// A missing folder of the engine's: owned by the Administrators, with a protected DACL (nothing
-/// inherited) granting full control to them and the system only. (SIDs written out:
-/// `S-1-5-32-544` is the Administrators, `S-1-5-18` the system.)
-const ADMIN_FOLDER: &str = "O:S-1-5-32-544D:P(A;OICI;FA;;;S-1-5-32-544)(A;OICI;FA;;;S-1-5-18)";
+/// inherited) granting full control to them and the system only. What is written in it may be the
+/// account's own, where Windows makes the account the owner of what it creates as administrator. An
+/// owner may always change the rule, so the account's other programs could: the first entry, for the
+/// owner whoever that is, leaves an owner only the reading of the rule. (SIDs written out:
+/// `S-1-3-4` is the owner's rights, `S-1-5-32-544` the Administrators, `S-1-5-18` the system.)
+const ADMIN_FOLDER: &str =
+    "O:S-1-5-32-544D:P(A;OICI;RC;;;S-1-3-4)(A;OICI;FA;;;S-1-5-32-544)(A;OICI;FA;;;S-1-5-18)";
 
 /// The engine's holding area in the administrators' folder `home` ([`super::admin_home`]): what
 /// cleaning moved away, kept for an undo.
@@ -2547,9 +2573,13 @@ pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
         wait: REMOVED_WITHIN,
         given_up: GIVEN_UP,
         settle: SETTLED,
+        step: SETTLED_STEP,
+        look: LOOK,
         pause: PAUSE,
     };
-    let orders = cancel::Orders::read(std::io::stdin(), move || cancel::end_after(limits.given_up));
+    let orders = cancel::Orders::read(std::io::stdin(), move |over| {
+        cancel::end_after(limits.given_up, limits.look, over);
+    });
     let Some(windows) = SystemRestore::start() else {
         say(Helper::Missing);
         return std::process::ExitCode::from(1);
@@ -2579,6 +2609,12 @@ const REMOVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(3 * 6
 /// machines); the rest is room for slower ones.
 const SETTLED: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// What the time between two looks counts for in [`SETTLED`], at most: several times a usual
+/// [`PAUSE`] and read, so only a slow disk needs more looks. One standstill, however long, leaves
+/// twenty seconds in which Windows works, over three times the longest it took: reads that fail
+/// meanwhile count for nothing.
+const SETTLED_STEP: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// How long Windows is given to make a point, wherever a limit has to leave room for it. A slow
 /// test machine took nine minutes once (Windows 10); the rest is room for slower ones.
 const MAKING: std::time::Duration = std::time::Duration::from_secs(12 * 60);
@@ -2589,14 +2625,15 @@ const SHOWN: std::time::Duration = std::time::Duration::from_secs(150);
 
 /// How long a helper has left once it was told to give its point up, or let go, or the app is
 /// gone: for Windows to finish the point ([`MAKING`]), then to find it, and remove a cancelled one.
-/// Then it ends whatever Windows does: Windows drops a point that isn't whole. That must not come
-/// too early: the unfinished point may have cost the last older one, and then none is left.
+/// Then it ends whatever Windows does; one that isn't stuck ends by itself, the time of a last look
+/// ([`LOOK`]) earlier. That must not come too early: Windows then drops a point that isn't whole,
+/// which may have cost the last older one, and none is left. So the time the PC sleeps doesn't
+/// count.
 const GIVEN_UP: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
 // Finding the point, the last read of the list included, leaves Windows its time to finish it.
 const _: () = assert!(
-    GIVEN_UP.as_secs()
-        >= MAKING.as_secs() + SHOWN.as_secs() + SETTLED.as_secs() + SLOW_READ.as_secs()
+    GIVEN_UP.as_secs() >= MAKING.as_secs() + SHOWN.as_secs() + SETTLED.as_secs() + LOOK.as_secs()
 );
 
 /// How long a helper waits for its turn, while an earlier one finishes (a point nobody waits for
@@ -2606,6 +2643,10 @@ const TURN: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 // An earlier point is made, listed, settled and removed.
 const _: () = assert!(TURN.as_secs() >= MAKING.as_secs() + SHOWN.as_secs() + SETTLED.as_secs());
+
+/// The longest one look at System Restore's list can take, with the pause before it.
+const LOOK: std::time::Duration =
+    std::time::Duration::from_secs(SLOW_READ.as_secs() + PAUSE.as_secs());
 
 /// Between two looks at System Restore's list.
 const PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
@@ -2914,13 +2955,24 @@ pub(super) fn secure_folder(path: &Path, rules: &Rules) -> Result<Vec<OwnedHandl
     secure_walk(&Parts::of(path)?, rules)
 }
 
-/// A new folder `name` in the folder `top`, made with its rule in the same call; whatever has the name
+/// The folder the checks start at (`%ProgramData%`) and those above it, checked and held as
+/// [`secure_walk`] does, before anything is made in it: in a link, what is made would be where the link
+/// leads. The last handle is its own.
+pub(super) fn secure_top(rules: &Rules) -> Result<Vec<OwnedHandle>, NotSecure> {
+    let top = Parts::of(&rules.top()?)?;
+    if top.names.is_empty() {
+        let why = "%ProgramData% is a drive, not a folder";
+        return Err(NotSecure::Above(why.to_owned()));
+    }
+    walk_checked(&top, &top, rules)
+}
+
+/// A new folder `name` in the folder open as `top` ([`secure_top`]), made with its rule in the same call; whatever has the name
 /// already is [`ErrorKind::AlreadyExists`].
-pub(super) fn make_new(top: &Path, name: &str, rules: &Rules) -> SysResult<()> {
+pub(super) fn make_new(top: &OwnedHandle, name: &str, rules: &Rules) -> SysResult<()> {
     let what = "the folder couldn't be made";
     let rule = super::Descriptor::of(&rules.make).map_err(|e| io_error(&e, what))?;
-    let top = super::open_dir(top, false).map_err(|e| io_error(&e, what))?;
-    super::open_beneath(&top, OsStr::new(name), Some(&rule))
+    super::open_beneath(top, OsStr::new(name), Some(&rule))
         .map(drop)
         .map_err(|e| io_error(&e, what))
 }
@@ -2994,12 +3046,22 @@ impl std::fmt::Display for NotSecure {
 /// The engine's folder and the ones above it walked, checked and made as
 /// [`System::secure_dir`] says; the handles to hold.
 fn secure_walk(parts: &Parts, rules: &Rules) -> Result<Vec<OwnedHandle>, NotSecure> {
-    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND};
     let top = Parts::of(&rules.top()?)?;
     if top.names.is_empty() || !within(parts, &top) || parts.names.len() == top.names.len() {
         let why = "the engine's folder must be inside %ProgramData%";
         return Err(NotSecure::Above(why.to_owned()));
     }
+    let held = walk_checked(parts, &top, rules)?;
+    if let Some(folder) = held.last() {
+        check_inside(folder, parts, rules)?;
+    }
+    Ok(held)
+}
+
+/// [`secure_walk`]'s way down to `parts`, which is `top` or in it: each folder on it from `top` on
+/// judged, one missing below `top` made. The handles to hold, the last one its own.
+fn walk_checked(parts: &Parts, top: &Parts, rules: &Rules) -> Result<Vec<OwnedHandle>, NotSecure> {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND};
     let make = super::Descriptor::of(&rules.make)
         .map_err(|e| io_error(&e, "the new folder's access rule isn't valid"))?;
     let mut held = Vec::new();
@@ -3067,7 +3129,6 @@ fn secure_walk(parts: &Parts, rules: &Rules) -> Result<Vec<OwnedHandle>, NotSecu
         );
         here = next;
     }
-    check_inside(&here, parts, rules)?;
     Ok(held)
 }
 
@@ -3131,13 +3192,10 @@ fn key_names(key: &RegKey) -> SysResult<Vec<&str>> {
     Ok(names)
 }
 
-/// [`System::raised`], from what Windows says of this process and its account. `one_token`: the
-/// process has the only token of its session. That alone isn't enough: a start by a scheduled
-/// task or from another computer can look so too, on an account whose other programs have fewer
-/// rights. So UAC must be off for the whole computer, or the account be the built-in Administrator.
-fn raised(elevated: Option<bool>, one_token: bool, uac_off: bool, sid: Option<&str>) -> bool {
-    let builtin = sid.is_some_and(|s| s.starts_with("S-1-5-21-") && s.ends_with("-500"));
-    elevated != Some(false) && !(one_token && (uac_off || builtin))
+/// [`System::raised`], from what Windows says of this process. `all_admins`: every program of its
+/// account is an administrator's ([`super::admin_without_split_token`]).
+fn raised(elevated: Option<bool>, all_admins: bool) -> bool {
+    elevated != Some(false) && !all_admins
 }
 
 impl System for Win32System {
@@ -3258,19 +3316,9 @@ impl System for Win32System {
     }
 
     fn raised(&self) -> SysResult<bool> {
-        let uac = RegKey::new(
-            RegRoot::LocalMachine,
-            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
-        );
-        let uac_off = matches!(
-            self.reg_value(&uac, "EnableLUA"),
-            Ok(Some(v)) if v.kind == RegValue::DWORD && v.data == [0; 4]
-        );
         Ok(raised(
             super::is_elevated(),
             super::admin_without_split_token(),
-            uac_off,
-            super::user_sid().as_deref(),
         ))
     }
 

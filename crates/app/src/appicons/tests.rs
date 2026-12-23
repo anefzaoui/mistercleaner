@@ -115,6 +115,15 @@ fn display_icon_variables_expand_in_any_case_and_unknown_ones_stay() {
     assert_eq!(expand("100% sure", &env), "100% sure");
     assert_eq!(expand("%%", &env), "%%");
     assert_eq!(expand("a%systemroot%b", &env), r"aC:\Windowsb");
+    // Within a length: whole, or none.
+    let within = |s: &str, most| expand_within(s, &env, most);
+    assert_eq!(
+        within("a%systemroot%b", 12).as_deref(),
+        Some(r"aC:\Windowsb")
+    );
+    assert_eq!(within("a%systemroot%b", 11), None);
+    assert_eq!(within("%é%", 3).as_deref(), Some("%é%"));
+    assert_eq!(within("%é%", 2), None);
 }
 
 #[test]
@@ -166,6 +175,7 @@ fn everything() -> Fake {
             r"C:\Program Files\Tool\data.cfg",
             r"C:\Program Files\Tool\found.exe",
             r"C:\Program Files\Tool\tool.exe",
+            r"C:\Program Files\Tool\100%.ico",
         ]
         .map(PathBuf::from)
         .into(),
@@ -190,6 +200,11 @@ fn the_resolver_keeps_87s_order() {
     let k = Known {
         name: "Tool".into(),
         kind: Kind::Archiver,
+        // The second one isn't there: left out.
+        files: vec![
+            (p(r"C:\Program Files\Tool\100%.ico"), 3),
+            (p(r"C:\Program Files\Tool\gone.ico"), 0),
+        ],
         display_icon: Some(r#""%ProgramFiles%\Tool\shown.ico",0"#.into()),
         install_location: Some(r#""C:\Program Files\Tool""#.into()),
         exe: Some(r"%ProgramFiles%\Tool\detected.exe".into()),
@@ -214,6 +229,11 @@ fn the_resolver_keeps_87s_order() {
             Source::Extension {
                 profile: p(r"C:\Profile"),
                 id: "abc".into(),
+            },
+            // The files the page judged itself, as they are and with their own number.
+            Source::File {
+                path: p(r"C:\Program Files\Tool\100%.ico"),
+                index: 3,
             },
             // What was found for the item (the detected program, DetectFile), then what names
             // it elsewhere (DisplayIcon, App Paths, the install folder's main program), then the
@@ -737,6 +757,8 @@ fn the_generic_icons_uses_only_shrink() {
             "System Info's built-in devices Windows lists no device for",
             "System Info's network connections Windows lists no device for",
             "System Info's antivirus without a program file",
+            "a startup entry with no icon to read",
+            "Debloat's apps without a picture in their package",
         ],
         "the generic icon uses changed: {GENERIC_USES:#?}"
     );
@@ -1004,7 +1026,7 @@ fn an_extensions_icon_loads_at_the_size_asked() {
 /// administrators'); `cmd` opens no window of its own (`CREATE_NO_WINDOW`), so a test never shows
 /// one.
 #[cfg(windows)]
-fn junction(link: &Path, target: &Path) {
+pub(crate) fn junction(link: &Path, target: &Path) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let made = std::process::Command::new("cmd")

@@ -19,6 +19,7 @@
 //! in its long or short (8.3) form and by its real path (links resolved: a moved profile), and
 //! another account's folder name as `<user>`, in the file and in memory alike.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -88,6 +89,33 @@ struct Shared {
     done: Arc<Done>,
     /// The account folders hidden in every line.
     homes: Homes,
+}
+
+thread_local! {
+    /// This thread holds a log's [`Shared::hand`].
+    static INSIDE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// [`Shared::hand`], held; the thread is marked as [`INSIDE`] until it is dropped.
+struct Held<'a>(MutexGuard<'a, Hand>);
+
+impl std::ops::Deref for Held<'_> {
+    type Target = Hand;
+    fn deref(&self) -> &Hand {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut Hand {
+        &mut self.0
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        INSIDE.set(false);
+    }
 }
 
 struct Hand {
@@ -206,12 +234,25 @@ impl Rolling {
         })
     }
 
-    fn hand(&self) -> MutexGuard<'_, Hand> {
-        self.shared.hand.lock().unwrap_or_else(|e| e.into_inner())
+    /// None when this thread is inside the log already: a panic in there runs the panic hook,
+    /// which logs too, and would wait for its own thread for ever.
+    fn enter(&self) -> Option<Held<'_>> {
+        if INSIDE.get() {
+            return None;
+        }
+        let hand = self.shared.hand.lock().unwrap_or_else(|e| e.into_inner());
+        INSIDE.set(true);
+        Some(Held(hand))
+    }
+
+    #[cfg(test)]
+    fn hand(&self) -> Held<'_> {
+        self.enter().expect("the test isn't inside the log")
     }
 
     /// Wait, up to `within`, until every line handed over so far is written (and the count of
-    /// those dropped). False when it wasn't (the disk held, or the log's thread gone).
+    /// those dropped). False when it wasn't (the disk held, the log's thread gone, or this thread
+    /// inside the log already).
     pub fn flush_within(&self, within: Duration) -> bool {
         let deadline = Instant::now() + within;
         loop {
@@ -219,7 +260,9 @@ impl Rolling {
                 return false;
             }
             let (target, count_waits) = {
-                let mut h = self.hand();
+                let Some(mut h) = self.enter() else {
+                    return false;
+                };
                 // A piece with no end yet is written as it is: nothing logged is held back.
                 if !h.partial.is_empty() {
                     let piece = std::mem::take(&mut h.partial);
@@ -243,9 +286,12 @@ impl Rolling {
         }
     }
 
-    /// The last [`RECENT`] lines logged, oldest first, whether the disk took them or not.
+    /// The last [`RECENT`] lines logged, oldest first, whether the disk took them or not (none for a
+    /// thread inside the log already).
     pub fn recent(&self) -> Vec<String> {
-        self.hand().recent.iter().cloned().collect()
+        self.enter()
+            .map(|h| h.recent.iter().cloned().collect())
+            .unwrap_or_default()
     }
 
     /// Scrub `lines` ([`Homes::scrub`]), keep them among the recent ones, and hand them to the
@@ -352,8 +398,12 @@ impl Write for Rolling {
     /// A `write!` whose formatting panics half way leaves the pieces it wrote waiting: they start
     /// the next line, or a flush writes them. tracing formats an event before it writes it, so
     /// its lines are never cut that way.
+    ///
+    /// A line from inside the log itself (a panic's, in there) is left out.
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let mut h = self.hand();
+        let Some(mut h) = self.enter() else {
+            return Ok(buf.len());
+        };
         h.partial.extend_from_slice(buf);
         if let Some(end) = h.partial.iter().rposition(|&b| b == b'\n') {
             let lines: Vec<u8> = h.partial.drain(..=end).collect();

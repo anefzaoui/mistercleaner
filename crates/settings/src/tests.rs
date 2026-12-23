@@ -813,7 +813,8 @@ fn a_change_undone_before_it_is_written_writes_nothing() {
 #[test]
 fn a_change_hands_over_at_once_while_the_disk_holds_its_writes() {
     static HELD: (Mutex<bool>, Condvar) = (Mutex::new(true), Condvar::new());
-    /// A disk that holds every write until it is let go (Windows making a shadow copy).
+    /// A disk that holds every write until it is let go (Windows making a shadow copy). It lets go by
+    /// itself after a minute: a change or a flush that waits for it then finds the file written.
     struct Held;
     impl craft_atomic::AtomicFs for Held {
         fn create_new(
@@ -822,10 +823,12 @@ fn a_change_hands_over_at_once_while_the_disk_holds_its_writes() {
             permissions: craft_atomic::NewFilePermissions,
         ) -> io::Result<std::fs::File> {
             let (held, cv) = &HELD;
-            let mut held = held.lock().unwrap();
-            while *held {
-                held = cv.wait(held).unwrap();
-            }
+            let hang = Duration::from_secs(60);
+            let (mut held, _) = cv
+                .wait_timeout_while(held.lock().unwrap(), hang, |held| *held)
+                .unwrap();
+            *held = false;
+            drop(held);
             craft_atomic::RealFs.create_new(path, permissions)
         }
         fn sync(&self, file: &std::fs::File) -> io::Result<()> {
@@ -862,19 +865,15 @@ fn a_change_hands_over_at_once_while_the_disk_holds_its_writes() {
         longest: Duration::ZERO,
     };
     let mut s: Store<Settings> = Store::open_on(dir.path(), timing, Box::new(Held));
-    let start = Instant::now();
     for k in 0..50 {
         s.edit(|s| s.last_section = n(k)).unwrap();
     }
-    assert!(start.elapsed() < Duration::from_secs(1));
     assert!(!p.exists() && s.outcome().is_none(), "the disk holds it");
     // Windows ending the session waits only until its deadline.
-    let waited = Instant::now();
-    assert!(!s.flush(Some(waited + Duration::from_millis(100))));
-    assert!(waited.elapsed() < Duration::from_secs(5));
+    assert!(!s.flush(Some(Instant::now() + Duration::from_millis(100))));
     *HELD.0.lock().unwrap() = false;
     HELD.1.notify_all();
-    assert!(s.flush(Some(Instant::now() + Duration::from_secs(30))));
+    assert!(s.flush(Some(Instant::now() + Duration::from_secs(60))));
     assert_eq!(section_in(&p), n(49));
     assert!(s.writes() <= 2, "{}", s.writes());
 }

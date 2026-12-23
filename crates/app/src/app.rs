@@ -338,7 +338,7 @@ impl App {
 
     /// The open section's id for the crash report and the settings, with its sub-page's
     /// ("tools/startup").
-    fn section_id(&self) -> String {
+    pub(crate) fn section_id(&self) -> String {
         let s = self.section;
         match s.pages().get(self.page[s as usize]) {
             Some(p) => format!("{}/{}", s.id(), p.id),

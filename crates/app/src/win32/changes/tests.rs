@@ -1752,37 +1752,23 @@ fn an_emptied_folder_is_deleted_only_while_it_is_empty() {
 }
 
 /// Whether this process has more rights than the account's other programs: only an account all of
-/// whose programs are an administrator's makes an elevated process an equal among them, and what
-/// Windows doesn't say counts as more.
+/// whose programs are an administrator's (win32.rs has the tests of when that is so) makes an
+/// elevated process an equal among them, and what Windows doesn't say counts as more.
 #[test]
 fn more_rights_than_the_accounts_other_programs() {
     let raised = super::raised;
-    let person = Some("S-1-5-21-1-2-3-1001");
-    let builtin = Some("S-1-5-21-1-2-3-500");
     // The usual start, whatever else is so.
-    for uac_off in [false, true] {
-        assert!(!raised(Some(false), true, uac_off, person));
-        assert!(!raised(Some(false), false, uac_off, person));
-    }
-    // Started as administrator by hand.
-    assert!(raised(Some(true), false, false, person));
-    assert!(raised(Some(true), false, true, builtin));
-    // One token only: UAC is off, or it is the built-in Administrator.
-    assert!(!raised(Some(true), true, true, person));
-    assert!(!raised(Some(true), true, false, builtin));
-    // One token for another reason: a scheduled task, another computer, the system itself.
-    assert!(raised(Some(true), true, false, person));
-    assert!(raised(Some(true), true, false, Some("S-1-5-18")));
-    assert!(raised(Some(true), true, false, Some("S-1-5-21-1-2-3-1500")));
-    assert!(raised(Some(true), true, false, None));
-    assert!(raised(None, true, false, person));
+    assert!(!raised(Some(false), false) && !raised(Some(false), true));
+    assert!(raised(Some(true), false));
+    assert!(!raised(Some(true), true));
+    assert!(raised(None, false));
     // And of this very process.
     let now = Win32System::new().raised().unwrap();
     match super::super::is_elevated() {
         Some(false) => assert!(!now),
-        Some(true) if !super::super::admin_without_split_token() => assert!(now),
-        // Which one is right is this computer's own setting: only the cases above tell.
-        other => println!("not checked for this process: elevated {other:?}, one token, {now}"),
+        Some(true) if !super::super::one_token() => assert!(now),
+        Some(true) => assert_eq!(now, !super::super::admin_without_split_token()),
+        None => assert!(now),
     }
 }
 
@@ -1828,4 +1814,34 @@ fn nothing_starts_a_clean_yet() {
         let source = std::fs::read_to_string(&file).expect("source");
         assert_eq!(starts(&source), None, "{}", file.display());
     }
+}
+
+/// Before Windows 10 1809 a read-only mark has to come off before the deletion: it is there again
+/// when Windows refuses that one.
+#[test]
+fn a_folder_that_isnt_deleted_keeps_its_read_only_mark() {
+    let s = scratch();
+    let folder = s.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("new.txt"), b"new").unwrap();
+    let set = |read_only: bool| {
+        let mut rights = std::fs::metadata(&folder).unwrap().permissions();
+        rights.set_readonly(read_only);
+        std::fs::set_permissions(&folder, rights).unwrap();
+    };
+    let read_only = || std::fs::metadata(&folder).unwrap().permissions().readonly();
+    let try_it = || {
+        let parts = super::Parts::of(&folder).unwrap();
+        let (h, _) = super::open_doomed(|how| super::reach(&parts, how)).unwrap();
+        super::mark_deleted_plainly(&h)
+    };
+    for marked in [true, false] {
+        set(marked);
+        try_it().unwrap_err();
+        assert_eq!(read_only(), marked);
+    }
+    std::fs::remove_file(folder.join("new.txt")).unwrap();
+    set(true);
+    try_it().unwrap();
+    assert!(!folder.exists());
 }

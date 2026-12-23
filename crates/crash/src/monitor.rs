@@ -19,7 +19,7 @@ use std::time::Duration;
 use crate::MonitorArgs;
 use crate::dumpfile::{self, ByHandle};
 use crate::loopback::{self, Key, LoopAction};
-use crate::protocol::{Kind, Notes};
+use crate::protocol::{Kind, Notes, Session};
 use crate::report::{self, Made};
 
 /// What the monitor saw, for the report window.
@@ -43,8 +43,10 @@ pub enum Event {
     ServeFailed(String),
     /// The app's connection is gone: `clean` when it closed normally.
     Gone { clean: bool, notes: Notes },
-    /// The app's process is gone, and its connection didn't say how within [`PARENT_GRACE`]: it
-    /// went before it ever connected.
+    /// A connection of the app's went before the monitor read a word from it: a try that didn't
+    /// finish, unless the app's process turns out to be gone too.
+    Unheard,
+    /// The app's process is gone, and its connection didn't say how within [`PARENT_GRACE`].
     ParentGone,
 }
 
@@ -85,6 +87,7 @@ impl loopback::Handler for Handler {
         let kind = notes.dump_kind();
         if let Ok(mut n) = self.notes.lock() {
             n.dump_done();
+            n.exception_lost = None;
         }
         // Written whole: now it gets its `.dmp` name.
         let placed = result.and_then(|(file, staged)| {
@@ -113,6 +116,12 @@ impl loopback::Handler for Handler {
         LoopAction::Continue
     }
 
+    fn on_exception_unreadable(&self, thread: u32) {
+        if let Ok(mut n) = self.notes.lock() {
+            n.exception_lost = Some(thread);
+        }
+    }
+
     fn on_message(&self, kind: u32, buffer: Vec<u8>) {
         self.heard.store(true, Ordering::Release);
         let recovered = kind == crate::protocol::kind::RECOVERED;
@@ -134,9 +143,10 @@ impl loopback::Handler for Handler {
         // A connection that went before saying anything is a try that didn't finish, not the
         // app leaving: the app's next try connects, and leaving here would leave it no one to
         // connect to. (An app that died before it said anything is seen gone by the watch on
-        // its process.)
+        // its process: [`Event::Unheard`], then [`Event::ParentGone`].)
         if num_clients == 0 && !self.heard.load(Ordering::Acquire) {
             tracing::info!("crash monitor: a connection went before it said anything");
+            self.send(Event::Unheard);
             return LoopAction::Continue;
         }
         if num_clients == 0 {
@@ -176,8 +186,8 @@ pub fn serve(
 }
 
 /// How long the monitor waits, once the app's process is gone, for its connection to say how it
-/// ended (a connection closes a moment after its process). Past it the app went before it ever
-/// connected, and the monitor leaves without a report.
+/// ended (a connection closes a moment after its process). Past it the app went before it said
+/// anything: one that had connected leaves a report, one that never did leaves none.
 pub const PARENT_GRACE: Duration = Duration::from_secs(8);
 
 /// How the monitor's watch ended.
@@ -214,11 +224,13 @@ pub enum Outcome {
 /// `hold` can ask whether the app still has its end of it open. The process is held for the whole
 /// watch: every try of every dump is then of that process, whatever becomes of its id. When it
 /// can't be held, dumps are refused, and reports are made without one. `files`: the app's calls into
-/// Windows for a dump's file.
+/// Windows for a dump's file. `about`: what this program can say of the app, for the report of one
+/// that ended before it said it.
 pub fn watch(
     m: &MonitorArgs,
     hold: impl FnOnce(u32) -> std::io::Result<OwnedHandle>,
     files: ByHandle,
+    about: impl FnOnce() -> Session,
 ) -> Outcome {
     watch_with(
         m,
@@ -227,6 +239,7 @@ pub fn watch(
         std::io::stdin(),
         std::io::stdout(),
         PARENT_GRACE,
+        about,
     )
 }
 
@@ -239,6 +252,7 @@ fn watch_with(
     mut parent: impl Read + Send + 'static,
     mut app: impl Write + Send + 'static,
     grace: Duration,
+    about: impl FnOnce() -> Session,
 ) -> Outcome {
     // Where the reports go, held from now on: with nowhere to write there is nothing to watch for.
     match crate::place::made(&crashes_dir(&m.data)) {
@@ -288,6 +302,13 @@ fn watch_with(
     if let Err(e) = watching {
         tracing::warn!("crash monitor: the app's process isn't watched ({e})");
     }
+    until_over(m, rx, about)
+}
+
+/// What the watch comes to, from its events in the order they came. `about` as [`watch`]'s.
+fn until_over(m: &MonitorArgs, rx: Receiver<Event>, about: impl FnOnce() -> Session) -> Outcome {
+    // The app connected, and that connection went before a word from it was read.
+    let mut unheard = false;
     loop {
         match rx.recv() {
             Ok(Event::Dump { path, kind, notes }) => {
@@ -319,6 +340,21 @@ fn watch_with(
                     return Outcome::Exited(Box::new(made));
                 }
                 return Outcome::Closed;
+            }
+            Ok(Event::Unheard) => unheard = true,
+            // Its first message can be lost with it when it ends right after it connected: Windows
+            // may drop what a process that ends has sent and the other side hasn't read yet.
+            Ok(Event::ParentGone) if unheard => {
+                let notes = Notes {
+                    session: Some(about()),
+                    ..Default::default()
+                };
+                let made = report::make(None, Kind::Exit, notes, &m.data, &[]);
+                tracing::warn!(
+                    "Mister Cleaner ended right after it connected: {}",
+                    made.path.display()
+                );
+                return Outcome::Exited(Box::new(made));
             }
             Ok(Event::ParentGone) => {
                 tracing::info!("crash monitor: the app went before it connected");

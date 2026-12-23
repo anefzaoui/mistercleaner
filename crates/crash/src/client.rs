@@ -119,7 +119,10 @@ impl Reporter {
             .arg("--parent")
             .arg(std::process::id().to_string())
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
+            .stdout(Stdio::piped())
+            // Never this process's own: it may be no open handle (a windowed program started from
+            // a command prompt on Windows 7), and Windows then refuses to start the monitor.
+            .stderr(Stdio::null());
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -240,6 +243,10 @@ impl Reporter {
                         // monitor like a fresh app that is about to die.
                         return false;
                     }
+                    // First of all, as Windows may end the app at any moment now.
+                    if kept.ending {
+                        Self::send_json(&client, kind::ENDING, &true);
+                    }
                     if let Some(s) = &kept.session {
                         Self::send_json(&client, kind::SESSION, s);
                     }
@@ -247,7 +254,13 @@ impl Reporter {
                         Self::send_json(&client, kind::STATE, s);
                     }
                     let _ = self.client.set(client);
+                    let ending = kept.ending;
                     drop(kept);
+                    // In before the system ends the process. Not under the lock: a monitor that
+                    // hangs now would hold back what Windows says next as well.
+                    if ending && let Some(client) = self.client.get() {
+                        let _ = client.ping();
+                    }
                     tracing::info!(
                         "crash monitor {} listening, {} ms after start",
                         self.monitor_pid().unwrap_or_default(),

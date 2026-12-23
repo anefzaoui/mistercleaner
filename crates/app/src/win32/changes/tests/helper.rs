@@ -29,8 +29,9 @@ const READY: &str = "the played helper runs";
 /// Says where the shared folder is, to a test program that is to be the helper.
 const FOLDER: &str = "MCL_PLAYED_HELPER";
 const LONG: Duration = Duration::from_secs(3600);
-/// No helper of these tests needs as long; a test that waits so long has failed.
-const HANGS: Duration = Duration::from_secs(20);
+/// No helper of these tests needs as long, on a busy computer either (starting one can take many
+/// seconds there); a test that waits so long has failed.
+const HANGS: Duration = Duration::from_secs(60);
 
 const fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
@@ -61,6 +62,8 @@ const PLAY: Play = Play {
         wait: LONG,
         given_up: LONG,
         settle: ms(100),
+        step: LONG,
+        look: ms(1000),
         pause: ms(20),
     },
     number: 8,
@@ -150,6 +153,11 @@ fn played_helper() {
     let Some(folder) = std::env::var_os(FOLDER).map(PathBuf::from) else {
         return;
     };
+    // Nobody reads its error output: what it dies of is told in the folder.
+    let told = folder.join("panic");
+    std::panic::set_hook(Box::new(move |what| {
+        let _ = std::fs::write(&told, what.to_string());
+    }));
     let play = std::fs::read_to_string(folder.join("play")).unwrap();
     let mut lines = play.lines();
     let lock = lines.next().unwrap();
@@ -160,6 +168,8 @@ fn played_helper() {
         wait: ms(next()),
         given_up: ms(next()),
         settle: ms(next()),
+        step: ms(next()),
+        look: ms(next()),
         pause: ms(next()),
     };
     let begin = ms(next());
@@ -172,7 +182,9 @@ fn played_helper() {
         let _ = out.flush();
     };
     say(&format!("\n{READY}"));
-    let orders = Orders::read(std::io::stdin(), move || end_after(limits.given_up));
+    let orders = Orders::read(std::io::stdin(), move |over| {
+        end_after(limits.given_up, limits.look, over);
+    });
     let windows = Shared {
         folder,
         number,
@@ -230,7 +242,9 @@ impl Computer {
     fn start(&self, play: &Play) -> SysResult<Started> {
         let l = &play.limits;
         let mut lines = vec![self.lock.clone()];
-        let times = [l.turn, l.linger, l.wait, l.given_up, l.settle, l.pause];
+        let times = [
+            l.turn, l.linger, l.wait, l.given_up, l.settle, l.step, l.look, l.pause,
+        ];
         lines.extend(times.map(|t| t.as_millis().to_string()));
         lines.push(play.begin.as_millis().to_string());
         lines.push(play.end_status.to_string());
@@ -264,13 +278,35 @@ impl Computer {
         }
     }
 
-    /// Waits for the event `what`.
+    /// Waits for the event `what`; no longer than there is a helper it can come from.
     fn until(&self, what: &str) {
         let started = Instant::now();
-        while !events(&self.folder).iter().any(|e| e == what) {
-            assert!(started.elapsed() < HANGS, "{what} never came");
+        loop {
+            // Asked first: what a helper did before it ended is there by then.
+            let ended = self.all_ended();
+            let events = events(&self.folder);
+            if events.iter().any(|e| e == what) {
+                return;
+            }
+            if let Some(codes) = ended {
+                let why = std::fs::read_to_string(self.folder.join("panic")).unwrap_or_default();
+                panic!("no {what} after {events:?}: ended with {codes:?} {why}");
+            }
+            assert!(
+                started.elapsed() < HANGS,
+                "{what} never came after {events:?}"
+            );
             std::thread::sleep(ms(5));
         }
+    }
+
+    /// The exit codes of the helpers started, once none of them runs.
+    fn all_ended(&self) -> Option<Vec<u32>> {
+        let count = self.helpers.lock().unwrap().len();
+        let codes: Option<Vec<u32>> = (0..count)
+            .map(|n| self.ends_within(n, Duration::ZERO))
+            .collect();
+        codes.filter(|codes| !codes.is_empty())
     }
 
     /// `BEGIN_SYSTEM_CHANGE` is over now, however long it was to take.
@@ -489,11 +525,17 @@ fn a_cancelled_point_is_still_finished_then_removed() {
         s.spawn(|| {
             // Once the app has read that Windows is asked.
             let started = Instant::now();
-            while progress.stage() != RunStage::Making && started.elapsed() < HANGS {
+            while progress.stage() != RunStage::Making
+                && pc.all_ended().is_none()
+                && started.elapsed() < HANGS
+            {
                 std::thread::sleep(ms(5));
             }
+            let stage = progress.stage();
+            // In every case, or the others would wait for it.
             progress.cancel();
             pc.go_on();
+            assert_eq!(stage, RunStage::Making);
         });
         pc.asked(&play, &WAITS, &progress, &|| Ok(pc.list()))
     });
@@ -529,7 +571,8 @@ fn a_listed_point_ends_its_helper_at_once() {
 }
 
 /// The helper's own end: Windows never comes back, or never lists the point. The app gone, it ends
-/// all the same, and the next helper has its turn.
+/// all the same, and the next helper has its turn. One that isn't stuck in Windows ends by itself a
+/// look earlier, and its last word is that its point is left to Windows.
 #[test]
 fn a_helper_windows_keeps_waiting_ends_by_itself() {
     let hangs = Play {
@@ -541,22 +584,34 @@ fn a_helper_windows_keeps_waiting_ends_by_itself() {
         ..PLAY
     };
     for (play, by_itself) in [(hangs, false), (never_listed, true)] {
-        let given_up = ms(1500);
+        // The one that ends by itself has time to, however busy the computer is.
+        let (given_up, look) = match by_itself {
+            true => (HANGS + ms(1500), HANGS),
+            false => (ms(1500), ms(500)),
+        };
         let limits = Limits {
             given_up,
+            look,
             ..PLAY.limits
         };
         let play = Play { limits, ..play };
         let pc = Computer::new();
-        let app = pc.start(&play).unwrap();
+        let Started { input, said, .. } = pc.start(&play).unwrap();
         pc.until("begin");
         let gone = Instant::now();
-        drop(app);
-        // It is ended (3), or has stopped looking for its point in the same moment (0).
+        drop(input);
+        let last = by_itself.then(|| lines(said).last());
         let code = pc.ends_within(0, HANGS);
-        assert!(code == Some(3) || by_itself && code == Some(0), "{code:?}");
+        assert_eq!(code, Some(if by_itself { 0 } else { 3 }));
         let took = gone.elapsed();
-        assert!(took >= given_up - ms(100), "{took:?}: too early");
+        assert!(took >= ms(1400), "{took:?}: too early");
+        if let Some(last) = last {
+            let left = Helper::Left {
+                sequence: 8,
+                status: 0,
+            };
+            assert_eq!(last, Some(left));
+        }
         // It let go of its turn.
         let next = Play {
             limits: Limits {

@@ -2,6 +2,8 @@
 
 use egui::{Rect, Ui, pos2, vec2};
 
+pub mod startup;
+
 use super::{bottom_bar, heading};
 use crate::list::{self, BarShow, Geometry, List, ListState};
 use crate::nav::Page;
@@ -22,13 +24,6 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
             ("Installed Version", 130.0),
             ("Latest Version", 130.0),
             ("Publisher", 150.0),
-        ],
-        "startup" => &[
-            ("Enabled", 70.0),
-            ("Key", 110.0),
-            ("Program", 200.0),
-            ("Publisher", 150.0),
-            ("File", 230.0),
         ],
         "plugins" => &[
             ("Enabled", 70.0),
@@ -98,7 +93,6 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
     let label = match pg.id {
         "uninstall" => "Uninstall",
         "updater" => "Update",
-        "startup" => "Disable",
         "plugins" => "Disable",
         "analyzer" | "duplicates" => "Search",
         "restore" => "Remove",
