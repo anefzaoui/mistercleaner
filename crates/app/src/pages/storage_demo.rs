@@ -1,17 +1,73 @@
 //! A made-up PC's drives for the Storage page's published screenshots
 //! (`MCL_FACTS_DEMO=storage`, debug and `dev` builds): the drives of the PC a shot is taken on
-//! are nobody else's business.
+//! are nobody else's business. With `bitlocker` as well (or alone), the made-up PC has a volume
+//! for each thing its BitLocker row can say, more than one PC ever shows at once.
 
 use std::sync::Arc;
 
+use mcl_sysinfo::os::Encryption;
 use mcl_sysinfo::storage::*;
 use mcl_sysinfo::storage_decode::*;
 
 const GB: u64 = 1_000_000_000;
 const MIB: u64 = 1 << 20;
 
+fn named(state: &str) -> bool {
+    std::env::var("MCL_FACTS_DEMO").is_ok_and(|v| v.split(',').any(|p| p.trim() == state))
+}
+
 pub fn asked_for() -> bool {
-    std::env::var("MCL_FACTS_DEMO").is_ok_and(|v| v.split(',').any(|p| p.trim() == "storage"))
+    named("storage") || named("bitlocker")
+}
+
+/// What the page shows of the made-up PC.
+pub fn shown() -> Snapshot {
+    let mut s = snapshot();
+    if named("bitlocker") {
+        s.volumes = Ok(bitlocker_states());
+    }
+    s
+}
+
+/// A volume for each answer, and for each reason there is none.
+fn bitlocker_states() -> Vec<Volume> {
+    let state = |protection, conversion, method| {
+        Ok(Encryption {
+            protection: Some(protection),
+            conversion,
+            method,
+            ..Encryption::default()
+        })
+    };
+    let all = [
+        state(1, Some(1), Some(6)),
+        state(0, Some(0), None),
+        state(0, Some(2), Some(6)),
+        state(0, Some(1), Some(6)),
+        state(2, None, None),
+        Err(Why::Reading),
+        Err(Why::AsAdmin),
+        Err(Why::TimedOut),
+        Err(Why::AllFailed),
+        Err(Why::AllNotAsked),
+        Err(Why::AllAsleep),
+        Err(Why::AllNotOpen),
+        Err(Why::SlowList),
+        Err(Why::Missing),
+        Err(Why::LeftOut),
+        Err(Why::Refused),
+    ];
+    let one = |(n, bitlocker): (u8, Fact<Encryption>)| Volume {
+        bitlocker,
+        ..volume(
+            n + 1,
+            &[&format!(r"{}:\", char::from(b'C' + n))],
+            "Sample",
+            &[(1, MIB + u64::from(n) * 200 * GB, 200 * GB)],
+            120 * GB,
+        )
+    };
+    (0..).zip(all).map(one).collect()
 }
 
 fn text(s: &str) -> Option<String> {
@@ -94,6 +150,8 @@ fn volume(id: u8, mounts: &[&str], label: &str, extents: &[(u32, u64, u64)], fre
             cluster: Some(4096),
         }),
         dirty: Err(Why::NeedsAdmin),
+        // The USB drives below keep it from being asked, administrator or not.
+        bitlocker: Err(Why::AllNotAsked),
         asleep: false,
         windows: mounts.first() == Some(&r"C:\"),
     }
@@ -229,6 +287,7 @@ pub fn snapshot() -> Snapshot {
         )
     };
     let mut asleep = volume(5, &[r"G:\"], "", &[(3, MIB, 2000 * GB)], 0);
+    asleep.bitlocker = Err(Why::NotAsked);
     asleep.asleep = true;
     (asleep.info, asleep.space) = (Err(Why::Asleep), Err(Why::Asleep));
     let idle = |disk| work(disk, 0.0, 0.0, 0.0);
@@ -248,6 +307,7 @@ pub fn snapshot() -> Snapshot {
     let mut nvme = device(0, "Standard NVM Express Controller");
     (nvme.link, nvme.link_max) = (Some((4, 4)), Some((4, 4)));
     let mut card = volume(4, &[r"F:\"], "", &[(2, 0, 0)], 0);
+    card.bitlocker = Err(Why::NotAsked);
     card.device = VolumeDevice {
         removable: true,
         ..VolumeDevice::default()
