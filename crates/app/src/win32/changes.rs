@@ -467,7 +467,7 @@ fn verify(
     let Some(id) = identity(h)? else {
         return Err(changed("its file system gives no stable identity"));
     };
-    if id.volume != expected.volume || id.id != expected.id {
+    if !id.same(&expected) {
         return Err(changed("another file or folder is there now"));
     }
     if single && id.links > 1 {
