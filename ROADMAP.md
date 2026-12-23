@@ -76,6 +76,7 @@ changelog says.
     - ✅ What the crash monitor keeps to is tested on the built program itself; the app is told from any other process by its open pipe, not by the clock; a report without a snapshot says why, and no empty file is left ([#72](https://github.com/anefzaoui/mistercleaner/issues/72), [#106](https://github.com/anefzaoui/mistercleaner/issues/106))
     - ✅ The crash tests no longer depend on how busy the computer is: a program is dumped once it runs, and the tries to reach the monitor are told by the waits asked for, not by a clock ([#100](https://github.com/anefzaoui/mistercleaner/issues/100))
     - ✅ A snapshot gets its name only once it is whole: one cut short, by a full disk or by the monitor being ended, leaves no file, and the log says when the crash monitor has ended before the app ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
+    - ✅ On Windows 7 the crash monitor starts too when Mister Cleaner is started from a command prompt or a batch file ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
   - ✅ Wired into the app: data folder (hardened), single instance, the log ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
