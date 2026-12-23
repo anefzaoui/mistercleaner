@@ -27,6 +27,8 @@ pub mod message;
 pub mod network;
 /// What the Tools pages' lists ask Windows (#22), in a file of its own too.
 pub mod programs;
+/// One time limit for the file steps of a start.
+pub mod limit;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
 
@@ -8346,12 +8348,12 @@ pub(crate) mod tests {
 
     /// A program's oplock on a file or a folder, never given up while this lives: Windows makes
     /// whoever would break it wait for the holder's answer, for ever unless they asked not to.
-    struct Oplock(Option<std::os::windows::io::OwnedHandle>);
+    pub(crate) struct Oplock(Option<std::os::windows::io::OwnedHandle>);
 
     impl Oplock {
         /// On `path`, opened with `access` and shared as `share`; `level`: what the holder keeps
         /// (1 reading, 2 its handle, 4 writing).
-        fn on(path: &std::path::Path, access: u32, share: u32, level: u32) -> Oplock {
+        pub(crate) fn on(path: &std::path::Path, access: u32, share: u32, level: u32) -> Oplock {
             use std::os::windows::fs::OpenOptionsExt;
             use std::os::windows::io::{AsRawHandle, OwnedHandle};
             use windows_sys::Win32::Foundation::ERROR_IO_PENDING;
@@ -8409,7 +8411,7 @@ pub(crate) mod tests {
 
         /// What `f` gives while the oplock is held. A wait that has no end fails the test instead
         /// of hanging it: after 60 s the oplock is given up, which ends the wait.
-        fn held_while<T: Send>(mut self, what: &str, f: impl FnOnce() -> T + Send) -> T {
+        pub(crate) fn held_while<T: Send>(mut self, what: &str, f: impl FnOnce() -> T + Send) -> T {
             std::thread::scope(|s| {
                 let start = std::time::Instant::now();
                 let work = s.spawn(f);
@@ -8443,8 +8445,8 @@ pub(crate) mod tests {
         have
     }
 
-    const ALL: u32 = 7;
-    const READING: u32 = 0x8000_0000;
+    pub(crate) const ALL: u32 = 7;
+    pub(crate) const READING: u32 = 0x8000_0000;
 
     /// A program that keeps an oplock on the person's settings can't make a start as administrator
     /// wait: the file is said to be open elsewhere.
