@@ -460,6 +460,54 @@ fn explained(
     Ok(())
 }
 
+#[test]
+fn only_what_a_cut_explains_may_be_left_over() {
+    let key = |i: usize| {
+        Some(RegTree {
+            name: format!("k{i}"),
+            values: vec![NamedValue {
+                name: "number".to_owned(),
+                value: RegValue::sz(&i.to_string()),
+            }],
+            ..RegTree::default()
+        })
+    };
+    let before: Vec<Option<RegTree>> = (0..=KEYS).map(key).collect();
+    let copy = |i: usize| serde_json::to_vec(&before[i]).unwrap();
+    let cut = Some(&End::Interrupted);
+    let ask = |name: &str, bytes: &[u8], end, last, now: &[Option<RegTree>]| {
+        explained(name, bytes, end, last, &before, now)
+    };
+    // Keys were just saved, and the cut came before the first line, or between two lines.
+    assert_eq!(ask("1.key.json", &copy(0), cut, 0, &before), Ok(()));
+    assert_eq!(ask("9.key.json", &copy(8), cut, 8, &before), Ok(()));
+    assert_eq!(ask("9.key.tmp", b"", cut, 8, &before), Ok(()));
+
+    // The batch came to its end, or has none: no cut fell into it.
+    for end in [Some(&End::Complete), Some(&End::Stopped), None] {
+        assert!(ask("9.key.json", &copy(8), end, 8, &before).is_err());
+        assert!(ask("9.key.tmp", b"", end, 8, &before).is_err());
+    }
+    // A line further on is there, so this one's was too.
+    assert!(ask("8.key.json", &copy(7), cut, 8, &before).is_err());
+    assert!(ask("8.key.tmp", b"", cut, 9, &before).is_err());
+    // Its key is gone, or has another value.
+    for other in [None, key(99)] {
+        let mut now = before.clone();
+        now[8] = other;
+        assert!(ask("9.key.json", &copy(8), cut, 8, &now).is_err());
+        assert!(ask("9.key.tmp", b"", cut, 8, &now).is_err());
+    }
+    // Not a whole copy, another key's, a number no key has, or something else.
+    assert!(ask("9.key.json", &copy(8)[..9], cut, 8, &before).is_err());
+    assert!(ask("9.key.json", &copy(7), cut, 8, &before).is_err());
+    assert!(ask("41.key.json", &copy(40), cut, 8, &before).is_err());
+    assert!(ask("0.key.json", &copy(0), cut, 0, &before).is_err());
+    for name in ["9", "9.key", "x.key.json", ".key.json", "9.key.json.old"] {
+        assert!(ask(name, &copy(8), cut, 8, &before).is_err(), "{name}");
+    }
+}
+
 /// Whether what a change emptied or removed is held whole, told from the loop's own numbers.
 fn whole_in(change: &Change, holding: &Path, keys: &[Option<RegTree>]) -> bool {
     let held = contents_below(holding);
