@@ -39,7 +39,7 @@ mod scrollbar;
 mod selection;
 mod sort;
 
-pub use access::describe;
+pub use access::{describe, off};
 pub use dev::dev;
 pub use header::{
     CHEVRON_ROOM, Cell, Column, Look, bounds, header, header_cells, header_id, paint_header,
