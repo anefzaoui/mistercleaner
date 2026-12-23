@@ -93,7 +93,15 @@ fn ask_for_dump(client: &Client, app: u32) -> std::io::Result<()> {
 }
 
 /// Wait for `monitor` to leave by itself, once its report is written: the report.
-fn report_of(mut monitor: Started, data: &Path) -> String {
+fn report_of(monitor: Started, data: &Path) -> String {
+    leaves(monitor);
+    let reports = files(data, "txt");
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    std::fs::read_to_string(&reports[0]).unwrap()
+}
+
+/// Wait for `monitor` to leave by itself.
+fn leaves(mut monitor: Started) {
     let limit = Instant::now() + Duration::from_secs(60);
     let ended = loop {
         if let Some(status) = monitor.0.try_wait().unwrap() {
@@ -103,9 +111,35 @@ fn report_of(mut monitor: Started, data: &Path) -> String {
         std::thread::sleep(Duration::from_millis(50));
     };
     assert!(ended.success(), "{ended}");
-    let reports = files(data, "txt");
-    assert_eq!(reports.len(), 1, "{reports:?}");
-    std::fs::read_to_string(&reports[0]).unwrap()
+}
+
+/// An app that Windows ended with the session leaves no report, also when the monitor never read
+/// that over its connection; one that said nothing leaves its report.
+#[test]
+fn the_end_of_the_session_is_no_unexplained_exit() {
+    for said in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let app = app();
+        let (monitor, mut pipe, client) = watching(&data, app.0.id());
+        let session = mcl_crash::protocol::Session::default();
+        client
+            .send_message(kind::SESSION, serde_json::to_vec(&session).unwrap())
+            .unwrap();
+        client.ping().unwrap();
+        if said {
+            pipe.write_all(&[mcl_crash::protocol::pipe::ENDING])
+                .unwrap();
+        }
+        drop((client, pipe));
+        if said {
+            leaves(monitor);
+            assert!(files(&data, "txt").is_empty(), "a report of a sign-out");
+        } else {
+            report_of(monitor, &data);
+        }
+    }
 }
 
 /// While the monitor runs its folders can't be moved away, for another to take their place; and it
