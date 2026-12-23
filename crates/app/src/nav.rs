@@ -7,16 +7,18 @@ pub enum Section {
     Custom,
     Registry,
     Tools,
+    Debloat,
     SysInfo,
     Options,
 }
 
 impl Section {
-    pub const ALL: [Section; 6] = [
+    pub const ALL: [Section; 7] = [
         Section::Health,
         Section::Custom,
         Section::Registry,
         Section::Tools,
+        Section::Debloat,
         Section::SysInfo,
         Section::Options,
     ];
@@ -27,6 +29,7 @@ impl Section {
             Section::Custom => "custom",
             Section::Registry => "registry",
             Section::Tools => "tools",
+            Section::Debloat => "debloat",
             Section::SysInfo => "sysinfo",
             Section::Options => "options",
         }
@@ -38,6 +41,7 @@ impl Section {
             Section::Custom => "Custom Clean",
             Section::Registry => "Registry",
             Section::Tools => "Tools",
+            Section::Debloat => "Debloat",
             Section::SysInfo => "System Info",
             Section::Options => "Options",
         }
@@ -48,13 +52,14 @@ impl Section {
     }
 
     /// Whether a page of the section asks this PC's devices something when it is shown: System
-    /// Info's Summary and Storage pages ask the drives while they show. A start never opens such
-    /// a section by itself ([`reopened`]): a drive that is failing or asleep is asked only when
-    /// the person goes there. No `_` arm: a new section has to answer, and so has a section whose
-    /// pages come to ask.
+    /// Info's Summary and Storage pages ask the drives while they show, and Debloat's Apps page
+    /// reads every Store app's folder, on whichever drive it is, for its size. A start never opens
+    /// such a section by itself ([`reopened`]): a drive that is failing or asleep is asked only
+    /// when the person goes there. No `_` arm: a new section has to answer, and so has a section
+    /// whose pages come to ask.
     pub fn asks_devices(self) -> bool {
         match self {
-            Section::SysInfo => true,
+            Section::SysInfo | Section::Debloat => true,
             Section::Health
             | Section::Custom
             | Section::Registry
@@ -67,6 +72,7 @@ impl Section {
     pub fn pages(self) -> &'static [Page] {
         match self {
             Section::Tools => TOOLS,
+            Section::Debloat => DEBLOAT,
             Section::Options => OPTIONS,
             Section::SysInfo => SYSINFO,
             _ => &[],
@@ -112,6 +118,24 @@ pub const TOOLS: &[Page] = &[
     p("duplicates", "Duplicate Finder"),
     p("restore", "System Restore"),
     p("wiper", "Drive Wiper"),
+];
+
+/// The 13 pages agreed on #143 (docs/debloat.md), in its order. Their ids stay when a label
+/// changes. Apps is built; the others say what they will hold (pages/debloat.rs).
+pub const DEBLOAT: &[Page] = &[
+    p("apps", "Apps"),
+    p("components", "Windows Components"),
+    p("privacy", "Privacy"),
+    p("ai", "AI Features"),
+    p("programs", "Edge and Others"),
+    p("updates", "Update Settings"),
+    p("performance", "Performance"),
+    p("services", "Services and Tasks"),
+    p("network", "Network"),
+    p("security", "Security"),
+    p("taskbar", "Taskbar and Start"),
+    p("explorer", "File Explorer"),
+    p("desktop", "Desktop and Input"),
 ];
 
 pub const OPTIONS: &[Page] = &[
