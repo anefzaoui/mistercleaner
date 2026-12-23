@@ -153,8 +153,13 @@ impl System for FakePc {
     fn app_path(&self, exe: &str) -> Option<String> {
         self.app_paths.get(&exe.to_lowercase()).cloned()
     }
-    fn exes_in(&self, _: &Path) -> Vec<(PathBuf, u64)> {
-        Vec::new()
+    fn exes_in(&self, dir: &Path) -> Vec<(PathBuf, u64)> {
+        let names = self.names_in(dir).unwrap_or_default();
+        names
+            .into_iter()
+            .filter(|n| n.ends_with(".exe"))
+            .map(|n| (dir.join(n), 1))
+            .collect()
     }
     fn local_drive(&self, letter: char) -> bool {
         letter.is_ascii_alphabetic() && !self.network.contains(&letter)
@@ -184,12 +189,16 @@ impl Pc for FakePc {
             .collect())
     }
     fn keys(&self, hive: Hive, key: &str) -> Result<Vec<String>, String> {
+        if self.refused.iter().any(|(h, k)| *h == hive && k == key) {
+            return Err("access denied".into());
+        }
         let under = format!("{}\\", key.to_lowercase());
         let mut out: Vec<String> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for (h, k, _) in &self.values {
             if *h == hive && k.to_lowercase().starts_with(&under) {
                 let name = k[under.len()..].split('\\').next().unwrap().to_string();
-                if !out.contains(&name) {
+                if seen.insert(name.clone()) {
                     out.push(name);
                 }
             }
