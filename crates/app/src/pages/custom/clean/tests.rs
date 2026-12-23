@@ -553,6 +553,27 @@ fn a_list_that_cannot_be_read_keeps_what_was_done() {
     }
 }
 
+/// While the list is asked for again its button stays, and asks once: the keys keep their place.
+#[test]
+fn the_button_stays_while_the_list_is_asked_for_again() {
+    let mut h = Harness::fresh(State::Unread);
+    h.click("Past cleans");
+    h.click_text("212");
+    h.click("Undo");
+    h.says("The list of cleans couldn't be read.");
+    h.demo.borrow_mut().late = true;
+    h.click("Past cleans");
+    h.says("Reading the list of cleans...");
+    let asked = h.orders();
+    h.click("Past cleans");
+    assert_eq!(h.orders(), asked, "one is on its way");
+    h.click("Back");
+    assert!(h.button("Past cleans").is_some());
+    h.answer(0);
+    h.click("Past cleans");
+    h.says("can be undone");
+}
+
 /// The first list that can't be read: the button is there, and asks again.
 #[test]
 fn a_first_list_that_cannot_be_read_is_asked_for_again() {

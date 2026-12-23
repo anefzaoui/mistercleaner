@@ -71,7 +71,7 @@ pub struct Clean {
     /// The undo or deletion under way, and the order for the list of cleans; 0 for none.
     work: u64,
     past_asked: u64,
-    /// Why the list of cleans couldn't be read; the old one is gone then.
+    /// Why the list of cleans couldn't be read, until there is a new one; the old one is gone.
     unread: Option<Failed>,
 }
 
@@ -96,7 +96,6 @@ impl Clean {
     }
 
     fn ask_past(&mut self) {
-        self.unread = None;
         self.past_asked = self.order(|c, n| c.ask_past(n));
     }
 
@@ -169,6 +168,7 @@ impl Clean {
                 }
                 News::Past(p) if order == self.past_asked => {
                     self.past_asked = 0;
+                    self.unread = None;
                     self.past = p;
                     self.past_table.changed();
                     // What is asked is asked of the list as it is.
@@ -229,12 +229,15 @@ impl Clean {
         match act {
             Act::Back if self.files.is_some() => self.files = None,
             Act::Back => self.view = View::Analyze,
-            Act::Past if self.unread.is_some() && matches!(self.view, View::Past { .. }) => {
-                self.ask_past();
-            }
             Act::Past => {
                 if self.unread.is_some() {
-                    self.ask_past();
+                    if self.past_asked == 0 {
+                        self.ask_past();
+                    }
+                    // What was done stays said.
+                    if matches!(self.view, View::Past { .. }) {
+                        return;
+                    }
                 }
                 self.view = View::Past {
                     said: Vec::new(),
@@ -309,8 +312,8 @@ impl Clean {
                 View::Deleting => at_work(ui, p, "Deleting for good...", &progress),
                 View::Past { said, cut } => {
                     let list = match &self.unread {
+                        _ if self.past_asked > 0 => Listed::Old(&self.past),
                         Some(why) => Listed::Unread(why),
-                        None if self.past_asked > 0 => Listed::Old(&self.past),
                         None => Listed::True(&self.past),
                     };
                     past::list(ui, p, said, cut, &list, &mut self.past_table)
