@@ -8,6 +8,7 @@ use crate::text::{low, program_paths};
 use crate::{Listed, Pc, There, Unread};
 
 /// A 64-bit Windows with nothing on it but its own folders.
+#[derive(Clone)]
 pub struct FakePc {
     /// By the key's identity: its own name, and its values.
     keys: BTreeMap<String, (RegKey, Vec<NamedValue>)>,
@@ -101,6 +102,13 @@ impl FakePc {
     /// Takes a key away with all under it.
     pub fn remove(&mut self, key: &RegKey) {
         self.keys.retain(|_, (k, _)| !k.is_within(key));
+    }
+
+    /// Takes a value away.
+    pub fn remove_value(&mut self, key: &RegKey, name: &str) {
+        if let Some((_, values)) = self.keys.get_mut(&key.id()) {
+            values.retain(|v| v.name != name);
+        }
     }
 
     /// The key can't be read.

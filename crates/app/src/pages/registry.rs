@@ -1,7 +1,8 @@
 //! Registry: the kinds of issues to look for (left), and the issues found (right), in the
-//! reference's layout (docs/spec/registry.md). It only looks: Fix is off until each fix has its
-//! backup and its undo (#20). Positions are client-area pixels (the content area starts at x 106,
+//! reference's layout (docs/spec/registry.md). Fixing them is in [`fix`]. Positions are client-area pixels (the content area starts at x 106,
 //! y 60), measured from the reference.
+
+mod fix;
 
 use std::time::{Duration, Instant};
 
@@ -92,6 +93,7 @@ pub struct State {
     /// What became of the last "Save to text file".
     saved: Option<String>,
     account: Option<String>,
+    fixing: fix::Fix,
     /// A test build that wasn't told what to show: it says that the PC is made up.
     made_up: bool,
     /// Whether the development switches were read (the first frame).
@@ -108,6 +110,7 @@ impl Default for State {
             all: true,
             saved: None,
             account: None,
+            fixing: fix::Fix::default(),
             made_up: false,
             started: false,
         }
@@ -293,7 +296,11 @@ impl Rows for State {
     fn note(&self, id: usize) -> Option<String> {
         let finding = &self.scan.issues.get(id)?.finding;
         let mut note = why(finding.check).to_owned();
-        if let Some(doubt) = finding.doubt {
+        let issue = &self.scan.issues[id];
+        if let Some(left) = issue.left {
+            note += " Left at the last fix: ";
+            note += left;
+        } else if let Some(doubt) = finding.doubt {
             note += " Not ticked at first: ";
             note += doubt.reason();
         }
@@ -316,10 +323,57 @@ impl State {
         };
         self.account = Some("someone".into());
         self.made_up = which.is_empty();
+        #[cfg(any(test, debug_assertions, feature = "dev"))]
+        self.stand_in(&which);
         if !which.is_empty() {
             self.start(ctx);
             self.show_state(&which);
         }
+    }
+
+    /// Fixes go to the stand-in, on the made-up PC.
+    #[cfg(any(test, debug_assertions, feature = "dev"))]
+    fn stand_in(&mut self, which: &str) {
+        let mut fixer = crate::registry::fix::demo::StandIn::new(demo::pc());
+        match which {
+            "fixed" => fixer.refused = vec!["Example Sketch".into()],
+            "fix-running" => fixer.holds_at = Some(1),
+            "fix-no-file" => fixer.no_file = true,
+            "fix-stays-out" => fixer.in_the_way = true,
+            "fix-off" => {
+                fixer.off = Some("Start Mister Cleaner without administrator rights to fix these.");
+            }
+            _ => {}
+        }
+        self.fixing = fix::Fix::new(Box::new(fixer));
+    }
+
+    /// Takes in what became of these issues.
+    fn take(&mut self, all: &[(mcl_registry::Finding, crate::registry::fix::Became)]) {
+        let rows = self.scan.issues.len();
+        for (finding, became) in all {
+            self.scan.became(finding, *became);
+        }
+        if self.scan.issues.len() == rows {
+            self.issues.changed();
+        } else {
+            self.new_rows();
+        }
+    }
+
+    /// What a fix asks of the page.
+    fn then(&mut self, then: fix::Then, ctx: &egui::Context) {
+        match then {
+            fix::Then::Became(all) => self.take(&all),
+            fix::Then::Scan => self.start(ctx),
+        }
+    }
+
+    /// New rows under the same ids: the sort is kept, the selection isn't.
+    fn new_rows(&mut self) {
+        let list = self.issues.list.renewed();
+        self.issues = table::State::default();
+        self.issues.list = list;
     }
 
     /// Waits for the made-up PC's scan, then shows the state `which`.
@@ -343,6 +397,24 @@ impl State {
         if which == "unread" {
             self.scan.unread = 2;
         }
+        #[cfg(any(test, debug_assertions, feature = "dev"))]
+        if which.starts_with("fix") || which == "undone" {
+            // One of the kinds that aren't ticked at first is ticked too: the box says why.
+            self.scan.tick_all(true);
+            let which = match which {
+                "fix-stays-out" => "undone",
+                w => w,
+            };
+            let mut told = Vec::new();
+            let chosen = self.scan.chosen();
+            self.fixing
+                .show_state(which, chosen, &mut |then| told.push(then));
+            for then in told {
+                if let fix::Then::Became(all) = then {
+                    self.take(&all);
+                }
+            }
+        }
     }
 
     fn start(&mut self, ctx: &egui::Context) {
@@ -351,14 +423,12 @@ impl State {
             .zip(self.ticks)
             .filter_map(|((_, check), on)| check.ok().filter(|_| on))
             .collect();
-        let Some(pc) = crate::registry::pc() else {
+        let Some(pc) = self.fixing.pc().or_else(crate::registry::pc) else {
             return;
         };
         self.saved = None;
-        // New rows under the same ids: the sort is kept, the selection isn't.
-        let list = self.issues.list.renewed();
-        self.issues = table::State::default();
-        self.issues.list = list;
+        self.fixing.forget();
+        self.new_rows();
         let ctx = ctx.clone();
         self.scan.start(pc, checks, move || ctx.request_repaint());
     }
@@ -460,6 +530,12 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut State) {
     if st.scan.look(Instant::now()) {
         st.issues.changed();
     }
+    if let Some(then) = st.fixing.look() {
+        st.then(then, ui.ctx());
+    }
+    if st.fixing.busy() {
+        ui.ctx().request_repaint_after(Duration::from_millis(50));
+    }
     let scanning = st.scan.stand == Stand::Scanning;
     if scanning {
         // The limit passes without news to wake the window.
@@ -473,18 +549,29 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut State) {
 
     // The bar and the line under it, once there is a scan to tell of.
     if st.scan.stand != Stand::Never {
-        progress_bar(ui, p, st.scan.fraction());
-        let status = st.status();
+        let fraction = st.fixing.fraction();
+        progress_bar(ui, p, fraction.unwrap_or_else(|| st.scan.fraction()));
+        let status = st.fixing.line().unwrap_or_else(|| st.status());
+        let undo = st.fixing.can_undo();
+        // Undo stays in the window, however much there is to say.
+        let room = p.right(998.0) - p.x(330.0) - if undo { 48.0 } else { 0.0 };
         let line = text::draw(
             ui,
             at(330.0, 93.0),
-            &status,
+            &table::fit(ui, &status, room).0,
             UI_BOLD,
             t.panel_text,
             t.content_bg,
         );
         ui.interact(line, Id::unique("registry-status"), egui::Sense::hover())
             .widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, &status));
+        if undo {
+            let place = pos2(line.right() + 12.0, line.top());
+            let id = Id::unique("registry-undo");
+            if fix::link(ui, place, id, "Undo", true).1 {
+                st.fixing.undo();
+            }
+        }
     }
 
     // The issues: a 1 px frame around the shared table. It stretches: its bottom and right edges
@@ -541,24 +628,35 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut State) {
         if button(ui, scan, "Cancel Scan") {
             st.scan.stop();
         }
-    } else if !st.ticks.contains(&true) {
+    } else if st.fixing.can_stop() {
+        if button(ui, scan, "Stop") {
+            st.fixing.stop();
+        }
+    } else if st.fixing.busy() || !st.ticks.contains(&true) {
         button_off(ui, scan, "Scan for Issues");
     } else if button(ui, scan, "Scan for Issues") {
         st.start(ui.ctx());
     }
-    button_off(
-        ui,
-        Rect::from_min_max(
-            pos2(p.right(877.0), p.bottom(582.0)),
-            pos2(p.right(998.0), p.bottom(614.0)),
-        ),
-        "Fix selected Issues...",
+    let fix = Rect::from_min_max(
+        pos2(p.right(877.0), p.bottom(582.0)),
+        pos2(p.right(998.0), p.bottom(614.0)),
     );
+    let chosen = st.scan.chosen();
+    let off = if scanning {
+        Some("")
+    } else {
+        st.fixing.off(&chosen)
+    };
+    if off.is_some() {
+        button_off(ui, fix, "Fix selected Issues...");
+    } else if button(ui, fix, "Fix selected Issues...") {
+        st.fixing.start(chosen, st.account.clone());
+    }
     // Why Fix is off, or where the list was saved.
     let note = st.saved.as_deref().unwrap_or(if st.made_up {
         "A test build: it looks at a made-up PC, not at this one."
     } else {
-        "Fixing isn't available yet."
+        off.unwrap_or_default()
     });
     let room = p.right(867.0) - scan.right() - 10.0;
     text::draw_right(
@@ -570,6 +668,9 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut State) {
         t.panel_dim,
         t.content_bg,
     );
+    if let Some(then) = st.fixing.show(ui) {
+        st.then(then, ui.ctx());
+    }
 }
 
 /// The issues list's id (its keyboard focus is kept by it).

@@ -30,18 +30,36 @@ pub fn text(issues: &[&Issue], cells: impl Fn(&Issue) -> [String; 4]) -> String 
 
 /// Writes `text` to a new file in `folder` and gives its path.
 pub fn write(folder: &Path, text: &str) -> std::io::Result<PathBuf> {
+    // Marked as UTF-8, for Windows 7's Notepad.
+    new_file(folder, NAME, "txt", &[b"\xEF\xBB\xBF", text.as_bytes()])
+}
+
+/// Writes the `.reg` file of a fix, whole and on the disk, or none; `name` has no ending.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the engine's side writes it (#20)")
+)]
+pub fn backup(folder: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    new_file(folder, name, "reg", &[bytes])
+}
+
+/// A new file with `parts` in it, never over another: a name that is taken gets a number. One that
+/// couldn't be written whole is removed again.
+fn new_file(folder: &Path, name: &str, end: &str, parts: &[&[u8]]) -> std::io::Result<PathBuf> {
     for n in 1..1000 {
-        let name = match n {
-            1 => format!("{NAME}.txt"),
-            _ => format!("{NAME} ({n}).txt"),
-        };
-        let path = folder.join(name);
+        let path = folder.join(match n {
+            1 => format!("{name}.{end}"),
+            _ => format!("{name} ({n}).{end}"),
+        });
         match File::create_new(&path) {
             Ok(mut file) => {
-                // Marked as UTF-8, for Windows 7's Notepad.
-                file.write_all(b"\xEF\xBB\xBF")?;
-                file.write_all(text.as_bytes())?;
-                file.sync_all()?;
+                let mut written = parts.iter().try_for_each(|p| file.write_all(p));
+                written = written.and_then(|()| file.sync_all());
+                drop(file);
+                if let Err(e) = written {
+                    let _ = std::fs::remove_file(&path);
+                    return Err(e);
+                }
                 return Ok(path);
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}

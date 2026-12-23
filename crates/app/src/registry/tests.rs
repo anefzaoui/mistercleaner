@@ -191,3 +191,15 @@ fn the_list_is_saved_as_text_never_over_another_file() {
     assert_eq!(read, [b"\xEF\xBB\xBF", text.as_bytes()].concat());
     assert!(save::write(&folder.path().join("gone"), "x").is_err());
 }
+
+/// The backup file has the bytes given and is never written over another.
+#[test]
+fn a_backup_file_is_always_a_new_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let first = save::backup(folder.path(), "copy", b"one").unwrap();
+    let second = save::backup(folder.path(), "copy", b"two").unwrap();
+    assert_eq!(first, folder.path().join("copy.reg"));
+    assert_eq!(second, folder.path().join("copy (2).reg"));
+    assert_eq!(std::fs::read(first).unwrap(), b"one");
+    assert_eq!(std::fs::read(second).unwrap(), b"two");
+}

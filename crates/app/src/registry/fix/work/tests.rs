@@ -1,0 +1,436 @@
+//! A fix and its undo on the change engine's simulated Windows, with a scan of the same.
+
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+
+use mcl_changes::fake::{FakeSystem, Op};
+use mcl_changes::{Config, NamedValue, RegKey, RegTree, RegValue, Side};
+use mcl_registry::fake::{FakePc, hkcu, hklm};
+use mcl_registry::{Check, Listed, There, Unread, scan};
+use tempfile::TempDir;
+
+use super::*;
+
+const NOW: &str = r"Software\Microsoft\Windows\CurrentVersion";
+
+/// What a test does when an entry is judged, by how many were before it.
+type Hook = Box<dyn Fn(usize, &World)>;
+
+/// A PC: the registry of the engine's simulated Windows, the files of the rules' made-up one.
+struct World {
+    tmp: TempDir,
+    fake: FakeSystem,
+    files: RefCell<FakePc>,
+    judged: Cell<usize>,
+    hook: RefCell<Option<Hook>>,
+    clock: Cell<Duration>,
+}
+
+/// Its files are asked once for each entry that is judged.
+impl Pc for World {
+    fn two_views(&self) -> bool {
+        true
+    }
+    fn windows(&self) -> Option<String> {
+        self.files.borrow().windows.clone()
+    }
+    fn expand(&self, text: &str) -> String {
+        self.files.borrow().expand(text)
+    }
+    fn values(&self, key: &RegKey) -> Result<Listed<NamedValue>, Unread> {
+        self.told();
+        Ok(Listed {
+            items: self.fake.export(key).map_or(Vec::new(), |t| t.values),
+            ..Listed::default()
+        })
+    }
+    fn keys(&self, key: &RegKey) -> Result<Listed<String>, Unread> {
+        let tree = self.fake.export(key).unwrap_or_default();
+        Ok(Listed {
+            items: tree.subkeys.into_iter().map(|k| k.name).collect(),
+            ..Listed::default()
+        })
+    }
+    fn key_exists(&self, key: &RegKey) -> Result<bool, Unread> {
+        Ok(self.fake.key_exists(key))
+    }
+    fn tree(&self, key: &RegKey) -> Result<Option<RegTree>, Unread> {
+        self.told();
+        Ok(self.fake.export(key))
+    }
+    fn at(&self, path: &str) -> There {
+        self.files.borrow().at(path)
+    }
+    fn program(&self, command: &str) -> There {
+        self.files.borrow().program(command)
+    }
+}
+
+impl World {
+    fn new() -> World {
+        let tmp = tempfile::tempdir().unwrap();
+        let fake = FakeSystem::new();
+        fake.put_dir(tmp.path());
+        World {
+            tmp,
+            fake,
+            files: RefCell::default(),
+            judged: Cell::new(0),
+            hook: RefCell::new(None),
+            clock: Cell::new(Duration::ZERO),
+        }
+    }
+
+    fn told(&self) {
+        let n = self.judged.replace(self.judged.get() + 1);
+        if let Some(hook) = self.hook.borrow().as_ref() {
+            hook(n, self);
+        }
+    }
+
+    /// From here on, `hook` runs when an entry is judged.
+    fn when_judged(&self, hook: impl Fn(usize, &World) + 'static) {
+        self.judged.set(0);
+        *self.hook.borrow_mut() = Some(Box::new(hook));
+    }
+
+    fn dir(&self) -> PathBuf {
+        self.tmp.path().join("changes")
+    }
+
+    fn open(&self) -> Engine<FakeSystem> {
+        let config = Config {
+            side: Side::Person {
+                places: Vec::new(),
+                personal: Vec::new(),
+            },
+            dir: self.dir(),
+            protected_paths: vec![self.tmp.path().to_owned()],
+            protected_keys: vec![hkcu(&format!(r"{NOW}\Uninstall\Mister Cleaner"))],
+        };
+        Engine::open(self.fake.clone(), config).unwrap().0
+    }
+
+    /// What starts with Windows and isn't there: a value.
+    fn start(&self, name: &str) {
+        let text = format!(r#""C:\Gone\{name}.exe""#);
+        self.fake.put_value(&run_key(), name, RegValue::sz(&text));
+    }
+
+    /// A program that isn't there any more: a key with a key in it.
+    fn program(&self, name: &str) -> RegKey {
+        let key = hkcu(&format!(r"{NOW}\Uninstall\{name}"));
+        let folder = format!(r"C:\Gone\{name}");
+        let uninstall = format!(r#""{folder}\uninstall.exe""#);
+        for (value, text) in [
+            ("DisplayName", name),
+            ("UninstallString", &uninstall),
+            ("InstallLocation", &folder),
+        ] {
+            self.fake.put_value(&key, value, RegValue::sz(text));
+        }
+        key
+    }
+
+    fn order(&self, checks: &[Check]) -> Order {
+        let report = scan(self, checks, &mut |_| true);
+        Order::of(report.findings).0
+    }
+
+    fn fix(&self, engine: &mut Engine<FakeSystem>, order: &Order) -> Fixed {
+        self.fix_with(engine, order, Exclusions::default(), &mut |_| true)
+    }
+
+    fn fix_with(
+        &self,
+        engine: &mut Engine<FakeSystem>,
+        order: &Order,
+        exclusions: Exclusions,
+        on: &mut dyn FnMut(usize) -> bool,
+    ) -> Fixed {
+        let start = Instant::now();
+        let with = With {
+            pc: self,
+            exclusions,
+            now: &|| start + self.clock.get(),
+            on,
+        };
+        fix(engine, order, with)
+    }
+
+    fn started(&self, name: &str) -> bool {
+        self.fake.value(&run_key(), name).is_some()
+    }
+}
+
+fn run_key() -> RegKey {
+    hkcu(&format!(r"{NOW}\Run"))
+}
+
+/// The entry of `order` with this in its data.
+fn at(order: &Order, data: &str) -> usize {
+    let found = order.entries().iter().position(|f| f.data.contains(data));
+    found.unwrap()
+}
+
+const BOTH: [Check; 2] = [Check::Startup, Check::Applications];
+
+#[test]
+fn a_fix_and_its_undo_leave_the_registry_as_it_was() {
+    let w = World::new();
+    w.start("One");
+    w.start("Two");
+    let boat = w.program("Paper Boat");
+    w.fake
+        .put_value(&boat.child("Parts"), "", RegValue::dword(7));
+    let before = w.fake.snapshot();
+    let order = w.order(&BOTH);
+    let mut engine = w.open();
+    let fixed = w.fix(&mut engine, &order);
+    assert_eq!(fixed.became, vec![Became::Fixed; order.entries().len()]);
+    assert_eq!(fixed.ended, None);
+    assert!(!w.started("One") && !w.fake.key_exists(&boat));
+    let back = undo(&mut engine, fixed.run, None);
+    assert_eq!((back.back, back.out), (order.entries().len(), vec![]));
+    assert_eq!(w.fake.snapshot(), before);
+    // Once more: nothing is left to put back, and nothing is said to be.
+    assert_eq!(undo(&mut engine, fixed.run, None), PutBack::default());
+}
+
+/// The program of the second entry is there again when it is judged, after the preview was made.
+/// Its value is byte for byte the same, so only the judging can tell.
+#[test]
+fn a_file_that_is_back_after_the_preview_keeps_its_entry() {
+    let w = World::new();
+    ["One", "Two", "Three"].iter().for_each(|n| w.start(n));
+    let order = w.order(&[Check::Startup]);
+    assert_eq!(order.entries().len(), 3);
+    let two = at(&order, "Two");
+    w.when_judged(move |n, w| {
+        if n == two {
+            w.files.borrow_mut().put(r"C:\Gone\Two.exe");
+        }
+    });
+    let fixed = w.fix(&mut w.open(), &order);
+    let mut wanted = vec![Became::Fixed; 3];
+    wanted[two] = Became::Left(Why::Changed);
+    assert_eq!(fixed.became, wanted);
+    assert!(w.started("Two") && !w.started("One") && !w.started("Three"));
+}
+
+/// The first entry's program comes back while the group is judged once more, without the second.
+#[test]
+fn every_new_preview_is_judged_whole() {
+    let w = World::new();
+    ["One", "Two", "Three"].iter().for_each(|n| w.start(n));
+    let order = w.order(&[Check::Startup]);
+    let first = order.entries()[0].data.clone();
+    let second = order.entries()[1].data.clone();
+    let file = |data: &str| data.trim_matches('"').to_owned();
+    w.when_judged(move |n, w| match n {
+        1 => w.files.borrow_mut().put(&file(&second)),
+        3 => w.files.borrow_mut().put(&file(&first)),
+        _ => {}
+    });
+    let fixed = w.fix(&mut w.open(), &order);
+    let left = Became::Left(Why::Changed);
+    assert_eq!(fixed.became, vec![left, left, Became::Fixed]);
+}
+
+#[test]
+fn an_entry_that_changed_or_went_since_the_scan_is_said_so() {
+    let w = World::new();
+    ["Changed", "Went", "Same"].iter().for_each(|n| w.start(n));
+    let boat = w.program("Boat");
+    let order = w.order(&BOTH);
+    let other = RegValue::sz(r#""C:\Gone\Other.exe""#);
+    w.fake.put_value(&run_key(), "Changed", other.clone());
+    let mut fake = w.fake.clone();
+    fake.reg_delete_value(&run_key(), "Went").unwrap();
+    w.fake.put_value(&boat, "New", RegValue::dword(1));
+    let fixed = w.fix(&mut w.open(), &order);
+    let became = |data| fixed.became[at(&order, data)];
+    assert_eq!(became("Changed"), Became::Left(Why::Changed));
+    assert_eq!(became("Went"), Became::Gone);
+    assert_eq!(became("Same"), Became::Fixed);
+    assert_eq!(became("Boat"), Became::Left(Why::Changed));
+    assert_eq!(w.fake.value(&run_key(), "Changed"), Some(other));
+    assert!(w.fake.key_exists(&boat));
+}
+
+/// Windows refuses the second of four: it is left, the others go, all in one run.
+#[test]
+fn after_a_refused_entry_the_rest_goes_on() {
+    let w = World::new();
+    ["One", "Two", "Three", "Four"]
+        .iter()
+        .for_each(|n| w.start(n));
+    let before = w.fake.snapshot();
+    let order = w.order(&[Check::Startup]);
+    let denied = SysError::new(ErrorKind::AccessDenied, "denied").with_code(5);
+    w.fake.fail(Op::DeleteValue, 1, denied);
+    let mut engine = w.open();
+    let fixed = w.fix(&mut engine, &order);
+    let mut wanted = vec![Became::Fixed; 4];
+    wanted[1] = Became::Left(Why::Refused);
+    assert_eq!((fixed.became, fixed.ended), (wanted, None));
+    assert_eq!(batches_of(&engine, fixed.run).len(), 2);
+    assert_eq!(undo(&mut engine, fixed.run, None).back, 3);
+    assert_eq!(w.fake.snapshot(), before);
+}
+
+/// A key of which only a part went isn't "left", and its undo is there though nothing else went.
+#[test]
+fn a_key_that_went_partly_is_said_so_and_comes_back() {
+    let w = World::new();
+    let boat = w.program("Boat");
+    for part in ["A", "B"] {
+        w.fake.put_value(&boat.child(part), "x", RegValue::dword(1));
+    }
+    let before = w.fake.snapshot();
+    let order = w.order(&[Check::Applications]);
+    w.fake.fail_key_delete_partway();
+    let mut engine = w.open();
+    let fixed = w.fix(&mut engine, &order);
+    assert_eq!(fixed.became, vec![Became::Partly]);
+    assert!(fixed.can_undo());
+    assert_ne!(w.fake.snapshot(), before);
+    assert_eq!(undo(&mut engine, fixed.run, None).out, vec![]);
+    assert_eq!(w.fake.snapshot(), before);
+}
+
+/// No file can be made where the engine keeps what an undo of a key needs, as on a full disk: the
+/// fix ends there, and what wasn't reached is said so.
+#[cfg(windows)]
+#[test]
+fn without_room_for_a_keys_copy_the_fix_ends() {
+    use std::os::windows::process::CommandExt;
+    let w = World::new();
+    w.start("One");
+    let keys = ["A", "B"].map(|n| w.program(n));
+    let order = w.order(&BOTH);
+    let mut engine = w.open();
+    let status = std::process::Command::new("icacls")
+        .arg(w.dir().join(mcl_changes::HOLDING))
+        // Everyone: no new files, folders as before.
+        .args(["/deny", "*S-1-1-0:(OI)(CI)(WD)"])
+        .creation_flags(0x0800_0000)
+        .stdout(std::process::Stdio::null())
+        .status();
+    assert!(status.unwrap().success());
+    let fixed = w.fix(&mut engine, &order);
+    assert_eq!(fixed.ended, Some(Ended::NoCopy));
+    assert!(keys.iter().all(|k| w.fake.key_exists(k)));
+    for name in ["A", "B"] {
+        assert_eq!(fixed.became[at(&order, name)], Became::NotReached);
+    }
+}
+
+/// Judging that takes long, on a sleeping disk: the group goes with what it has, and the rest is
+/// judged anew. All of it goes in the end.
+#[test]
+fn a_group_that_takes_long_is_closed_early() {
+    let w = World::new();
+    ["One", "Two", "Three", "Four", "Five"]
+        .iter()
+        .for_each(|n| w.start(n));
+    let order = w.order(&[Check::Startup]);
+    w.when_judged(|_, w| w.clock.set(w.clock.get() + Duration::from_millis(600)));
+    let mut engine = w.open();
+    let fixed = w.fix(&mut engine, &order);
+    assert_eq!((fixed.became, fixed.ended), (vec![Became::Fixed; 5], None));
+    assert!(batches_of(&engine, fixed.run).len() > 1);
+}
+
+#[test]
+fn a_fix_that_is_stopped_says_what_it_didnt_reach() {
+    let w = World::new();
+    for n in 0..GROUP + 3 {
+        w.start(&format!("N{n:02}"));
+    }
+    let order = w.order(&[Check::Startup]);
+    let mut engine = w.open();
+    let fixed = w.fix_with(&mut engine, &order, Exclusions::default(), &mut |done| {
+        done == 0
+    });
+    assert_eq!(fixed.ended, Some(Ended::Stopped));
+    assert_eq!(fixed.count(Became::Fixed), GROUP);
+    assert_eq!(fixed.count(Became::NotReached), 3);
+}
+
+#[test]
+fn what_is_excluded_or_mister_cleaners_own_stays() {
+    let w = World::new();
+    w.program("Mister Cleaner");
+    let mine = w.program("Mine");
+    w.program("Boat");
+    let order = w.order(&[Check::Applications]);
+    let exclusions = Exclusions {
+        paths: Vec::new(),
+        keys: vec![mine],
+    };
+    let fixed = w.fix_with(&mut w.open(), &order, exclusions, &mut |_| true);
+    let became = |data| fixed.became[at(&order, data)];
+    assert_eq!(became("Mister Cleaner"), Became::Left(Why::Own));
+    assert_eq!(became("Mine"), Became::Left(Why::Excluded));
+    assert_eq!(became("Boat"), Became::Fixed);
+}
+
+/// Everyone's entries can't be ordered, and the engine of the person's side refuses them itself.
+#[test]
+fn everyones_entries_stay() {
+    let w = World::new();
+    w.start("One");
+    let everyones = hklm(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run");
+    let text = RegValue::sz(r#""C:\Gone\All.exe""#);
+    w.fake.put_value(&everyones, "All", text.clone());
+    let report = scan(&w, &[Check::Startup], &mut |_| true);
+    assert_eq!(report.findings.len(), 2);
+    let (order, others) = Order::of(report.findings.clone());
+    assert_eq!((order.entries().len(), others), (1, 1));
+    let forced = Order(report.findings);
+    let fixed = w.fix(&mut w.open(), &forced);
+    let mut became = fixed.became;
+    became.sort_by_key(|b| *b == Became::Fixed);
+    assert_eq!(became, [Became::Left(Why::Refused), Became::Fixed]);
+    assert_eq!(w.fake.value(&everyones, "All"), Some(text));
+}
+
+/// Three batches of one run, one entry of the middle one undone before, and one whose place is
+/// taken again: that one stays, by name.
+#[test]
+fn the_undo_of_a_run_is_that_of_all_its_batches() {
+    let w = World::new();
+    ["One", "Two", "Three", "Four", "Five"]
+        .iter()
+        .for_each(|n| w.start(n));
+    let order = w.order(&[Check::Startup]);
+    w.when_judged(|_, w| w.clock.set(w.clock.get() + Duration::from_millis(600)));
+    let mut engine = w.open();
+    let fixed = w.fix(&mut engine, &order);
+    let batches = batches_of(&engine, fixed.run);
+    assert_eq!(batches.len(), 3, "{batches:?}");
+    let one = undo(&mut engine, fixed.run, Some(&order.entries()[2].entry));
+    assert_eq!((one.back, one.out), (1, vec![]));
+    w.fake.put_value(&run_key(), "Five", RegValue::sz("new"));
+    let all = undo(&mut engine, fixed.run, None);
+    assert_eq!(all.back, 3);
+    let name = format!("{}, Five", run_key());
+    assert_eq!(all.out, vec![(name, StaysOut::InPlace)]);
+    assert_eq!(w.fake.value(&run_key(), "Five"), Some(RegValue::sz("new")));
+}
+
+/// The undo of one fix never takes another's, nor what another page did under the same number.
+#[test]
+fn a_fix_has_a_number_of_its_own() {
+    let w = World::new();
+    let mut engine = w.open();
+    let mut runs = Vec::new();
+    for name in ["One", "Two"] {
+        w.start(name);
+        runs.push(w.fix(&mut engine, &w.order(&[Check::Startup])).run);
+    }
+    assert_ne!(runs[0], runs[1]);
+    undo(&mut engine, runs[0], None);
+    assert!(w.started("One") && !w.started("Two"));
+}

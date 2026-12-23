@@ -75,6 +75,10 @@ pub trait Words {
     fn start(&self) -> Option<Id> {
         None
     }
+    /// The other button's name; "Close" where nothing is left to be cancelled.
+    fn cancel(&self) -> &'static str {
+        "Cancel"
+    }
 }
 
 /// Paragraphs, one under the other.
@@ -299,8 +303,14 @@ fn body(
     if press(ui, place(0.0), d.id.with("do"), d.button, true, d.on) {
         pressed = Some(Pressed::Do);
     }
-    if press(ui, place(1.0), d.id.with("cancel"), "Cancel", false, true)
-        || close(ui, strip, d.id.with("close"))
+    if press(
+        ui,
+        place(1.0),
+        d.id.with("cancel"),
+        words.cancel(),
+        false,
+        true,
+    ) || close(ui, strip, d.id.with("close"))
         || ctx.input(|i| i.key_pressed(Key::Escape))
     {
         pressed = Some(Pressed::Cancel);

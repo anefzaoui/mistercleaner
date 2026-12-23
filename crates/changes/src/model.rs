@@ -555,6 +555,9 @@ pub enum BatchKind {
     Clean,
     Tweak,
     Uninstall,
+    /// Registry entries that lead nowhere, taken out by the person (#20). Its undo stays until the
+    /// person deletes it.
+    Registry,
     /// Not said.
     #[default]
     Other,

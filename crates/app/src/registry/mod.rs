@@ -5,6 +5,11 @@
 //! The log gets counts and times, never a path, a key or a name.
 
 pub mod demo;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the engine's side tells the others (#20)")
+)]
+pub mod fix;
 pub mod place;
 pub mod save;
 
@@ -15,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use mcl_registry::{Check, Finding, Pc, Progress, Report};
 
+use self::fix::Became;
 use crate::tools::reading::{News, Reading, Stands};
 
 /// The scans that haven't ended, those left behind among them.
@@ -28,6 +34,8 @@ const EVERY: Duration = Duration::from_millis(50);
 pub struct Issue {
     pub finding: Finding,
     pub ticked: bool,
+    /// Why the last fix left it.
+    pub left: Option<&'static str>,
 }
 
 /// How the scan stands.
@@ -156,8 +164,33 @@ impl Scan {
             .map(|finding| Issue {
                 ticked: finding.proven(),
                 finding,
+                left: None,
             })
             .collect();
+    }
+
+    /// The ticked issues.
+    pub fn chosen(&self) -> Vec<Finding> {
+        let ticked = self.issues.iter().filter(|i| i.ticked);
+        ticked.map(|i| i.finding.clone()).collect()
+    }
+
+    /// Takes in what became of `finding`: what isn't there any more leaves the list, what was
+    /// left stays in it with the reason, not ticked.
+    pub fn became(&mut self, finding: &Finding, became: Became) {
+        let left = match became {
+            Became::Fixed | Became::Gone => {
+                self.issues.retain(|i| i.finding != *finding);
+                return;
+            }
+            Became::NotReached => return,
+            Became::Partly => "Only a part of it was removed. Undo puts that back.",
+            Became::Left(why) => why.text(),
+        };
+        for issue in self.issues.iter_mut().filter(|i| i.finding == *finding) {
+            issue.ticked = false;
+            issue.left = Some(left);
+        }
     }
 
     /// How much of the scan is done, each check for the same share.

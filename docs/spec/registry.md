@@ -47,11 +47,36 @@ rules are in `crates/registry`.
 - **Cancel Scan** keeps what was found until then.
 - The line says how many places couldn't be read.
 
+## Fixing
+
+No build people get can fix anything yet: its button is off and says so. What follows is what the page
+does over a stand-in on a made-up PC, in debug and `dev` builds.
+
+- **"Fix selected Issues..."** is on when at least one ticked issue is the account's own. Everyone's need
+  administrator rights and stay; when only those are ticked, the button is off and the line beside it
+  says why.
+- **The question**, "Fix 9 registry issues?": a tick for a backup file, on at first, with the file's name;
+  that Undo works without it; what stays, and what changed since the scan. Continue or Cancel.
+- **The issues one by one**, "Issue 1 of 9": what is wrong, the entry, its data, whose it is, why it is
+  listed and what the fix removes. Previous, Next and "Fix this issue" are small buttons above that; "Fix
+  all 9 issues" and Close are the box's own. A fixed issue goes on to the next.
+- In neither box does Enter alone do anything; Escape closes it.
+- **The backup file** is written before the first fix, with every issue that can be fixed, as a new `.reg`
+  file in Documents. When it can't be written whole, nothing is fixed until the person says "Fix without
+  it". Mister Cleaner never reads one back in.
+- **While it works** the bar and the line show how far it is, and the scan's button is Stop.
+- **The result** is in the line above the list, with Undo and the file's name. What was fixed or was gone
+  already leaves the list; what was left stays in it, unticked, with the reason in its tip.
+- **Undo** puts back everything of the last fix. An entry with something in its place again is left
+  as it is; a box names each of those, with the backup file that has it.
+- After an undo the line asks for a new scan: rows don't come back by themselves.
+
 ## Deliberate differences
 
 - Not every issue starts ticked, and each says why it is listed.
 - Nine checks can't be ticked yet, each with its reason in its tip. Windows Services stays that way: a
   wrong fix there can stop Windows from starting.
-- "Fix selected Issues..." is off until each fix has its backup and its undo.
+- Fixing asks once about the backup file, with a tick, and says before the first fix what stays.
+- A fix can be undone from the page itself, not only from the file.
 - "Save to text file" asks for no name.
 - There is no "Open in RegEdit".

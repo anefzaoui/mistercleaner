@@ -110,6 +110,127 @@ mod tests {
         assert_eq!(said, (There::Unknown, There::Unknown, There::Unknown));
     }
 
+    /// A value without data, as many programs write them (`OpenWithProgids`), doesn't keep its key
+    /// from being read. In a key of the test's own.
+    #[test]
+    fn a_value_without_data_is_read() {
+        use mcl_changes::{RegRoot, RegValue, System};
+        let name = format!(r"Software\MisterCleanerTest-empty-{}", std::process::id());
+        let key = RegKey::new(RegRoot::CurrentUser, &name);
+        let mut sys = crate::win32::changes::Win32System::new();
+        let empty = [0, 1, 3, 4].map(|kind| NamedValue {
+            name: format!("type {kind}"),
+            value: RegValue {
+                kind,
+                data: Vec::new(),
+            },
+        });
+        for v in &empty {
+            sys.reg_set_value(&key, &v.name, &v.value).unwrap();
+        }
+        let (values, tree) = (ThisRegistry.values(&key), ThisRegistry.tree(&key));
+        sys.reg_delete_key(&key).unwrap();
+        assert_eq!(values.unwrap().items, empty);
+        assert_eq!(tree.unwrap().unwrap().values, empty);
+    }
+
+    /// The backup file of a key with every odd thing in it, read in by Windows' own `reg.exe`, gives
+    /// the same key. In a key of the test's own.
+    #[test]
+    fn windows_reads_the_backup_file_back_the_same() {
+        use mcl_changes::{RegRoot, RegValue};
+        use std::os::windows::process::CommandExt;
+        let reg = |args: &[&str]| {
+            let mut cmd = std::process::Command::new("reg.exe");
+            // Without a console window.
+            cmd.args(args).creation_flags(0x0800_0000).output().unwrap()
+        };
+        let raw = |kind, data: &[u8]| RegValue {
+            kind,
+            data: data.to_vec(),
+        };
+        let long: Vec<u8> = (0..=255).cycle().take(5000).collect();
+        let values = [
+            ("", RegValue::sz("the default")),
+            ("@", RegValue::sz("not the default")),
+            (
+                r#"C:\Users\someone\a "b".exe"#,
+                RegValue::sz(r#""C:\a b\c.exe" /x"#),
+            ),
+            ("empty", RegValue::sz("")),
+            ("; [x]=\"y\"", RegValue::sz("; [x]")),
+            ("Größe 船", RegValue::sz("Größe 船")),
+            ("no end", raw(1, &[65, 0])),
+            ("half", raw(1, &[65, 0, 66])),
+            ("in the middle", raw(1, &[65, 0, 0, 0, 66, 0, 0, 0])),
+            ("lines", RegValue::sz("a\r\nb")),
+            ("no text", raw(1, &[])),
+            ("variable", raw(2, &[37, 0, 65, 0, 37, 0, 0, 0])),
+            ("bytes", raw(3, &long)),
+            ("no bytes", raw(3, &[])),
+            ("number", RegValue::dword(0xFFFF_FFFE)),
+            ("short number", raw(4, &[1])),
+            ("list", raw(7, &[65, 0, 0, 0, 66, 0, 0, 0, 0, 0])),
+            ("big", RegValue::qword(u64::MAX)),
+            ("none", raw(0, &[1, 2])),
+            ("no type", raw(0x1234, &[9])),
+        ]
+        .map(|(name, value)| NamedValue {
+            name: name.into(),
+            value,
+        });
+        let sub = |name: &str, values: &[NamedValue]| RegTree {
+            name: name.into(),
+            values: values.to_vec(),
+            ..RegTree::default()
+        };
+        let name = format!("MisterCleanerTest-reg-{}", std::process::id());
+        let mut tree = sub(&name, &values);
+        tree.subkeys = vec![sub("Empty", &[]), sub("a]b [c]", &values[..3])];
+        let key = RegKey::new(RegRoot::CurrentUser, &format!(r"Software\{name}"));
+        let entry = mcl_registry::Entry::Key {
+            key: key.clone(),
+            tree: tree.clone(),
+        };
+        let dir = scratch();
+        let path = dir.path().join("backup.reg");
+        let bytes = mcl_registry::backup::file(&[&entry], &["A test"]).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        let import = reg(&["import", path.to_str().unwrap()]);
+        let read = ThisRegistry.tree(&key);
+        reg(&["delete", &format!(r"HKCU\Software\{name}"), "/f"]);
+        assert!(import.status.success(), "{import:?}");
+        // In the order of their names, and without what the format has no place for.
+        fn plain(mut t: RegTree) -> RegTree {
+            t.values.sort_by(|a, b| a.name.cmp(&b.name));
+            t.subkeys.sort_by(|a, b| a.name.cmp(&b.name));
+            RegTree {
+                name: t.name,
+                values: t.values,
+                subkeys: t.subkeys.into_iter().map(plain).collect(),
+                ..RegTree::default()
+            }
+        }
+        let (read, tree) = (plain(read.unwrap().unwrap()), plain(tree));
+        // Windows ends a text that had no end; nothing else is another.
+        fn same(r: &RegTree, w: &RegTree) {
+            assert_eq!(r.name, w.name);
+            assert_eq!(r.values.len(), w.values.len(), "{}", r.name);
+            for (r, w) in r.values.iter().zip(&w.values) {
+                let mut ended = w.clone();
+                ended.value.data.extend([0, 0]);
+                let had_no_end = ["no end", "half"].contains(&w.name.as_str());
+                assert!(r == w || had_no_end && *r == ended, "{r:?} for {w:?}");
+            }
+            assert_eq!(r.subkeys.len(), w.subkeys.len(), "{}", r.name);
+            r.subkeys
+                .iter()
+                .zip(&w.subkeys)
+                .for_each(|(r, w)| same(r, w));
+        }
+        same(&read, &tree);
+    }
+
     /// The scan of the machine it runs on, a line per check and per issue: compared with what was
     /// put there (tools outside this repository plant it). Without the switch it reads nothing.
     #[test]

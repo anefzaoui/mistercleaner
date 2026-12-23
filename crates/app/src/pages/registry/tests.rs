@@ -202,3 +202,5 @@ fn a_check_that_isnt_there_yet_cant_be_ticked() {
     page.click(pos2(122.0, 68.0 + ROW_H * 0.5));
     assert_eq!(page.st.ticks, there);
 }
+
+mod fix;

@@ -11,6 +11,7 @@
 //!
 //! The entries are written by any program: no text in them is trusted.
 
+pub mod backup;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 mod proof;
