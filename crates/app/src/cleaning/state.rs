@@ -112,8 +112,8 @@ impl Custom {
         }
     }
 
-    /// Ticks or unticks rows `ids` of `tab`, for the next runs too (group rows have no tick and
-    /// are left alone).
+    /// Ticks or unticks rows `ids` of `tab`, for the next runs too (a heading has no tick, and what
+    /// isn't built yet takes none: they are left alone).
     pub fn set(&mut self, tab: Tab, ids: &[usize], on: bool) {
         let defs = self.defs;
         let (rows, ticks) = match tab {
@@ -121,7 +121,7 @@ impl Custom {
             Tab::Applications => (self.apps.as_deref().unwrap_or(&[]), &mut self.apps_on),
         };
         for &i in ids {
-            if let (Some(row @ Row::Item { .. }), Some(t)) = (rows.get(i), ticks.get_mut(i)) {
+            if let (Some(row), Some(t)) = (rows.get(i).filter(|r| r.built()), ticks.get_mut(i)) {
                 *t = on;
                 self.ticks.set(row, on, &|row| catalog::mark(row, defs()));
             }
@@ -325,7 +325,7 @@ mod tests {
         let labels: Vec<&str> = report.findings.iter().map(|f| f.label.as_str()).collect();
         assert_eq!(labels[0], "Microsoft Edge - Internet Cache");
         assert_eq!(*labels.last().unwrap(), "Utilities - Delta Logs");
-        assert_eq!(labels.len(), 4 + 1);
+        assert_eq!(labels.len(), 3 + 1);
         let delta = report.findings.last().unwrap();
         assert_eq!((delta.files, delta.bytes), (1, 10));
         // Epsilon isn't installed: not listed.
