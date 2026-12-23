@@ -3247,10 +3247,10 @@ impl<S: System> Engine<S> {
             return Err(EngineError::Poisoned);
         }
         let newest = self.batches.keys().next_back().copied();
-        let gone: HashSet<u64> = self
+        let mut gone: HashSet<u64> = self
             .batches
             .values()
-            .filter(|b| Some(b.id) != newest && b.end.is_some())
+            .filter(|b| b.end.is_some())
             .filter(|b| {
                 b.steps.values().all(|s| {
                     matches!(
@@ -3278,13 +3278,26 @@ impl<S: System> Engine<S> {
         let path = self.holding.with_file_name(crate::journal::FILE);
         let kept: Vec<Record> = crate::journal::read(&path)?
             .into_iter()
-            .filter(|r| r.batch().is_none_or(|b| !gone.contains(&b)))
+            .filter(|r| match r.batch() {
+                Some(b) if gone.contains(&b) => {
+                    Some(b) == newest && matches!(r, Record::Batch { .. } | Record::End { .. })
+                }
+                _ => true,
+            })
             .collect();
         if let Err(e) = self.journal.rewrite(&kept) {
             // Where the journal stands isn't known for sure: nothing more until it opens again.
             self.poisoned = true;
             tracing::error!(error = %e.kind(), "change journal rewrite failed");
             return Err(EngineError::Poisoned);
+        }
+        if let Some(batch) = newest.filter(|b| gone.remove(b)) {
+            self.batches.entry(batch).and_modify(|b| {
+                b.steps.clear();
+                b.skipped.clear();
+                b.left.clear();
+                b.restore_point = None;
+            });
         }
         self.batches.retain(|id, _| !gone.contains(id));
         tracing::info!(batches = gone.len(), "change journal compacted");
