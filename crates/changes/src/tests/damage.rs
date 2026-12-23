@@ -279,3 +279,64 @@ fn a_file_is_known_again_after_an_upgrade_from_windows_7() {
         .expect("purge");
     assert_eq!((purge.purged, purge.failed), (vec![(1, 3)], vec![]));
 }
+
+/// Wherever the journal is cut or changed, it opens, by itself or on demand, and each file that is
+/// held is shown: with its old place, or by where it lies when no line names it any more. What
+/// was taken off is kept.
+#[test]
+fn wherever_it_is_damaged_every_held_file_is_shown() {
+    let whole = lines(&three_held());
+    let mut places = Vec::new();
+    let mut start = 0;
+    for line in &whole {
+        let end = start + line.len();
+        // Its first characters, its middle, its last one and its line end.
+        places.extend([start, start + 1, start + line.len() / 2, end - 2, end - 1]);
+        start = end;
+    }
+    for cut in [true, false] {
+        for &at in &places {
+            let env = three_held();
+            let holding = env.dir().join(crate::HOLDING);
+            // (The fake's held files, on the disk too, where the engine lists its own folder.)
+            for name in ["1", "3"] {
+                fs::write(holding.join("b1").join(name), b"held").expect("item");
+            }
+            let mut all = bytes(&env);
+            match cut {
+                true => all.truncate(at),
+                false => all[at] ^= 1,
+            }
+            write(&env, &all);
+            let what = format!("cut: {cut}, at {at}");
+            let before = env.fake.paths();
+            let engine = match Engine::open(env.fake.clone(), env.config()) {
+                Ok((engine, _)) => engine,
+                Err(EngineError::Journal(JournalError::Corrupt { .. })) => repaired(&env),
+                Err(e) => panic!("{what}: {e}"),
+            };
+            assert_eq!(env.fake.paths(), before, "{what}");
+            for (seq, name, path) in [(1, "1", A), (3, "3", C)] {
+                let named = engine
+                    .batch(1)
+                    .and_then(|b| b.steps.get(&seq))
+                    .is_some_and(|s| {
+                        s.status == Status::Done && s.step.change == Change::remove(p(path))
+                    });
+                let shown = engine.orphaned() == vec![1]
+                    || engine
+                        .stray_items()
+                        .contains(&(1, holding.join("b1").join(name)));
+                assert!(named || shown, "{what}: {path}");
+            }
+            // What doesn't read any more is still there to look at.
+            let kept = fs::read_dir(env.dir()).expect("folder").any(|e| {
+                let name = e.expect("entry").file_name();
+                let name = name.to_string_lossy().into_owned();
+                name.starts_with("journal.cut-") || name.starts_with("journal.damaged-")
+            });
+            let clean_cut = cut && (at == 0 || all.ends_with(b"\n"));
+            assert_eq!(kept, !clean_cut, "{what}");
+        }
+    }
+}
