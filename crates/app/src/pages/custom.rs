@@ -49,8 +49,10 @@ fn icon_of(kind: Kind) -> GroupIcon {
 /// A development switch, read in debug builds and with the `dev` feature only (as
 /// `MCL_DATA_DIR`): `MCL_CUSTOM_TAB=applications` opens the Applications tab,
 /// `MCL_CUSTOM_SCROLL=<row>` scrolls its list to that row, `MCL_ANALYZE=1` starts Analyze, so a
-/// test copy shows those states without any click. The two that start work (the tab looks for
-/// the installed applications) do so only on a test profile (`MCL_TEST_PROFILE`).
+/// test copy shows those states without any click; `MCL_CUSTOM_TICK=<row>,<row>` does what Space on
+/// those rows would (it saves the ticks, so it is for a copy with its own data folder). The two that
+/// start work (the tab looks for the installed applications) do so only on a test profile
+/// (`MCL_TEST_PROFILE`).
 fn dev_switch(name: &str) -> Option<String> {
     if !cfg!(any(debug_assertions, feature = "dev")) {
         return None;
@@ -155,6 +157,12 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         }
         if let Some(row) = dev_switch("MCL_CUSTOM_SCROLL").and_then(|v| v.parse().ok()) {
             st.custom_lists[st.custom_tab].scroll = row;
+        }
+        if let Some(rows) = dev_switch("MCL_CUSTOM_TICK") {
+            st.custom_tick = rows
+                .split(',')
+                .filter_map(|row| row.trim().parse().ok())
+                .collect();
         }
         if allowed && analyze {
             st.custom.analyze(&wake);
@@ -569,6 +577,10 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
         ids.iter().filter_map(|k| place.get(k).copied()).collect()
     };
     let mut set: Option<(Vec<usize>, bool)> = None;
+    if !rows.is_empty() && !st.custom_tick.is_empty() {
+        let items = items_of(rows, &std::mem::take(&mut st.custom_tick));
+        set = Some((items.clone(), tick_all(ticks, &items)));
+    }
     if let Some(id) = out.box_clicked {
         let items = items_of(rows, &places(&[id]));
         set = Some((items.clone(), tick_all(ticks, &items)));
@@ -1224,6 +1236,7 @@ mod tests {
             icon: None,
         };
         let item = |group: &str, label: &str| Row::Item {
+            id: label.into(),
             group: group.into(),
             label: label.into(),
             default_on: false,
