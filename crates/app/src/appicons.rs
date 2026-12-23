@@ -224,6 +224,13 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
          program can point anywhere); or the entry names no file (a shortcut to a thing of \
          Windows' own, without an icon) or is too long to be a command",
     ),
+    (
+        "an installed program with no icon to read",
+        "our drawing for a program: its entry names no icon, no folder and no uninstaller of its \
+         own with one (many are uninstalled by Windows' installer), or they are gone, can't be \
+         looked at, aren't on this PC's drives (never opened) or are kept online only; or \
+         Windows didn't answer in time",
+    ),
 ];
 
 // ---- What a page knows, and the sources it gives. ----

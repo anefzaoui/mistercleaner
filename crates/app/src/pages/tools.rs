@@ -2,7 +2,9 @@
 
 use egui::{Rect, Ui, pos2, vec2};
 
+mod parts;
 pub mod startup;
+pub mod uninstall;
 
 use super::{bottom_bar, heading};
 use crate::list::{self, BarShow, Geometry, List, ListState};
@@ -12,13 +14,6 @@ use crate::widgets::{self as w};
 pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
     heading(ui, r, pg.label, "");
     let cols: &[(&str, f32)] = match pg.id {
-        "uninstall" => &[
-            ("Programs to Remove", 260.0),
-            ("Publisher", 160.0),
-            ("Install Date", 90.0),
-            ("Size", 70.0),
-            ("Version", 80.0),
-        ],
         "updater" => &[
             ("Software Name", 260.0),
             ("Installed Version", 130.0),
@@ -91,7 +86,6 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
     }
     let bb = bottom_bar(ui, r);
     let label = match pg.id {
-        "uninstall" => "Uninstall",
         "updater" => "Update",
         "plugins" => "Disable",
         "analyzer" | "duplicates" => "Search",

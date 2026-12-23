@@ -2,7 +2,10 @@
 //! is at a path, a file's company. Everything is read only, and every function is in advapi32,
 //! kernel32 or version.dll as on Windows 7 SP1.
 
-use std::os::windows::fs::MetadataExt;
+use std::cmp::Ordering;
+use std::ffi::OsString;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
@@ -10,22 +13,30 @@ use windows_sys::Win32::Foundation::{
     ERROR_BAD_PATHNAME, ERROR_FILE_NOT_FOUND, ERROR_INVALID_NAME, ERROR_MORE_DATA,
     ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND,
 };
-use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar};
+use windows_sys::Win32::Globalization::{
+    CP_ACP, CSTR_EQUAL, CSTR_LESS_THAN, CompareStringOrdinal, MultiByteToWideChar,
+};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
-    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, GetFileVersionInfoSizeW,
+    GetFileVersionInfoW, VerQueryValueW,
 };
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
-    REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_SZ, RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW,
+    RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW,
 };
 
 use super::{RegKeyHandle, wide};
 use crate::appicons::{Live, System};
-use crate::tools::{Data, Hive, Look, MOST_ITEMS, Pc, Value};
+use crate::tools::startup::exact::{Contents, Reader};
+use crate::tools::{Data, Hive, Look, MOST_ITEMS, Pc, Raw, Stored, Value, local_dir};
 
 /// The longest value read, in bytes: a command line has at most 32,767 characters.
 const MOST_DATA: u32 = 64 * 1024;
+
+/// A file kept online only: reading it would download it.
+const AWAY: u32 =
+    FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN;
 
 /// This PC, for the lists of the Tools pages.
 pub struct ThisPc;
@@ -79,8 +90,8 @@ fn open(hive: Hive, key: &str) -> Result<Option<RegKeyHandle>, String> {
     }
 }
 
-/// Value number `i` of `key`: none past the last one.
-fn value(key: &RegKeyHandle, i: u32, data: &mut Vec<u8>) -> Result<Option<Value>, String> {
+/// Value number `i` of `key`, as Windows has it: none past the last one.
+fn value(key: &RegKeyHandle, i: u32, data: &mut Vec<u8>) -> Result<Option<Raw>, String> {
     // A value's name has at most 16,383 characters.
     let mut name = vec![0u16; 16_384];
     for _ in 0..4 {
@@ -98,14 +109,11 @@ fn value(key: &RegKeyHandle, i: u32, data: &mut Vec<u8>) -> Result<Option<Value>
                 &mut len,
             )
         };
-        let named = |data| {
-            Ok(Some(Value {
-                name: String::from_utf16_lossy(&name[..n as usize]),
-                data,
-            }))
-        };
         return match r {
-            0 => named(as_data(kind, &data[..(len as usize).min(data.len())])),
+            0 => Ok(Some(Raw {
+                name: name[..n as usize].to_vec(),
+                data: stored(kind, data, len),
+            })),
             ERROR_NO_MORE_ITEMS => Ok(None),
             // The data's size is known now. The name may not have been given with it: it is asked for
             // alone.
@@ -125,9 +133,9 @@ fn value(key: &RegKeyHandle, i: u32, data: &mut Vec<u8>) -> Result<Option<Value>
                     )
                 };
                 return match r {
-                    0 => Ok(Some(Value {
-                        name: String::from_utf16_lossy(&name[..n as usize]),
-                        data: Data::TooLong,
+                    0 => Ok(Some(Raw {
+                        name: name[..n as usize].to_vec(),
+                        data: Stored::TooLong,
                     })),
                     ERROR_NO_MORE_ITEMS => Ok(None),
                     e => Err(format!("error {e}")),
@@ -144,31 +152,51 @@ fn value(key: &RegKeyHandle, i: u32, data: &mut Vec<u8>) -> Result<Option<Value>
     Err("the value kept growing".into())
 }
 
+/// The value of `key` that Windows finds by `name`, by its own rule for letter case.
+fn value_named(key: &RegKeyHandle, name: &[u16]) -> Result<Option<Stored>, String> {
+    let name: Vec<u16> = name.iter().copied().chain(Some(0)).collect();
+    let mut data = vec![0u8; 256];
+    for _ in 0..4 {
+        let (mut kind, mut len) = (0u32, data.len() as u32);
+        // SAFETY: an open key; `name` is NUL-terminated and `data` holds `len` bytes.
+        let r = unsafe {
+            RegQueryValueExW(
+                key.0,
+                name.as_ptr(),
+                null(),
+                &mut kind,
+                data.as_mut_ptr(),
+                &mut len,
+            )
+        };
+        return match r {
+            0 => Ok(Some(stored(kind, &data, len))),
+            ERROR_FILE_NOT_FOUND => Ok(None),
+            ERROR_MORE_DATA if len > MOST_DATA => Ok(Some(Stored::TooLong)),
+            ERROR_MORE_DATA => {
+                data.resize(len as usize + 256, 0);
+                continue;
+            }
+            e => Err(format!("error {e}")),
+        };
+    }
+    Err("the value kept growing".into())
+}
+
+/// The first `len` bytes of `data`, or that there are more than is read.
+fn stored(kind: u32, data: &[u8], len: u32) -> Stored {
+    if len > MOST_DATA {
+        return Stored::TooLong;
+    }
+    Stored::Whole {
+        kind,
+        data: data[..(len as usize).min(data.len())].to_vec(),
+    }
+}
+
 fn until_nul(buf: &[u16]) -> String {
     let n = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..n])
-}
-
-/// A value's data by its kind. Text ends at its first NUL, as Windows reads it, or at the data's
-/// end when a program left the NUL out.
-fn as_data(kind: u32, data: &[u8]) -> Data {
-    match kind {
-        REG_SZ | REG_EXPAND_SZ => {
-            let units: Vec<u16> = data
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                .collect();
-            Data::Text(until_nul(&units))
-        }
-        REG_BINARY => Data::Bytes(data.to_vec()),
-        REG_DWORD => match data.try_into() {
-            Ok(b) => Data::Number(u32::from_le_bytes(b)),
-            Err(_) => Data::Other,
-        },
-        _ => Data::Other,
-    }
 }
 
 /// Whether an error says that nothing is at a path: no such file or folder, or a name no file can
@@ -215,22 +243,14 @@ fn native(path: &Path, windows: &Path) -> PathBuf {
     }
 }
 
-impl Pc for ThisPc {
-    fn account(&self) -> Option<String> {
-        super::user_name()
-    }
-
+impl Reader for ThisPc {
     fn has_32_bit_view(&self) -> bool {
         // A 64-bit program runs on 64-bit Windows only; a 32-bit one asks for the folder that
         // only 64-bit Windows has.
         cfg!(target_pointer_width = "64") || super::machine_folders().program_files_x86.is_some()
     }
 
-    fn windows(&self) -> (u32, u32) {
-        super::windows_numbers().unwrap_or((10, 0))
-    }
-
-    fn values(&self, hive: Hive, key: &str) -> Result<Vec<Value>, String> {
+    fn raw_values(&self, hive: Hive, key: &str) -> Result<Vec<Raw>, String> {
         let Some(h) = open(hive, key)? else {
             return Ok(Vec::new());
         };
@@ -243,6 +263,89 @@ impl Pc for ThisPc {
             }
         }
         Ok(out)
+    }
+
+    fn raw_value(&self, hive: Hive, key: &str, name: &[u16]) -> Result<Option<Stored>, String> {
+        if name.contains(&0) {
+            return Err("Windows would take the name to end at its NUL".into());
+        }
+        match open(hive, key)? {
+            Some(h) => value_named(&h, name),
+            None => Ok(None),
+        }
+    }
+
+    fn everyones_folder(&self) -> Option<PathBuf> {
+        const FOLDERS: &str =
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
+        let name: Vec<u16> = "Common Startup".encode_utf16().collect();
+        match self.raw_value(Hive::Machine, FOLDERS, &name).ok()??.says() {
+            Data::Text(raw) => local_dir(&super::common_startup(&raw)?, self),
+            _ => None,
+        }
+    }
+
+    fn raw_names(&self, dir: &Path) -> Result<Vec<Vec<u16>>, String> {
+        std::fs::read_dir(asked_as(dir))
+            .map_err(|e| e.to_string())?
+            .take(MOST_ITEMS)
+            .map(|e| match e {
+                Ok(e) => Ok(e.file_name().encode_wide().collect()),
+                Err(e) => Err(e.to_string()),
+            })
+            .collect()
+    }
+
+    fn at(&self, dir: &Path, name: &[u16]) -> PathBuf {
+        dir.join(OsString::from_wide(name))
+    }
+
+    fn raw_file(&self, path: &Path, cap: u64) -> Contents {
+        use std::io::Read;
+        // A link is opened itself, not what it leads to; then the open file says what it is.
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(asked_as(path));
+        let Ok(file) = file else {
+            return Contents::Unread;
+        };
+        let plain = file.metadata().is_ok_and(|md| {
+            md.is_file() && md.file_attributes() & (AWAY | FILE_ATTRIBUTE_REPARSE_POINT) == 0
+        });
+        let mut out = Vec::new();
+        if !plain || file.take(cap + 1).read_to_end(&mut out).is_err() {
+            return Contents::Unread;
+        }
+        if out.len() as u64 > cap {
+            return Contents::TooLong;
+        }
+        Contents::Whole(out)
+    }
+
+    fn order(&self, a: &[u16], b: &[u16]) -> Ordering {
+        let len = |s: &[u16]| i32::try_from(s.len()).unwrap_or(i32::MAX);
+        // SAFETY: each name is as long as is told.
+        match unsafe { CompareStringOrdinal(a.as_ptr(), len(a), b.as_ptr(), len(b), 1) } {
+            CSTR_LESS_THAN => Ordering::Less,
+            CSTR_EQUAL => Ordering::Equal,
+            _ => Ordering::Greater,
+        }
+    }
+}
+
+impl Pc for ThisPc {
+    fn account(&self) -> Option<String> {
+        super::user_name()
+    }
+
+    fn windows(&self) -> (u32, u32) {
+        super::windows_numbers().unwrap_or((10, 0))
+    }
+
+    fn values(&self, hive: Hive, key: &str) -> Result<Vec<Value>, String> {
+        let raw = self.raw_values(hive, key)?;
+        Ok(raw.into_iter().map(Value::from).collect())
     }
 
     fn keys(&self, hive: Hive, key: &str) -> Result<Vec<String>, String> {
@@ -292,25 +395,11 @@ impl Pc for ThisPc {
         if md.is_dir() {
             return Look::Dir;
         }
-        let away = FILE_ATTRIBUTE_OFFLINE
-            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
-            | FILE_ATTRIBUTE_RECALL_ON_OPEN;
-        if md.file_attributes() & away != 0 {
+        if md.file_attributes() & AWAY != 0 {
             Look::Online
         } else {
             Look::File
         }
-    }
-
-    fn names_in(&self, dir: &Path) -> Result<Vec<String>, String> {
-        std::fs::read_dir(asked_as(dir))
-            .map_err(|e| e.to_string())?
-            .take(MOST_ITEMS)
-            .map(|e| match e {
-                Ok(e) => Ok(e.file_name().to_string_lossy().into_owned()),
-                Err(e) => Err(e.to_string()),
-            })
-            .collect()
     }
 
     fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
@@ -365,7 +454,6 @@ fn link_to(to: PathBuf) -> Look {
 /// The company in a file's version information: in the language it names first, else in the ones
 /// programs use when they name none (US English, Unicode or Western; neutral).
 fn company(path: &Path) -> Option<String> {
-    use std::os::windows::ffi::OsStrExt;
     let name: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     // SAFETY: a NUL-terminated name; asks for the resource's size only.
     let len = unsafe { GetFileVersionInfoSizeW(name.as_ptr(), null_mut()) };
@@ -427,7 +515,8 @@ mod tests {
     use super::*;
     use crate::tools::{Found, local_dir, local_file};
     use windows_sys::Win32::System::Registry::{
-        KEY_WRITE, REG_QWORD, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW,
+        KEY_WRITE, REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_QWORD, REG_SZ, RegCreateKeyExW,
+        RegDeleteTreeW, RegSetValueExW,
     };
 
     /// A key of this test's own under the account's, gone at its end.
@@ -442,6 +531,11 @@ mod tests {
         }
 
         fn set(&self, sub: &str, name: &str, kind: u32, data: &[u8]) {
+            self.set_exact(sub, &wide(name), kind, data);
+        }
+
+        /// `name` ends with its NUL.
+        fn set_exact(&self, sub: &str, name: &[u16], kind: u32, data: &[u8]) {
             let path = wide(&format!("{}{sub}", self.0));
             let mut h: HKEY = null_mut();
             // SAFETY: NUL-terminated names; `h` is closed by its handle.
@@ -461,8 +555,14 @@ mod tests {
                     0
                 );
                 let h = RegKeyHandle(h);
-                let n = wide(name);
-                let r = RegSetValueExW(h.0, n.as_ptr(), 0, kind, data.as_ptr(), data.len() as u32);
+                let r = RegSetValueExW(
+                    h.0,
+                    name.as_ptr(),
+                    0,
+                    kind,
+                    data.as_ptr(),
+                    data.len() as u32,
+                );
                 assert_eq!(r, 0);
             }
         }
@@ -484,6 +584,131 @@ mod tests {
 
     fn bytes(s: &str) -> Vec<u8> {
         s.encode_utf16().flat_map(u16::to_le_bytes).collect()
+    }
+
+    /// Names, types and bytes come back as they were written, and Windows finds each value by its
+    /// own rule for letter case.
+    #[test]
+    fn a_value_is_read_exactly() {
+        let k = TestKey::new("exact");
+        let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        // Pairs that are one name in Rust's lower case, then two names that aren't valid text.
+        let names = [
+            units("\u{212A}ey"),
+            units("key"),
+            units("\u{212B}ng"),
+            units("\u{E5}ng"),
+            units("Stra\u{1E9E}e"),
+            units("stra\u{DF}e"),
+            vec![0x41, 0xD800],
+            vec![0x41, 0xD801],
+            Vec::new(),
+        ];
+        let ended = |n: &[u16]| n.iter().copied().chain(Some(0)).collect::<Vec<u16>>();
+        for (i, n) in names.iter().enumerate() {
+            // Text with a NUL inside and an odd length.
+            k.set_exact("", &ended(n), REG_EXPAND_SZ, &[b'a', 0, 0, 0, i as u8]);
+        }
+        let held = |i: usize| Stored::Whole {
+            kind: REG_EXPAND_SZ,
+            data: vec![b'a', 0, 0, 0, i as u8],
+        };
+        let mut got = ThisPc.raw_values(Hive::Account, &k.0).unwrap();
+        got.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut want: Vec<Raw> = names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| Raw {
+                name: n.clone(),
+                data: held(i),
+            })
+            .collect();
+        want.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(got, want);
+        let asked = |n: &[u16]| ThisPc.raw_value(Hive::Account, &k.0, n);
+        for (i, n) in names.iter().enumerate() {
+            assert_eq!(asked(n), Ok(Some(held(i))), "{n:x?}");
+            for (j, other) in names.iter().enumerate() {
+                assert_eq!(ThisPc.order(n, other).is_eq(), i == j, "{n:x?} {other:x?}");
+            }
+        }
+        // One name to Windows, both when it is asked for and when it is compared.
+        for (a, i) in [("KEY", 1), ("\u{C5}NG", 3)] {
+            assert_eq!(asked(&units(a)), Ok(Some(held(i))), "{a}");
+            assert!(ThisPc.order(&units(a), &names[i]).is_eq(), "{a}");
+        }
+        assert_eq!(asked(&units("gone")), Ok(None));
+        assert!(asked(&units("key\0x")).is_err());
+        let gone = ThisPc.raw_value(Hive::Account, &format!(r"{}\gone", k.0), &units("a"));
+        assert_eq!(gone, Ok(None));
+    }
+
+    #[test]
+    fn a_value_asked_by_name_grows_to_its_size() {
+        let k = TestKey::new("named");
+        let name: Vec<u16> = "a".encode_utf16().collect();
+        for (len, whole) in [(0, true), (256, true), (60_000, true), (70_000, false)] {
+            k.set("", "a", REG_BINARY, &vec![7; len]);
+            let got = ThisPc.raw_value(Hive::Account, &k.0, &name).unwrap();
+            let want = if whole {
+                Stored::Whole {
+                    kind: REG_BINARY,
+                    data: vec![7; len],
+                }
+            } else {
+                Stored::TooLong
+            };
+            assert_eq!(got, Some(want), "{len}");
+        }
+    }
+
+    /// Only a plain file's bytes: what a link leads to isn't read, a folder isn't either.
+    #[test]
+    fn a_files_bytes_are_read_and_no_link_is_followed() {
+        let own = scratch();
+        let dir = own.path();
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        std::fs::write(dir.join("real").join("a.lnk"), b"abc").unwrap();
+        // A name that isn't valid text, too.
+        let odd = ThisPc.at(dir, &[0x41, 0xD800]);
+        std::fs::write(&odd, b"odd").unwrap();
+        junction(&dir.join("link"), &dir.join("real"));
+        let read = |p: &Path, cap| ThisPc.raw_file(p, cap);
+        let a = dir.join("real").join("a.lnk");
+        assert_eq!(read(&a, 3), Contents::Whole(b"abc".to_vec()));
+        assert_eq!(read(&a, 2), Contents::TooLong);
+        assert_eq!(read(&odd, 9), Contents::Whole(b"odd".to_vec()));
+        for p in ["link", "real", "gone"] {
+            assert_eq!(read(&dir.join(p), 9), Contents::Unread, "{p}");
+        }
+        let names = ThisPc.raw_names(dir).unwrap();
+        assert!(names.contains(&vec![0x41, 0xD800]), "{names:x?}");
+    }
+
+    /// Everyone's Startup folder comes from the computer's registry and Windows' own list, whatever
+    /// variables this program was started with.
+    #[test]
+    fn everyones_folder_takes_no_variable_of_the_account() {
+        let at = |raw: &str| {
+            let (data, windows) = (Path::new(r"D:\Data"), Path::new(r"C:\Windows"));
+            super::super::common_startup_in(raw, data, windows)
+        };
+        let some = |p: &str| Some(PathBuf::from(p));
+        assert_eq!(
+            at(r"%ProgramData%\Start\StartUp"),
+            some(r"D:\Data\Start\StartUp")
+        );
+        assert_eq!(at(r"%PROGRAMDATA%\Start"), some(r"D:\Data\Start"));
+        assert_eq!(at(r"%SystemDrive%\Start"), some(r"C:\Start"));
+        assert_eq!(at(r"E:\Start"), some(r"E:\Start"));
+        for raw in [
+            r"%APPDATA%\Start",
+            r"%ProgramData%\%USERNAME%",
+            "%ProgramData%",
+            "",
+        ] {
+            assert_eq!(at(raw), None, "{raw}");
+        }
     }
 
     #[test]
@@ -574,7 +799,10 @@ mod tests {
             local_dir(&real.join("link"), &ThisPc),
             Some(real.join("folder"))
         );
-        assert_eq!(ThisPc.names_in(&real.join("folder")).unwrap(), ["a.txt"]);
+        assert_eq!(
+            ThisPc.raw_names(&real.join("folder")).unwrap(),
+            ["a.txt".encode_utf16().collect::<Vec<u16>>()]
+        );
         assert_eq!(ThisPc.read(&real.join(r"folder\a.txt"), 1).unwrap(), b"x");
         assert_eq!(ThisPc.read(&real.join(r"folder\a.txt"), 0), None);
         // SAFETY of the clean-up: the link itself, not what it leads to.
@@ -680,6 +908,33 @@ mod tests {
             );
         }
         println!("UNREAD\t{:?}", listed.unread);
+        println!("TOOK\t{} ms", began.elapsed().as_millis());
+    }
+
+    /// In a test machine: what the Uninstall page lists there, as [`what_starts_here`] does.
+    #[test]
+    #[ignore = "prints what is installed on this PC: in a test machine only"]
+    fn what_is_installed_here() {
+        use crate::tools::uninstall::{icon, programs};
+        assert_eq!(
+            std::env::var("MCL_TEST_MACHINE").as_deref(),
+            Ok("1"),
+            "only in a test machine"
+        );
+        let began = std::time::Instant::now();
+        let listed = programs(&ThisPc);
+        for p in &listed.programs {
+            println!(
+                "ROW\t{}\t{}\t{}\t{}\t{}\t{:?}",
+                p.name,
+                p.publisher.as_deref().unwrap_or_default(),
+                p.version.as_deref().unwrap_or_default(),
+                p.installed.map(|d| d.to_string()).unwrap_or_default(),
+                p.size.unwrap_or_default(),
+                icon(p, &ThisPc).files.first()
+            );
+        }
+        println!("UNREAD\t{:?}\t{:?}", listed.unread, listed.cut);
         println!("TOOK\t{} ms", began.elapsed().as_millis());
     }
 }

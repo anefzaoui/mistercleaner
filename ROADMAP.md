@@ -127,8 +127,8 @@ changelog says.
     - ✅ In Custom Clean, an item's own icon sits between its check box and its name; group headings keep theirs in the left column (a deliberate difference from the reference, in docs/spec)
     - ✅ The icon loader's thread and Custom Clean's search and Analyze threads fail quietly on a drive with no media, never with Windows' "No Disk" box ([#101](https://github.com/anefzaoui/mistercleaner/issues/101))
     - ✅ Windows' own icons come out also when several are asked for at once at the start: the first request, which makes the shell's lists, goes alone ([#154](https://github.com/anefzaoui/mistercleaner/issues/154))
-    - ✅ Startup's list: each program's own icon
-    - 📋 Uninstall, System Info's lists and the rest
+    - ✅ Startup's and Uninstall's lists: each program's own icon
+    - 📋 System Info's lists and the rest
 
 ## Later
 
@@ -162,9 +162,11 @@ Phase E, the classic cleaner's features done properly:
   - 📋 A user's own `winapp2.ini` beside the program, or one chosen in Options, over the built-in one
   - 📋 The built-in Winapp2.ini updated from the Winapp2 project between releases, checked before use
 - 📋 Registry: low-risk checks with a backup before every fix ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
-- 📋 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
+- 🔄 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
+  - ✅ The list, which only reads: the programs from Windows' uninstall keys with their icon, publisher, install date, size and version, the total, and a search box
 - 🔄 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
   - ✅ The Windows tab as a list that only reads: the Run keys and the Startup folders, on or off by Windows' own record, each program's icon, publisher and command, in the table the next program lists share
+    - ✅ The entries read exactly as Windows has them, by its own rule for letter case, for the switch to come; the right folder on Windows 7 ([#223](https://github.com/anefzaoui/mistercleaner/issues/223))
   - 📋 The Scheduled Tasks, Context Menu and Windows Services tabs
   - 📋 Switching an entry on or off and deleting it, through the change engine with an exact undo; saving the list to a file
     - 🔄 For what is everyone's on the PC, one job with administrator rights, asked for with Windows' own prompt; Mister Cleaner itself stays without them ([#217](https://github.com/anefzaoui/mistercleaner/issues/217))

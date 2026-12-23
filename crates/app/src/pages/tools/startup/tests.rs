@@ -3,7 +3,7 @@
 use super::*;
 use crate::text::take_drawn;
 use crate::tools::startup::Place as From;
-use egui::{Context, RawInput};
+use egui::{Context, Key, RawInput, pos2};
 
 fn area(w: f32, h: f32) -> Rect {
     Rect::from_min_max(pos2(106.0, 60.0), pos2(w, h - 42.0))
@@ -32,7 +32,7 @@ fn shown(which: &str) -> (Context, State) {
 
 /// As if the page had been drawn in the frame before: nothing makes it read this PC.
 fn still(ctx: &Context, st: &mut State) {
-    (st.seen, st.focused) = (Some(ctx.cumulative_frame_nr()), true);
+    st.due.still(ctx);
 }
 
 const SIZE: (f32, f32) = (1008.0, 669.0);
@@ -234,7 +234,7 @@ fn the_list_is_read_when_the_page_opens_when_the_window_is_back_and_with_f5() {
     assert!(!run(&mut st, false, vec![]), "another window is used");
     assert!(run(&mut st, true, vec![]), "back");
     // Another page was shown in between.
-    st.seen = st.seen.map(|n| n - 1);
+    st.due.away();
     assert!(run(&mut st, true, vec![]), "opened again");
 }
 

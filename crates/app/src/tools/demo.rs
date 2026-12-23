@@ -151,6 +151,89 @@ pub fn startup() -> (Listed, Vec<Details>) {
     (listed, details)
 }
 
+/// Installed programs that don't exist.
+pub fn uninstall() -> (super::uninstall::Listed, Vec<Known>) {
+    use super::uninstall::{Day, IconAt, Listed, Program};
+    const MB: u64 = 1024 * 1024;
+    let day = |year, month, day| Some(Day { year, month, day });
+    let rows = [
+        (
+            "Archive Tools",
+            "Sample Tools",
+            day(2025, 11, 2),
+            12 * MB,
+            "9.20",
+            Kind::Archiver,
+        ),
+        (
+            "Example Chat",
+            "Example Software Ltd",
+            day(2026, 12, 18),
+            413 * MB,
+            "4.10.2",
+            Kind::App,
+        ),
+        (
+            "Example Writer Professional Edition with a name that goes on for longer than most names do",
+            "Example Software Ltd",
+            day(2026, 3, 9),
+            1987 * MB,
+            "16.0.1",
+            Kind::Office,
+        ),
+        (
+            "Game Launcher",
+            "Sample Games",
+            day(2026, 7, 30),
+            903 * MB,
+            "2.4",
+            Kind::GameLauncher,
+        ),
+        (
+            "Media Player",
+            "Sample Audio GmbH",
+            day(2024, 2, 29),
+            96 * MB,
+            "3.0.21",
+            Kind::MediaPlayer,
+        ),
+        ("Printer Helper", "", None, 0, "", Kind::SystemTool),
+        (
+            "Web Browser",
+            "Example Browser Project",
+            day(2026, 12, 20),
+            268 * MB,
+            "148.0.1",
+            Kind::Browser,
+        ),
+    ];
+    let icons = rows
+        .iter()
+        .map(|(name, .., kind)| Known {
+            name: (*name).into(),
+            kind: *kind,
+            ..Known::default()
+        })
+        .collect();
+    let programs = rows
+        .into_iter()
+        .map(|(name, publisher, installed, size, version, _)| Program {
+            id: name.into(),
+            name: name.into(),
+            publisher: Some(publisher.to_string()).filter(|p| !p.is_empty()),
+            version: Some(version.to_string()).filter(|v| !v.is_empty()),
+            installed,
+            size: Some(size).filter(|s| *s > 0),
+            icon: IconAt::default(),
+        })
+        .collect();
+    let listed = Listed {
+        programs,
+        ..Listed::default()
+    };
+    (listed, icons)
+}
+
 enum Icon {
     Kind(Kind),
     Windows(&'static str),
