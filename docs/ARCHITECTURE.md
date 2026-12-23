@@ -284,7 +284,7 @@ and journalled with its old value, and can be undone where the table below names
 | `ServiceStart` | the start type (delayed included) | exact |
 | `Task` | on or off | exact |
 | `HideMenuEntry` | the `Blocked` or `LegacyDisable` value | exact (it is a registry value) |
-| `RemovePackage` | name, publisher, version, Store family | none by the engine: a Store app comes back from the Store; a provisioned app or a desktop program only with the restore point. The preview says so |
+| `RemovePackage` | name, publisher, version, Store family | a Store app, each by the way back found for it and kept in the journal: put back from the files Windows keeps, without its data; one from the Store: tried from the files Windows may still have (it tells only administrators, and nothing is downloaded), else installed again from the Store by the person; or not at all, also when where it came from can't be read. Whether it is back is read from Windows, and a failed try leaves the removal as it was; a removal whose outcome isn't known yet isn't put back, forced or not. A provisioned app or a desktop program: only with the restore point. The preview says so. A Store app goes one by one, only from the side of the account that has it: its intent is written when its turn comes, never before (a crash leaves no word about the ones after it), it is read again right before, judged after by whether it is there, and "not known yet" when Windows doesn't answer in time or the question fails (`settle_apps` looks again; what it then finds gone is said to be gone, not to have been removed here: `StepView::looked`) |
 
 **A batch** (`Engine::run`, from an `Engine::preview` the person saw): a restore point first (if
 none can be made, the caller's `Ask` decides whether to go on; "no" changes nothing). A page that
@@ -358,7 +358,7 @@ can be swapped while it works. The export hash catches damage, not forgery: the 
 **The journal** (`journal.jsonl`): one record per line, only appended, every write flushed
 (`sync_data`) before the engine goes on; one engine at a time holds `journal.lock`. A line is its
 number in the file, a checksum of the format, the number and the record (FNV-1a, 64 bits: it catches damage, not
-forgery) and the record as JSON: `1 <checksum> {"t":"header","format":3}` first (formats 1 and 2
+forgery) and the record as JSON: `1 <checksum> {"t":"header","format":4}` first (formats 1 to 3
 were never released and aren't read), then per batch: `batch` (id, time, title, count, what made it, the account it
 was made for, the run's number, and whether its files were to be deleted at once), `restore_point`
 (made or failed, and whether the caller went on), per change an `intent` (batch, number, time, the
@@ -673,7 +673,7 @@ The app's own files:
 | `appicons.rs` | the own icons of what MCL lists (#87): where each item's icon comes from (`Source`: a file and index, the shell, a stock icon, a device or its class, a packaged app's logo, a browser extension's icon from its profile's own folder, our own drawing by kind), the resolver that orders an item's sources (what was found for it: its program, its `DetectFile`; then what names it elsewhere: its Uninstall entry's `DisplayIcon`, App Paths, install folder; then a Windows item's stock icon, then ours; local paths only, never a network or device path; a file read from a package's or an extension's folder is opened first and checked where it really is, on the handle it is read from), a loader thread that resolves items and reads icons off the window's thread, holding the window's loader only weakly, and caches by item and by source and size in physical pixels (bounded), drawn one texel per pixel; `GENERIC_USES`, where a generic icon is still shown; `--dump-icons <folder>` (debug and `dev` builds) writes a fixed list's icons as PNG files |
 | `win32.rs` | the only module with `unsafe` (crash test programs aside, see below): Windows calls (the icons of files, the shell's stock icons, devices and packaged apps, as pixels at the size asked, with what Windows 7 lacks looked up at run time; GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward, the session's end, the crash handler, the clipboard, links and folders opened by the desktop's shell, unelevated; System Info's readers, among them `LiveReader`, which `pages/sysinfo.rs` runs on a thread of its own about once a second while the page is on screen, and `OsWin`, `RamWin` and `BoardWin`, read once per visit on threads of their own (Windows Update's times on one more, with a limit of their own, so the other slow facts don't wait for them; a read past its limit is read anew on the next visit), `win32/storage.rs`'s `StorageWin`, asked with the live values while the Storage or the Summary page shows, on threads of its own: `LiveReader` asks no drive, and `win32/network.rs`'s `NetWin`, read once when the Network page opens and then with each live sample while that page is on screen (wlanapi.dll looked up at run time; from Windows 11 24H2 on it never makes the Wi-Fi calls that ask the user for the PC's location, and asks for the connection's quality instead, which needs no permission); WMI goes through its one helper, `wmi`, with COM started per thread, a time limit (its method calls too) and `Win32_Product` refused) |
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
-| `win32/apps.rs` | part of `win32.rs`'s module, in a file of its own: this account's Store apps (#30), from WinRT's `PackageManager`, only read. Its factory is looked up in combase.dll at run time, so that the app still starts on Windows 7, which has no WinRT: windows-rs's own constructors would import it |
+| `win32/apps.rs` | part of `win32.rs`'s module, in a file of its own: this account's Store apps (#30), from WinRT's `PackageManager`, only read. Its factory is looked up in combase.dll at run time, so that the app still starts on Windows 7, which has no WinRT: windows-rs's own constructors would import it. `apps/removal.rs` is the change engine's way to one app: read, removed for this account, or registered again from the files Windows keeps. Only administrators are told which files it keeps, so without rights an app is never said to come back from them. An app other packages add to (optional packages) or run on, or of which that can't be read, stays: what becomes of them isn't known. `apps/linux.rs` tells which apps are Linux systems (WSL), by Windows' notes of them (`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`) and by a disk in the app's own data; they stay, as every file in them would go too |
 | `win32/own.rs` | part of `win32.rs`'s module, in a file of its own: the one way the app starts its own helpers (#124), and its tests |
 | `own_places.rs` | this copy's own places and the fixed ones every copy shares, one list for Analyze and the change engine (#19) |
 | `win32/admin_home.rs` | part of `win32.rs`'s module, in a file of its own: the administrators' folder (#177), and its tests |
@@ -734,6 +734,10 @@ reaches the same files, a folder removed whole above them and a registry key aro
 leave them alone, and a folder that holds something excluded isn't listed. If the line isn't in the
 entry any more, by number and text, the entry counts as unread and isn't offered. Its sentence ends
 with what stays.
+
+Where the line left out is a Store app's `TempState` (a program that records, scans or edits), the
+same is done by itself for the app's ordinary temporary folder, `AC\Temp`: the entries empty all of
+`AC`, and no source says which of the two an app keeps unsaved work in.
 
 What one entry leaves out, no other offered item may list either: a test puts every such file, key
 and value on a made-up account and analyzes all offered items at once. A rule that would take only
@@ -824,8 +828,9 @@ its name alone: `SQLite format 3` and a zero byte, `regf`, or `0x89abcdef` at by
 opens a file only when it has a side file's name beside it, lies in a browser's profile or beside ESE
 logs, or has a size a database can have (whole 512 bytes), and never one that is only in the cloud.
 A file that has a side file's name beside it and doesn't start like a database may still be one
-(encrypted, or empty): if all of them are listed they go together, else all stay. Where the main file can't be read or is only in the cloud, all stay,
-and so does a file by itself that can't be read.
+(encrypted, or empty): if all of them are listed they go together, else all stay. Where the main
+file can't be read or is only in the cloud, all stay, and so does a file by itself that can't be
+read.
 
 **Not while the browser is open.** A browser opens some databases only when a website needs them, so
 that nobody has a file open proves nothing. A set inside a browser's profile names the profile's
@@ -840,6 +845,8 @@ Where a lock file can't tell, the set stays:
   State`, or a profile with `Preferences` and nothing known above it) it says nothing.
 - Firefox's folder under `Local` has no lock file: the one of the same profile under `Roaming`
   counts. Any set below a folder named `Profiles` stays when neither place has a `parent.lock`.
+  A folder there that holds `AppData` or `NTUSER.DAT` is an account's own (`D:\Profiles\<name>`), not
+  a browser's profile, and doesn't count.
 - IndexedDB, `Service Worker`, `File System` and a website's folder in Firefox are only a browser's:
   they stay when there is no lock file at all.
 
@@ -897,7 +904,8 @@ a link inside, keeps them all:
 - The folder with a `.metadata-v2` in Firefox's `storage`, or any folder in the `default`,
   `permanent`, `temporary` or `private` of a profile's `storage`: all that it keeps for one website.
 - `Service Worker` anywhere (Qt's browser part has no `Local State`), and `File System` below a
-  `Local State` or in `User Data`. How their parts depend on each other isn't documented: this is caution.
+  `Local State` or in `User Data`. How their parts depend on each other isn't documented: this is
+  caution.
 
 **An ESE database** (Windows' own kind, `WebCacheV01.dat`) and its logs, checkpoint and flush map
 stay: only one that was closed cleanly may be moved, and one row of logs can belong to several

@@ -39,6 +39,7 @@ pub enum Op {
     SetService,
     SetTask,
     RemovePackage,
+    RegisterApp,
     RestorePoint,
     Copy,
     Truncate,
@@ -117,6 +118,10 @@ struct FakeState {
     services: BTreeMap<String, StartType>,
     tasks: BTreeMap<String, bool>,
     packages: BTreeMap<String, PackageInfo>,
+    /// The Store apps Windows keeps the files of, by family: what is registered again.
+    kept_apps: BTreeMap<String, (String, PackageInfo)>,
+    /// Looking for an app by its family fails.
+    apps_hidden: bool,
     restore_points: Vec<String>,
     /// What became of a restore point cancelled while it was asked for.
     cancelled_point: CancelledPoint,
@@ -595,10 +600,45 @@ impl FakeSystem {
     }
 
     pub fn put_package(&self, id: &PackageId, info: PackageInfo) {
+        if let (crate::Back::Here, Some(family)) = (info.back, &info.family) {
+            let kept = (package_id(id), info.clone());
+            let mut st = self.state.borrow_mut();
+            st.kept_apps.insert(fold(family), kept);
+        }
         self.state
             .borrow_mut()
             .packages
             .insert(package_id(id), info);
+    }
+
+    /// The Store updated an app: the old version is gone, the new one is there.
+    pub fn update_app(&self, from: &PackageId, to: &PackageId) {
+        let mut st = self.state.borrow_mut();
+        if let Some(info) = st.packages.remove(&package_id(from)) {
+            st.packages.insert(package_id(to), info);
+        }
+    }
+
+    /// Something else removed an app.
+    pub fn take_package(&self, id: &PackageId) {
+        self.state.borrow_mut().packages.remove(&package_id(id));
+    }
+
+    /// Whether looking for an app by its family fails.
+    pub fn hide_apps(&self, hidden: bool) {
+        self.state.borrow_mut().apps_hidden = hidden;
+    }
+
+    /// Windows keeps an app's files, whether or not it told the account.
+    pub fn keep_app(&self, id: &PackageId, info: PackageInfo) {
+        let family = fold(info.family.as_deref().unwrap_or_default());
+        let kept = (package_id(id), info);
+        self.state.borrow_mut().kept_apps.insert(family, kept);
+    }
+
+    /// Windows no longer keeps an app's files.
+    pub fn forget_app(&self, family: &str) {
+        self.state.borrow_mut().kept_apps.remove(&fold(family));
     }
 
     /// A folder other accounts can write (made by a standard program, or with a loose DACL).
@@ -1640,6 +1680,27 @@ impl System for FakeSystem {
             .remove(&package_id(package))
             .ok_or_else(|| not_found("package"))?;
         self.did(Op::RemovePackage);
+        Ok(())
+    }
+
+    fn has_app(&self, family: &str) -> SysResult<bool> {
+        let st = self.state.borrow();
+        if st.apps_hidden {
+            return Err(SysError::new(ErrorKind::Other, "no list"));
+        }
+        let same = |p: &PackageInfo| p.family.as_deref().is_some_and(|f| fold(f) == fold(family));
+        Ok(st.packages.values().any(same))
+    }
+
+    fn register_app(&mut self, family: &str) -> SysResult<()> {
+        self.check(Op::RegisterApp).map_err(|f| f.error)?;
+        {
+            let mut st = self.state.borrow_mut();
+            let kept = st.kept_apps.get(&fold(family)).cloned();
+            let (id, info) = kept.ok_or_else(|| not_found("app"))?;
+            st.packages.insert(id, info);
+        }
+        self.did(Op::RegisterApp);
         Ok(())
     }
 
