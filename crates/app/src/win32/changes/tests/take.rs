@@ -384,25 +384,33 @@ fn a_file_is_compared_again_on_the_handle_that_moves_it() {
     ];
     let own = Some(rule.as_str());
     for expected in &differs {
-        let r = sys.take_file(&file, &into.join("1"), expected, own, folder, own);
+        let r = sys.take_file(&file, &into.join("1"), expected, own, folder, own, false);
         assert_eq!(kind(r), ErrorKind::Changed);
     }
     // Other rights than the journal's.
     let other = Some("O:BAG:BAD:P(A;;FA;;;WD)");
-    let r = sys.take_file(&file, &into.join("1"), &seen, other, folder, own);
+    let r = sys.take_file(&file, &into.join("1"), &seen, other, folder, own, false);
     assert_eq!(kind(r), ErrorKind::Changed);
     // Not the folder the engine checked.
-    let r = sys.take_file(&file, &into.join("1"), &seen, own, seen.id, own);
+    let r = sys.take_file(&file, &into.join("1"), &seen, own, seen.id, own, false);
     assert_eq!(kind(r), ErrorKind::Changed);
     // A file already there is never replaced.
     std::fs::write(into.join("1"), b"held before").unwrap();
-    let r = sys.take_file(&file, &into.join("1"), &seen, own, folder, own);
+    let r = sys.take_file(&file, &into.join("1"), &seen, own, folder, own, false);
     assert_eq!(kind(r), ErrorKind::AlreadyExists);
     assert_eq!(std::fs::read(into.join("1")).unwrap(), b"held before");
     assert_eq!(std::fs::read(&file).unwrap(), b"one");
     assert_eq!(sys.look(&file).unwrap(), Some(seen));
     // A security that isn't one: nothing is moved.
-    let r = sys.take_file(&file, &into.join("2"), &seen, own, folder, Some("nonsense"));
+    let r = sys.take_file(
+        &file,
+        &into.join("2"),
+        &seen,
+        own,
+        folder,
+        Some("nonsense"),
+        false,
+    );
     assert!(r.is_err(), "{r:?}");
     assert_eq!(sys.look(&file).unwrap(), Some(seen));
     // One that can't be given (an owner this account may not name; elevated it may): the file goes
@@ -410,14 +418,14 @@ fn a_file_is_compared_again_on_the_handle_that_moves_it() {
     let foreign = Some("O:S-1-5-21-1-2-3-1001D:P(A;;FA;;;WD)");
     let elevated = super::super::super::is_elevated() == Some(true);
     if !elevated {
-        let r = sys.take_file(&file, &into.join("2"), &seen, own, folder, foreign);
+        let r = sys.take_file(&file, &into.join("2"), &seen, own, folder, foreign, false);
         assert!(r.is_err(), "{r:?}");
         assert_eq!(std::fs::read(&file).unwrap(), b"one");
         assert_eq!(sddl(&sys, &file), rule);
     }
     // As it is now, it goes.
     let seen = sys.look(&file).unwrap().expect("there");
-    let r = sys.take_file(&file, &into.join("2"), &seen, own, folder, own);
+    let r = sys.take_file(&file, &into.join("2"), &seen, own, folder, own, false);
     assert_eq!(r.unwrap(), Taken::Held);
     assert!(!file.exists() && sys.look(&file).unwrap().is_none());
 }
@@ -692,5 +700,53 @@ fn a_file_with_a_devices_name_goes_as_a_file() {
         let content = std::fs::read_to_string(exact(&w, name)).unwrap();
         assert_eq!(content, format!("content of {name}"));
         std::fs::remove_file(exact(&w, name)).unwrap();
+    }
+}
+
+/// How a file starts is read on the very handle that moves it: a database that nobody took for one
+/// stays, whatever its size, with the files beside it. One known for a database goes.
+#[test]
+fn a_file_that_starts_like_a_database_is_left() {
+    let ese = [0, 0, 0, 0, 0xef, 0xcd, 0xab, 0x89, 1, 2, 3];
+    let starts: [(&str, &[u8]); 6] = [
+        ("sqlite.tmp", b"SQLite format 3\0 and more"),
+        ("hive.tmp", b"regf and more"),
+        ("ese.tmp", &ese),
+        ("nearly.tmp", b"SQLite format 3, a text"),
+        ("empty.tmp", b""),
+        ("known.tmp", b"SQLite format 3\0 and more"),
+    ];
+    let w = world(&[]);
+    for (name, bytes) in starts {
+        std::fs::write(w.work().join(name), bytes).unwrap();
+    }
+    let before = files(&w);
+    let mut engine = open(&w);
+    let changes = starts.map(|(name, _)| clean(&w, name)).to_vec();
+    let preview = engine.preview("Test", changes).known_database(6, 6);
+    assert!(preview.items().iter().all(|i| i.action == Action::Apply));
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
+    assert_eq!(report.done, vec![4, 5, 6]);
+    let left: Vec<_> = (1..=3).map(|n| (n, Left::Changed)).collect();
+    assert_eq!(report.left, left);
+    for (name, bytes) in &starts[..3] {
+        assert_eq!(std::fs::read(w.work().join(name)).unwrap(), *bytes);
+    }
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(files(&w), before);
+}
+
+/// What can't be read may be a database.
+#[test]
+fn a_file_whose_start_cant_be_read_is_no_plain_one() {
+    use mcl_cleaners::sets::Head;
+    let no_database = super::super::take::no_database;
+    assert!(no_database(Head::Bytes(b"plain".to_vec())).is_ok());
+    let r = no_database(Head::Bytes(b"regf".to_vec()));
+    assert_eq!(kind(r), ErrorKind::Changed);
+    for head in [Head::Unreadable, Head::NotThere, Head::CloudOnly] {
+        assert_eq!(kind(no_database(head)), ErrorKind::Other);
     }
 }

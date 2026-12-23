@@ -442,6 +442,8 @@ pub struct Preview {
     at_once: bool,
     /// The first and last change of each set.
     sets: Vec<(u32, u32)>,
+    /// The first and last change of each run of files known as databases.
+    databases: Vec<(u32, u32)>,
     /// How many changes to files didn't fit.
     rest: usize,
 }
@@ -503,6 +505,21 @@ impl Preview {
         }
         self.sets.push((first, last));
         self
+    }
+
+    /// The same preview, the files of its changes `first` to `last` known as a database with all that
+    /// belongs to it ([`Preview::together`] keeps them together). Any other file to clean that starts
+    /// like a database when it is to be moved is left, also one in a set: it was none when it was
+    /// sorted, and what belongs to it may stay behind.
+    pub fn known_database(mut self, first: u32, last: u32) -> Preview {
+        self.databases.push((first, last));
+        self
+    }
+
+    fn is_database(&self, seq: u32) -> bool {
+        self.databases
+            .iter()
+            .any(|(first, last)| (*first..=*last).contains(&seq))
     }
 
     /// The first change of the set `seq` belongs to.
@@ -828,6 +845,9 @@ pub struct UndoReport {
     pub undone: Vec<(u64, u32)>,
     /// Not undone, with why (an app with no way back: [`UndoError::NotUndoable`]).
     pub failed: Vec<(u64, u32, UndoError)>,
+    /// Not begun, because it was stopped ([`RunProgress::stop`]): they stand as before, and can be
+    /// undone later.
+    pub not_begun: Vec<(u64, u32)>,
 }
 
 /// What a purge did.
@@ -843,6 +863,9 @@ pub struct PurgeReport {
     pub kept: Vec<(u64, u32)>,
     /// Couldn't be deleted (tried again at the next purge).
     pub failed: Vec<(u64, u32, String)>,
+    /// Not begun, because it was stopped ([`RunProgress::stop`]): still held, still to undo. (One
+    /// whose deletion had begun before can't be undone any more: it is in [`PurgeReport::failed`].)
+    pub not_begun: Vec<(u64, u32)>,
     /// Old data of registry values was purged, and the journal still has it: a batch with something
     /// left stays whole in there. It goes with the first [`Engine::compact`] after the rest is purged.
     pub still_told: bool,
@@ -1113,6 +1136,20 @@ impl<S: System> Engine<S> {
         changes: Vec<Change>,
         exclusions: Exclusions,
     ) -> Preview {
+        self.preview_counted(title, changes, exclusions, &RunProgress::default())
+            .expect("nobody stops it")
+    }
+
+    /// [`Engine::preview_excluding`], counted for a page. None when it was stopped
+    /// ([`RunProgress::stop`]): a preview of a part would look like the whole.
+    pub fn preview_counted(
+        &self,
+        title: &str,
+        changes: Vec<Change>,
+        exclusions: Exclusions,
+        progress: &RunProgress,
+    ) -> Option<Preview> {
+        progress.count_from_0(changes.len());
         let guard = self.guard(&exclusions);
         let mut ids = IdCache::default();
         let mut items: Vec<PreviewItem> = Vec::new();
@@ -1122,6 +1159,10 @@ impl<S: System> Engine<S> {
         let mut same_place = IdIndex::default();
         let mut _kept = self.sys.keep_folders();
         for (i, change) in changes.into_iter().enumerate() {
+            if progress.is_stopping() {
+                return None;
+            }
+            let _one = progress.one();
             if i > 0 && i % CHUNK == 0 {
                 _kept = self.sys.keep_folders();
             }
@@ -1230,7 +1271,7 @@ impl<S: System> Engine<S> {
             }
             items.push(item);
         }
-        Preview {
+        Some(Preview {
             title: title.to_owned(),
             items,
             exclusions,
@@ -1238,8 +1279,9 @@ impl<S: System> Engine<S> {
             run: None,
             at_once: false,
             sets: Vec::new(),
+            databases: Vec::new(),
             rest,
-        }
+        })
     }
 
     /// Why a change may not be made, whatever the system's state: Mister Cleaner's own files and
@@ -1633,7 +1675,10 @@ impl<S: System> Engine<S> {
         let guard = self.guard(&preview.exclusions);
         let mut halted: Option<(u32, String)> = None;
         let mut stopped = false;
+        let mut dealt_with = 0;
+        progress.count_from_0(items.len());
         for chunk in preview.chunks() {
+            dealt_with += chunk.len();
             if progress.is_stopping() {
                 stopped = true;
                 break;
@@ -1737,6 +1782,7 @@ impl<S: System> Engine<S> {
                     after.push(self.skipped(pos, reason, None, &mut report));
                     continue;
                 }
+                let _one = progress.one();
                 let left = |why: Left| step.change.goes_on().then_some(why);
                 // Right before it, with nothing remembered from the changes before it: a folder
                 // swapped for a junction, a target moved out of its root or a hard link made
@@ -1791,7 +1837,13 @@ impl<S: System> Engine<S> {
                     after.push(self.skipped(pos, reason, Some(why), &mut report));
                     continue;
                 }
-                match self.apply(pos, &step, &checked, seen.as_ref()) {
+                match self.apply(
+                    pos,
+                    &step,
+                    &checked,
+                    seen.as_ref(),
+                    preview.is_database(seq),
+                ) {
                     Ok(made @ (Made::Yes | Made::Unlocked)) => {
                         // Before its outcome: a crash that cuts the line after it finds the
                         // change unsettled, and locks the item then.
@@ -1866,6 +1918,10 @@ impl<S: System> Engine<S> {
             self.append_all(after)?;
             for copy in unused {
                 let _ = fs::remove_file(copy);
+            }
+            // Those left before any was made count too; what a stop left doesn't.
+            if !stopped && failed.is_none() {
+                progress.count_is(dealt_with);
             }
             // Stopped before this chunk's deletion was written down: it stays held.
             stopped |= preview.at_once && progress.is_stopping();
@@ -2218,14 +2274,25 @@ impl<S: System> Engine<S> {
     }
 
     /// One file to clean, taken into the holding area by one handle ([`System::take_file`]).
-    fn take(&mut self, at: Pos, step: &Step, path: &Path, seen: &OnDisk) -> SysResult<Made> {
+    /// `database`: also when it starts like one.
+    fn take(
+        &mut self,
+        at: Pos,
+        step: &Step,
+        path: &Path,
+        seen: &OnDisk,
+        database: bool,
+    ) -> SysResult<Made> {
         let to = self.held_or_err(at, step)?;
         let into = self.nearest_folder(&to)?;
         // One with other names isn't locked: they share its rights.
         let lock = (self.places.is_none() && seen.id.links <= 1).then_some(HELD_SECURITY);
         let own = step.security.as_deref();
         Ok(
-            match self.sys.take_file(path, &to, seen, own, into, lock)? {
+            match self
+                .sys
+                .take_file(path, &to, seen, own, into, lock, database)?
+            {
                 Taken::Held => Made::Yes,
                 Taken::Unlocked => {
                     tracing::warn!(batch = at.0, seq = at.1, "held item not locked down");
@@ -2262,6 +2329,7 @@ impl<S: System> Engine<S> {
         step: &Step,
         checked: &Checked,
         seen: Option<&OnDisk>,
+        database: bool,
     ) -> SysResult<Made> {
         let target = checked.target;
         if let Change::Truncate { path, .. } = &step.change {
@@ -2303,7 +2371,7 @@ impl<S: System> Engine<S> {
                 SysError::new(ErrorKind::Changed, "it wasn't there at the preview")
             })?;
             if seen.kind != EntryKind::Folder {
-                return self.take(at, step, path, seen);
+                return self.take(at, step, path, seen, database);
             }
         }
         if let Change::Clean { path, .. } | Change::Remove { path, .. } = &step.change {
@@ -2819,7 +2887,12 @@ impl<S: System> Engine<S> {
         options: UndoOptions,
     ) -> Result<(), UndoError> {
         let mut report = UndoReport::default();
-        self.undo_list(&[(batch, seq)], options, &mut report);
+        self.undo_list(
+            &[(batch, seq)],
+            options,
+            &mut report,
+            &RunProgress::default(),
+        );
         match report.failed.pop() {
             Some((_, _, e)) => Err(e),
             None => Ok(()),
@@ -2921,6 +2994,7 @@ impl<S: System> Engine<S> {
         options: UndoOptions,
         standing: &mut TargetIndex,
         report: &mut UndoReport,
+        progress: &RunProgress,
     ) {
         let kept = self.sys.keep_folders();
         // The chunk's own changes are undone together, last first: none blocks another.
@@ -2967,6 +3041,7 @@ impl<S: System> Engine<S> {
             let mut after = Vec::new();
             let mut undone = Vec::new();
             for (i, plan) in plans {
+                let _one = progress.one();
                 let (batch, seq) = chunk[i];
                 let mut partial = false;
                 let result = match plan {
@@ -3246,12 +3321,28 @@ impl<S: System> Engine<S> {
     /// Undoes a batch: its changes that stand, last first. Goes on past a change it can't undo
     /// (an app removal, a change made since by something else) and reports each.
     pub fn undo_batch(&mut self, batch: u64, options: UndoOptions) -> UndoReport {
+        self.undo_batch_counted(batch, options, &RunProgress::default())
+    }
+
+    /// [`Engine::undo_batch`], counted for a page, which can stop it ([`UndoReport::not_begun`]).
+    pub fn undo_batch_counted(
+        &mut self,
+        batch: u64,
+        options: UndoOptions,
+        progress: &RunProgress,
+    ) -> UndoReport {
         let mut report = UndoReport::default();
-        self.undo_batch_into(batch, options, &mut report);
+        self.undo_batch_into(batch, options, &mut report, progress);
         report
     }
 
-    fn undo_batch_into(&mut self, batch: u64, options: UndoOptions, report: &mut UndoReport) {
+    fn undo_batch_into(
+        &mut self,
+        batch: u64,
+        options: UndoOptions,
+        report: &mut UndoReport,
+        progress: &RunProgress,
+    ) {
         let Some(b) = self.batches.get(&batch) else {
             report.failed.push((batch, 0, UndoError::NoSuchChange));
             return;
@@ -3263,11 +3354,18 @@ impl<S: System> Engine<S> {
             .filter(|s| !matches!(s.status, Status::Undone | Status::Failed { partial: false }))
             .map(|s| (batch, s.seq))
             .collect();
-        self.undo_list(&list, options, report);
+        progress.count_from_0(list.len());
+        self.undo_list(&list, options, report, progress);
     }
 
     /// Undoes changes in the order given, in chunks.
-    fn undo_list(&mut self, list: &[(u64, u32)], options: UndoOptions, report: &mut UndoReport) {
+    fn undo_list(
+        &mut self,
+        list: &[(u64, u32)],
+        options: UndoOptions,
+        report: &mut UndoReport,
+        progress: &RunProgress,
+    ) {
         let mut standing = TargetIndex::default();
         for b in self.batches.values() {
             for s in b.steps.values() {
@@ -3295,7 +3393,9 @@ impl<S: System> Engine<S> {
                 .is_some_and(|t| in_chunk.find(t, (0, 0)).is_some());
             let alone = i > start && (app(self, list[i]) || app(self, list[i - 1]));
             if i > start && (clash || alone || i - start == CHUNK) {
-                self.undo_chunk(&list[start..i], options, &mut standing, report);
+                if !self.undo_or_stop(list, start..i, options, &mut standing, report, progress) {
+                    return;
+                }
                 start = i;
                 in_chunk = TargetIndex::default();
             }
@@ -3304,8 +3404,44 @@ impl<S: System> Engine<S> {
             }
         }
         if start < list.len() {
-            self.undo_chunk(&list[start..], options, &mut standing, report);
+            let last = start..list.len();
+            self.undo_or_stop(list, last, options, &mut standing, report, progress);
         }
+    }
+
+    /// Undoes one chunk of the list, or stops before it, but never inside a set: what is left of a
+    /// set begun before is undone first. False when it stopped: the rest is in the report, and
+    /// stands as it did.
+    fn undo_or_stop(
+        &mut self,
+        list: &[(u64, u32)],
+        chunk: std::ops::Range<usize>,
+        options: UndoOptions,
+        standing: &mut TargetIndex,
+        report: &mut UndoReport,
+        progress: &RunProgress,
+    ) -> bool {
+        let set = |&(batch, seq): &(u64, u32)| Some((batch, self.step(batch, seq)?.step.set?));
+        let mut end = chunk.end;
+        if progress.is_stopping() {
+            end = chunk.start;
+            while end > 0
+                && end < chunk.end
+                && set(&list[end]).is_some_and(|s| Some(s) == set(&list[end - 1]))
+            {
+                end += 1;
+            }
+        }
+        if end > chunk.start {
+            self.undo_chunk(&list[chunk.start..end], options, standing, report, progress);
+            // Those refused before any was undone count too.
+            progress.count_is(end);
+        }
+        if end == chunk.end {
+            return true;
+        }
+        report.not_begun.extend(&list[end..]);
+        false
     }
 
     fn step(&self, batch: u64, seq: u32) -> Option<&StepView> {
@@ -3355,7 +3491,7 @@ impl<S: System> Engine<S> {
             }
         }
         let mut report = UndoReport::default();
-        self.undo_list(&list, options, &mut report);
+        self.undo_list(&list, options, &mut report, &RunProgress::default());
         report
     }
 
@@ -3371,7 +3507,7 @@ impl<S: System> Engine<S> {
         let before = ms(before);
         let old = |b: &&BatchView| b.kind == kind && b.time < before;
         let batches = self.batches.values().filter(old).map(|b| b.id).collect();
-        self.free(batches)
+        self.free(batches, &RunProgress::default())
     }
 
     /// Deletes for good what an undo of this batch would need: the files and folders held for it, the
@@ -3381,16 +3517,31 @@ impl<S: System> Engine<S> {
     /// a batch that hasn't ended is kept: an undo may still need it. A set goes whole or not at all.
     /// Of a batch the journal doesn't know, nothing is purged.
     pub fn purge_batch(&mut self, batch: u64) -> Result<PurgeReport, EngineError> {
+        self.purge_batch_counted(batch, &RunProgress::default())
+    }
+
+    /// [`Engine::purge_batch`], counted for a page, which can stop it
+    /// ([`PurgeReport::not_begun`]).
+    pub fn purge_batch_counted(
+        &mut self,
+        batch: u64,
+        progress: &RunProgress,
+    ) -> Result<PurgeReport, EngineError> {
         self.free(
             self.batches
                 .contains_key(&batch)
                 .then_some(batch)
                 .into_iter()
                 .collect(),
+            progress,
         )
     }
 
-    fn free(&mut self, batch_ids: Vec<u64>) -> Result<PurgeReport, EngineError> {
+    fn free(
+        &mut self,
+        batch_ids: Vec<u64>,
+        progress: &RunProgress,
+    ) -> Result<PurgeReport, EngineError> {
         if self.poisoned {
             return Err(EngineError::Poisoned);
         }
@@ -3488,7 +3639,22 @@ impl<S: System> Engine<S> {
             chunks.push(chunk);
             rest = after;
         }
+        progress.count_from_0(doomed.len());
         for chunk in chunks {
+            // A chunk never ends inside a set.
+            if progress.is_stopping() {
+                for (batch, seq, purging, _) in chunk {
+                    unsettled.push(*batch);
+                    match purging {
+                        true => {
+                            let why = "its deletion was stopped before its end".to_owned();
+                            report.failed.push((*batch, *seq, why));
+                        }
+                        false => report.not_begun.push((*batch, *seq)),
+                    }
+                }
+                continue;
+            }
             let mut intents = Vec::new();
             for (batch, seq, purging, _) in chunk {
                 if !purging {
@@ -3504,6 +3670,7 @@ impl<S: System> Engine<S> {
             self.append_all(intents)?;
             let mut after = Vec::new();
             for (batch, seq, _, step) in chunk {
+                let _one = progress.one();
                 match self.delete_holding((*batch, *seq), step) {
                     Ok(bytes) => {
                         let time = self.now();

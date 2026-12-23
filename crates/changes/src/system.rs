@@ -489,14 +489,17 @@ pub trait System {
     ///    [`ErrorKind::Changed`].
     ///    Its extra streams are opened alone too, until it has moved: one that a program has open is
     ///    [`ErrorKind::InUse`], and a list of them that can't be read is an error.
+    ///    Without `database`, its first bytes are read on the same handle, and one that starts like a
+    ///    database is [`ErrorKind::Changed`]: it may have files beside it that belong to it. One whose
+    ///    first bytes can't be read is an error.
     /// 3. It is moved into the folder of `to` as [`System::move_path`] says (`into`, no link on
     ///    the way, nothing written over).
     /// 4. With `lock`, it gets these rights; then its names are counted again, and one that has
     ///    more now gets `security` back: another name's rights aren't ours to change. If the lock
     ///    fails it goes back to its place, and if that fails too it is held [`Taken::Unlocked`].
     ///
-    /// Nothing slow happens while the file is open: no flush, no content read, no path walked that
-    /// could be walked before.
+    /// Nothing slow happens while the file is open: no flush, no content read but those first bytes,
+    /// no path walked that could be walked before.
     #[allow(clippy::too_many_arguments)]
     fn take_file(
         &mut self,
@@ -506,6 +509,7 @@ pub trait System {
         security: Option<&str>,
         into: FileId,
         lock: Option<&str>,
+        database: bool,
     ) -> SysResult<Taken>;
 
     /// Deletes a file or folder and everything in it, for good. The engine calls it only on items

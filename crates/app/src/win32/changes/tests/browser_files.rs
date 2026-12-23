@@ -43,6 +43,10 @@ fn a_browser_file_is_checked_like_a_single_file() {
             std::fs::write(&path, b"a file").unwrap();
             listed.push(path);
         }
+        // Of a size no database has: not opened when it is sorted.
+        let path = home.join("database.tmp");
+        std::fs::write(&path, b"SQLite format 3\0 and more").unwrap();
+        listed.push(path);
         let path = home.join("read-only.tmp");
         let mut rights = std::fs::metadata(&path).unwrap().permissions();
         rights.set_readonly(true);
@@ -69,7 +73,7 @@ fn a_browser_file_is_checked_like_a_single_file() {
         junction(&home.join("link"), &far);
     }
     let changes = cleaning(&groups, &work);
-    assert_eq!(changes.len(), 8);
+    assert_eq!(changes.len(), 10);
 
     let exclusions = Exclusions {
         paths: homes.iter().map(|h| h.join("excluded.tmp")).collect(),
@@ -78,13 +82,19 @@ fn a_browser_file_is_checked_like_a_single_file() {
     let mut engine = Engine::open(w.system(), w.config())
         .expect("engine opens")
         .0;
-    let preview = engine.preview_excluding("Test", changes, exclusions);
+    let mut preview = engine.preview_excluding("Test", changes, exclusions);
+    // One change for each group: a browser's file is a set of its own.
+    for (n, g) in (1..).zip(&groups) {
+        if matches!(g, Group::Set(_)) {
+            preview = preview.together(n, n);
+        }
+    }
     for item in preview.items() {
         let Change::Clean { path, .. } = &item.change else {
             panic!("{}", item.text())
         };
         let want = match path.file_name().unwrap().to_str().unwrap() {
-            "goes.tmp" => Action::Apply,
+            "goes.tmp" | "database.tmp" => Action::Apply,
             "read-only.tmp" => Action::Refused(Refusal::ReadOnly),
             "excluded.tmp" => Action::Refused(Refusal::Excluded),
             _ => Action::Refused(Refusal::Link),
@@ -95,7 +105,7 @@ fn a_browser_file_is_checked_like_a_single_file() {
         .run(&preview, &mut |_: &SysError| true)
         .expect("batch runs");
     assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
-    // One of each kind went, the six stay.
+    // One of each kind went; the others stay, the databases too, found as they were to be moved.
     let gone: Vec<_> = listed.iter().filter(|path| !path.exists()).collect();
-    assert_eq!(gone, [&listed[0], &listed[4]]);
+    assert_eq!(gone, [&listed[0], &listed[5]]);
 }

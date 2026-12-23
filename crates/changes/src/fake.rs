@@ -88,6 +88,18 @@ struct Marks {
     cloud: bool,
     /// A program has it open.
     open: bool,
+    /// How it starts.
+    head: Head,
+}
+
+/// How a file starts, on the handle that moves it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Head {
+    #[default]
+    Plain,
+    Database,
+    /// Its first bytes can't be read.
+    Unreadable,
 }
 
 #[derive(Debug)]
@@ -588,6 +600,14 @@ impl FakeSystem {
         let id = st.files.get(&key).map(|e| e.id);
         for e in st.files.values_mut().filter(|e| Some(e.id) == id) {
             e.security = sddl.to_owned();
+        }
+    }
+
+    /// The file starts like this. What the preview looks at doesn't tell.
+    pub fn starts(&self, path: &Path, head: Head) {
+        let key = self.key(path);
+        if let Some(e) = self.state.borrow_mut().files.get_mut(&key) {
+            e.marks.head = head;
         }
     }
 
@@ -1658,6 +1678,7 @@ impl System for FakeSystem {
         security: Option<&str>,
         into: FileId,
         lock: Option<&str>,
+        database: bool,
     ) -> SysResult<Taken> {
         if let Some(e) = invalid_path(from).or_else(|| invalid_path(to)) {
             return Err(e);
@@ -1680,6 +1701,15 @@ impl System for FakeSystem {
         }
         if security.is_some() && self.security(from).as_deref() != security {
             return changed("its rights changed");
+        }
+        let head = self.state.borrow().files.get(&key).map(|e| e.marks.head);
+        match head {
+            Some(Head::Database) if !database => return changed("it starts like a database"),
+            Some(Head::Unreadable) if !database => {
+                let why = "its first bytes couldn't be read";
+                return Err(SysError::new(ErrorKind::Other, why));
+            }
+            _ => {}
         }
         let back = from
             .parent()

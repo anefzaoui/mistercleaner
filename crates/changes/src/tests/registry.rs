@@ -113,7 +113,7 @@ fn spoil(env: &Env, at: impl Fn(&str) -> bool) {
 }
 
 #[test]
-fn the_end_of_every_cleans_undo_leaves_the_registrys() {
+fn the_end_of_every_cleans_undo_leaves_that_of_the_registry() {
     let env = Env::new();
     let before = both(&env);
     env.fake.advance(400 * DAY);
@@ -129,7 +129,7 @@ fn the_end_of_every_cleans_undo_leaves_the_registrys() {
 /// Damage in another batch's lines: the registry's undo goes on as before, also after the
 /// cleans' undo ended.
 #[test]
-fn damage_beside_it_leaves_the_registrys_undo() {
+fn damage_beside_it_leaves_the_undo_of_the_registry() {
     let env = Env::new();
     let before = both(&env);
     spoil(&env, |l| {
