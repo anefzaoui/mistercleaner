@@ -330,9 +330,10 @@ that couldn't be locked down (`lock`). Times are milliseconds since 1970. A fiel
 version doesn't know is ignored, so one that changes what may be undone or deleted needs a new
 format.
 
-**A damaged journal.** What a cut write leaves at the end (part of a line without its line end, zero
-bytes, or both) is saved in `journal.cut-<n>.txt` and taken off when the journal is opened. Anything
-else that doesn't read, a line missing or there twice is damage: the journal doesn't open
+**A damaged journal.** Part of a line at the end, without its line end, is what a cut write leaves: it is
+saved in `journal.cut-<n>.txt` and taken off when the journal is opened. Anything else that doesn't
+read, a line missing or there twice is damage, and so are zero bytes, which a power cut can leave in
+the place of a line, of all from there on or of the whole file: the journal doesn't open
 (`JournalError::Corrupt`), nothing is changed, and the person is asked. `Engine::open_damaged` then
 opens it from its good lines, with the damaged file kept as `journal.damaged-<n>.jsonl`. As a later
 line about a change may be lost, each is looked at again: a file found in the holding area by its id is
