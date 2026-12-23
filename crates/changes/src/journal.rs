@@ -421,8 +421,8 @@ pub(crate) fn unseen(found: &mut Vec<Damage>, record: &Record) {
 const NEW: &str = "journal.jsonl.new";
 
 impl Journal {
-    /// Opens (or starts) the journal in `dir`, takes off what a cut write left at its end (saved
-    /// beside it first), and gives each of its records to `each`, in order, as it reads it: they
+    /// Opens (or starts) the journal in `dir`, what a cut write left at its end still on it (until
+    /// [`Journal::take_off_cut`]), and gives each of its records to `each`, in order, as it reads it: they
     /// aren't all in memory at once. After an error, what `each` was given counts for nothing.
     pub(crate) fn open(dir: &Path, each: &mut dyn FnMut(Record)) -> Result<Journal, JournalError> {
         let lock = Journal::lock(dir)?;
