@@ -4,8 +4,10 @@ Thank you for trying it. This is an early version, made for testing. It is not f
 not a release: parts are missing, and there will be faults.
 
 START IT
-1. Right-click the zip and choose Extract All. Don't start the program from inside the zip.
-2. Open the new folder and start mistercleaner.exe. Nothing is installed.
+1. Close an older Mister Cleaner first. While one is open, starting this one only shows the older one.
+2. Right-click the zip and choose Extract All. Don't start the program from inside the zip.
+3. Open the new folder and start mistercleaner.exe. Nothing is installed. The version you are using is
+   at the bottom of the window.
 It is made for Windows 7 (with Service Pack 1) to Windows 11. There are two zips: "x64" for 64-bit
 Windows and "x86" for 32-bit Windows. This one is {bits}-bit.
 
@@ -57,8 +59,9 @@ KNOWN LIMITS
 * Everything is in English.
 * Analyze stops at a limit when there is very much to look at. The page then says so and marks the
   items it didn't finish: tick fewer of them and analyze again.
-* On Windows 7, a copy started as administrator from an ordinary folder makes no crash reports. A bar
-  in the window says so. Start it normally instead.
+* Before Windows 10 version 1607 (so on 7, 8, 8.1 and the first versions of 10), a copy started as
+  administrator from an ordinary folder makes no crash reports. A bar in the window says so. Start it
+  normally instead.
 * Of the screen readers, only Narrator was tried, and only in part. If you use one, we would like to
   hear how it goes.
 {known}
@@ -67,17 +70,26 @@ WHAT WAS TESTED
 {tested}
 
 REPORT A PROBLEM
-After a crash, the next start offers a crash report. Read it first: the name of your account's folder
-is hidden, but look at it yourself. "Report on GitHub" opens a page with the report filled in, and
-nothing is sent until you send it there. The .dmp file beside a report can hold private data: never
-attach it to a public page. If the program doesn't start at all, the reports are in
-%APPDATA%\MisterCleaner\crashes
+After a crash, the next start offers a crash report. Mister Cleaner sends nothing by itself. (Windows
+has its own error reports, which follow your PC's settings.) To help us:
+1. Read the report. The name of your account's folder is hidden. It does name your Windows, your
+   processor, the folder the program is in and the programs that load parts of themselves into it.
+2. Click Copy report, then "Report on GitHub", which opens an empty form in your browser.
+3. Paste the report there and take out what you don't want to show. It is public once you submit it.
+Don't attach files from the report's folder: the .dmp file there can hold private data.
+If the program doesn't start at all, a report may be in the first of these, and its log is the second:
+%USERPROFILE%\AppData\Roaming\MisterCleaner\crashes
+%USERPROFILE%\AppData\Roaming\MisterCleaner\logs\mcl.log
 Every other problem, and every idea: https://github.com/anefzaoui/mistercleaner/issues
 Say which version this is ({version}, {bits}-bit), your Windows, what you did and what you saw. That
-page is public: look at a picture for names and folders before you add it.
+page is public: look at a picture for names, folders, serial numbers and addresses before you add it.
 
 REMOVE IT
-Close it, delete its folder, and delete %APPDATA%\MisterCleaner (its settings and reports).
+Close it, wait a few seconds, and delete its folder. Then delete these, where they exist. They hold its
+settings, log and crash reports, which it never deletes by itself:
+%USERPROFILE%\AppData\Roaming\MisterCleaner
+%USERPROFILE%\AppData\Local\MisterCleaner
+%TEMP%\MisterCleaner-<16 letters and digits>   (there can be several, or none)
 
 IF YOU STARTED IT AS ADMINISTRATOR
 It doesn't ask for that when it starts, and nothing in this version needs it. If you did it yourself
