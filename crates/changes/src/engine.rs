@@ -2309,7 +2309,12 @@ impl<S: System> Engine<S> {
                     {
                         Found::Partial
                     }
-                    (Ok(Seen::Old), _) => Found::Undone,
+                    // Undone only once it is on the disk, as in the undo itself: until then it
+                    // stands, and an undo finds it as it was before and flushes again.
+                    (Ok(Seen::Old), _) => match self.flush_registry((batch, seq)) {
+                        Ok(()) => Found::Undone,
+                        Err(_) => Found::NotUndone,
+                    },
                     (Ok(Seen::New), _) => Found::NotUndone,
                     (Ok(Seen::Neither(why)), _) => Found::Unknown(why),
                 },
