@@ -611,6 +611,9 @@ pub enum EngineError {
     /// A record couldn't be written after its change was made; the engine stops until it is
     /// opened again (which looks at the system and completes the journal).
     Poisoned,
+    /// Other batches took the room since the preview ([`MOST_FILES`]): nothing was started, and a
+    /// new preview says what fits now.
+    NoRoom,
 }
 
 impl EngineError {
@@ -648,6 +651,10 @@ impl fmt::Display for EngineError {
             EngineError::Poisoned => f.write_str(
                 "the change journal couldn't be written; Mister Cleaner needs to start again \
                  before it changes anything",
+            ),
+            EngineError::NoRoom => f.write_str(
+                "too many files of earlier cleans are still kept: put them back or delete them for \
+                 good first",
             ),
         }
     }
