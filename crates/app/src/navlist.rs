@@ -171,7 +171,12 @@ mod tests {
 
     #[test]
     fn each_place_has_its_name_its_state_and_its_number() {
-        for section in [Section::SysInfo, Section::Tools, Section::Options] {
+        for section in [
+            Section::SysInfo,
+            Section::Tools,
+            Section::Debloat,
+            Section::Options,
+        ] {
             let h = Harness::new(section);
             let labels = |name: &str| -> Vec<String> {
                 let places = h.places(name);
