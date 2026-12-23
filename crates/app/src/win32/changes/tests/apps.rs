@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use mcl_changes::{
     Change, Config, Engine, EngineError, PackageId, PackageKind, Recovery, Side, State, SysError,
-    System, Undo, UndoOptions,
+    System, UndoOptions,
 };
 
 use super::super::Win32System;
@@ -80,64 +80,133 @@ fn vm_another_account_notes_nothing() {
     }
 }
 
+/// The apps to remove (`MCL_VM_APPS`), as changes.
+fn removals() -> Vec<Change> {
+    let names = std::env::var("MCL_VM_APPS").expect("the apps' full names");
+    let store = |id: &str| Change::RemovePackage {
+        package: PackageId {
+            kind: PackageKind::Store,
+            id: id.to_owned(),
+        },
+    };
+    let names = names.split(';').filter(|n| !n.is_empty());
+    names.map(store).collect()
+}
+
+fn family(old: &State) -> Option<&str> {
+    match old {
+        State::Package(Some(info)) => info.family.as_deref(),
+        _ => None,
+    }
+}
+
+/// A made-up file among the app's own data.
+fn own_file(family: &str) -> PathBuf {
+    let local = std::env::var_os("LOCALAPPDATA").expect("the account's own folder");
+    PathBuf::from(local).join(format!(r"Packages\{family}\LocalState\mcl-made-up.txt"))
+}
+
+/// Removes the apps, reads back whether they and their data are gone, and tries to put each back.
 #[test]
 #[ignore = "removes the machine's apps: only in a test machine"]
 fn vm_apps_go_and_those_windows_keeps_come_back() {
     in_a_test_machine();
-    let names = std::env::var("MCL_VM_APPS").expect("the apps' full names");
-    let names: Vec<&str> = names.split(';').filter(|n| !n.is_empty()).collect();
     let folder = folder();
     let (mut engine, _) = open(&folder).unwrap_or_else(|e| panic!("{e}"));
-    let changes = names.iter().map(|n| Change::RemovePackage {
-        package: PackageId {
-            kind: PackageKind::Store,
-            id: (*n).to_owned(),
-        },
-    });
-    let preview = engine.preview("Apps", changes.collect());
+    let preview = engine.preview("Apps", removals());
     for item in preview.items() {
         println!("PREVIEW\t{}\t{:?}\t{}", item.seq, item.action, item.text());
         println!("FOUND\t{}\t{:?}", item.seq, item.old);
+        if let Some(family) = family(&item.old) {
+            let file = own_file(family);
+            let made = std::fs::create_dir_all(file.parent().expect("a folder"))
+                .and_then(|()| std::fs::write(&file, "made up"));
+            println!("DATA BEFORE\t{}\t{made:?}\t{}", item.seq, file.exists());
+        }
     }
     let began = std::time::Instant::now();
     let report = engine
         .run(&preview, &mut |_: &SysError| true)
         .unwrap_or_else(|e| panic!("{e}"));
     println!("RUN\t{} ms\t{report:?}", began.elapsed().as_millis());
-    for item in preview.items() {
-        let State::Package(Some(info)) = &item.old else {
-            continue;
-        };
-        let family = info.family.as_deref().unwrap_or_default();
-        println!("AFTER\t{}\t{:?}", item.seq, engine.system().has_app(family));
-        if report.done.contains(&item.seq) {
-            assert_eq!(engine.system().has_app(family), Ok(false), "{family}");
-        }
+    let gone: Vec<_> = (preview.items().iter())
+        .filter(|i| report.done.contains(&i.seq))
+        .filter_map(|i| Some((i.seq, family(&i.old)?)))
+        .collect();
+    for (seq, family) in &gone {
+        assert_eq!(engine.system().has_app(family), Ok(false), "{family}");
+        let left = own_file(family).try_exists();
+        println!("DATA AFTER REMOVAL\t{seq}\t{left:?}");
     }
     let Some(batch) = report.batch else {
         return;
     };
     let undo = engine.undo_batch(batch, UndoOptions::default());
     println!("UNDO\t{undo:?}");
-    for item in preview
-        .items()
-        .iter()
-        .filter(|i| report.done.contains(&i.seq))
-    {
-        let State::Package(Some(info)) = &item.old else {
-            continue;
-        };
-        let family = info.family.as_deref().unwrap_or_default();
+    for (_, seq, e) in &undo.failed {
+        println!("NOT BACK\t{seq}\t{e}");
+    }
+    for (seq, family) in &gone {
         let there = engine.system().has_app(family);
-        println!("BACK\t{}\t{there:?}", item.seq);
-        if undo.undone.contains(&(batch, item.seq)) {
-            assert_eq!(there, Ok(true), "{family}");
+        let data = own_file(family).try_exists();
+        println!("BACK\t{seq}\t{there:?}\tdata {data:?}");
+        assert_eq!(there, Ok(undo.undone.contains(&(batch, *seq))), "{family}");
+    }
+}
+
+/// The part [`vm_a_kill_in_the_middle`] starts and kills.
+#[test]
+#[ignore = "removes the machine's apps: only in a test machine"]
+fn vm_only_remove() {
+    in_a_test_machine();
+    let (mut engine, _) = open(&folder()).unwrap_or_else(|e| panic!("{e}"));
+    let preview = engine.preview("Apps", removals());
+    let report = engine.run(&preview, &mut |_: &SysError| true);
+    println!("NOT KILLED\t{report:?}");
+}
+
+/// Mister Cleaner killed while Windows removes the first of several apps: the journal speaks of
+/// that one alone, and the next start says of it what is true.
+#[test]
+#[ignore = "removes the machine's apps: only in a test machine"]
+fn vm_a_kill_in_the_middle() {
+    use std::time::{Duration, Instant};
+    in_a_test_machine();
+    let folder = folder();
+    let journal = folder.join("changes").join(mcl_changes::journal::FILE);
+    let changes = removals();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["win32::changes::tests::apps::vm_only_remove", "--exact"])
+        .args(["--ignored", "--nocapture"])
+        .spawn()
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(60);
+    let asked = |text: Vec<u8>| String::from_utf8_lossy(&text).contains(r#""t":"intent""#);
+    while !std::fs::read(&journal).is_ok_and(asked) {
+        assert!(Instant::now() < end, "no intent was seen");
+        assert!(child.try_wait().unwrap().is_none(), "it ended by itself");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    // Right after, and once Windows has had the time to end what it was asked.
+    for (n, wait) in [0, 30].into_iter().enumerate() {
+        std::thread::sleep(Duration::from_secs(wait));
+        let (engine, recovery) = open(&folder).unwrap_or_else(|e| panic!("{e}"));
+        println!("START {n}\t{recovery:?}");
+        let batch = engine.batches().last().expect("a batch");
+        let steps: Vec<_> = batch.steps.values().collect();
+        for s in &steps {
+            println!("STEP {n}\t{}\t{:?}\tlooked {}", s.seq, s.status, s.looked);
         }
-        // What was not promised: does Windows give it back to an ordinary user all the same?
-        if item.undo != Undo::WithoutData {
-            let tried = engine.system_mut().register_app(family);
-            let there = engine.system().has_app(family);
-            println!("TRIED\t{}\t{tried:?}\t{there:?}", item.seq);
+        assert_eq!(steps.len(), 1, "only the app Windows was asked about");
+        for (i, change) in changes.iter().enumerate() {
+            let Change::RemovePackage { package } = change else {
+                unreachable!("only apps");
+            };
+            let there = engine.system().package(package).map(|p| p.is_some());
+            println!("THERE {n}\t{}\t{there:?}", i + 1);
+            assert!(i == 0 || there == Ok(true), "nobody asked for it to go");
         }
     }
 }
