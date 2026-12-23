@@ -425,9 +425,10 @@ pub fn clean_exit() {
     }
 }
 
-/// Windows is ending the session (`true`) or called it off (`false`), from the main window's
-/// procedure (win32.rs): the app may be ended without its clean mark, which is no crash.
-fn ending(ending: bool) {
+/// Windows is ending the session or called it off, from the main window's procedure (win32.rs): the
+/// app may be ended without its clean mark, which is no crash.
+fn ending(said: crate::win32::SessionEnd) {
+    let ending = said != crate::win32::SessionEnd::CalledOff;
     if let Some(r) = REPORTER.get() {
         if ending {
             // Twice: when Windows asks, and when it does.
