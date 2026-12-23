@@ -1273,7 +1273,14 @@ impl<S: System> Engine<S> {
         });
         for given in &self.personal {
             // As it is named, and where it really is (moved behind a link).
-            let real = self.sys.canonical_path(given).ok();
+            let real = match self.sys.canonical_path(given) {
+                Ok(real) => Some(real),
+                Err(e) if e.kind == ErrorKind::NotFound => None,
+                Err(e) => {
+                    guard.personal.unknown = Some(e.to_string());
+                    None
+                }
+            };
             for p in std::iter::once(given).chain(&real) {
                 guard.personal.names.insert(protect::normal(p));
                 match self.sys.file_id(p) {

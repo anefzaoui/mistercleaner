@@ -318,6 +318,25 @@ fn a_folder_that_holds_documents_is_left_alone_too() {
     }
 }
 
+/// Where Documents really is can't be told: what holds it can't be either, so nothing goes.
+#[test]
+fn nothing_goes_while_documents_cant_be_found() {
+    let env = Env::new();
+    let home = p(HOME);
+    let engine = with_personal_folders(&env);
+    let papers = home.join(r"OneDrive\Papers");
+    env.fake.put_dir(&home.join("OneDrive"));
+    env.fake.put_dir(&papers);
+    assert!(env.fake.junction(&home.join("Documents"), &papers));
+    env.fake.unresolved(&home.join("Documents"));
+    let preview = engine.preview("Test", vec![Change::remove(home.join("OneDrive"))]);
+    let action = &preview.items()[0].action;
+    assert!(
+        matches!(action, Action::Refused(Refusal::Unchecked(_))),
+        "{action:?}"
+    );
+}
+
 /// A program of the account that can't write to Documents (Windows' controlled folder access)
 /// can't have an undo do it by naming it in the journal; nor have it make the Startup folder where
 /// there is none.
