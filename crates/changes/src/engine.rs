@@ -799,6 +799,8 @@ pub struct Engine<S: System> {
     personal: Vec<PathBuf>,
     batches: BTreeMap<u64, BatchView>,
     poisoned: bool,
+    /// [`MOST_FILES`], fewer in a test.
+    pub(crate) most_files: usize,
 }
 
 impl<S: System> Engine<S> {
@@ -901,6 +903,7 @@ impl<S: System> Engine<S> {
             personal,
             batches,
             poisoned: false,
+            most_files: MOST_FILES,
         };
         if let Some(line) = engine.journal.zeros_at()
             && engine.held_without_a_line()
