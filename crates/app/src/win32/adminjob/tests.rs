@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 
@@ -6,8 +8,9 @@ use super::super::changes::tests::start::rule_of;
 use super::*;
 use crate::adminjob::{Fingerprint, Number, Place, Starts, entries::known_by, fingerprint};
 use crate::tools::fake::FakePc;
-use crate::tools::startup::exact::whole_computers;
-use crate::tools::{Hive, startup::RUN};
+use crate::tools::startup::exact::{Contents, whole_computers};
+use crate::tools::startup::{APPROVED, RUN};
+use crate::tools::{Hive, Raw, Stored};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -53,7 +56,7 @@ fn it_counts_the_entries_that_fit() {
     let there: Vec<Fingerprint> = whole_computers(&pc)
         .entries
         .iter()
-        .map(|e| known_by(&pc, e).unwrap())
+        .map(|e| known_by(&pc, e).unwrap().unwrap())
         .collect();
     assert_eq!(there.len(), 2);
     let ends = |pc: &FakePc, entries: &[Fingerprint]| {
@@ -72,6 +75,72 @@ fn it_counts_the_entries_that_fit() {
     let half = pc.refuse(Hive::Machine32, RUN);
     assert_eq!(ends(&half, &[there[0], entry()]), Code::Unread);
     assert_eq!(ends(&half, &there), Code::Done);
+}
+
+/// A made-up registry, and a real folder as everyone's Startup folder.
+struct RealFolder {
+    pc: FakePc,
+    dir: PathBuf,
+}
+
+impl Reader for RealFolder {
+    fn has_32_bit_view(&self) -> bool {
+        self.pc.has_32_bit_view()
+    }
+    fn raw_values(&self, hive: Hive, key: &str) -> Result<Vec<Raw>, String> {
+        self.pc.raw_values(hive, key)
+    }
+    fn raw_value(&self, hive: Hive, key: &str, name: &[u16]) -> Result<Option<Stored>, String> {
+        self.pc.raw_value(hive, key, name)
+    }
+    fn everyones_folder(&self) -> Option<PathBuf> {
+        Some(self.dir.clone())
+    }
+    fn raw_names(&self, dir: &Path) -> Result<Vec<Vec<u16>>, String> {
+        ThisPc.raw_names(dir)
+    }
+    fn at(&self, dir: &Path, name: &[u16]) -> PathBuf {
+        ThisPc.at(dir, name)
+    }
+    fn raw_file(&self, path: &Path, cap: u64) -> Contents {
+        ThisPc.raw_file(path, cap)
+    }
+    fn order(&self, a: &[u16], b: &[u16]) -> Ordering {
+        ThisPc.order(a, b)
+    }
+}
+
+/// A shortcut another program holds, or whose record can't be read, isn't gone; a deleted one is.
+#[test]
+fn a_shortcut_that_cant_be_read_isnt_gone() {
+    let own = super::super::tests::scratch();
+    let link = own.path().join("a.lnk");
+    std::fs::write(&link, b"a").unwrap();
+    std::fs::create_dir(own.path().join("Tools")).unwrap();
+    let mut pc = RealFolder {
+        pc: FakePc::new(),
+        dir: own.path().to_path_buf(),
+    };
+    let entries: Vec<Fingerprint> = whole_computers(&pc)
+        .entries
+        .iter()
+        .filter_map(|e| known_by(&pc, e).unwrap())
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(look(&pc, &entries), Code::Done);
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&link)
+        .unwrap();
+    assert_eq!(look(&pc, &entries), Code::Unread, "held");
+    drop(held);
+    assert_eq!(look(&pc, &entries), Code::Done);
+    pc.pc = FakePc::new().refuse(Hive::Machine, &format!(r"{APPROVED}\StartupFolder"));
+    assert_eq!(look(&pc, &entries), Code::Unread, "its record");
+    pc.pc = FakePc::new();
+    std::fs::remove_file(&link).unwrap();
+    assert_eq!(look(&pc, &entries), Code::NothingFits, "deleted");
 }
 
 /// What the app is told for each way a start can end.
