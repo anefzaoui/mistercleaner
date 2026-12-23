@@ -120,3 +120,22 @@ fn zeros_after_the_last_line_are_a_write_that_never_arrived() {
         assert_eq!(engine.map(|(_, r)| r.damage.len()).ok(), Some(1));
     }
 }
+
+/// Zeros anywhere else, or something after them, stay damage.
+#[test]
+fn zeros_before_anything_else_stay_damage() {
+    let env = cut_while_saving();
+    let good = fs::read(env.dir().join(FILE)).expect("journal");
+    let tails: [&[u8]; 4] = [b"\0\0\0\n", b"\0\0\0x", b"7 01\0\0x", b"\0\0\n7 0123"];
+    for tail in tails {
+        fs::write(env.dir().join(FILE), [&good[..], tail].concat()).expect("journal");
+        let opened = Engine::open(env.fake.clone(), env.config());
+        assert!(
+            matches!(
+                opened,
+                Err(EngineError::Journal(JournalError::Corrupt { .. }))
+            ),
+            "{tail:?}"
+        );
+    }
+}
