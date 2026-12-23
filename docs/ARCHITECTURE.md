@@ -462,7 +462,9 @@ again over items still held.
 purge marks it like a held file, and ends with a rewrite of the journal without that batch
 (`Engine::compact`). First the removal itself is put on the disk: Windows writes its registry some
 seconds late, and a power cut would bring back what nothing knows of any more. A removal that can't
-be written stays, with its undo. What "for good" doesn't reach:
+be written stays, with its undo. (A clean whose flush Windows refuses goes on, with a line in the log: a power
+cut soon after can leave a part of the key, and its undo then asks for `force`. The saved copy is there.)
+What "for good" doesn't reach:
 
 - the copies kept of a damaged journal (`journal.damaged-*`, `journal.cut-*`): they hold the old data
   of values until the person deletes them;
@@ -562,7 +564,8 @@ folder that was moved in today, with old files in it, isn't seen here: its files
 so is its undo, so each place is looked at again right before it is written. A registry value, a
 service or a task that isn't what the undo would bring back is left (`Left::Changed`, `Left::Gone`)
 and the batch goes on. A file to empty must have the size and write time its copy was made at, read
-from the handle that empties it. An undo that finds something new in its place leaves it
+from the handle that empties it. The copy gets that write time last, after its content is on the disk: one
+without it was cut by a crash, before anything was emptied, and is never written back, forced or not. An undo that finds something new in its place leaves it
 (`UndoError::Drifted`; only `force` writes over it), and three calls refuse by themselves at the very
 last moment: a file is never moved onto another, a key has to be newly made, and an emptied file must
 still be empty on a handle that lets no one else write. Two gaps stay, since Windows has no call

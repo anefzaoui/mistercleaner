@@ -599,7 +599,8 @@ impl Preview {
 
     /// The same preview, its files deleted for good at once: only when the person was asked in so
     /// many words. Each goes the same way, through the holding area, and is deleted from there
-    /// with its chunk. What the registry needs for an undo is kept all the same.
+    /// with its chunk. What the registry needs for an undo is kept all the same. Files and emptied folders
+    /// only: a whole folder's removal takes along what was put deep in it since the preview.
     pub fn deleting_at_once(mut self) -> Preview {
         self.at_once = true;
         self
@@ -2312,6 +2313,16 @@ impl<S: System> Engine<S> {
         }
     }
 
+    /// Whether the copy an emptying keeps was finished: it gets the file's write time last, after its
+    /// content is on the disk. None for another change, or without a copy.
+    fn copy_is_whole(&self, at: Pos, step: &Step) -> SysResult<Option<bool>> {
+        let (Change::Truncate { .. }, Some(copy)) = (&step.change, self.held(at, step)) else {
+            return Ok(None);
+        };
+        let copy = self.sys.path_info(&copy)?;
+        Ok(copy.map(|c| step.old == State::Path(Some(c))))
+    }
+
     /// The identity of the very file or folder a step moved, when the holding area has it: then
     /// the move was made, whatever is at its old place now.
     fn moved(&self, at: Pos, step: &Step) -> Option<FileId> {
@@ -2620,6 +2631,9 @@ impl<S: System> Engine<S> {
             // A copy without the emptying is "as before"; the copy is cleaned up by the purge.
             return Ok(match (here, held) {
                 (Some(a), _) if Some(a) == old => Seen::Old,
+                (Some(_), Some(copy)) if Some(copy) != old => {
+                    Seen::Neither("its copy was never finished".to_owned())
+                }
                 (Some(a), Some(_)) if a.size == 0 => Seen::New,
                 (None, _) => Seen::Neither("the file is gone".to_owned()),
                 (Some(_), None) => Seen::Neither("its copy is gone".to_owned()),
@@ -2904,6 +2918,13 @@ impl<S: System> Engine<S> {
                     {
                         Found::NotApplied
                     }
+                    // It is emptied only after its copy is whole: what emptied it, or wrote to it, was
+                    // its program.
+                    (Ok(Seen::Neither(_)), Status::Pending)
+                        if matches!(self.copy_is_whole((batch, seq), &step), Ok(Some(false))) =>
+                    {
+                        Found::NotApplied
+                    }
                     (Ok(Seen::Neither(_)), Status::Pending)
                         if matches!(step.change, Change::DeleteKey { .. }) =>
                     {
@@ -3081,6 +3102,13 @@ impl<S: System> Engine<S> {
             if held.is_none() {
                 return Err(UndoError::HoldingMissing(
                     "not in the holding area".to_owned(),
+                ));
+            }
+            // Half a copy never goes over a log, force or not.
+            let whole = self.copy_is_whole((batch, seq), step);
+            if whole.map_err(UndoError::System)? == Some(false) {
+                return Err(UndoError::HoldingMissing(
+                    "its copy was never finished".to_owned(),
                 ));
             }
         }
@@ -3676,7 +3704,7 @@ impl<S: System> Engine<S> {
                 // Of unknown outcome, and nothing of it is held: no undo can need it, and it would
                 // keep its batch, and the rest of its set, for ever.
                 let nothing_held = matches!(s.status, Status::Unknown(_))
-                    && s.step.change.moves()
+                    && s.step.change.path().is_some()
                     && matches!(self.held_there((b.id, s.seq), &s.step), Ok(false));
                 match s.status {
                     Status::Done | Status::Purging if b.end.is_some() => {
