@@ -542,10 +542,21 @@ fn a_set_is_deleted_whole_or_not_at_all() {
         let report = engine.run(&preview, &mut yes).expect("batch runs");
         assert_eq!(report.outcome, Outcome::Complete);
         if fails {
-            assert_eq!(report.left, vec![(last, Left::Denied)]);
+            // Nothing of it is held either: those that had moved are back at their places.
+            let mut left = report.left;
+            left.sort_unstable();
+            assert_eq!(
+                left,
+                (first..=last)
+                    .map(|seq| (seq, Left::Denied))
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(report.done, (1..first).collect::<Vec<_>>());
             assert_eq!(report.deleted, (1..first).collect::<Vec<_>>());
-            assert_eq!(status(&engine, first), Status::Done);
-            assert!(exists(&env, &held(&env, first)));
+            for seq in first..=last {
+                assert!(!exists(&env, &held(&env, seq)));
+                assert!(exists(&env, &p(&format!(r"D:\Junk\{seq}.tmp"))));
+            }
         } else {
             assert_eq!(report.deleted, (1..=last).collect::<Vec<_>>());
         }

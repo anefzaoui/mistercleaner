@@ -30,6 +30,7 @@ mod power;
 mod progress;
 mod registry;
 mod room;
+mod sets;
 mod side;
 mod take;
 
