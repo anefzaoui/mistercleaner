@@ -202,7 +202,9 @@ Phase E, the classic cleaner's features done properly:
     - ✅ The page's side: the question, the issues one by one, the result with its Undo, tried on a made-up PC; no build people get can fix anything yet
     - ✅ The backup as Windows' own `.reg` text, read back by Windows in a test
     - 🔄 The change engine's side: each entry judged again after its preview and before its removal; only in tests so far
-    - 📋 Past fixes: the earlier ones, each with its Undo
+    - ✅ Past fixes: the earlier ones in the panel Custom Clean has for its cleans, undone whole or entry by entry, kept until the person deletes them; tried on a made-up PC
+    - ✅ A fix, its undo and its backup file on the real registry, in a key of the test's own
+    - 📋 The same at the real places in a test machine, then the app's own way to the change engine
   - 📋 Fixing what is everyone's on the PC, with one question for administrator rights
 - 📋 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
 - 🔄 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))

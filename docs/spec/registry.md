@@ -70,6 +70,13 @@ does over a stand-in on a made-up PC, in debug and `dev` builds.
 - **Undo** puts back everything of the last fix. An entry with something in its place again is left
   as it is; a box names each of those, with the backup file that has it.
 - After an undo the line asks for a new scan: rows don't come back by themselves.
+- **"Past fixes"**, a button beside the scan's once there is a fix, shows the earlier ones in the panel that
+  Custom Clean has for its earlier cleans: the date, the number of entries and what can still be done.
+  Undo puts a whole fix back; "Show entries" (Enter, a double-click) lists its entries, and Undo there puts
+  back the selected ones only. What stays out is named, with the backup file that has it. An entry that a
+  later fix took as well comes back after that one.
+- A fix stays there, with Mister Cleaner's own copy of what it removed, until the person deletes it.
+  Deleting is switched off for now, as for the earlier cleans.
 
 ## Deliberate differences
 
