@@ -43,6 +43,7 @@ pub use access::describe;
 pub use dev::dev;
 pub use header::{CHEVRON_ROOM, Cell, Column, Look, bounds, header, header_cells, paint_header};
 pub use menu::Command;
+pub use scrollbar::across;
 pub use selection::{Pick, Selection};
 pub use sort::Key as SortKey;
 #[cfg(test)]
