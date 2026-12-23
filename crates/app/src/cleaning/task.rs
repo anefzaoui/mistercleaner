@@ -324,7 +324,6 @@ fn run(
         let f = &mut findings[*row];
         f.files += report.files;
         f.bytes += report.bytes;
-        f.cut_short |= report.cut_short;
         f.registry += report
             .targets
             .iter()
@@ -336,6 +335,12 @@ fn run(
             + s.protected
             + s.too_deep
             + report.unresolved.len() as u64;
+        // Its numbers count for the first row that names it; that it isn't finished holds for each.
+        if report.cut_short {
+            for (f, s) in findings.iter_mut().zip(selected) {
+                f.cut_short |= s.defs.contains(&report.item);
+            }
+        }
     }
     Ok(Report {
         findings,
