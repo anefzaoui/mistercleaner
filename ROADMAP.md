@@ -183,7 +183,7 @@ Phase E, the classic cleaner's features done properly:
 - 📋 Drive Wiper ([#28](https://github.com/anefzaoui/mistercleaner/issues/28))
 - 📋 Health Check, with repairs for disabled protections ([#29](https://github.com/anefzaoui/mistercleaner/issues/29))
 
-Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout](docs/debloat.md); each tweak its own switch with an exact undo; from the feature catalog, #9):
+Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout](docs/debloat.md); each tweak its own switch with an exact undo, each removal saying whether it can come back; from the feature catalog, #9):
 - 📋 The Debloat section, its search and its filter for this PC, once the change engine is in use ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
   - ✅ The layout agreed and written down, with where each menu of the other debloaters is planned
   - 📋 The Windows versions of each item confirmed; the features the catalog missed worked through
