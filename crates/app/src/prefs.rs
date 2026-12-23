@@ -5,12 +5,15 @@
 //!
 //! What a run was started with (`--section`, `--theme`, `MCL_THEME`) is that run's, never saved:
 //! only what the person picks is.
+//!
+//! A copy started as administrator has settings of its own, where the person's programs can't change
+//! them (#177). An option never changed there is the person's ([`Prefs::follow`]): read again at each
+//! start, and never written down as its own.
 
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use mcl_ipc::OldFile;
 use mcl_settings::{LastCall, Settings, Store, carry};
 
 use crate::instance::Instance;
@@ -50,34 +53,15 @@ fn session_ends(ending: bool) {
 /// What "Start with new settings" does, under a notice that has it.
 const WAY_OUT: &str = "Or start with new settings: the old files are kept, under other names.";
 
-/// What became of the settings of a data folder set aside ([`Prefs::carry_over`]), for the note.
+/// The person's settings file, as a copy started as administrator found it: a file any of their
+/// programs could have written.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Carried {
-    /// It had none.
+pub enum PersonsFile {
+    /// There is none.
     None,
-    /// Not taken over: the new folder has settings already, which are used.
-    Kept,
-    /// Not taken over: why.
+    Read(Vec<u8>),
+    /// There is one that wasn't read: why, for the log ("the file is a link").
     Left(String),
-    Over {
-        /// What was, in the note's words.
-        what: Vec<&'static str>,
-        /// Looking for updates was off, and is on again.
-        updates_on: bool,
-        /// It had other settings, or a value this version doesn't have.
-        others: bool,
-    },
-}
-
-/// A developer's copy: it never asks for an administrator's rights.
-const FROM_SOURCE: bool = cfg!(any(debug_assertions, feature = "dev"));
-
-fn elevated() -> bool {
-    #[cfg(windows)]
-    let elevated = crate::win32::is_elevated() == Some(true);
-    #[cfg(not(windows))]
-    let elevated = false;
-    elevated
 }
 
 #[derive(Default)]
@@ -86,6 +70,9 @@ pub struct Prefs {
     store: Option<Store<Settings>>,
     /// Without a store: the settings as another copy saved them, to use and never to save.
     looked: Option<Settings>,
+    /// In a copy started as administrator: the person's options that do no harm, for those never
+    /// changed here ([`Prefs::follow`]).
+    persons: Settings,
     /// The bar above the page.
     pub bar: Bar,
     /// The section as last seen: a change of it is the person's.
@@ -103,10 +90,13 @@ impl Prefs {
     /// the lock keeps the defaults and says so.
     pub fn open(instance: &Instance) -> Prefs {
         if instance.denied()
-            && !elevated()
+            && !mcl_ipc::in_elevated_place()
             && let Some(data) = mcl_ipc::data_dir()
         {
-            return Prefs::without_rights(&data, FROM_SOURCE);
+            return Prefs::without_rights(&data);
+        }
+        if mcl_ipc::in_elevated_place() && mcl_ipc::data_dir().is_none() {
+            return Prefs::without_a_place(&mcl_ipc::data_dir_refused().join("; "));
         }
         let only = instance.alone().is_none();
         match only.then(mcl_ipc::data_dir).flatten() {
@@ -132,133 +122,114 @@ impl Prefs {
     }
 
     fn without_store() -> Prefs {
-        let mut prefs = Prefs {
-            without: true,
-            ..Prefs::default()
-        };
-        prefs.bar.put(Notice {
-            about: About::Found,
-            text: "Mister Cleaner can't use its data folder, or can't make sure that no other copy \
-                   of it is running. The settings are the defaults, and changes to them aren't kept \
-                   in this run. The log says why."
+        Prefs::not_kept(
+            "Mister Cleaner can't use its data folder, or can't make sure that no other copy of it is \
+             running. The settings are the defaults, and changes to them aren't kept in this run. The \
+             log says why."
                 .to_owned(),
-            hint: None,
-            act: None,
-        });
-        prefs
+        )
     }
 
-    /// In a data folder this copy may not write in, since it doesn't run as administrator and the
-    /// one that made it did (#177): the settings saved there are used, none is saved, and the
-    /// person is told how to have them saved. `from_source`: a developer's copy, for which that
-    /// isn't the way.
-    fn without_rights(data: &Path, from_source: bool) -> Prefs {
+    /// A copy started as administrator with no folder to keep anything in (`why`). It has no log to
+    /// say it in, and uses no other place: the person's programs could change what is kept there.
+    fn without_a_place(why: &str) -> Prefs {
+        Prefs::not_kept(format!(
+            "Mister Cleaner runs as administrator and can't have the folder it keeps its things in \
+             then: changes to the options aren't kept in this run, and there is no log and no crash \
+             report. The reason: {why}"
+        ))
+    }
+
+    /// In a data folder this copy may only read: the settings saved there are used, none is saved.
+    fn without_rights(data: &Path) -> Prefs {
         let looked = Store::<Settings>::look(data);
         let used = match looked {
             Some(_) => " Your saved options are safe, and in use.",
             None => "",
         };
-        let what = if from_source {
-            format!(
-                "This copy isn't running as administrator, and one that was made {}, which this one can \
-                 only read: changes to the options aren't kept.{used} To keep them, give this copy a \
-                 folder of its own with MCL_DATA_DIR.",
-                data.display()
-            )
-        } else {
-            format!(
-                "Mister Cleaner isn't running as administrator, so changes to its options aren't \
-                 kept.{used} Close it, right-click it and choose \"Run as administrator\". If \
-                 Windows doesn't offer that, sign in with an administrator's account."
-            )
-        };
-        let mut prefs = Prefs {
+        Prefs {
             looked,
+            ..Prefs::not_kept(format!(
+                "Mister Cleaner may only read its folder, {}, so changes to its options aren't \
+                 kept.{used} To keep them, let your account write in that folder, or give the folder \
+                 another name: a new one is made at the next start.",
+                data.display()
+            ))
+        }
+    }
+
+    /// Nothing is saved in this run, for the reason the bar says (`text`).
+    fn not_kept(text: String) -> Prefs {
+        let mut prefs = Prefs {
             without: true,
             ..Prefs::default()
         };
         prefs.bar.put(Notice {
             about: About::Found,
-            text: what,
+            text,
             hint: None,
             act: None,
         });
         prefs
     }
 
-    /// Take over what does no harm of the settings of a folder set aside (#177): `old` is a file
-    /// any program could have written, so only the values this version knows are, and only into
-    /// settings that are new.
-    pub fn carry_over(&mut self, old: &OldFile) -> Carried {
-        let bytes = match old {
-            OldFile::None => return Carried::None,
-            OldFile::Left(why) => return Carried::Left(why.clone()),
-            OldFile::Read(bytes) => bytes,
+    /// Use the person's options, from their own copy's `file`, wherever none was picked in this one,
+    /// which was started as administrator (#177). Any program could have written that file: only the
+    /// options that do no harm are looked at, and only values this version knows are used. Whether
+    /// updates are looked for is not one of them: this copy's own answer counts. Nothing is saved.
+    /// What was found, for the log.
+    pub fn follow(&mut self, file: &PersonsFile) -> String {
+        let bytes = match file {
+            PersonsFile::None => return "none are saved".to_owned(),
+            PersonsFile::Left(why) => return format!("not used: {why}"),
+            PersonsFile::Read(bytes) => bytes,
         };
-        let left = |why: &str| Carried::Left(why.to_owned());
-        let Some(store) = self.store.as_mut().filter(|s| !s.report().read_only) else {
-            return left("this run keeps no settings");
-        };
-        if !store.report().first_start || *store.get() != Settings::default() {
-            return Carried::Kept;
-        }
-        let Some(old) = carry::old(bytes) else {
-            return left("the file is damaged");
+        let Some(theirs) = carry::old(bytes) else {
+            return "not used: the file is damaged".to_owned();
         };
         // As this version writes them, whatever the file has.
-        let theme = old.theme.as_deref().and_then(Choice::from_id);
-        let language = old.language.clone().filter(|l| is_language(l));
-        let section = old.last_section.as_deref().and_then(nav::reopened);
-        let refused = (theme.is_none() && old.theme.is_some())
-            || (language.is_none() && old.language.is_some())
-            || (section.is_none() && old.last_section.is_some());
-        let what = [
-            ("theme", theme.is_some()),
-            ("language", language.is_some()),
-            ("last section", section.is_some()),
-        ];
-        let settings = store.get_mut();
-        settings.theme = theme.map(|t| t.id().to_owned());
-        settings.language = language;
-        settings.last_section = section.map(|(s, page)| match page {
-            Some(page) => format!("{}/{page}", s.id()),
-            None => s.id().to_owned(),
-        });
-        // Saved now, since the note says they were; a save that fails is said by the bar.
-        if store.commit().is_ok() && !store.last_call().save(AT_SESSION_END) {
-            tracing::warn!("the settings taken over aren't saved yet");
-        }
-        Carried::Over {
-            what: what.iter().filter(|w| w.1).map(|w| w.0).collect(),
-            updates_on: old.updates_off,
-            others: old.others || refused,
-        }
+        self.persons = Settings {
+            theme: theirs
+                .theme
+                .as_deref()
+                .and_then(Choice::from_id)
+                .map(|t| t.id().to_owned()),
+            language: theirs.language.filter(|l| is_language(l)),
+            last_section: theirs.last_section.filter(|s| nav::reopened(s).is_some()),
+            ..Settings::default()
+        };
+        "used where this copy has none of its own".to_owned()
+    }
+
+    /// The settings to go by: this run's, or those another copy saved.
+    fn own(&self) -> Option<&Settings> {
+        self.store.as_ref().map(Store::get).or(self.looked.as_ref())
     }
 
     /// The theme picked in an earlier run, if any.
     pub fn theme(&self) -> Option<Choice> {
-        let settings = match &self.store {
-            Some(store) => store.get(),
-            None => self.looked.as_ref()?,
-        };
-        Choice::from_id(settings.theme.as_deref()?)
+        let own = self.own().and_then(|s| s.theme.as_deref());
+        Choice::from_id(own.or(self.persons.theme.as_deref())?)
     }
 
     /// The section last gone to in an earlier run, if this version has it and may open it by
     /// itself ([`nav::reopened`]). None after a crash or a freeze (`crashed`), and it is forgotten:
-    /// the section may be what did it, and would at every start.
+    /// the section may be what did it, and would at every start. The person's own, which this copy
+    /// [follows](Self::follow), stays in their file: the section the window opens on instead is
+    /// written down as this copy's, so theirs isn't followed at the next start.
     pub fn section(&mut self, crashed: bool) -> Option<(nav::Section, Option<String>)> {
-        let Some(store) = self.store.as_mut() else {
-            let last = self.looked.as_ref()?.last_section.as_deref()?;
-            return nav::reopened(last).filter(|_| !crashed);
-        };
         if crashed {
-            if store.get().last_section.is_some() {
-                store.get_mut().last_section = None;
+            let theirs = self.persons.last_section.take();
+            let instead = theirs.map(|_| nav::Section::Health.id().to_owned());
+            if let Some(store) = self.store.as_mut()
+                && store.get().last_section != instead
+            {
+                store.get_mut().last_section = instead;
             }
             return None;
         }
-        nav::reopened(store.get().last_section.as_deref()?)
+        let own = self.own().and_then(|s| s.last_section.as_deref());
+        nav::reopened(own.or(self.persons.last_section.as_deref())?)
     }
 
     /// What waits to be saved is saved when Windows ends the session ([`session_ends`]).
@@ -417,8 +388,8 @@ impl Prefs {
     /// Development only (`MCL_SETTINGS_BAR`, debug and `dev` builds): what a shot can't bring
     /// about without a click or a second copy. `unsaved`: a save that failed. `fresh`: "Start with
     /// new settings" clicked (it needs a file that is never saved over). `alone`: a copy without
-    /// the lock. `rights`, `rights-release`: a folder this copy may only read, as a developer's copy
-    /// and as a released one say it.
+    /// the lock. `rights`: a folder this copy may only read. `place`: a copy started as administrator
+    /// that can't have its folder.
     pub fn demo(&mut self) {
         if !cfg!(any(debug_assertions, feature = "dev")) {
             return;
@@ -427,10 +398,13 @@ impl Prefs {
             Ok("unsaved") => self.failed("There is not enough space on the disk. (os error 112)"),
             Ok("fresh") => self.asked(Asked::Do(Act::StartFresh)),
             Ok("alone") => *self = Prefs::without_store(),
-            Ok(rights @ ("rights" | "rights-release")) => {
+            Ok("rights") => {
                 if let Some(data) = mcl_ipc::data_dir() {
-                    *self = Prefs::without_rights(&data, rights == "rights");
+                    *self = Prefs::without_rights(&data);
                 }
+            }
+            Ok("place") => {
+                *self = Prefs::without_a_place("the disk is full (os error 112)");
             }
             _ => {}
         }
@@ -451,53 +425,101 @@ fn is_language(code: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn read(json: &str) -> OldFile {
-        OldFile::Read(json.as_bytes().into())
+    fn read(json: &str) -> PersonsFile {
+        PersonsFile::Read(json.as_bytes().to_vec())
     }
 
-    fn over(what: &[&'static str], updates_on: bool, others: bool) -> Carried {
-        let what = what.to_vec();
-        Carried::Over {
-            what,
-            updates_on,
-            others,
+    /// The person's options are used and never written down here; one picked here is this copy's
+    /// from then on, and the others still follow theirs.
+    #[test]
+    fn the_persons_options_are_used_until_one_is_picked_here() {
+        let tmp = tempfile::tempdir().unwrap();
+        let start = |theirs: &PersonsFile| {
+            let mut prefs = Prefs::with(Store::open(tmp.path()));
+            prefs.follow(theirs);
+            prefs
+        };
+        let theirs = read(
+            r#"{ "version": 1, "theme": "Dark", "last_section": "tools/startup",
+                 "check_updates_at_start": false, "exclude": ["x"] }"#,
+        );
+        let startup = Some((nav::Section::Tools, Some("startup".to_owned())));
+        let registry = Some((nav::Section::Registry, None));
+        let mut prefs = start(&theirs);
+        assert_eq!(prefs.theme(), Some(Choice::Dark));
+        assert_eq!(prefs.section(false), startup);
+        prefs.begin("tools/startup".into());
+        prefs.keep(None, "tools/startup");
+        prefs.finish();
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0, "saved");
+
+        // Theirs changed since: followed.
+        let theirs = read(r#"{ "theme": "light", "last_section": "registry" }"#);
+        let mut prefs = start(&theirs);
+        assert_eq!(prefs.theme(), Some(Choice::Light));
+        assert_eq!(prefs.section(false), registry);
+        // The theme picked here, though it is the one in use: this copy's own now.
+        prefs.begin("registry".into());
+        prefs.keep(Some(Choice::Light), "registry");
+        prefs.finish();
+        let saved = Store::<Settings>::look(tmp.path()).unwrap();
+        assert_eq!(saved.theme.as_deref(), Some("light"));
+        assert_eq!(saved.last_section, None);
+        assert!(saved.check_updates_at_start && saved.extra.is_empty());
+
+        let theirs = read(r#"{ "theme": "dark", "last_section": "tools/startup" }"#);
+        let mut prefs = start(&theirs);
+        assert_eq!(prefs.theme(), Some(Choice::Light), "its own");
+        assert_eq!(prefs.section(false), startup, "still theirs");
+        prefs.finish();
+    }
+
+    /// After a crash the person's section isn't opened, nor at any start after: this copy has the one
+    /// the window opened on instead. With none of theirs, or no crash, nothing is written down.
+    #[test]
+    fn after_a_crash_the_persons_section_stays_forgotten() {
+        let first = crate::app::App::new(None, Choice::Light);
+        let first = first.section_id();
+        for (own, theirs, crashed, then) in [
+            (None, Some("registry"), true, Some(first.as_str())),
+            (Some("custom"), Some("registry"), true, Some(&first)),
+            (Some("custom"), None, true, None),
+            (None, None, true, None),
+            (None, Some("registry"), false, Some("registry")),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let file = tmp.path().join("settings.json");
+            if let Some(own) = own {
+                let json = format!(r#"{{ "version": 1, "last_section": "{own}" }}"#);
+                std::fs::write(&file, json).unwrap();
+            }
+            let theirs = theirs.map_or(PersonsFile::None, |s| {
+                read(&format!(r#"{{ "last_section": "{s}" }}"#))
+            });
+            let start = || {
+                let mut prefs = Prefs::with(Store::open(tmp.path()));
+                prefs.follow(&theirs);
+                prefs
+            };
+            let mut prefs = start();
+            assert_eq!(prefs.section(crashed).is_none(), crashed);
+            prefs.begin(first.clone());
+            prefs.keep(None, &first);
+            prefs.finish();
+            for _ in 0..2 {
+                let mut prefs = start();
+                assert_eq!(prefs.section(false), then.and_then(nav::target), "{own:?}");
+                prefs.finish();
+            }
+            assert!(crashed || !file.exists(), "saved without a crash");
         }
     }
 
-    /// The old folder's theme, language and section, in the new settings and on the disk.
-    #[test]
-    fn harmless_settings_are_taken_over_and_saved() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut prefs = Prefs::with(Store::open(tmp.path()));
-        let old = read(
-            r#"{ "version": 1, "theme": "Dark", "language": "pt-br", "last_section": "tools/startup",
-                 "check_updates_at_start": false, "exclude": ["x"] }"#,
-        );
-        let wanted = over(&["theme", "language", "last section"], true, true);
-        assert_eq!(prefs.carry_over(&old), wanted);
-        assert_eq!(prefs.theme(), Some(Choice::Dark));
-        let startup = Some((nav::Section::Tools, Some("startup".to_owned())));
-        assert_eq!(prefs.section(false), startup);
-        // Saved already: a start cut short after the note is written keeps them.
-        let file = std::fs::read_to_string(tmp.path().join("settings.json")).unwrap();
-        assert!(!file.contains("exclude"), "{file}");
-        let saved = Store::<Settings>::look(tmp.path()).unwrap();
-        assert_eq!(saved.theme.as_deref(), Some("dark"));
-        assert_eq!(saved.language.as_deref(), Some("pt-br"));
-        assert_eq!(saved.last_section.as_deref(), Some("tools/startup"));
-        assert!(saved.check_updates_at_start);
-        assert!(saved.extra.is_empty());
-        // The section is the person's, though the window opens on another.
-        prefs.begin("health".into());
-        prefs.keep(None, "health");
-        prefs.settled();
-        assert_eq!(Store::<Settings>::look(tmp.path()), Some(saved));
-    }
-
     /// Only the values this version has: not a theme or a section it doesn't know, a section that
-    /// asks the drives, a language that can't be one.
+    /// asks the drives, a language that can't be one. A file that isn't there, wasn't read or is
+    /// damaged gives none, and the log a reason.
     #[test]
-    fn a_value_this_version_doesnt_have_isnt_taken_over() {
+    fn what_this_version_doesnt_have_is_not_used() {
         for json in [
             r#"{ "theme": "neon" }"#,
             r#"{ "last_section": "sysinfo/storage" }"#,
@@ -506,90 +528,63 @@ mod tests {
             r#"{ "language": "p" }"#,
             r#"{ "language": "pt--br" }"#,
         ] {
-            let tmp = tempfile::tempdir().unwrap();
-            let mut prefs = Prefs::with(Store::open(tmp.path()));
-            assert_eq!(
-                prefs.carry_over(&read(json)),
-                over(&[], false, true),
-                "{json}"
-            );
-            assert_eq!((prefs.theme(), prefs.section(false)), (None, None));
-            prefs.settled();
-            assert!(!tmp.path().join("settings.json").exists(), "{json}");
+            let mut prefs = Prefs::default();
+            prefs.follow(&read(json));
+            assert_eq!(prefs.persons, Settings::default(), "{json}");
+        }
+        let mut prefs = Prefs::default();
+        prefs.follow(&read(r#"{ "language": "pt-br" }"#));
+        assert_eq!(prefs.persons.language.as_deref(), Some("pt-br"));
+        for (file, says) in [
+            (PersonsFile::None, "none are saved"),
+            (PersonsFile::Left("it is a link".into()), "it is a link"),
+            (read("{ cut off"), "damaged"),
+        ] {
+            let mut prefs = Prefs::default();
+            let said = prefs.follow(&file);
+            assert!(said.contains(says), "{said}");
+            assert_eq!(prefs.persons, Settings::default());
         }
     }
 
+    /// A copy started as administrator that can't have its folder: the person's options are used,
+    /// nothing is kept, and the bar says so and why.
     #[test]
-    fn a_folder_without_settings_changes_nothing() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut prefs = Prefs::with(Store::open(tmp.path()));
-        assert_eq!(prefs.carry_over(&OldFile::None), Carried::None);
-        let why = OldFile::Left("it is a link".into());
-        assert_eq!(prefs.carry_over(&why), Carried::Left("it is a link".into()));
-        let left = prefs.carry_over(&read("{ cut off"));
-        assert!(
-            matches!(&left, Carried::Left(why) if why.contains("damaged")),
-            "{left:?}"
-        );
-        prefs.settled();
-        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
-    }
-
-    /// Never over settings that are there: the new folder's own, or those of a folder set aside
-    /// before. Nor where nothing is saved.
-    #[test]
-    fn settings_that_are_there_are_never_taken_over() {
-        let tmp = tempfile::tempdir().unwrap();
-        let old = |theme: &str| read(&format!(r#"{{ "theme": "{theme}" }}"#));
-        let mut prefs = Prefs::with(Store::open(tmp.path()));
-        assert_eq!(
-            prefs.carry_over(&old("dark")),
-            over(&["theme"], false, false)
-        );
-        assert_eq!(prefs.carry_over(&old("light")), Carried::Kept);
+    fn without_a_place_the_persons_options_are_used_and_the_bar_says_why() {
+        let mut prefs = Prefs::without_a_place("the disk is full");
+        prefs.follow(&read(r#"{ "theme": "dark" }"#));
         assert_eq!(prefs.theme(), Some(Choice::Dark));
-        prefs.finish();
-        let mut prefs = Prefs::with(Store::open(tmp.path()));
-        assert_eq!(prefs.carry_over(&old("light")), Carried::Kept);
-        assert_eq!(prefs.theme(), Some(Choice::Dark));
-        assert!(matches!(
-            Prefs::without_store().carry_over(&old("dark")),
-            Carried::Left(_)
-        ));
+        assert_eq!(prefs.kept(), Kept::No);
+        let said = &prefs.bar.waiting()[0].text;
+        assert!(said.contains("runs as administrator"), "{said}");
+        assert!(said.contains("no log") && said.contains("the disk is full"));
     }
 
     /// A copy that may only read its folder uses what is saved there, changes nothing, and says
-    /// how to have changes kept: as administrator, or for a developer's copy a folder of its own.
+    /// which folder it is and how to have changes kept.
     #[test]
     fn a_copy_without_rights_uses_the_saved_settings_and_says_what_to_do() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("settings.json");
         let json = r#"{ "version": 1, "theme": "dark", "last_section": "registry" }"#;
         std::fs::write(&file, json).unwrap();
-        for from_source in [false, true] {
-            let mut prefs = Prefs::without_rights(tmp.path(), from_source);
-            assert_eq!(prefs.theme(), Some(Choice::Dark));
-            let registry = Some((nav::Section::Registry, None));
-            assert_eq!(prefs.section(false), registry);
-            assert_eq!(prefs.section(true), None, "not after a crash");
-            assert_eq!(prefs.kept(), Kept::No);
-            prefs.begin("registry".into());
-            prefs.keep(Some(Choice::Light), "health");
-            let said = prefs.bar.waiting()[0].text.clone();
-            assert!(said.contains("aren't kept"), "{said}");
-            assert_eq!(
-                said.contains("Run as administrator"),
-                !from_source,
-                "{said}"
-            );
-            assert_eq!(said.contains("MCL_DATA_DIR"), from_source, "{said}");
-            assert!(said.contains("saved options"), "{said}");
-            prefs.finish();
-            assert_eq!(std::fs::read_to_string(&file).unwrap(), json);
-            assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
-        }
+        let mut prefs = Prefs::without_rights(tmp.path());
+        assert_eq!(prefs.theme(), Some(Choice::Dark));
+        let registry = Some((nav::Section::Registry, None));
+        assert_eq!(prefs.section(false), registry);
+        assert_eq!(prefs.section(true), None, "not after a crash");
+        assert_eq!(prefs.kept(), Kept::No);
+        prefs.begin("registry".into());
+        prefs.keep(Some(Choice::Light), "health");
+        let said = prefs.bar.waiting()[0].text.clone();
+        assert!(said.contains("aren't kept"), "{said}");
+        assert!(said.contains(&tmp.path().display().to_string()), "{said}");
+        assert!(said.contains("saved options"), "{said}");
+        prefs.finish();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), json);
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
         std::fs::remove_file(&file).unwrap();
-        let prefs = Prefs::without_rights(tmp.path(), false);
+        let prefs = Prefs::without_rights(tmp.path());
         let said = &prefs.bar.waiting()[0].text;
         assert!(!said.contains("saved options"), "none are: {said}");
     }

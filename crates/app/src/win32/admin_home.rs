@@ -1,6 +1,6 @@
 //! The administrators' folder: where an elevated copy keeps what no program without administrator
-//! rights may change or read, the change engine's journal (`changes`) and each account's settings, logs and crash
-//! reports (`<SID>`) (#177, #19).
+//! rights may change or read: the change engine's journal (`changes`) and each account's settings, logs
+//! and crash reports (`<SID>`) (#177, #19).
 //!
 //! `%ProgramData%\Mister Cleaner-<16 random hex digits>`. Every account may add a folder to
 //! `%ProgramData%`, so one with a fixed name could be made first by any program, and would then be
@@ -26,12 +26,9 @@
 //!   making a folder and writing it down leaves an empty one that no record names. And only names are
 //!   written down: when Windows' `%ProgramData%` is moved, a folder in the old place isn't known any
 //!   more.
-//!
-//! No copy takes it yet: the change engine isn't used by the app so far, and an elevated copy's own
-//! settings move there next (#177). Only the tests do, and every copy asks where it is.
 
 use super::changes::{
-    NotSecure, Rules, Win32System, flush_key, make_new, program_data, secure_folder,
+    NotSecure, Rules, Win32System, flush_key, make_new, program_data, secure_folder, secure_top,
 };
 use mcl_changes::{ErrorKind, RegKey, RegRoot, RegValue, System};
 use std::os::windows::io::OwnedHandle;
@@ -55,11 +52,14 @@ pub struct AdminHome {
 }
 
 impl AdminHome {
+    // For the tests, and the change engine once the app uses it.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
     /// The change engine's folder in it. Not made here: the engine makes and checks its own.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub fn changes(&self) -> PathBuf {
         self.dir.join("changes")
     }
@@ -97,6 +97,12 @@ pub fn take() -> Result<AdminHome, String> {
     let turn = Turn::wait(r"Global\MisterCleaner.AdminFolder", &[], TURN);
     let no_turn = turn.as_ref().err().copied();
     take_in(&Rules::default(), &Record::real(), no_turn, &mut new_name)
+}
+
+/// The folder of this run, taken once and held until the app ends; or why there is none.
+pub fn of_this_run() -> Result<&'static AdminHome, String> {
+    static HOME: std::sync::OnceLock<Result<AdminHome, String>> = std::sync::OnceLock::new();
+    HOME.get_or_init(take).as_ref().map_err(Clone::clone)
 }
 
 /// Where the administrators' folders are.
@@ -141,17 +147,21 @@ fn take_in(
         }
     }
     if let Some(no_turn) = no_turn {
-        let why = refused.map_or("none is written down".to_owned(), |(_, why)| why);
-        return Err(format!("{why}, and none is made now: {no_turn}"));
+        return Err(match refused {
+            Some((_, why)) => format!("{why}, and a new one can't be made safely now: {no_turn}"),
+            None => format!("it can't be made safely now: {no_turn}"),
+        });
     }
-    let (new, dir) = make(&top, rules, name)?;
+    // Judged first, and held: a link in its place would have the folder made where it leads.
+    let above = secure_top(rules).map_err(|e| e.to_string())?;
+    let above = above.last().ok_or("%ProgramData% isn't a folder")?;
+    let new = make(above, rules, name)?;
+    let dir = top.join(&new);
     // Removed again when it can't be used: empty, and just made here.
     let given_up = |why: String| {
         let _ = std::fs::remove_dir(&dir);
         why
     };
-    // Refused too: what is above it is at fault (`%ProgramData%` itself), and a new folder at each
-    // start wouldn't help.
     let held =
         secure_folder(&dir, rules).map_err(|e| given_up(format!("{}: {e}", dir.display())))?;
     if let Some(old) = names.now.replace(new)
@@ -170,20 +180,17 @@ fn take_in(
     })
 }
 
-/// A new folder in `top`: its name and path. A name that is taken is passed for another, whatever has
-/// it.
+/// A new folder in the folder open as `top`: its name. A name that is taken is passed for another,
+/// whatever has it.
 fn make(
-    top: &Path,
+    top: &OwnedHandle,
     rules: &Rules,
     name: &mut dyn FnMut() -> String,
-) -> Result<(String, PathBuf), String> {
+) -> Result<String, String> {
     for _ in 0..8 {
         let name = name();
         match make_new(top, &name, rules) {
-            Ok(()) => {
-                let dir = top.join(&name);
-                return Ok((name, dir));
-            }
+            Ok(()) => return Ok(name),
             Err(e) if e.kind == ErrorKind::AlreadyExists => {}
             Err(e) => return Err(format!("the administrators' folder can't be made: {e}")),
         }
@@ -291,7 +298,8 @@ enum NoTurn {
 impl std::fmt::Display for NoTurn {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            NoTurn::Taken => "another program has taken the name of the lock for it",
+            NoTurn::Taken => "another program has taken the name of the lock that keeps two copies from making it \
+                 at once (when that program has ended, or after a restart, it works again)",
             NoTurn::Late => "another copy is still at it",
             NoTurn::Failed => "the lock for it can't be had",
         })

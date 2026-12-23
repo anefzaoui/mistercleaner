@@ -224,6 +224,11 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
          program can point anywhere); or the entry names no file (a shortcut to a thing of \
          Windows' own, without an icon) or is too long to be a command",
     ),
+    (
+        "Debloat's apps without a picture in their package",
+        "Bundled(kind): some hidden parts of Windows (dialogs, first-run pages) name a logo that \
+         isn't in their folder, or is an empty picture, so there is none to read",
+    ),
 ];
 
 // ---- What a page knows, and the sources it gives. ----
@@ -664,7 +669,7 @@ impl Root {
     }
 
     /// A manifest's text, its size capped, a byte-order mark taken off.
-    fn manifest(&self, path: &Path) -> Option<String> {
+    pub fn manifest(&self, path: &Path) -> Option<String> {
         let bytes = self.read(path, MAX_MANIFEST)?;
         let text = String::from_utf8_lossy(&bytes);
         Some(text.trim_start_matches('\u{feff}').to_string())
@@ -711,7 +716,7 @@ pub fn inside(dir: &Path, rel: &str) -> Option<PathBuf> {
 
 /// The value of the first `name="…"` attribute in `xml` (a whole attribute name, not the end of
 /// a longer one).
-fn attribute<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+pub fn attribute<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     let pat = format!("{name}=\"");
     let mut from = 0;
     while let Some(i) = xml[from..].find(&pat) {
@@ -1762,4 +1767,4 @@ fn sheet(rows: &[&Vec<Pixels>]) -> Pixels {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

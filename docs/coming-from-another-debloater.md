@@ -1,6 +1,7 @@
 # Coming from another debloater
 
-**Planned, not built yet.** Mister Cleaner debloats nothing today. This page says where each menu
+**Planned, mostly not built yet.** Mister Cleaner debloats nothing today: Debloat > Apps lists
+your Store apps and doesn't remove them yet. This page says where each menu
 of the tools people use now is planned to be, on the layout agreed on
 [#143](https://github.com/anefzaoui/mistercleaner/issues/143). What each page holds is in
 [Debloat: where everything goes](debloat.md); what is built is in the [roadmap](../ROADMAP.md).
