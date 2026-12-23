@@ -209,7 +209,7 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
     - ✅ A crash between two apps says nothing of those Windows wasn't asked about; only the account that has an app removes it
     - ✅ Linux systems stay, by their names and by Windows' own notes of them: removing one would delete every file in it
     - ✅ "Put back" tries the files Windows may still have for every app from the Store, and says when it didn't work
-    - 📋 Tried on Windows 10 and 11, and measured there: where an app keeps what the person made, and whether it goes with the app
+    - 📋 Tried on Windows 10 and 11, and measured there: where an app keeps what the person made, and whether it goes with the app; the page can't remove anything before this round
     - 📋 The page's tick boxes, preview and result
     - 📋 Before the page can remove an app that may hold what the person made in it (notes, worlds, video projects, alarms, unsaved text, connections, settings, playlists, places, messages, game progress), its question names what may be lost; until then that app can't be removed there. For one that keeps it in an account too: what isn't synced yet is lost. For one that saves files: where they are, and that they stay
   - 📋 Stopping apps from coming back
