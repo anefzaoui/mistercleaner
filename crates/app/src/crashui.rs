@@ -108,28 +108,35 @@ fn reports_in(crashes: &Path) -> Vec<String> {
     names
 }
 
-/// The names already offered (the list read to [`MAX_OFFERED`]).
-fn offered(crashes: &Path) -> Vec<String> {
-    read(&crashes.join(OFFERED), MAX_OFFERED)
-        .map(|s| s.lines().map(str::to_owned).collect())
-        .unwrap_or_default()
+/// The names already offered (the list read to [`MAX_OFFERED`]); none when there is no list yet.
+/// `None` when it is there and can't be read: which reports are new isn't known then.
+fn offered(crashes: &Path) -> Option<Vec<String>> {
+    let list = crashes.join(OFFERED);
+    match read(&list, MAX_OFFERED) {
+        Ok(s) => Some(s.lines().map(str::to_owned).collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Vec::new()),
+        Err(e) => {
+            tracing::warn!("crash reports: the list of those shown can't be read ({e})");
+            None
+        }
+    }
 }
 
 /// Read a file as text, cut at `max` bytes.
-fn read(path: &Path, max: u64) -> Option<String> {
+fn read(path: &Path, max: u64) -> std::io::Result<String> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .ok()?
+    std::fs::File::open(path)?
         .take(max)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+        .read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Whether a report waits that wasn't offered yet, for a copy that can't mark it as offered.
 pub fn waits(crashes: &Path) -> bool {
-    let seen = offered(crashes);
+    let Some(seen) = offered(crashes) else {
+        return false;
+    };
     reports_in(crashes).iter().any(|n| !seen.contains(n))
 }
 
@@ -137,11 +144,11 @@ pub fn waits(crashes: &Path) -> bool {
 /// is marked offered now, so each is offered once (the list keeps only reports still there).
 pub fn take_offer(crashes: &Path) -> Option<(Report, usize)> {
     let all = reports_in(crashes);
-    let seen = offered(crashes);
+    let seen = offered(crashes)?;
     let new: Vec<&String> = all.iter().filter(|n| !seen.contains(n)).collect();
     let first = new.first()?;
     let path = crashes.join(first.as_str());
-    let text = read(&path, MAX_TEXT)?;
+    let text = read(&path, MAX_TEXT).ok()?;
     let list = all.join("\r\n");
     if let Err(e) = mcl_ipc::private_write(&crashes.join(OFFERED), list.as_bytes()) {
         tracing::warn!("crash report: the list of reports shown can't be written ({e})");
@@ -931,7 +938,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let line = "2026-12-17_09-41-07-panic.txt\r\n";
         std::fs::write(tmp.path().join(OFFERED), line.repeat(100_000)).unwrap();
-        let read: usize = offered(tmp.path()).iter().map(|l| l.len() + 2).sum();
+        let read: usize = offered(tmp.path())
+            .unwrap()
+            .iter()
+            .map(|l| l.len() + 2)
+            .sum();
         assert!(read <= MAX_OFFERED as usize + line.len(), "{read}");
     }
 
