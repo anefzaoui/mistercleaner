@@ -195,6 +195,9 @@ all = { level = "warn", priority = -1 }
 [profile.release]
 lto = "fat"
 codegen-units = 1
+# Function names and file:line for crash reports. Windows keeps them in the .pdb, which no download
+# includes: whoever builds a copy for others keeps it, to read their reports.
+debug = "line-tables-only"
 opt-level = "s"
 
 # The crash monitor's stack walker (rust-minidump's, through framehop) works out a frozen
