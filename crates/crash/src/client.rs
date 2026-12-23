@@ -119,7 +119,10 @@ impl Reporter {
             .arg("--parent")
             .arg(std::process::id().to_string())
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
+            .stdout(Stdio::piped())
+            // Never this process's own: it may be no open handle (a windowed program started from
+            // a command prompt on Windows 7), and Windows then refuses to start the monitor.
+            .stderr(Stdio::null());
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
