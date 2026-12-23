@@ -2,8 +2,6 @@
 //! the change engine reads them, raw and never through a link key, and files as the Tools pages
 //! judge them. Reading only, and nothing outside this PC is asked.
 
-use std::path::Path;
-
 use mcl_changes::{NamedValue, RegKey, RegTree};
 use mcl_registry::{Listed, Pc, There, Unread};
 use windows_sys::Win32::System::Registry::KEY_READ;
@@ -11,28 +9,14 @@ use windows_sys::Win32::System::Registry::KEY_READ;
 use super::changes::{Listing, export_tree, keys_up_to, open_key, two_registry_views};
 use super::changes::{values_up_to, view_flag};
 use super::programs::ThisPc;
-use crate::tools::{self, Found, command};
+use crate::registry::place;
+use crate::tools;
 
 /// The most values or keys read of one key.
 const MOST: usize = 100_000;
 
 /// This PC, for the Registry section's scan.
 pub struct ThisRegistry;
-
-/// What a judged path means for a rule: only what Windows says isn't there is missing.
-fn there(found: Found) -> There {
-    match found {
-        Found::File(_) | Found::Folder => There::Here,
-        Found::Missing => There::Missing,
-        // A bare name may be found in a folder this copy doesn't know of.
-        Found::NoSuchName
-        | Found::Unread
-        | Found::Elsewhere
-        | Found::Online
-        | Found::NoFile
-        | Found::TooLong => There::Unknown,
-    }
-}
 
 fn listed<T>(l: Listing<T>) -> Listed<T> {
     Listed {
@@ -88,10 +72,10 @@ impl Pc for ThisRegistry {
     }
 
     fn at(&self, path: &str) -> There {
-        there(tools::local_file(Path::new(path), &ThisPc))
+        place::at(path, &ThisPc)
     }
 
     fn program(&self, line: &str) -> There {
-        there(command::program(line, &ThisPc))
+        place::program(line, &ThisPc)
     }
 }

@@ -5,6 +5,7 @@
 //! The log gets counts and times, never a path, a key or a name.
 
 pub mod demo;
+pub mod place;
 pub mod save;
 
 use std::collections::BTreeSet;
