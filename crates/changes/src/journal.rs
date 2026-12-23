@@ -848,7 +848,8 @@ pub struct BatchView {
     pub steps: BTreeMap<u32, StepView>,
     /// Changes not made, with why.
     pub skipped: Vec<(u32, String)>,
-    /// Those of `skipped` that were files and folders to clean, by reason.
+    /// Those of `skipped` that say why in one word: files and folders to clean, apps, and whatever
+    /// another program changed right before it was to be made.
     pub left: Vec<(u32, Left)>,
 }
 

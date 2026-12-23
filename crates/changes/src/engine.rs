@@ -645,7 +645,8 @@ pub struct BatchReport {
     pub done: Vec<u32>,
     /// The changes not made because their target changed since the preview, with why.
     pub skipped: Vec<(u32, String)>,
-    /// Those of `skipped` that were files and folders to clean, with why they were left.
+    /// Those of `skipped` that say why in one word: files and folders to clean, apps, and whatever
+    /// another program changed right before it was to be made.
     pub left: Vec<(u32, Left)>,
     /// Those of `done` whose file or folder is deleted for good already ([`Preview::deleting_at_once`]).
     pub deleted: Vec<u32>,
@@ -1779,6 +1780,12 @@ impl<S: System> Engine<S> {
                     });
                     continue;
                 }
+                // What another program wrote since the chunk's checks is in no undo.
+                if let Some((why, reason)) = self.moved_on(&step) {
+                    tracing::info!(batch, seq, ?why, "left as it is");
+                    after.push(self.skipped(pos, reason, Some(why), &mut report));
+                    continue;
+                }
                 match self.apply(pos, &step, &checked, seen.as_ref()) {
                     Ok(made @ (Made::Yes | Made::Unlocked)) => {
                         // Before its outcome: a crash that cuts the line after it finds the
@@ -1804,7 +1811,7 @@ impl<S: System> Engine<S> {
                     Err(e) if e.kind == ErrorKind::Changed => {
                         tracing::warn!(batch, seq, "change target swapped as it was made");
                         let reason = format!("changed as it was to be made ({e}): left untouched");
-                        after.push(self.skipped(pos, reason, left(Left::Changed), &mut report));
+                        after.push(self.skipped(pos, reason, Some(Left::Changed), &mut report));
                     }
                     // A file or folder to clean that didn't move: left, the next one may go.
                     Err(e)
@@ -2325,6 +2332,35 @@ impl<S: System> Engine<S> {
             | Change::Truncate { .. } => Ok(()),
         };
         made.map(|()| Made::Yes)
+    }
+
+    /// Why a registry value, a service or a task isn't what the undo would bring back any more: read
+    /// again right before it is written. A key and a file are compared where they are changed.
+    fn moved_on(&self, step: &Step) -> Option<(Left, String)> {
+        if !matches!(
+            step.change,
+            Change::SetValue { .. }
+                | Change::DeleteValue { .. }
+                | Change::HideMenuEntry { .. }
+                | Change::ServiceStart { .. }
+                | Change::Task { .. }
+        ) {
+            return None;
+        }
+        match read_state(&self.sys, &self.hives, &step.change) {
+            Ok(now) if now == step.old => None,
+            Ok(now) if !now.exists() && matches!(step.change, Change::DeleteValue { .. }) => {
+                Some((Left::Gone, "already gone".to_owned()))
+            }
+            Ok(_) => {
+                let reason = "changed since the preview: left as it is".to_owned();
+                Some((Left::Changed, reason))
+            }
+            Err(e) => {
+                let reason = format!("it couldn't be read ({e}): left as it is");
+                Some((Left::of(&e), reason))
+            }
+        }
     }
 
     /// Whether the account still has the app `old` names, in any version: an update changes its
