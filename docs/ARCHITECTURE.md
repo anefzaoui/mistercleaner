@@ -850,8 +850,9 @@ read.
 that nobody has a file open proves nothing. A set inside a browser's profile names the profile's
 lock file, and stays while it is held or can't be judged: Firefox's `parent.lock`, which stays on
 disk and can't be opened while Firefox runs, and Chromium's `lockfile`, there only while it runs. It
-has to be looked at again right before the move. The lock files themselves always stay. A `lockfile`
-counts only where a Chromium browser keeps its profiles: a folder named `User Data`, or one with a
+has to be looked at again right before the move. The lock files themselves stay where they are
+recognised. One that isn't (its folder has no `Local State`, and its only profile isn't named `Default`)
+is held while the browser runs, and only a leftover after. A `lockfile` counts only where a Chromium browser keeps its profiles: a folder named `User Data`, or one with a
 `Local State`, or with a profile's `Preferences` in it, in its `Default`, or on the way to the file.
 Another program's `lockfile` in a folder above says nothing.
 
@@ -869,8 +870,8 @@ Where a lock file can't tell, the set stays:
   they stay when there is no lock file at all.
 - Firefox's `Profile Groups` lies beside `Profiles` and belongs to all of them: it names every
   profile's `parent.lock`, and stays when there is none. `profiles.ini` can name profiles elsewhere:
-  theirs count too. It stays when one of those has no `parent.lock`, isn't on a drive of this PC, or
-  when `profiles.ini` can't be read or understood.
+  theirs count too. It stays when one of those has no `parent.lock` or is a network path
+  (`\\server\...`), or when `profiles.ini` can't be read or understood.
 
 **The other files of a browser** need no other file, but they need the browser closed. In a cache
 one file tells where the others are (Chromium's `index` and `data_*` for its `f_*`, the `index` of
@@ -954,8 +955,8 @@ with a `.log` of the same name.
 program's own `foo.dat`. Beside it are files that have its name and more after it: `.LOG`, `.LOG1`
 and `.LOG2`, and `{<id>}.TM.blf` and `{<id>}.TMContainer<number>.regtrans-ms`. The `.LOG*` files
 hold changes that aren't in the hive yet, as a `-wal` does; the others hold its open transactions.
-Where such files are beside a file that can't be read, it counts as a hive, and the set stays. The
-first letters are read only of a file that has one of them beside it.
+Where such files are beside a file that can't be read, it counts as a hive, and the set stays. A hive
+with none of them is a set of one, known when its size is a whole number of 512 bytes, as a hive's is.
 
 1. The hive is listed: it and every file of its own beside it, listed or not, are the set. The hive
    goes first, then the others: left without a hive, they hold changes to nothing. Going back is
