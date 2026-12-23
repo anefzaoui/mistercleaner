@@ -3,10 +3,12 @@
 //! Each record is written with one write and flushed to the disk (`sync_data`) before the engine
 //! goes on, so after a crash or a power cut the file holds every record whose step was taken. A
 //! line is its number in the file, a checksum and the record's JSON. Part of a line at the
-//! end, without its line end, is what a cut write leaves: it is saved beside the journal and taken
-//! off when it is opened. Anything else that doesn't read, a line missing or out of its order is
-//! damage the engine didn't make. So are zero bytes, which a power cut can leave in the place of a
-//! line, of all from there on or of the whole file: nothing tells what stood there. Then the journal refuses to open ([`JournalError::Corrupt`])
+//! end, without its line end, is what a cut write leaves, and so are zeros from there to the very end
+//! (the disk had made room for the write, and its bytes never arrived): it is saved beside the
+//! journal and taken off when it is opened. Anything else that doesn't read, a line missing or out of
+//! its order is damage the engine didn't make. So are zeros anywhere else, a file of only zeros, and
+//! zeros at the end while something is held that no line tells of: lines that had arrived were lost
+//! then. Then the journal refuses to open ([`JournalError::Corrupt`])
 //! rather than guess; [`crate::Engine::open_damaged`] opens it from its good lines.
 //!
 //! **A new field.** One this version doesn't know is ignored when it is read. So a field, or a
