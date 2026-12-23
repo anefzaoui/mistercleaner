@@ -353,12 +353,18 @@ mod tests {
         assert_eq!(f.size("Two_1"), Size::Bytes(3));
     }
 
+    /// One of the window's frames.
+    fn frame(ctx: &egui::Context, ui: impl FnMut(&mut egui::Ui)) {
+        let mut out = ctx.run_ui(egui::RawInput::default(), ui);
+        out.textures_delta.clear();
+    }
+
     /// The list in the window's next frame that has it, one at a time as the window draws them.
     fn frames(ctx: &egui::Context, f: &mut Facts) -> Arc<Result<Apps, NoList>> {
         let end = soon();
         loop {
             let mut now = Now::Reading;
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| now = f.now(ui.ctx()));
+            frame(ctx, |ui| now = f.now(ui.ctx()));
             if let Now::Apps(list) = now {
                 return list;
             }
@@ -379,7 +385,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(2100));
         assert!(Arc::ptr_eq(&first, &frames(&ctx, &mut f)));
         // Another page's frame.
-        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+        frame(&ctx, |_| {});
         let again = frames(&ctx, &mut f);
         assert!(!Arc::ptr_eq(&first, &again));
         assert!(Arc::ptr_eq(&again, &frames(&ctx, &mut f)));
