@@ -25,6 +25,8 @@ pub mod message;
 
 /// What System Info's Network page asks Windows (#77), in a file of its own too.
 pub mod network;
+/// What the Tools pages' lists ask Windows (#22), in a file of its own too.
+pub mod programs;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
 

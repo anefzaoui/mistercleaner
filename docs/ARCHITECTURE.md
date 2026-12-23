@@ -190,11 +190,17 @@ The monitor's standard error is always the null device: it never inherits the ap
 no open handle (in a windowed program started from a command prompt on Windows 7), and then the
 monitor wouldn't start.
 An app gone without its clean mark leaves a report too (kind `exit`, no dump), unless Windows
-was ending the session. The monitor holds the app's process open once it has read the
+was ending the session. That holds for one that ended right after it connected, before the monitor
+read a word from it (what it sent can be lost with it): the monitor makes that report once the
+app's process has been gone for 8 s, with the versions it knows itself and the log as it is then. A
+Mister Cleaner started again within those seconds isn't offered that report yet, and its own lines
+can be in it. Windows ending the session is told to the monitor first of all, also when it is
+connected only after that. The monitor holds the app's process open once it has read the
 key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
 so it is the app whatever the clock says), so its id names no other process until the monitor
 ends; a dump is tried again only while the app's connection is open, and a report whose dump
-failed says why ("No snapshot"), with no file left of it. A dump is written as
+failed says why ("No snapshot"), with no file left of it. A crash whose own
+record can't be read is dumped without it, and its report says so. A dump is written as
 `<name>.dmp.part` and gets its `.dmp` name only once it is whole (`dumpfile.rs`): until then the open
 file is marked to go when it closes (`win32.rs` `DUMP_FILE`), so Windows removes it when the disk
 fills up half way or the monitor is ended, and it is renamed by its handle, never over another file
@@ -239,8 +245,9 @@ characters (the shell's documented limit for URLs is 2083), each field cut short
 at a line, asking for the `.txt` to be attached. Nothing is sent by itself. Debug and `dev` builds
 read `MCL_CRASH_TEST=crash|panic|freeze|spin|spin-crash` (the window crashes, panics, deadlocks,
 runs for 12 s, or runs for 12 s and crashes 4 s later, once the monitor is connected, with Windows'
-error boxes off) and `MCL_CRASH_TEST=report` (the report window from a made-up report; `report-admin`: as a copy started
-as administrator shows it).
+error boxes off), `MCL_CRASH_TEST=report` (the report window from a made-up report; `report-admin`:
+as a copy started as administrator shows it) and `MCL_CRASH_TEST=monitor-panic` (the monitor itself
+panics; its log says why, as its standard error goes nowhere).
 
 ## The change engine (`crates/changes`)
 
@@ -326,19 +333,34 @@ or a junction, anywhere between it and `%ProgramData%`; the engine doesn't open 
 (`EngineError::Insecure`). It keeps the folder and its parents open while the engine lives, so none
 can be swapped while it works. The export hash catches damage, not forgery: the DACL does that.
 
-**The journal** (`journal.jsonl`): one JSON record per line, only appended, every write flushed
-(`sync_data`) before the engine goes on; one engine at a time holds `journal.lock`. A first line
-`{"t":"header","format":2}` (an older journal is marked so when it is opened, before anything new
-is written to it), then per batch: `batch` (id, time, title, count, what made it, the account it
+**The journal** (`journal.jsonl`): one record per line, only appended, every write flushed
+(`sync_data`) before the engine goes on; one engine at a time holds `journal.lock`. A line is its
+number in the file, a checksum of the format, the number and the record (FNV-1a, 64 bits: it catches damage, not
+forgery) and the record as JSON: `1 <checksum> {"t":"header","format":3}` first (formats 1 and 2
+were never released and aren't read), then per batch: `batch` (id, time, title, count, what made it, the account it
 was made for, the run's number, and whether its files were to be deleted at once), `restore_point`
 (made or failed, and whether the caller went on), per change an `intent` (batch, number, time, the
 change, old and new state, created keys, holding item, export hash) and its outcome (`done`,
 `failed` with `partial`, or `skipped`, for a file to clean with the reason a page counts), and
 `end` (complete, halted, stopped, cancelled, interrupted). Undo and purge are journalled the same
 way (`undo_intent` / `undone` / `undo_failed`, `purge_intent` / `purged`), and so is a held item
-that couldn't be locked down (`lock`). Times are milliseconds since 1970. A last line cut by a
-crash is dropped on opening; a damaged line with good ones after it stops the journal from opening
-rather than guessing, and `journal::set_aside` moves it aside, untouched, so a new one can start.
+that couldn't be locked down (`lock`). Times are milliseconds since 1970. A field this
+version doesn't know is ignored, so one that changes what may be undone or deleted needs a new
+format.
+
+**A damaged journal.** Part of a line at the end, without its line end, is what a cut write leaves: it is
+saved in `journal.cut-<n>.txt` and taken off when the journal is opened. Anything else that doesn't
+read, a line missing or there twice is damage, and so are zero bytes, which a power cut can leave in
+the place of a line, of all from there on or of the whole file: the journal doesn't open
+(`JournalError::Corrupt`), nothing is changed, and the person is asked. `Engine::open_damaged` then
+opens it from its good lines, with the damaged file kept as `journal.damaged-<n>.jsonl`. As a later
+line about a change may be lost, each is looked at again: a file found in the holding area by its id is
+held, whatever the lines say. Nothing is deleted by that, not even what a purge was about to delete.
+A batch whose first line was lost has no account, and what it changed goes back only when the person
+says that it is theirs (`force`), but never an account's own registry (`HKCU`). A held item whose own line was lost is listed by
+`Engine::stray_items`: where it was isn't known any more. `journal::set_aside` still moves a journal
+aside, untouched, so that a new one can start.
+
 `Engine::compact` rewrites the journal (beside it, flushed, then one rename) without the batches
 nothing is left to do for, so it grows with what can still be undone, not with history.
 
@@ -347,6 +369,7 @@ intent and no outcome: as after → applied; as before → not applied; a key pa
 (its undo imports what is missing); anything else → unknown (undo needs `force`). An undo or purge
 cut short is settled the same way. A file or folder that was moved is known by its id in the
 holding area, whatever is at its old place by then (a program makes its cache file again at once).
+Windows 7 has only the low half of a drive's number, so after an upgrade that half is compared.
 A start never begins a deletion; it finishes the ones that were written down, each only for the
 file with the id that was held. Batches without an end are ended as interrupted.
 

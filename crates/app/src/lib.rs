@@ -23,6 +23,7 @@ mod prefs;
 mod startup;
 mod text;
 mod theme;
+mod tools;
 mod widgets;
 #[cfg(windows)]
 mod win32;

@@ -470,7 +470,7 @@ fn verify(
     let Some(id) = identity(h)? else {
         return Err(changed("its file system gives no stable identity"));
     };
-    if id.volume != expected.volume || id.id != expected.id {
+    if !id.same(&expected) {
         return Err(changed("another file or folder is there now"));
     }
     if single && id.links > 1 {
@@ -1470,10 +1470,9 @@ fn list(h: &OwnedHandle) -> SysResult<Vec<OsString>> {
 /// read-only file that way).
 fn mark_deleted(h: &OwnedHandle) -> SysResult<()> {
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_DISPOSITION_FLAG_DELETE,
-        FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
-        FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FileDispositionInfo,
-        FileDispositionInfoEx, SetFileInformationByHandle,
+        FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+        FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FileDispositionInfoEx,
+        SetFileInformationByHandle,
     };
     let ex = FILE_DISPOSITION_INFO_EX {
         Flags: FILE_DISPOSITION_FLAG_DELETE
@@ -1492,6 +1491,16 @@ fn mark_deleted(h: &OwnedHandle) -> SysResult<()> {
     {
         return Ok(());
     }
+    mark_deleted_plainly(h)
+}
+
+/// [`mark_deleted`] where Windows doesn't have the newer way: a read-only mark is put back when
+/// Windows refuses the deletion (a folder that isn't empty).
+fn mark_deleted_plainly(h: &OwnedHandle) -> SysResult<()> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_DISPOSITION_INFO, FileDispositionInfo,
+        SetFileInformationByHandle,
+    };
     let info = by_handle(h)?;
     if info.dwFileAttributes & FILE_ATTRIBUTE_READONLY != 0 {
         let left = info.dwFileAttributes & !FILE_ATTRIBUTE_READONLY;
@@ -1518,7 +1527,17 @@ fn mark_deleted(h: &OwnedHandle) -> SysResult<()> {
         )
     } == 0
     {
-        return Err(last_error("it couldn't be deleted"));
+        let refused = last_error("it couldn't be deleted");
+        if info.dwFileAttributes & FILE_ATTRIBUTE_READONLY != 0 {
+            let _ = set_basic(
+                h,
+                Basic {
+                    attributes: info.dwFileAttributes,
+                    ..Basic::default()
+                },
+            );
+        }
+        return Err(refused);
     }
     Ok(())
 }
@@ -1675,6 +1694,9 @@ fn copy_content(from: &OwnedHandle, to: &OwnedHandle) -> SysResult<u64> {
     target.seek(SeekFrom::Start(0)).map_err(fail)?;
     let n = std::io::copy(&mut source, &mut target).map_err(fail)?;
     target.set_len(n).map_err(fail)?;
+    // On the disk before anything counts on it: the original is emptied next, and a power cut can
+    // leave a file of the right size that holds only zeros.
+    target.sync_all().map_err(fail)?;
     Ok(n)
 }
 

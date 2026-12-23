@@ -85,7 +85,7 @@ pub fn start(data: &Path, dark: bool) -> bool {
     let Some(reporter) = Reporter::start(&exe, data) else {
         return false;
     };
-    reporter.session(&session(dark));
+    reporter.session(&session(Some(dark)));
     if !crate::win32::attach_crash_handler(reporter.clone()) {
         tracing::warn!("crash reports: native crashes won't be caught");
     }
@@ -104,7 +104,7 @@ pub fn start(data: &Path, dark: bool) -> bool {
 }
 
 /// The session's description for the report.
-fn session(dark: bool) -> Session {
+fn session(dark: Option<bool>) -> Session {
     let install = if mcl_ipc::is_portable() {
         "A portable copy"
     } else if cfg!(debug_assertions) {
@@ -132,6 +132,16 @@ fn session(dark: bool) -> Session {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64),
         renderer: "OpenGL (glow)".to_owned(),
+    }
+}
+
+/// The description of the app of process `pid`, by its monitor, for one that ended before it could
+/// say it: the same program on the same system. Its start and its theme aren't known.
+fn session_of(pid: u32) -> Session {
+    Session {
+        pid,
+        started: 0,
+        ..session(None)
     }
 }
 
@@ -211,6 +221,18 @@ fn log_caught(p: Panic) {
         p.location,
         p.thread
     );
+}
+
+/// A panic of the crash monitor's own: into its log, on the disk before the process can end. Its
+/// standard error is the null device, so nothing else would say why it went.
+fn log_monitor_panic(p: Panic) {
+    tracing::error!(
+        "the crash monitor panicked: {} at {} ({})",
+        p.message,
+        p.location,
+        p.thread
+    );
+    mcl_crash::logs::flush(LOG_FOR_A_REPORT);
 }
 
 /// A panic for the report: logged, its log lines in the file, then its message and backtrace to
@@ -437,6 +459,8 @@ pub enum Test {
     Report,
     /// The same as a copy started as administrator shows it (`report-admin`).
     ReportAdmin,
+    /// The crash monitor itself panics as it starts (`monitor-panic`): its log says why.
+    MonitorPanic,
 }
 
 impl Test {
@@ -449,6 +473,7 @@ impl Test {
             "spin-crash" => Test::SpinThenCrash,
             "report" => Test::Report,
             "report-admin" => Test::ReportAdmin,
+            "monitor-panic" => Test::MonitorPanic,
             _ => return None,
         })
     }
@@ -479,7 +504,8 @@ const CRASH_AFTER_SPIN: u64 = 4_000;
 /// The crash test, once its time came (each frame's logic): the monitor connected and
 /// [`TEST_AFTER`] past the start. Until then the window asks for frames to come back.
 pub fn test_tick(ctx: &egui::Context) {
-    let Some(t) = test().filter(|t| !matches!(t, Test::Report | Test::ReportAdmin)) else {
+    let own = |t: &Test| !matches!(t, Test::Report | Test::ReportAdmin | Test::MonitorPanic);
+    let Some(t) = test().filter(own) else {
         return;
     };
     if TEST_DONE.load(Ordering::Acquire) {
@@ -518,7 +544,7 @@ pub fn test_tick(ctx: &egui::Context) {
             CRASH_AT.store(now_ms() + CRASH_AFTER_SPIN, Ordering::Release);
             ctx.request_repaint_after(Duration::from_millis(250));
         }
-        Test::Report | Test::ReportAdmin => {}
+        Test::Report | Test::ReportAdmin | Test::MonitorPanic => {}
     }
 }
 
@@ -556,12 +582,17 @@ pub fn monitor_main(args: &[String]) -> std::process::ExitCode {
         std::process::id(),
         m.parent
     );
+    std::panic::set_hook(hook(log_monitor_panic, log_caught));
+    if test() == Some(Test::MonitorPanic) {
+        panic!("crash test: the monitor panics on purpose");
+    }
     let symbols = symbol_stores(&m.data);
     let write = |dump: Option<&Path>, kind: Kind, notes: Notes| {
         let made = mcl_crash::report::make(dump, kind, notes, &m.data, &symbols);
         tracing::warn!("{} report: {}", kind.word(), made.path.display());
     };
-    match mcl_crash::monitor::watch(&m, crate::win32::hold_app, crate::win32::DUMP_FILE) {
+    let about = || session_of(m.parent);
+    match mcl_crash::monitor::watch(&m, crate::win32::hold_app, crate::win32::DUMP_FILE, about) {
         mcl_crash::monitor::Outcome::Dump {
             dump,
             kind,
@@ -629,6 +660,8 @@ fn follow(
                 }
                 return;
             }
+            // Only a connection before the app's: the one that asked for the dump has spoken.
+            Event::Unheard => {}
             Event::ParentGone => {
                 tracing::info!("the app's process is gone");
                 return;
@@ -647,6 +680,17 @@ mod tests {
 
     const FREEZE: u64 = FREEZE_AFTER.as_millis() as u64;
     const STEP: u64 = TICK.as_millis() as u64;
+
+    /// The monitor's own description of the app has the versions a report needs, and leaves out
+    /// what only the app knows.
+    #[test]
+    fn the_monitor_describes_an_app_that_never_did() {
+        let said = session_of(7);
+        assert_eq!(said.version, mcl_version::Version::current().display());
+        assert_eq!(said.os_version, crate::win32::windows_version());
+        assert!(!said.os_version.is_empty());
+        assert_eq!((said.pid, said.started, said.dark), (7, 0, None));
+    }
 
     /// The watchdog's ticks over `ms`, the window thread in `stretch` all along; the first tick
     /// that saw a freeze, and its seconds.
@@ -771,6 +815,7 @@ mod tests {
         assert_eq!(Test::parse("spin-crash"), Some(Test::SpinThenCrash));
         assert_eq!(Test::parse("report"), Some(Test::Report));
         assert_eq!(Test::parse("report-admin"), Some(Test::ReportAdmin));
+        assert_eq!(Test::parse("monitor-panic"), Some(Test::MonitorPanic));
         assert_eq!(Test::parse("1"), None);
         assert_eq!(Test::parse(""), None);
     }
