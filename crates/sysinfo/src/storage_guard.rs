@@ -13,11 +13,15 @@ use crate::storage_decode::{self as decode, Descriptor};
 /// What isn't one drive's to answer, and may hang all the same: the lists, and the counters.
 pub(crate) const LISTS: &str = "lists";
 pub(crate) const COUNTERS: &str = "counters";
+/// The question for every volume's BitLocker state, which Windows takes to every drive.
+pub(crate) const BITLOCKER: &str = "bitlocker";
+/// The look at the lists right before that question: no drive is to blame when it hangs.
+pub(crate) const LOOK: &str = "look";
 
 /// Its first build.
 const WINDOWS_8: u32 = 9200;
 
-/// By key: a drive's path, a volume's name, [`LISTS`] or [`COUNTERS`].
+/// By key: a drive's path, a volume's name, [`LISTS`], [`COUNTERS`] or [`BITLOCKER`].
 #[derive(Debug, Default)]
 struct Record {
     /// Failed to answer once.
@@ -63,7 +67,8 @@ pub(crate) enum Whom<'a> {
     /// By its name.
     Volume(&'a str),
     Lists,
-    Counters,
+    /// All of them at once: the counters, BitLocker.
+    Every,
 }
 
 impl Record {
@@ -98,7 +103,7 @@ impl Record {
         }
         let (kind, n, disks) = match whom {
             Whom::Lists => return "the drives and volumes".into(),
-            Whom::Counters => return "every drive".into(),
+            Whom::Every => return "every drive".into(),
             Whom::Drive(path) => {
                 let disk = self.numbers.get(path).copied();
                 ("drive", nth(&mut self.drives, path), Vec::from_iter(disk))
@@ -213,22 +218,68 @@ impl Distrust {
     /// unplugged: see [`Record::unplugged`].)
     pub(crate) fn any_failed(&self) -> bool {
         let r = self.record();
-        let late = |(k, o): (&String, &(Instant, u64))| k != LISTS && o.0.elapsed() >= self.limit;
+        let list = |k: &String| k == LISTS || k == LOOK;
+        let late = |(k, o): (&String, &(Instant, u64))| !list(k) && o.0.elapsed() >= self.limit;
         r.failed.iter().any(|k| k != LISTS && !r.unplugged(k)) || r.out.iter().any(late)
     }
 
     /// Whether a drive or volume has a question out, any reader's.
     pub(crate) fn any_out(&self) -> bool {
         let r = self.record();
-        r.out.keys().any(|k| k != LISTS && k != COUNTERS)
+        r.out
+            .keys()
+            .any(|k| ![LISTS, COUNTERS, BITLOCKER, LOOK].contains(&k.as_str()))
     }
 
-    /// Whether the counters are being read, and not late.
-    pub(crate) fn counting(&self) -> bool {
+    /// Whether a question to every drive is out, and not late: the counters or BitLocker (or the
+    /// look at the lists right before it).
+    pub(crate) fn asking_all(&self) -> bool {
         let r = self.record();
-        r.out
-            .get(COUNTERS)
-            .is_some_and(|o| o.0.elapsed() < self.limit)
+        let out = |k| r.out.get(k).is_some_and(|o| o.0.elapsed() < self.limit);
+        out(COUNTERS) || out(BITLOCKER) || out(LOOK)
+    }
+
+    /// Whether BitLocker's question itself is out, not just the look before it.
+    pub(crate) fn asking_bitlocker(&self) -> bool {
+        self.record().out.contains_key(BITLOCKER)
+    }
+
+    /// The look before BitLocker's question is over, and the question itself is out from now on,
+    /// under the same [`Out`]. Not when that one (`since` then) isn't waited for any more, nor
+    /// when a drive failed since or is being asked something, as when the look took too long.
+    pub(crate) fn look_is_over(&self, since: Instant, me: u64) -> bool {
+        let mut r = self.record();
+        let mine = r.out.get(LOOK) == Some(&(since, me));
+        if !mine || r.out.keys().any(|k| k != LISTS && k != LOOK) {
+            return false;
+        }
+        let failed = r.failed.iter().any(|k| k != LISTS && !r.unplugged(k));
+        if !failed {
+            r.out.remove(LOOK);
+            r.out.insert(BITLOCKER.into(), (Instant::now(), me));
+        }
+        !failed
+    }
+
+    /// How long the look may take: what a slower one says may be from before. Half a second.
+    pub(crate) fn soon(&self) -> Duration {
+        self.limit / 20
+    }
+
+    /// Whether Windows says the drive at `path` is awake.
+    pub(crate) fn awake<P: StorageProbe>(&self, probe: &P, path: &str) -> Option<bool> {
+        let said = |a: &Option<bool>| match a {
+            Some(true) => "yes".into(),
+            Some(false) => "no".into(),
+            None => "not told".into(),
+        };
+        self.question(
+            probe,
+            Whom::Drive(path),
+            "awake",
+            || probe.awake(path),
+            said,
+        )
     }
 
     /// Why there are no lists: no drive is to blame for that.
@@ -273,6 +324,7 @@ impl Distrust {
             distrust: self.clone(),
             keys,
             since,
+            me,
         })
     }
 
@@ -408,20 +460,35 @@ fn outcome<T>(r: &Result<T, u32>) -> String {
 /// Questions that are out. Dropped once the answers are back, on whichever thread that happens;
 /// when they never come back it stays, and so does the mark. A reader that broke down, or
 /// answers that took longer than the limit, count as a failure; a list that came late doesn't,
-/// and may be asked for again.
+/// and may be asked for again, nor does the look before BitLocker's question, however it ended.
 pub(crate) struct Out {
     distrust: Distrust,
     keys: Vec<String>,
-    since: Instant,
+    pub since: Instant,
+    /// The reader that asks.
+    me: u64,
 }
 
 impl Drop for Out {
     fn drop(&mut self) {
         let broke = std::thread::panicking();
-        let late = self.since.elapsed() >= self.distrust.limit;
         let mut r = self.distrust.record();
-        for k in std::mem::take(&mut self.keys) {
+        for mut k in std::mem::take(&mut self.keys) {
+            let mut since = self.since;
+            if k == LOOK {
+                if r.out.get(LOOK) == Some(&(since, self.me)) {
+                    r.out.remove(LOOK);
+                    continue;
+                }
+                // It became the question, whose time is its own. Another reader may look by now.
+                k = BITLOCKER.into();
+                match r.out.get(&k) {
+                    Some(o) if o.1 == self.me => since = o.0,
+                    _ => continue,
+                }
+            }
             r.out.remove(&k);
+            let late = since.elapsed() >= self.distrust.limit;
             if broke || (late && k != LISTS) {
                 r.fail(k);
             }
@@ -498,27 +565,13 @@ impl<P: StorageProbe> Asker<'_, P> {
 
     /// Whether Windows says the drive at `path` is asleep.
     pub fn asleep(&self, path: &str) -> bool {
-        let said = |a: &Option<bool>| match a {
-            Some(true) => "yes".into(),
-            Some(false) => "no".into(),
-            None => "not told".into(),
-        };
-        let ask = || self.probe.awake(path);
-        !self.stopped()
-            && self
-                .distrust
-                .question(self.probe, Whom::Drive(path), "awake", ask, said)
-                == Some(false)
+        !self.stopped() && self.distrust.awake(self.probe, path) == Some(false)
     }
 
     /// Why a drive that isn't trusted gives no more than the basics: before Windows 8, which
     /// first says what is inside the PC, none can be.
     pub fn untrusted(&self) -> Why {
-        if self.probe.build() < WINDOWS_8 {
-            Why::Older("Windows 8")
-        } else {
-            Why::NotAsked
-        }
+        untrusted(self.probe)
     }
 
     fn stopped(&self) -> bool {
@@ -549,6 +602,14 @@ impl<P: StorageProbe> Asker<'_, P> {
             self.ended.set(Some(why));
         }
         why
+    }
+}
+
+pub(crate) fn untrusted<P: StorageProbe>(probe: &P) -> Why {
+    if probe.build() < WINDOWS_8 {
+        Why::Older("Windows 8")
+    } else {
+        Why::NotAsked
     }
 }
 

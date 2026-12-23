@@ -5,7 +5,7 @@ are libraries:
 
 | Crate | What it holds |
 |---|---|
-| `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`%ProgramData%\Mister Cleaner\changes\journal.jsonl`), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
+| `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`changes\journal.jsonl` in the administrators' folder), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), wired into the app by `crash.rs` and `crashui.rs` |
 | `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
 | `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own, a way to start anew with the old files kept) and `Settings`. The app keeps the theme and the last section in it (`prefs.rs`) |
@@ -297,6 +297,26 @@ changes before it stay made; the rest of its chunk is journalled as not made; th
 `undo_batch`. The engine doesn't undo by itself: the person sees what was done and decides, and an
 automatic undo that failed in turn would leave a state nobody chose.
 
+**The administrators' folder** (`win32/admin_home.rs`) is
+`%ProgramData%\Mister Cleaner-<16 random hex digits>`: what no program without administrator rights
+may change or read. (With UAC switched off, all the programs of an administrator's account have them.)
+Every account may add folders to `%ProgramData%`, so one with a fixed name could be made first by any
+program and would then be refused for ever. This one is made with its rule in the same call
+(Administrators and SYSTEM only), never taken over when the name exists, and its name is then written
+down in `HKLM\SOFTWARE\Mister Cleaner` (`AdminFolder`), which everyone can read and only
+administrators can write. A name there that isn't of this form is ignored. When the folder fails the
+check because others can change it by now, nothing in it is used or touched: a new one is made, and
+the old name moves to `AdminFoldersBefore`, so that it stays Mister Cleaner's own (nothing cleans
+there) and a page can say that something is still held in it. Only that judgement leaves a folder: one
+that is busy, or that Windows doesn't let us look at now, stays the one written down, and the copy goes
+without it. Two copies take turns, and one that gets no turn (another program may have taken the lock's
+name) uses the folder written down but makes none, so no folder in use is lost from the record.
+
+What it doesn't do: a folder found again is checked for who can change it, not for who can read it.
+Nothing removes the folders or the key yet, as there is no uninstaller. A start cut off between making a
+folder and writing it down leaves an empty one no record names. And when Windows' `%ProgramData%` is
+moved, a folder in the old place isn't known any more, since only names are written down.
+
 **Two sides** (`Side`). Mister Cleaner starts with the person's own rights. Their own files and
 registry are changed by an engine of theirs (`Side::Person`), what belongs to the computer by one
 in a process started as administrator for that job (`Side::Windows`; the rest of this section is
@@ -309,8 +329,8 @@ programs have (`System::raised`, `EngineError::Raised`). A batch says which acco
 for: another account sees the person's batches but neither undoes nor deletes them, and doesn't
 undo an `HKCU` entry of the computer's journal. The app doesn't open either engine yet.
 
-**The engine's folder** is given to it (`Config::dir`): one in `%ProgramData%` that only
-administrators can write, as this engine runs elevated and acts on what its journal says (an undo
+**The engine's folder** is given to it (`Config::dir`): `changes` in the administrators' folder, which
+only administrators can write, as this engine runs elevated and acts on what its journal says (an undo
 moves files, a purge deletes them), so a folder any program could write would let it steer those.
 `System::secure_dir` creates it owned by Administrators with a protected DACL (SYSTEM and
 Administrators only) and refuses one that others can write, or that has a folder others can write,
@@ -930,13 +950,13 @@ by the definitions. `analyze` takes them as an argument of their own, `OwnFolder
 made without the program's folder and has no default; a folder that isn't a full path, or that
 passes through a link that can't be followed, refuses the whole analysis (`NotProtected`) rather than
 leaving it unprotected, and the page shows which folder and why. The app hands over (`account.rs` `own_folders`) its program's folder, the
-data folder, `%ProgramData%\Mister Cleaner` (the change engine's), the places used when the data
+data folder, the administrators' folders (the earlier ones too), the places used when the data
 folder can't be written, and the folder of a log that had to go elsewhere. What makes the comparison
 hold:
 
 - each own folder counts as it was given and by its real path. One that can't say its real path
   keeps its name under the real path of the nearest folder above it that can: it isn't there yet,
-  this account may not open it (`%ProgramData%\Mister Cleaner` is the administrators' only), or its
+  this account may not open it (the administrators' folder), or its
   drive has no real paths to give (some RAM disks);
 - a drive letter that stands for a folder of another drive (`subst`) is treated as a link;
 - a folder or file whose name ends in a dot or a space (made through `\\?\`) is left out: Windows

@@ -341,7 +341,7 @@ fn a_hard_link_to_one_of_our_files_is_left_out() {
     assert_eq!(listed(&a), [theirs]);
 }
 
-/// `%ProgramData%\Mister Cleaner` is open to administrators only, once the change engine has made
+/// `%ProgramData%\Mister Cleaner-<random>` is open to administrators only, once the change engine has made
 /// it: every other copy still analyzes, and still leaves it out. A process that no rule refuses
 /// knows it by its real path instead, and can look at its files; it says so in the tests' output.
 /// (Refused whatever the rights: `own.rs`' `a_folder_that_refuses_to_be_opened_is_still_ours`.)
