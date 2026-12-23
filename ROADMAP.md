@@ -204,7 +204,17 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
   - 📋 The Windows versions of each item confirmed; the features the catalog missed worked through
 - 🔄 Apps ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
   - ✅ The Debloat section in the sidebar, and its Apps page: this account's Store apps by group, each with its icon, publisher, version, date and size, with a search (it only shows them)
-  - 📋 Removing them, previewed, each saying whether and how it can come back; stopping apps from coming back
+  - 🔄 Removing them, previewed and with a way back
+    - ✅ The change engine removes a Store app for its own account, one by one, each with the way back found for it
+    - ✅ An app that may be a part of Windows is never offered: also one whose signature or folder can't be read, and Microsoft's names count only from Microsoft
+    - ✅ An app stays when other packages add to it or run on it, or when that can't be read; Gaming Services, the Xbox sign-in and dialogs and the widgets' runtime stay too
+    - ✅ A crash between two apps says nothing of those Windows wasn't asked about; only the account that has an app removes it
+    - ✅ Linux systems stay, by their names and by Windows' own notes of them: removing one would delete every file in it
+    - ✅ "Put back" tries the files Windows may still have for every app from the Store, and says when it didn't work
+    - 📋 Tried on Windows 10 and 11, and measured there: where an app keeps what the person made, and whether it goes with the app
+    - 📋 The page's tick boxes, preview and result
+    - 📋 Before the page can remove an app that may hold what the person made in it (notes, worlds, video projects, alarms, unsaved text, connections, settings, playlists, places, messages, game progress), its question names what may be lost; until then that app can't be removed there. For one that keeps it in an account too: what isn't synced yet is lost. For one that saves files: where they are, and that they stay
+  - 📋 Stopping apps from coming back
   - 📋 Edge, OneDrive and old Teams where they aren't Store apps
 - 📋 Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
 - 📋 Privacy; AI features, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
