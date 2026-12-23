@@ -1,0 +1,473 @@
+//! The question before a clean (#19): what goes, what the person loses, what stays, and what
+//! happens to the files. Our own design, larger than the reference's box, as it says more. It
+//! comes before every clean; nothing is cleaned without an answer to it.
+//!
+//! The box itself is the shared one (pages/dialog.rs).
+
+use egui::accesskit::{Role, Toggled};
+use egui::{Id, Key, Rect, Sense, Stroke, Ui, pos2, vec2};
+
+use super::lines;
+use crate::cleaning::clean::{Can, How, Looked, words};
+use crate::list;
+use crate::pages::dialog::{self, Dialog, LINE, Pressed, UNDER};
+use crate::text::{self, Style, UI, UI_BOLD};
+use crate::theme;
+use crate::widgets::fill_px;
+
+/// What the person answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Clean(How),
+    Cancel,
+    /// Look anew at the same items: the numbers may have changed.
+    LookAgain,
+}
+
+pub struct Question {
+    looked: Looked,
+    can: Can,
+    how: How,
+    /// The next question starts with this answer chosen.
+    pub remember: bool,
+    /// Every loss, and every reason, has its line.
+    all_losses: bool,
+    all_reasons: bool,
+    /// Being looked at anew: the numbers shown aren't the ones a clean would use.
+    looking: bool,
+    scroll: f32,
+}
+
+/// Where a fact's words start, and an answer's, right of its circle.
+const WORDS: f32 = 64.0;
+const ANSWER: f32 = 20.0;
+
+/// What a paragraph's button does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Does {
+    Losses,
+    Reasons,
+    LookAgain,
+}
+
+/// A paragraph of the question.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Part {
+    /// In front of it: "You lose".
+    label: &'static str,
+    /// An answer to choose, by its heading.
+    answer: Option<(How, &'static str)>,
+    text: String,
+    /// The button after it.
+    button: Option<(String, Does)>,
+}
+
+const KEEP: &str = "Keep them for 7 days, so you can undo.";
+const DELETE: &str = "Delete them now.";
+const REMEMBER: &str = "Remember my choice";
+
+impl Question {
+    /// `how`: the answer remembered from before. It is only chosen beforehand, never carried out.
+    pub fn new(looked: Looked, can: Can, how: How) -> Question {
+        let how = if can.delete_now { how } else { How::Keep };
+        Question {
+            looked,
+            can,
+            how,
+            remember: false,
+            all_losses: false,
+            all_reasons: false,
+            looking: false,
+            scroll: 0.0,
+        }
+    }
+
+    /// What a new look found, asked for from the question.
+    pub fn looked_again(&mut self, looked: Looked) {
+        self.looked = looked;
+        self.looking = false;
+    }
+
+    pub fn looking(&self) -> bool {
+        self.looking
+    }
+
+    /// There is something to choose: files, and more than one thing that can be done with them.
+    fn choice(&self) -> bool {
+        self.can.delete_now && self.looked.all.files > 0
+    }
+
+    /// What the box says, from top to bottom.
+    fn parts(&self) -> Vec<Part> {
+        let l = &self.looked;
+        let mut out = Vec::new();
+        let files = l.all.files > 0;
+        let (them, are) = if l.all.files == 1 {
+            ("It stays", "it is")
+        } else {
+            ("They stay", "they are")
+        };
+        let mut keep = format!(
+            "Until {}. The space is freed only when {are} deleted for good.",
+            words::day(l.until)
+        );
+        if !l.loses.is_empty() {
+            keep.push_str(&format!(
+                " {them} in your account until then, and programs you run can read {}.",
+                if l.all.files == 1 { "it" } else { "them" }
+            ));
+        }
+        if files {
+            out.push(Part {
+                answer: Some((How::Keep, KEEP)),
+                text: keep,
+                ..Part::default()
+            });
+        }
+        if self.choice() {
+            out.push(Part {
+                answer: Some((How::DeleteNow, DELETE)),
+                text: "The space is freed at once. Mister Cleaner can't undo this. Recovery \
+                       programs may still find some of it."
+                    .into(),
+                ..Part::default()
+            });
+        }
+        if l.rest > 0 {
+            out.push(Part {
+                label: "Later",
+                text: words::rest(l.all.files, l.rest),
+                ..Part::default()
+            });
+        }
+        if !l.loses.is_empty() {
+            let (named, more) = words::loses(&l.loses);
+            let shown = if self.all_losses {
+                l.loses.join(", ")
+            } else {
+                named
+            };
+            out.push(Part {
+                label: "You lose",
+                text: shown,
+                button: (more > 0 && !self.all_losses)
+                    .then(|| (format!("and {more} more"), Does::Losses)),
+                ..Part::default()
+            });
+        }
+        let last = l.open.len().saturating_sub(1);
+        for (n, program) in l.open.iter().enumerate() {
+            out.push(Part {
+                label: "Stays",
+                text: words::open(program),
+                button: (n == last).then(|| ("Look again".into(), Does::LookAgain)),
+                ..Part::default()
+            });
+        }
+        let (stays, more) = words::stays(&l.all.left, self.all_reasons);
+        let last = stays.len().saturating_sub(1);
+        for (n, text) in stays.into_iter().enumerate() {
+            let what = if more == 1 { "reason" } else { "reasons" };
+            out.push(Part {
+                label: "Stays",
+                text,
+                button: (n == last && more > 0)
+                    .then(|| (format!("and {more} more {what}"), Does::Reasons)),
+                ..Part::default()
+            });
+        }
+        if l.all.registry > 0 {
+            let backup = "A small backup is kept for 7 days, so you can undo; it can show names \
+                          of files you opened.";
+            out.push(Part {
+                label: if files { "Also" } else { "" },
+                text: if files {
+                    format!("{}. {backup}", words::entries(l.all.registry))
+                } else {
+                    backup.into()
+                },
+                ..Part::default()
+            });
+        }
+        out
+    }
+
+    /// The question as a screen reader has it when it opens.
+    fn description(&self) -> String {
+        let said = |p: &Part| {
+            let label = match p.label {
+                "" => String::new(),
+                l => format!("{l}: "),
+            };
+            let head = p.answer.map(|(_, h)| format!("{h} ")).unwrap_or_default();
+            let more = match &p.button {
+                Some((b, Does::Losses | Does::Reasons)) => format!(" {b}"),
+                _ => String::new(),
+            };
+            format!("{label}{head}{}{more}", p.text)
+        };
+        let all: Vec<String> = self.parts().iter().map(said).collect();
+        all.join("\n")
+    }
+
+    fn act(&mut self, does: Does) -> Option<Answer> {
+        match does {
+            Does::Losses => self.all_losses = true,
+            Does::Reasons => self.all_reasons = true,
+            Does::LookAgain if !self.looking => {
+                self.looking = true;
+                return Some(Answer::LookAgain);
+            }
+            Does::LookAgain => {}
+        }
+        None
+    }
+}
+
+fn box_id() -> Id {
+    Id::unique("clean-question")
+}
+
+fn radio_id(how: How) -> Id {
+    box_id().with(("answer", how == How::Keep))
+}
+
+/// Draws the question over the whole window. The answer, once there is one.
+pub fn show(ui: &Ui, q: &mut Question) -> Option<Answer> {
+    let title = words::question(&q.looked.all);
+    let (description, button) = (q.description(), words::clean_button(&q.looked.all));
+    let dialog = Dialog {
+        id: box_id(),
+        title: &title,
+        description: &description,
+        button: &button,
+        on: !q.looking,
+    };
+    let mut scroll = q.scroll;
+    let mut said = Said { q, answer: None };
+    let pressed = dialog::show(ui, &dialog, &mut scroll, &mut said);
+    let answer = said.answer;
+    q.scroll = scroll;
+    match pressed {
+        Some(Pressed::Do) => Some(Answer::Clean(q.how)),
+        Some(Pressed::Cancel) => Some(Answer::Cancel),
+        None => answer,
+    }
+}
+
+/// The question's words in the box, and what a button among them asked for.
+struct Said<'a> {
+    q: &'a mut Question,
+    answer: Option<Answer>,
+}
+
+impl Said<'_> {
+    fn laid(&self, ui: &Ui, width: f32) -> Vec<Laid> {
+        let parts = self.q.parts().into_iter();
+        let indent = |p: &Part| match p.answer {
+            Some(_) if self.q.choice() => ANSWER,
+            None if !p.label.is_empty() => WORDS,
+            _ => 0.0,
+        };
+        parts
+            .map(|p| {
+                let x = indent(&p);
+                lay(ui, p, x, width - x)
+            })
+            .collect()
+    }
+}
+
+/// A paragraph with its lines broken.
+struct Laid {
+    part: Part,
+    /// How far in its words start.
+    x: f32,
+    lines: Vec<String>,
+    /// Where its button is, from the paragraph's words: on its last line, or on one of its own.
+    button: Option<egui::Vec2>,
+    height: f32,
+}
+
+fn lay(ui: &Ui, part: Part, x: f32, width: f32) -> Laid {
+    let broken = lines(&part.text, |s| text::width(ui, s, UI) <= width);
+    let head = f32::from(u8::from(part.answer.is_some())) * LINE;
+    let mut height = head + LINE * broken.len() as f32;
+    let button = part.button.as_ref().map(|(b, _)| {
+        let end = broken.last().map_or(0.0, |l| text::width(ui, l, UI));
+        if end + 8.0 + text::width(ui, b, UI) + 2.0 <= width {
+            vec2(end + 8.0, height - LINE)
+        } else {
+            height += LINE;
+            vec2(0.0, height - LINE)
+        }
+    });
+    Laid {
+        part,
+        x,
+        lines: broken,
+        button,
+        height,
+    }
+}
+
+impl dialog::Words for Said<'_> {
+    fn height(&mut self, ui: &Ui, width: f32) -> f32 {
+        let laid = self.laid(ui, width);
+        let remember = if self.q.choice() { LINE + UNDER } else { 0.0 };
+        laid.iter().map(|l| l.height + UNDER).sum::<f32>() + remember
+    }
+
+    fn start(&self) -> Option<Id> {
+        self.q.choice().then(|| radio_id(self.q.how))
+    }
+
+    fn draw(&mut self, ui: &mut Ui, at: Rect) -> Option<Rect> {
+        let laid = self.laid(ui, at.width());
+        let q = &mut *self.q;
+        let t = theme::get();
+        let bg = t.content_bg;
+        let ctx = ui.ctx().clone();
+        let inside = ui;
+        let (x, mut y) = (at.min.x, at.min.y);
+        let keys = list::keyboard_in_use(&ctx);
+        // The place of what has the keys.
+        let mut at_keys = None;
+        // One press moves once: the answer it goes to has the keys in this frame already.
+        let mut arrow = ctx.input(|i| {
+            let keys = [
+                Key::ArrowUp,
+                Key::ArrowDown,
+                Key::ArrowLeft,
+                Key::ArrowRight,
+            ];
+            keys.iter().any(|k| i.key_pressed(*k))
+        });
+        for (n, l) in laid.iter().enumerate() {
+            let mut line = y;
+            // An answer to choose says itself what it does.
+            if l.part.answer.is_none() || !q.choice() {
+                let head = l.part.answer.map_or(l.part.label, |(_, head)| head);
+                let said = format!("{head} {}", l.part.text);
+                let place = Rect::from_min_size(pos2(x, y), vec2(at.width(), l.height));
+                dialog::paragraph(inside, box_id().with(("said", n)), place, said.trim());
+            }
+            if let Some((how, head)) = l.part.answer {
+                let row = Rect::from_min_size(pos2(x, y), vec2(at.width(), l.height));
+                if q.choice() {
+                    let chosen = q.how == how;
+                    // The answers are one stop for Tab; the arrows go between them.
+                    let sense = if chosen { Sense::click() } else { Sense::CLICK };
+                    let resp = inside.interact(row, radio_id(how), sense);
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::selected(Role::RadioButton, true, chosen, head)
+                    });
+                    ctx.accesskit_node_builder(resp.id, |b| {
+                        b.set_description(l.part.text.as_str());
+                        b.set_toggled(Toggled::from(chosen));
+                    });
+                    if resp.clicked() && !chosen {
+                        choose(&ctx, q, how);
+                    }
+                    if resp.has_focus() {
+                        ctx.memory_mut(|m| m.set_focus_lock_filter(resp.id, ARROWS));
+                        at_keys = Some(row);
+                        if keys {
+                            list::focus_mark(inside, row.expand2(vec2(3.0, 2.0)), t.text);
+                        }
+                        let other = match how {
+                            How::Keep => How::DeleteNow,
+                            How::DeleteNow => How::Keep,
+                        };
+                        if std::mem::take(&mut arrow) {
+                            choose(&ctx, q, other);
+                        }
+                    }
+                    let p = inside.painter();
+                    let c = pos2(x + 6.5, y + 7.5);
+                    p.circle(c, 5.5, t.box_fill, Stroke::new(1.0, t.choice_border));
+                    if chosen {
+                        p.circle_filled(c, 2.8, t.tick);
+                    }
+                }
+                text::draw(inside, pos2(x + l.x, line), head, UI_BOLD, t.text, bg);
+                line += LINE;
+            } else if !l.part.label.is_empty() {
+                text::draw(inside, pos2(x, line), l.part.label, UI, t.panel_dim, bg);
+            }
+            let wx = x + l.x;
+            for s in &l.lines {
+                text::draw(inside, pos2(wx, line), s, UI, t.text, bg);
+                line += LINE;
+            }
+            if let (Some(off_words), Some((label, does))) = (l.button, &l.part.button) {
+                let size = vec2(text::width(inside, label, UI), LINE);
+                let b = Rect::from_min_size(pos2(wx, y) + off_words, size);
+                let off = *does == Does::LookAgain && q.looking;
+                let resp = inside.interact(b, box_id().with(does), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::labeled(Role::Button, !off, label));
+                let style = Style {
+                    underline: !off,
+                    ..UI
+                };
+                let color = if off { t.panel_dim } else { t.group_text };
+                text::draw(inside, b.min, label, style, color, bg);
+                if resp.hovered() && !off {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.has_focus() {
+                    at_keys = Some(b);
+                    if keys {
+                        list::focus_mark(inside, b.expand(2.0), t.text);
+                    }
+                }
+                if resp.clicked() {
+                    self.answer = q.act(*does);
+                }
+            }
+            y += l.height + UNDER;
+        }
+        if q.choice() {
+            let b = Rect::from_min_size(pos2(x, y + 3.0), vec2(12.0, 12.0));
+            let w = text::width(inside, REMEMBER, UI);
+            let row = Rect::from_min_max(b.min - vec2(0.0, 2.0), pos2(x + 20.0 + w, b.max.y + 3.0));
+            let resp = inside.interact(row, box_id().with("remember"), Sense::click());
+            if resp.clicked() {
+                q.remember = !q.remember;
+            }
+            resp.widget_info(|| {
+                egui::WidgetInfo::selected(Role::CheckBox, true, q.remember, REMEMBER)
+            });
+            fill_px(inside, b, t.choice_border);
+            fill_px(inside, b.shrink(1.0), t.box_fill);
+            if q.remember {
+                crate::facts::tick(inside, b, t.tick);
+            }
+            text::draw(inside, pos2(x + 20.0, y + 2.0), REMEMBER, UI, t.text, bg);
+            if resp.has_focus() {
+                at_keys = Some(row);
+                if keys {
+                    list::focus_mark(inside, row.expand(2.0), t.text);
+                }
+            }
+        }
+        at_keys
+    }
+}
+
+const ARROWS: egui::EventFilter = egui::EventFilter {
+    tab: false,
+    horizontal_arrows: true,
+    vertical_arrows: true,
+    escape: false,
+};
+
+fn choose(ctx: &egui::Context, q: &mut Question, how: How) {
+    q.how = how;
+    ctx.memory_mut(|m| m.request_focus_with_filter(radio_id(how), ARROWS));
+    ctx.request_repaint();
+}
+
+// The words are drawn by Windows (text.rs).
+#[cfg(all(test, windows))]
+mod tests;

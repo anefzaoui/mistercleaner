@@ -1,0 +1,465 @@
+//! Cleaning, as Custom Clean's page has it (#19): what it orders ([`Cleaner`]) and what it is
+//! told ([`News`]). The page never sees the change engine. Until the engine's side is built, only
+//! the stand-in ([`demo`]) answers, with made-up files, in debug builds and tests; no build can
+//! clean anything, and Run Cleaner's button stays off.
+
+#[cfg(any(test, debug_assertions))]
+pub mod demo;
+pub mod words;
+
+use super::task::Selected;
+
+/// What the page orders. Each order returns at once; the answer comes as [`News`]. One order at a
+/// time: the page gives the next one when the last has been answered.
+pub trait Cleaner {
+    /// Looks at what cleaning `items` would do: nothing is changed, and no program is touched.
+    /// Again with the same items, it looks anew.
+    fn look(&mut self, items: Vec<Selected>);
+    /// Cleans what was looked at last: what [`Looked`] told, and nothing else.
+    fn clean(&mut self, how: How);
+    /// Ends a look (then nothing is told of it any more), or a clean after the file it is at.
+    fn stop(&mut self);
+    /// Puts the files of these cleans back.
+    fn undo(&mut self, cleans: Vec<u64>);
+    /// Puts back what [`Kept::Cut`] was told of in these cleans, over what is in its place.
+    fn put_back_anyway(&mut self, cleans: Vec<u64>);
+    /// Deletes the kept files of these cleans.
+    fn delete_for_good(&mut self, cleans: Vec<u64>);
+    /// Asks for the earlier cleans, the newest first.
+    fn ask_past(&mut self);
+    /// Asks for the files of an item or of an earlier clean.
+    fn ask_files(&mut self, of: Of);
+    /// How far the order under way is; read each frame, never waits.
+    fn progress(&self) -> Option<Progress>;
+    /// What came since the last call.
+    fn news(&mut self) -> Option<News>;
+    /// What this cleaner is able to do.
+    fn can(&self) -> Can;
+}
+
+/// What happens to the files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum How {
+    /// Kept for some days: the clean can be undone.
+    #[default]
+    Keep,
+    DeleteNow,
+}
+
+/// Whose files are asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Of {
+    /// An item of the last clean, by its place in [`Cleaned::items`].
+    Item(usize),
+    /// An earlier clean, by its number.
+    Clean(u64),
+}
+
+/// What a cleaner is able to do: what it can't isn't offered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Can {
+    /// Delete at once, instead of keeping the files.
+    pub delete_now: bool,
+}
+
+/// What a cleaner tells the page.
+#[derive(Clone, Debug, PartialEq)]
+pub enum News {
+    Looked(Looked),
+    Cleaned(Cleaned),
+    /// The order wasn't carried out, and nothing was changed.
+    Failed(Failed),
+    PutBack(PutBack),
+    Deleted(Deleted),
+    Past(Vec<Past>),
+    Files(Vec<File>),
+}
+
+/// How far an order is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// Files dealt with, those that stay included.
+    pub done: u64,
+    pub of: u64,
+    pub left: u64,
+    /// The item being cleaned.
+    pub item: Option<String>,
+}
+
+impl Progress {
+    pub fn fraction(&self) -> f32 {
+        self.done.min(self.of) as f32 / self.of.max(1) as f32
+    }
+}
+
+/// What a clean did.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cleaned {
+    /// Its number, when something of it is kept.
+    pub clean: Option<u64>,
+    pub how: How,
+    pub end: End,
+    /// What went, and what stayed.
+    pub all: Counts,
+    pub items: Vec<ItemCleaned>,
+    /// The last day the files are kept.
+    pub until: Day,
+    pub seconds: f32,
+    /// Files that didn't fit any more.
+    pub rest: u64,
+}
+
+/// How a clean ended.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum End {
+    #[default]
+    Whole,
+    /// By the person; so many files weren't looked at any more.
+    Stopped(u64),
+    /// By itself, on the way: what went until then is in the numbers.
+    Broke(Failed),
+}
+
+/// One item of a clean.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ItemCleaned {
+    pub label: String,
+    pub counts: Counts,
+    /// Its program ran: nothing of it was tried. With the files that stayed for it.
+    pub open: Option<OpenProgram>,
+}
+
+/// Why an order wasn't carried out, or ended early.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the engine's side tells the others (#19)")
+)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failed {
+    /// No room to note what is moved, on this drive.
+    NoRoom(String),
+    /// Other accounts can write to the folder where the files are kept.
+    Insecure(String),
+    /// Another program has something in that folder open.
+    InUse,
+    /// Another Mister Cleaner is at work.
+    Busy,
+    /// Another page is.
+    OtherPage,
+    /// Started as administrator.
+    Raised,
+    /// A folder of the person's can't be found.
+    Folder(String),
+    Inside,
+}
+
+/// An earlier clean.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Past {
+    pub clean: u64,
+    pub at: Moment,
+    pub files: u64,
+    pub bytes: u64,
+    pub state: PastState,
+}
+
+/// What can still be done with an earlier clean.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PastState {
+    /// Its files are kept until this day.
+    Kept(Day),
+    /// Undone, but so many files are still kept.
+    PartlyUndone(u64),
+    #[default]
+    Undone,
+    /// Its days are over; it can be undone until it is deleted.
+    Over,
+    Deleted,
+}
+
+impl PastState {
+    /// Its files are still there: they can be put back or deleted.
+    pub fn held(self) -> bool {
+        matches!(
+            self,
+            PastState::Kept(_) | PastState::PartlyUndone(_) | PastState::Over
+        )
+    }
+}
+
+/// A moment on this PC's clock. In the order of time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Moment {
+    pub year: u16,
+    pub day: Day,
+    pub hour: u8,
+    pub minute: u8,
+    /// Of the day, and of the year, it is now.
+    pub today: bool,
+    pub this_year: bool,
+}
+
+/// What an undo did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PutBack {
+    pub files: u64,
+    /// The files that stay kept, and why.
+    pub left: Vec<(Kept, u64)>,
+    /// The cleans [`Kept::Cut`] is of.
+    pub cut: Vec<u64>,
+}
+
+/// Why a file wasn't put back.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the engine's side tells the others (#19)")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    /// Something newer is in its place.
+    Newer,
+    /// A later clean took the same file.
+    Later,
+    /// The kept copy is gone.
+    Missing,
+    Denied,
+    /// Its folder isn't safe any more.
+    Unsafe,
+    OtherAccount,
+    /// Not known until the next start.
+    Unknown,
+    /// An earlier undo was cut off in the middle of it (a power cut), and the kept copy is whole.
+    /// Told only when both are known for sure: else it is [`Kept::Newer`].
+    Cut,
+}
+
+/// What a deletion for good did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Deleted {
+    pub files: u64,
+    pub bytes: u64,
+    /// Files that couldn't be deleted: they are still kept.
+    pub failed: u64,
+}
+
+/// A file of an item or of an earlier clean.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct File {
+    pub path: String,
+    pub bytes: u64,
+    pub fate: Fate,
+}
+
+/// What became of a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fate {
+    Kept,
+    Deleted,
+    Back,
+    Stayed(Why),
+}
+
+/// What a clean would do.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Looked {
+    pub all: Counts,
+    /// What the person loses in this clean, by its name: "Firefox cookies".
+    pub loses: Vec<String>,
+    /// Programs of the ticked items that run now. A hint, told by their file names: which files
+    /// are in use shows only when they are to be taken.
+    pub open: Vec<OpenProgram>,
+    /// The last day the files are kept.
+    pub until: Day,
+    /// Files that don't fit in this clean, as only so many are kept at once, all cleans
+    /// together: they are for the next one, and aren't in `all`.
+    pub rest: u64,
+    /// How many files earlier cleans keep now.
+    pub held: u64,
+}
+
+/// One item's part in a clean.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Planned {
+    /// What the person loses with it, by its name: "Firefox cookies". None for a cache.
+    pub loses: Option<String>,
+    /// The program it belongs to, named as in [`OpenProgram`].
+    pub program: Option<String>,
+    pub counts: Counts,
+}
+
+impl Looked {
+    /// Adds the items up. This is the only way to a number and to "You lose", so both are told
+    /// from the same plan: an item of a program that is open has no part in either (its files
+    /// are left), and one that nothing goes from takes nothing from the person.
+    pub fn of(items: Vec<Planned>, open: Vec<OpenProgram>, until: Day) -> Looked {
+        let mut looked = Looked {
+            open,
+            until,
+            ..Looked::default()
+        };
+        for item in items {
+            let mut open = looked.open.iter_mut();
+            if let Some(o) = open.find(|o| item.program.as_ref() == Some(&o.name)) {
+                o.files += item.counts.files;
+                o.bytes += item.counts.bytes;
+                continue;
+            }
+            let c = item.counts;
+            if let Some(what) = item.loses
+                && c.files + c.registry > 0
+                && !looked.loses.contains(&what)
+            {
+                looked.loses.push(what);
+            }
+            looked.all.add(c);
+        }
+        looked
+    }
+
+    /// Not one file more can be kept: nothing can be cleaned before an earlier clean is undone or
+    /// its files are deleted for good.
+    pub fn full(&self) -> bool {
+        self.all.files == 0 && self.rest > 0
+    }
+}
+
+/// Files and registry entries, together.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub files: u64,
+    pub bytes: u64,
+    /// Registry keys and values.
+    pub registry: u64,
+    /// What stays, and why.
+    pub left: Vec<(Why, u64)>,
+}
+
+impl Counts {
+    fn add(&mut self, c: Counts) {
+        self.files += c.files;
+        self.bytes += c.bytes;
+        self.registry += c.registry;
+        for (why, n) in c.left {
+            match self.left.iter_mut().find(|(w, _)| *w == why) {
+                Some((_, all)) => *all += n,
+                None => self.left.push((why, n)),
+            }
+        }
+    }
+}
+
+/// A program that runs now.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OpenProgram {
+    pub name: String,
+    /// It has no window, as Edge for a while after its last one closed: the person can't see that
+    /// it runs, so it is never called open.
+    pub background: bool,
+    /// What stays because of it.
+    pub files: u64,
+    pub bytes: u64,
+}
+
+impl OpenProgram {
+    pub fn new(name: &str, background: bool) -> OpenProgram {
+        OpenProgram {
+            name: name.into(),
+            background,
+            ..OpenProgram::default()
+        }
+    }
+
+    /// Those of a clean's items, each once with all that stayed for it.
+    pub fn of(items: &[ItemCleaned]) -> Vec<OpenProgram> {
+        let mut all: Vec<OpenProgram> = Vec::new();
+        for p in items.iter().filter_map(|i| i.open.as_ref()) {
+            match all.iter_mut().find(|o| o.name == p.name) {
+                Some(o) => {
+                    o.files += p.files;
+                    o.bytes += p.bytes;
+                }
+                None => all.push(p.clone()),
+            }
+        }
+        all
+    }
+}
+
+/// A day of this PC's calendar. In the order of time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Day {
+    pub month: u8,
+    pub day: u8,
+}
+
+/// Why a file stays.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the engine's side tells the others (#19)")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Why {
+    InUse,
+    /// Changed after it was listed.
+    Changed,
+    /// It went by itself: nothing stayed, so it isn't counted as such.
+    Gone,
+    Denied,
+    ReadOnly,
+    Cloud,
+    OtherDrive,
+    Excluded,
+    /// A folder that isn't empty.
+    NotEmpty,
+    /// Not a place Mister Cleaner takes files from.
+    Refused,
+    /// Made or changed in the last 24 hours.
+    Recent,
+    /// Needs administrator rights.
+    Rights,
+    /// The entry that names it hasn't been read by a person yet.
+    Unread,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(what: &str, program: &str, files: u64, left: Vec<(Why, u64)>) -> Planned {
+        Planned {
+            loses: (!what.is_empty()).then(|| what.into()),
+            program: (!program.is_empty()).then(|| program.into()),
+            counts: Counts {
+                files,
+                bytes: files * 10,
+                registry: 0,
+                left,
+            },
+        }
+    }
+
+    /// "You lose" and the number come from the same items: what is left isn't lost.
+    #[test]
+    fn what_stays_is_neither_counted_nor_lost() {
+        let items = || {
+            vec![
+                item("Firefox cookies", "Firefox", 5, vec![]),
+                item("", "Firefox", 100, vec![(Why::Recent, 2)]),
+                item("Chrome history", "Chrome", 7, vec![(Why::Recent, 1)]),
+                item("Edge cookies", "Edge", 0, vec![(Why::Rights, 3)]),
+                item("", "", 20, vec![(Why::Recent, 4)]),
+            ]
+        };
+        let firefox = OpenProgram::new("Firefox", false);
+        let day = Day { month: 12, day: 30 };
+        let l = Looked::of(items(), vec![firefox], day);
+        assert_eq!(l.loses, ["Chrome history"]);
+        let stays = &l.open[0];
+        assert_eq!((stays.files, stays.bytes), (105, 1_050));
+        assert_eq!((l.all.files, l.all.bytes), (27, 270));
+        assert_eq!(l.all.left, [(Why::Recent, 5), (Why::Rights, 3)]);
+        let l = Looked::of(items(), vec![], day);
+        assert_eq!(l.loses, ["Firefox cookies", "Chrome history"]);
+        assert_eq!(l.all.files, 132);
+    }
+}

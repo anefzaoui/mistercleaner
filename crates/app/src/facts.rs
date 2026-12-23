@@ -2016,7 +2016,7 @@ fn hint_mark(p: &egui::Painter, c: Pos2, col: Color32) {
 }
 
 /// A check box's tick, in a 12 px box.
-fn tick(ui: &Ui, b: Rect, c: Color32) {
+pub(crate) fn tick(ui: &Ui, b: Rect, c: Color32) {
     let p = ui.painter();
     let o = b.min;
     p.line_segment(

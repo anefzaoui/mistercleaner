@@ -1,0 +1,508 @@
+//! The question, run frame by frame on Custom Clean's page with the stand-in for the engine.
+
+use egui::accesskit::{Node, NodeId};
+use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Vec2};
+
+use super::super::{Clean, custom};
+use super::*;
+use crate::cleaning::clean::demo::{Demo, State};
+use crate::cleaning::clean::{Cleaner, News, Of, Progress};
+use crate::cleaning::task::Selected;
+use crate::pages::PageState;
+use crate::text::Seen;
+
+/// The window's client area as it opens.
+const WINDOW: Vec2 = vec2(1008.0, 751.0);
+
+/// The stand-in, and how often it was asked to look.
+struct Counting {
+    demo: Demo,
+    looks: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+impl Cleaner for Counting {
+    fn look(&mut self, items: Vec<Selected>) {
+        self.looks.set(self.looks.get() + 1);
+        self.demo.look(items);
+    }
+
+    fn news(&mut self) -> Option<News> {
+        self.demo.news()
+    }
+
+    fn clean(&mut self, how: How) {
+        self.demo.clean(how);
+    }
+
+    fn stop(&mut self) {
+        self.demo.stop();
+    }
+
+    fn undo(&mut self, cleans: Vec<u64>) {
+        self.demo.undo(cleans);
+    }
+
+    fn put_back_anyway(&mut self, cleans: Vec<u64>) {
+        self.demo.put_back_anyway(cleans);
+    }
+
+    fn delete_for_good(&mut self, cleans: Vec<u64>) {
+        self.demo.delete_for_good(cleans);
+    }
+
+    fn ask_past(&mut self) {
+        self.demo.ask_past();
+    }
+
+    fn ask_files(&mut self, of: Of) {
+        self.demo.ask_files(of);
+    }
+
+    fn progress(&self) -> Option<Progress> {
+        self.demo.progress()
+    }
+
+    fn can(&self) -> Can {
+        self.demo.can()
+    }
+}
+
+struct Harness {
+    ctx: Context,
+    st: PageState,
+    size: Vec2,
+    looks: std::rc::Rc<std::cell::Cell<usize>>,
+    nodes: Vec<(NodeId, Node)>,
+    focus: Option<NodeId>,
+    drawn: Vec<Seen>,
+}
+
+impl Harness {
+    fn new(state: State) -> Harness {
+        Harness::sized(state, WINDOW)
+    }
+
+    fn sized(state: State, size: Vec2) -> Harness {
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let looks = std::rc::Rc::default();
+        let mut cleaner = Counting {
+            demo: Demo::new(state),
+            looks: std::rc::Rc::clone(&looks),
+        };
+        cleaner.look(Vec::new());
+        let mut st = PageState {
+            custom_started: true,
+            ..PageState::default()
+        };
+        st.clean = Clean::with(Box::new(cleaner));
+        let mut h = Harness {
+            ctx,
+            st,
+            size,
+            looks,
+            nodes: Vec::new(),
+            focus: None,
+            drawn: Vec::new(),
+        };
+        h.frame(vec![]);
+        h.frame(vec![]);
+        h
+    }
+
+    fn frame(&mut self, events: Vec<Event>) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            events,
+            ..Default::default()
+        };
+        text::take_drawn();
+        let (st, size) = (&mut self.st, self.size);
+        let mut out = self.ctx.run_ui(input, |ui| {
+            let r = Rect::from_min_max(pos2(106.0, 60.0), pos2(size.x, size.y - 42.0));
+            custom(ui, r, st);
+        });
+        out.textures_delta.clear();
+        self.drawn = text::take_drawn();
+        if let Some(u) = out.platform_output.accesskit_update {
+            self.focus = Some(u.focus);
+            self.nodes = u.nodes;
+        }
+    }
+
+    fn key(&mut self, key: Key, modifiers: Modifiers) {
+        for pressed in [true, false] {
+            self.frame(vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            }]);
+        }
+        self.frame(vec![]);
+    }
+
+    fn press(&mut self, key: Key) {
+        self.key(key, Modifiers::NONE);
+    }
+
+    fn click(&mut self, pos: Pos2) {
+        for pressed in [true, false] {
+            self.frame(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        self.frame(vec![Event::PointerGone]);
+        self.frame(vec![]);
+    }
+
+    /// The box's node, with everything in it.
+    fn dialog(&self) -> Option<&Node> {
+        let mut all = self.nodes.iter();
+        all.find(|(_, n)| n.role() == Role::Dialog).map(|(_, n)| n)
+    }
+
+    fn node(&self, name: &str) -> &Node {
+        let mut all = self.nodes.iter().filter(|(_, n)| n.label() == Some(name));
+        let found = all.next().unwrap_or_else(|| panic!("no {name:?}"));
+        assert!(all.next().is_none(), "two {name:?}");
+        &found.1
+    }
+
+    fn click_on(&mut self, name: &str) {
+        let b = self.node(name).bounds().expect("its place");
+        let at = pos2((b.x0 + b.x1) as f32 / 2.0, (b.y0 + b.y1) as f32 / 2.0);
+        self.click(at);
+    }
+
+    /// What has the keys, by its name.
+    fn keys_on(&self) -> String {
+        let id = self.focus.expect("a focus");
+        let node = self.nodes.iter().find(|(i, _)| *i == id);
+        let node = &node.expect("the focused node").1;
+        node.label().unwrap_or_default().to_string()
+    }
+
+    fn said(&self) -> String {
+        let said: Vec<&str> = self.drawn.iter().map(|d| d.text.as_str()).collect();
+        said.join("\n")
+    }
+
+    fn open(&self) -> bool {
+        assert_eq!(self.st.clean.question.is_some(), self.dialog().is_some());
+        self.st.clean.question.is_some()
+    }
+}
+
+/// The page people get has nobody who cleans: Run Cleaner is off, and a click on it does nothing.
+#[test]
+fn run_cleaner_is_off_without_a_cleaner() {
+    let mut h = Harness::new(State::Question);
+    h.press(Key::Escape);
+    h.st.clean = Clean::default();
+    h.frame(vec![]);
+    assert!(h.said().contains("Run Cleaner isn't available yet."));
+    // The button's middle.
+    h.click(pos2(937.0, 680.0));
+    assert!(!h.open());
+    assert_eq!(h.looks.get(), 1);
+}
+
+/// With one who can, a click looks first and then asks: nothing is cleaned without the answer.
+#[test]
+fn run_cleaner_looks_and_asks() {
+    let mut h = Harness::new(State::Question);
+    h.press(Key::Escape);
+    assert!(!h.open());
+    assert!(!h.said().contains("isn't available"));
+    h.click(pos2(937.0, 680.0));
+    assert_eq!(h.looks.get(), 2);
+    assert!(h.open());
+}
+
+#[test]
+fn the_box_says_what_goes_and_what_stays() {
+    let h = Harness::new(State::Question);
+    let said = h.said();
+    for line in [
+        "Clean 412 files, about 2.1 GB?",
+        KEEP,
+        "Chrome history, Chrome cookies",
+        "and 4 more",
+        "Firefox is open: its files will be left (23 files, 90 MB).",
+        "Look again",
+        "34 files need administrator rights. That isn't possible yet.",
+        "Clean 412 files",
+        "Cancel",
+    ] {
+        assert!(said.lines().any(|l| l == line), "{line:?} not in:\n{said}");
+    }
+    // One thing can be done with the files: nothing to choose, nothing to remember.
+    assert!(!said.contains(DELETE) && !said.contains(REMEMBER));
+}
+
+/// A program that is open keeps its files, so nothing of it is lost: in every state the box can
+/// have, with every line opened. Closed and looked at again, its losses are named.
+#[test]
+fn an_open_program_is_never_under_you_lose() {
+    let mut seen = 0;
+    for (name, state) in State::ALL {
+        let h = Harness::new(state);
+        let Some(q) = &h.st.clean.question else {
+            continue;
+        };
+        for program in &q.looked.open {
+            seen += 1;
+            let lost = q.looked.loses.iter().find(|l| l.contains(&program.name));
+            assert_eq!(lost, None, "{name}: {} is open", program.name);
+        }
+    }
+    assert!(seen >= 3, "no open program in any state");
+    let mut h = Harness::new(State::Question);
+    h.click_on("Look again");
+    let said = h.said();
+    assert!(said.contains("Firefox cookies, Firefox history"), "{said}");
+}
+
+/// Enter does nothing until the keys are on a button: the box has them, or the safe answer.
+#[test]
+fn enter_cleans_nothing_at_first() {
+    for state in [State::Question, State::DeleteNow, State::Registry] {
+        let mut h = Harness::new(state);
+        h.press(Key::Enter);
+        h.press(Key::Space);
+        assert!(h.open(), "{state:?}");
+        assert_eq!(h.st.clean.question.as_ref().unwrap().how, How::Keep);
+    }
+}
+
+#[test]
+fn escape_cancel_and_the_cross_cancel() {
+    let ways: [fn(&mut Harness); 3] = [
+        |h| h.press(Key::Escape),
+        |h| h.click_on("Cancel"),
+        |h| h.click_on("Close"),
+    ];
+    for (n, way) in ways.iter().enumerate() {
+        let mut h = Harness::new(State::Question);
+        way(&mut h);
+        assert!(!h.open(), "way {n}");
+        assert_eq!(h.looks.get(), 1);
+    }
+}
+
+/// Tab goes through the box and round again, never to the page behind it.
+#[test]
+fn tab_stays_in_the_box() {
+    let mut h = Harness::new(State::DeleteNow);
+    assert_eq!(h.keys_on(), KEEP);
+    let mut round = Vec::new();
+    for _ in 0..7 {
+        h.press(Key::Tab);
+        round.push(h.keys_on());
+    }
+    let want = [
+        "and 4 more",
+        "Look again",
+        REMEMBER,
+        "Clean 412 files",
+        "Cancel",
+    ];
+    assert_eq!(round[..5], want);
+    let inside =
+        |s: &str| want.contains(&s) || s == KEEP || s.starts_with("Clean 412 files, about");
+    assert!(round.iter().all(|s| inside(s)), "{round:?}");
+    assert!(round[5..].contains(&KEEP.to_string()), "{round:?}");
+}
+
+/// The answers are one stop; the arrows change the answer.
+#[test]
+fn the_arrows_choose_the_answer() {
+    let mut h = Harness::new(State::DeleteNow);
+    h.press(Key::ArrowDown);
+    assert_eq!(h.keys_on(), DELETE);
+    assert_eq!(h.node(DELETE).toggled(), Some(Toggled::True));
+    assert_eq!(h.node(KEEP).toggled(), Some(Toggled::False));
+    h.press(Key::ArrowUp);
+    assert_eq!(h.keys_on(), KEEP);
+    assert_eq!(h.node(KEEP).toggled(), Some(Toggled::True));
+}
+
+/// A remembered "delete" is chosen in the next question, and the question still comes.
+#[test]
+fn a_remembered_answer_is_shown_and_not_carried_out() {
+    let mut h = Harness::new(State::DeleteNow);
+    h.click_on(DELETE);
+    h.click_on(REMEMBER);
+    h.click_on("Clean 412 files");
+    assert!(!h.open());
+    h.click(pos2(937.0, 680.0));
+    assert!(h.open(), "the question comes every time");
+    assert_eq!(h.st.clean.question.as_ref().unwrap().how, How::DeleteNow);
+    // Without the tick the next one starts with the safe answer.
+    let mut h = Harness::new(State::DeleteNow);
+    h.click_on(DELETE);
+    h.click_on("Clean 412 files");
+    h.click(pos2(937.0, 680.0));
+    assert_eq!(h.st.clean.question.as_ref().unwrap().how, How::Keep);
+}
+
+/// What can't be done isn't chosen, whatever was remembered.
+#[test]
+fn a_remembered_delete_is_nothing_where_it_cannot_be_done() {
+    let looked = Looked::default();
+    let q = Question::new(looked, Can { delete_now: false }, How::DeleteNow);
+    assert_eq!(q.how, How::Keep);
+}
+
+/// Look again only looks: one order more, the box stays, and its numbers are the new ones.
+#[test]
+fn look_again_only_looks() {
+    let mut h = Harness::new(State::Question);
+    h.click_on("Look again");
+    assert_eq!(h.looks.get(), 2);
+    assert!(h.open());
+    let said = h.said();
+    assert!(said.contains("Clean 435 files, about 2.2 GB?"), "{said}");
+    assert!(!said.contains("Firefox is open"), "{said}");
+    // Its button is gone: the keys are on the box, which has the new number.
+    assert_eq!(h.keys_on(), "Clean 435 files, about 2.2 GB?");
+}
+
+/// While it looks again the old number can't be cleaned.
+#[test]
+fn the_old_number_cannot_be_cleaned_while_it_looks() {
+    let mut h = Harness::new(State::Question);
+    h.st.clean.question.as_mut().unwrap().looking = true;
+    h.frame(vec![]);
+    h.click_on("Clean 412 files");
+    assert!(h.open());
+}
+
+#[test]
+fn every_loss_and_every_reason_can_be_seen() {
+    let mut h = Harness::new(State::Long);
+    assert!(!h.said().contains("Recent documents"));
+    h.click_on("and 1 more");
+    assert!(h.said().replace('\n', " ").contains("Recent documents"));
+    let texts = |h: &Harness| h.st.clean.question.as_ref().unwrap().description();
+    assert!(!texts(&h).contains("on another drive"));
+    h.st.clean.question.as_mut().unwrap().act(Does::Reasons);
+    assert!(texts(&h).contains("1 file is on another drive and can't be kept."));
+}
+
+/// A reader is told the question as the box's name and all it says as its description.
+#[test]
+fn a_reader_has_the_whole_question() {
+    let h = Harness::new(State::DeleteNow);
+    let d = h.dialog().expect("the box");
+    assert_eq!(d.label(), Some("Clean 412 files, about 2.1 GB?"));
+    assert!(d.is_modal());
+    let all = d.description().expect("a description");
+    for part in [
+        "Until 30 December.",
+        "You lose: Chrome history, Chrome cookies and 4 more",
+        "Stays: Firefox is open: its files will be left (23 files, 90 MB).",
+        "Also: 18 registry entries.",
+        "Mister Cleaner can't undo this.",
+    ] {
+        assert!(all.contains(part), "{part:?} not in:\n{all}");
+    }
+}
+
+/// In the smallest window at 125 % on a 1024 x 768 screen, with the longest question, the buttons
+/// and the number are in the window, no line leaves the box, and the keys bring what they are on
+/// into view.
+#[test]
+fn a_long_question_fits_a_small_window() {
+    let size = vec2(819.0, 560.0);
+    let mut h = Harness::sized(State::Long, size);
+    h.st.clean.question.as_mut().unwrap().act(Does::Losses);
+    h.st.clean.question.as_mut().unwrap().act(Does::Reasons);
+    h.frame(vec![]);
+    let bounds = |h: &Harness, name: &str| {
+        let b = h.node(name).bounds().expect("its place");
+        Rect::from_min_max(
+            pos2(b.x0 as f32, b.y0 as f32),
+            pos2(b.x1 as f32, b.y1 as f32),
+        )
+    };
+    let window = Rect::from_min_size(Pos2::ZERO, size);
+    let r = bounds(&h, "Clean 200,000 files, about 512 GB?");
+    assert!(window.contains_rect(r), "{r:?}");
+    for b in ["Clean 200,000 files", "Cancel"] {
+        assert!(r.contains_rect(bounds(&h, b)), "{b}");
+    }
+    let drawn = h.drawn.clone();
+    let mut out = h.ctx.run_ui(RawInput::default(), |ui| {
+        let start = drawn
+            .iter()
+            .position(|d| d.text.starts_with("Clean 200,000"));
+        for d in &drawn[start.expect("the question")..] {
+            let right = d.pos.x + text::width(ui, &d.text, d.style);
+            assert!(right <= r.max.x - 4.0, "{d:?} ends at {right}");
+        }
+    });
+    out.textures_delta.clear();
+    // Remember is the last thing in the words: below the view at first.
+    let mut stops = 0;
+    while h.keys_on() != REMEMBER {
+        h.press(Key::Tab);
+        stops += 1;
+        assert!(stops < 12, "never on {REMEMBER:?}");
+    }
+    h.frame(vec![]);
+    h.frame(vec![]);
+    let b = bounds(&h, REMEMBER);
+    assert!(
+        b.max.y <= r.max.y - 4.0 && b.min.y >= r.min.y,
+        "{b:?} in {r:?}"
+    );
+}
+
+#[test]
+fn nothing_to_clean_asks_nothing_and_says_why() {
+    let h = Harness::new(State::Nothing);
+    assert!(!h.open());
+    let said = h.said().replace('\n', " ");
+    assert!(
+        said.contains("Nothing to clean. 9 files stay: 6 too recent, 3 read-only."),
+        "{said}"
+    );
+}
+
+/// Registry entries only: nothing is said about space or files.
+#[test]
+fn registry_entries_have_their_own_words() {
+    let h = Harness::new(State::Registry);
+    let said = h.said();
+    assert!(said.contains("Clean 18 registry entries?"), "{said}");
+    assert!(!said.contains("space") && !said.contains(KEEP), "{said}");
+}
+
+/// More files than can be kept at once: title and button have the number that goes now, and the
+/// rest is told. With no room at all, nothing is asked and the page says what to do.
+#[test]
+fn files_that_do_not_fit_are_told_before() {
+    let h = Harness::new(State::TooMany);
+    let said = h.said();
+    for line in [
+        "Clean 38,000 files, about 6.1 GB?",
+        "Clean 38,000 files",
+        "38,000 of 63,120 files now, the rest in the next clean.",
+    ] {
+        assert!(said.lines().any(|l| l == line), "{line:?} not in:\n{said}");
+    }
+    let h = Harness::new(State::Full);
+    assert!(!h.open());
+    let said = h.said().replace('\n', " ");
+    let want = "50,000 files from earlier cleans are still kept, and no more fit.";
+    assert!(said.contains(want), "{said}");
+}
