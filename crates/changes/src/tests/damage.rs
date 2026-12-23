@@ -89,3 +89,15 @@ fn whole_lines_at_the_end_that_dont_read_are_damage() {
     write(&env, &[&good[..], b"{not json\n{nor this\n"].concat());
     assert_eq!(damaged_line(&env), count + 1);
 }
+
+#[test]
+fn one_changed_character_in_the_last_line_is_damage() {
+    let env = three_held();
+    let count = lines(&env).len();
+    let mut all = bytes(&env);
+    // A digit of its time: as JSON it still reads.
+    let at = all.iter().rposition(u8::is_ascii_digit).expect("a digit");
+    all[at] ^= 1;
+    write(&env, &all);
+    assert_eq!(damaged_line(&env), count);
+}
