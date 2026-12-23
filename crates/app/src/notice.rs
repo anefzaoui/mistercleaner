@@ -37,6 +37,12 @@ pub enum About {
     Unsaved,
     /// How starting with new settings went.
     NewStart,
+    /// A clean, an undo or a deletion for good that was cut off, found at this start.
+    CutClean,
+    CutUndo,
+    CutDeletion,
+    /// The damaged list of kept files: closing it says that it was read.
+    KeptList,
 }
 
 /// What its button does.
@@ -44,6 +50,10 @@ pub enum About {
 pub enum Act {
     StartFresh,
     SaveAgain,
+    /// Undo this clean, from the start or where an undo of it was cut off.
+    Undo(u64),
+    GoOn(u64),
+    PastCleans,
 }
 
 impl Act {
@@ -51,6 +61,9 @@ impl Act {
         match self {
             Act::StartFresh => "Start with new settings",
             Act::SaveAgain => "Try again",
+            Act::Undo(_) => "Undo",
+            Act::GoOn(_) => "Go on",
+            Act::PastCleans => "Past cleans",
         }
     }
 }

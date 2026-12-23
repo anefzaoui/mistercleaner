@@ -1,0 +1,79 @@
+//! What the start says of a clean that was cut off (#19), in the bar above the page: whatever
+//! section is open, and never in the way.
+
+use super::*;
+use crate::cleaning::clean::demo::{Demo, State};
+use crate::pages::custom::Clean;
+
+/// The window on another section than Custom Clean, with what the start found.
+fn start(dir: &Path, state: State) -> Window {
+    let mut w = Window::open(dir, (Some("options"), None));
+    w.app.state.clean = Clean::with(Box::new(Demo::new(state)));
+    w.frame(vec![]);
+    w
+}
+
+fn bar_says(w: &Window) -> String {
+    let bar = w.app.prefs.bar.waiting();
+    bar.iter().map(|n| n.text.as_str()).collect()
+}
+
+/// A clean that was cut off is told on the section that is open; its Undo goes to Custom Clean,
+/// undoes that clean and takes the notice away.
+#[test]
+fn a_clean_cut_off_is_told_and_undone_from_the_bar() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = start(dir.path(), State::StartClean);
+    assert!(w.drawn().contains("The last clean was cut off"));
+    assert_eq!(w.app.section, Section::Options, "it stays where it was");
+    w.click_on(button_id("Undo"));
+    assert_eq!(w.app.section, Section::Custom);
+    assert!(w.drawn().contains("Undone: 212 files are back"));
+    assert_eq!(bar_says(&w), "");
+}
+
+/// An undo that was cut off goes on from there.
+#[test]
+fn an_undo_cut_off_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = start(dir.path(), State::StartUndo);
+    assert!(bar_says(&w).contains("1,108 of 1,120 files are back."));
+    w.click_on(button_id("Go on"));
+    assert!(w.drawn().contains("Undone: 12 files are back"));
+    assert_eq!(bar_says(&w), "");
+}
+
+/// A finished deletion has nothing to press but Close, which changes nothing.
+#[test]
+fn a_finished_deletion_is_only_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = start(dir.path(), State::StartDeletion);
+    assert!(w.app.prefs.bar.waiting()[0].act.is_none());
+    w.click_on(button_id("Close"));
+    assert_eq!(
+        (bar_says(&w).as_str(), w.app.section),
+        ("", Section::Options)
+    );
+}
+
+/// The damaged list leads to the earlier cleans.
+#[test]
+fn a_damaged_list_leads_to_the_past_cleans() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = start(dir.path(), State::StartDamage);
+    w.click_on(button_id("Past cleans"));
+    assert_eq!(w.app.section, Section::Custom);
+    assert!(w.drawn().contains("Select a clean to undo it"));
+    assert_eq!(bar_says(&w), "");
+}
+
+/// Nothing was cut off, or no build with a cleaner: no bar.
+#[test]
+fn a_quiet_start_says_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = start(dir.path(), State::Past);
+    assert_eq!(bar_says(&w), "");
+    w.app.state.clean = Clean::default();
+    w.frame(vec![]);
+    assert_eq!(bar_says(&w), "");
+}

@@ -41,6 +41,9 @@ impl Cleaner for Shared {
     fn ask_files(&mut self, of: Of) {
         self.0.borrow_mut().ask_files(of);
     }
+    fn damage_seen(&mut self) {
+        self.0.borrow_mut().damage_seen();
+    }
     fn progress(&self) -> Option<Progress> {
         self.0.borrow().progress()
     }
@@ -503,4 +506,48 @@ fn a_failure_can_be_tried_again() {
     let before = looks(&h);
     h.click("Try again");
     assert_eq!(looks(&h), before + 1);
+}
+
+/// Reading of the damage, by Close or by going to the list, is told to the engine once.
+#[test]
+fn damage_that_was_read_is_told_to_the_engine() {
+    for close in [true, false] {
+        let mut h = Harness::at(State::StartDamage);
+        assert!(matches!(h.st.clean.for_bar()[..], [ForBar::Say(_)]));
+        if close {
+            h.st.clean.notice_closed(About::KeptList);
+        } else {
+            h.st.clean.notice_asked(notice::Act::PastCleans);
+        }
+        assert_eq!(h.st.clean.for_bar(), [ForBar::Over(About::KeptList)]);
+        let seen = h
+            .orders()
+            .iter()
+            .filter(|o| **o == Order::DamageSeen)
+            .count();
+        assert_eq!(seen, 1);
+    }
+}
+
+/// Undone in the list instead of from the bar: the notice of that clean goes, and only that one's.
+#[test]
+fn an_order_for_the_clean_takes_its_notice_away() {
+    let mut h = Harness::at(State::StartClean);
+    h.st.clean.for_bar();
+    h.st.clean.act(Act::Undo(vec![4]));
+    assert_eq!(h.st.clean.for_bar(), []);
+    h.settle();
+    h.st.clean.act(Act::Undo(vec![5, 3]));
+    assert_eq!(h.st.clean.for_bar(), [ForBar::Over(About::CutClean)]);
+}
+
+/// While something else is under way, the bar's button orders nothing and its notice stays.
+#[test]
+fn the_bar_waits_for_the_order_under_way() {
+    let mut h = Harness::at(State::StartClean);
+    h.st.clean.for_bar();
+    h.st.clean.view = View::Deleting;
+    h.st.clean.notice_asked(notice::Act::Undo(5));
+    assert!(!h.orders().contains(&Order::Undo(vec![5])));
+    assert_eq!(h.st.clean.for_bar(), []);
 }

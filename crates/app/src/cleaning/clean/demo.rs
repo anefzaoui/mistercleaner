@@ -8,8 +8,9 @@ compile_error!("the stand-in for the clean engine must not be in a release build
 use std::collections::VecDeque;
 
 use super::{
-    Can, Cleaned, Cleaner, Counts, Day, Deleted, End, Failed, Fate, File, How, ItemCleaned, Kept,
-    Looked, Moment, News, Of, OpenProgram, Past, PastState, Planned, Progress, PutBack, Why,
+    Can, Cleaned, Cleaner, Counts, Cutoff, Day, Deleted, End, Failed, Fate, File, Found, How,
+    ItemCleaned, Kept, Looked, Moment, News, Of, OpenProgram, Past, PastState, Planned, Progress,
+    PutBack, Why,
 };
 use crate::cleaning::task::Selected;
 
@@ -65,10 +66,18 @@ pub enum State {
     BackgroundResult,
     /// Edge runs without a window, and nothing else is ticked.
     OnlyBackground,
+    /// Found at the start: a clean that was cut off.
+    StartClean,
+    /// An undo that was.
+    StartUndo,
+    /// A deletion that was, and is finished now.
+    StartDeletion,
+    /// The list of kept files is damaged.
+    StartDamage,
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 24] = [
+    pub const ALL: [(&'static str, State); 28] = [
         ("question", State::Question),
         ("delete-now", State::DeleteNow),
         ("one", State::One),
@@ -93,11 +102,40 @@ impl State {
         ("background", State::Background),
         ("background-result", State::BackgroundResult),
         ("only-background", State::OnlyBackground),
+        ("start-clean", State::StartClean),
+        ("start-undo", State::StartUndo),
+        ("start-deletion", State::StartDeletion),
+        ("start-damage", State::StartDamage),
     ];
 
     fn named(name: &str) -> Option<State> {
         let found = State::ALL.iter().find(|(n, _)| *n == name.trim());
         found.map(|(_, s)| *s)
+    }
+
+    /// What the start found, in the states that are about it.
+    pub fn found(self) -> Option<Found> {
+        let (what, unsure) = match self {
+            State::StartClean => (
+                Cutoff::Clean {
+                    clean: 5,
+                    files: 212,
+                },
+                0,
+            ),
+            State::StartUndo => (
+                Cutoff::Undo {
+                    clean: 4,
+                    back: 1_108,
+                    of: 1_120,
+                },
+                3,
+            ),
+            State::StartDeletion => (Cutoff::Deletion { files: 40 }, 0),
+            State::StartDamage => (Cutoff::Damage, 0),
+            _ => return None,
+        };
+        Some(Found { what, unsure })
     }
 
     /// The state `MCL_CLEAN_DEMO` asks for, if any.
@@ -117,6 +155,7 @@ pub enum Order {
     Delete(Vec<u64>),
     Past,
     Files(Of),
+    DamageSeen,
 }
 
 pub struct Demo {
@@ -172,7 +211,7 @@ impl Demo {
         ];
         Demo {
             state,
-            news: VecDeque::new(),
+            news: state.found().map(News::Found).into_iter().collect(),
             orders: Vec::new(),
             progress: None,
             past,
@@ -411,6 +450,10 @@ impl Cleaner for Demo {
                 Fate::Stayed(Why::Recent),
             ),
         ]));
+    }
+
+    fn damage_seen(&mut self) {
+        self.orders.push(Order::DamageSeen);
     }
 
     fn progress(&self) -> Option<Progress> {

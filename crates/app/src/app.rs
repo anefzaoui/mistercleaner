@@ -7,6 +7,7 @@ use crate::bottom_bar::{self, UpdateCheck};
 use crate::metrics as m;
 use crate::nav::Section;
 use crate::navlist::NavList;
+use crate::notice::{About, Act, Asked};
 use crate::pages;
 use crate::text::{self, TITLE, UI};
 use crate::theme;
@@ -73,6 +74,8 @@ impl App {
             prefs: crate::prefs::Prefs::default(),
         };
         app.state.theme = choice;
+        // At the start, whatever section is open: it may have found a clean that was cut off.
+        app.state.clean = pages::custom::Clean::start();
         let cause = if start.is_some() {
             "the command line or the last run"
         } else {
@@ -331,9 +334,10 @@ impl App {
             .rect_filled(content, 0.0, theme::get().content_bg);
         self.header(ui, o, full.width());
         self.sidebar(ui, o, full.height());
+        self.cleaning_news();
         let (content, asked) = self.prefs.bar.show(ui, content);
         if let Some(asked) = asked {
-            self.prefs.asked(asked);
+            self.asked(asked);
             ui.ctx().request_repaint();
         }
         let s = self.section;
@@ -354,6 +358,32 @@ impl App {
             if let Some(effect) = crate::crashui::show(ui, full, offer) {
                 self.run(ui.ctx(), effect);
             }
+        }
+    }
+
+    /// What cleaning has for the bar.
+    fn cleaning_news(&mut self) {
+        self.state.clean.hear();
+        for n in self.state.clean.for_bar() {
+            match n {
+                pages::custom::ForBar::Say(n) => self.prefs.bar.put(n),
+                pages::custom::ForBar::Over(about) => self.prefs.bar.close(about),
+            }
+        }
+    }
+
+    /// What the person asked of the bar goes to whom it is about.
+    fn asked(&mut self, asked: Asked) {
+        match asked {
+            Asked::Do(act @ (Act::Undo(_) | Act::GoOn(_) | Act::PastCleans)) => {
+                self.section = Section::Custom;
+                log_section(self.section, "the bar");
+                self.state.clean.notice_asked(act);
+            }
+            Asked::Close(
+                about @ (About::CutClean | About::CutUndo | About::CutDeletion | About::KeptList),
+            ) => self.state.clean.notice_closed(about),
+            asked => self.prefs.asked(asked),
         }
     }
 

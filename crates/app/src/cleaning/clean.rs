@@ -29,6 +29,8 @@ pub trait Cleaner {
     fn ask_past(&mut self);
     /// Asks for the files of an item or of an earlier clean.
     fn ask_files(&mut self, of: Of);
+    /// The person has read that the list of kept files is damaged: it isn't told again.
+    fn damage_seen(&mut self);
     /// How far the order under way is; read each frame, never waits.
     fn progress(&self) -> Option<Progress>;
     /// What came since the last call.
@@ -73,6 +75,28 @@ pub enum News {
     Deleted(Deleted),
     Past(Vec<Past>),
     Files(Vec<File>),
+    /// Told by itself, once, after a start.
+    Found(Found),
+}
+
+/// What the start found of an order that was cut off, by a crash or a power cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub what: Cutoff,
+    /// Files that aren't as Mister Cleaner left them; it didn't touch them.
+    pub unsure: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cutoff {
+    /// A clean: so many files had gone, and can be undone.
+    Clean { clean: u64, files: u64 },
+    /// An undo: so many files are back.
+    Undo { clean: u64, back: u64, of: u64 },
+    /// A deletion for good that the person had confirmed: the start finished it.
+    Deletion { files: u64 },
+    /// The list of the kept files is damaged; nothing was changed.
+    Damage,
 }
 
 /// How far an order is.

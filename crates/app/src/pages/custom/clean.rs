@@ -11,11 +11,12 @@ use egui::{Id, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use super::past::{self, Confirm, Doing};
 use super::{PANEL_TEXT_X, RES_BOTTOM, ROW_H, button, button_off, lines, progress_bar, question};
 use crate::cleaning::clean::{
-    Cleaned, Cleaner, End, Failed, File, How, Kept, News, Of, Past, Progress, words,
+    Cleaned, Cleaner, Cutoff, End, Failed, File, How, Kept, News, Of, Past, Progress, words,
 };
 use crate::cleaning::task::Selected;
 use crate::list::{Command, Output, SortKey};
 use crate::metrics::Place;
+use crate::notice::{self, About, Notice};
 use crate::pages::table::{self, Col, Rows, Table};
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
@@ -86,6 +87,14 @@ struct Files {
     table: table::State,
 }
 
+/// What the bar above the page is to do for cleaning.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ForBar {
+    Say(Notice),
+    /// It is dealt with.
+    Over(About),
+}
+
 /// Cleaning, as the page has it across frames.
 #[derive(Default)]
 pub struct Clean {
@@ -104,10 +113,13 @@ pub struct Clean {
     items: Vec<Selected>,
     result_table: table::State,
     past_table: table::State,
+    for_bar: Vec<ForBar>,
+    /// The clean that a notice in the bar is about: an order for it makes the notice old.
+    noticed: Vec<(About, u64)>,
 }
 
 impl Clean {
-    pub(super) fn with(mut cleaner: Box<dyn Cleaner>) -> Clean {
+    pub(crate) fn with(mut cleaner: Box<dyn Cleaner>) -> Clean {
         cleaner.ask_past();
         Clean {
             cleaner: Some(cleaner),
@@ -116,7 +128,7 @@ impl Clean {
     }
 
     /// The stand-in, when `MCL_CLEAN_DEMO` asks for one of its states.
-    pub(super) fn start() -> Clean {
+    pub fn start() -> Clean {
         #[cfg(debug_assertions)]
         if let Some(state) = crate::cleaning::clean::demo::State::asked_for() {
             let mut clean = Clean::with(Box::new(crate::cleaning::clean::demo::Demo::new(state)));
@@ -131,6 +143,9 @@ impl Clean {
     pub(super) fn show_state(&mut self, state: crate::cleaning::clean::demo::State) {
         use crate::cleaning::clean::demo::State as S;
         self.hear();
+        if state.found().is_some() {
+            return;
+        }
         if state != S::Past {
             self.look(Vec::new());
             self.hear();
@@ -199,7 +214,7 @@ impl Clean {
     }
 
     /// Takes in what the cleaner tells.
-    pub(super) fn hear(&mut self) {
+    pub fn hear(&mut self) {
         while let Some(news) = self.cleaner.as_mut().and_then(|c| c.news()) {
             match news {
                 News::Looked(l) => {
@@ -261,8 +276,75 @@ impl Clean {
                         f.all = Some(all);
                     }
                 }
+                News::Found(f) => {
+                    let (about, act) = match f.what {
+                        Cutoff::Clean { files: 0, .. } => (About::CutClean, None),
+                        Cutoff::Clean { clean, .. } => {
+                            self.noticed.push((About::CutClean, clean));
+                            (About::CutClean, Some(notice::Act::Undo(clean)))
+                        }
+                        Cutoff::Undo { clean, .. } => {
+                            self.noticed.push((About::CutUndo, clean));
+                            (About::CutUndo, Some(notice::Act::GoOn(clean)))
+                        }
+                        Cutoff::Deletion { .. } => (About::CutDeletion, None),
+                        Cutoff::Damage => (About::KeptList, Some(notice::Act::PastCleans)),
+                    };
+                    self.for_bar.push(ForBar::Say(Notice {
+                        about,
+                        text: words::found(f),
+                        hint: None,
+                        act,
+                    }));
+                }
             }
         }
+    }
+
+    /// What the bar is to do, since the last call.
+    pub fn for_bar(&mut self) -> Vec<ForBar> {
+        std::mem::take(&mut self.for_bar)
+    }
+
+    /// The person closed a notice of cleaning's in the bar.
+    pub fn notice_closed(&mut self, about: About) {
+        self.for_bar.push(ForBar::Over(about));
+        if about == About::KeptList
+            && let Some(cleaner) = &mut self.cleaner
+        {
+            cleaner.damage_seen();
+        }
+    }
+
+    /// The person pressed the bar's button. While another order is under way the page only shows
+    /// that one, and the notice stays: there is one order at a time.
+    pub fn notice_asked(&mut self, act: notice::Act) {
+        if self.at_work() {
+            return;
+        }
+        match act {
+            notice::Act::Undo(clean) | notice::Act::GoOn(clean) => {
+                self.act(Act::Undo(vec![clean]));
+            }
+            notice::Act::PastCleans => {
+                self.files = None;
+                self.act(Act::Past);
+                self.notice_closed(About::KeptList);
+            }
+            notice::Act::StartFresh | notice::Act::SaveAgain => {}
+        }
+    }
+
+    /// An order for these cleans: what the bar still says of them is old.
+    fn ordered(&mut self, cleans: &[u64]) {
+        let for_bar = &mut self.for_bar;
+        self.noticed.retain(|(about, clean)| {
+            let old = cleans.contains(clean);
+            if old {
+                for_bar.push(ForBar::Over(*about));
+            }
+            !old
+        });
     }
 
     /// After an undo or a deletion: the list as it is now, and what was done above it. The last
@@ -305,7 +387,8 @@ impl Clean {
             Act::Undo(cleans) => {
                 self.files = None;
                 self.view = View::PuttingBack;
-                cleaner.undo(cleans);
+                cleaner.undo(cleans.clone());
+                self.ordered(&cleans);
             }
             Act::AskAnyway(c) => self.confirm = Some(Confirm::anyway(c.cleans, c.files)),
             Act::AskDelete(cleans) => self.confirm = Confirm::of(&self.past, &cleans),
@@ -326,6 +409,7 @@ impl Clean {
             match past::confirm(ui, c) {
                 Some(true) => {
                     let (doing, cleans) = (c.doing, std::mem::take(&mut c.cleans));
+                    self.ordered(&cleans);
                     self.confirm = None;
                     self.files = None;
                     self.view = match doing {

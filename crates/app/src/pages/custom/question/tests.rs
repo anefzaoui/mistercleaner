@@ -58,6 +58,9 @@ impl Cleaner for Counting {
         self.demo.ask_files(of);
     }
 
+    fn damage_seen(&mut self) {
+        self.demo.damage_seen();
+    }
     fn progress(&self) -> Option<Progress> {
         self.demo.progress()
     }

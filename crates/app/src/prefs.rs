@@ -448,6 +448,8 @@ impl Prefs {
                         self.bar.close(About::Unsaved);
                         store.save_again()
                     }
+                    // The window gives these to Custom Clean.
+                    Act::Undo(_) | Act::GoOn(_) | Act::PastCleans => return,
                 };
                 if let Err(e) = started {
                     self.failed(&e.to_string());

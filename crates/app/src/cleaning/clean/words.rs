@@ -1,8 +1,8 @@
 //! What Custom Clean says about a clean, in words: counts, reasons and days.
 
 use super::{
-    Cleaned, Counts, Day, Deleted, End, Failed, Fate, How, ItemCleaned, Kept, Moment, OpenProgram,
-    Past, PastState, PutBack, Why,
+    Cleaned, Counts, Cutoff, Day, Deleted, End, Failed, Fate, Found, How, ItemCleaned, Kept,
+    Moment, OpenProgram, Past, PastState, PutBack, Why,
 };
 use crate::pages::custom::{count_text, size_text};
 
@@ -485,6 +485,42 @@ pub const ANYWAY: [&str; 2] = [
     "What was written there since then is replaced.",
 ];
 
+/// What the start found, for the bar above the page.
+pub fn found(f: Found) -> String {
+    let said = match f.what {
+        Cutoff::Clean { files: 0, .. } => {
+            "The last clean was cut off (a crash or a power cut) before anything was cleaned."
+                .into()
+        }
+        Cutoff::Clean { files: n, .. } => format!(
+            "The last clean was cut off (a crash or a power cut). {} had been cleaned and can be \
+             undone; the rest wasn't touched.",
+            files(n)
+        ),
+        Cutoff::Undo { back, of, .. } => format!(
+            "An undo was cut off (a crash or a power cut). {} of {} are back.",
+            count_text(back),
+            files(of)
+        ),
+        Cutoff::Deletion { files: n } => format!(
+            "Mister Cleaner finished the deletion you had confirmed: {}.",
+            files(n)
+        ),
+        Cutoff::Damage => "The list of kept files was damaged, most likely by a power cut. Mister \
+                           Cleaner changed nothing and deletes nothing. What can still be read of \
+                           it is in Past cleans."
+            .into(),
+    };
+    match f.unsure {
+        0 => said,
+        1 => format!("{said} 1 file isn't as Mister Cleaner left it. It wasn't touched."),
+        n => format!(
+            "{said} {} aren't as Mister Cleaner left them. They weren't touched.",
+            files(n)
+        ),
+    }
+}
+
 /// What a deletion for good did.
 pub fn deleted(d: &Deleted) -> String {
     let failed = match d.failed {
@@ -707,6 +743,37 @@ mod tests {
             others_empty(2),
             "The 2 other ticked items have nothing to clean."
         );
+    }
+
+    #[test]
+    fn what_the_start_found_has_its_numbers() {
+        let say = |what, unsure| found(Found { what, unsure });
+        let clean = |files| Cutoff::Clean { clean: 5, files };
+        assert_eq!(
+            say(clean(212), 0),
+            "The last clean was cut off (a crash or a power cut). 212 files had been cleaned and \
+             can be undone; the rest wasn't touched."
+        );
+        assert!(!say(clean(0), 0).contains("undone"), "nothing to undo");
+        assert!(
+            say(clean(1), 1)
+                .ends_with("1 file isn't as Mister Cleaner left it. It wasn't touched.")
+        );
+        let undo = Cutoff::Undo {
+            clean: 4,
+            back: 30,
+            of: 88,
+        };
+        assert_eq!(
+            say(undo, 3),
+            "An undo was cut off (a crash or a power cut). 30 of 88 files are back. 3 files \
+             aren't as Mister Cleaner left them. They weren't touched."
+        );
+        assert_eq!(
+            say(Cutoff::Deletion { files: 40 }, 0),
+            "Mister Cleaner finished the deletion you had confirmed: 40 files."
+        );
+        assert!(say(Cutoff::Damage, 0).contains("deletes nothing"));
     }
 
     #[test]

@@ -8,10 +8,12 @@ use egui::{Event, Key, Modifiers, PointerButton};
 use mcl_settings::{Store, Timing};
 
 use super::*;
-use crate::notice::{Act, button_id};
+use crate::notice::button_id;
 use crate::pages::options::{NOT_KEPT, NOT_YET, theme_id};
 use crate::prefs::Prefs;
 use crate::theme::Choice;
+
+mod cleaning;
 
 /// A window on the data folder `dir`, as `lib.rs` makes it: `asked` is what the command line
 /// says.
@@ -20,12 +22,12 @@ struct Window {
     ctx: egui::Context,
 }
 
-type Asked<'a> = (Option<&'a str>, Option<Choice>);
+type Told<'a> = (Option<&'a str>, Option<Choice>);
 
-const NOTHING: Asked = (None, None);
+const NOTHING: Told = (None, None);
 
 impl Window {
-    fn open(dir: &Path, asked: Asked) -> Window {
+    fn open(dir: &Path, asked: Told) -> Window {
         let at_once = Timing {
             settle: Duration::ZERO,
             longest: Duration::ZERO,
@@ -36,7 +38,7 @@ impl Window {
     /// `crashed`: a crash report waits. `sysinfo`: what System Info reads, in place of this PC.
     fn with(
         store: Store<mcl_settings::Settings>,
-        asked: Asked,
+        asked: Told,
         crashed: bool,
         sysinfo: Option<crate::pages::sysinfo::State>,
     ) -> Window {
@@ -154,7 +156,7 @@ fn saved(dir: &Path) -> serde_json::Value {
     serde_json::from_slice(&std::fs::read(file(dir)).unwrap()).unwrap()
 }
 
-const OPTIONS: Asked = (Some("options/settings"), None);
+const OPTIONS: Told = (Some("options/settings"), None);
 
 /// A click on each theme uses it at once and at the next start.
 #[test]
@@ -544,7 +546,7 @@ fn a_long_notice_keeps_the_line_about_its_button() {
 
 // ---- Custom Clean's ticks (#19) ----
 
-const CUSTOM: Asked = (Some("custom"), None);
+const CUSTOM: Told = (Some("custom"), None);
 
 /// The place of row `row` of the list: a heading's icon, or an item's check box.
 fn tick_box(row: usize, heading: bool) -> Pos2 {
