@@ -139,3 +139,19 @@ fn zeros_before_anything_else_stay_damage() {
         );
     }
 }
+
+/// The folder a cut left before the batch's first line goes; one with anything in it stays.
+#[test]
+fn an_empty_folder_without_a_batch_goes() {
+    let env = Env::new();
+    drop(env.open());
+    let folder = |b: u32| env.dir().join(HOLDING).join(format!("b{b}"));
+    for b in [1, 2] {
+        fs::create_dir(folder(b)).expect("folder");
+    }
+    fs::write(folder(2).join("1"), b"held").expect("item");
+    let engine = env.open();
+    assert!(!folder(1).exists());
+    assert_eq!(engine.orphaned(), vec![2]);
+    assert!(folder(2).join("1").exists());
+}
