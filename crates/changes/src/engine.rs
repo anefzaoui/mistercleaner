@@ -3259,7 +3259,17 @@ impl<S: System> Engine<S> {
                     )
                 })
             })
-            .filter(|b| fs::symlink_metadata(self.holding.join(format!("b{}", b.id))).is_err())
+            .filter(|b| {
+                let folder = self.holding.join(format!("b{}", b.id));
+                // Empty after an undo: gone in one step, which Windows refuses while anything is in it.
+                // Never a link, and never one of a batch that isn't settled (left out above).
+                if fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_dir()) {
+                    let _ = fs::remove_dir(&folder);
+                }
+                fs::symlink_metadata(&folder).is_err()
+            })
+            // The newest one, emptied before.
+            .filter(|b| Some(b.id) != newest || !b.steps.is_empty())
             .map(|b| b.id)
             .collect();
         if gone.is_empty() {
