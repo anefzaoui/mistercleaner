@@ -340,10 +340,12 @@ fn vm_nothing_is_lost_after_the_power_went() {
         keys_lost.is_empty(),
         "keys neither in their place nor saved: {keys_lost:?}"
     );
-    let mut engine = match Engine::open(system(), config()) {
+    // What was being made or undone when it was cut: the journal had its beginning, not its end.
+    let (mut engine, cut) = match Engine::open(system(), config()) {
         Ok((engine, recovery)) => {
             println!("journal: opened, settled: {:?}", recovery.found);
-            engine
+            let cut: Vec<(u64, u32)> = recovery.found.iter().map(|(b, s, _)| (*b, *s)).collect();
+            (engine, cut)
         }
         // Nothing may be lost here either, but a cut must not damage what was flushed.
         Err(EngineError::Journal(JournalError::Corrupt { line })) => {
@@ -363,8 +365,11 @@ fn vm_nothing_is_lost_after_the_power_went() {
         let r = match engine.undo_change(batch, seq, UndoOptions::default()) {
             // Cut in the middle of putting it back: the engine can't tell that from another
             // program's change, and asks before it writes over it. Nothing is lost as long as what
-            // was there before is still held whole; then it is told to.
-            Err(UndoError::Drifted(why)) if whole_in(change, &holding, &keys) => {
+            // was there before is still held whole; then it is told to. Only for a change that the
+            // cut hit: behind a "done" it would be a fault.
+            Err(UndoError::Drifted(why))
+                if cut.contains(&(batch, seq)) && whole_in(change, &holding, &keys) =>
+            {
                 println!("put back in part, still held whole: change {seq} ({why})");
                 engine.undo_change(batch, seq, UndoOptions { force: true })
             }
