@@ -336,7 +336,8 @@ moves files, a purge deletes them), so a folder any program could write would le
 `System::secure_dir` creates it owned by Administrators with a protected DACL (SYSTEM and
 Administrators only) and refuses one that others can write, or that has a folder others can write,
 or a junction, anywhere between it and `%ProgramData%`; the engine doesn't open then
-(`EngineError::Insecure`). It keeps the folder and its parents open while the engine lives, so none
+(`EngineError::Insecure`). While another program has something in it open, so that this can't be told, it
+doesn't open either, but says so (`EngineError::InUse`: a later try can work). It keeps the folder and its parents open while the engine lives, so none
 can be swapped while it works. The export hash catches damage, not forgery: the DACL does that.
 
 **The journal** (`journal.jsonl`): one record per line, only appended, every write flushed
@@ -364,7 +365,9 @@ line about a change may be lost, each is looked at again: a file found in the ho
 held, whatever the lines say. Nothing is deleted by that, not even what a purge was about to delete.
 A batch whose first line was lost has no account, and what it changed goes back only when the person
 says that it is theirs (`force`), but never an account's own registry (`HKCU`). A held item whose own line was lost is listed by
-`Engine::stray_items`: where it was isn't known any more. `journal::set_aside` still moves a journal
+`Engine::stray_items`: where it was isn't known any more. The repair is a line of the journal itself:
+`Recovery::damage` tells it at every start until the person has seen it (`Engine::damage_seen`), also when
+the app ended right after the repair. `journal::set_aside` still moves a journal
 aside, untouched, so that a new one can start.
 
 `Engine::compact` rewrites the journal (beside it, flushed, then one rename) without the batches
