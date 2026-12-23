@@ -227,7 +227,15 @@ the app still runs, its standard output closes, and `mcl.log` says that crash re
 then on. The
 `crashes` and `logs` folders follow the data folder's own rule (`place.rs`, through
 `mcl_ipc::take_dir`): reached through held handles, passed through a link only when an
-administrator keeps it, and held until the monitor ends. A report (`report.rs`, in
+administrator keeps it, and held until the monitor ends.
+Programs of the same account can end a Mister Cleaner started as administrator, and its monitor:
+Windows lets them, as it does with any other program started so. It gives them no rights; it costs
+a report. With the app ended, the report says it closed unexpectedly; with both ended there is
+none; with the monitor alone ended a later crash leaves none, and `mcl.log` says so. Once the
+monitor has left, the account can also rename the data folder as a whole, which is in its own
+profile: the next start as administrator uses only a folder that is the administrators' own, and
+sets aside one that another program made.
+A report (`report.rs`, in
 `<data>\crashes\` beside its `.dmp`, both new files) has a stable signature (the first of Mister
 Cleaner's own functions on the stack that matters), a freeze's verdict (running, waiting,
 starved, over before the snapshot), the stacks named from a release's `.sym` files or the
