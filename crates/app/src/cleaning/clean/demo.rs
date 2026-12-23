@@ -52,6 +52,8 @@ pub enum State {
     Files,
     /// The earlier cleans.
     Past,
+    /// One of them selected, with what can be done with it.
+    Selected,
     /// The question before kept files are deleted for good.
     DeleteKept,
     /// Files being put back.
@@ -77,7 +79,7 @@ pub enum State {
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 28] = [
+    pub const ALL: [(&'static str, State); 29] = [
         ("question", State::Question),
         ("delete-now", State::DeleteNow),
         ("one", State::One),
@@ -95,6 +97,7 @@ impl State {
         ("deleted", State::Deleted),
         ("files", State::Files),
         ("past", State::Past),
+        ("past-selected", State::Selected),
         ("delete-kept", State::DeleteKept),
         ("putting-back", State::PuttingBack),
         ("put-back", State::PutBack),
