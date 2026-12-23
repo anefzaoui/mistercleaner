@@ -3475,6 +3475,15 @@ struct SavedKey {
     tree: RegTree,
 }
 
+/// The number in the name of a key's saved copy, and whether it has the name of a finished one.
+fn copy_number(name: &str) -> Option<(u32, bool)> {
+    let (seq, whole) = match name.strip_suffix(".key.json") {
+        Some(seq) => (seq, true),
+        None => (name.strip_suffix(".key.tmp")?, false),
+    };
+    Some((seq.parse().ok()?, whole))
+}
+
 /// Writes a new file whole or not at all: a temporary file, flushed, then renamed. A file that
 /// is already there is never written over.
 fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
