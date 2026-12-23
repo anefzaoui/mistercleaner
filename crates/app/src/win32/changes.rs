@@ -3356,6 +3356,20 @@ impl System for Win32System {
         import_tree(&h, made, tree, view_flag(key.view), &reopen)
     }
 
+    fn reg_flush(&mut self, key: &RegKey) -> SysResult<()> {
+        // A key above it is in the same hive: the first one found is at the latest the hive's own.
+        let mut at = key.clone();
+        loop {
+            match flush_key(&at) {
+                Err(e) if e.kind == ErrorKind::NotFound => match at.path.rfind('\\') {
+                    Some(end) => at.path.truncate(end),
+                    None => return Err(e),
+                },
+                done => return done,
+            }
+        }
+    }
+
     // ---- Files and folders ----
 
     fn own_dir(&mut self, path: &Path) -> SysResult<()> {
