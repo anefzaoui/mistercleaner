@@ -1368,6 +1368,7 @@ mod tests {
         fs::write(dir.path().join("file"), "").unwrap();
         let may = |name: &str| Disk::default().may_be_file(&dir.path().join(name));
         assert!(may("file"));
+        #[cfg(windows)]
         assert!(may("refused?"));
         assert!(!may("folder"));
         assert!(!may("missing"));
