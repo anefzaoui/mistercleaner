@@ -26,6 +26,19 @@ const NOT_UNDONE: &str = "stop: undo on the disk, not yet called undone";
 /// A deletion for good has put the removals on the disk again, and hasn't written that it begins.
 const NOT_DELETED: &str = "stop: removals on the disk, deletion not yet written down";
 
+/// A deletion for good is in its second portion: it is written down as begun, and a part of its files is gone.
+const HALF_DELETED: &str = "stop: deletion half made";
+/// All is deleted and written down so, and the journal still has the old lines: its rewrite was held up.
+const DELETED: &str = "stop: deleted, journal not yet rewritten";
+/// The engine is in the middle of the rewrite: the new journal is being written beside the old one.
+const REWRITING: &str = "stop: journal being rewritten";
+/// The new journal is in its place.
+const REWRITTEN: &str = "stop: journal rewritten";
+
+/// The stop is at the deletion of this file, counted from the first: with the keys before them, 236 files
+/// are in the first portion.
+const HALF_WAY: usize = 260;
+
 /// The clean is over, with values alone in it: the journal says "done", and nothing but the engine has
 /// put them on the disk.
 pub(super) const VALUES_DONE: &str = "stop: values changed and called done";
@@ -43,6 +56,8 @@ pub(super) struct Stops {
     on: Rc<Cell<bool>>,
     /// Waits only where a key is removed in part.
     half_only: bool,
+    /// How many files the deletion under way has come to.
+    deleted: Rc<Cell<usize>>,
 }
 
 impl Stops {
@@ -52,6 +67,7 @@ impl Stops {
             next: Rc::default(),
             on: Rc::default(),
             half_only: false,
+            deleted: Rc::default(),
         }
     }
 
@@ -70,14 +86,82 @@ impl Stops {
     /// The engine's next flush is that of a deletion for good.
     pub(super) fn deletion_begins(&self) {
         self.next.set(Some(NOT_DELETED));
+        self.deleted.set(0);
+    }
+
+    /// The engine's rewrite of the journal in `dir` can't be made until this is over, as when the drive is
+    /// full: the deletion ends without it.
+    pub(super) fn hold_up_the_rewrite(dir: &Path) -> HeldUp {
+        use std::os::windows::fs::OpenOptionsExt;
+        let path = dir.join(NEW);
+        let file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        HeldUp(Some(file), path)
+    }
+
+    /// Makes `rewrite`, which rewrites the journal in `dir`, and halts this thread in the middle of it: as
+    /// soon as the new journal shows up beside the old one, for as long as a stop lasts.
+    pub(super) fn halted_in<T>(dir: &Path, rewrite: impl FnOnce() -> T) -> T {
+        use std::os::windows::ffi::OsStrExt;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileAttributesW, INVALID_FILE_ATTRIBUTES,
+        };
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThreadId, OpenThread, ResumeThread, SuspendThread, THREAD_SUSPEND_RESUME,
+        };
+        // SAFETY: asks for this thread's own number.
+        let me = unsafe { GetCurrentThreadId() };
+        let (path, over) = (dir.join(NEW), AtomicBool::new(false));
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        // All it needs is made before: a halted thread may hold the heap's lock.
+        let mut log = log();
+        let (line, lasts) = (format!("  {REWRITING}\n"), how_long(REWRITING));
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                while !path.exists() {
+                    if over.load(Ordering::Acquire) {
+                        return;
+                    }
+                    std::hint::spin_loop();
+                }
+                // SAFETY: the thread that waits for this one at the end of the scope, so it is there; it
+                // is let go again below, and its handle closed.
+                unsafe {
+                    let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, me);
+                    if thread.is_null() {
+                        return;
+                    }
+                    SuspendThread(thread);
+                    let mut said = Ok(());
+                    // Or it was quicker, and this is no stop.
+                    if GetFileAttributesW(wide.as_ptr()) != INVALID_FILE_ATTRIBUTES {
+                        said = log.write_all(line.as_bytes()).and_then(|()| log.sync_all());
+                        std::thread::sleep(lasts);
+                    }
+                    ResumeThread(thread);
+                    CloseHandle(thread);
+                    said.unwrap();
+                }
+            });
+            let made = rewrite();
+            over.store(true, Ordering::Release);
+            made
+        })
     }
 
     /// The part of the halted key that its import makes first: its values, rule and class, and some of
     /// its subkeys, as Windows makes them one after the other.
     pub(super) fn half_import(&self) -> Box<dyn Fn(&RegKey, &RegTree) -> Option<RegTree>> {
-        let half = self.half.clone();
+        let half = self.half.path.clone();
         Box::new(move |key, tree| {
-            let mut part = (*key == half).then(|| tree.clone())?;
+            let mut part = is_at(&key.path, &half).then(|| tree.clone())?;
             part.subkeys.truncate(PART);
             Some(part)
         })
@@ -88,7 +172,7 @@ impl Stops {
         if !self.on.get() {
             return;
         }
-        let halted = path == Path::new(&self.half.path);
+        let halted = is_at(&path.to_string_lossy(), &self.half.path);
         match what {
             "reg_delete_key" => {
                 self.next.set((!self.half_only).then_some(NOT_DONE));
@@ -114,18 +198,62 @@ impl Stops {
                     wait(stop, log);
                 }
             }
+            "delete_tree" => {
+                self.deleted.set(self.deleted.get() + 1);
+                if self.deleted.get() == HALF_WAY {
+                    wait(HALF_DELETED, log);
+                }
+            }
             _ => {}
         }
     }
 }
 
+/// Whether the engine means the key `own` with this path: one of the account's own it names from the
+/// account's number on.
+fn is_at(path: &str, own: &str) -> bool {
+    path.to_lowercase().ends_with(&own.to_lowercase())
+}
+
+/// Where the engine writes the new journal, beside the old one.
+pub(super) const NEW: &str = "journal.jsonl.new";
+
+/// [`Stops::hold_up_the_rewrite`], until it is dropped.
+pub(super) struct HeldUp(Option<File>, PathBuf);
+
+impl Drop for HeldUp {
+    fn drop(&mut self) {
+        self.0 = None;
+        let _ = std::fs::remove_file(&self.1);
+    }
+}
+
 pub(super) fn wait(stop: &str, log: &mut File) {
     say(log, &format!("  {stop}"));
-    std::thread::sleep(match std::env::var("MCL_CUT_STOP") {
+    std::thread::sleep(how_long(stop));
+}
+
+/// The deletion is written down, the rewrite of the journal held up; then it is made.
+pub(super) fn deleted(log: &mut File) {
+    wait(DELETED, log);
+}
+
+pub(super) fn rewritten(log: &mut File) {
+    wait(REWRITTEN, log);
+}
+
+/// Whether the cut fell where a deletion for good was half made or over: then nothing of it is kept.
+pub(super) fn all_goes(last_step: Option<&str>) -> bool {
+    let stop = last_step.map(str::trim).unwrap_or_default();
+    [HALF_DELETED, DELETED, REWRITING, REWRITTEN].contains(&stop)
+}
+
+fn how_long(stop: &str) -> Duration {
+    match std::env::var("MCL_CUT_STOP") {
         Ok(only) if only == stop => Duration::from_secs(300),
         Ok(_) => Duration::ZERO,
         Err(_) => WAIT,
-    });
+    }
 }
 
 /// The numbers of the keys that [`written_since`] writes into: one that went, the one that went in part,
@@ -182,7 +310,7 @@ impl Counts {
     }
 
     /// Says them in one line. A cut at a stop has to have left just what the stop is there for: a
-    /// proof of nothing fails. `written`: [`written_since`]. `half` is the number of the halted key, of `keys` in all; `changed`
+    /// proof of nothing fails. `written`: [`written_since`], which the line says too. `half` is the number of the halted key, of `keys` in all; `changed`
     /// how many of the values were found as changed, of how many.
     pub(super) fn told(
         &self,
@@ -194,7 +322,7 @@ impl Counts {
     ) {
         let stop = last_step.map(str::trim).filter(|l| l.starts_with("stop: "));
         println!(
-            "keys: {} Applied, {} Partial, {} NotApplied, {} Undone, {} NotUndone, {} Unknown, {} put back in part | {}",
+            "keys: {} Applied, {} Partial, {} NotApplied, {} Undone, {} NotUndone, {} Unknown, {} put back in part | {}{}",
             self.applied,
             self.partial,
             self.not_applied,
@@ -202,7 +330,8 @@ impl Counts {
             self.not_undone,
             self.unknown,
             self.back_in_part,
-            stop.unwrap_or("at no stop")
+            stop.unwrap_or("at no stop"),
+            if written { " | written into since" } else { "" }
         );
         let none = Counts::default();
         // The clean goes through the keys upwards, the undo downwards, with the values first.
@@ -255,7 +384,9 @@ impl Counts {
                 0,
             ),
             // All of it was written down as done long before.
-            Some(NOT_DELETED | VALUES_DONE) => (none, values),
+            Some(NOT_DELETED | HALF_DELETED | DELETED | REWRITING | REWRITTEN | VALUES_DONE) => {
+                (none, values)
+            }
             Some(other) => panic!("{other} isn't a stop"),
             None => return,
         };
@@ -363,12 +494,20 @@ fn a_cut_at_each_stop_is_counted_and_all_comes_back() {
         ),
         ("freed", NOT_DONE, "keys: 20 Applied, 0 Partial,"),
         ("freed", NOT_DELETED, "deleted for good: 0, still kept: 3"),
+        ("freed", HALF_DELETED, "deleted for good: 3"),
+        ("freed", DELETED, "deleted for good: 3"),
+        ("freed", REWRITING, "a new journal beside the old one: true"),
+        ("freed", REWRITTEN, "deleted for good: 3"),
     ];
     for (kind, stop, counted) in stops {
         let (passed, words) = killed_at(kind, stop, |_| {});
         assert!(passed, "{kind}, {stop}: {words}");
         assert!(words.contains(counted), "{kind}, {stop}: {words}");
-        assert!(words.contains(&format!("| {stop}")), "{words}");
+        let ends = match kind {
+            "written" => format!("| {stop} | written into since"),
+            _ => format!("| {stop}\n"),
+        };
+        assert!(words.replace('\r', "").contains(&ends), "{words}");
     }
 }
 

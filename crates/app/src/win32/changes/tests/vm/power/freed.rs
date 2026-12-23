@@ -149,7 +149,21 @@ pub(super) fn work() {
         say(&mut log, &format!("round {round}: delete ({made} made)"));
         let before = size();
         stops.deletion_begins();
-        let freed = engine.purge_batch(batch).expect("deletes");
+        // In odd rounds the rewrite at its end can't be made, and is made after: so there is a moment
+        // between the two. In even rounds it is halted in its middle.
+        let dir = config().dir;
+        let held_up = (round % 2 == 1).then(|| Stops::hold_up_the_rewrite(&dir));
+        let freed = match &held_up {
+            Some(_) => engine.purge_batch(batch),
+            None => Stops::halted_in(&dir, || engine.purge_batch(batch)),
+        }
+        .expect("deletes");
+        if let Some(held_up) = held_up {
+            assert!(freed.still_told, "{freed:?}");
+            stops::deleted(&mut log);
+            drop(held_up);
+            engine.compact().expect("rewritten");
+        }
         assert!(freed.kept.is_empty(), "{:?}", freed.kept);
         // A held file the scanner has open is deleted at the next start; nothing else may fail.
         for (_, seq, why) in &freed.failed {
@@ -161,11 +175,13 @@ pub(super) fn work() {
         let line = format!("  batch {batch} deleted: {gone}, not yet: {left}");
         say(&mut log, &line);
         // The deletion ends with a rewrite of the journal, unless something of it is left.
-        let dropped = usize::from(!freed.still_told);
+        let told = engine.batch(batch).is_some_and(|b| !b.steps.is_empty());
+        let dropped = usize::from(!told);
         let line = format!("  journal: {dropped} dropped, {before} to {} bytes", size());
         say(&mut log, &line);
         assert_eq!(dropped == 0, left > 0, "{line}");
         assert!(dropped == 0 || size() < before, "{line}");
+        stops::rewritten(&mut log);
         say(&mut log, &format!("round {round}: rest"));
         std::thread::sleep(REST);
         // From here to the next clean, the loop itself makes anew what was deleted.
@@ -239,6 +255,8 @@ pub(super) fn check(steps: &str) {
         .map(sorted)
         .collect();
     println!("held: {}", held.len());
+    let new = config().dir.join(stops::NEW).exists();
+    println!("a new journal beside the old one: {new}");
     for part in &parts {
         let lost: Vec<usize> = part
             .files
@@ -327,6 +345,11 @@ pub(super) fn check(steps: &str) {
         "clean" => assert_eq!(freed, 0, "deleted before anybody said so"),
         // The log says that all of it was deleted.
         "rest" => assert_eq!(waiting, 0, "not deleted, against what was said"),
+        // Begun, it is brought to its end, at the latest by this start.
+        _ if stops::all_goes(steps.lines().last()) => {
+            assert_eq!(waiting, 0, "a deletion that had begun");
+            assert!(freed >= 300, "{freed}");
+        }
         _ => {}
     }
     println!("deleted for good: {freed}, still kept: {waiting}");

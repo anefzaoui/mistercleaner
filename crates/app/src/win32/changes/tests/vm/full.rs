@@ -10,8 +10,9 @@ use mcl_changes::SysError;
 use super::super::rules;
 use super::*;
 
-/// More than the engine takes at once.
-const FILES: usize = 600;
+/// The parts: what is put back, what is deleted for good, what can't be cleaned any more. The first is as
+/// many as need more than the 1 MB that was once kept for an undo's lines (6,400 came back then).
+const FILES: [usize; 3] = [12_000, 600, 600];
 /// No larger volume is ever filled: the system's drive can't be meant.
 const LARGEST: u64 = 2 << 30;
 
@@ -64,17 +65,17 @@ fn vm_on_a_full_drive_nothing_is_lost_and_held_files_come_back() {
     let file = |part: usize, i: usize| work.join(format!("p{part}-{i}.tmp"));
     let content = |part: usize, i: usize| format!("{part} {i}\n").repeat(200).into_bytes();
     for part in 0..3 {
-        for i in 0..FILES {
+        for i in 0..FILES[part] {
             std::fs::write(file(part, i), content(part, i)).unwrap();
         }
     }
     let there = |part: usize| {
-        (0..FILES)
+        (0..FILES[part])
             .filter(|i| std::fs::read(file(part, *i)).is_ok_and(|c| c == content(part, *i)))
             .count()
     };
     let clean = |part: usize| -> Vec<Change> {
-        (0..FILES)
+        (0..FILES[part])
             .map(|i| Change::Clean {
                 path: file(part, i),
                 root: work.clone(),
@@ -98,9 +99,31 @@ fn vm_on_a_full_drive_nothing_is_lost_and_held_files_come_back() {
         let report = engine
             .run(&preview, &mut |_: &SysError| true)
             .expect("batch runs");
-        assert_eq!(report.done.len(), FILES, "{:?}", report.outcome);
+        assert_eq!(report.done.len(), FILES[part], "{:?}", report.outcome);
         batches.push(report.batch.expect("a batch"));
     }
+    // A registry value beside them, whose old data only the journal has.
+    let own = super::super::TestKey::new();
+    Win32System::new()
+        .reg_set_value(&own.0, "old", &RegValue::sz("the old data"))
+        .unwrap();
+    let delete = Change::DeleteValue {
+        key: own.0.clone(),
+        name: "old".to_owned(),
+    };
+    let preview = engine.preview("Test", vec![delete]);
+    let report = engine
+        .run(&preview, &mut |_: &SysError| true)
+        .expect("batch runs");
+    assert_eq!(report.done, vec![1], "{report:?}");
+    let value = report.batch.expect("a batch");
+    let journal = data
+        .join("Mister Cleaner")
+        .join("changes")
+        .join("journal.jsonl");
+    let size = std::fs::metadata(&journal).unwrap().len();
+    println!("journal: {size} bytes");
+    assert!(size > 1 << 20, "a journal over 1 MB");
 
     fill(&top, "fill1");
     // A clean begins nothing it can't write down.
@@ -116,21 +139,33 @@ fn vm_on_a_full_drive_nothing_is_lost_and_held_files_come_back() {
             assert!(matches!(e, mcl_changes::EngineError::Full), "{e}");
         }
     }
-    assert_eq!(there(2), FILES, "a file of the clean that couldn't begin");
+    assert_eq!(
+        there(2),
+        FILES[2],
+        "a file of the clean that couldn't begin"
+    );
 
     // The next start finds the full drive too; then an undo, which needs the room kept for it.
     drop(engine);
     let (mut engine, recovery) = open();
     assert!(recovery.found.is_empty(), "{:?}", recovery.found);
+    // The value goes for good; the journal's rewrite without its old data doesn't fit, and stops nothing.
+    let freed = engine.purge_batch(value).expect("deletes");
+    assert_eq!(freed.purged.len(), 1, "{freed:?}");
+    println!(
+        "the old value is still in the journal: {}",
+        freed.still_told
+    );
+    assert!(freed.still_told);
     let undo = engine.undo_batch(batches[0], UndoOptions::default());
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
-    assert_eq!(there(0), FILES, "put back");
+    assert_eq!(there(0), FILES[0], "put back");
 
     // Full once more, whatever the undo gave back: a deletion for good makes room.
     fill(&top, "fill2");
     let freed = engine.purge_batch(batches[1]).expect("deletes");
     assert!(freed.failed.is_empty(), "{:?}", freed.failed);
-    assert_eq!(freed.purged.len(), FILES);
+    assert_eq!(freed.purged.len(), FILES[1]);
     let (_, free) = room(&top);
     println!("free after the deletion: {free} bytes");
     assert!(free > 0);
@@ -140,9 +175,9 @@ fn vm_on_a_full_drive_nothing_is_lost_and_held_files_come_back() {
     let (engine, recovery) = open();
     assert!(recovery.found.is_empty(), "{:?}", recovery.found);
     assert_eq!(engine.held_files(), 0);
-    assert_eq!((there(0), there(1), there(2)), (FILES, 0, FILES));
+    assert_eq!((there(0), there(1), there(2)), (FILES[0], 0, FILES[2]));
     println!(
         "all {} files of the undo and the refused clean are whole",
-        2 * FILES
+        FILES[0] + FILES[2]
     );
 }
