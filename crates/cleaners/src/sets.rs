@@ -12,18 +12,20 @@
 //! - **LevelDB**: a folder with `CURRENT` or a `MANIFEST-*` (LevelDB's doc/impl.md).
 //! - **IndexedDB of Chromium**: `<site>.indexeddb.leveldb` and `<site>.indexeddb.blob`
 //!   (content/browser/indexed_db/file_path_util.cc).
-//! - **A website's folder in Firefox**: the folder with a `.metadata-v2`, everything in it
-//!   (dom/quota/ActorsParent.cpp and Constants.h).
+//! - **A website's folder in Firefox**: the folder with a `.metadata-v2`, or one in the profile's
+//!   `storage\default` and its like, everything in it (dom/quota/ActorsParent.cpp, Constants.h).
 //! - **A registry hive**: the file starts with `regf`, its logs have its name and more after it.
 //! - **ESE, Windows' own database**: `0x89abcdef` at byte 4 (daedef.hxx in Microsoft's published
 //!   source), its logs named as in "Extensible Storage Engine Files". It always stays for now.
 //!
-//! `Service Worker` and `File System` of a Chromium browser count as one set each out of caution:
+//! `Service Worker` anywhere, and `File System` of a Chromium browser, count as one set each out of caution:
 //! how their parts depend on each other isn't documented.
 //!
 //! A browser opens some databases only when a website needs them, so a file nobody has open proves
 //! nothing: a set in a browser's profile names the profile's lock file and stays while it is held
 //! (Firefox: `parent.lock`, nsProfileLock.cpp; Chromium: `lockfile`, process_singleton_win.cc).
+//! Where that can't tell, the set stays: a program built on Chromium may never make a `lockfile`,
+//! so that none is there counts as closed only in a `User Data` folder, where Chrome's code does.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -38,7 +40,9 @@ use crate::analyze::{self, fold_path, kind_of, under};
 pub trait Contents: Send + Sync {
     /// The first bytes of a file, at most `len`. A file that is only in the cloud isn't opened.
     fn head(&self, path: &Path, len: usize) -> Head;
-    /// Whether a program holds this lock file: whether it can be opened without sharing.
+    /// Whether a program holds this lock file. It has to be opened **without sharing**: Chromium
+    /// lets others read its own while it runs. Only "not found" is [`Lock::NotThere`], a sharing
+    /// violation is [`Lock::Held`], and any other answer, "access denied" too, [`Lock::Unknown`].
     fn lock(&self, path: &Path) -> Lock;
 }
 
@@ -55,7 +59,8 @@ pub enum Head {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lock {
     Free,
-    /// As good as free: Chromium deletes its own when it closes.
+    /// As good as free in the folders whose `locks` a [`Set`] names: Chrome deletes its own when
+    /// it closes.
     NotThere,
     Held,
     /// It can't be told: the set stays, as with [`Lock::Held`].
@@ -140,8 +145,8 @@ impl fmt::Display for Why {
             Why::Kept => "a file of this database is excluded or too recent, so all of it stays",
             Why::Part => "only a part of this database would go",
             Why::ReadOnly => "a file of this database is read-only",
-            Why::Unreadable => "a file of this database can't be read",
-            Why::CloudOnly => "a file of this database is only in the cloud",
+            Why::Unreadable => "a file can't be read, so what belongs to it isn't known",
+            Why::CloudOnly => "a file is only in the cloud, so what belongs to it isn't known",
             Why::Unfinished => {
                 "a crash interrupted this database, and it still has to repair itself"
             }
@@ -170,6 +175,7 @@ pub fn group(
         folders: HashMap::new(),
         there: HashMap::new(),
         stores: HashMap::new(),
+        browsers: HashMap::new(),
         locks: HashMap::new(),
         out: Vec::new(),
     };
@@ -205,8 +211,24 @@ struct Sorter<'a> {
     there: HashMap<String, bool>,
     /// What [`Sorter::store_of`] said of the files of a folder.
     stores: HashMap<String, Option<(Kind, Vec<PathBuf>)>>,
+    /// What [`Sorter::browser_of`] said of a folder.
+    browsers: HashMap<String, Browser>,
     locks: HashMap<String, Lock>,
     out: Vec<Group>,
+}
+
+/// The browser that files belong to, as far as its lock files tell.
+#[derive(Clone, Debug, Default)]
+struct Browser {
+    locks: Vec<PathBuf>,
+    /// They can't tell whether it is open.
+    unsure: bool,
+}
+
+impl Browser {
+    fn is_one(&self) -> bool {
+        self.unsure || !self.locks.is_empty()
+    }
 }
 
 impl Sorter<'_> {
@@ -262,26 +284,55 @@ impl Sorter<'_> {
     fn is_lock_file(&mut self, path: &Path) -> bool {
         match folded_name(path).as_str() {
             "parent.lock" => true,
-            "lockfile" => self.there(&path.with_file_name("Local State")),
+            "lockfile" => path.parent().is_some_and(|dir| self.is_chromium(dir)),
             _ => false,
         }
     }
 
-    /// The lock files of the browser profiles that `path` is in.
-    fn locks_of(&mut self, path: &Path) -> Vec<PathBuf> {
-        let mut locks = Vec::new();
-        for dir in path.ancestors().skip(1) {
-            let firefox = dir.join("parent.lock");
-            if self.there(&firefox) {
-                locks.push(firefox);
+    /// Whether a Chromium browser, or a program built on Chromium, keeps its profiles in `dir`.
+    /// `User Data` is the name that Chrome's own code gives it.
+    fn is_chromium(&mut self, dir: &Path) -> bool {
+        folded_name(dir) == "user data" || self.there(&dir.join("Local State"))
+    }
+
+    /// The browser that the files of `dir` belong to, if any.
+    fn browser_of(&mut self, dir: &Path) -> Browser {
+        let known = fold_path(dir);
+        if let Some(browser) = self.browsers.get(&known) {
+            return browser.clone();
+        }
+        let browser = self.browser_above(dir);
+        self.browsers.insert(known, browser.clone());
+        browser
+    }
+
+    fn browser_above(&mut self, dir: &Path) -> Browser {
+        let mut browser = Browser::default();
+        // A Chromium profile was seen, and not yet the folder above it with the lock file.
+        let mut profile = false;
+        for dir in dir.ancestors() {
+            let lock = dir.join("parent.lock");
+            if self.there(&lock) {
+                browser.locks.push(lock);
+            } else if dir.parent().is_some_and(|p| folded_name(p) == "profiles") {
+                // Firefox's caches: the profile's lock file is under Roaming.
+                match roaming(dir).map(|d| d.join("parent.lock")) {
+                    Some(lock) if self.there(&lock) => browser.locks.push(lock),
+                    _ => browser.unsure = true,
+                }
             }
-            // Chromium's is only there while it runs: its folder is known by another file.
-            let chromium = dir.join("lockfile");
-            if self.there(&dir.join("Local State")) || self.there(&chromium) {
-                locks.push(chromium);
+            profile |= self.there(&dir.join("Preferences"));
+            let lock = dir.join("lockfile");
+            let there = self.there(&lock);
+            if there || self.is_chromium(dir) {
+                // Only Chrome's own code is known to make one: elsewhere its absence says nothing.
+                browser.unsure |= !there && folded_name(dir) != "user data";
+                browser.locks.push(lock);
+                profile = false;
             }
         }
-        locks
+        browser.unsure |= profile;
+        browser
     }
 
     /// The folders that go whole or stay whole and hold `path`: the outermost ones.
@@ -302,7 +353,7 @@ impl Sorter<'_> {
         let mut chromium = false;
         for dir in dirs {
             let name = folded_name(dir);
-            if chromium && matches!(name.as_str(), "service worker" | "file system") {
+            if name == "service worker" || (chromium && name == "file system") {
                 return Some((Kind::ChromiumStore, vec![dir.to_path_buf()]));
             }
             for (end, other) in [(".leveldb", "blob"), (".blob", "leveldb")] {
@@ -315,12 +366,30 @@ impl Sorter<'_> {
                     return Some((Kind::IndexedDb, roots));
                 }
             }
-            if self.there(&dir.join(".metadata-v2")) {
+            if self.there(&dir.join(".metadata-v2")) || self.is_site(dir) {
                 return Some((Kind::FirefoxSite, vec![dir.to_path_buf()]));
             }
-            chromium |= self.there(&dir.join("Local State"));
+            chromium |= self.is_chromium(dir);
         }
         None
+    }
+
+    /// Whether `dir` is what Firefox keeps for one website, by its place in a profile: a folder
+    /// without its `.metadata-v2` counts too.
+    fn is_site(&mut self, dir: &Path) -> bool {
+        let mut above = dir.ancestors().skip(1);
+        let (Some(kind), Some(storage), Some(profile)) = (above.next(), above.next(), above.next())
+        else {
+            return false;
+        };
+        matches!(
+            folded_name(kind).as_str(),
+            "default" | "permanent" | "temporary" | "private"
+        ) && folded_name(storage) == "storage"
+            && (self.there(&profile.join("parent.lock"))
+                || profile
+                    .parent()
+                    .is_some_and(|p| folded_name(p) == "profiles"))
     }
 
     /// Folders that are one set with everything in them.
@@ -397,13 +466,14 @@ impl Sorter<'_> {
         for (main, listed) in mains {
             match sides.remove(&main) {
                 Some(sides) => self.with_sides(dir, &folder, &main, sides, listed),
-                None => self.alone(dir, &folder, &main, listed),
+                None => self.alone(dir, &folder, &main, listed, ese),
             }
         }
     }
 
     /// A file with no file beside it that could be its own.
-    fn alone(&mut self, dir: &Path, folder: &Folder, name: &str, listed: Vec<PathBuf>) {
+    /// `ese`: there is an ESE database in its folder.
+    fn alone(&mut self, dir: &Path, folder: &Folder, name: &str, listed: Vec<PathBuf>, ese: bool) {
         let Some(entry) = folder.get(name) else {
             return self.single(listed);
         };
@@ -413,8 +483,12 @@ impl Sorter<'_> {
         if len > 0 && is_super_journal(name) {
             return self.stay(listed, Why::Unfinished);
         }
-        // A database is written in pages of 512 bytes and more: other sizes needn't be opened.
-        if len == 0 || len % 512 != 0 {
+        if values_beside(folder, name) {
+            return self.stay(listed, Why::FilesBeside);
+        }
+        // A database is written in pages of 512 bytes and more: outside a browser's profile, where
+        // no lock file has a say, and without ESE logs beside it, other sizes needn't be opened.
+        if len == 0 || (len % 512 != 0 && !ese && !self.browser_of(dir).is_one()) {
             return self.single(listed);
         }
         match self.contents.head(&entry.path, HEAD) {
@@ -422,8 +496,9 @@ impl Sorter<'_> {
                 self.sqlite(dir, folder, name, vec![entry.clone()], listed);
             }
             Head::Bytes(b) if is_ese_head(&b) => self.stay(listed, Why::Ese),
-            // One that can't be read is found out by the move, which opens it for itself alone.
-            _ => self.single(listed),
+            Head::Bytes(_) => self.single(listed),
+            Head::CloudOnly => self.stay(listed, Why::CloudOnly),
+            Head::Unreadable | Head::NotThere => self.stay(listed, Why::Unreadable),
         }
     }
 
@@ -482,11 +557,7 @@ impl Sorter<'_> {
         members: Vec<Entry>,
         listed: Vec<PathBuf>,
     ) {
-        // Firefox keeps the large values of `1.sqlite` in the folder `1.files`.
-        let files = main
-            .strip_suffix(".sqlite")
-            .map(|stem| format!("{stem}.files"));
-        if files.is_some_and(|f| folder.contains_key(&f)) {
+        if values_beside(folder, main) {
             return self.stay(listed, Why::FilesBeside);
         }
         let area = Area::beside(dir, main);
@@ -534,14 +605,23 @@ impl Sorter<'_> {
             .collect();
         members.sort_by_key(|e| rank(&folded_name(&e.path)));
         let files: Vec<PathBuf> = members.into_iter().map(|e| e.path).collect();
-        let locks = files.first().map_or(Vec::new(), |f| self.locks_of(f));
-        let mut open = None;
+        let dir = files.first().and_then(|f| f.parent());
+        let Browser { locks, unsure } = dir.map(|d| self.browser_of(d)).unwrap_or_default();
+        // Only a browser makes these: without a lock file to ask, it may be open.
+        let browsers = matches!(
+            kind,
+            Kind::IndexedDb | Kind::FirefoxSite | Kind::ChromiumStore
+        );
+        let mut open = (unsure || (browsers && locks.is_empty())).then_some(Why::BrowserUnknown);
         for lock in &locks {
             let contents = self.contents;
             let held = self.locks.entry(fold_path(lock));
             match held.or_insert_with(|| contents.lock(lock)) {
                 Lock::Free | Lock::NotThere => {}
-                Lock::Held => open = open.or(Some(Why::BrowserOpen)),
+                Lock::Held => {
+                    open = Some(Why::BrowserOpen);
+                    break;
+                }
                 Lock::Unknown => open = Some(Why::BrowserUnknown),
             }
         }
@@ -618,6 +698,24 @@ fn is_ese_head(head: &[u8]) -> bool {
 
 fn folded_name(path: &Path) -> String {
     fold_path(Path::new(path.file_name().unwrap_or_default()))
+}
+
+/// Firefox keeps the large values of `1.sqlite` in the folder `1.files` beside it.
+fn values_beside(folder: &Folder, name: &str) -> bool {
+    name.strip_suffix(".sqlite")
+        .is_some_and(|stem| folder.contains_key(&format!("{stem}.files")))
+}
+
+/// The same folder under `Roaming` instead of `Local`.
+fn roaming(dir: &Path) -> Option<PathBuf> {
+    let parts: Vec<_> = dir.components().collect();
+    let local = parts
+        .iter()
+        .rposition(|c| c.as_os_str().eq_ignore_ascii_case("local"))?;
+    let mut out: PathBuf = parts[..local].iter().collect();
+    out.push("Roaming");
+    out.extend(&parts[local + 1..]);
+    Some(out)
 }
 
 fn read_folder(dir: &Path) -> std::io::Result<Folder> {
