@@ -9,30 +9,34 @@ pub mod words;
 
 use super::task::Selected;
 
-/// What the page orders. Each order returns at once; the answer comes as [`News`]. One order at a
-/// time: the page gives the next one when the last has been answered.
+/// What the page orders. Each order returns at once; the answer comes as [`News`], with the number
+/// the order had. One order that changes something at a time: the page gives the next one when the
+/// last has been answered.
 pub trait Cleaner {
     /// Looks at what cleaning `items` would do: nothing is changed, and no program is touched.
     /// Again with the same items, it looks anew.
-    fn look(&mut self, items: Vec<Selected>);
-    /// Cleans what was looked at last: what [`Looked`] told, and nothing else.
-    fn clean(&mut self, how: How);
-    /// Ends a look (then nothing is told of it any more), or a clean after the file it is at.
-    fn stop(&mut self);
+    fn look(&mut self, order: u64, items: Vec<Selected>);
+    /// Cleans what the look under this number told ([`Looked`]), the one the person said yes to,
+    /// and nothing else. When it isn't there any more, nothing is cleaned: [`News::Failed`].
+    fn clean(&mut self, order: u64, look: u64, how: How);
+    /// Ends this look (then nothing is told of it any more), or this clean after the file it is at.
+    fn stop(&mut self, order: u64);
     /// Puts the files of these cleans back.
-    fn undo(&mut self, cleans: Vec<u64>);
-    /// Puts back what [`Kept::Cut`] was told of in these cleans, over what is in its place.
-    fn put_back_anyway(&mut self, cleans: Vec<u64>);
+    fn undo(&mut self, order: u64, cleans: Vec<u64>);
+    /// Puts these files back over what is in their place, and no others: the person was shown
+    /// each. Each is looked at again right before, and one that isn't as it was when it was told
+    /// of stays, as [`Kept::Newer`].
+    fn put_back_anyway(&mut self, order: u64, files: Vec<CutFile>);
     /// Deletes the kept files of these cleans.
-    fn delete_for_good(&mut self, cleans: Vec<u64>);
+    fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>);
     /// Asks for the earlier cleans, the newest first.
-    fn ask_past(&mut self);
+    fn ask_past(&mut self, order: u64);
     /// Asks for the files of an item or of an earlier clean.
-    fn ask_files(&mut self, of: Of);
+    fn ask_files(&mut self, order: u64, of: Of);
     /// How far the order under way is; read each frame, never waits.
     fn progress(&self) -> Option<Progress>;
-    /// What came since the last call.
-    fn news(&mut self) -> Option<News>;
+    /// What came since the last call, and the number of the order it answers.
+    fn news(&mut self) -> Option<(u64, News)>;
     /// What this cleaner is able to do.
     fn can(&self) -> Can;
 }
@@ -40,7 +44,7 @@ pub trait Cleaner {
 /// What happens to the files.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum How {
-    /// Kept for some days: the clean can be undone.
+    /// Kept: the clean can be undone.
     #[default]
     Keep,
     DeleteNow,
@@ -67,8 +71,11 @@ pub struct Can {
 pub enum News {
     Looked(Looked),
     Cleaned(Cleaned),
-    /// The order wasn't carried out, and nothing was changed.
+    /// The order wasn't started: nothing was changed, for sure.
     Failed(Failed),
+    /// It ended early, or nobody knows how far it came. When that is known it is
+    /// [`News::Cleaned`], [`News::PutBack`] or [`News::Deleted`], with what was done.
+    Unfinished(Failed),
     PutBack(PutBack),
     Deleted(Deleted),
     Past(Vec<Past>),
@@ -102,8 +109,6 @@ pub struct Cleaned {
     /// What went, and what stayed.
     pub all: Counts,
     pub items: Vec<ItemCleaned>,
-    /// The last day the files are kept.
-    pub until: Day,
     pub seconds: f32,
     /// Files that didn't fit any more.
     pub rest: u64,
@@ -129,7 +134,7 @@ pub struct ItemCleaned {
     pub open: Option<OpenProgram>,
 }
 
-/// Why an order wasn't carried out, or ended early.
+/// Why an order wasn't started, or not finished: [`News`] says which.
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "the engine's side tells the others (#19)")
@@ -166,8 +171,8 @@ pub struct Past {
 /// What can still be done with an earlier clean.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PastState {
-    /// Its files are kept until this day.
-    Kept(Day),
+    /// Its files are kept.
+    Kept,
     /// Undone, but some files are still kept.
     PartlyUndone {
         files: u64,
@@ -175,18 +180,13 @@ pub enum PastState {
     },
     #[default]
     Undone,
-    /// Its days are over; it can be undone until it is deleted.
-    Over,
     Deleted,
 }
 
 impl PastState {
     /// Its files are still there: they can be put back or deleted.
     pub fn held(self) -> bool {
-        matches!(
-            self,
-            PastState::Kept(_) | PastState::PartlyUndone { .. } | PastState::Over
-        )
+        matches!(self, PastState::Kept | PastState::PartlyUndone { .. })
     }
 }
 
@@ -208,8 +208,17 @@ pub struct PutBack {
     pub files: u64,
     /// The files that stay kept, and why.
     pub left: Vec<(Kept, u64)>,
-    /// The cleans [`Kept::Cut`] is of.
-    pub cut: Vec<u64>,
+    /// The files that [`Kept::Cut`] counts.
+    pub cut: Vec<CutFile>,
+}
+
+/// A file or registry key that an earlier undo was cut off in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CutFile {
+    pub clean: u64,
+    /// The cleaner's own number for it, and for what was in its place when this was told.
+    pub id: u64,
+    pub path: String,
 }
 
 /// Why a file wasn't put back.
@@ -271,8 +280,6 @@ pub struct Looked {
     /// Programs of the ticked items that run now. A hint, told by their file names: which files
     /// are in use shows only when they are to be taken.
     pub open: Vec<OpenProgram>,
-    /// The last day the files are kept.
-    pub until: Day,
     /// Files that don't fit in this clean, as only so many are kept at once, all cleans
     /// together: they are for the next one, and aren't in `all`.
     pub rest: u64,
@@ -296,10 +303,9 @@ impl Looked {
     /// Adds the items up. This is the only way to a number and to "You lose", so both are told
     /// from the same plan: an item of a program that is open has no part in either (its files
     /// are left), and one that nothing goes from takes nothing from the person.
-    pub fn of(items: Vec<Planned>, open: Vec<OpenProgram>, until: Day) -> Looked {
+    pub fn of(items: Vec<Planned>, open: Vec<OpenProgram>) -> Looked {
         let mut looked = Looked {
             open,
-            until,
             ..Looked::default()
         };
         for item in items {
@@ -466,15 +472,14 @@ mod tests {
             ]
         };
         let firefox = OpenProgram::new("Firefox", false);
-        let day = Day { month: 12, day: 30 };
-        let l = Looked::of(items(), vec![firefox], day);
+        let l = Looked::of(items(), vec![firefox]);
         assert_eq!(l.loses, ["Chrome history"]);
         let stays = &l.open[0];
         assert_eq!((stays.files, stays.bytes), (105, 1_050));
         assert_eq!((l.all.files, l.all.bytes), (27, 270));
         assert_eq!(l.empty, 1, "Edge's, which needs rights; not Firefox's");
         assert_eq!(l.all.left, [(Why::Recent, 5), (Why::Rights, 3)]);
-        let l = Looked::of(items(), vec![], day);
+        let l = Looked::of(items(), vec![]);
         assert_eq!(l.loses, ["Firefox cookies", "Chrome history"]);
         assert_eq!(l.all.files, 132);
     }

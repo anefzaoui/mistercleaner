@@ -1,8 +1,8 @@
 //! What Custom Clean says about a clean, in words: counts, reasons and days.
 
 use super::{
-    Cleaned, Counts, Day, Deleted, End, Failed, Fate, How, ItemCleaned, Kept, Moment, OpenProgram,
-    Past, PastState, PutBack, Why,
+    Cleaned, Counts, CutFile, Day, Deleted, End, Failed, Fate, How, ItemCleaned, Kept, Moment,
+    OpenProgram, Past, PastState, PutBack, Why,
 };
 use crate::pages::custom::{count_text, size_text};
 
@@ -298,22 +298,15 @@ pub fn cleaned_then(c: &Cleaned) -> Vec<String> {
         End::Broke(Failed::NoRoom(drive)) => out.push(format!(
             "Mister Cleaner couldn't note what it does: {drive} is full."
         )),
-        End::Broke(Failed::Inside) => {
-            out.push("Something went wrong inside Mister Cleaner; the log has the details.".into());
-        }
-        End::Broke(why) => out.push(failed(why).0),
+        End::Broke(why) => out.push(reason(why)),
         End::Whole | End::Stopped(_) => {}
     }
     match c.how {
         _ if c.all.files + c.all.registry == 0 => {}
-        How::Keep if c.all.files == 0 => out.push(format!(
-            "A small backup is kept until {}: until then you can undo.",
-            day(c.until)
-        )),
-        How::Keep => out.push(format!(
-            "Kept until {}: until then you can undo. No space is free yet.",
-            day(c.until)
-        )),
+        How::Keep if c.all.files == 0 => {
+            out.push("A small backup is kept, so you can undo.".into());
+        }
+        How::Keep => out.push("Kept, so you can undo. No space is free yet.".into()),
         How::DeleteNow => out.push(format!(
             "About {} freed. {NO_WAY_BACK}",
             size_text(c.all.bytes)
@@ -337,6 +330,15 @@ pub fn cleaned_then(c: &Cleaned) -> Vec<String> {
 /// What is said of every deletion for good.
 pub const NO_WAY_BACK: &str =
     "Mister Cleaner can't undo this. Recovery programs may still find some of it.";
+
+/// "Deleting the 403 kept files frees about 2.1 GB.", beside buttons of which only one frees anything.
+pub fn deleting_frees(files: u64, bytes: u64) -> String {
+    let kept = match files {
+        1 => "the kept file".into(),
+        n => format!("the {} kept files", count_text(n)),
+    };
+    format!("Deleting {kept} frees about {}.", size_text(bytes))
+}
 
 /// "This frees about 2.1 GB."
 pub fn frees(bytes: u64) -> String {
@@ -379,35 +381,59 @@ pub fn item(i: &ItemCleaned) -> String {
     )
 }
 
-/// Why nothing was done, and what that means; and whether trying again may help.
-pub fn failed(f: &Failed) -> (String, bool) {
-    let said = match f {
-        Failed::NoRoom(drive) => format!(
-            "There isn't enough free space on {drive} to note what is moved. Nothing was changed."
-        ),
+/// An order that wasn't started: only here nothing was changed.
+pub fn failed(f: &Failed) -> String {
+    format!("Nothing was changed. {}", reason(f))
+}
+
+/// Whether trying again may help.
+pub fn again(f: &Failed) -> bool {
+    *f != Failed::Raised
+}
+
+/// An order that ended early, or nobody knows how far it came.
+pub fn unfinished(f: &Failed) -> Vec<String> {
+    vec!["This couldn't be finished.".into(), reason(f)]
+}
+
+/// The list of the earlier cleans, when it couldn't be read.
+pub fn list_unread(f: &Failed) -> String {
+    let why = reason(f);
+    format!("The list of cleans couldn't be read. {why} Press Past cleans to try again.")
+}
+
+/// The files of a clean, when they couldn't be read.
+pub fn files_unread(f: &Failed) -> Vec<String> {
+    vec![
+        "The files of this clean couldn't be read.".into(),
+        reason(f),
+    ]
+}
+
+fn reason(f: &Failed) -> String {
+    match f {
+        Failed::NoRoom(drive) => {
+            format!("There isn't enough free space on {drive} to note what is moved.")
+        }
         Failed::Insecure(folder) => format!(
-            "Mister Cleaner didn't clean: other accounts can write to the folder where it keeps \
-             files. Nothing was changed. The folder: {folder}"
+            "Other accounts can write to the folder where Mister Cleaner keeps files: {folder}."
         ),
         Failed::InUse => "Another program is looking into Mister Cleaner's folder just now, \
-                          often a virus scanner. Nothing was changed."
+                          often a virus scanner."
             .into(),
-        Failed::Busy => "Another Mister Cleaner is at work. Nothing was changed.".into(),
-        Failed::OtherPage => {
-            "Another page of Mister Cleaner is at work. Nothing was changed.".into()
-        }
-        Failed::Raised => "Started as administrator, Mister Cleaner doesn't clean your own files. \
+        Failed::Busy => "Another Mister Cleaner is at work.".into(),
+        Failed::OtherPage => "Another page of Mister Cleaner is at work.".into(),
+        Failed::Raised => "Started as administrator, Mister Cleaner doesn't touch your own files. \
                            Start it normally to do that."
             .into(),
         Failed::Folder(name) => format!(
-            "Not cleaned: Windows didn't say where your {name} folder is, so Mister Cleaner can't \
-             make sure to leave it alone."
+            "Windows didn't say where your {name} folder is, so Mister Cleaner can't make sure to \
+             leave it alone."
         ),
-        Failed::Inside => "Something went wrong inside Mister Cleaner. Nothing was changed; the \
-                           log has the details."
-            .into(),
-    };
-    (said, *f != Failed::Raised)
+        Failed::Inside => {
+            "Something went wrong inside Mister Cleaner; the log has the details.".into()
+        }
+    }
 }
 
 /// "Today, 10:42", "20 December, 18:03"; another year's with its year.
@@ -423,43 +449,50 @@ pub fn moment(m: Moment) -> String {
 /// What can still be done with an earlier clean.
 pub fn state(s: PastState) -> String {
     match s {
-        PastState::Kept(until) => format!("can be undone until {}", day(until)),
+        PastState::Kept => "can be undone".into(),
         PastState::PartlyUndone { files: 1, .. } => "partly undone: 1 file is still kept".into(),
         PastState::PartlyUndone { files: n, .. } => {
             format!("partly undone: {} are still kept", files(n))
         }
         PastState::Undone => "undone".into(),
-        PastState::Over => "7 days are over: ready to be deleted".into(),
         PastState::Deleted => "deleted, can't be undone".into(),
     }
 }
 
-/// What an undo did: a line, then one for each reason a file stays kept.
+/// What an undo did: a line, then one for each reason a file stays kept, and one for those whose
+/// kept copy is gone, as they don't stay.
 pub fn put_back(b: &PutBack) -> Vec<String> {
-    let n: u64 = b.left.iter().map(|(_, n)| n).sum();
-    if n == 0 {
-        let (are, they) = if b.files == 1 {
+    let count = |gone: bool| -> u64 {
+        let of = |(why, n): &(Kept, u64)| (gone == (*why == Kept::Missing)).then_some(*n);
+        b.left.iter().filter_map(of).sum()
+    };
+    let (stay, gone) = (count(false), count(true));
+    let all = b.files + stay + gone;
+    let mut out = vec![if b.files == all {
+        let (are, they) = if all == 1 {
             ("is", "it was")
         } else {
             ("are", "they were")
         };
-        return vec![format!(
-            "Undone: {} {are} back where {they}.",
-            files(b.files)
-        )];
-    }
-    let (stay, all) = (if n == 1 { "stays" } else { "stay" }, b.files + n);
-    let mut out = vec![format!(
-        "{} of {} are back. {} {stay} kept:",
-        count_text(b.files),
-        files(all),
-        count_text(n)
-    )];
-    out.extend(b.left.iter().map(|(why, n)| {
+        format!("Undone: {} {are} back where {they}.", files(all))
+    } else {
+        let kept = match stay {
+            0 => String::new(),
+            1 => " 1 stays kept:".into(),
+            n => format!(" {} stay kept:", count_text(n)),
+        };
+        format!("{} of {} are back.{kept}", count_text(b.files), files(all))
+    }];
+    // Those that are gone come last.
+    let mut left: Vec<(Kept, u64)> = b.left.iter().copied().filter(|(_, n)| *n > 0).collect();
+    left.sort_by_key(|(why, _)| *why == Kept::Missing);
+    out.extend(left.iter().map(|(why, n)| {
         let why = match why {
             Kept::Newer => "a newer file is in its place",
             Kept::Later => "a later clean took the same file: undo that one first",
-            Kept::Missing => "the kept copy is gone",
+            Kept::Missing => {
+                return format!("{} can't come back: the kept copy is gone.", files(*n));
+            }
             Kept::Denied => "Windows doesn't allow it",
             Kept::Unsafe => "its folder isn't safe any more",
             Kept::OtherAccount => "it belongs to another account",
@@ -479,11 +512,20 @@ pub fn anyway_question(n: u64) -> (String, String) {
     (format!("Put {all} back anyway?"), format!("Put {all} back"))
 }
 
-/// What that question says.
-pub const ANYWAY: [&str; 2] = [
-    "An earlier undo was cut off in the middle. The kept copy is whole.",
-    "What was written there since then is replaced.",
-];
+/// What that question says, before it names the files.
+pub fn anyway(all: &[CutFile]) -> Vec<String> {
+    if all.len() == 1 {
+        vec![
+            "An earlier undo was cut off in the middle. The kept copy is whole.".into(),
+            "This file is replaced by it, with all that was written there since then:".into(),
+        ]
+    } else {
+        vec![
+            "An earlier undo was cut off in the middle. The kept copies are whole.".into(),
+            "These files are replaced by them, with all that was written there since then:".into(),
+        ]
+    }
+}
 
 /// What a deletion for good did.
 pub fn deleted(d: &Deleted) -> String {
@@ -501,11 +543,15 @@ pub fn deleted(d: &Deleted) -> String {
     )
 }
 
-/// The question before kept files are deleted for good, and its button.
-pub fn delete_question(n: u64) -> (String, String) {
+/// The question before the kept files of so many cleans are deleted for good, and its button.
+pub fn delete_question(n: u64, cleans: usize) -> (String, String) {
     let kept = if n == 1 { "kept file" } else { "kept files" };
+    let of = match cleans {
+        0 | 1 => String::new(),
+        c => format!(" of {} cleans", count_text(c as u64)),
+    };
     (
-        format!("Delete {} {kept} for good?", count_text(n)),
+        format!("Delete {} {kept}{of} for good?", count_text(n)),
         format!("Delete {}", files(n)),
     )
 }
@@ -729,7 +775,6 @@ mod tests {
                 left,
                 ..counts(files, 2_180 << 20, 0)
             },
-            until: Day { month: 12, day: 30 },
             seconds: 12.44,
             ..Cleaned::default()
         }
@@ -745,7 +790,7 @@ mod tests {
         );
         assert_eq!(
             cleaned_then(&c),
-            ["Kept until 30 December: until then you can undo. No space is free yet."]
+            ["Kept, so you can undo. No space is free yet."]
         );
         c.how = How::DeleteNow;
         assert!(cleaned(&c).starts_with("Deleted: 403 files, 2.1 GB"));
@@ -771,6 +816,9 @@ mod tests {
             cleaned(&c),
             "Stopped. 1,204 files were cleaned, 796 weren't looked at any more."
         );
+        // Files went: whatever stopped it, never "nothing was changed".
+        c.end = End::Broke(Failed::InUse);
+        assert!(!cleaned_then(&c).concat().contains("changed"));
         c.end = End::Broke(Failed::NoRoom("C:".into()));
         assert_eq!(cleaned(&c), "Stopped. 1,204 files were cleaned.");
         assert_eq!(
@@ -783,7 +831,10 @@ mod tests {
         let mut c = done(0, vec![]);
         c.all.registry = 18;
         assert_eq!(cleaned(&c), "Cleaned: 18 registry entries, in 12.4 s.");
-        assert!(cleaned_then(&c)[0].starts_with("A small backup is kept until 30 December"));
+        assert_eq!(
+            cleaned_then(&c),
+            ["A small backup is kept, so you can undo."]
+        );
     }
 
     #[test]
@@ -885,6 +936,64 @@ mod tests {
         );
     }
 
+    /// A file whose kept copy is gone doesn't stay kept, and isn't counted as such.
+    #[test]
+    fn a_lost_copy_does_not_stay_kept() {
+        let mut b = PutBack {
+            files: 400,
+            left: vec![(Kept::Missing, 1), (Kept::Newer, 2)],
+            cut: vec![],
+        };
+        assert_eq!(
+            put_back(&b),
+            [
+                "400 of 403 files are back. 2 stay kept:",
+                "2 files: a newer file is in its place.",
+                "1 file can't come back: the kept copy is gone.",
+            ]
+        );
+        b.left.pop();
+        assert_eq!(put_back(&b)[0], "400 of 401 files are back.");
+    }
+
+    #[test]
+    fn what_is_deleted_or_replaced_is_counted() {
+        assert_eq!(
+            delete_question(300, 2).0,
+            "Delete 300 kept files of 2 cleans for good?"
+        );
+        assert_eq!(
+            deleting_frees(1, 4096),
+            "Deleting the kept file frees about 4.0 KB."
+        );
+    }
+
+    /// Trying again can't help someone who started as administrator.
+    #[test]
+    fn only_a_raised_start_is_not_tried_again() {
+        assert!(!again(&Failed::Raised) && again(&Failed::InUse) && again(&Failed::Busy));
+    }
+
+    /// Whatever stops an order before it starts says that nothing was changed; after that, and of a
+    /// list, nothing does.
+    #[test]
+    fn only_an_order_that_never_started_changed_nothing() {
+        for f in [
+            Failed::NoRoom("C:".into()),
+            Failed::Insecure("X".into()),
+            Failed::InUse,
+            Failed::Busy,
+            Failed::OtherPage,
+            Failed::Raised,
+            Failed::Folder("Documents".into()),
+            Failed::Inside,
+        ] {
+            assert!(failed(&f).contains("Nothing was changed"), "{f:?}");
+            let others = [unfinished(&f), files_unread(&f), vec![list_unread(&f)]];
+            assert!(!others.concat().concat().contains("changed"), "{f:?}");
+        }
+    }
+
     #[test]
     fn earlier_cleans_have_their_day_and_state() {
         let mut m = Moment {
@@ -907,9 +1016,10 @@ mod tests {
             }),
             "partly undone: 12 files are still kept"
         );
-        assert!(PastState::Over.held() && !PastState::Undone.held());
+        assert!(PastState::Kept.held() && !PastState::Undone.held());
+        assert_eq!(state(PastState::Kept), "can be undone");
         assert_eq!(
-            delete_question(1),
+            delete_question(1, 1),
             (
                 "Delete 1 kept file for good?".into(),
                 "Delete 1 file".into()
@@ -924,24 +1034,5 @@ mod tests {
             deleted(&d),
             "Deleted: 401 files, about 2.1 GB freed. 2 couldn't be deleted."
         );
-    }
-
-    /// Whatever stops it before anything was done says that nothing was changed, or not cleaned.
-    #[test]
-    fn a_failure_says_that_nothing_happened() {
-        for f in [
-            Failed::NoRoom("C:".into()),
-            Failed::Insecure("X".into()),
-            Failed::InUse,
-            Failed::Busy,
-            Failed::OtherPage,
-            Failed::Folder("Documents".into()),
-            Failed::Inside,
-        ] {
-            let (said, again) = failed(&f);
-            assert!(said.contains("Nothing was changed") || said.contains("Not cleaned"));
-            assert!(again, "{f:?}");
-        }
-        assert!(!failed(&Failed::Raised).1);
     }
 }

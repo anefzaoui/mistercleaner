@@ -6,7 +6,7 @@ use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Vec2};
 use super::super::{Clean, custom};
 use super::*;
 use crate::cleaning::clean::demo::{Demo, State};
-use crate::cleaning::clean::{Cleaner, News, Of, Progress};
+use crate::cleaning::clean::{Cleaner, CutFile, News, Of, Progress};
 use crate::cleaning::task::Selected;
 use crate::pages::PageState;
 use crate::text::Seen;
@@ -21,41 +21,41 @@ struct Counting {
 }
 
 impl Cleaner for Counting {
-    fn look(&mut self, items: Vec<Selected>) {
+    fn look(&mut self, order: u64, items: Vec<Selected>) {
         self.looks.set(self.looks.get() + 1);
-        self.demo.look(items);
+        self.demo.look(order, items);
     }
 
-    fn news(&mut self) -> Option<News> {
+    fn news(&mut self) -> Option<(u64, News)> {
         self.demo.news()
     }
 
-    fn clean(&mut self, how: How) {
-        self.demo.clean(how);
+    fn clean(&mut self, order: u64, look: u64, how: How) {
+        self.demo.clean(order, look, how);
     }
 
-    fn stop(&mut self) {
-        self.demo.stop();
+    fn stop(&mut self, order: u64) {
+        self.demo.stop(order);
     }
 
-    fn undo(&mut self, cleans: Vec<u64>) {
-        self.demo.undo(cleans);
+    fn undo(&mut self, order: u64, cleans: Vec<u64>) {
+        self.demo.undo(order, cleans);
     }
 
-    fn put_back_anyway(&mut self, cleans: Vec<u64>) {
-        self.demo.put_back_anyway(cleans);
+    fn put_back_anyway(&mut self, order: u64, files: Vec<CutFile>) {
+        self.demo.put_back_anyway(order, files);
     }
 
-    fn delete_for_good(&mut self, cleans: Vec<u64>) {
-        self.demo.delete_for_good(cleans);
+    fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>) {
+        self.demo.delete_for_good(order, cleans);
     }
 
-    fn ask_past(&mut self) {
-        self.demo.ask_past();
+    fn ask_past(&mut self, order: u64) {
+        self.demo.ask_past(order);
     }
 
-    fn ask_files(&mut self, of: Of) {
-        self.demo.ask_files(of);
+    fn ask_files(&mut self, order: u64, of: Of) {
+        self.demo.ask_files(order, of);
     }
 
     fn progress(&self) -> Option<Progress> {
@@ -86,16 +86,16 @@ impl Harness {
         let ctx = Context::default();
         ctx.enable_accesskit();
         let looks = std::rc::Rc::default();
-        let mut cleaner = Counting {
+        let cleaner = Counting {
             demo: Demo::new(state),
             looks: std::rc::Rc::clone(&looks),
         };
-        cleaner.look(Vec::new());
         let mut st = PageState {
             custom_started: true,
             ..PageState::default()
         };
         st.clean = Clean::with(Box::new(cleaner));
+        st.clean.look(Vec::new());
         let mut h = Harness {
             ctx,
             st,
@@ -361,7 +361,7 @@ fn a_remembered_answer_is_shown_and_not_carried_out() {
 #[test]
 fn a_remembered_delete_is_nothing_where_it_cannot_be_done() {
     let looked = Looked::default();
-    let q = Question::new(looked, Can { delete_now: false }, How::DeleteNow);
+    let q = Question::new(1, looked, Can { delete_now: false }, How::DeleteNow);
     assert_eq!(q.how, How::Keep);
 }
 
@@ -410,7 +410,7 @@ fn a_reader_has_the_whole_question() {
     assert!(d.is_modal());
     let all = d.description().expect("a description");
     for part in [
-        "Until 30 December.",
+        "The space is freed only when they are deleted for good.",
         "You lose: Chrome history, Chrome cookies and 4 more",
         "Stays: Firefox is open: its files will be left (23 files, 90 MB). Close it to clean them too.",
         "Also: 18 registry entries.",

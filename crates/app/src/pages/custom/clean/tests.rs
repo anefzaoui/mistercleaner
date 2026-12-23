@@ -8,8 +8,8 @@ use egui::{Context, Event, PointerButton, Pos2, RawInput, Vec2};
 
 use super::super::custom;
 use super::*;
-use crate::cleaning::clean::Can;
 use crate::cleaning::clean::demo::{Demo, Order, State};
+use crate::cleaning::clean::{Can, Failed, PastState};
 use crate::pages::PageState;
 use crate::text::Seen;
 
@@ -17,34 +17,34 @@ use crate::text::Seen;
 struct Shared(Rc<RefCell<Demo>>);
 
 impl Cleaner for Shared {
-    fn look(&mut self, items: Vec<Selected>) {
-        self.0.borrow_mut().look(items);
+    fn look(&mut self, order: u64, items: Vec<Selected>) {
+        self.0.borrow_mut().look(order, items);
     }
-    fn clean(&mut self, how: How) {
-        self.0.borrow_mut().clean(how);
+    fn clean(&mut self, order: u64, look: u64, how: How) {
+        self.0.borrow_mut().clean(order, look, how);
     }
-    fn stop(&mut self) {
-        self.0.borrow_mut().stop();
+    fn stop(&mut self, order: u64) {
+        self.0.borrow_mut().stop(order);
     }
-    fn undo(&mut self, cleans: Vec<u64>) {
-        self.0.borrow_mut().undo(cleans);
+    fn undo(&mut self, order: u64, cleans: Vec<u64>) {
+        self.0.borrow_mut().undo(order, cleans);
     }
-    fn put_back_anyway(&mut self, cleans: Vec<u64>) {
-        self.0.borrow_mut().put_back_anyway(cleans);
+    fn put_back_anyway(&mut self, order: u64, files: Vec<CutFile>) {
+        self.0.borrow_mut().put_back_anyway(order, files);
     }
-    fn delete_for_good(&mut self, cleans: Vec<u64>) {
-        self.0.borrow_mut().delete_for_good(cleans);
+    fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>) {
+        self.0.borrow_mut().delete_for_good(order, cleans);
     }
-    fn ask_past(&mut self) {
-        self.0.borrow_mut().ask_past();
+    fn ask_past(&mut self, order: u64) {
+        self.0.borrow_mut().ask_past(order);
     }
-    fn ask_files(&mut self, of: Of) {
-        self.0.borrow_mut().ask_files(of);
+    fn ask_files(&mut self, order: u64, of: Of) {
+        self.0.borrow_mut().ask_files(order, of);
     }
     fn progress(&self) -> Option<Progress> {
         self.0.borrow().progress()
     }
-    fn news(&mut self) -> Option<News> {
+    fn news(&mut self) -> Option<(u64, News)> {
         self.0.borrow_mut().news()
     }
     fn can(&self) -> Can {
@@ -98,7 +98,15 @@ impl Harness {
         }
     }
 
-    fn frame(&mut self, events: Vec<Event>) {
+    fn frame(&mut self, mut events: Vec<Event>) {
+        // What is held comes in an event of its own, as from winit.
+        let held = events.iter().find_map(|e| match e {
+            Event::PointerButton { modifiers, .. } | Event::Key { modifiers, .. } => {
+                Some(*modifiers)
+            }
+            _ => None,
+        });
+        events.insert(0, Event::ModifiersChanged(held.unwrap_or_default()));
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, WINDOW)),
             events,
@@ -146,9 +154,57 @@ impl Harness {
         self.settle();
     }
 
+    /// The button of this name that can be pressed.
     fn button(&self, name: &str) -> Option<&Node> {
         let mut all = self.nodes.iter();
-        all.find(|n| n.role() == Role::Button && n.label() == Some(name))
+        all.find(|n| n.role() == Role::Button && n.label() == Some(name) && !n.is_disabled())
+    }
+
+    fn buttons<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Node> {
+        let named = move |n: &&Node| n.role() == Role::Button && n.label() == Some(name);
+        self.nodes.iter().filter(named)
+    }
+
+    /// It is there, and off.
+    fn off(&self, name: &str) -> bool {
+        let mut all = self.buttons(name).peekable();
+        all.peek().is_some() && all.all(|n| n.is_disabled())
+    }
+
+    /// Presses `button` so many times at `text`, the last one drawn: a menu is over the page.
+    fn press_on(&mut self, text: &str, button: PointerButton, modifiers: Modifiers, times: usize) {
+        let found = self.drawn.iter().rev().find(|d| d.text == text);
+        let pos = found.unwrap_or_else(|| panic!("no {text:?}")).pos + vec2(2.0, 6.0);
+        // As long after the last click as a person takes: egui counts quick ones together,
+        // wherever they were.
+        for _ in 0..30 {
+            self.frame(vec![]);
+        }
+        self.frame(vec![Event::PointerMoved(pos)]);
+        for _ in 0..times {
+            for pressed in [true, false] {
+                self.frame(vec![Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers,
+                }]);
+            }
+        }
+        self.frame(vec![Event::PointerGone]);
+        self.settle();
+    }
+
+    /// The menu's `command` for the row with `text`.
+    fn menu(&mut self, text: &str, command: &str) {
+        self.press_on(text, PointerButton::Secondary, Modifiers::NONE, 1);
+        self.press_on(command, PointerButton::Primary, Modifiers::NONE, 1);
+    }
+
+    /// Lets the stand-in's waiting answer `n` through.
+    fn answer(&mut self, n: usize) {
+        self.demo.borrow_mut().answer(n);
+        self.settle();
     }
 
     fn click(&mut self, name: &str) {
@@ -224,7 +280,7 @@ fn cancelling_the_look_cleans_nothing() {
     h.click("Cancel");
     assert_eq!(h.st.clean.view, View::Analyze);
     assert_eq!(h.orders().last(), Some(&Order::Stop));
-    assert!(!h.orders().iter().any(|o| matches!(o, Order::Clean(_))));
+    assert!(!h.orders().iter().any(|o| matches!(o, Order::Clean(..))));
 }
 
 /// The result names what went and what stayed, and says that no space is free yet; Undo there
@@ -278,10 +334,11 @@ fn what_was_deleted_offers_no_undo() {
 /// Enter alone deletes nothing.
 #[test]
 fn deleting_for_good_asks_every_time() {
-    let mut h = Harness::at(State::Result);
-    let files = h.st.clean.last.as_ref().expect("a clean").all.files;
-    let (title, button) = words::delete_question(files);
-    assert!(title.contains(&super::super::count_text(files)), "{title}");
+    let mut h = Harness::fresh(State::Past);
+    h.click("Past cleans");
+    h.click_text("212");
+    let (title, button) = words::delete_question(212, 1);
+    assert!(title.contains("212"), "{title}");
     for _ in 0..2 {
         h.click("Delete for good now");
         h.says(&title);
@@ -295,7 +352,8 @@ fn deleting_for_good_asks_every_time() {
     }
     h.click("Delete for good now");
     h.click(&button);
-    assert!(h.orders().contains(&Order::Delete(vec![9])));
+    assert!(h.orders().contains(&Order::Delete(vec![5])));
+    h.says("Deleted: 212 files, about 96 MB freed.");
 }
 
 /// The earlier cleans: only those that still keep files can be undone or deleted.
@@ -303,9 +361,13 @@ fn deleting_for_good_asks_every_time() {
 fn only_cleans_that_keep_files_can_be_undone() {
     let mut h = Harness::fresh(State::Past);
     h.click("Past cleans");
-    assert!(h.button("Undo").is_none(), "nothing is selected");
-    h.click_text(&words::state(crate::cleaning::clean::PastState::Deleted));
-    assert!(h.button("Undo").is_none(), "its files are gone");
+    let off = |h: &Harness| h.off("Undo") && h.off("Delete for good now");
+    assert!(off(&h), "nothing is selected");
+    let note = "Select a clean to undo it or to delete its files for good.";
+    let told = |h: &Harness| h.nodes.iter().any(|n| n.value() == Some(note));
+    assert!(told(&h), "a reader has it too");
+    h.click_text(&words::state(PastState::Deleted));
+    assert!(off(&h) && told(&h), "its files are gone");
     h.click_text("212");
     assert!(h.button("Delete for good now").is_some());
     h.click("Undo");
@@ -321,7 +383,7 @@ fn a_selected_clean_has_its_buttons() {
     for name in ["Back", "Undo", "Delete for good now"] {
         assert!(h.button(name).is_some(), "{name}");
     }
-    h.says("This frees about 96 MB.");
+    h.says("Deleting the 212 kept files frees about 96 MB.");
 }
 
 /// Of a clean that was partly undone, only what is still kept can be deleted, and only that much
@@ -331,7 +393,7 @@ fn a_partly_undone_clean_frees_only_what_it_keeps() {
     let mut h = Harness::fresh(State::Past);
     h.click("Past cleans");
     h.click_text("1,120");
-    h.says("This frees about 7.0 MB.");
+    h.says("Deleting the 12 kept files frees about 7.0 MB.");
     h.click("Delete for good now");
     h.says("Delete 12 kept files for good?");
     h.click("Delete 12 files");
@@ -347,13 +409,293 @@ fn what_was_cut_off_can_be_put_back_anyway() {
     h = Harness::at(State::Cut);
     h.says("the kept copy is whole");
     h.click("Put back anyway");
-    h.says("What was written there since then is replaced.");
+    h.says("This file is replaced by it");
+    assert!(
+        h.said().replace('\n', "").contains("state-1.db"),
+        "it is named"
+    );
     h.press(Key::Enter);
-    let anyway = Order::Anyway(vec![9]);
+    let anyway = Order::Anyway(vec![1]);
     assert!(!h.orders().contains(&anyway), "Enter alone does nothing");
     h.click(&words::anyway_question(1).1);
     assert!(h.orders().contains(&anyway));
     assert!(h.button("Put back anyway").is_none());
+    // The eleven with a newer file in their place weren't named, and stay.
+    h.says("partly undone: 11 files are still kept");
+}
+
+/// Five files are named and the others are one press away; exactly those named are ordered.
+#[test]
+fn many_files_that_were_cut_off_can_all_be_read() {
+    let mut h = Harness::at(State::CutMany);
+    let names = |h: &Harness| {
+        (1..=9)
+            .filter(|n| h.said().contains(&format!("state-{n}.db")))
+            .count()
+    };
+    assert_eq!(names(&h), 5);
+    h.click("and 2 more");
+    assert_eq!(names(&h), 7);
+    assert!(h.button("and 2 more").is_none());
+    h.click(&words::anyway_question(7).1);
+    assert!(h.orders().contains(&Order::Anyway((1..=7).collect())));
+}
+
+/// Enter and a double-click on a clean show its files.
+#[test]
+fn a_clean_opens_with_enter_and_a_double_click() {
+    let opened = Order::Files(Of::Clean(5));
+    let mut h = Harness::fresh(State::Past);
+    h.click("Past cleans");
+    h.click_text("212");
+    assert!(!h.orders().contains(&opened));
+    h.press(Key::Enter);
+    assert!(h.orders().contains(&opened));
+    let mut h = Harness::fresh(State::Past);
+    h.click("Past cleans");
+    h.press_on("212", PointerButton::Primary, Modifiers::NONE, 2);
+    assert!(h.orders().contains(&opened));
+}
+
+/// The menu does the same as the buttons.
+#[test]
+fn the_menu_shows_files_undoes_and_deletes() {
+    let mut h = Harness::fresh(State::Past);
+    h.click("Past cleans");
+    h.menu("212", "Show files");
+    assert!(h.orders().contains(&Order::Files(Of::Clean(5))));
+    h.press(Key::Backspace);
+    h.menu("88", "Delete for good now");
+    h.says("Delete 88 kept files for good?");
+    h.press(Key::Escape);
+    h.menu("212", "Undo");
+    assert!(h.orders().contains(&Order::Undo(vec![5])));
+}
+
+/// Several cleans at once: the buttons are for all of them that keep files, and the question
+/// counts the cleans and the files.
+#[test]
+fn several_cleans_go_together() {
+    let mut h = Harness::fresh(State::Past);
+    h.click("Past cleans");
+    h.click_text("212");
+    for files in ["88", "2,004"] {
+        h.press_on(
+            files,
+            PointerButton::Primary,
+            Modifiers::CTRL | Modifiers::COMMAND,
+            1,
+        );
+    }
+    h.says("Deleting the 300 kept files frees about 110 MB.");
+    h.click("Delete for good now");
+    h.says("Delete 300 kept files of 2 cleans for good?");
+    h.press(Key::Escape);
+    h.click("Undo");
+    assert!(h.orders().contains(&Order::Undo(vec![5, 3])));
+    h.says("Undone: 300 files are back");
+}
+
+/// With the keys alone: down the list, then Shift+Tab back to Undo.
+#[test]
+fn undo_is_reached_with_the_keys() {
+    let mut h = Harness::fresh(State::Past);
+    h.click("Past cleans");
+    h.click_text("212");
+    let undo = Some(small_id("Undo"));
+    let mut tabs = 0;
+    while h.ctx.memory(|m| m.focused()) != undo {
+        h.press(Key::Tab);
+        tabs += 1;
+        assert!(tabs < 40, "Tab never reaches it");
+    }
+    h.press(Key::Enter);
+    assert!(h.orders().contains(&Order::Undo(vec![5])));
+}
+
+/// The files of one clean never stand under the title of another, however late they come.
+#[test]
+fn a_late_list_of_files_is_dropped() {
+    let mut h = Harness::fresh(State::Past);
+    h.click("Past cleans");
+    h.demo.borrow_mut().late = true;
+    h.menu("212", "Show files");
+    h.press(Key::Backspace);
+    h.menu("88", "Show files");
+    h.says("Reading the list of files...");
+    // The first one's.
+    h.answer(0);
+    h.says("Reading the list of files...");
+    assert!(!h.said().contains("clean-5"));
+    h.answer(0);
+    h.says("clean-3");
+}
+
+/// After an undo the old list takes no orders until the new one is there.
+#[test]
+fn an_old_list_takes_no_orders() {
+    let mut h = Harness::at(State::Selected);
+    h.demo.borrow_mut().late = true;
+    h.click("Undo");
+    assert!(h.st.clean.waits(), "it is drawn again by itself");
+    h.answer(0);
+    h.says("Undone: 212 files are back");
+    h.says("Reading the list of cleans...");
+    assert!(h.off("Undo") && h.off("Delete for good now"));
+    let before = h.orders();
+    h.st.clean.act(Act::Undo(vec![5]));
+    h.st.clean.act(Act::AskDelete(vec![5]));
+    assert_eq!(h.orders(), before);
+    assert!(h.st.clean.confirm.is_none());
+    h.answer(0);
+    assert!(!h.st.clean.waits());
+    h.click_text("88");
+    assert!(h.button("Undo").is_some());
+}
+
+/// A question that is open when the list changes asks about the list as it is, or not at all.
+#[test]
+fn a_question_follows_the_list() {
+    let mut h = Harness::at(State::DeleteKept);
+    let list = |h: &mut Harness, state| {
+        let mut past = h.st.clean.past.clone();
+        past[0].state = state;
+        h.st.clean.ask_past();
+        // The stand-in's own answer first, then the changed one in its place.
+        let mut demo = h.demo.borrow_mut();
+        demo.waiting.pop();
+        let order = h.st.clean.past_asked;
+        demo.waiting.push((order, News::Past(past)));
+    };
+    h.demo.borrow_mut().late = true;
+    let partly = PastState::PartlyUndone {
+        files: 12,
+        bytes: 4096,
+    };
+    list(&mut h, partly);
+    h.answer(0);
+    h.says("Delete 12 kept files for good?");
+    list(&mut h, PastState::Undone);
+    h.answer(0);
+    assert!(h.st.clean.confirm.is_none());
+}
+
+/// An order that fails as a whole says why, and leaves the list usable.
+#[test]
+fn a_failed_undo_can_be_tried_again() {
+    let mut h = Harness::at(State::UndoFailed);
+    h.says("Nothing was changed");
+    assert!(!h.st.clean.waits());
+    h.click_text("212");
+    h.click("Undo");
+    let undos = h
+        .orders()
+        .iter()
+        .filter(|o| matches!(o, Order::Undo(_)))
+        .count();
+    assert_eq!(undos, 2);
+}
+
+/// The list can't be read after an undo or a deletion: what was done is still said, the old list
+/// is gone and takes no orders, and Past cleans asks again.
+#[test]
+fn a_list_that_cannot_be_read_keeps_what_was_done() {
+    for (press, done) in [
+        ("Undo", "Undone: 212 files are back"),
+        ("Delete for good now", "Deleted: 212 files"),
+    ] {
+        let mut h = Harness::fresh(State::Unread);
+        h.click("Past cleans");
+        h.click_text("212");
+        h.click(press);
+        if press != "Undo" {
+            h.click(&words::delete_question(212, 1).1);
+        }
+        h.says(done);
+        h.says("The list of cleans couldn't be read.");
+        assert!(!h.said().contains("Nothing was changed"), "{press}");
+        assert!(!h.said().contains("can be undone"), "{press}: the old list");
+        assert!(h.off("Undo") && h.off("Delete for good now"), "{press}");
+        assert!(!h.st.clean.waits());
+        let before = h.orders();
+        h.st.clean.act(Act::Undo(vec![3]));
+        h.st.clean.act(Act::AskDelete(vec![3]));
+        assert_eq!(h.orders(), before, "{press}");
+        assert!(h.st.clean.confirm.is_none());
+        h.click("Past cleans");
+        h.says(done);
+        h.click_text("88");
+        assert!(h.button("Undo").is_some() && h.button("Delete for good now").is_some());
+    }
+}
+
+/// While the list is asked for again its button stays, and asks once: the keys keep their place.
+#[test]
+fn the_button_stays_while_the_list_is_asked_for_again() {
+    let mut h = Harness::fresh(State::Unread);
+    h.click("Past cleans");
+    h.click_text("212");
+    h.click("Undo");
+    h.says("The list of cleans couldn't be read.");
+    h.demo.borrow_mut().late = true;
+    h.click("Past cleans");
+    h.says("Reading the list of cleans...");
+    let asked = h.orders();
+    h.click("Past cleans");
+    assert_eq!(h.orders(), asked, "one is on its way");
+    h.click("Back");
+    assert!(h.button("Past cleans").is_some());
+    h.answer(0);
+    h.click("Past cleans");
+    h.says("can be undone");
+}
+
+/// The first list that can't be read: the button is there, and asks again.
+#[test]
+fn a_first_list_that_cannot_be_read_is_asked_for_again() {
+    let mut h = Harness::fresh(State::Past);
+    h.demo.borrow_mut().late = true;
+    h.st.clean.past.clear();
+    h.st.clean.ask_past();
+    {
+        let mut demo = h.demo.borrow_mut();
+        demo.waiting.pop();
+        let order = h.st.clean.past_asked;
+        demo.waiting.push((order, News::Failed(Failed::Busy)));
+    }
+    h.answer(0);
+    h.demo.borrow_mut().late = false;
+    h.click("Past cleans");
+    h.says("can be undone");
+}
+
+/// An undo that ended early never says that nothing was changed, and the list is read again.
+#[test]
+fn an_undo_that_ended_early_says_so() {
+    let mut h = Harness::at(State::Unfinished);
+    h.says("This couldn't be finished.");
+    assert!(!h.said().contains("Nothing was changed"));
+    h.says("partly undone: 106 files are still kept");
+    assert!(!h.st.clean.waits());
+    h.click_text("212");
+    h.says("Deleting the 106 kept files");
+}
+
+/// Files that can't be read lead back to the list, which is still true.
+#[test]
+fn files_that_cannot_be_read_say_so() {
+    let mut h = Harness::fresh(State::Past);
+    h.click("Past cleans");
+    h.demo.borrow_mut().late = true;
+    h.menu("212", "Show files");
+    let order = h.demo.borrow_mut().waiting.pop().expect("the order").0;
+    let failed = (order, News::Failed(Failed::InUse));
+    h.demo.borrow_mut().waiting.push(failed);
+    h.answer(0);
+    h.says("The files of this clean couldn't be read.");
+    assert!(!h.said().contains("Nothing was changed"));
+    h.click_text("88");
+    assert!(h.button("Undo").is_some());
 }
 
 /// Without an earlier clean there is no button for them.
@@ -376,9 +718,9 @@ fn past_cleans_shows_only_when_there_are_any() {
 fn an_undo_shows_how_far_it_is() {
     let h = Harness::at(State::PuttingBack);
     h.says("Putting files back...");
-    h.says("127 of 403 files.");
+    h.says("127 of 212 files.");
     let bar = h.nodes.iter().find(|n| n.role() == Role::ProgressIndicator);
-    assert_eq!(bar.expect("a bar").numeric_value(), Some(31.0));
+    assert_eq!(bar.expect("a bar").numeric_value(), Some(59.0));
     for name in ["Analyze", "Past cleans", "Run Cleaner"] {
         assert!(h.button(name).is_none(), "{name}");
     }
@@ -396,7 +738,7 @@ fn the_files_of_a_clean_lead_back_to_the_list() {
     h.press(Key::Backspace);
     assert!(h.st.clean.files.is_none());
     assert!(matches!(h.st.clean.view, View::Past { .. }));
-    h.says("can be undone until 28 December");
+    h.says("can be undone");
     h.press(Key::Backspace);
     assert_eq!(h.st.clean.view, View::Analyze);
 }
@@ -476,7 +818,7 @@ fn an_answer_closes_the_box_at_once() {
             let yes = match state {
                 State::Question => "Clean 412 files".into(),
                 State::Cut => words::anyway_question(1).1,
-                _ => words::delete_question(403).1,
+                _ => words::delete_question(212, 1).1,
             };
             let name = if cancel { "Cancel" } else { &yes };
             let b = h
@@ -503,6 +845,136 @@ fn an_answer_closes_the_box_at_once() {
             assert!(!boxed(&h), "{state:?} {name}");
         }
     }
+}
+
+/// Waiting answers come one by one, as `h.answer` lets them.
+fn late(h: &Harness) {
+    h.demo.borrow_mut().late = true;
+}
+
+/// The clean is ordered by the number of the look the person said yes to, the newest one.
+#[test]
+fn a_clean_names_the_look_that_was_asked_about() {
+    let mut h = Harness::at(State::Question);
+    let look = |h: &Harness| h.st.clean.question.as_ref().expect("a question").look;
+    let first = look(&h);
+    h.click("Look again");
+    let second = look(&h);
+    assert!(second > first, "{first} {second}");
+    let button = {
+        let mut all = h.nodes.iter().filter(|n| n.role() == Role::Button);
+        let clean = |n: &&Node| n.label().is_some_and(|l| l.starts_with("Clean "));
+        all.find(clean).and_then(|n| n.label()).expect("its button")
+    }
+    .to_string();
+    h.click(&button);
+    let cleans: Vec<Order> = h.orders();
+    let cleans: Vec<&Order> = cleans
+        .iter()
+        .filter(|o| matches!(o, Order::Clean(..)))
+        .collect();
+    assert_eq!(cleans, [&Order::Clean(second, How::Keep)]);
+}
+
+/// A look that was cancelled asks nothing any more, also when its answer was on its way already.
+#[test]
+fn a_cancelled_look_never_asks() {
+    let mut h = Harness::fresh(State::Question);
+    late(&h);
+    h.click("Run Cleaner");
+    let old = h.demo.borrow_mut().waiting.remove(0);
+    h.click("Cancel");
+    h.click("Run Cleaner");
+    h.demo.borrow_mut().waiting.insert(0, old);
+    h.answer(0);
+    assert!(h.st.clean.question.is_none(), "the first look's answer");
+    assert_eq!(h.st.clean.view, View::Checking);
+    h.answer(0);
+    assert!(h.st.clean.question.is_some());
+}
+
+/// Looked at again from the question: it is drawn again by itself, and its answer, late, belongs to
+/// a question that was cancelled meanwhile no more.
+#[test]
+fn looking_again_waits_for_its_own_answer() {
+    let mut h = Harness::at(State::Question);
+    late(&h);
+    h.click("Look again");
+    assert!(h.st.clean.waits());
+    let answer = h.demo.borrow_mut().waiting.remove(0);
+    h.click("Cancel");
+    h.demo.borrow_mut().waiting.push(answer);
+    h.answer(0);
+    assert!(h.st.clean.question.is_none() && !h.st.clean.waits());
+}
+
+/// A clean that ended and nobody knows how far it came: never "nothing was changed", and no second
+/// try before the person has seen the list.
+#[test]
+fn a_clean_that_was_not_finished_says_so() {
+    let h = Harness::at(State::CleanUnfinished);
+    h.says("This couldn't be finished.");
+    assert!(!h.said().contains("Nothing was changed"));
+    assert!(h.button("Try again").is_none());
+    assert_eq!(
+        h.orders().last(),
+        Some(&Order::Past),
+        "the list is read again"
+    );
+    assert!(h.button("Run Cleaner").is_some() && h.button("Past cleans").is_some());
+}
+
+/// A result is undone or deleted only once the list of the earlier cleans has it.
+#[test]
+fn a_result_waits_for_the_list() {
+    let mut h = Harness::at(State::Question);
+    late(&h);
+    h.click("Clean 412 files");
+    h.answer(0);
+    h.says("Reading the list of cleans...");
+    assert!(h.off("Undo") && h.off("Delete for good now"));
+    let order = h.demo.borrow_mut().waiting.remove(0).0;
+    let failed = (order, News::Failed(Failed::InUse));
+    h.demo.borrow_mut().waiting.push(failed);
+    h.answer(0);
+    h.says("Kept, so you can undo.");
+    h.says("The list of cleans couldn't be read.");
+    assert!(h.off("Undo") && !h.said().contains("Nothing was changed"));
+    h.demo.borrow_mut().late = false;
+    h.click("Past cleans");
+    h.click("Back");
+    h.click("Undo");
+    assert!(h.orders().contains(&Order::Undo(vec![9])));
+}
+
+/// Deleting the files of the clean just done asks as everywhere, with its own numbers.
+#[test]
+fn a_result_asks_before_it_is_deleted() {
+    let mut h = Harness::at(State::Result);
+    let files = h.st.clean.last.as_ref().expect("a clean").all.files;
+    let (title, button) = words::delete_question(files, 1);
+    h.click("Delete for good now");
+    h.says(&title);
+    h.press(Key::Enter);
+    assert!(!h.orders().iter().any(|o| matches!(o, Order::Delete(_))));
+    h.click(&button);
+    assert!(h.orders().contains(&Order::Delete(vec![9])));
+}
+
+/// The files of an item that can't be read say so over the result, which is still there after.
+#[test]
+fn an_items_files_that_cannot_be_read_keep_the_result() {
+    let mut h = Harness::at(State::Result);
+    late(&h);
+    h.st.clean.act(Act::Files(Of::Item(0), "An item".into()));
+    let order = h.demo.borrow_mut().waiting.remove(0).0;
+    let failed = (order, News::Failed(Failed::InUse));
+    h.demo.borrow_mut().waiting.push(failed);
+    h.answer(0);
+    h.says("couldn't be read");
+    assert!(!h.said().contains("Nothing was changed") && !h.st.clean.waits());
+    h.click("Back");
+    h.says("Kept, so you can undo.");
 }
 
 /// What failed says so and can be tried again.
