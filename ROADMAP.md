@@ -91,6 +91,7 @@ changelog says.
     - ✅ The weekly secret scan of the history passes again: the made-up paths in old commits accepted one by one, anything else still fails ([#144](https://github.com/anefzaoui/mistercleaner/issues/144))
     - ✅ A pull request's check reads each of its commits for secrets and paths into user folders, also what a later one takes out ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
     - ✅ That check reads the commits' messages too, and never falls back on the pull request's own copy of the script ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
+    - ✅ It reads each commit as git stores it, the author's name included, and every line whatever characters it holds ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
 - 🔄 The change engine: preview, restore point, journal and exact undo for every change ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
   - ✅ The engine, tested against a simulated Windows (the app doesn't use it yet)
   - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal
