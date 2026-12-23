@@ -1688,6 +1688,8 @@ fn the_registry_views_are_asked_of_windows() {
 
 /// What a [`Probe`] calls before a change to files: the method's name and its first path.
 type Hook = Box<dyn FnMut(&str, &Path)>;
+/// Which part of a key an import makes first, if it is to be made in two steps.
+type Half = Box<dyn Fn(&RegKey, &RegTree) -> Option<RegTree>>;
 
 /// The system under test with a hook before each change to files (another program's step in
 /// between, or the moment a crash test's process is killed), and restore points either real
@@ -1695,6 +1697,8 @@ type Hook = Box<dyn FnMut(&str, &Path)>;
 pub(super) struct Probe {
     pub(super) sys: Win32System,
     pub(super) hook: Option<Hook>,
+    /// An import made in two steps, with the hook called in between: what a power cut leaves of one.
+    pub(super) half: Option<Half>,
     pub(super) points: bool,
     /// What a held item is given in place of [`HELD_SECURITY`] where the tests don't run
     /// elevated (only an administrator may make the Administrators an item's owner): the same
@@ -1709,6 +1713,7 @@ impl Probe {
         Probe {
             sys,
             hook: None,
+            half: None,
             points: false,
             held_as: (!elevated).then(|| {
                 format!("O:{sid}G:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
@@ -1761,11 +1766,18 @@ impl System for Probe {
     }
     fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree, new: bool) -> SysResult<()> {
         self.before("reg_import_key", Path::new(&key.path));
+        if let Some(half) = self.half.as_ref().and_then(|half| half(key, tree)) {
+            self.sys.reg_import_key(key, &half, new)?;
+            self.before("reg_import_key is half made", Path::new(&key.path));
+            return self.sys.reg_import_key(key, tree, false);
+        }
         self.sys.reg_import_key(key, tree, new)
     }
     fn reg_flush(&mut self, key: &RegKey) -> SysResult<()> {
         self.before("reg_flush", Path::new(&key.path));
-        self.sys.reg_flush(key)
+        let flushed = self.sys.reg_flush(key);
+        self.before("reg_flush is done", Path::new(&key.path));
+        flushed
     }
     fn secure_dir(&mut self, path: &Path) -> SysResult<()> {
         self.sys.secure_dir(path)
