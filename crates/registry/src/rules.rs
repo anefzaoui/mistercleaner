@@ -2,10 +2,9 @@
 
 use mcl_changes::{NamedValue, RegKey, RegRoot, RegTree, RegValue, RegView};
 
-use crate::text::{
-    folder_of, icon_file, low, may_mean_another, number, program_path, text, unquoted, within,
-};
-use crate::{Check, Doubt, Entry, Finding, Listed, Pc, Progress, Report, There, Unread};
+use crate::proof::{Judge, Named, folders, only_path};
+use crate::text::{number, text, unquoted};
+use crate::{Check, Doubt, Entry, Finding, Listed, Pc, Progress, Report, Unread};
 
 const CURRENT: &str = r"Software\Microsoft\Windows\CurrentVersion";
 const CLASSES: &str = r"Software\Classes";
@@ -129,10 +128,11 @@ fn judge_value(
     value: RegValue,
     pc: &dyn Pc,
 ) -> Option<Finding> {
+    let judge = judge(&key, pc);
     let (data, doubt) = match check {
-        Check::SharedDlls => shared_dll(&name, &value, pc),
-        Check::Startup => startup(&value, pc),
-        Check::MuiCache => mui_cache(&name, pc),
+        Check::SharedDlls => shared_dll(&name, &value, &judge),
+        Check::Startup => startup(&value, &judge),
+        Check::MuiCache => mui_cache(&name, &judge),
         Check::FileExtensions | Check::Applications | Check::AppPaths => None,
     }?;
     Some(Finding {
@@ -151,8 +151,8 @@ fn judge_key(
 ) -> Result<Option<Finding>, Unread> {
     let found = match check {
         Check::FileExtensions => extension(&key, &tree, pc)?,
-        Check::Applications => application(&key, &tree, pc),
-        Check::AppPaths => app_path(&tree, pc),
+        Check::Applications => application(&key, &tree, &judge(&key, pc)),
+        Check::AppPaths => app_path(&tree, &judge(&key, pc)),
         Check::SharedDlls | Check::Startup | Check::MuiCache => None,
     };
     Ok(found.map(|(data, doubt)| Finding {
@@ -166,30 +166,48 @@ fn judge_key(
 /// What an entry names, and what speaks against ticking it.
 type Found = (String, Option<Doubt>);
 
+fn judge<'a>(key: &RegKey, pc: &'a dyn Pc) -> Judge<'a> {
+    Judge {
+        pc,
+        everyones: key.root != RegRoot::CurrentUser,
+    }
+}
+
+/// The doubt about an entry that is named by a path; none at all when it isn't one to list.
+fn kept_by_path(path: &str, judge: &Judge) -> Option<Option<Doubt>> {
+    // Windows fills in no variable in a name.
+    let more = path.contains('%').then_some(Doubt::NotUnderstood);
+    let more: Vec<Doubt> = more.into_iter().collect();
+    judge.decide(&[Named::path(path)], None, &more).ok()
+}
+
 /// A counter for a file: the value's name is the path, its data the count.
-fn shared_dll(name: &str, value: &RegValue, pc: &dyn Pc) -> Option<Found> {
+fn shared_dll(name: &str, value: &RegValue, judge: &Judge) -> Option<Found> {
     number(value)?;
-    missing(name, pc).then(|| (name.to_owned(), doubt(name, pc)))
+    let doubt = kept_by_path(name, judge)?;
+    Some((name.to_owned(), doubt))
 }
 
 /// A command line that Windows starts at each sign-in.
-fn startup(value: &RegValue, pc: &dyn Pc) -> Option<Found> {
+fn startup(value: &RegValue, judge: &Judge) -> Option<Found> {
     let command = text(value)?;
-    let gone = all_missing(&command, pc, |c| pc.program(c));
-    gone.then(|| {
-        let path = program_path(&command).unwrap_or(&command);
-        (command.clone(), doubt(path, pc))
-    })
+    if !judge.starts_nothing(&command) {
+        return None;
+    }
+    // For `rundll32` the library is missing, and it is there itself.
+    let doubt = judge.decide(&[Named::data(value)], Some(Doubt::InUse), &[]);
+    Some((command, doubt.ok()?))
 }
 
 /// A program's name, kept by its path.
-fn mui_cache(name: &str, pc: &dyn Pc) -> Option<Found> {
+fn mui_cache(name: &str, judge: &Judge) -> Option<Found> {
     // Windows 7 writes the path alone.
     let path = [".FriendlyAppName", ".ApplicationCompany"]
         .iter()
         .find_map(|end| name.strip_suffix(end))
         .unwrap_or(name);
-    missing(path, pc).then(|| (path.to_owned(), doubt(path, pc)))
+    let doubt = kept_by_path(path, judge)?;
+    Some((path.to_owned(), doubt))
 }
 
 fn is_extension(name: &str) -> bool {
@@ -222,20 +240,17 @@ fn extension(key: &RegKey, tree: &RegTree, pc: &dyn Pc) -> Result<Option<Found>,
     Ok(Some((format!("{ext} ({class})"), Some(Doubt::Harmless))))
 }
 
-/// An uninstall entry with nothing left to uninstall: its uninstaller, its folder and every other
-/// file it names are gone.
-fn application(key: &RegKey, tree: &RegTree, pc: &dyn Pc) -> Option<Found> {
-    let value = |name: &str| {
-        let mut all = tree.values.iter();
-        all.find(|v| v.name.eq_ignore_ascii_case(name))
-            .map(|v| &v.value)
-    };
-    // One that is there and isn't text can't be judged: the whole entry is left then.
-    let words = |name: &str| match value(name) {
-        None => Some(None),
-        Some(v) if v.data.iter().all(|b| *b == 0) => Some(None),
-        Some(v) => text(v).map(Some),
-    };
+/// The value `name` of a key, in any case.
+fn value_of<'a>(tree: &'a RegTree, name: &str) -> Option<&'a RegValue> {
+    let mut all = tree.values.iter();
+    all.find(|v| v.name.eq_ignore_ascii_case(name))
+        .map(|v| &v.value)
+}
+
+/// An uninstall entry with nothing left to uninstall: its uninstaller, that one's folder and
+/// everything else it names are gone.
+fn application(key: &RegKey, tree: &RegTree, judge: &Judge) -> Option<Found> {
+    let value = |name: &str| value_of(tree, name);
     let on = |name: &str| value(name).is_some_and(|v| number(v) != Some(0));
     // Parts of Windows or of another program, updates, and what Windows Installer keeps itself.
     let not_judged = on("SystemComponent")
@@ -247,35 +262,27 @@ fn application(key: &RegKey, tree: &RegTree, pc: &dyn Pc) -> Option<Found> {
     if not_judged {
         return None;
     }
-    let shown = words("DisplayName")??;
-    let uninstaller = words("UninstallString")??;
-    if !all_missing(&uninstaller, pc, |c| pc.program(c)) {
+    let shown = text(value("DisplayName")?)?;
+    let uninstaller = text(value("UninstallString")?)?;
+    if !judge.starts_nothing(&uninstaller) {
         return None;
     }
-    let path = pc.expand(&uninstaller);
-    let path = program_path(&path)?;
-    let folder = match words("InstallLocation")? {
-        Some(folder) => unquoted(&folder).to_owned(),
-        None => folder_of(path)?.to_owned(),
-    };
-    if !missing(&folder, pc) {
+    let mut named: Vec<Named> = tree.values.iter().map(Named::value).collect();
+    let located = value("InstallLocation").is_some_and(|v| !Named::data(v).paths.is_empty());
+    let folders = folders(&uninstaller, judge.pc);
+    if !located && folders.as_ref().is_none_or(Vec::is_empty) {
         return None;
     }
-    if let Some(icon) = words("DisplayIcon")?
-        && !missing(icon_file(&icon), pc)
-    {
-        return None;
+    named.extend(folders.iter().flatten().map(|f| Named::path(f)));
+    let mut more = Vec::new();
+    if !located {
+        // An installer may keep its uninstaller far from the program.
+        more.push(Doubt::NoFolder);
     }
-    for command in ["QuietUninstallString", "ModifyPath"] {
-        if let Some(command) = words(command)?
-            && !all_missing(&command, pc, |c| pc.program(c))
-        {
-            return None;
-        }
+    if !tree.subkeys.is_empty() {
+        more.push(Doubt::InUse);
     }
-    let part = (!tree.subkeys.is_empty()).then_some(Doubt::InUse);
-    let doubt = doubt(path, pc).or_else(|| doubt(&folder, pc)).or(part);
-    Some((shown, doubt))
+    Some((shown, judge.decide(&named, None, &more).ok()?))
 }
 
 /// A product code of Windows Installer: a GUID in braces and nothing else.
@@ -291,113 +298,26 @@ fn is_product_code(name: &str) -> bool {
 }
 
 /// A program's name that Windows leads to a file.
-fn app_path(tree: &RegTree, pc: &dyn Pc) -> Option<Found> {
-    let value = |name: &str| {
-        let mut all = tree.values.iter();
-        all.find(|v| v.name.eq_ignore_ascii_case(name))
-            .map(|v| &v.value)
-    };
+fn app_path(tree: &RegTree, judge: &Judge) -> Option<Found> {
     // Without one the entry only adds folders to the search path.
-    let path = text(value("")?)?;
+    let written = value_of(tree, "")?;
+    let path = text(written)?;
     let path = unquoted(&path);
+    let own = Named::data(written);
     // Windows adds the ending where it isn't written.
-    if !missing(path, pc) || !missing(&format!("{path}.exe"), pc) {
+    let mut asked = own.paths.iter().map(String::as_str).chain([path]);
+    if !asked.all(|p| judge.missing(p) && judge.missing(&format!("{p}.exe"))) {
         return None;
     }
-    let folders = value("Path").is_some_and(|v| match text(v) {
-        Some(list) => list
-            .split(';')
-            .map(unquoted)
-            .any(|dir| !dir.is_empty() && !missing(dir, pc)),
-        None => v.data.iter().any(|b| *b != 0),
-    });
-    let part = folders || !tree.subkeys.is_empty() || value("DropTarget").is_some();
-    let doubt = doubt(path, pc).or(part.then_some(Doubt::InUse));
+    let mut more = Vec::new();
+    if only_path(path).is_none() {
+        more.push(Doubt::NotUnderstood);
+    }
+    if !tree.subkeys.is_empty() {
+        more.push(Doubt::InUse);
+    }
+    // The folder it adds to the search path can still be used.
+    let named: Vec<Named> = tree.values.iter().map(Named::value).collect();
+    let doubt = judge.decide(&named, Some(Doubt::InUse), &more).ok()?;
     Some((path.to_owned(), doubt))
-}
-
-/// Whether nothing is at `path`, whatever folder its text can mean.
-fn missing(path: &str, pc: &dyn Pc) -> bool {
-    all_missing(path, pc, |p| pc.at(p))
-}
-
-/// Whether `ask` says missing to every spelling of `written`, a path or a command line. Text with
-/// a variable nobody knows isn't judged.
-fn all_missing(written: &str, pc: &dyn Pc, ask: impl Fn(&str) -> There) -> bool {
-    let mut spellings = vec![written.to_owned()];
-    if pc.two_views() {
-        // A 32-bit program means its own folders by these names.
-        for name in ["ProgramFiles", "CommonProgramFiles"] {
-            if let Some(other) = replaced(written, &format!("%{name}%"), &format!("%{name}(x86)%"))
-            {
-                spellings.push(other);
-            }
-        }
-    }
-    let mut spellings: Vec<String> = spellings.iter().map(|s| pc.expand(s)).collect();
-    if spellings.iter().any(|s| s.matches('%').count() > 1) {
-        return false;
-    }
-    if pc.two_views()
-        && let Some(windows) = pc.windows()
-    {
-        let windows = windows.trim_end_matches('\\');
-        let system = |name: &str| format!(r"{windows}\{name}\");
-        let other: Vec<String> = spellings
-            .iter()
-            .filter_map(|s| replaced(s, &system("System32"), &system("SysWOW64")))
-            .collect();
-        spellings.extend(other);
-    }
-    spellings.iter().all(|s| ask(s) == There::Missing)
-}
-
-/// `s` with every `from` in it, in any case and with `/` or `\`, as `to`; none when it has none.
-fn replaced(s: &str, from: &str, to: &str) -> Option<String> {
-    let mut out = String::new();
-    let mut rest = s;
-    let same = |a: char, b: char| {
-        a == b || (matches!(a, '/' | '\\') && b == '\\') || a.to_lowercase().eq(b.to_lowercase())
-    };
-    let mut any = false;
-    while let Some(c) = rest.chars().next() {
-        let mut here = rest.chars();
-        if from
-            .chars()
-            .all(|f| here.next().is_some_and(|c| same(c, f)))
-        {
-            out.push_str(to);
-            rest = here.as_str();
-            any = true;
-        } else {
-            out.push(c);
-            rest = &rest[c.len_utf8()..];
-        }
-    }
-    any.then_some(out)
-}
-
-/// What speaks against ticking an entry that names `path`, or a command that starts with one.
-fn doubt(path: &str, pc: &dyn Pc) -> Option<Doubt> {
-    let Some(windows) = pc.windows() else {
-        return Some(Doubt::Windows);
-    };
-    let (path, windows) = (low(&pc.expand(path)), low(&windows));
-    let program = program_path(&path).unwrap_or(&path);
-    if may_mean_another(program) {
-        return Some(Doubt::OddPath);
-    }
-    if path.get(..2) != windows.get(..2) {
-        return Some(Doubt::OtherDrive);
-    }
-    let own = [
-        r"\program files\windowsapps",
-        r"\program files\common files\microsoft shared",
-        r"\program files (x86)\common files\microsoft shared",
-    ];
-    let of_windows = within(&path, &windows)
-        || own
-            .iter()
-            .any(|dir| path.get(2..).is_some_and(|p| within(p, dir)));
-    of_windows.then_some(Doubt::Windows)
 }

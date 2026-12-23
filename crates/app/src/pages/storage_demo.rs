@@ -22,11 +22,19 @@ pub fn asked_for() -> bool {
 
 /// What the page shows of the made-up PC.
 pub fn shown() -> Snapshot {
-    let mut s = snapshot();
     if named("bitlocker") {
-        s.volumes = Ok(bitlocker_states());
+        with_bitlocker()
+    } else {
+        snapshot()
     }
-    s
+}
+
+/// The made-up PC with a volume for each thing the BitLocker row can say.
+pub fn with_bitlocker() -> Snapshot {
+    Snapshot {
+        volumes: Ok(bitlocker_states()),
+        ..snapshot()
+    }
 }
 
 /// A volume for each answer, and for each reason there is none.

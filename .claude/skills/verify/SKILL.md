@@ -25,8 +25,8 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   builds and the `dev` feature only; the ones that start work refuse without a test profile).
   `tools/dev/shot.ps1 -KeepLog` keeps the copy's log beside the shot.
 - The settings and the bar above the page: `tools/dev/shot.ps1 -Seed <folder>` puts a
-  `settings.json` (or its backups) in the test copy's data folder first; `MCL_SETTINGS_BAR=rights` and
-  `rights-release` show a folder this copy may only read; `MCL_SETTINGS_BAR=unsaved`
+  `settings.json` (or its backups) in the test copy's data folder first; `MCL_SETTINGS_BAR=rights`
+  shows a folder this copy may only read, `place` a copy started as administrator without a folder; `MCL_SETTINGS_BAR=unsaved`
   shows a save that failed, `fresh` clicks "Start with new settings" (with a seeded file from a
   newer version), `alone` shows a copy that may not be the only one (debug and `dev` builds).
 - System Info's states are shown by switches too: `MCL_FACTS_SCROLL=<points>` scrolls,
@@ -34,8 +34,8 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   all the same). Its Summary and Storage pages ask this PC's drives while
   they show: with `MCL_FACTS_DEMO=storage` a made-up PC's are shown instead (both:
   `mask,storage`); with `bitlocker` that PC has a volume for each thing the BitLocker row can
-  say. A table's sort: `MCL_LIST=sysinfo-<its section's title, in
-  lower case with dashes>` (`sysinfo-cores`, `sysinfo-modules`; `sysinfo-pci-devices-2` is that section's second
+  say. `keys` in that list shows the mark of where the keys are. A table's sort:
+  `MCL_LIST=sysinfo-<its section's title, in lower case with dashes>` (`sysinfo-cores`, `sysinfo-modules`; `sysinfo-pci-devices-2` is that section's second
   table), then `MCL_LIST_SORT=<column>[,desc]` and `MCL_LIST_HEADER=<column>,hot|pressed`, the
   columns counted from 0 as the table first shows them (the cores' Load comes a second later).
 - Tools > Startup (`-Section tools/startup`): `MCL_TOOLS_DEMO=1` lists made-up programs instead of what

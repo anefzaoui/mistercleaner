@@ -11,36 +11,52 @@ use mcl_sysinfo::{Column, Page, Section, Table};
 use super::{View, show};
 
 /// The view on a page, run frame by frame.
-struct Harness {
-    ctx: Context,
-    view: View,
-    page: Page,
+pub(super) struct Harness {
+    pub ctx: Context,
+    pub view: View,
+    pub page: Page,
     time: f64,
-    nodes: Vec<(NodeId, Node)>,
-    copied: Option<String>,
+    pub nodes: Vec<(NodeId, Node)>,
+    /// The node a screen reader is told has the focus.
+    pub focus: Option<NodeId>,
+    pub copied: Option<String>,
     /// Where the last frame painted selected text.
     painted: Vec<Rect>,
+    /// The texts the last frame drew, and where (in points).
+    pub texts: Vec<(Rect, String)>,
+    /// The category the last frame asked for.
+    pub opened: Option<String>,
 }
 
 impl Harness {
-    fn new(page: Page) -> Harness {
+    pub fn new(page: Page) -> Harness {
+        Harness::with(page, true)
+    }
+
+    /// The view with a screen reader listening, or without one.
+    pub fn with(page: Page, reader: bool) -> Harness {
         let ctx = Context::default();
-        ctx.enable_accesskit();
+        if reader {
+            ctx.enable_accesskit();
+        }
         let mut h = Harness {
             ctx,
             view: View::default(),
             page,
             time: 0.0,
             nodes: Vec::new(),
+            focus: None,
             copied: None,
             painted: Vec::new(),
+            texts: Vec::new(),
+            opened: None,
         };
         h.frame(vec![]);
         h.frame(vec![]);
         h
     }
 
-    fn frame(&mut self, mut events: Vec<Event>) {
+    pub fn frame(&mut self, mut events: Vec<Event>) {
         self.time += 1.0 / 60.0;
         let modifiers = events
             .iter()
@@ -60,9 +76,22 @@ impl Harness {
             ..Default::default()
         };
         let (view, page) = (&mut self.view, &self.page);
+        let mut asked = None;
         let mut out = self.ctx.run_ui(input, |ui| {
-            show(ui, area, page, view, &|_| None, &|_| None);
+            asked = show(ui, area, page, view, &|_| None, &|_| None);
         });
+        self.opened = asked.map(|super::Asked::Open(id)| id);
+        self.texts = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => {
+                    let r = Rect::from_min_size(t.pos, t.galley.size());
+                    Some((r, t.galley.text().to_string()))
+                }
+                _ => None,
+            })
+            .collect();
         out.textures_delta.clear();
         let selected = crate::theme::get().text_select;
         self.painted = out
@@ -79,6 +108,7 @@ impl Harness {
             }
         }
         if let Some(u) = out.platform_output.accesskit_update {
+            self.focus = Some(u.focus);
             self.nodes = u.nodes;
         }
     }
@@ -96,7 +126,7 @@ impl Harness {
     }
 
     /// A click, long enough after the last one not to be the second half of a double click.
-    fn click(&mut self, p: Pos2) {
+    pub fn click(&mut self, p: Pos2) {
         self.time += 2.0;
         self.button(p, PointerButton::Primary, true);
         self.button(p, PointerButton::Primary, false);
@@ -111,14 +141,14 @@ impl Harness {
         self.frame(vec![]);
     }
 
-    fn right_click(&mut self, p: Pos2) {
+    pub fn right_click(&mut self, p: Pos2) {
         self.time += 2.0;
         self.button(p, PointerButton::Secondary, true);
         self.button(p, PointerButton::Secondary, false);
         self.frame(vec![]);
     }
 
-    fn drag(&mut self, from: Pos2, to: Pos2) {
+    pub fn drag(&mut self, from: Pos2, to: Pos2) {
         self.time += 2.0;
         self.button(from, PointerButton::Primary, true);
         self.frame(vec![Event::PointerMoved(from.lerp(to, 0.5))]);
@@ -127,7 +157,7 @@ impl Harness {
         self.frame(vec![]);
     }
 
-    fn key(&mut self, key: Key, modifiers: Modifiers) {
+    pub fn key(&mut self, key: Key, modifiers: Modifiers) {
         self.frame(vec![Event::Key {
             key,
             physical_key: None,
@@ -138,14 +168,14 @@ impl Harness {
     }
 
     /// The selection as Ctrl+C copies it.
-    fn copy(&mut self) -> String {
+    pub fn copy(&mut self) -> String {
         self.copied = None;
         self.frame(vec![Event::Copy]);
         self.copied.take().unwrap_or_default()
     }
 
     /// The nodes with role `role`, in the tree's order.
-    fn role(&self, role: Role) -> Vec<(NodeId, Node)> {
+    pub fn role(&self, role: Role) -> Vec<(NodeId, Node)> {
         let by_id: HashMap<NodeId, &Node> = self.nodes.iter().map(|(i, n)| (*i, n)).collect();
         let children: std::collections::HashSet<NodeId> = self
             .nodes
@@ -535,7 +565,7 @@ fn screen_readers_get_the_headers_their_sort_and_the_rows_in_order() {
     assert!(order.is_sorted(), "{order:?}");
     let head = h.head("Size", 0).1;
     assert_eq!(head.sort_direction(), Some(SortDirection::Ascending));
-    assert_eq!(head.description(), Some("sorted ascending"));
+    assert_eq!(head.description(), Some("sorted ascending. How big it is."));
     assert_eq!(h.head("Name", 0).1.description(), None);
     // A reader's click sorts, as the mouse's does.
     assert!(head.supports_action(Action::Click));

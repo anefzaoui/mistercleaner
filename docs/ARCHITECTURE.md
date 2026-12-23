@@ -13,8 +13,8 @@ are libraries:
 | `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
 | `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app's Custom Clean page uses it through `crates/app/src/cleaning/` |
 | `crates/debloat` (`mcl-debloat`) | the Debloat section's data (#30, #143): the Store apps' groups, by package name (`data/store-apps.tsv`) and publisher, the search and the totals. Plain values only: the app reads Windows (`win32/apps.rs`) |
-| `crates/registry` (`mcl-registry`) | the Registry section's rules (#20): where each check looks, when an entry leads nowhere, and what speaks against ticking it. A PC is asked through its `Pc` trait, for reading only; a finding holds the entry as it was read and gives the change engine's `Change`. Safe Rust, a made-up PC for tests (feature `fake`). The app's Registry page uses it through `crates/app/src/registry/` |
-| `crates/sysinfo` (`mcl-sysinfo`) | System Info's facts (#77): a category as a `Page` of sections (rows, chips, tables), its plain-text copy and the selection over it (`copy.rs`, `select.rs`), the CPU's own decoding (CPUID, Windows' processor records, the SMBIOS table), the Summary, the Operating System (`os.rs`: the registry, a few calls and WMI's answers, never `Win32_Product`; `os_more.rs` the rest of what Windows says about itself: the licence's time left and KMS server, the antivirus, Defender, the firewall, SmartScreen, Windows Update's last check and install from its own COM object, languages and region, DirectX, WSL, Hyper-V, power and recovery), RAM (`ram.rs`: the SMBIOS memory records, JEDEC makers in `jedec.rs`) and Motherboard (`board.rs`: the firmware's tables and the PCI devices, decoded in `pci.rs`) and Network (`network.rs`: the adapters, routes, neighbours and Wi-Fi of one moment, the rates between two, its field list with each one's source; `network_page.rs` the page) pages, the Storage page (`storage.rs`: its field list, the questions it may ask and its reader, one queue for each drive and the volumes on it, which reads the Summary's drive letters too; `storage_guard.rs`: the program's one record of the drives that failed or still owe an answer, and the gate every question goes through; `storage_decode.rs`: Windows' answers, SMART and NVMe records; `storage_page.rs`), and the live values each second's sample gives (`live.rs`: memory, the kernel's pools and the page files too); Windows behind the `CpuSystem`, `OsSystem`, `RamSystem`, `BoardSystem`, `NetSystem` and `StorageProbe` traits, answered in the app's `win32.rs` (`NetSystem` in `win32/network.rs`, `StorageProbe` in `win32/storage.rs`), so every reader is tested on made-up and random input. Safe Rust, no dependencies |
+| `crates/registry` (`mcl-registry`) | the Registry section's rules (#20): where each check looks, when an entry leads nowhere, and what speaks against ticking it (`proof.rs`: the one place that ticks, only with everything in the entry understood and surely gone). A PC is asked through its `Pc` trait, for reading only; a finding holds the entry as it was read and gives the change engine's `Change`. Safe Rust, a made-up PC for tests (feature `fake`). The app's Registry page uses it through `crates/app/src/registry/` |
+| `crates/sysinfo` (`mcl-sysinfo`) | System Info's facts (#77): a category as a `Page` of sections (rows, chips, tables), its plain-text copy and the selection over it (`copy.rs`, `select.rs`), each fact in words for a screen reader (`speak.rs`), the CPU's own decoding (CPUID, Windows' processor records, the SMBIOS table), the Summary, the Operating System (`os.rs`: the registry, a few calls and WMI's answers, never `Win32_Product`; `os_more.rs` the rest of what Windows says about itself: the licence's time left and KMS server, the antivirus, Defender, the firewall, SmartScreen, Windows Update's last check and install from its own COM object, languages and region, DirectX, WSL, Hyper-V, power and recovery), RAM (`ram.rs`: the SMBIOS memory records, JEDEC makers in `jedec.rs`) and Motherboard (`board.rs`: the firmware's tables and the PCI devices, decoded in `pci.rs`) and Network (`network.rs`: the adapters, routes, neighbours and Wi-Fi of one moment, the rates between two, its field list with each one's source; `network_page.rs` the page) pages, the Storage page (`storage.rs`: its field list, the questions it may ask and its reader, one queue for each drive and the volumes on it, which reads the Summary's drive letters too; `storage_guard.rs`: the program's one record of the drives that failed or still owe an answer, and the gate every question goes through; `storage_decode.rs`: Windows' answers, SMART and NVMe records; `storage_page.rs`), and the live values each second's sample gives (`live.rs`: memory, the kernel's pools and the page files too); Windows behind the `CpuSystem`, `OsSystem`, `RamSystem`, `BoardSystem`, `NetSystem` and `StorageProbe` traits, answered in the app's `win32.rs` (`NetSystem` in `win32/network.rs`, `StorageProbe` in `win32/storage.rs`), so every reader is tested on made-up and random input. Safe Rust, no dependencies |
 
 ## The data folder
 
@@ -47,8 +47,7 @@ move it where Mister Cleaner's folder goes.
    included) isn't followed: the data stays in the profile on this PC. The value is expanded by
    the system's own folder (`%SystemDrive%`, `%SystemRoot%`), never by the environment, which is
    the account's to set too; with no profile found, there is no profile place, and the log says
-   why. One an elevated copy refuses only for who made it or who can change it is set aside and
-   made new (below), rather than passed over for the next: settings never split between the two.
+   why.
    Test builds may give a profile folder of their own (`MCL_PROFILE_DIR`, read as
    `MCL_DATA_DIR` is), so its places can be checked without touching the account's.
 
@@ -74,65 +73,49 @@ it would stay. From then on the data folder is the path the held folder has, lin
 moved profile's log shows its real disk). On a disk without access rules (FAT, a USB stick), an
 elevated copy refuses a portable `data` folder for the same reason and uses the profile's.
 
-A profile's folder refused that way (a profile copied back from a backup, a development copy's
-leftovers, a program that made it first) would otherwise be lost for good: every elevated run
-would refuse it again. So an elevated copy sets it aside (`win32.rs`): it renames it
-`MisterCleaner.refused-<n>` beside it (the first free `n`), makes the place new with the app's
-rule, says so in the log, and leaves a note in the new folder for the window to show (in its notice
-bar at each start, until the person closes it). Only a folder judged for sure is set
-aside: a plain folder whose owner isn't the Administrators, the system or TrustedInstaller, or
-whose rule lets the user's unelevated programs change it. A link, a file, a folder reached
-through a link an administrator doesn't keep, one whose owner or rule can't be read, or one
-another program holds open stays as it is, and the next place is used. It is set aside once per
-run: a folder made there again meanwhile is passed over.
+No program can keep the hold waiting with an oplock (Windows has whoever would break one wait for
+its holder's answer, with no time limit): the folders on the way are opened with
+`FILE_COMPLETE_IF_OPLOCKED`, and one still oplocked counts as open elsewhere.
 
-No program can keep the hold or the set-aside waiting with an oplock (Windows has whoever would
-break one wait for its holder's answer, with no time limit). The folders on the way and the old settings file are opened
-with `FILE_COMPLETE_IF_OPLOCKED`, and one still oplocked counts as open elsewhere. A rename can't ask
-for that, so the set-aside has 5 seconds in all, on a thread of its own: after them its wait is
-cancelled, the thread is waited for, and the folder's own name says whether it was renamed. That last
-wait has no limit of its own, on purpose: Windows may finish a step before it cancels it, and a thread
-left behind could rename the folder after the start had chosen another. Still open: the settings in
-the data folder are read later by a plain read (`crates/settings`), which does wait for such a
-program.
+**A copy started as administrator** (#177) has a place of its own instead of 2 and 3: a folder named
+by the account's SID in the administrators' folder (`%ProgramData%\Mister Cleaner-<random>`, below;
+`startup.rs` `elevated_place`). What it goes by isn't kept where the person's programs can change it,
+and the person's folder stays theirs: a normal start finds it as it left it, whatever ran in between.
+The account has no right there, not even to read: a program can open a file by its whole path though it
+can't open the folder above. A portable copy started so uses the same place, not its `data` folder.
+When it can't be had, that run keeps no settings, log or crash reports, and the bar says why: there is
+no second place, since every other is one the person's programs can change. `MCL_DATA_DIR` counts as
+for any copy, if the folder passes the check above.
 
-Of the old folder it takes three settings and nothing else (#177): the theme, the language and the
-last section, so that one start as administrator doesn't cost a person their choices. Any program
-could have written that file, so `settings.json` is read through the handle the folder was renamed
-by, by its name alone, only when it is a plain file with no other name, at most 64 KiB
-(`win32.rs`), and only values this version knows are used (`mcl-settings`' `carry.rs`, `prefs.rs`);
-into new settings only, never over some that are there. **A new setting is carried over only when
-its worst value does no harm**: never one that decides what is cleaned, kept, scheduled,
-downloaded or sent. The note says what was carried over and that the rest is back to its defaults,
-and names the check for updates when it had been turned off. The old file isn't changed; logs,
-crash reports and downloads stay behind.
+Its options are its own once picked there. Until then the theme, the language and the last section
+are the person's, read again at each start from the first of their places that has a `settings.json`
+and never written down (`prefs.rs` `follow`). After a crash or a freeze the section the window opens
+on instead is saved as this copy's own, so that theirs isn't followed again. Any program could have
+written that file, so it is only read (`win32.rs` `persons_file`): its folder reached through held
+handles as above, with no look at the path before (one would follow a link to another computer), the
+file by its name alone, shared for everything, only when it is a plain file with no other name, at
+most 64 KiB, and never waiting for a program that has it open or holds an oplock on it. Only values
+this version knows are used (`mcl-settings`' `carry.rs`), and whether updates are looked for isn't
+one of them.
 
-The other way round, a copy that isn't elevated finds a folder an elevated one made, which it can
-only read: `instance_lock` says so (`LockError::Denied`). It uses the settings saved there and
-changes nothing: no save, no lock, its log in the temporary folder, crash reports left for a copy
-that can mark them as shown. The bar says that changes aren't kept and what to do; the set-aside
-note isn't shown, as it couldn't be closed for good.
+The window's title then starts with "Administrator:", as Windows' own command windows do: a normal
+copy and one started as administrator can run side by side, each with its own folder, lock and
+channel. The first start leaves a note in the bar, until it is closed, that says where the folder is
+and names the three options followed: the account's it runs as, which isn't that of the person at the
+screen when another account's password started it.
+The crash report's window gives that path to copy instead of opening the folder, which the desktop
+can't open. An account's SID in a log line shows as `<account>` (`mcl-crash`' `scrub.rs`).
 
-The elevated copy renames only what the account's own unelevated programs could already rename,
-so the rename gives them nothing they didn't have. The folder is opened (the link not followed,
-without sharing delete, so neither it nor a folder above it can move from then on) and judged
-through that handle, wherever it really is, whatever path led to it: its owner must be the account
-itself or the Administrators, the system or TrustedInstaller, never another account (a profile
-path the account's own settings point at another account's folder sets nothing aside); and an
-access check of the account's unelevated programs, on the folder and on the folder its final path
-says it is in, must let them delete it (or delete in that folder) and add a folder there. A link
-on the way taken away between the open and the check, or anything else that makes the path say
-something other than the handle, changes nothing: the handle is what is judged. Then the way to
-it is checked for links as well, and it is renamed through the same handle, to a name alone in its
-own folder, never over anything that has that name already.
+A copy that may only read its folder (a rule somebody gave it, a write-protected place) says so:
+`instance_lock` gives `LockError::Denied`. It uses the settings saved there and changes nothing: no
+save, no lock, its log in the temporary folder, crash reports left for a copy that can mark them as
+shown. The bar says that changes aren't kept, names the folder and says what to do.
 
 A folder another program holds open without sharing, while Mister Cleaner isn't running, can't
 be held: the log says so in words, and the folder is used again once that program lets go. A
-profile's place found busy so is tried again for up to a second first (#84): another copy starting
-at the same moment may be setting it aside, and both copies then end in the same folder, so
-single instance holds between them. A
+profile's place found busy so is tried again for up to a second first (#84), so that two copies end in the same folder and single instance holds between them. A
 folder made at this start (none was there: a first start, or one renamed or removed since the
-last run) is said in the log too, and one made in place of a folder set aside says that instead.
+last run) is said in the log too.
 
 Why a place was passed over goes to the log. The folder is checked again each time it is made or
 used, and every folder Mister Cleaner makes gets its own access rule (`win32.rs`), nothing
@@ -272,9 +255,9 @@ characters (the shell's documented limit for URLs is 2083), each field cut short
 at a line, asking for the `.txt` to be attached. Nothing is sent by itself. Debug and `dev` builds
 read `MCL_CRASH_TEST=crash|panic|freeze|spin|spin-crash` (the window crashes, panics, deadlocks,
 runs for 12 s, or runs for 12 s and crashes 4 s later, once the monitor is connected, with Windows'
-error boxes off), `MCL_CRASH_TEST=report` (the report window from a made-up report) and
-`MCL_CRASH_TEST=monitor-panic` (the monitor itself panics; its log says why, as its standard error
-goes nowhere).
+error boxes off), `MCL_CRASH_TEST=report` (the report window from a made-up report; `report-admin`:
+as a copy started as administrator shows it) and `MCL_CRASH_TEST=monitor-panic` (the monitor itself
+panics; its log says why, as its standard error goes nowhere).
 
 ## The change engine (`crates/changes`)
 
@@ -321,7 +304,8 @@ automatic undo that failed in turn would leave a state nobody chose.
 may change or read. (With UAC switched off, all the programs of an administrator's account have them.)
 Every account may add folders to `%ProgramData%`, so one with a fixed name could be made first by any
 program and would then be refused for ever. This one is made with its rule in the same call
-(Administrators and SYSTEM only), never taken over when the name exists, and its name is then written
+(Administrators and SYSTEM only; an owner may only read the rule, as what is written there may be the
+account's own), never taken over when the name exists, and its name is then written
 down in `HKLM\SOFTWARE\Mister Cleaner` (`AdminFolder`), which everyone can read and only
 administrators can write. A name there that isn't of this form is ignored. When the folder fails the
 check because others can change it by now, nothing in it is used or touched: a new one is made, and
@@ -330,6 +314,8 @@ there) and a page can say that something is still held in it. Only that judgemen
 that is busy, or that Windows doesn't let us look at now, stays the one written down, and the copy goes
 without it. Two copies take turns, and one that gets no turn (another program may have taken the lock's
 name) uses the folder written down but makes none, so no folder in use is lost from the record.
+`%ProgramData%` itself is judged and held first: nothing is made through a link in its place, or while
+another program keeps it to itself. A copy that gets no folder works without one for that run.
 
 What it doesn't do: a folder found again is checked for who can change it, not for who can read it.
 Nothing removes the folders or the key yet, as there is no uninstaller. A start cut off between making a
@@ -637,7 +623,8 @@ The app's own files:
 | `list/` | the one list behind every list, tree and table (#112, behaviour from Mister Download Manager's): `mod.rs` the rows, their scrolling, the keys, the focus and the wheel; `selection.rs` the selection, kept by id; `scrollbar.rs` the classic scroll bar; `menu.rs` the context menu; `header.rs` the column headers, which sort (#111); `sort.rs` the sort itself, each key worked out once per sort; `access.rs` the list and its rows for screen readers (AccessKit); `dev.rs` switches that show a state in a screenshot. A page gives it the rows in order and paints each row in its own layout |
 | `caught.rs` | panics Mister Cleaner catches itself (a background task's): marked so the crash reports log them and report nothing |
 | `cleaning/` | Custom Clean's adapter to `mcl-cleaners` (the page never sees where an item comes from): `catalog.rs` the two lists' rows, `icons.rs` what each row's program or Windows item is, for its own icon (a test profile's rows use only the profile's files), `account.rs` the folders, registry and Windows version Detect and Analyze look at, `task.rs` detection and Analyze on threads of their own (progress, cancel), `state.rs` the page's ticks and Analyze's run |
-| `facts.rs` | the one view of System Info's pages: foldable sections (some start folded, each remembered by its key), chips, tables (across the card in a frame, a dim dash with its reason on hover for a missing fact), each listed item's own icon (through `appicons.rs`, from the key `pages/sysinfo.rs` turns into what the icon layer needs), share bars, small graphs of the last minute, hover explanations, copy buttons, the selection, Ctrl+A and Ctrl+C, the context menu; `facts/sorting.rs` its tables' sort (#111): each table's state, by its page and section, on the shared list's headers and sort, and the tables for screen readers. The page is drawn, selected and copied as `mcl-sysinfo`'s `order.rs` puts its rows |
+| `navlist.rs` | what the window's two lists of places, the sections (`app.rs`) and a section's pages (`pages/mod.rs`), have in common for screen readers and the keys (#130): each place's name, state and number, and the focus mark |
+| `facts.rs` | the one view of System Info's pages: foldable sections (some start folded, each remembered by its key), chips, tables (across the card in a frame, a dim dash with its reason on hover for a missing fact), each listed item's own icon (through `appicons.rs`, from the key `pages/sysinfo.rs` turns into what the icon layer needs), share bars, small graphs of the last minute, hover explanations, copy buttons, the selection, Ctrl+A and Ctrl+C, the context menu; `facts/sorting.rs` its tables' sort (#111): each table's state, by its page and section, on the shared list's headers and sort; `facts/stops.rs` the places the keys stop at (a heading, a fact, a table's row, and the chips and cells in them), each known by what it is and not by where it is; `facts/keys.rs` the keys that go through them (one stop for Tab; arrows, Enter, Ctrl+C, the menu), with or without a screen reader; `facts/access.rs` the page for screen readers (#130), made only while one listens: headings, facts, tables with their rows and cells, in words of `mcl-sysinfo`'s `speak.rs`, the focused one keeping its words while the values change, and announced when asked for again. The page is drawn, selected and copied as `mcl-sysinfo`'s `order.rs` puts its rows |
 | `text.rs` | text drawn by GDI (ClearType) and shown 1:1, until the egui fork can (#2) |
 | `bottom_bar.rs` | the bottom bar: the version, and the "Check for updates" link, which runs mcl-update's check on a thread of its own and says in the bar how it goes; debug and `dev` builds read `MCL_UPDATE_FEED`, `_WEB` and `_RAW`, and `MCL_UPDATE_BAR` for screenshots of its states |
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`; the fallback icons by kind of program in `kinds/` drawn by `tools/icon/draw_kind_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
@@ -648,6 +635,7 @@ The app's own files:
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
 | `win32/apps.rs` | part of `win32.rs`'s module, in a file of its own: this account's Store apps (#30), from WinRT's `PackageManager`, only read. Its factory is looked up in combase.dll at run time, so that the app still starts on Windows 7, which has no WinRT: windows-rs's own constructors would import it |
 | `win32/own.rs` | part of `win32.rs`'s module, in a file of its own: the one way the app starts its own helpers (#124), and its tests |
+| `win32/admin_home.rs` | part of `win32.rs`'s module, in a file of its own: the administrators' folder (#177), and its tests |
 
 Outside `win32.rs` (with the files in `win32/`, parts of its module) the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
 is a test program that has to crash or attach on purpose, such as `crates/crash/examples/crashy.rs`

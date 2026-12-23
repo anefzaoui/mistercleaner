@@ -14,7 +14,6 @@ fn the_three_harmless_settings_are_taken() {
         theme: some("dark"),
         language: some("pt-br"),
         last_section: some("tools/startup"),
-        ..Old::default()
     };
     assert_eq!(old(file), Some(wanted.clone()));
     // With the byte-order mark an editor adds, and as the app itself writes it.
@@ -29,28 +28,26 @@ fn the_three_harmless_settings_are_taken() {
     assert_eq!(old(&serde_json::to_vec_pretty(&own).unwrap()), Some(wanted));
 }
 
-/// The settings as they are, nothing picked: nothing to take, nothing to tell.
+/// The settings as they are, nothing picked.
 #[test]
-fn the_defaults_have_nothing_to_take_or_to_tell() {
+fn the_defaults_have_nothing_to_take() {
     let own = serde_json::to_vec(&Settings::default()).unwrap();
     assert_eq!(old(&own), Some(Old::default()));
 }
 
+/// Whether updates are looked for, and a key this version doesn't know, are never handed over.
 #[test]
-fn updates_turned_off_are_told_and_nothing_else_is_taken() {
+fn nothing_else_is_taken() {
     let off = br#"{ "version": 1, "check_updates_at_start": false }"#;
-    let got = old(off).unwrap();
-    assert!(got.updates_off && !got.others, "{got:?}");
-    // A key this version doesn't know: told, never handed over.
+    assert_eq!(old(off), Some(Old::default()));
     let got = old(br#"{ "version": 1, "theme": "dark", "exclude": ["C:\\"] }"#).unwrap();
     assert_eq!(got.theme, some("dark"));
-    assert!(got.others && !got.updates_off, "{got:?}");
     assert!(!format!("{got:?}").contains("C:"));
 }
 
 /// A wrong type, or a text no setting has, loses that setting alone.
 #[test]
-fn a_setting_in_another_form_is_left_and_told() {
+fn a_setting_in_another_form_is_left() {
     let long = "x".repeat(65);
     for theme in [
         "7".into(),
@@ -66,7 +63,6 @@ fn a_setting_in_another_form_is_left_and_told() {
         let got = old(file.as_bytes()).unwrap();
         assert_eq!(got.theme, None, "{theme}");
         assert_eq!(got.last_section, some("registry"), "{theme}");
-        assert!(got.others, "{theme}");
     }
 }
 
@@ -75,7 +71,6 @@ fn a_setting_in_another_form_is_left_and_told() {
 fn a_newer_versions_file_gives_the_same_settings() {
     let got = old(br#"{ "version": 9, "theme": "light", "language": ["x"] }"#).unwrap();
     assert_eq!((got.theme, got.language), (some("light"), None));
-    assert!(got.others);
 }
 
 #[test]

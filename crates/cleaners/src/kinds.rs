@@ -23,6 +23,10 @@
 //!   A sentence saying it goes doesn't make it cleaning. Never shown, never analyzed; the reason
 //!   is for whoever reads the file.
 //!
+//! Two kinds of file look like leftovers and are never `safe`: a game's own backup copy, which can
+//! be the way back to the player's progress, and a temporary file where a program puts what the
+//! person records, scans, draws or edits, which can be something not saved yet.
+//!
 //! One rule of a Winapp2 entry can be left out, so that its ordinary cleaning stays when only that
 //! rule reaches something the person made:
 //!

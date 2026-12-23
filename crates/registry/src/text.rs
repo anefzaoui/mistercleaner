@@ -28,6 +28,14 @@ pub fn text(value: &RegValue) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+/// Whether a text value holds its text and nothing else: whole characters, and nothing behind the
+/// first NUL.
+pub fn is_clean(value: &RegValue) -> bool {
+    let (units, half) = value.data.as_chunks::<2>();
+    let behind = units.iter().skip_while(|c| **c != [0, 0]);
+    half.is_empty() && behind.into_iter().all(|c| *c == [0, 0])
+}
+
 /// A number's value.
 pub fn number(value: &RegValue) -> Option<u32> {
     let bytes = value.data.as_slice().try_into().ok()?;
@@ -41,35 +49,29 @@ pub fn unquoted(s: &str) -> &str {
     inner.unwrap_or(s).trim()
 }
 
-/// The file of an icon's place: `"C:\x\app.exe",-3` is `C:\x\app.exe`.
-pub fn icon_file(s: &str) -> &str {
-    let file = match s.rsplit_once(',') {
-        Some((file, n)) if n.trim().parse::<i64>().is_ok() => file,
-        _ => s,
-    };
-    unquoted(file)
-}
-
-/// The program's path at the start of a command line, as far as the text alone tells it: what is
-/// in quotes, or everything up to a program's ending. None when there is no telling.
-pub fn program_path(command: &str) -> Option<&str> {
+/// Every path the program at the start of a command line can have, as far as the text alone tells
+/// it, the shortest first: what is in quotes, or everything up to each program's ending. None when
+/// there is no telling.
+pub fn program_paths(command: &str) -> Vec<&str> {
     let command = command.trim();
     if let Some(rest) = command.strip_prefix('"') {
-        return rest.split_once('"').map(|(path, _)| path.trim());
+        let quoted = rest.split_once('"').map(|(path, _)| path.trim());
+        return quoted.into_iter().collect();
     }
     // ASCII lower case keeps every byte in its place.
     let low = command.to_ascii_lowercase();
-    PROGRAMS
+    let mut ends: Vec<usize> = PROGRAMS
         .iter()
         .flat_map(|ending| low.match_indices(ending).map(|(at, e)| at + e.len()))
         .filter(|end| {
             low[*end..]
                 .chars()
                 .next()
-                .is_none_or(|c| c.is_whitespace() || c == ',')
+                .is_none_or(|c| c.is_whitespace() || matches!(c, ',' | ';'))
         })
-        .min()
-        .map(|end| &command[..end])
+        .collect();
+    ends.sort_unstable();
+    ends.into_iter().map(|end| &command[..end]).collect()
 }
 
 /// The folder of `path`, for one with a folder below its drive's top.
@@ -139,13 +141,6 @@ mod tests {
     fn the_file_in_a_text() {
         assert_eq!(unquoted(r#" "C:\a b\c.exe" "#), r"C:\a b\c.exe");
         assert_eq!(unquoted(r#""C:\a"#), r#""C:\a"#, "one quote is no pair");
-        for (s, file) in [
-            (r"C:\a.exe,0", r"C:\a.exe"),
-            (r#""C:\a, b\c.exe",-101"#, r"C:\a, b\c.exe"),
-            (r"C:\a, b\c.exe", r"C:\a, b\c.exe"),
-        ] {
-            assert_eq!(icon_file(s), file);
-        }
         for (s, path) in [
             (r#""C:\a b\c.exe" /x"#, Some(r"C:\a b\c.exe")),
             (r"C:\a b\c.exe /x d.exe", Some(r"C:\a b\c.exe")),
@@ -155,8 +150,13 @@ mod tests {
             (r#""C:\a"#, None),
             ("", None),
         ] {
-            assert_eq!(program_path(s), path, "{s}");
+            assert_eq!(program_paths(s).first().copied(), path, "{s}");
         }
+        assert_eq!(
+            program_paths(r"C:\A.exe b\c.com; /x"),
+            [r"C:\A.exe", r"C:\A.exe b\c.com"]
+        );
+        assert_eq!(program_paths(r#""C:\A.exe b\c.exe" d.exe"#).len(), 1);
         assert_eq!(folder_of(r"C:\a\b.exe"), Some(r"C:\a"));
         assert_eq!(folder_of(r"C:\b.exe"), None, "a drive's top says nothing");
         assert_eq!(folder_of("b.exe"), None);

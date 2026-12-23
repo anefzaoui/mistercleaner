@@ -1,11 +1,12 @@
 //! Each section's content, with placeholder data until its feature lands. Positions are pixels
 //! from the content area's top-left.
 
-use egui::{Rect, Sense, Ui, pos2, vec2};
+use egui::{Rect, Ui, pos2, vec2};
 
 use crate::list::ListState;
 use crate::metrics as m;
 use crate::nav::{Page, Section};
+use crate::navlist::NavList;
 use crate::theme;
 
 mod custom;
@@ -14,7 +15,7 @@ mod health;
 pub(crate) mod options;
 mod registry;
 #[cfg(any(test, debug_assertions, feature = "dev"))]
-mod storage_demo;
+pub(crate) mod storage_demo;
 pub(crate) mod sysinfo;
 mod table;
 mod tools;
@@ -113,20 +114,23 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
 
 /// The second-level list of Tools, Debloat, System Info and Options: buttons 150 x 34 px, every 35 px from the content
 /// area's top (measured). Their colours and insides weren't captured yet: these follow Custom
-/// Clean's column, with each page's 16 px icon (icons.rs) before its label.
-pub(super) fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<usize>, Rect) {
+/// Clean's column, with each page's 16 px icon (icons.rs) before its label. What the keys and a
+/// screen reader have of it is navlist.rs.
+pub(crate) fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<usize>, Rect) {
     let t = theme::get();
     let pages: &[Page] = s.pages();
     let list = Rect::from_min_size(r.min, vec2(150.0, r.height()));
     crate::widgets::fill_px(ui, list, t.left_bg);
     let mut picked = None;
+    let nav = NavList::new(ui, s.label(), pages.len(), list);
     for (i, pg) in pages.iter().enumerate() {
         let item = Rect::from_min_size(r.min + vec2(0.0, 35.0 * i as f32), vec2(150.0, 34.0));
-        let resp = ui.interact(item, ui.scope_id().with(("sub", pg.id)), Sense::click());
+        let resp = nav.place(ui.scope_id().with(("sub", pg.id)), item);
         if resp.clicked() {
             picked = Some(i);
         }
         let on = picked.unwrap_or(sel) == i;
+        nav.tell(&resp, i, pg.label, on);
         let bg = if on {
             t.subnav_sel
         } else if resp.hovered() {
@@ -157,6 +161,8 @@ pub(super) fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<us
             t.subnav_text,
             bg,
         );
+        // Clear of the open page's bar at the left.
+        nav.mark(&resp, item.shrink2(vec2(5.0, 3.0)), t.subnav_text);
     }
     (picked, Rect::from_min_max(pos2(list.max.x, r.min.y), r.max))
 }
