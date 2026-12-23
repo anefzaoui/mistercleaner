@@ -240,7 +240,9 @@ fn what_changed_since_the_scan_is_left_out() {
     let n = page.st.scan.issues.len();
     page.press("Fix selected Issues...");
     assert!(page.has("Fix 4 registry issues?"), "{:?}", page.texts());
-    assert!(page.has("Left out: 2 issues"));
+    let why = "Left out: 1 issue that can't be fixed now. The list says why.";
+    assert!(page.has(why), "{:?}", page.texts());
+    assert!(page.has("Gone since the scan: 1 issue."));
     assert_eq!(page.st.scan.issues.len(), n - 1, "the one that went");
 }
 
@@ -440,7 +442,11 @@ fn a_past_fix_names_what_stays_out() {
     page.press("Undo");
     page.settle();
     let all = page.texts().join(" ");
-    for part in ["5 of 6 registry entries are back.", "something is in its place again", FILE] {
+    for part in [
+        "5 of 6 registry entries are back.",
+        "something is in its place again",
+        FILE,
+    ] {
         assert!(all.contains(part), "{part}: {all}");
     }
 }

@@ -535,11 +535,20 @@ impl Walk {
                 plural(n, "issue is", "issues are")
             ));
         }
-        let left = self.entries.len() - open.len();
+        // What went since the scan isn't in the list any more either.
+        let done = || self.became.iter().flatten();
+        let gone = done().filter(|b| **b == Became::Gone).count() as u64;
+        let left = done().count() as u64 - gone;
         if left > 0 {
             words.push(format!(
-                "Left out: {} changed since the scan, or couldn't be read again.",
-                plural(left as u64, "issue", "issues")
+                "Left out: {} that can't be fixed now. The list says why.",
+                plural(left, "issue", "issues")
+            ));
+        }
+        if gone > 0 {
+            words.push(format!(
+                "Gone since the scan: {}.",
+                plural(gone, "issue", "issues")
             ));
         }
         let said = format!("{SAVE}\n{}", words.join("\n"));
