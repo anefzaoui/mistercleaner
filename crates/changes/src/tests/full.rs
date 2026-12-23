@@ -241,7 +241,7 @@ fn what_was_made_and_couldnt_be_written_down_is_said() {
     assert!((1..=3).all(|n| !exists(&env, &file(n))));
     // Nothing more until it is opened again, which needs some room.
     let more = engine.undo_change(1, 1, UndoOptions::default());
-    assert!(matches!(more, Err(UndoError::Journal(_))), "{more:?}");
+    assert!(matches!(more, Err(UndoError::Pending)), "{more:?}");
     drop(engine);
     drop(full);
     let (mut engine, recovery) = env.reopen();
@@ -271,10 +271,11 @@ fn a_rewrite_that_doesnt_fit_stops_nothing() {
     let freed = engine.purge_batch(1).expect("deleted");
     assert_eq!(freed.purged, vec![(1, 1)]);
     assert!(freed.still_told);
+    // The other batch's old data has to stay, and is too much for what is left.
+    assert!(matches!(engine.compact(), Err(EngineError::Full)));
     let undo = engine.undo_batch(2, UndoOptions::default());
     assert!(undo.failed.is_empty(), "{undo:?}");
     assert_eq!(env.fake.value(&k, "large"), Some(large));
-    assert!(matches!(engine.compact(), Err(EngineError::Full)));
     // As soon as there is room, the rewrite is made.
     drop(full);
     assert!(engine.compact().expect("rewritten") > 0);
