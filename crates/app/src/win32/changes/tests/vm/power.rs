@@ -274,8 +274,17 @@ fn vm_works_until_the_power_goes() {
             "{report:?}"
         );
         let made = report.done.len();
-        say(&mut log, &format!("round {round}: undo ({made} made)"));
         let batch = report.batch.expect("a batch");
+        // On the disk of the log before its undo: the check asks whether the journal still knows it.
+        say(&mut log, &format!("  batch {batch} made"));
+        if kind == "keys" && round % 2 == 1 {
+            // The removals reach the disk here, as Windows may write them at any moment: an undo that
+            // stays in memory only is then lost by a cut. Every other round leaves it to Windows, or
+            // this would hide removals the engine itself never put on the disk.
+            Win32System::new().reg_flush(&key("values")).unwrap();
+            say(&mut log, "  registry written by the loop");
+        }
+        say(&mut log, &format!("round {round}: undo ({made} made)"));
         let undo = engine.undo_batch(batch, UndoOptions::default());
         assert!(undo.failed.is_empty(), "{:?}", undo.failed);
         if kind == "keys" {
