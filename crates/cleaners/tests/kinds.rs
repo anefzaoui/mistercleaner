@@ -611,7 +611,7 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/Samsung Gallery", "of your pictures stays"),
         ("winapp2/Windows Lock Screen", "offline stays"),
         ("winapp2/Windows Widgets", "widgets you chose stay"),
-        ("winapp2/Microsoft Power Automate", "saved on this PC"),
+        ("winapp2/Microsoft Power Automate", "saved here"),
         ("winapp2/ABBYY Lingvo", "looked up last"),
         ("winapp2/AMD", "backup copies"),
         ("winapp2/Ares", "last search"),
@@ -765,7 +765,7 @@ fn a_store_apps_web_pages_are_never_safe() {
 }
 
 /// A program that records, scans, draws or edits may keep what isn't saved yet in its temporary
-/// folder: no rule for that folder is offered.
+/// folder: no rule for that folder is offered. Windows Shell's two are where Windows keeps snips.
 #[test]
 fn what_recorders_and_editors_have_not_saved_stays() {
     let defs = definitions();
@@ -775,11 +775,14 @@ fn what_recorders_and_editors_have_not_saved_stays() {
         "winapp2/Adobe Express Photos",
         "winapp2/Adobe Fresco",
         "winapp2/Adobe XD",
+        "winapp2/Arduino LLC Arduino IDE",
+        "winapp2/Be My Eyes",
         "winapp2/Canon PRINT",
         "winapp2/Canon Print Assistant",
         "winapp2/HP Smart",
         "winapp2/Microsoft Journal",
         "winapp2/Microsoft Paint 3D",
+        "winapp2/Microsoft Power Automate",
         "winapp2/Microsoft Print 3D",
         "winapp2/Microsoft Sticky Notes",
         "winapp2/Microsoft Sway",
@@ -788,17 +791,20 @@ fn what_recorders_and_editors_have_not_saved_stays() {
         "winapp2/Samsung Notes",
         "winapp2/Samsung PENUP",
         "winapp2/Samsung Screen Recorder",
-        "winapp2/Samsung Studio",
         "winapp2/Samsung Studio Plus",
+        "winapp2/Samsung Studio",
         "winapp2/ShareX",
         "winapp2/Windows Camera",
+        "winapp2/Windows Feedback Hub",
         "winapp2/Windows Notepad",
         "winapp2/Windows Scan",
+        "winapp2/Windows Shell",
         "winapp2/Windows Voice Recorder",
     ] {
         let item = defs.get(id).unwrap_or_else(|| panic!("{id}"));
         let empties = item.rules.iter().any(|r| match r {
-            Rule::Files(f) => f.folder.contains("TempState"),
+            // `InputApp`, one of Windows Shell's, is the touch keyboard.
+            Rule::Files(f) => f.folder.contains("TempState") && !f.folder.contains("InputApp"),
             _ => false,
         });
         if empties || !item.loses().is_some_and(|s| s.contains("stay")) {
@@ -1245,8 +1251,8 @@ fn written(folder: &str, glob: &pattern::Glob) -> Option<String> {
         .find(|name| glob.matches(name))
 }
 
-/// What one entry leaves out, no other entry takes: every offered item at once, on an account that
-/// has a file, key or value for each rule left out. Where another rule names its files in the same
+/// What one entry leaves out, no other entry takes, nor a file that a read entry isn't offered for:
+/// every offered item at once, on an account that has a file, key or value for each such rule. Where another rule names its files in the same
 /// folder, those are there too.
 #[test]
 fn no_offered_item_lists_what_another_leaves_out() {
@@ -1256,6 +1262,32 @@ fn no_offered_item_lists_what_another_leaves_out() {
         ("winapp2/GS RichCopy 360", "winapp2/Intuit TurboTax"),
         // Only the database manager's logs; its rule is left out for the `*.old` files.
         ("winapp2/Intuit TurboTax", "winapp2/Intuit QuickBooks"),
+        // The whole session, its copies too: its sentence says that the tabs can't be brought back.
+        (
+            "bleachbit/firefox/session",
+            "winapp2/Mozilla Firefox Web Browsing Session Backups",
+        ),
+        (
+            "bleachbit/librewolf/session",
+            "winapp2/LibreWolf Web Browsing Session Backups",
+        ),
+        (
+            "bleachbit/waterfox/session",
+            "winapp2/Waterfox Web Browsing Session Backups",
+        ),
+        (
+            "bleachbit/zen/session",
+            "winapp2/Zen Web Browsing Session Backups",
+        ),
+        // The list of files opened last, which its sentence names; Office's own files stay.
+        ("bleachbit/microsoft_office/mru", "winapp2/Microsoft Office"),
+        ("winapp2/Windows Taskbar", "winapp2/Microsoft Office"),
+        // Only logs; the databases with the conversations stay.
+        ("bleachbit/zoom/logs", "winapp2/Zoom"),
+        // Only the logs both programs write to; UltraEdit's copies of unsaved files stay.
+        ("winapp2/UltraCompare", "winapp2/UltraEdit"),
+        // The system account's `*.tmp`; what undoes an installation is elsewhere.
+        ("winapp2/Windows Subsystems", "winapp2/Windows Installer"),
     ];
     let defs = definitions();
     let f = laid_out();
@@ -1276,11 +1308,24 @@ fn no_offered_item_lists_what_another_leaves_out() {
     let mut keys: Vec<(RegKey, Option<String>, &str)> = Vec::new();
     for whole in vendored() {
         let left_out = kinds::left_out(&whole.id);
-        let Some(id) = defs.items.iter().find(|i| i.id == whole.id) else {
+        let withheld = |i: &&Item| i.source == Source::Winapp2 && !i.unread;
+        let not_offered = defs.not_offered.iter().filter(withheld);
+        let Some(id) = defs
+            .items
+            .iter()
+            .chain(not_offered)
+            .find(|i| i.id == whole.id)
+        else {
             continue;
         };
+        let withheld = id.kind == ItemKind::NotOffered;
         for (rule, line) in whole.rules.iter().zip(&whole.lines) {
-            if !left_out.contains(&line.as_str()) {
+            let counts = if withheld {
+                matches!(rule, Rule::Files(_))
+            } else {
+                left_out.contains(&line.as_str())
+            };
+            if !counts {
                 continue;
             }
             match rule {
