@@ -50,6 +50,15 @@ class Found(unittest.TestCase):
             self.assertIn("a user's folder", kinds(text.encode(), {}), text)
             self.assertIn("a user's folder", kinds(text.encode("utf-16-le"), {}), text)
 
+    def test_one_that_a_list_we_ship_names_itself(self):
+        # A comment in a public list that is built in unchanged, of its author's own PC.
+        shipped = rb"<!-- C:\Users\Someone\AppData\Roaming\X -->"
+        known = pp.named_in(shipped)
+        self.assertEqual(pp.found(b"\0" + shipped, {}, known), [])
+        self.assertNotEqual(pp.found(rb"C:\Users\Someone\.cargo\x", {}, known), [])
+        # This computer's own is never let through.
+        self.assertNotEqual(pp.found(shipped, OURS, known), [])
+
     def test_windows_own_folders_and_a_pattern_are_no_ones(self):
         for name in (r"Public\Desktop", r"Default\x", "<name>", "%s", "\0", "*"):
             text = r"C:\Users" + "\\" + name

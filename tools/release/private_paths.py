@@ -22,6 +22,10 @@ ROOT = Path(__file__).resolve().parents[2]
 # Under Users, but nobody's.
 SHARED = ("public", "default", "default user", "all users")
 
+# Lists built into the program unchanged. A comment of theirs may name a folder of its author's PC,
+# public already: that whole path, in one-byte text, is let through.
+LISTS = ROOT / "crates/cleaners/data"
+
 
 def pattern(text: str, wide: bool, word: bool = False) -> re.Pattern[bytes]:
     """`text` in one-byte or two-byte characters, its slashes and spaces written in any way; as a
@@ -62,8 +66,26 @@ def anyones(wide: bool) -> re.Pattern[bytes]:
     )
 
 
-def found(data: bytes, ours: dict[str, list[str]]) -> list[tuple[str, int]]:
-    """What `data` holds of `ours` (kind to texts), or of any user's folder: the kind and where."""
+def rest(data: bytes, at: int) -> bytes:
+    """The path that starts at `at`, to the end of its line or text."""
+    return re.match(rb"[^\x00-\x1f]{0,120}", data[at:at + 120])[0]
+
+
+def named_in(shipped: bytes) -> list[bytes]:
+    """The paths into a user's folder that a shipped list names itself."""
+    return [rest(shipped, m.start()) for m in anyones(False).finditer(shipped)]
+
+
+def known_in(lists: Path) -> list[bytes]:
+    files = sorted(p for p in lists.rglob("*") if p.is_file())
+    return [path for p in files for path in named_in(p.read_bytes())]
+
+
+def found(
+    data: bytes, ours: dict[str, list[str]], known: list[bytes] = ()
+) -> list[tuple[str, int]]:
+    """What `data` holds of `ours` (kind to texts), or of any user's folder that isn't one of the
+    `known` ones: the kind and where."""
     hits = []
     for wide in (False, True):
         for kind, texts in ours.items():
@@ -72,7 +94,11 @@ def found(data: bytes, ours: dict[str, list[str]]) -> list[tuple[str, int]]:
                 # other words may hold, only on its own.
                 word = len(text) < 6
                 hits += [(kind, m.start()) for m in pattern(text, wide, word).finditer(data)]
-        hits += [("a user's folder", m.start()) for m in anyones(wide).finditer(data)]
+        hits += [
+            ("a user's folder", m.start())
+            for m in anyones(wide).finditer(data)
+            if not any(data.startswith(path, m.start()) for path in known)
+        ]
     return sorted(set(hits), key=lambda hit: (hit[1], hit[0]))
 
 
@@ -95,8 +121,9 @@ def check(paths: list[Path], ours: dict[str, list[str]]) -> int:
         print("private_paths: no file to read")
         return 1
     wrong = 0
+    known = known_in(LISTS)
     for file in files:
-        hits = found(file.read_bytes(), ours)
+        hits = found(file.read_bytes(), ours, known)
         kinds = Counter(kind for kind, _ in hits)
         for kind, times in kinds.items():
             wrong += 1
