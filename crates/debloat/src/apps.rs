@@ -442,6 +442,22 @@ mod tests {
         }
     }
 
+    /// The names on Microsoft's page about finding the Windows App SDK's runtime: apps built with
+    /// it don't start without them, and they aren't marked as libraries.
+    #[test]
+    fn the_runtime_of_other_apps_is_needed_in_both_its_spellings() {
+        for name in [
+            "MicrosoftCorporationII.WindowsAppRuntime.Main.1.0",
+            "Microsoft.WindowsAppRuntime.Singleton",
+            "Microsoft.WinAppRuntime.DDLM.0.318.928.0-x6",
+            "MicrosoftCorporationII.WinAppRuntime.Main.1.5",
+        ] {
+            let mut p = package(name);
+            p.publisher_id = "8wekyb3d8bbwe".into();
+            assert_eq!(group(&p), Some(Group::Needed), "{name}");
+        }
+    }
+
     #[test]
     fn libraries_and_language_parts_are_counted_not_listed() {
         let mut library = package("Microsoft.VCLibs.140.00");
