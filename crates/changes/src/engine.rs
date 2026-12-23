@@ -1531,6 +1531,12 @@ impl<S: System> Engine<S> {
             self.append_all(before)?;
             // 3. Made in order; their outcomes reach the disk together.
             let mut after = Vec::new();
+            // The saved copy of each key to remove.
+            let exports: BTreeMap<u32, PathBuf> = steps
+                .iter()
+                .filter(|(_, step, _)| matches!(step.change, Change::DeleteKey { .. }))
+                .filter_map(|(seq, step, _)| Some((*seq, self.held((batch, *seq), step)?)))
+                .collect();
             let mut failed: Option<(u32, String)> = None;
             let mut in_set = None;
             for (seq, step, seen) in steps {
@@ -1624,6 +1630,24 @@ impl<S: System> Engine<S> {
                     }
                 }
             }
+            // A key gone from the disk before "done" is on it: a power cut leaves no half of it that
+            // an undo takes for another program's change.
+            for &seq in &report.done[before_chunk..] {
+                if exports.contains_key(&seq)
+                    && let Err(e) = self.flush_registry((batch, seq))
+                {
+                    tracing::warn!(batch, seq, error = %e.log_form(), "removal not on the disk yet");
+                }
+            }
+            // A key left as it is has no step for a purge to find its copy by: gone once that is
+            // written down.
+            let unused: Vec<PathBuf> = after
+                .iter()
+                .filter_map(|r| match r {
+                    Record::Skipped { seq, .. } => exports.get(seq).cloned(),
+                    _ => None,
+                })
+                .collect();
             self.append_all(after)?;
             // Stopped before this chunk's deletion was written down: it stays held.
             stopped |= preview.at_once && progress.is_stopping();
