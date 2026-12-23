@@ -6,7 +6,9 @@
 //! does: `files` (many files go and come back), `emptied` (files are emptied in place and filled
 //! again), `keys` (registry keys are removed and put back, values set and removed), `rewritten`
 //! (small batches, cleared once they are undone, and their lines dropped from the journal by a rewrite,
-//! while a larger batch stands that every rewrite has to keep) or `freed` (each clean is deleted for
+//! while a larger batch stands that every rewrite has to keep), `removal` (keys as in `keys`, but in the
+//! middle of each removal the loop writes the registry to the disk and waits: the keys gone so far are
+//! really gone then, and no line says so yet) or `freed` (each clean is deleted for
 //! good while another one stands: `power/freed.rs`). After each undo of `keys` it
 //! rests for some seconds: a cut then asks whether what the journal calls undone was on the disk.
 //! Windows writes its registry to the disk whenever it likes. In every odd round of `keys` the loop does
@@ -43,6 +45,9 @@ const VALUES: usize = 20;
 /// How long the loop waits after an undo of keys: long enough for a good part of the cuts to hit it,
 /// short enough that Windows has mostly not yet written its registry to the disk by itself.
 const REST: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The step of `removal` that a cut has to hit.
+const HALFWAY: &str = "  registry written in the middle of a removal";
 
 /// Whether it is the person's own engine.
 fn person() -> bool {
@@ -244,7 +249,17 @@ fn vm_works_until_the_power_goes() {
     }
     let mut system = system();
     let mut steps = log();
+    let halfway = kind == "removal";
+    let mut removed = 0;
     system.hook = Some(Box::new(move |what, path| {
+        if halfway && what == "reg_delete_key" {
+            if removed % KEYS == KEYS / 2 {
+                Win32System::new().reg_flush(&key("values")).unwrap();
+                say(&mut steps, HALFWAY);
+                std::thread::sleep(REST);
+            }
+            removed += 1;
+        }
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         say(&mut steps, &format!("  {what} {name}"));
     }));
@@ -263,7 +278,7 @@ fn vm_works_until_the_power_goes() {
                 root: None,
             })
             .collect(),
-        "keys" => key_changes(),
+        "keys" | "removal" => key_changes(),
         "rewritten" => (0..3).map(clean).collect(),
         other => panic!("{other} isn't a kind"),
     };
