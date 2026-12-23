@@ -1004,7 +1004,7 @@ fn an_extensions_icon_loads_at_the_size_asked() {
 /// administrators'); `cmd` opens no window of its own (`CREATE_NO_WINDOW`), so a test never shows
 /// one.
 #[cfg(windows)]
-fn junction(link: &Path, target: &Path) {
+pub(crate) fn junction(link: &Path, target: &Path) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let made = std::process::Command::new("cmd")

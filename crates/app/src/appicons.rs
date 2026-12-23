@@ -1733,4 +1733,4 @@ fn sheet(rows: &[&Vec<Pixels>]) -> Pixels {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
