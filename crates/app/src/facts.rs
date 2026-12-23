@@ -84,7 +84,7 @@ pub struct View {
     /// The value a screen reader is asked to say again, when (seconds of egui's clock), and how
     /// many there were.
     again: Option<(String, f64)>,
-    agains: u64,
+    repeats: u64,
     /// "Copied" and when it was said (seconds of egui's clock).
     flash: Option<(String, f64)>,
     /// Copies mask identifying details (serial numbers, addresses).
@@ -108,7 +108,7 @@ impl Default for View {
             place: None,
             held: None,
             again: None,
-            agains: 0,
+            repeats: 0,
             flash: None,
             hide_private: true,
             thumb_grab: None,
@@ -1078,7 +1078,7 @@ pub fn show(
             let held = access::hold(before.clone(), page, &stops, &place, again, v.hide_private);
             if again && before.as_ref() == Some(&held) {
                 v.again = Some((held.name().to_string(), now));
-                v.agains += 1;
+                v.repeats += 1;
             }
             held
         });
@@ -1114,7 +1114,7 @@ pub fn show(
         access::expose(ui, &tree, &is_open);
         if let (Some((name, _)), Some(place)) = (&v.again, v.place.filter(|_| has_keys)) {
             let at = to_screen_rect(stops[place.index()].place(place.part));
-            access::announce(ui, (view_id.with(("again", v.agains)), view_id), name, at);
+            access::announce(ui, (view_id.with(("again", v.repeats)), view_id), name, at);
             ctx.request_repaint_after_secs(access::AGAIN as f32);
         }
     }
