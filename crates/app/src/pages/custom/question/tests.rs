@@ -236,7 +236,6 @@ fn the_box_says_what_goes_and_what_stays() {
         KEEP,
         "Chrome history, Chrome cookies",
         "and 4 more",
-        "Firefox is open: its files will be left (23 files, 90 MB).",
         "Look again",
         "34 files need administrator rights. That isn't possible yet.",
         "Clean 412 files",
@@ -244,6 +243,10 @@ fn the_box_says_what_goes_and_what_stays() {
     ] {
         assert!(said.lines().any(|l| l == line), "{line:?} not in:\n{said}");
     }
+    // Broken over two lines.
+    let firefox = "Firefox is open: its files will be left (23 files, 90 MB). Close it to clean \
+                   them too.";
+    assert!(said.replace('\n', " ").contains(firefox), "{said}");
     // One thing can be done with the files: nothing to choose, nothing to remember.
     assert!(!said.contains(DELETE) && !said.contains(REMEMBER));
 }
@@ -409,7 +412,7 @@ fn a_reader_has_the_whole_question() {
     for part in [
         "Until 30 December.",
         "You lose: Chrome history, Chrome cookies and 4 more",
-        "Stays: Firefox is open: its files will be left (23 files, 90 MB).",
+        "Stays: Firefox is open: its files will be left (23 files, 90 MB). Close it to clean them too.",
         "Also: 18 registry entries.",
         "Mister Cleaner can't undo this.",
     ] {

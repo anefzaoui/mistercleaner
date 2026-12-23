@@ -275,6 +275,8 @@ pub struct Looked {
     pub rest: u64,
     /// How many files earlier cleans keep now.
     pub held: u64,
+    /// Items that nothing goes from, and not because their program runs.
+    pub empty: usize,
 }
 
 /// One item's part in a clean.
@@ -305,6 +307,7 @@ impl Looked {
                 continue;
             }
             let c = item.counts;
+            looked.empty += usize::from(c.files + c.registry == 0);
             if let Some(what) = item.loses
                 && c.files + c.registry > 0
                 && !looked.loses.contains(&what)
@@ -335,6 +338,15 @@ pub struct Counts {
 }
 
 impl Counts {
+    /// All items of a clean together: the result's first line and its rows then agree.
+    pub fn of(items: &[ItemCleaned]) -> Counts {
+        let mut all = Counts::default();
+        for i in items {
+            all.add(i.counts.clone());
+        }
+        all
+    }
+
     fn add(&mut self, c: Counts) {
         self.files += c.files;
         self.bytes += c.bytes;
@@ -457,6 +469,7 @@ mod tests {
         let stays = &l.open[0];
         assert_eq!((stays.files, stays.bytes), (105, 1_050));
         assert_eq!((l.all.files, l.all.bytes), (27, 270));
+        assert_eq!(l.empty, 1, "Edge's, which needs rights; not Firefox's");
         assert_eq!(l.all.left, [(Why::Recent, 5), (Why::Rights, 3)]);
         let l = Looked::of(items(), vec![], day);
         assert_eq!(l.loses, ["Firefox cookies", "Chrome history"]);

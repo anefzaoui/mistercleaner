@@ -212,6 +212,9 @@ impl Clean {
                         };
                         let mut said = vec![said];
                         said.extend(l.open.iter().map(words::open));
+                        if !full && !l.open.is_empty() && l.empty > 0 {
+                            said.push(words::others_empty(l.empty));
+                        }
                         self.view = View::Nothing {
                             said,
                             full,

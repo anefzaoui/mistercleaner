@@ -169,14 +169,29 @@ pub fn full(held: u64) -> String {
     )
 }
 
-/// A running program's line in the question.
+/// A running program's line in the question. Only one with a window can be closed by the person.
 pub fn open(p: &OpenProgram) -> String {
-    let how = if p.background {
-        "still running in the background"
+    let (how, close) = if p.background {
+        ("still running in the background", "")
     } else {
-        "open"
+        ("open", " Close it to clean them too.")
     };
-    format!("{} is {how}: its files will be left{}.", p.name, size_of(p))
+    format!(
+        "{} is {how}: its files will be left{}.{close}",
+        p.name,
+        size_of(p)
+    )
+}
+
+/// Next to a program's line when nothing goes: the other ticked items weren't left because of it.
+pub fn others_empty(n: usize) -> String {
+    match n {
+        1 => "The other ticked item has nothing to clean.".into(),
+        n => format!(
+            "The {} other ticked items have nothing to clean.",
+            count_text(n as u64)
+        ),
+    }
 }
 
 /// The same after the clean.
@@ -267,7 +282,7 @@ pub fn cleaned(c: &Cleaned) -> String {
         End::Stopped(n) => {
             let not = if *n == 1 { "wasn't" } else { "weren't" };
             format!(
-                "Stopped. {done_so_far}, {} {not} looked at any more.",
+                "Stopped. {done_so_far}, {} {not} looked at any more.{stay}",
                 count_text(*n)
             )
         }
@@ -651,11 +666,14 @@ mod tests {
     #[test]
     fn an_open_program_says_what_stays() {
         let mut p = OpenProgram::new("Firefox", false);
-        assert_eq!(open(&p), "Firefox is open: its files will be left.");
+        assert_eq!(
+            open(&p),
+            "Firefox is open: its files will be left. Close it to clean them too."
+        );
         (p.files, p.bytes) = (1, 20 << 20);
         assert_eq!(
             open(&p),
-            "Firefox is open: its files will be left (1 file, 20 MB)."
+            "Firefox is open: its files will be left (1 file, 20 MB). Close it to clean them too."
         );
     }
 
@@ -676,6 +694,18 @@ mod tests {
             was_open(&edge),
             "Microsoft Edge was still running in the background: its files were left \
              (812 files, 340 MB)."
+        );
+    }
+
+    #[test]
+    fn the_other_items_are_said_to_be_empty() {
+        assert_eq!(
+            others_empty(1),
+            "The other ticked item has nothing to clean."
+        );
+        assert_eq!(
+            others_empty(2),
+            "The 2 other ticked items have nothing to clean."
         );
     }
 

@@ -240,6 +240,32 @@ fn the_result_can_be_undone() {
     assert!(h.st.clean.last.is_none(), "the result isn't true any more");
 }
 
+/// The first line's number of files that stayed is that of the running programs and of the rows
+/// together, however the clean ended.
+#[test]
+fn what_stayed_adds_up() {
+    use crate::cleaning::clean::{OpenProgram, Why};
+    for (state, programs, rows) in [
+        (State::BackgroundResult, 812, 9),
+        (State::Result, 23, 9),
+        (State::Stopped, 23, 9),
+        (State::Broke, 23, 9),
+        (State::Deleted, 23, 9),
+    ] {
+        let h = Harness::at(state);
+        let c = h.st.clean.last.as_ref().expect("a clean");
+        let running: u64 = OpenProgram::of(&c.items).iter().map(|p| p.files).sum();
+        let left = c.items.iter().flat_map(|i| &i.counts.left);
+        let own: u64 = left.filter(|(w, _)| *w != Why::Gone).map(|(_, n)| n).sum();
+        assert_eq!((running, own), (programs, rows), "{state:?}");
+        let first = words::cleaned(c);
+        let all = format!(" {} stayed.", running + own);
+        assert!(first.ends_with(&all), "{state:?}: {first}");
+        h.says(&format!("({own} stayed: "));
+        h.says(&format!("{running} files"));
+    }
+}
+
 /// What was deleted at once offers neither.
 #[test]
 fn what_was_deleted_offers_no_undo() {
@@ -370,6 +396,8 @@ fn a_program_without_a_window_says_what_stays() {
         "{}",
         h.said()
     );
+    // Nobody thinks the others were left because of Edge.
+    h.says("The 2 other ticked items have nothing to clean.");
     // Closed meanwhile: now it can be asked about.
     h.click("Look again");
     assert!(h.st.clean.question.is_some());

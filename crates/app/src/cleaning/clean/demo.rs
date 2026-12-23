@@ -230,15 +230,11 @@ impl Demo {
                 None,
             ),
         ];
-        let mut all = Counts::default();
-        for i in &items {
-            all.add(i.counts.clone());
-        }
         Cleaned {
             clean: (how == How::Keep).then_some(NEW),
             how,
             end,
-            all,
+            all: Counts::of(&items),
             items,
             until: Day { month: 12, day: 30 },
             seconds: 12.4,
@@ -469,7 +465,10 @@ fn looked(state: State, closed: bool) -> Looked {
                 item("Microsoft Edge", "", 800, 330 << 20),
                 item("Microsoft Edge", "Edge history", 12, 10 << 20),
             ];
-            if state != State::OnlyBackground {
+            if state == State::OnlyBackground {
+                // Two more are ticked, and have nothing.
+                items.extend([stay(vec![]), stay(vec![])]);
+            } else {
                 items.push(item("Google Chrome", "Chrome history", 4, 20 << 20));
                 items.push(item("", "", 399, 2_160 << 20));
             }
