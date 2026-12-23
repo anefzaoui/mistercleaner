@@ -59,6 +59,20 @@ done
 
 Read the section through before merging: it is what users read.
 
+## A test version
+
+A test version is not a release. It is a copy of the default branch as it is that day, made so that
+a few people can try it, and it differs from a release in all that makes one:
+
+- its version is an `X.Y.Z-pre.N`, and each new test version gets the next `N`;
+- it is built on a maintainer's computer, from a commit that is on the default branch, and its
+  read-me names that commit;
+- it isn't signed, and its read-me says so and what Windows shows because of it;
+- it gets no tag and no release on GitHub, and the update check never offers it.
+
+Its read-me also says what was tested and what wasn't. Where a test version is offered, and to whom,
+is the maintainer's decision each time.
+
 ## Opening the next cycle
 
 Right after the release, if the project marks builds between releases: a pull request that sets
