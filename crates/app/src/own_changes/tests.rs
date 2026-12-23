@@ -107,7 +107,7 @@ fn a_change_is_previewed_made_and_undone() {
     let News::Undone(undo, batches) = next(&mut s) else {
         panic!("not undone");
     };
-    assert_eq!(undo, [(1, Undid::Done)]);
+    assert_eq!(undo, [(1, Undid::Gone)], "nothing() has no entry");
     assert!(matches!(batches[0].steps[&1].status, Status::Undone));
 }
 
@@ -211,6 +211,21 @@ fn one_session_at_a_time_and_the_next_once_it_ended() {
     assert!(finish_one(&T, LONG));
     let mut second = session(&T, dir.path(), |_| {}).unwrap();
     assert!(matches!(next(&mut second), News::Opened(..)));
+}
+
+/// The window is closed while the page still has its session, with a question open: nothing is
+/// waited for, and what comes after finds the place free.
+#[test]
+fn a_session_without_an_order_ends_as_mister_cleaner_does() {
+    static T: One = One::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = session(&T, dir.path(), |_| {}).unwrap();
+    next(&mut s);
+    let _preview = previewed(&mut s, vec![off("Example")]);
+    // Kept by the page: only a hang reaches the limit.
+    assert!(finish_one(&T, LONG), "it waited for a session nobody uses");
+    assert!(matches!(next(&mut s), News::Ended));
+    assert!(session(&T, dir.path(), |_| {}).is_ok());
 }
 
 /// Another Mister Cleaner has the journal: said as that.

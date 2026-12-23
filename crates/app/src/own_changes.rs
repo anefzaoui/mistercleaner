@@ -12,8 +12,8 @@
 //!   nothing of the entry it belongs to. If that is another one by then, nothing is written, or what
 //!   was written is taken back at once.
 //! - The window calls [`Session::look`] once a frame and never waits.
-//! - A session that is dropped (the page or the window closed) finishes what it is at, then ends.
-//!   [`finish`] waits for that as Mister Cleaner ends.
+//! - A session that is dropped (the page closed) finishes what it is at, then ends. As Mister
+//!   Cleaner ends, [`finish`] ends one that is still there, with a question open for example.
 //!
 //! Only the changes of [`allowed`] pass, for a preview, a run and an undo: the journal is in the
 //! person's own folder, so what it says isn't trusted either.
@@ -131,6 +131,8 @@ pub enum After {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Undid {
     Done,
+    /// It is undone, and there was no such entry any more, before and after.
+    Gone,
     /// It is undone, and Windows doesn't show the entry so.
     NotShown,
     /// It is undone, and in that very moment the entry became another one: this.
@@ -156,11 +158,19 @@ enum Order {
     Preview(String, BatchKind, Vec<Change>, Exclusions),
     Run(Box<Preview>, Agreed, Watch, Arc<RunProgress>),
     Undo(u64, Agreed, Watch),
+    /// Nothing comes after it: the session ends.
+    End,
+}
+
+/// The session that is open: how to stop its run, and how to end it.
+struct Open {
+    progress: Arc<RunProgress>,
+    orders: Sender<Order>,
 }
 
 /// The session there may be in this process, for [`open`] and [`finish`].
 struct One {
-    open: Mutex<Option<Arc<RunProgress>>>,
+    open: Mutex<Option<Open>>,
     ended: Condvar,
 }
 
@@ -172,7 +182,7 @@ impl One {
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<Arc<RunProgress>>> {
+    fn lock(&self) -> MutexGuard<'_, Option<Open>> {
         self.open.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -261,11 +271,12 @@ fn finish_one(one: &One, limit: Duration) -> bool {
     let until = Instant::now() + limit;
     let mut open = one.lock();
     loop {
-        let Some(progress) = &*open else {
+        let Some(session) = &*open else {
             return true;
         };
-        // An undo can't be stopped: it is waited for.
-        progress.stop();
+        // An undo can't be stopped: it is waited for. One that has no order ends at once.
+        session.progress.stop();
+        let _ = session.orders.send(Order::End);
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
             tracing::warn!("own changes: still at work after {} s", limit.as_secs());
@@ -315,15 +326,18 @@ impl Session {
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session, Refused> {
         let progress = RunProgress::new();
+        let (orders, ordered) = mpsc::channel();
         {
             let mut open = one.lock();
             if open.is_some() {
                 return Err(Refused::Busy);
             }
-            *open = Some(progress.clone());
+            *open = Some(Open {
+                progress: progress.clone(),
+                orders: orders.clone(),
+            });
         }
         let place = Place(one);
-        let (orders, ordered) = mpsc::channel();
         let (tell, news) = mpsc::channel();
         let work = move || {
             let place = place;
@@ -396,7 +410,7 @@ impl Session {
         // A cancelled one stays cancelled: each run has its own.
         self.progress = RunProgress::new();
         if let Some(open) = &mut *self.one.lock() {
-            *open = self.progress.clone();
+            open.progress = self.progress.clone();
         }
         let progress = self.progress.clone();
         self.order(Order::Run(
@@ -434,6 +448,13 @@ impl Session {
     }
 }
 
+impl Drop for Session {
+    /// What was ordered before is still done.
+    fn drop(&mut self) {
+        let _ = self.orders.send(Order::End);
+    }
+}
+
 /// The session's work: opens the engine, then does each order until nobody can give one.
 fn serve<S: System>(system: S, config: Config, orders: &Receiver<Order>, say: &dyn Fn(News)) {
     let (mut engine, recovery) = match Engine::open(system, config) {
@@ -446,6 +467,7 @@ fn serve<S: System>(system: S, config: Config, orders: &Receiver<Order>, say: &d
     say(News::Opened(recovery, batches(&engine)));
     while let Ok(order) = orders.recv() {
         match order {
+            Order::End => return,
             Order::Look(changes, watch) => {
                 say(News::Looked(changes.iter().map(|c| watch(c)).collect()));
             }
@@ -552,6 +574,7 @@ fn undo<S: System>(
                 let back = wants(&change).map(|on| !on);
                 match &now {
                     now if !was.same(now) => Undid::Replaced(now.clone()),
+                    Now::Gone => Undid::Gone,
                     Now::There(_) if now.on() != back => Undid::NotShown,
                     _ => Undid::Done,
                 }

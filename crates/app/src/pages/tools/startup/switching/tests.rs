@@ -496,7 +496,94 @@ fn an_undo_for_an_entry_that_is_gone_is_fine() {
         asked[0].starts_with("Chat: this entry is gone."),
         "{asked:?}"
     );
+    assert_eq!(
+        p.yes(),
+        "Chat: undone. The entry itself is gone, so nothing starts."
+    );
+    assert_eq!(p.first_byte("Chat"), None);
+}
+
+/// The list is older than a switch made elsewhere: what is that way already isn't written again.
+#[test]
+fn an_entry_switched_elsewhere_since_the_list_stays() {
+    let mut p = Page::new();
+    let theirs = RegValue {
+        kind: RegValue::BINARY,
+        data: vec![3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8],
+    };
+    p.system.put_value(&record(), "Chat", theirs.clone());
+    p.press(&["Chat"], false);
+    assert!(
+        p.until(|s| s.idle() || s.shows_a_question()),
+        "the list is read again"
+    );
+    assert_eq!(
+        p.switching.said(),
+        Some(&*format!("Chat: {}", Cant::Already.why()))
+    );
+    assert_eq!(p.system.value(&record(), "Chat"), Some(theirs));
+    // Beside another one it is among those that stay.
+    p.press(&["Chat", "Notes"], false);
+    p.until(Switching::shows_a_question);
+    let lines = &p.switching.asking().unwrap().lines;
+    assert!(lines[0].starts_with("Notes: switched off."), "{lines:?}");
+    assert_eq!(lines[2], format!("Chat: {}", Cant::Already.why()));
+}
+
+/// The last switch was changed elsewhere since: it stays, and the ones before it can still be
+/// undone, but for an older one of the same entry.
+#[test]
+fn a_switch_changed_elsewhere_doesnt_block_the_older_ones() {
+    let mut p = Page::new();
+    for name in ["Chat", "Notes"] {
+        p.press(&[name], false);
+        p.until(Switching::shows_a_question);
+        p.yes();
+    }
+    // Notes, on again by Mister Cleaner too, and then off by something else.
+    let mut all = listed();
+    all.iter_mut().for_each(|e| e.on = Some(false));
+    p.switching
+        .press(&p.ctx, &named(&all, &["Notes"]), true, NOW);
+    p.until(Switching::shows_a_question);
+    assert_eq!(p.yes(), "Notes is switched on.");
+    let theirs = RegValue {
+        kind: RegValue::BINARY,
+        data: vec![3; 12],
+    };
+    p.system.put_value(&record(), "Notes", theirs.clone());
+    for what in ["switch on Notes", "switch off Notes"] {
+        assert_eq!(p.switching.undoable(), Some(what));
+        p.asks_back();
+        let said = p.yes();
+        assert!(said.contains("switched by something else since"), "{said}");
+        assert_eq!(p.system.value(&record(), "Notes"), Some(theirs.clone()));
+    }
+    assert_eq!(p.switching.undoable(), Some("switch off Chat"));
+    p.asks_back();
     assert_eq!(p.yes(), "Undone: the entry is as it was.");
+    assert_eq!(p.first_byte("Chat"), None);
+    assert_eq!(p.switching.undoable(), None);
+}
+
+/// The old record is back and Windows shows the entry otherwise: it isn't said to be as it was.
+#[test]
+fn an_undo_windows_doesnt_show_is_said() {
+    let mut p = Page::new();
+    p.press(&["Chat"], false);
+    p.until(Switching::shows_a_question);
+    p.yes();
+    let stuck = FakeSystem::new();
+    let off = RegValue {
+        kind: RegValue::BINARY,
+        data: vec![3; 12],
+    };
+    stuck.put_value(&record(), "Chat", off);
+    p.switching.watch = p.mine.watch(&stuck);
+    p.asks_back();
+    let said = p.yes();
+    assert!(said.contains("doesn't show the entry as it was"), "{said}");
+    assert!(!said.contains("Undone"), "{said}");
     assert_eq!(p.first_byte("Chat"), None);
 }
 

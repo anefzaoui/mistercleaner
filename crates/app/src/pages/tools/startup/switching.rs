@@ -141,7 +141,7 @@ enum Step {
     Previewing(Switch),
     Asking(Box<Asking>),
     Running(bool, Names),
-    Undoing(Names),
+    Undoing(u64, Names),
 }
 
 /// The switching's state across frames.
@@ -154,6 +154,8 @@ pub struct Switching {
     step: Step,
     /// The last switch that stands: its batch, and what it did.
     undo: Option<(u64, String)>,
+    /// Switches that something else has changed since: they stay, and the ones before can be undone.
+    passed: Vec<u64>,
     /// What came of the last order.
     said: Option<String>,
     /// The list is older than what was seen since.
@@ -231,6 +233,7 @@ impl Switching {
             session: None,
             step: Step::Idle,
             undo: None,
+            passed: Vec::new(),
             said: None,
             old: false,
             unsure: false,
@@ -277,7 +280,7 @@ impl Switching {
             Step::Waiting(..) => Some(BUSY),
             Step::Running(true, _) => Some("Switching on…"),
             Step::Running(false, _) => Some("Switching off…"),
-            Step::Undoing(_) => Some("Undoing…"),
+            Step::Undoing(..) => Some("Undoing…"),
             _ => self.said.as_deref(),
         }
     }
@@ -361,7 +364,7 @@ impl Switching {
             ),
             Yes::Undo { batch } => (
                 session.undo(batch, agreed, &self.watch),
-                Step::Undoing(names),
+                Step::Undoing(batch, names),
             ),
             Yes::Nothing => return self.end(None),
         };
@@ -429,12 +432,12 @@ impl Switching {
 
     fn news(&mut self, news: News) {
         let step = std::mem::replace(&mut self.step, Step::Idle);
-        let at_work = matches!(step, Step::Running(..) | Step::Undoing(_));
+        let at_work = matches!(step, Step::Running(..) | Step::Undoing(..));
         self.old |= at_work;
         self.unsure |= at_work && matches!(news, News::Failed(_) | News::Ended);
         match (news, step) {
             (News::Opened(recovery, batches), Step::Opening(want)) => {
-                self.undo = last(&batches);
+                self.undo = last(&batches, &self.passed);
                 let cut = |b: &BatchView| {
                     recovery.interrupted.contains(&b.id) && b.title.starts_with(TITLE)
                 };
@@ -453,11 +456,14 @@ impl Switching {
                 self.end(Some(stale(&changed, &names)));
             }
             (News::Ran(report, after, batches), Step::Running(on, names)) => {
-                self.undo = last(&batches);
+                self.undo = last(&batches, &self.passed);
                 self.end(Some(ran(&report, &after, on, &names)));
             }
-            (News::Undone(all, batches), Step::Undoing(names)) => {
-                self.undo = last(&batches);
+            (News::Undone(all, batches), Step::Undoing(id, names)) => {
+                if batches.iter().any(|b| b.id == id && stays(b, &all)) {
+                    self.passed.push(id);
+                }
+                self.undo = last(&batches, &self.passed);
                 self.end(Some(undone(&all, &names)));
             }
             (News::Failed(_), Step::Opening(Want::Look)) => self.looked_up(),
@@ -497,6 +503,10 @@ impl Switching {
                 wanted.not.push(format!("{name}: {}", Cant::Unread.why()));
             } else if !now.is(&one.entry) {
                 wanted.not.push(format!("{name}: {CHANGED}"));
+                self.old = true;
+            } else if now.on() == Some(wanted.on) {
+                // Something else switched it since the list was read.
+                wanted.not.push(format!("{name}: {}", Cant::Already.why()));
                 self.old = true;
             } else {
                 all.push(One { now, ..one });
@@ -568,7 +578,7 @@ impl Switching {
                 }
                 Now::Gone => {
                     lines.push(format!(
-                        "{written}: this entry is gone. Only Windows' old record of it is put back."
+                        "{written}: this entry is gone. Only Windows' record under its name goes back to what it was."
                     ));
                     written
                 }
@@ -665,9 +675,25 @@ fn ran(report: &BatchReport, after: &[(u32, After)], on: bool, names: &Names) ->
     said.join(" ")
 }
 
-/// The last switch that still stands, and what it did.
-fn last(batches: &[BatchView]) -> Option<(u64, String)> {
-    let stands = |b: &&BatchView| b.steps.values().any(|s| s.status == Status::Done);
+/// Whether all that still stands of `batch` was switched by something else since, as its undo told:
+/// asked again it would say the same.
+fn stays(batch: &BatchView, told: &[(u32, Undid)]) -> bool {
+    let theirs = |u: &Undid| {
+        matches!(
+            u,
+            Undid::Failed(UndoError::Drifted(_) | UndoError::Conflict { .. })
+        )
+    };
+    let changed = |n: u32| told.iter().any(|(of, u)| *of == n && theirs(u));
+    let left = own_changes::standing(batch);
+    !left.is_empty() && left.iter().all(|(n, _)| changed(*n))
+}
+
+/// The last switch that still stands, but for those in `passed`, and what it did.
+fn last(batches: &[BatchView], passed: &[u64]) -> Option<(u64, String)> {
+    let stands = |b: &&BatchView| {
+        !passed.contains(&b.id) && b.steps.values().any(|s| s.status == Status::Done)
+    };
     let ours = |b: &BatchView| Some((b.id, b.title.strip_prefix(TITLE)?.to_string()));
     batches.iter().rev().filter(stands).find_map(ours)
 }
@@ -682,6 +708,9 @@ fn undone(all: &[(u32, Undid)], names: &Names) -> String {
         let name = name(names, *n);
         said.push(match undid {
             Undid::Done => continue,
+            Undid::Gone => {
+                format!("{name}: undone. The entry itself is gone, so nothing starts.")
+            }
             Undid::NotShown => format!(
                 "{name}: the old record is back, but Windows doesn't show the entry as it was."
             ),
@@ -696,7 +725,8 @@ fn undone(all: &[(u32, Undid)], names: &Names) -> String {
             Undid::Stale => format!(
                 "{name} became another entry while the question was open, so it isn't undone."
             ),
-            Undid::Failed(UndoError::Drifted(_)) => {
+            // A later switch of the same entry stands, which something else changed since.
+            Undid::Failed(UndoError::Drifted(_) | UndoError::Conflict { .. }) => {
                 format!("{name} was switched by something else since, so it stays as it is now.")
             }
             Undid::Failed(why) => format!("{name}: not undone: {why}."),
