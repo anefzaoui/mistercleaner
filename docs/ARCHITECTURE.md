@@ -403,6 +403,10 @@ saved just before the lines about them. The next start removes such an empty fol
 its number is behind every line of the batch, and the key is there just as the copy has it (each copy says which
 key it is). Any other stays and is listed by `Engine::stray_items`. Nothing of this is done after a repair of the journal.
 
+**What can't be noticed.** If zeros stand where lines about registry values, services or tasks had already arrived, nothing
+in the holding area shows it, and those changes can't be undone any more. That takes a disk that lost what it had
+reported as written; the bytes are kept in `journal.cut-<n>.txt`.
+
 **A file to clean that can't go** (`Clean`, `RemoveEmptyFolder`) is left where it is with why
 (`Left`: in use, excluded, on another drive, changed, gone, denied, not empty, refused), and the
 batch goes on. Only a holding area that takes nothing more (the drive is full, the name is taken)
