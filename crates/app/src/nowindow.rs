@@ -30,6 +30,9 @@ const TICK: Duration = Duration::from_millis(100);
 pub enum Cause {
     /// The graphics driver can't draw it: OpenGL too old, no pixel format, no context.
     Graphics,
+    /// Started as administrator on a Windows 7 that lacks an update (win32/first.rs).
+    #[cfg_attr(not(windows), expect(dead_code, reason = "Windows 7 only"))]
+    Update,
     /// Anything else.
     Other,
 }
@@ -123,6 +126,18 @@ fn words(cause: Cause, log: Option<&Path>) -> String {
              PC's maker, then start Mister Cleaner again.\n\
              \u{2022} In a virtual machine, turn on its 3D graphics. In a remote session, use the \
              PC directly."
+        }
+        Cause::Update => {
+            "Mister Cleaner can't run as administrator on this PC yet: an update of Windows 7 is \
+             missing.\n\n\
+             The update is KB3063858. The older KB2533623 does it too.\n\n\
+             What to do:\n\
+             \u{2022} Look for updates in Windows Update (in the Control Panel) and install what it \
+             offers. If this message comes again, get KB3063858 for Windows 7 from Microsoft's \
+             website, microsoft.com, and install it. Then restart the PC.\n\
+             \u{2022} Until then, Mister Cleaner opens when it is started without administrator \
+             rights, but can't do the jobs that need them. On a PC where every program has these \
+             rights, it needs the update first."
         }
         Cause::Other => {
             "Mister Cleaner can't open its window: something went wrong as it started.\n\n\
@@ -412,6 +427,9 @@ mod tests {
         let share = words(Cause::Other, Some(Path::new(r"\\?\UNC\srv\d\mcl.log")));
         assert!(share.ends_with("\n\\\\srv\\d\\mcl.log"), "{share}");
         assert!(!words(Cause::Graphics, None).contains("log"));
+        // The update's name, for a search, and who brings it.
+        let update = words(Cause::Update, None);
+        assert!(update.contains("KB3063858") && update.contains("Windows Update"));
     }
 
     /// Second starts while the message is open show no second one: the open one comes forward.
