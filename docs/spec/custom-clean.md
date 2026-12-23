@@ -49,6 +49,11 @@ ours; at rest the page draws nothing for it.
 Ticking several rows at once (a heading's icon, Space on a selection, Check all in group) ticks
 them all, also those that lose something, as the shared list does everywhere (below).
 
+A box the person sets stays as they set it, at the next start too
+([#19](https://github.com/anefzaoui/mistercleaner/issues/19)): it is saved at the click, each entry
+by itself when a heading's icon ticks its group. Two kinds start unticked again: an entry that
+nobody has checked yet, and one that was safe when it was ticked and is known to lose something now.
+
 ## Checking it against the reference
 
 `tools/dev/compare.py` compares a shot of the page with the reference screen. The difference
