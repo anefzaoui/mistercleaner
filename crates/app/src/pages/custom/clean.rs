@@ -11,11 +11,9 @@ use egui::{Id, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use super::past::{self, Confirm, Doing, Listed};
 use super::{PANEL_TEXT_X, RES_BOTTOM, ROW_H, button, button_off, lines, progress_bar, question};
 use crate::appicons::Known;
-#[cfg(debug_assertions)]
-use crate::cleaning::clean::DELETING_FOR_GOOD;
 use crate::cleaning::clean::{
-    Cleaned, Cleaner, CutFile, End, Failed, File, Held, How, Looked, News, Of, Past, Progress,
-    words,
+    Cleaned, Cleaner, CutFile, DELETING_FOR_GOOD, End, Failed, File, Held, How, Looked, News, Of,
+    PUT_BACK_ANYWAY, Past, Progress, words,
 };
 use crate::cleaning::state::{Custom, Wake};
 use crate::cleaning::task::Selected;
@@ -104,6 +102,9 @@ struct Files {
     table: table::State,
 }
 
+/// How long Analyze takes no press after Stop was in its place, in seconds.
+const AFTER_STOP: f64 = 0.5;
+
 /// Cleaning, as the page has it across frames.
 #[derive(Default)]
 pub struct Clean {
@@ -111,6 +112,10 @@ pub struct Clean {
     pub(super) cleaner: Option<Box<dyn Cleaner>>,
     /// It deletes for good too.
     deletes: bool,
+    /// It can put back over what is in a file's place.
+    over: bool,
+    /// When Stop or Cancel was last where Analyze is.
+    stop_shown: Option<f64>,
     pub(super) question: Option<question::Question>,
     pub(super) view: View,
     /// What the last clean did, while it can be gone back to.
@@ -132,15 +137,24 @@ pub struct Clean {
 }
 
 impl Clean {
-    /// `deletes`: it can delete for good too ([`DELETING_FOR_GOOD`]).
-    pub(super) fn with(cleaner: Box<dyn Cleaner>, deletes: bool) -> Clean {
+    /// What it offers is what the switches say ([`DELETING_FOR_GOOD`], [`PUT_BACK_ANYWAY`]).
+    pub(super) fn with(cleaner: Box<dyn Cleaner>) -> Clean {
         let mut clean = Clean {
             cleaner: Some(cleaner),
-            deletes,
+            deletes: DELETING_FOR_GOOD,
+            over: PUT_BACK_ANYWAY,
             ..Clean::default()
         };
         clean.ask_past();
         clean
+    }
+
+    /// The page as it will be with "Put back anyway", and with deleting for good if `deletes`: for
+    /// tests and the stand-in only.
+    #[cfg(any(test, debug_assertions))]
+    pub(super) fn offering(mut self, deletes: bool) -> Clean {
+        (self.deletes, self.over) = (deletes, true);
+        self
     }
 
     /// Gives an order, under a number of its own; 0 when there is nobody to give it to.
@@ -171,7 +185,7 @@ impl Clean {
         if let Some(state) = crate::cleaning::clean::demo::State::asked_for() {
             use crate::cleaning::clean::demo::{Demo, State};
             let deletes = DELETING_FOR_GOOD || State::deletes();
-            let mut clean = Clean::with(Box::new(Demo::new(state, deletes)), deletes);
+            let mut clean = Clean::with(Box::new(Demo::new(state, deletes))).offering(deletes);
             clean.show_state(state);
             return clean;
         }
@@ -536,12 +550,16 @@ impl Clean {
                     cut: Vec::new(),
                 };
             }
-            Act::Undo(cleans) if free => {
+            Act::Undo(mut cleans) if free => {
+                // The newest first, however the list is sorted ([`Cleaner::undo`]).
+                cleans.sort_unstable_by(|a, b| b.cmp(a));
                 self.files = None;
                 self.view = View::PuttingBack { stopping: false };
                 self.work = self.order(|c, n| c.undo(n, cleans));
             }
-            Act::AskAnyway(files) if free => self.confirm = Some(Confirm::anyway(files)),
+            Act::AskAnyway(files) if free && self.over => {
+                self.confirm = Some(Confirm::anyway(files))
+            }
             Act::AskDelete(cleans) if free && self.deletes => {
                 self.confirm = Confirm::delete(&self.past, &cleans);
             }
@@ -675,7 +693,7 @@ impl Clean {
                     ui,
                     p,
                     said,
-                    cut,
+                    if self.over { cut } else { &[] },
                     &listed,
                     self.deletes,
                     &mut self.past_table,
@@ -712,6 +730,10 @@ impl Clean {
         };
         let mut pressed = None;
         let first = from_left(330.0);
+        let now = ui.input(|i| i.time);
+        if self.at_work() {
+            self.stop_shown = Some(now);
+        }
         match self.view {
             View::Finding { .. } | View::Checking => {
                 if button(ui, first, "Cancel") {
@@ -728,7 +750,9 @@ impl Clean {
                 }
             }
             _ => {
-                if button(ui, first, analyze) {
+                // Where Stop was a moment ago: a press that was meant for it starts nothing.
+                let since = self.stop_shown.map_or(f64::MAX, |at| now - at);
+                if button(ui, first, analyze) && since >= AFTER_STOP {
                     self.view = View::Analyze;
                     self.files = None;
                     self.last = None;
@@ -1014,13 +1038,16 @@ fn result(
     let mut act = None;
     if let Some(clean) = c.clean {
         let on = |act: Act| matches!(listed, Listed::True(_)).then_some(act);
-        let mut all = vec![("Undo", on(Act::Undo(vec![clean])))];
-        // Of one that couldn't delete all of it, what is left is in the list.
-        let held = match listed {
-            Listed::True(past) => past.iter().find(|p| p.clean == clean).map(words::held),
+        // Of one that couldn't delete all of it, what is left is in the list, and whether it can be
+        // undone.
+        let past = match listed {
+            Listed::True(past) => past.iter().find(|p| p.clean == clean),
             _ => None,
-        }
-        .unwrap_or(Held {
+        };
+        let undo = on(Act::Undo(vec![clean])).filter(|_| past.is_none_or(|p| p.state.held()));
+        let mut all = vec![("Undo", undo)];
+        let stuck = past.map(words::stuck).unwrap_or_default();
+        let held = past.map(words::deletable).unwrap_or(Held {
             files: c.all.files,
             bytes: c.all.bytes,
             registry: c.all.registry,
@@ -1033,6 +1060,11 @@ fn result(
         let note = match listed {
             Listed::Unread(why) => Some(words::list_unread(why)),
             Listed::Old(_) => Some(past::READING.into()),
+            Listed::True(_) if delete && stuck.any() => Some(format!(
+                "{} {}",
+                words::deleting_frees(held),
+                words::only_deletable(stuck)
+            )),
             Listed::True(_) if delete => Some(words::deleting_frees(held)),
             Listed::True(_) => None,
         };

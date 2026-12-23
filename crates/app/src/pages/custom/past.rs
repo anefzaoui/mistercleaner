@@ -6,7 +6,7 @@ use egui::{Id, Rect, Ui, pos2, vec2};
 
 use super::clean::{self, Act, Shown, number, say};
 use super::lines;
-use crate::cleaning::clean::{CutFile, Failed, Held, Of, Past, words};
+use crate::cleaning::clean::{CutFile, Failed, Held, Of, Past, PastState, words};
 use crate::list::{Command, SortKey};
 use crate::metrics::Place;
 use crate::pages::dialog::{self, Dialog, LINE, Plain, Pressed, UNDER, paragraph};
@@ -56,14 +56,18 @@ impl Confirm {
     pub fn delete(past: &[Past], cleans: &[u64]) -> Option<Confirm> {
         let held: Vec<&Past> = past
             .iter()
-            .filter(|p| cleans.contains(&p.clean) && words::held(p).any())
+            .filter(|p| cleans.contains(&p.clean) && p.state.deletable())
             .collect();
         let all = sum(held.iter().copied());
         all.any().then(|| {
             Confirm::new(
                 Doing::DeleteForGood(held.iter().map(|p| p.clean).collect()),
                 words::delete_question(all, held.len()),
-                words::deleting_says(all),
+                // Which ones: the list is dimmed under the question, or scrolled away.
+                held.iter()
+                    .map(|p| words::which(p))
+                    .chain(words::deleting_says(all))
+                    .collect(),
             )
         })
     }
@@ -230,16 +234,16 @@ impl Rows for PastRows<'_> {
 
     /// Nothing can be done with it any more.
     fn dim(&self, id: usize) -> bool {
-        self.get(id).is_none_or(|p| !p.state.held())
+        self.get(id).is_none_or(|p| !p.state.deletable())
     }
 }
 
 /// While the list is asked for.
 pub(super) const READING: &str = "Reading the list of cleans...";
 
-/// What these still keep, together.
-fn sum<'a>(past: impl Iterator<Item = &'a Past>) -> Held {
-    past.map(words::held).fold(Held::default(), Held::and)
+/// What these have together of what `of` tells of each.
+fn sum<'a>(past: impl Iterator<Item = &'a Past>, of: fn(&Past) -> Held) -> Held {
+    past.map(of).fold(Held::default(), Held::and)
 }
 
 /// What is known of the earlier cleans. Only a true list takes orders.
@@ -271,24 +275,35 @@ pub(super) fn list(
     for line in said.iter().skip(1) {
         n = say(ui, p, n, line, false);
     }
-    // Only cleans that still keep something can be undone or deleted.
-    let held = |ids: &[usize]| -> Vec<u64> {
+    // Only cleans that still keep something can be undone. What a deletion failed at can only be
+    // deleted.
+    let able = |ids: &[usize], can: fn(PastState) -> bool| -> Vec<u64> {
         let of = |id: &usize| past.iter().find(|p| p.clean as usize == *id);
-        let held = ids.iter().filter_map(of).filter(|p| p.state.held());
-        held.map(|p| p.clean).filter(|_| fresh).collect()
+        let able = ids.iter().filter_map(of).filter(|p| can(p.state));
+        able.map(|p| p.clean).filter(|_| fresh).collect()
     };
+    let held = |ids: &[usize]| able(ids, PastState::held);
+    let deletable = |ids: &[usize]| able(ids, PastState::deletable);
     let ids: Vec<usize> = past.iter().map(|p| p.clean as usize).collect();
-    let picked = held(&st.list.sel.ids_in(&ids));
-    let kept = sum(past.iter().filter(|p| picked.contains(&p.clean)));
+    let selected = st.list.sel.ids_in(&ids);
+    let (picked, doomed) = (held(&selected), deletable(&selected));
+    let of = |some: &[u64], what| sum(past.iter().filter(|p| some.contains(&p.clean)), what);
+    let kept = of(&picked, words::held);
+    let (all, stuck) = (of(&doomed, words::deletable), of(&doomed, words::stuck));
+    let any = |p: &Past| p.state.held() || (deletes && p.state.deletable());
     let note = if let Listed::Unread(why) = listed {
         words::list_unread(why)
     } else if !fresh {
         READING.into()
-    } else if kept.any() && deletes {
-        words::deleting_frees(kept)
+    } else if all.any() && deletes {
+        let mut note = words::deleting_frees(all);
+        if stuck.any() {
+            note = format!("{note} {}", words::only_deletable(stuck));
+        }
+        note
     } else if kept.any() {
         words::still_kept(kept)
-    } else if sum(past.iter()).any() {
+    } else if past.iter().any(any) {
         if deletes {
             "Select a clean to undo it or to delete its files for good.".into()
         } else {
@@ -300,13 +315,15 @@ pub(super) fn list(
         "No clean has anything that can be put back.".into()
     };
     n = say(ui, p, n, &note, false);
-    let some = |act: Act| (!picked.is_empty()).then_some(act);
     let mut buttons = vec![
         ("Back", Some(Act::Back)),
-        ("Undo", some(Act::Undo(picked.clone()))),
+        (
+            "Undo",
+            (!picked.is_empty()).then(|| Act::Undo(picked.clone())),
+        ),
     ];
     if deletes {
-        let act = some(Act::AskDelete(picked.clone()));
+        let act = (!doomed.is_empty()).then(|| Act::AskDelete(doomed.clone()));
         buttons.push(("Delete for good now", act));
     }
     if !cut.is_empty() {
@@ -333,7 +350,7 @@ pub(super) fn list(
     let asked = match out.command {
         Some((Command::ShowFiles, ids)) => ids.first().map(|id| files(*id)),
         Some((Command::Undo, ids)) => Some(held(&ids)).filter(|h| !h.is_empty()).map(Act::Undo),
-        Some((Command::DeleteForGood, ids)) => Some(held(&ids))
+        Some((Command::DeleteForGood, ids)) => Some(deletable(&ids))
             .filter(|h| !h.is_empty())
             .map(Act::AskDelete),
         _ => out.open.map(files),
