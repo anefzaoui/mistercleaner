@@ -4,7 +4,7 @@
 use super::holding::forge;
 use super::*;
 use crate::journal::{FILE, JournalError};
-use crate::{EngineError, FileId, Status, UndoError, UndoOptions};
+use crate::{EngineError, ErrorKind, FileId, RegValue, Status, UndoError, UndoOptions};
 use std::fs;
 
 const A: &str = r"D:\Junk\a.tmp";
@@ -390,6 +390,30 @@ fn wherever_it_is_damaged_every_held_file_is_shown() {
             });
             let clean_cut = cut && (at == 0 || all.ends_with(b"\n"));
             assert_eq!(kept, !clean_cut, "{what}");
+        }
+    }
+}
+
+/// The first line's format is believed only when its checksum is right: with one digit changed the
+/// journal is a damaged one, not an old or a newer one that nothing could open.
+#[test]
+fn a_changed_format_digit_is_damage() {
+    for digit in [b'2', b'7'] {
+        let env = three_held();
+        let mut all = bytes(&env);
+        let at = all
+            .iter()
+            .position(|&b| b == b'}')
+            .expect("the header's end")
+            - 1;
+        assert_eq!(all[at], b'3');
+        all[at] = digit;
+        write(&env, &all);
+        assert_eq!(damaged_line(&env), 1);
+        let engine = repaired(&env);
+        for seq in [1, 3] {
+            let step = engine.batch(1).and_then(|b| b.steps.get(&seq));
+            assert_eq!(step.expect("the change").status, Status::Done);
         }
     }
 }
