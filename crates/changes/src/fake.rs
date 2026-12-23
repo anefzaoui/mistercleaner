@@ -887,9 +887,7 @@ fn verify(fake: &FakeSystem, path: &Path, expected: FileId, single: bool) -> Sys
     }
     match fake.file_id(path)? {
         None => Err(not_found("path")),
-        Some(id) if id.volume != expected.volume || id.id != expected.id => {
-            Err(changed("another file"))
-        }
+        Some(id) if !id.same(&expected) => Err(changed("another file")),
         Some(id) if single && id.links > 1 => Err(changed("the file has other hard links")),
         Some(_) => Ok(()),
     }
@@ -1300,7 +1298,7 @@ impl System for FakeSystem {
             return changed("the destination's folder isn't the one checked");
         }
         // A rename within one volume only, as the contract says.
-        if into.volume != expected.volume {
+        if self.file_id(from)?.is_some_and(|f| f.volume != into.volume) {
             return Err(SysError::new(
                 ErrorKind::Unsupported,
                 "a move across volumes",
