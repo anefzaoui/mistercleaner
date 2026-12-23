@@ -12,6 +12,8 @@ use super::plain::plain;
 use super::{Data, Found, Hive, MOST_ITEMS, Pc, Value, command, local_dir, local_file, variables};
 use crate::appicons::{Known, main_program, parse_icon_location};
 
+pub mod start;
+
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 
 /// A day, as an entry's `InstallDate` tells it.
@@ -34,6 +36,8 @@ impl std::fmt::Display for Day {
 pub struct Program {
     /// The entry's own id: its hive and key. It stays with it from one reading to the next.
     pub id: String,
+    /// Where its entry is: whose registry, and the key's own name.
+    pub at: (Hive, String),
     pub name: String,
     /// Whom it is installed for, when another of the same name is installed for others.
     pub whose: Option<&'static str>,
@@ -168,11 +172,11 @@ fn products_icon(product: &str, pc: &dyn Pc) -> Option<String> {
 }
 
 /// The program an entry describes, or none when Windows' own list leaves it out.
-fn program(place: &str, key: &str, v: Values) -> Option<Program> {
+fn program(hive: Hive, place: &str, key: &str, v: &Values) -> Option<Program> {
     if v.number("SystemComponent") == Some(1) || v.text("ParentKeyName").is_some() {
         return None;
     }
-    if is_update(key, &v) {
+    if is_update(key, v) {
         return None;
     }
     // Windows Installer's own programs are uninstalled by their product code, the key's name.
@@ -188,6 +192,7 @@ fn program(place: &str, key: &str, v: Values) -> Option<Program> {
     };
     Some(Program {
         id: format!("{place}\n{}", key.to_lowercase()),
+        at: (hive, key.to_string()),
         whose: None,
         publisher: v.shown("Publisher"),
         version: v.shown("DisplayVersion"),
@@ -200,7 +205,7 @@ fn program(place: &str, key: &str, v: Values) -> Option<Program> {
             display_icon: v.text("DisplayIcon").map(str::to_string),
             install_location: v.text("InstallLocation").map(str::to_string),
             uninstaller: v.text("UninstallString").map(str::to_string),
-            product: Some(key).filter(|_| by_code).and_then(product),
+            product: by_code.then_some(key).and_then(product),
         },
         name,
     })
@@ -236,7 +241,7 @@ pub fn programs(pc: &dyn Pc) -> Listed {
                 refused += 1;
                 continue;
             };
-            let Some(mut p) = program(place, &key, Values(values)) else {
+            let Some(mut p) = program(hive, place, &key, &Values(values)) else {
                 continue;
             };
             let key = key.to_lowercase();

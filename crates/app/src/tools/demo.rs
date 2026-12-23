@@ -153,6 +153,7 @@ pub fn startup() -> (Listed, Vec<Details>) {
 
 /// Installed programs that don't exist.
 pub fn uninstall() -> (super::uninstall::Listed, Vec<Known>) {
+    use super::Hive;
     use super::uninstall::{Day, IconAt, Listed, Program};
     const MB: u64 = 1024 * 1024;
     let day = |year, month, day| Some(Day { year, month, day });
@@ -219,6 +220,7 @@ pub fn uninstall() -> (super::uninstall::Listed, Vec<Known>) {
         .into_iter()
         .map(|(name, publisher, installed, size, version, _)| Program {
             id: name.into(),
+            at: (Hive::Machine, String::new()),
             name: name.into(),
             whose: None,
             publisher: Some(publisher.to_string()).filter(|p| !p.is_empty()),
