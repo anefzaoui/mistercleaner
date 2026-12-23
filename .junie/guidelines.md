@@ -138,9 +138,9 @@ open-source projects that already do the job. Start with [README.md](../README.m
 5. **Nothing destructive without a way back.** Every clean, fix, uninstall or tweak MCL applies
    is previewed first and is undoable (registry backup, restore point or the item's own undo),
    and is tested only in a VM, never on the maintainer's PC.
-   One exception: Tools > Uninstall may start a program's own uninstaller, which can't be undone
-   by us. A clear question comes before every start, never remembered or switched off, and none
-   starts silently or in bulk.
+   One exception, to the undo only: Tools > Uninstall may start a program's own uninstaller,
+   which we can't undo. Before every start a clear question names the program and says so; it is
+   never remembered or switched off. The rest of this rule stays.
 6. Fix root causes, keep data contracts aligned between producers and consumers, and verify the
    whole system end to end after each change. How: the `verify` skill
    (`.claude/skills/verify`); what to check by what a diff touches: [REVIEW.md](../REVIEW.md). Every
