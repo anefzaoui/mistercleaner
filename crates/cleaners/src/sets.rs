@@ -26,7 +26,7 @@
 //! (Firefox: `parent.lock`, nsProfileLock.cpp; Chromium: `lockfile`, process_singleton_win.cc).
 //! So does every other file there: in a cache one file tells where the others are (Chromium's
 //! `index` and `data_*`, net/disk_cache/blockfile/disk_format.h), and a cache nobody has open now
-//! may be opened next.
+//! may be opened next. A `lockfile` counts only where a Chromium browser keeps its profiles.
 //! Where that can't tell, the set stays: a program built on Chromium may never make a `lockfile`,
 //! so that none is there counts as closed only in a `User Data` folder, where Chrome's code does.
 
@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::rc::Rc;
 
 use crate::analyze::{self, fold_path, kind_of, under};
@@ -125,6 +125,9 @@ pub enum Kind {
     /// Files named like a database and its journal, which don't start like one.
     Unsure,
     /// One file of a browser that is no database. It needs no other file, but the browser closed.
+    /// [`group`] looks only at its locks. Whether the file is a link, read-only or has to stay
+    /// (excluded, Mister Cleaner's own) isn't checked here, as it isn't for a [`Group::Single`]:
+    /// what moves it (`mcl-changes`, `Engine`) checks both alike, right before the move.
     BrowserFile,
 }
 
@@ -227,13 +230,16 @@ struct Sorter<'a> {
 #[derive(Clone, Debug, Default)]
 struct Browser {
     locks: Vec<PathBuf>,
-    /// They can't tell whether it is open.
+    /// They can't tell whether it is open: all of it stays.
     unsure: bool,
+    /// A program built on Chromium that may have no lock file: its databases stay, and its caches
+    /// can still be asked.
+    no_lockfile: bool,
 }
 
 impl Browser {
     fn is_one(&self) -> bool {
-        self.unsure || !self.locks.is_empty()
+        self.unsure || self.no_lockfile || !self.locks.is_empty()
     }
 }
 
@@ -274,13 +280,18 @@ impl Sorter<'_> {
     fn single(&mut self, files: Vec<PathBuf>) {
         for path in files {
             let dir = path.parent().unwrap_or(Path::new(""));
-            let Browser { mut locks, unsure } = self.browser_of(dir);
-            if unsure || locks.is_empty() {
+            let Browser {
+                mut locks,
+                unsure,
+                no_lockfile,
+            } = self.browser_of(dir);
+            if no_lockfile || locks.is_empty() {
                 locks.extend(self.index_of(dir));
             }
             // A file isn't its own lock file: it is opened alone like every other.
             locks.retain(|lock| fold_path(lock) != fold_path(&path));
-            match self.open(&locks) {
+            let open = self.open(&locks);
+            match open.or(unsure.then_some(Why::BrowserUnknown)) {
                 Some(why) => self.stay(vec![path], why),
                 None if locks.is_empty() => self.out.push(Group::Single(path)),
                 None => {
@@ -334,7 +345,9 @@ impl Sorter<'_> {
     fn is_lock_file(&mut self, path: &Path) -> bool {
         match folded_name(path).as_str() {
             "parent.lock" => true,
-            "lockfile" => path.parent().is_some_and(|dir| self.is_chromium(dir)),
+            "lockfile" => path
+                .parent()
+                .is_some_and(|dir| self.is_chromium(dir) || self.has_preferences(dir)),
             _ => false,
         }
     }
@@ -343,6 +356,11 @@ impl Sorter<'_> {
     /// `User Data` is the name that Chrome's own code gives it.
     fn is_chromium(&mut self, dir: &Path) -> bool {
         folded_name(dir) == "user data" || self.there(&dir.join("Local State"))
+    }
+
+    /// Whether `dir` is a Chromium profile or holds the first one, by the settings in it.
+    fn has_preferences(&mut self, dir: &Path) -> bool {
+        self.there(&dir.join("Preferences")) || self.there(&dir.join(r"Default\Preferences"))
     }
 
     /// The browser that the files of `dir` belong to, if any.
@@ -378,32 +396,56 @@ impl Sorter<'_> {
             profile |= self.there(&dir.join("Preferences"));
             let lock = dir.join("lockfile");
             let there = self.there(&lock);
-            if there || self.is_chromium(dir) {
+            // Another program's file of that name says nothing about a browser.
+            let own = there && (profile || self.has_preferences(dir));
+            if own || self.is_chromium(dir) {
                 // Only Chrome's own code is known to make one: elsewhere its absence says nothing.
-                browser.unsure |= !there && folded_name(dir) != "user data";
+                browser.no_lockfile |= !there && folded_name(dir) != "user data";
                 browser.locks.push(lock);
                 profile = false;
             }
         }
-        browser.unsure |= profile;
+        browser.no_lockfile |= profile;
         browser
     }
 
-    /// Firefox's `Profile Groups` lies beside `Profiles` and belongs to all of them.
+    /// Firefox's `Profile Groups` lies beside `Profiles` and belongs to all of them, and to those
+    /// that `profiles.ini` names elsewhere.
     fn firefox_profiles(&mut self, groups: &Path, browser: &mut Browser) {
         let Some(root) = groups.parent() else { return };
-        if !self.there(&root.join("profiles.ini")) {
+        let ini = root.join("profiles.ini");
+        if !self.there(&ini) {
             return;
         }
-        let profiles = self.read(&root.join("Profiles"));
+        let profiles = root.join("Profiles");
         let before = browser.locks.len();
-        for profile in profiles.iter().flat_map(|p| p.values()) {
+        for profile in self.read(&profiles).iter().flat_map(|p| p.values()) {
+            // One that Firefox never opened has none.
             let lock = profile.path.join("parent.lock");
             if self.there(&lock) {
                 browser.locks.push(lock);
             }
         }
         browser.unsure |= browser.locks.len() == before;
+        let named = match self.contents.head(&ini, INI + 1) {
+            Head::Bytes(b) if b.len() <= INI => profile_folders(root, &b),
+            _ => None,
+        };
+        let Some(named) = named else {
+            browser.unsure = true;
+            return;
+        };
+        for folder in named {
+            if folder.parent().map(fold_path) == Some(fold_path(&profiles)) {
+                continue;
+            }
+            let lock = folder.join("parent.lock");
+            if self.there(&lock) {
+                browser.locks.push(lock);
+            } else {
+                browser.unsure = true;
+            }
+        }
     }
 
     /// The folders that go whole or stay whole and hold `path`: the outermost ones.
@@ -677,7 +719,9 @@ impl Sorter<'_> {
         members.sort_by_key(|e| rank(&folded_name(&e.path)));
         let files: Vec<PathBuf> = members.into_iter().map(|e| e.path).collect();
         let dir = files.first().and_then(|f| f.parent());
-        let Browser { locks, unsure } = dir.map(|d| self.browser_of(d)).unwrap_or_default();
+        let browser = dir.map(|d| self.browser_of(d)).unwrap_or_default();
+        let unsure = browser.unsure || browser.no_lockfile;
+        let locks = browser.locks;
         // Only a browser makes these: without a lock file to ask, it may be open.
         let browsers = matches!(
             kind,
@@ -751,6 +795,56 @@ impl Area {
 const SQLITE: &[u8] = b"SQLite format 3\0";
 /// As many first bytes as tell all of them.
 const HEAD: usize = 16;
+
+/// The most bytes that a `profiles.ini` is read for; Firefox's has a few hundred.
+const INI: usize = 256 * 1024;
+
+/// The profiles' folders that Firefox's `profiles.ini` in `root` names. `None`: a part of it can't
+/// be understood, or names a place that isn't on a drive of this PC.
+/// How Firefox reads it: toolkit/profile/nsToolkitProfileService.cpp.
+fn profile_folders(root: &Path, ini: &[u8]) -> Option<Vec<PathBuf>> {
+    let text = std::str::from_utf8(ini).ok()?;
+    if text.contains('\0') {
+        return None;
+    }
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    // `Path` and `IsRelative` of each section that is a profile's.
+    let mut found: Vec<(Option<&str>, Option<&str>)> = Vec::new();
+    let mut in_profile = false;
+    for line in text
+        .split(['\r', '\n'])
+        .map(|l| l.trim_start_matches([' ', '\t']))
+    {
+        if line.starts_with('[') {
+            in_profile = line.starts_with("[Profile");
+            if in_profile {
+                found.push((None, None));
+            }
+        } else if let (true, Some(profile), Some((key, value))) =
+            (in_profile, found.last_mut(), line.split_once('='))
+        {
+            match key {
+                "Path" => profile.0 = Some(value),
+                "IsRelative" => profile.1 = Some(value),
+                _ => {}
+            }
+        }
+    }
+    let mut folders = Vec::new();
+    for (path, relative) in found {
+        let path = PathBuf::from(path?.replace('/', "\\"));
+        let on_a_drive = matches!(
+            path.components().next(),
+            Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_))
+        );
+        folders.push(match relative? {
+            "1" if !path.has_root() && !on_a_drive => root.join(path),
+            "0" if path.is_absolute() && on_a_drive => path,
+            _ => return None,
+        });
+    }
+    Some(folders)
+}
 
 fn is_ese_head(head: &[u8]) -> bool {
     head.get(4..8) == Some(&0x89ab_cdef_u32.to_le_bytes())

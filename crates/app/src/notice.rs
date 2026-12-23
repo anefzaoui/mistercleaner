@@ -29,6 +29,8 @@ const REST: &str = "... (the log has the rest)";
 pub enum About {
     /// The data folder's note: closing it removes the note.
     DataFolder,
+    /// Crash reports are off in this run: closing it keeps the reason, so that it isn't said again.
+    CrashReports,
     /// How the settings file was found.
     Found,
     /// Custom Clean's saved ticks, when they can't be used.
@@ -102,9 +104,19 @@ impl Bar {
         true
     }
 
-    pub fn close(&mut self, about: About) {
-        self.waiting.retain(|n| n.about != about);
+    /// Take out the notice about `about`: its text, if there was one.
+    pub fn close(&mut self, about: About) -> Option<String> {
+        let at = self.waiting.iter().position(|n| n.about == about)?;
         self.lines = None;
+        self.waiting.remove(at).map(|n| n.text)
+    }
+
+    /// `was` in the text of the notice about `about` now reads `is`.
+    pub fn reword(&mut self, about: About, was: &str, is: &str) {
+        if let Some(n) = self.waiting.iter_mut().find(|w| w.about == about) {
+            n.text = n.text.replacen(was, is, 1);
+            self.lines = None;
+        }
     }
 
     #[cfg(test)]

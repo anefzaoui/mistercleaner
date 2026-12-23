@@ -103,7 +103,7 @@ copy and one started as administrator can run side by side, each with its own fo
 channel. The first start leaves a note in the bar, until it is closed, that says where the folder is
 and names the three options followed: the account's it runs as, which isn't that of the person at the
 screen when another account's password started it. It also says that Custom Clean's ticks aren't
-followed.
+followed. It names crash reports among what is kept there only in a run that makes them.
 The crash report's window gives that path to copy instead of opening the folder, which the desktop
 can't open. An account's SID in a log line shows as `<account>` (`mcl-crash`' `scrub.rs`).
 
@@ -213,7 +213,11 @@ fills up half way or the monitor is ended, and it is renamed by its handle, neve
 (no hard link needed: FAT too). What a power cut leaves, a dump's or a report's `.part`, the next
 monitor removes when it starts: exactly those names, and nothing else. When the monitor ends while
 the app still runs, its standard output closes, and `mcl.log` says that crash reports are off from
-then on. The
+then on. When a start makes none (the `crashes` folder can't be made, `win32/own.rs` starts no helper, the
+monitor doesn't start), `crash::start` gives the reason and the bar says it (`startup.rs`
+`tell_crash_reports`, #222). Closing it writes what it said to `crash-note.txt` in the data folder: the
+same isn't said again, another reason is, and so is the same one after a run that had crash
+reports. The
 `crashes` and `logs` folders follow the data folder's own rule (`place.rs`, through
 `mcl_ipc::take_dir`): reached through held handles, passed through a link only when an
 administrator keeps it, and held until the monitor ends.
@@ -230,7 +234,10 @@ Cleaner's own functions on the stack that matters), a freeze's verdict (running,
 starved, over before the snapshot), the stacks named from a release's `.sym` files or the
 program's own PDB (`analyze.rs`), the log's last lines, and every account's folder hidden as in
 the log. `mcl-symbolicate` reads a `.dmp` with a release's symbols zip; it opens the files the
-dump names only with `--native-debug-info`, and only on a local drive.
+dump names only with `--native-debug-info`, and only on a local drive. It also reads a report's
+text with the `.pdb` kept from its program's build (`kept.rs`), for a copy that has no symbols zip. The
+`.pdb` needs line tables, which a plain release build leaves out: such a copy is built with
+`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`.
 
 The app's side is `crash.rs` and `crashui.rs`. Only the running copy starts a monitor, once its log
 has started, with the data folder's `crashes` folder made first with the data folder's own rule;
@@ -371,9 +378,11 @@ the next: the file and its lines are never in memory whole. Only a repair and `E
 them again.
 
 **A damaged journal.** Part of a line at the end, without its line end, is what a cut write leaves: it is
-saved in `journal.cut-<n>.txt` and taken off when the journal is opened. Anything else that doesn't
-read, a line missing or there twice is damage, and so are zero bytes, which a power cut can leave in
-the place of a line, of all from there on or of the whole file: the journal doesn't open
+saved in `journal.cut-<n>.txt` and taken off when the journal is opened. So are zeros from there to the very
+end: the disk had made room for the write, and its bytes never arrived. Anything else that doesn't
+read, a line missing or there twice is damage, and so are zeros anywhere else, a file of only zeros, and
+zeros at the end while a file is held, or a key's copy whose key is gone, that no line tells of (lines
+that had arrived were lost then): the journal doesn't open
 (`JournalError::Corrupt`), nothing is changed, and the person is asked. `Engine::open_damaged` then
 opens it from its good lines, with the damaged file kept as `journal.damaged-<n>.jsonl`. As a later
 line about a change may be lost, each is looked at again: a file found in the holding area by its id is
@@ -396,6 +405,15 @@ holding area, whatever is at its old place by then (a program makes its cache fi
 Windows 7 has only the low half of a drive's number, so after an upgrade that half is compared.
 A start never begins a deletion; it finishes the ones that were written down, each only for the
 file with the id that was held. Batches without an end are ended as interrupted.
+
+**What a cut leaves before a line is written.** A batch's folder is made just before its first line, and keys are
+saved just before the lines about them. The next start removes such an empty folder, and such a copy when its batch was cut,
+its number is behind every line of the batch, and the key is there just as the copy has it (each copy says which
+key it is). Any other stays and is listed by `Engine::stray_items`. Nothing of this is done after a repair of the journal.
+
+**What can't be noticed.** If zeros stand where lines about registry values, services or tasks had already arrived, nothing
+in the holding area shows it, and those changes can't be undone any more. That takes a disk that lost what it had
+reported as written; the bytes are kept in `journal.cut-<n>.txt`.
 
 **A file to clean that can't go** (`Clean`, `RemoveEmptyFolder`) is left where it is with why
 (`Left`: in use, excluded, on another drive, changed, gone, denied, not empty, refused), and the
@@ -834,7 +852,10 @@ read.
 that nobody has a file open proves nothing. A set inside a browser's profile names the profile's
 lock file, and stays while it is held or can't be judged: Firefox's `parent.lock`, which stays on
 disk and can't be opened while Firefox runs, and Chromium's `lockfile`, there only while it runs. It
-has to be looked at again right before the move. The lock files themselves always stay.
+has to be looked at again right before the move. The lock files themselves always stay. A `lockfile`
+counts only where a Chromium browser keeps its profiles: a folder named `User Data`, or one with a
+`Local State`, or with a profile's `Preferences` in it, in its `Default`, or on the way to the file.
+Another program's `lockfile` in a folder above says nothing.
 
 Where a lock file can't tell, the set stays:
 
@@ -842,13 +863,16 @@ Where a lock file can't tell, the set stays:
   folder named `User Data`, where Chrome's own code makes one; elsewhere (a folder with a `Local
   State`, or a profile with `Preferences` and nothing known above it) it says nothing.
 - Firefox's folder under `Local` has no lock file: the one of the same profile under `Roaming`
-  counts. Any set below a folder named `Profiles` stays when neither place has a `parent.lock`.
+  counts. Everything below a folder named `Profiles`, caches too, stays when neither place has a
+  `parent.lock` (a `Local` folder that was moved, for example).
   A folder there that holds `AppData` or `NTUSER.DAT` is an account's own (`D:\Profiles\<name>`), not
   a browser's profile, and doesn't count.
 - IndexedDB, `Service Worker`, `File System` and a website's folder in Firefox are only a browser's:
   they stay when there is no lock file at all.
 - Firefox's `Profile Groups` lies beside `Profiles` and belongs to all of them: it names every
-  profile's `parent.lock`, and stays when there is none.
+  profile's `parent.lock`, and stays when there is none. `profiles.ini` can name profiles elsewhere:
+  theirs count too. It stays when one of those has no `parent.lock`, isn't on a drive of this PC, or
+  when `profiles.ini` can't be read or understood.
 
 **The other files of a browser** need no other file, but they need the browser closed. In a cache
 one file tells where the others are (Chromium's `index` and `data_*` for its `f_*`, the `index` of
@@ -857,7 +881,8 @@ later: of the same caches, Chrome held some that Edge didn't when both were look
 of them is a set of one file (`Kind::BrowserFile`) with the browser's lock files, stays while one is
 held or can't be judged, and is looked at again before its move. It goes when the browser is closed,
 whatever becomes of the others. This takes every file in a browser's profile, not a list of cache
-folders, which would age.
+folders, which would age. `group` looks only at the locks of such a file: whether it is a link,
+read-only or excluded is checked by the engine, as for any single file, right before the move.
 
 A cache with no lock file that can tell (Opera's, which lies apart from its profile, or an Electron
 program's) asks its own `index`, when it is built of blocks (`index` with `data_0` beside it): a program
@@ -999,7 +1024,10 @@ every case with "gone" is undone in the test, after which all is as before):
 | `index`, `data_0`, `f_000001` of a browser's cache, `lockfile` held | all three | all there |
 | the same in a program without a lock file, `index` held | `f_000001` | all there |
 | `cache2\index`, `cache2\entries\A1`, `parent.lock` under `Roaming` held | both | both there |
+| `cache2\entries\A1` below `Profiles`, no `parent.lock` found | the file | there |
+| `App\a.tmp`, another program's `lockfile` in a folder above, held | `a.tmp` | gone |
 | Firefox's `Profile Groups\1.sqlite`, one profile's `parent.lock` held | the database | there |
+| the same, `parent.lock` held in a profile that `profiles.ini` names elsewhere | the database | there |
 | a database in Firefox's folder under `Local`, `parent.lock` under `Roaming` held | the database | there |
 | `X.indexeddb.leveldb`, `X.indexeddb.blob` | one of the two folders | all there |
 | a website's folder in Firefox | all but one file | all there |
