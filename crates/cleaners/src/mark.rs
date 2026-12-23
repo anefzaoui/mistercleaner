@@ -259,7 +259,7 @@ mod tests {
             }
         }
         add(&|i| files(i).folder.push('x'));
-        add(&|i| files(i).names.push("*.sav".into()));
+        add(&|i| files(i).names.push("*.dat".into()));
         add(&|i| files(i).names.clear());
         add(&|i| files(i).names = vec!["*.log*.ini".into()]);
         add(&|i| files(i).recurse = false);

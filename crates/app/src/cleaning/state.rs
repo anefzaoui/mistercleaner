@@ -401,7 +401,7 @@ mod tests {
             items
         };
         const SAYS: &str = "Its options go.";
-        let more_names = "FileKey1=%AppData%\\Delta|*.ini;*.log;*.sav\n";
+        let more_names = "FileKey1=%AppData%\\Delta|*.ini;*.log;*.dat\n";
         let deeper = "FileKey1=%AppData%\\Delta|*.ini;*.log|RECURSE\n";
         let excluded = "ExcludeKey1=FILE|%AppData%\\Delta\\|a.ini\n";
         let versions: Vec<(&str, Vec<Item>, bool)> = vec![
