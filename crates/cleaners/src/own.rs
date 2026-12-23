@@ -299,7 +299,7 @@ impl Settled {
 
     /// Whether `path` is one of the names another copy brings, in that copy's folder ([`Copies`]). The
     /// disk is asked only when the name is one of them, and once for each folder.
-    pub(crate) fn is_a_copys(&mut self, path: &Path, disk: &mut Disk) -> bool {
+    pub(crate) fn is_of_a_copy(&mut self, path: &Path, disk: &mut Disk) -> bool {
         let Some(copies) = self.copies else {
             return false;
         };
@@ -311,10 +311,10 @@ impl Settled {
             .is_some_and(|folder| self.is_copy(folder, disk))
     }
 
-    /// Whether `path` is in what another copy brings: [`Settled::is_a_copys`] of it or of a folder
+    /// Whether `path` is in what another copy brings: [`Settled::is_of_a_copy`] of it or of a folder
     /// above it.
     pub(crate) fn is_in_a_copy(&mut self, path: &Path, disk: &mut Disk) -> bool {
-        path.ancestors().any(|at| self.is_a_copys(at, disk))
+        path.ancestors().any(|at| self.is_of_a_copy(at, disk))
     }
 
     /// Whether another copy is in `folder` itself, or one that was met is somewhere below it.

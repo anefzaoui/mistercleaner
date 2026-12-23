@@ -838,12 +838,12 @@ impl Walk<'_> {
     }
 
     /// Whether `path` is Mister Cleaner's own, or (`or_above`) holds an own folder.
-    /// Another copy's too ([`Settled::is_a_copys`]): only its own name is looked at, as the folders
+    /// Another copy's too ([`Settled::is_of_a_copy`]): only its own name is looked at, as the folders
     /// above it were asked about on the way down.
     fn is_own(&mut self, path: &Path, or_above: bool) -> bool {
         self.own.as_mut().is_some_and(|o| {
             o.holds(path, or_above)
-                || o.is_a_copys(path, &mut self.disk)
+                || o.is_of_a_copy(path, &mut self.disk)
                 || (or_above && o.has_a_copy(path, &mut self.disk))
         })
     }

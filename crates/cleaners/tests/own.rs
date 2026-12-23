@@ -703,7 +703,7 @@ fn unpack(f: &Fixture, at: &str) -> Vec<PathBuf> {
 /// A second, portable copy nobody told of keeps what it brought and saved, `data` whole; the
 /// person's own file beside it, and everything else in Temp, goes as before.
 #[test]
-fn another_copys_files_are_left_out_wherever_it_is() {
+fn the_files_of_another_copy_are_left_out_wherever_it_is() {
     let f = Fixture::new();
     unpack(&f, r"Local\Temp\tools\MC");
     let mine = f.file(r"Local\Temp\tools\MC\my notes.txt", 1);
@@ -768,7 +768,7 @@ fn a_copy_without_its_program_and_an_item_for_its_data_folder() {
 /// A false marker makes a clean smaller, never larger, and only by the names a copy brings. A
 /// folder of that name is no marker.
 #[test]
-fn a_false_marker_keeps_only_a_copys_names() {
+fn a_false_marker_keeps_only_the_names_of_a_copy() {
     let f = Fixture::new();
     for name in ["a.tmp", r"data\b.tmp", r"cache\c.tmp"] {
         f.file(&format!(r"Local\Temp\app\{name}"), 1);
