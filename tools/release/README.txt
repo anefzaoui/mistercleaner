@@ -21,16 +21,30 @@ protection switched on, also if they block it: tell us instead.
 WHAT WORKS, AND WHAT DOESN'T YET
 Nothing is cleaned yet. This version only looks: it deletes no file of yours, fixes nothing in the
 registry and changes no Windows setting. It keeps its own settings, log and crash reports.
-What you can try:
-- Custom Clean: tick items and choose Analyze. It lists the files each item would remove, and their
+
+What works:
+- Options: Settings. The theme: light, dark, or as Windows has it.
+Check for updates, in the bottom bar, asks GitHub for the latest version. It never offers a test
+version: a newer one of these comes only from where you got this one.
+
+What only reads and shows:
+- Custom Clean. Tick items and choose Analyze: it lists the files each item would remove, and their
   sizes. Run Cleaner is grey.
-- System Info: what is in this PC. Some of its pages show only a few facts so far.
-- Debloat, page Apps: your Store apps, with their sizes. It can't remove them yet.
-- Options: light or dark, or as Windows has it.
-- Check for updates, in the bottom bar: asks GitHub for the latest version. It never offers a test
-  version, so a newer one of these comes only from where you got this one.
-What is only a first form, without content or work behind it: Health Check, Registry, every page of
-Tools, the other pages of Debloat, and the rest of Options. Their buttons do nothing.
+- Tools: Startup. The programs that start with Windows. Its other three tabs are empty, and it can't
+  switch anything off yet.
+- System Info: Summary, Operating System, CPU, RAM, Motherboard, Storage, Network. What is in this PC.
+- System Info: Graphics, Optical Drives, Audio, Peripherals. Few facts so far, or none.
+- Debloat: Apps. Your Store apps, with their sizes. It can't remove them yet.
+
+What is empty, or only drawn: its buttons do nothing.
+- Health Check.
+- Registry.
+- Tools: Uninstall, Software Updater, Browser Plugins, Disk Analyzer, Duplicate Finder, System
+  Restore, Drive Wiper.
+- Debloat: Windows Components, Privacy, AI Features, Edge and Others, Update Settings, Performance,
+  Services and Tasks, Network, Security, Taskbar and Start, File Explorer, Desktop and Input.
+- Options: Cookies, Include, Exclude, Scheduling, Smart Cleaning, Users, Updates, Advanced, Privacy,
+  About.
 
 WHAT WAS TESTED
 {tested}
@@ -47,6 +61,19 @@ page is public: look at a picture for names and folders before you add it.
 
 REMOVE IT
 Close it, delete its folder, and delete %APPDATA%\MisterCleaner (its settings and reports).
+
+IF YOU STARTED IT AS ADMINISTRATOR
+It doesn't ask for that when it starts, and nothing in this version needs it. If you did it yourself
+("Run as administrator"), that copy keeps its settings, log and crash reports in another place, which
+only administrators can open:
+%ProgramData%\Mister Cleaner-<16 letters and digits>
+Your account's folder in it has a name that starts with S-1-5-, and the crash reports are in the
+folder crashes of that one; the crash report's window shows the whole path. To remove it all, delete
+the "Mister Cleaner-" folder (Windows asks for administrator rights).
+Its name is also noted in the registry. This version can't clear that note itself, which we want to
+change (https://github.com/anefzaoui/mistercleaner/issues/249). It does no harm if it stays. To remove
+it, type this in a Command Prompt that was started as administrator:
+reg delete "HKLM\SOFTWARE\Mister Cleaner"
 
 LICENCE AND SOURCE
 Mister Cleaner is free software under the GPL, version 3 or later (LICENSE.txt), with no warranty.
