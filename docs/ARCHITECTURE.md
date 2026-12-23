@@ -412,6 +412,8 @@ intent and no outcome: as after → applied; as before → not applied; a key pa
 cut short is settled the same way. A file or folder that was moved is known by its id in the
 holding area, whatever is at its old place by then (a program makes its cache file again at once).
 Windows 7 has only the low half of a drive's number, so after an upgrade that half is compared.
+Files that belong together are settled together, and made whole if the cut came between two of them
+(point 3 of "A database goes through the change engine", below).
 A start never begins a deletion; it finishes the ones that were written down, each only for the
 file with the id that was held. Batches without an end are ended as interrupted.
 
@@ -432,8 +434,8 @@ stops it. Any other change that fails stops its batch.
 **Deleted at once** (`Preview::deleting_at_once`, only when the person was asked in so many
 words): each file still goes through the holding area. When a chunk's moves are journalled, the
 deletion of its files is written down, made, and written down as made. A set (`Preview::together`:
-a database and its journal) is never split between chunks, and nothing of it is deleted unless all
-of it is held. A stop (`RunProgress::stop`) comes between two changes or sets: finished chunks are
+a database and its journal) is never split between chunks, goes whole or stays, and nothing of it is
+deleted unless all of it is held. A stop (`RunProgress::stop`) comes between two changes or sets: finished chunks are
 gone, the one it came in stays held. Key exports are kept either way. What is really gone is in
 `BatchReport::deleted`, not in `done`: a page counts from there.
 
@@ -544,7 +546,8 @@ their paths do or their file ids do (a short 8.3 name and the long one are one p
 (`Left::Changed`), as does one that can't be read (`Left::Refused`): its log or its index would stay
 behind. It can have become one since the files were sorted, or have a size for which `group` below doesn't
 open a file. Only the files of a real set go without this look, and the caller has to name them
-(`Preview::known_database`): forgetting it keeps a file and never loses one. A browser's other file
+(`Preview::known_database`), together with every name that belongs to it (`Preview::belongs`):
+forgetting either keeps a file and never loses one. A browser's other file
 (`Kind::BrowserFile`) is a set of one and is never named so.
 
 **Written by another program meanwhile.** A chunk is checked together and made one after another, and
@@ -823,50 +826,76 @@ means: a rule of an item ticked in this run names the file, and no exclude, age 
 keeps it. What Analyze found only says where to look: each folder is read again for the preview.
 
 **A database goes through the change engine like everything else, as one set.** Nothing is deleted
-when an item is cleaned: each file is a `Remove`, moved to the holding area, and gone for good only
-at the purge. The changes of one database carry the same set, which the engine doesn't know yet
-and gets with Run Cleaner:
+when an item is cleaned: each file is a `Clean`, moved to the holding area, and gone for good only
+at the purge. The changes of one database are one set (`Preview::together`; the code is
+`crates/changes/src/engine/sets.rs`, and `win32/changes/take_set.rs` for Windows):
 
 1. **All or none.** The set is never split over two chunks: its intents are written and flushed
    together before its first file moves. A chunk is at most 256 changes, and a LevelDB folder can
    hold more files than that: a set that doesn't fit in what is left of a chunk starts a new one,
    and one of more than 256 changes is a chunk of its own, as large as the set. Each intent in the
-   journal has the set's id, so that a later start, an undo and a purge know what belongs together
-   without looking at names. The system then does the whole set in one call: it opens
-   every file **for itself alone** (`DELETE` and read rights, no sharing, a link never followed),
-   checks each against its file id, and only when all are open moves them, one after the other,
-   each by the handle it holds. **Any** failure to open one, whatever the error (in use, access
-   denied, a bad path), means leave the set: nothing moved, all of it skipped, the batch goes on
-   with the next change. An open that shares, as the engine's single moves use, isn't enough here:
-   a program may let others delete a file it has open (`FILE_SHARE_DELETE`), and it would go from
-   under it.
-2. **One that can't be moved** after others were: those are moved back at once, the last one
-   first, each with its own `undo_intent` and `undone` record, and the set counts as skipped. This
-   is the one case where the engine undoes by itself: half a database is a state nobody chose. If
-   one can't be moved back either, the batch halts, the set is partly undone, and its held files
-   stay for the person's undo.
-3. **After a crash**, opening the engine finds which files of the set moved. All: applied. None:
-   not applied. Some: the moved ones go back, as in 2, but only when **every** place is free, looked
-   at for all of them before the first goes back, by the same test as an undo (4). A program may have
-   started before Mister Cleaner did and made a new database, and SQLite may have deleted a `-wal`
-   left without its database. If a place is taken, nothing moves: the set is partly undone, its
-   files stay held, and the person is told which file is in the way.
+   journal has the set's id and how many files it has, so that a later start, an undo and a purge know
+   what belongs together without looking at names. When the preview refuses one file, or one is
+   gone, all stay (`Refusal::OfSet`), and so do they when one can't go any more right before.
+   The system does the whole set in one call (`System::take_set`): it opens
+   every file **for itself alone** (`DELETE`, read and write rights, no sharing, a link never
+   followed), checks each as it does a single one, and only when all are open moves them, one after the
+   other, each by the handle it holds until the last one has moved. **Any** failure to open one,
+   whatever the error (in use, access denied, a bad path), means leave the set: nothing moved, all of it
+   skipped with which file it was, the batch goes on with the next change.
+2. **One that can't be moved** or locked after others were: those go back at once, the last one
+   first, by the handles they are still held with, and the set counts as skipped. The journal has no
+   line about it but that: from the first move to the last one back, no other program could open any of
+   them. If one can't go back either, the batch halts, and the report names the set's files as
+   unknown (`BatchReport::unknown`). The next start settles them, as after a crash.
+3. **After a crash**, opening the engine finds which files of the set moved, by their ids. All:
+   applied. None: not applied. Some: it is made whole, one way or the other, before anything else can
+   be done with it. **Back**, when **every** place is free and nothing else with a name of the set is
+   there, by the same test as an undo (4). A program may have started before Mister Cleaner did and made a new
+   database. Then **forward**: the rest of the old files goes to the holding area too, but only
+   when each is exactly as it was (its id, size, times and rights), so that no old log lies beside
+   the new database. If the program has gone on with one of them, or deleted one, neither way is open: nothing
+   moves, the journal says of the held files that they are only a part (`Found::Unknown`, with what is in the
+   way), and they stay held. A set of which a program has a file open waits for the next start.
+   A start that is cut while it does this is made good by the one after it.
 4. **Undo** takes the whole set, also when one change of it was asked for, the last moved first, so
    that the file its program looks for comes back last (LevelDB's `LOCK` is the exception, below).
-   All the places must be free, and no other file with one of that database's names (below) may be
-   there, also one the set never had: an old `a.db` beside a new `a.db-wal` would be read together
-   with changes that aren't its own. When the program has made a new database there since, or only
-   a part of one, nothing is moved back, `force` or not, and the person is told what is in the way.
+   All the places must be free and all held copies there, and no other file with one of that database's
+   names (below) may be there, also one the set never had: an old `a.db` beside a new `a.db-wal` would be
+   read together with changes that aren't its own. Else nothing moves, `force` or not, and the
+   person is told what is in the way (`UndoError::InTheWay`) or missing. It is one call as well
+   (`System::put_back_set`): all held files are opened alone, the places and the names are looked at, and when a
+   move fails, those that had gone back are taken again.
    What the set itself left in place, after a crash or a move back that failed, isn't in the way:
    the journal has its file id.
 5. **A purge** takes the whole set or none of it, and nothing of it before all its changes are
    settled.
-6. **A file that came since the preview.** The set also says which names belong to it (below). One
-   that is there right before the move and isn't in the set (a `-wal` made meanwhile) means the
-   database changed: the set is skipped.
+6. **A file that came since the preview.** The set also says which names belong to it
+   (`Preview::belongs`, below), and the journal keeps them for the undo. They are looked for when all
+   files of the set are open already. One that is there and isn't in the set (a `-wal` made meanwhile)
+   means the database changed: the set is skipped. A database whose names weren't told stays.
 7. **A read-only file.** Checked for the preview, before anything goes: a set with a read-only file
    in it is left and reported. A move wouldn't mind the attribute, but somebody set it to keep the
    file as it is.
+8. **Its program.** `Preview::held_by` gives the set something to ask and to hold: it is called right
+   before the files are opened, and what it returns (the open lock file of a browser) is kept until the
+   last one has moved.
+
+**What the engine can't promise about a set.** Windows has no call that moves several files in one step:
+
+- Between a power cut and Mister Cleaner's next start, a set can lie there in two halves, and a
+  program that starts first meets it like that. The order the files go in is chosen for this: the one the
+  program looks for goes first and comes back last, so it finds no database rather than half of one.
+  SQLite then makes a new one, and may delete a log left beside it: that log is lost, and the old database
+  stays held without it.
+- A set whose rest was changed by its program before that start stays in two halves for good. Its held part can
+  be put back once the way is free, and nothing deletes it without being asked.
+- A new file with a name of the set can be made after the names were looked for and before the last move,
+  a few milliseconds: the engine holds the set's files, not their folder. `held_by` closes this for a program
+  whose lock file is held, when the set goes. An undo doesn't ask whether the program runs: it sees what is
+  there, not what is about to be made.
+- What a program has read into its memory is not seen. A program that opens its files only for a moment
+  and has no lock file can go on with what it remembers.
 
 **The holding area on another drive.** A move is a rename, and only one volume has the holding area
 today. A set on another volume is refused whole in the preview, as any file there is, and the page
@@ -878,7 +907,7 @@ in one folder, or in folders side by side, and no link is followed.
 **A full drive.** A rename copies nothing, so a set needs no room for its size. The journal does
 need room, on the engine's own drive: when the intents can't be written, nothing has moved, and the
 batch stops with "the drive is full". When a rename fails because the holding folder can't grow,
-2 applies: going back needs next to no room. When an outcome
+2 applies: going back needs next to no room, and the batch stops. When an outcome
 can't be written after its move, the engine stops, and 3 settles the set at the next start. The
 page must not promise free space for what is only held: it comes with the purge.
 
@@ -1033,9 +1062,10 @@ every case with "gone" is undone in the test, after which all is as before):
 | `a.db`, `a.db-wal` | both, `a.db-wal` held | both there |
 | `a.db`, `a.db-wal` | both, `a.db-wal` read-only | both there |
 | `a.db`, `a.db-wal` | both, the second move fails | both there, the set skipped |
-| `a.db`, `a.db-wal` | both, the second move fails and the way back too | the batch halts, partly undone |
+| `a.db`, `a.db-wal` | both, the second move fails and the way back too | the batch halts; both there after the next start |
 | `a.db`, `a.db-wal` | both, a crash after the first move | both there after the next start |
-| `a.db`, `a.db-wal` | both, a crash after the first move, then a new `a.db` made | the new `a.db` and the `a.db-wal` there, the old `a.db` still held, partly undone |
+| `a.db`, `a.db-wal` | both, a crash after the first move, then a new `a.db` made | after the next start the new `a.db` there, the old `a.db` and its `a.db-wal` both held |
+| `a.db`, `a.db-wal` | both, the same, and the `a.db-wal` written to since | the new `a.db` and the `a.db-wal` there, the old `a.db` held and called a part |
 | `a.db`, and `a.db-wal` made after the preview | `a.db` | both there |
 | `a.db`, `a.db-wal` | `a.db`, `a.db-wal` excluded | both there |
 | `a.db`, `a.db-wal` on another volume | both | both there, refused in the preview |
