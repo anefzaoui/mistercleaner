@@ -1974,6 +1974,8 @@ fn nothing_starts_a_clean_yet() {
         "Change::Clean",
         ".purge(",
         ".purge_batch(",
+        ".purge_batch_counted(",
+        "deleting_at_once(",
         ".purge_orphaned(",
     ];
     let starts = |source: &str| STARTS.into_iter().find(|s| source.contains(s));
