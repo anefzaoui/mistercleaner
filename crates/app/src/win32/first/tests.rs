@@ -248,37 +248,6 @@ fn a_library_asked_for_by_name_is_windows_own() {
     }
 }
 
-/// A made-up program of somebody else's: it has no first step, and says where a library comes from
-/// that it knows by name only.
-#[test]
-#[ignore = "a test here starts it as a process of its own"]
-fn stand_in_another() {
-    quiet_errors();
-    by_name(NOT_WINDOWS);
-    println!("{SAID}{}", from(NOT_WINDOWS));
-}
-
-/// Starts that program with its library in the working folder, plainly and by [`starting_another`].
-#[test]
-#[ignore = "a test here starts it as a process of its own"]
-fn stand_in_starts_another() {
-    step_as_told();
-    let folder = PathBuf::from(std::env::var_os("MCL_TEST_FOLDER").unwrap());
-    let start = || {
-        let out = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "win32::first::tests::stand_in_another"])
-            .args(["--ignored", "--nocapture", "--test-threads=1"])
-            .current_dir(&folder)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&out.stdout).into_owned();
-        let (_, said) = text.split_once(SAID).expect("nothing said");
-        said.lines().next().unwrap().to_owned()
-    };
-    println!("{SAID}{}; {}", start(), starting_another(start));
-}
-
 /// A program folder and, in it, a working folder with a harmless library under each name.
 fn with_work(names: &[&str]) -> (Scratch, PathBuf, PathBuf) {
     let (dir, exe) = copied(&[]);
@@ -290,57 +259,25 @@ fn with_work(names: &[&str]) -> (Scratch, PathBuf, PathBuf) {
     (dir, exe, folder)
 }
 
-#[test]
-fn another_program_finds_its_libraries_as_ever() {
-    let (_dir, exe, folder) = with_work(&[NOT_WINDOWS]);
-    let name = "win32::first::tests::stand_in_starts_another";
-    for windows in ["before", "has it", "lacks"] {
-        let set = [
-            ("MCL_TEST_WINDOWS", windows),
-            ("MCL_TEST_FOLDER", folder.to_str().unwrap()),
-        ];
-        let said = says(&exe, name, &set);
-        // Whether the plain start is any different is up to Windows: its documentation says so, and
-        // Windows 11 doesn't do it.
-        let (plain, ours) = said.split_once("; ").unwrap();
-        assert_eq!(ours, "another folder", "{windows}");
-        if windows != "lacks" {
-            assert_eq!(plain, "another folder", "{windows}");
-        }
-        println!("{windows}: a plain start finds it in {plain}");
-    }
-}
-
-/// One name for each time a library is asked for: once loaded, it is found wherever it came from.
-const THREE: [&str; 3] = [
-    "mcl-not-windows-1.dll",
-    "mcl-not-windows-2.dll",
-    "mcl-not-windows-3.dll",
-];
-
-/// Whether this program itself looks in its working folder: before, during and after another start.
+/// A library that only the working folder has, asked for by its name.
 #[test]
 #[ignore = "a test here starts it as a process of its own"]
-fn stand_in_during_another() {
+fn stand_in_work() {
     quiet_errors();
-    step_as_told();
+    let search = step_as_told();
     std::env::set_current_dir(std::env::var_os("MCL_TEST_FOLDER").unwrap()).unwrap();
-    let look = |name: &str| {
-        by_name(name);
-        from(name)
-    };
-    let before = look(THREE[0]);
-    let during = starting_another(|| look(THREE[1]));
-    println!("{SAID}{before}; {during}; {}", look(THREE[2]));
+    by_name(NOT_WINDOWS);
+    println!("{SAID}{search:?}: {}", from(NOT_WINDOWS));
 }
 
 #[test]
-fn the_working_folder_counts_only_while_another_starts() {
-    let (_dir, exe, folder) = with_work(&THREE);
-    let name = "win32::first::tests::stand_in_during_another";
+fn the_working_folder_isn_t_looked_in() {
+    let (_dir, exe, folder) = with_work(&[NOT_WINDOWS]);
+    let name = "win32::first::tests::stand_in_work";
     for (windows, said) in [
-        ("lacks", "nowhere; another folder; nowhere"),
-        ("has it", "nowhere; nowhere; nowhere"),
+        ("before", "None: another folder"),
+        ("lacks", "Some(AsBefore): nowhere"),
+        ("has it", "Some(Windows): nowhere"),
     ] {
         let set = [
             ("MCL_TEST_WINDOWS", windows),

@@ -6,6 +6,10 @@
 //!   ([`late`]), on every Windows.
 //! - OpenGL's is loaded by its full path before the window is made ([`opengl`]): Windows' own, or
 //!   the software one of a test copy.
+//!
+//! All of this is for this program alone. A helper is a run of it and does the same for itself.
+//! Somebody else's program that is started from here takes none of it over (seen on Windows 7 and
+//! 11): it looks for its libraries as it always does, and nothing here watches over that.
 
 use std::ffi::{CStr, OsString, c_void};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -63,11 +67,9 @@ fn step_with(look_up: LookUp) -> Search {
         // SAFETY: on Windows, `remove_var` is safe with other threads too.
         unsafe { std::env::remove_var(OPENGL_NAME) };
         if system_dlls_only(look_up) {
-            // Not needed here any more, and the programs started from here would have it too.
-            working_folder(true);
             Search::Windows
         } else {
-            working_folder(false);
+            not_in_the_working_folder();
             for name in BY_NAME {
                 windows_own(name);
             }
@@ -76,33 +78,12 @@ fn step_with(look_up: LookUp) -> Search {
     })
 }
 
-/// Whether a library asked for by its name is looked for in the working folder too, as Windows has
-/// it by itself. The programs started from here take it over.
-fn working_folder(too: bool) {
+/// A library asked for by its name isn't looked for in the working folder any more. Every Windows has
+/// this one.
+fn not_in_the_working_folder() {
     let nothing = super::wide("");
-    let what = if too {
-        std::ptr::null()
-    } else {
-        nothing.as_ptr()
-    };
-    // SAFETY: a NUL-terminated text, or none.
-    unsafe { SetDllDirectoryW(what) };
-}
-
-/// Runs `start`, which starts another program, not ours: it looks for its libraries as if the
-/// person had started it.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Uninstall will start other programs")
-)]
-pub fn starting_another<T>(start: impl FnOnce() -> T) -> T {
-    if SEARCH.get() != Some(&Search::AsBefore) {
-        return start();
-    }
-    working_folder(true);
-    let done = start();
-    working_folder(false);
-    done
+    // SAFETY: a NUL-terminated text.
+    unsafe { SetDllDirectoryW(nothing.as_ptr()) };
 }
 
 /// `MCL_FIRST_STEP=off` (debug and `dev` builds): a copy to compare with, when a driver or another
