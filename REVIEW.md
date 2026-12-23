@@ -173,6 +173,10 @@ Added as misses show up, each under the paths or kinds of change that trigger it
         (a saved game, recording, replay, export, project, note, playlist, bookmark), and can a
         wildcard match a folder of theirs? What a person made is not offered, whatever its sentence
         says. (Missed: a meeting program's recordings, two games' saves and replays.)
+  - [ ] For a game's own backup copy, and for temporary files (`*.tmp`, a Store app's `TempState`)
+        of a program that records, scans, draws or edits: neither is ever safe. The copy can be the
+        way back to a player's progress, the temporary file a recording that wasn't saved yet.
+        (Missed: a game's copy of the player's profile, two recorders' temporary files.)
   - [ ] Measurement logs and chat logs count as something lost, never as safe: nothing writes them
         again.
   - [ ] For each rule left out (`without ...` below its line): does it cover all the person's files
