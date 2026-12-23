@@ -63,8 +63,8 @@ whether it can come back.
 
 One rule holds for all of it: **nothing changes before you have seen it.** Every clean, fix,
 uninstall or tweak is previewed first, and has a way back wherever there can be one (a registry
-backup, a restore point, or the item's own undo). It is tested in a virtual machine, never on a
-real PC first.
+backup, a restore point, or the item's own undo; cleaned files are kept for 7 days, or until you
+free the space). It is tested in a virtual machine, never on a real PC first.
 
 Some things can't be undone by Mister Cleaner: what a program's own uninstaller does, the settings
 and sign-ins of a Store app you remove, and files you choose to delete for good. It is to say so
