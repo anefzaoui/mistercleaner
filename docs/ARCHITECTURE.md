@@ -358,6 +358,10 @@ that couldn't be locked down (`lock`). Times are milliseconds since 1970. A fiel
 version doesn't know is ignored, so one that changes what may be undone or deleted needs a new
 format.
 
+**Reading it.** Opening reads one line at a time and gives each record to the batches in memory before
+the next: the file and its lines are never in memory whole. Only a repair and `Engine::compact` keep them, as they write
+them again.
+
 **A damaged journal.** Part of a line at the end, without its line end, is what a cut write leaves: it is
 saved in `journal.cut-<n>.txt` and taken off when the journal is opened. Anything else that doesn't
 read, a line missing or there twice is damage, and so are zero bytes, which a power cut can leave in
