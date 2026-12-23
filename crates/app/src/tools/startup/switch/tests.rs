@@ -280,6 +280,21 @@ fn an_entry_is_the_same_only_byte_for_byte() {
     assert_eq!(look(&twice, &its), Now::Unread);
 }
 
+/// In a folder with more than is read, an entry that isn't found may be among the rest: it is never
+/// called gone.
+#[test]
+fn an_entry_not_found_in_a_full_folder_isnt_gone() {
+    let start = r"C:\Users\someone\Start\Startup";
+    let (_, its) = switch(&named(&pc(), "mine"), false, now(), pc().windows()).unwrap();
+    let mut other = FakePc::new().text(Hive::Account, FOLDERS, "Startup", start);
+    other = other.file(&format!(r"{start}\one.lnk"));
+    assert_eq!(look(&other, &its), Now::Gone);
+    for i in 0..crate::tools::MOST_ITEMS {
+        other = other.raw_name(start, &units(&format!("{i}.lnk")));
+    }
+    assert_eq!(look(&other, &its), Now::Unread);
+}
+
 /// Windows 7: nothing can be switched, in its place or taken out by System Configuration, whose
 /// folder the list tells right (#223).
 #[test]
