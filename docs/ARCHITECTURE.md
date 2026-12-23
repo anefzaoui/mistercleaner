@@ -894,6 +894,26 @@ the set. For SQLite these are `-wal`, `-shm`, `-journal`, `-mj*` and a folder `1
 website's folder in Firefox any file in them, the `.blob` folder's too. A `.log` beside a database that
 is no hive is another program's and keeps nothing.
 
+**What has become a database** (planned, with the engine's side of Run Cleaner). A single file, or a
+browser's file that is no database, may never have been opened (its size didn't fit one), or may have
+changed since. So right before its move its first bytes are read once more, from the file that is about
+to move (`starts_like_a_database`). If they are a database's, or can't be read, the file stays.
+
+**The plan** (the app's `cleaning/plan.rs`) turns what Analyze listed for the ticked items into the
+engine's changes, and changes nothing itself. In this order: files, item by item and a set's next to
+each other; folders, the deepest first; registry values; keys. A change's number is its place. A set is
+handed over with its first and last number, its lock files, and where and how to look for what came
+later. The rest is decided there:
+
+- An item's own exclusions count for its own files; the person's count for all. A file nobody listed
+  that belongs to a listed database is asked about the exclusions and the age limit of the items that
+  take something in its folder, and whether it is Mister Cleaner's own.
+- What an item of an open program lists stays, also when another ticked item lists it.
+- An item nobody has read, or whose exclusions can't be placed, takes nothing, and the plan says so.
+- A folder or key that holds something known to stay stays. A value or key inside a key that goes
+  isn't told again: the engine would refuse the second change to the same place.
+- A list that Analyze didn't finish gives a plan that says so (`cut_short`); a cancelled one gives none.
+
 **A SQLite database** starts with `SQLite format 3` and a zero byte. It may have side files beside
 it, which have its name and
 `-journal`, `-wal`, `-shm` or `-mj` and more after it (`a.db-mj5C2E1A90F`). A journal holds what to
