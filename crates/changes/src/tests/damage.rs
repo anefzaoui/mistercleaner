@@ -132,3 +132,50 @@ fn what_a_power_cut_leaves_at_the_end_is_saved_and_taken_off() {
         assert_eq!((saved.len(), &saved[n]), (n + 1, tail));
     }
 }
+
+/// Whichever line is lost, the journal opens on demand: nothing is deleted or moved by that, what
+/// is held is shown with its old place, and goes back there.
+#[test]
+fn a_damaged_journal_opens_from_its_good_lines() {
+    let count = lines(&three_held()).len();
+    for lost in 0..count {
+        let env = three_held();
+        let mut all = lines(&env);
+        let text = String::from_utf8_lossy(&all[lost]).into_owned();
+        spoil(&mut all[lost]);
+        let damaged = all.concat();
+        write(&env, &damaged);
+        assert_eq!(damaged_line(&env), lost + 1);
+        let before = env.fake.paths();
+        let mut engine = repaired(&env);
+        assert_eq!(env.fake.paths(), before, "line {lost}: {text}");
+        // The damaged one is kept as it was.
+        let aside = env.dir().join("journal.damaged-1.jsonl");
+        assert_eq!(fs::read(aside).expect("kept"), damaged);
+        // Without its intent, a change's place isn't known any more.
+        let unknown =
+            |seq: u32| text.contains("\"intent\"") && text.contains(&format!("\"seq\":{seq},"));
+        for (seq, path) in [(1, A), (3, C)] {
+            let step = engine.batch(1).and_then(|b| b.steps.get(&seq));
+            if unknown(seq) {
+                assert!(step.is_none(), "line {lost}: {text}");
+                continue;
+            }
+            let step = step.unwrap_or_else(|| panic!("line {lost}: {text}"));
+            assert_eq!(step.step.change, Change::remove(p(path)));
+            assert_eq!(step.status, Status::Done, "line {lost}: {text}");
+            engine
+                .undo_change(1, seq, UndoOptions { force: true })
+                .unwrap_or_else(|e| panic!("line {lost}, {seq}: {e}"));
+            assert!(exists(&env, &p(path)));
+        }
+        if let Some(step) = engine.batch(1).and_then(|b| b.steps.get(&2)) {
+            assert_eq!(step.status, Status::Undone, "line {lost}: {text}");
+        }
+        drop(engine);
+        // From here on it is a journal like any other.
+        let after = env.fake.paths();
+        drop(env.open());
+        assert_eq!(env.fake.paths(), after);
+    }
+}
