@@ -453,8 +453,20 @@ impl Preview {
     }
 
     /// The same preview, its changes `first` to `last` one set: they are never split by a stop,
-    /// and none is deleted for good before all of them are held.
+    /// and none is deleted for good before all of them are held. When one of them didn't fit, all
+    /// wait for the next clean.
     pub fn together(mut self, first: u32, last: u32) -> Preview {
+        let of_set = |i: &&mut PreviewItem| (first..=last).contains(&i.seq);
+        if self.rest > 0
+            && self.items.iter_mut().filter(of_set).count() < (last - first + 1) as usize
+        {
+            for item in self.items.iter_mut().filter(of_set) {
+                if item.action == Action::Apply {
+                    item.action = Action::Refused(Refusal::NoRoom);
+                    self.rest += 1;
+                }
+            }
+        }
         self.sets.push((first, last));
         self
     }
