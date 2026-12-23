@@ -13,6 +13,7 @@ isn't affiliated with any of them.
 ## What is different here
 
 - **Nothing runs everything at once.** Each tweak is its own switch, previewed, with an exact undo.
+  Before an app is removed, the preview says whether and how it can come back.
 - **Protections are never turned off**, only shown and turned back on. That holds for every menu
   below, also where a row doesn't repeat it.
 - **Security updates are never blocked, hidden or uninstalled** by a setting of ours. Update

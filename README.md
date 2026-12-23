@@ -58,11 +58,18 @@ click away.
 The plan goes well beyond a cleaner. Mister Cleaner is to **debloat** Windows, switch off
 **telemetry**, Copilot and Recall, tame **services** and scheduled tasks, control **Windows
 Update**, **harden security** and **tweak the interface**: each tweak its own switch, with a risk
-label and an exact undo, never one "run everything" button.
+label and an exact undo, never one "run everything" button. Before an app is removed, you see
+whether it can come back.
 
-One rule holds for all of it: **nothing changes without a way back.** Every clean, fix,
-uninstall or tweak is previewed first and can be undone (a registry backup, a restore point, or
-the item's own undo), and it is tested in a virtual machine, never on a real PC first.
+One rule holds for all of it: **nothing changes before you have seen it.** Every clean, fix,
+uninstall or tweak is previewed first, and has a way back wherever there can be one (a registry
+backup, a restore point, or the item's own undo; cleaned files are kept for 7 days, or until you
+free the space). It is tested in a virtual machine, never on a real PC first.
+
+Some things can't be undone by Mister Cleaner: what a program's own uninstaller does, files you
+choose to delete for good, and a drive you wipe. A Store app you remove can at best be installed
+again, without its settings and sign-ins. Mister Cleaner is to say so before you click, every
+time.
 
 **Where it is today:** an early version. The window, its sections and their pages are in place,
 in light and dark. **Analyze** in Custom Clean lists what each ticked item would remove, System Info
@@ -110,8 +117,8 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
 
 **Cleaning and the classic tools**
 
-- 🔄 **The change engine**: a preview of exactly what will change, a restore point before each
-  batch, a journal of every old value, and an exact undo for each change and each batch
+- 🔄 **The change engine**: a preview of exactly what will change, a restore point before
+  changes to the system, a journal of every old value, and an exact undo for each change that can have one
   ([#18](https://github.com/anefzaoui/mistercleaner/issues/18)). Everything below goes through it.
   Files, the registry and restore points are built and tested in Windows 10 and Windows 7 virtual
   machines; services, scheduled tasks and apps come next, and the app doesn't use it yet.
@@ -138,7 +145,7 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
 
 One new section, **Debloat**, with a page for each part of Windows
 ([the agreed layout](docs/debloat.md)), each tweak its own switch with a risk label and an exact
-undo. Protections that are off are shown and can be turned back on; Mister Cleaner never turns one
+undo; what is removed says first whether it can come back. Protections that are off are shown and can be turned back on; Mister Cleaner never turns one
 off. Its first page, Apps, already lists your Store apps by group, with each one's size; it only
 shows them for now. Used another debloater? [Where each of its menus is planned](docs/coming-from-another-debloater.md).
 Where the tweaks come from: a catalogue of
@@ -256,7 +263,7 @@ A Cargo workspace; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the
 | Crate | What it is |
 | --- | --- |
 | [`mcl-app`](crates/app) | The desktop app (`mistercleaner.exe`), on [egui](https://github.com/emilk/egui) |
-| [`mcl-changes`](crates/changes) | The change engine: preview, restore point, journal and exact undo for every change (not used by the app yet) |
+| [`mcl-changes`](crates/changes) | The change engine: preview, restore point, journal, and an exact undo wherever there can be one (not used by the app yet) |
 | [`mcl-cleaners`](crates/cleaners) | Custom Clean's items, read from BleachBit's CleanerML and Winapp2, and a read-only Analyze of what each would remove |
 | [`mcl-crash`](crates/crash) | The log, and the crash watcher with its reports |
 | [`mcl-ipc`](crates/ipc) | The data folder, the single instance, and the commands a second launch hands to the running copy |
