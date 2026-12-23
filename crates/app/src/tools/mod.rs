@@ -15,6 +15,7 @@
 pub mod command;
 pub mod lnk;
 pub mod plain;
+pub mod startup;
 
 use std::path::{Component, Path, PathBuf};
 
