@@ -70,7 +70,9 @@ ran in this project; none came near a limit.
 | Time | 8 seconds | 2.7 seconds |
 
 If something still holds it up, it ends itself after 12 seconds, as a refusal. The hook's own limit is 15
-seconds, and Claude Code lets a call go ahead after that.
+seconds, and Claude Code lets a call go ahead after that. One case is no refusal: a single absurdly long
+word, such as an option of about 50,000 letters, can hold Python in one step, where the guard can't stop
+itself. It then ends after about 13 seconds with an error, and the call goes ahead.
 
 ## What it doesn't do
 
@@ -82,7 +84,9 @@ seconds, and Claude Code lets a call go ahead after that.
   it can drop uncommitted work. The branch rules, CI and the review are for the rest.
 - It reads shell text by its own rules, which are not the shell's in a few rare places. It misses a
   command glued to the end of a backtick substitution (`` `date`git stash ``), `case x in a)` inside a
-  quoted `$(...)`, and PowerShell's backtick right before a parameter's name.
+  quoted `$(...)`, PowerShell's backtick right before a parameter's name, and `"${x:-it's}"` in a Bash
+  that reads it otherwise than 5.2.
+- One absurdly long word can get a command past it (above, under "Its limits").
 - A call counts as the main session's when Claude Code sends no `agent_id` with it. A second session
   that an agent starts is a main session, and Claude Code before 2.1.69 never sends the field, so
   there a subagent counts as one too.
