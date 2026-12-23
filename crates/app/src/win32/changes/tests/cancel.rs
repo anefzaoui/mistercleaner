@@ -12,8 +12,8 @@ use super::super::cancel::{
     told, turn,
 };
 use super::super::{
-    GIVEN_UP, Helper, PAUSE, Point, SETTLED, SLOW_READ, asked_error, listed_before, listed_in_time,
-    points_of,
+    GIVEN_UP, Helper, PAUSE, Point, SETTLED, SETTLED_STEP, SLOW_READ, asked_error, listed_before,
+    listed_in_time, points_of,
 };
 
 const TEXT: &str = "Mister Cleaner: Test";
@@ -105,6 +105,7 @@ fn settle(clock: &Hand, mut others: impl FnMut() -> Vec<Point>) -> (Helper, Vec<
         Looks {
             wait: GIVEN_UP,
             settle: SETTLED,
+            step: SETTLED_STEP,
         },
         clock,
     );
@@ -231,7 +232,8 @@ fn removal_seen(
         },
         Looks {
             wait,
-            settle: Duration::from_millis(15),
+            settle: ms(15),
+            step: LONG,
         },
         &Hand::new(ms(1)),
     );
@@ -358,6 +360,7 @@ fn a_point_that_is_not_to_be_removed_is_stayed_for() {
             Looks {
                 wait: LONG,
                 settle: LONG,
+                step: LONG,
             },
             &Hand::new(ms(1)),
         );
@@ -387,6 +390,7 @@ fn a_point_nobody_cancelled_stays_with_every_older_one_there() {
         Looks {
             wait: LONG,
             settle: Duration::ZERO,
+            step: LONG,
         },
         &Hand::new(ms(1)),
     );

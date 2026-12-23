@@ -61,6 +61,7 @@ const PLAY: Play = Play {
         wait: LONG,
         given_up: LONG,
         settle: ms(100),
+        step: LONG,
         pause: ms(20),
     },
     number: 8,
@@ -160,6 +161,7 @@ fn played_helper() {
         wait: ms(next()),
         given_up: ms(next()),
         settle: ms(next()),
+        step: ms(next()),
         pause: ms(next()),
     };
     let begin = ms(next());
@@ -230,7 +232,9 @@ impl Computer {
     fn start(&self, play: &Play) -> SysResult<Started> {
         let l = &play.limits;
         let mut lines = vec![self.lock.clone()];
-        let times = [l.turn, l.linger, l.wait, l.given_up, l.settle, l.pause];
+        let times = [
+            l.turn, l.linger, l.wait, l.given_up, l.settle, l.step, l.pause,
+        ];
         lines.extend(times.map(|t| t.as_millis().to_string()));
         lines.push(play.begin.as_millis().to_string());
         lines.push(play.end_status.to_string());

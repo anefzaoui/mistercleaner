@@ -2547,6 +2547,7 @@ pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
         wait: REMOVED_WITHIN,
         given_up: GIVEN_UP,
         settle: SETTLED,
+        step: SETTLED_STEP,
         pause: PAUSE,
     };
     let orders = cancel::Orders::read(std::io::stdin(), move || cancel::end_after(limits.given_up));
@@ -2578,6 +2579,11 @@ const REMOVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(3 * 6
 /// Windows deleted the oldest to make room up to six seconds after it had made the new one (test
 /// machines); the rest is room for slower ones.
 const SETTLED: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// What the time between two looks counts for in [`SETTLED`], at most: several times a usual
+/// [`PAUSE`] and read, so only a slow disk needs more looks. One standstill, however long, leaves
+/// twenty seconds in which Windows works, over three times the longest it took.
+const SETTLED_STEP: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long Windows is given to make a point, wherever a limit has to leave room for it. A slow
 /// test machine took nine minutes once (Windows 10); the rest is room for slower ones.

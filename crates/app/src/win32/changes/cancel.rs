@@ -286,6 +286,8 @@ pub(super) struct Limits {
     pub(super) given_up: Duration,
     /// For the older points to have lasted beside it.
     pub(super) settle: Duration,
+    /// Of that, what the time from one look to the next counts for at most.
+    pub(super) step: Duration,
     /// Between two looks.
     pub(super) pause: Duration,
 }
@@ -340,6 +342,7 @@ pub(super) fn help(
                 limits.wait
             },
             settle: limits.settle,
+            step: limits.step,
         },
         &Pauses(limits.pause),
     ));
@@ -382,11 +385,13 @@ impl Older {
 
 /// How long a point is looked for in the list (`wait`), and how long the older points have to be
 /// still there beside a cancelled one before it is removed (`settle`): Windows may delete one to
-/// make room only after the new one shows.
+/// make room only after the new one shows. The time from one look to the next counts for `step` at
+/// most: a longer one may be a PC asleep or a disk that hangs, when Windows deletes nothing either.
 #[derive(Clone, Copy)]
 pub(super) struct Looks {
     pub(super) wait: Duration,
     pub(super) settle: Duration,
+    pub(super) step: Duration,
 }
 
 /// The time as [`finish`] tells it, and its pauses (tests have a clock they set).
@@ -439,12 +444,17 @@ pub(super) fn finish(
         None => Helper::Listed(sequence),
     };
     let started = clock.now();
-    let mut shows: Option<Instant> = None;
+    // How long the older points have lasted beside it, and until when that is counted.
+    let mut shows: Option<(Duration, Instant)> = None;
     loop {
         // What the list shows may be as old as the moment it was asked for: a slow read isn't time
         // the older points have lasted. So the settling time runs from the end of the first look
         // that shows the point to the start of the one that decides.
         let asked = clock.now();
+        if let Some((lasted, until)) = &mut shows {
+            *lasted += asked.saturating_duration_since(*until).min(looks.step);
+            *until = asked;
+        }
         if let Ok(points) = list() {
             let own = points.iter().find(|(n, _)| i64::from(*n) == sequence);
             if let Some((number, listed)) = own {
@@ -455,8 +465,8 @@ pub(super) fn finish(
                 {
                     return kept();
                 }
-                let since = *shows.get_or_insert_with(|| clock.now());
-                if asked.saturating_duration_since(since) >= looks.settle {
+                let (lasted, _) = *shows.get_or_insert_with(|| (Duration::ZERO, clock.now()));
+                if lasted >= looks.settle {
                     return match remove(*number) {
                         0 => Helper::Removed(sequence),
                         status => left(status),
