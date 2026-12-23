@@ -11,9 +11,22 @@ use std::sync::OnceLock;
 pub enum Signed {
     /// By Windows itself: a part of the system.
     System,
-    /// By the Store, a developer or a company, or Windows doesn't say (before Windows 10 1607).
-    #[default]
+    /// By the Store, a developer or a company, or not at all.
     Other,
+    /// Windows didn't say (it can't before Windows 10 1607): it may be a part of the system.
+    #[default]
+    Unread,
+}
+
+/// Where a package's files are, as far as Windows' own folder is concerned.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    /// Inside Windows' own folder.
+    Windows,
+    Elsewhere,
+    /// Its folder couldn't be read: it may be inside Windows' own.
+    #[default]
+    Unread,
 }
 
 /// What a package is, beside an app of its own.
@@ -44,8 +57,7 @@ pub struct Package {
     pub installed: Option<(i64, String)>,
     pub signed: Signed,
     pub part: Part,
-    /// Its folder is inside Windows' own.
-    pub in_windows: bool,
+    pub place: Place,
     /// Where it is installed: for its size, never shown.
     pub folder: Option<PathBuf>,
 }
@@ -138,10 +150,17 @@ struct Rule {
     text: String,
     open_start: bool,
     open_end: bool,
+    /// The publisher ids it counts from; none given: any.
+    by: Vec<&'static str>,
 }
 
 impl Rule {
-    fn fits(&self, name: &str) -> bool {
+    fn fits(&self, name: &str, publisher_id: &str) -> bool {
+        self.fits_name(name)
+            && (self.by.is_empty() || self.by.iter().any(|b| b.eq_ignore_ascii_case(publisher_id)))
+    }
+
+    fn fits_name(&self, name: &str) -> bool {
         match (self.open_start, self.open_end) {
             (false, false) => name == self.text,
             (false, true) => name.starts_with(&self.text),
@@ -152,21 +171,33 @@ impl Rule {
 }
 
 /// The table's rules; a line that can't be read is an error naming it (a test reads them all).
-fn parse(table: &str) -> Result<Vec<Rule>, String> {
+fn parse(table: &'static str) -> Result<Vec<Rule>, String> {
     table
         .lines()
         .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
         .map(|line| {
-            let (group, name) = line.split_once('\t').ok_or(line)?;
+            let (group, rest) = line.split_once('\t').ok_or(line)?;
+            let (name, by) = match rest.split_once('\t') {
+                Some((name, by)) => (name, Some(by)),
+                None => (rest, None),
+            };
             let text = name.trim_matches('*').to_ascii_lowercase();
-            if text.is_empty() || text.contains('*') {
+            // A publisher id is 13 letters and digits.
+            let id = |b: &str| b.len() == 13 && b.chars().all(|c| c.is_ascii_alphanumeric());
+            if text.is_empty() || text.contains('*') || by.is_some_and(|b| !id(b)) {
                 return Err(line.to_owned());
             }
+            let microsoft = ["microsoft", "msteams"].iter().any(|m| text.starts_with(m));
             Ok(Rule {
                 group: Group::from_id(group).ok_or(line)?,
                 text,
                 open_start: name.starts_with('*'),
                 open_end: name.ends_with('*'),
+                by: match by {
+                    Some(by) => vec![by],
+                    None if microsoft && !name.starts_with('*') => MICROSOFT.to_vec(),
+                    None => Vec::new(),
+                },
             })
         })
         .collect()
@@ -185,11 +216,11 @@ pub fn group(p: &Package) -> Option<Group> {
     if p.part != Part::App {
         return None;
     }
-    if p.signed == Signed::System || p.in_windows {
+    if p.signed == Signed::System || p.place == Place::Windows {
         return Some(Group::Needed);
     }
     let name = p.name.to_ascii_lowercase();
-    if let Some(rule) = rules().iter().find(|r| r.fits(&name)) {
+    if let Some(rule) = rules().iter().find(|r| r.fits(&name, &p.publisher_id)) {
         return Some(rule.group);
     }
     let microsoft = MICROSOFT
@@ -231,7 +262,40 @@ pub struct App {
     pub group: Group,
 }
 
+/// Why an app is never offered for removal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keep {
+    /// Windows or other apps rely on it.
+    Needed,
+    /// Who signed it, or where it is, couldn't be read: it may be a part of Windows.
+    Unread,
+}
+
+impl Keep {
+    pub fn why(self) -> &'static str {
+        match self {
+            Keep::Needed => "Windows or other apps rely on it.",
+            Keep::Unread => {
+                "Windows didn't say enough about it: it may be a part of Windows, so it stays."
+            }
+        }
+    }
+}
+
 impl App {
+    /// Whether it may be offered for removal.
+    pub fn removable(&self) -> Result<(), Keep> {
+        let p = &self.package;
+        // Sorted again from what Windows said: a group set elsewhere proves nothing.
+        if self.group == Group::Needed || group(p).is_none_or(|g| g == Group::Needed) {
+            return Err(Keep::Needed);
+        }
+        if p.signed == Signed::Unread || p.place == Place::Unread {
+            return Err(Keep::Unread);
+        }
+        Ok(())
+    }
+
     /// The name people see, else the package's.
     pub fn name(&self) -> &str {
         shown(&self.package.display_name).unwrap_or(&self.package.name)
@@ -352,7 +416,11 @@ mod tests {
         Package {
             name: name.into(),
             full_name: format!("{name}_1.0.0.0_x64__abc"),
-            publisher_id: "abc".into(),
+            // Microsoft's names count only from Microsoft.
+            publisher_id: match name.to_lowercase().starts_with("microsoft") {
+                true => "8wekyb3d8bbwe".into(),
+                false => "abc".into(),
+            },
             ..Package::default()
         }
     }
@@ -377,7 +445,13 @@ mod tests {
         for g in Group::ALL.into_iter().filter(|g| *g != Group::Other) {
             assert!(rules.iter().any(|r| r.group == g), "no name in {g:?}");
         }
-        for bad in ["nothing\tA.B", "games", "games\t*", "games\tA*B"] {
+        for bad in [
+            "nothing\tA.B",
+            "games",
+            "games\t*",
+            "games\tA*B",
+            "games\tA.B\tshort",
+        ] {
             assert!(parse(bad).is_err(), "{bad:?} is taken");
         }
     }
@@ -386,7 +460,7 @@ mod tests {
     fn no_exact_name_is_caught_by_an_earlier_line_of_another_group() {
         let rules = parse(TABLE).expect("read above");
         for r in rules.iter().filter(|r| !r.open_start && !r.open_end) {
-            let first = rules.iter().find(|x| x.fits(&r.text)).expect("itself");
+            let first = rules.iter().find(|x| x.fits_name(&r.text)).expect("itself");
             assert_eq!(first.group, r.group, "{}", r.text);
         }
     }
@@ -414,13 +488,98 @@ mod tests {
 
     #[test]
     fn a_name_that_only_looks_alike_is_not_the_app() {
-        assert_eq!(group_of("Microsoft.WindowsStoreFront"), Group::Other);
+        // Microsoft's own, but not the Store.
+        assert_eq!(group_of("Microsoft.WindowsStoreFront"), Group::Microsoft);
         assert_eq!(group_of("Fake.Microsoft.WindowsCalculator"), Group::Other);
+    }
+
+    /// Read whole, from the publisher whose id is `by`.
+    fn whole(name: &str, by: &str) -> Package {
+        Package {
+            publisher_id: by.into(),
+            signed: Signed::Other,
+            place: Place::Elsewhere,
+            ..package(name)
+        }
+    }
+
+    const STORE: &str = "8wekyb3d8bbwe";
+    const WINDOWS: &str = "cw5n1h2txyewy";
+
+    /// Anybody can name a package `Microsoft.WindowsStore`; only Microsoft's has its publisher id.
+    #[test]
+    fn microsofts_names_count_only_from_microsoft() {
+        for (name, want) in [
+            ("Microsoft.WindowsStore", Group::Needed),
+            ("MicrosoftWindows.Client.CBS", Group::Needed),
+            ("Microsoft.WindowsCalculator", Group::Windows),
+            ("Microsoft.BingWeather", Group::Microsoft),
+            ("MSTeams", Group::Microsoft),
+            ("Microsoft.XboxGamingOverlay", Group::Games),
+            ("Microsoft.HEVCVideoExtension", Group::Codecs),
+        ] {
+            for id in [STORE, WINDOWS] {
+                assert_eq!(group(&whole(name, id)), Some(want), "{name} by {id}");
+            }
+            assert_eq!(group(&whole(name, "abc")), Some(Group::Other), "{name}");
+        }
+        // Clipchamp has a publisher id of its own.
+        let clip = |id: &str| group(&whole("Clipchamp.Clipchamp", id));
+        assert_eq!(clip("yxz26nhyzhsrt"), Some(Group::Windows));
+        assert_eq!(clip(STORE), Some(Group::Microsoft));
+        assert_eq!(clip("abc"), Some(Group::Other));
+        // The names of other makers' apps stand as they are.
+        let candy = whole("king.com.CandyCrushSaga", "abc");
+        assert_eq!(group(&candy), Some(Group::Games));
+    }
+
+    /// The conditions of the review of #212: what can't be read isn't offered, whatever its name.
+    #[test]
+    fn only_an_app_read_whole_and_not_needed_may_be_removed() {
+        let may = |p: Package| {
+            let group = group(&p).expect("an app");
+            App { package: p, group }.removable()
+        };
+        let calculator = || whole("Microsoft.WindowsCalculator", STORE);
+        assert_eq!(may(calculator()), Ok(()));
+        assert_eq!(may(whole("Somebody.TheirApp", "abc")), Ok(()));
+        let mut p = calculator();
+        p.signed = Signed::Unread;
+        assert_eq!(may(p), Err(Keep::Unread));
+        let mut p = calculator();
+        p.place = Place::Unread;
+        assert_eq!(may(p), Err(Keep::Unread));
+        for (signed, place) in [
+            (Signed::System, Place::Elsewhere),
+            (Signed::Other, Place::Windows),
+            (Signed::System, Place::Unread),
+        ] {
+            let mut p = calculator();
+            (p.signed, p.place) = (signed, place);
+            assert_eq!(may(p), Err(Keep::Needed), "{signed:?} {place:?}");
+        }
+        assert_eq!(
+            may(whole("Microsoft.WindowsStore", STORE)),
+            Err(Keep::Needed)
+        );
+        // What a reader that says nothing leaves behind.
+        assert_eq!(may(package("Some.App")), Err(Keep::Unread));
+        // A group set wrongly doesn't make a library or a language part an app.
+        for part in [Part::Library, Part::Resource] {
+            let mut p = calculator();
+            p.part = part;
+            let app = App {
+                package: p,
+                group: Group::Windows,
+            };
+            assert_eq!(app.removable(), Err(Keep::Needed), "{part:?}");
+        }
     }
 
     #[test]
     fn microsofts_other_apps_are_told_by_the_publisher() {
         let mut p = package("Microsoft.SomethingNew");
+        p.publisher_id = "abc".into();
         assert_eq!(
             group(&p),
             Some(Group::Other),
@@ -437,7 +596,7 @@ mod tests {
             p.signed = Signed::System;
             assert_eq!(group(&p), Some(Group::Needed), "signed: {name}");
             let mut p = package(name);
-            p.in_windows = true;
+            p.place = Place::Windows;
             assert_eq!(group(&p), Some(Group::Needed), "in Windows' folder: {name}");
         }
     }

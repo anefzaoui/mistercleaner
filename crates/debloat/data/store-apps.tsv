@@ -4,6 +4,10 @@
 # stands for anything: `king.com.*` begins with it, `*SlingTV*` holds it. The first line that fits
 # counts, so `needed` comes first. A name no line fits is sorted by its publisher (src/apps.rs).
 #
+# Anybody can give a package any name, so a name that begins with "Microsoft" or "MSTeams" counts only
+# from one of Microsoft's two publisher ids. After another tab a line may name the publisher id its
+# app must have.
+#
 # `needed`: parts other apps or Windows itself rely on; they are shown and never offered for removal.
 #
 # Most names of the other groups come from Win11Debloat's Config/Apps.json (MIT, Copyright (c) 2020
@@ -24,7 +28,7 @@ needed	MicrosoftWindows.Client.CBS
 needed	MicrosoftWindows.Client.Core
 needed	MicrosoftWindows.Client.CoreAI
 needed	MicrosoftWindows.Client.FileExp
-windows	Clipchamp.Clipchamp
+windows	Clipchamp.Clipchamp	yxz26nhyzhsrt
 windows	Microsoft.3DBuilder
 windows	Microsoft.549981C3F5F10
 windows	Microsoft.Copilot
