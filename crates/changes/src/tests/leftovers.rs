@@ -89,3 +89,34 @@ fn what_no_cut_explains_stays() {
     fs::write(copy(&env, "1.key.json"), nameless).expect("copy");
     assert_eq!(names(&env.reopen().0), ["1.key.json", "4"]);
 }
+
+/// Zeros where the last write was to go: a write that never arrived, taken off like half a line. With
+/// something held that no line tells of, lines were lost: damage.
+#[test]
+fn zeros_after_the_last_line_are_a_write_that_never_arrived() {
+    for part in ["", "7 0123"] {
+        let env = cut_while_saving();
+        let good = fs::read(env.dir().join(FILE)).expect("journal");
+        let tail = [part.as_bytes(), &[0; 700]].concat();
+        fs::write(env.dir().join(FILE), [&good[..], &tail].concat()).expect("journal");
+        drop(env.reopen());
+        let now = fs::read(env.dir().join(FILE)).expect("journal");
+        assert!(now.starts_with(&good) && !now.contains(&0));
+        let cut = fs::read(env.dir().join("journal.cut-1.txt")).expect("saved first");
+        assert_eq!(cut, tail);
+
+        fs::write(copy(&env, "4"), b"held").expect("item");
+        let all = [&now[..], &tail].concat();
+        fs::write(env.dir().join(FILE), &all).expect("journal");
+        let opened = Engine::open(env.fake.clone(), env.config());
+        assert!(matches!(
+            opened,
+            Err(EngineError::Journal(JournalError::Corrupt { .. }))
+        ));
+        drop(opened);
+        assert_eq!(fs::read(env.dir().join(FILE)).expect("journal"), all);
+        // Asked for, it opens from its good lines, the file kept.
+        let engine = Engine::open_damaged(env.fake.clone(), env.config());
+        assert_eq!(engine.map(|(_, r)| r.damage.len()).ok(), Some(1));
+    }
+}
