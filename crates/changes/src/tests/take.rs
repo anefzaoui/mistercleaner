@@ -288,6 +288,41 @@ fn a_folder_in_a_files_place_stays_with_what_is_in_it() {
     }
 }
 
+/// The same where the folder can't be told from the file by its number, nor by what the preview recorded:
+/// it comes just as the preview has looked at the file, or it has the file's own number. Only the move of
+/// the very file that was seen leaves it.
+#[test]
+fn a_folder_that_passes_for_the_file_stays_too() {
+    for in_the_preview in [true, false] {
+        let env = with_file();
+        let mut engine = env.open();
+        let swap = |f: &FakeSystem| {
+            f.take_away(&p(FILE));
+            f.put_dir(&p(FILE));
+            f.put_file(&p(FILE).join("kept.txt"), 7);
+        };
+        let turn = |f: &FakeSystem| {
+            f.turn_into_folder(&p(FILE));
+            f.put_file(&p(FILE).join("kept.txt"), 7);
+        };
+        if in_the_preview {
+            env.fake.after_op(Op::Look, 0, swap);
+        }
+        let preview = engine.preview("Clean", vec![clean()]);
+        let item = &preview.items()[0];
+        assert_eq!(item.action, Action::Apply);
+        assert_eq!(item.old_path().map(|i| i.dir), Some(in_the_preview));
+        if !in_the_preview {
+            env.fake.before_op(Op::Move, 0, turn);
+        }
+        let report = go(&mut engine, &preview);
+        assert!(report.done.is_empty(), "{report:?}");
+        assert_eq!(report.left, vec![(1, Left::Changed)]);
+        assert!(exists(&env, &p(FILE).join("kept.txt")));
+        assert!(engine.stray_items().is_empty());
+    }
+}
+
 /// The item's limit holds on the file as the engine finds it, not only as Analyze did: made, written or
 /// changed in any way after it, or without one of the dates, it stays; each change has its own limit.
 #[test]
