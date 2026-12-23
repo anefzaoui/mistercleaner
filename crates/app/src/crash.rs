@@ -626,6 +626,8 @@ fn follow(
                 }
                 return;
             }
+            // Only a connection before the app's: the one that asked for the dump has spoken.
+            Event::Unheard => {}
             Event::ParentGone => {
                 tracing::info!("the app's process is gone");
                 return;

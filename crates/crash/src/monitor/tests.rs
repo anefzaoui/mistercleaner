@@ -45,6 +45,7 @@ fn a_connection_gone_before_it_said_anything_is_not_the_app_leaving() {
     drop(connect(port, &key));
     let app = connect(port, &key);
     app.ping().expect("the monitor still answers");
+    assert!(matches!(rx.try_recv(), Ok(Event::Unheard)));
     assert!(
         rx.try_recv().is_err(),
         "the monitor took the silent connection for the app"
@@ -122,6 +123,21 @@ fn watching(
     std::sync::mpsc::Sender<()>,
     loopback::Client,
 ) {
+    let (watch, app_end, port, key) = listening(m, held, grace);
+    (watch, app_end, connect(port, &key))
+}
+
+/// [`watching`], the app not connected yet: the monitor's port and the key instead.
+fn listening(
+    m: &MonitorArgs,
+    held: Option<OwnedHandle>,
+    grace: Duration,
+) -> (
+    std::thread::JoinHandle<Outcome>,
+    std::sync::mpsc::Sender<()>,
+    u16,
+    loopback::Key,
+) {
     let key = loopback::new_key().unwrap();
     let (app_end, open) = std::sync::mpsc::channel::<()>();
     let pipe = Pipe {
@@ -135,7 +151,7 @@ fn watching(
     };
     let line = out.recv_timeout(Duration::from_secs(10)).unwrap();
     let port = loopback::read_port_line(&mut line.as_slice()).unwrap();
-    (watch, app_end, connect(port, &key))
+    (watch, app_end, port, key)
 }
 
 /// An app that said who it was and then went without its clean mark (ended from outside, or a
@@ -462,18 +478,34 @@ fn an_app_gone_before_its_key_ends_the_watch_without_a_report() {
     assert!(reports(&m.data).is_empty());
 }
 
-/// An app that went before it ever connected (its pipe closed, and no connection said anything
-/// within the grace): the monitor leaves, with no report.
+/// An app that went before it ever connected (its pipe closed, and no connection came within the
+/// grace): the monitor leaves, with no report.
 #[test]
 fn an_app_gone_before_it_connected_ends_the_watch_without_a_report() {
     let dir = tempfile::tempdir().unwrap();
     let m = args(dir.path());
-    let (watch, app_end, app) = watching(&m, None, Duration::from_millis(50));
-    // Connected, never said a word, and gone with its process.
-    drop(app);
+    let (watch, app_end, ..) = listening(&m, None, Duration::from_millis(50));
     drop(app_end);
     assert!(matches!(watch.join().unwrap(), Outcome::Closed));
     assert!(reports(&m.data).is_empty());
+}
+
+/// An app that ended right after it connected leaves its report, though the monitor never read a
+/// word from it: what it sent can be lost with it.
+#[test]
+fn an_app_gone_right_after_it_connected_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = args(dir.path());
+    let (watch, app_end, app) = watching(&m, None, Duration::from_millis(500));
+    drop(app);
+    drop(app_end);
+    let Outcome::Exited(made) = watch.join().unwrap() else {
+        panic!("its end wasn't reported");
+    };
+    assert_eq!(made.kind, Kind::Exit);
+    let says = "Description: Mister Cleaner closed unexpectedly";
+    assert!(made.text.contains(says), "{}", made.text);
+    assert_eq!(reports(&m.data), std::slice::from_ref(&made.path));
 }
 
 /// The pipe's end is an end of file, or an error other than an interruption.

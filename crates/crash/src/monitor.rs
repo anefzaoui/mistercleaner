@@ -43,8 +43,10 @@ pub enum Event {
     ServeFailed(String),
     /// The app's connection is gone: `clean` when it closed normally.
     Gone { clean: bool, notes: Notes },
-    /// The app's process is gone, and its connection didn't say how within [`PARENT_GRACE`]: it
-    /// went before it ever connected.
+    /// A connection of the app's went before the monitor read a word from it: a try that didn't
+    /// finish, unless the app's process turns out to be gone too.
+    Unheard,
+    /// The app's process is gone, and its connection didn't say how within [`PARENT_GRACE`].
     ParentGone,
 }
 
@@ -134,9 +136,10 @@ impl loopback::Handler for Handler {
         // A connection that went before saying anything is a try that didn't finish, not the
         // app leaving: the app's next try connects, and leaving here would leave it no one to
         // connect to. (An app that died before it said anything is seen gone by the watch on
-        // its process.)
+        // its process: [`Event::Unheard`], then [`Event::ParentGone`].)
         if num_clients == 0 && !self.heard.load(Ordering::Acquire) {
             tracing::info!("crash monitor: a connection went before it said anything");
+            self.send(Event::Unheard);
             return LoopAction::Continue;
         }
         if num_clients == 0 {
@@ -176,8 +179,8 @@ pub fn serve(
 }
 
 /// How long the monitor waits, once the app's process is gone, for its connection to say how it
-/// ended (a connection closes a moment after its process). Past it the app went before it ever
-/// connected, and the monitor leaves without a report.
+/// ended (a connection closes a moment after its process). Past it the app went before it said
+/// anything: one that had connected leaves a report, one that never did leaves none.
 pub const PARENT_GRACE: Duration = Duration::from_secs(8);
 
 /// How the monitor's watch ended.
@@ -288,6 +291,8 @@ fn watch_with(
     if let Err(e) = watching {
         tracing::warn!("crash monitor: the app's process isn't watched ({e})");
     }
+    // The app connected, and that connection went before a word from it was read.
+    let mut unheard = false;
     loop {
         match rx.recv() {
             Ok(Event::Dump { path, kind, notes }) => {
@@ -319,6 +324,17 @@ fn watch_with(
                     return Outcome::Exited(Box::new(made));
                 }
                 return Outcome::Closed;
+            }
+            Ok(Event::Unheard) => unheard = true,
+            // Its first message can be lost with it when it ends right after it connected: Windows
+            // may drop what a process that ends has sent and the other side hasn't read yet.
+            Ok(Event::ParentGone) if unheard => {
+                let made = report::make(None, Kind::Exit, Notes::default(), &m.data, &[]);
+                tracing::warn!(
+                    "Mister Cleaner ended right after it connected: {}",
+                    made.path.display()
+                );
+                return Outcome::Exited(Box::new(made));
             }
             Ok(Event::ParentGone) => {
                 tracing::info!("crash monitor: the app went before it connected");
