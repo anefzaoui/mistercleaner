@@ -51,7 +51,7 @@ pub struct Config {
     pub side: Side,
     /// The engine's folder: the journal and the holding area (`<dir>\holding`). Never touched by a
     /// change. It must be a folder only administrators can write, outside every account's
-    /// profile: `%ProgramData%\Mister Cleaner\changes`, which [`System::secure_dir`] creates with
+    /// profile: `%ProgramData%\Mister Cleaner-<random>\changes`, which [`System::secure_dir`] creates with
     /// an administrators-only DACL (and refuses to use when others can write it).
     pub dir: PathBuf,
     /// More folders no change may touch: the data folder itself (logs, settings, update files),

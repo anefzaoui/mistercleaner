@@ -59,9 +59,10 @@
 //! # Journal and holding area
 //!
 //! `<dir>\journal.jsonl` ([`journal`]) and `<dir>\holding\b<batch>\<n>` (moved files and
-//! folders, `<n>.key.json` key exports). `<dir>` is given ([`Config::dir`]), in `%ProgramData%`,
-//! where only administrators can write it ([`System::secure_dir`], checked before anything in it
-//! is read): that engine runs elevated and acts on what the journal says. A holding item's
+//! folders, `<n>.key.json` key exports). `<dir>` is given ([`Config::dir`]): `changes` in the app's
+//! `%ProgramData%\Mister Cleaner-<random>`, where only administrators can write it
+//! ([`System::secure_dir`], checked before anything in it is read): that engine runs elevated and
+//! acts on what the journal says. A holding item's
 //! place is worked out from its batch and number, never taken from the journal's text. Only
 //! what is on the holding area's volume is taken (a move there is a rename). The holding area
 //! is emptied only by [`Engine::purge`], for batches of one [`BatchKind`] older than a time whose changes are all
