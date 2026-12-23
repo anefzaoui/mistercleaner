@@ -2586,9 +2586,45 @@ impl<S: System> Engine<S> {
         Ok(())
     }
 
+    /// A cut can leave the first lines of a write: a set of which a part was to be deleted for good
+    /// goes whole, since half a database is worth nothing. Not after damage, where nothing is deleted.
+    fn go_on_with_sets(&mut self) -> Result<(), EngineError> {
+        let gone = |s: &&StepView| matches!(s.status, Status::Purging | Status::Purged);
+        let mut intents = Vec::new();
+        for b in self.batches.values() {
+            let begun: HashSet<u32> = b
+                .steps
+                .values()
+                .filter(gone)
+                .filter_map(|s| s.step.set)
+                .collect();
+            let unsure: HashSet<u32> = b
+                .steps
+                .values()
+                .filter(|s| s.doubtful)
+                .filter_map(|s| s.step.set)
+                .collect();
+            for s in b.steps.values().filter(|s| s.status == Status::Done) {
+                if s.step
+                    .set
+                    .is_some_and(|set| begun.contains(&set) && !unsure.contains(&set))
+                    && !self.foreign(b, &s.step, true)
+                {
+                    intents.push(Record::PurgeIntent {
+                        batch: b.id,
+                        seq: s.seq,
+                        time: self.now(),
+                    });
+                }
+            }
+        }
+        self.append_all(intents)
+    }
+
     fn recover(&mut self) -> Result<Recovery, EngineError> {
         let mut recovery = Recovery::default();
         self.settle_doubtful(&mut recovery)?;
+        self.go_on_with_sets()?;
         let this = &*self;
         let cut: Vec<(u64, u32, Status, Step)> = this
             .batches
@@ -2764,6 +2800,13 @@ impl<S: System> Engine<S> {
             Status::Pending | Status::Undoing => return Err(UndoError::Pending),
         };
         let step = &view.step;
+        // Half a database, beside the one its program made since.
+        let set_gone = |s: &StepView| {
+            s.step.set == step.set && matches!(s.status, Status::Purging | Status::Purged)
+        };
+        if step.set.is_some() && self.batches[&batch].steps.values().any(set_gone) {
+            return Err(UndoError::Purged);
+        }
         let undo = step.change.undo(&step.old);
         if !undo.is_automatic() {
             return Err(UndoError::NotUndoable(undo));
