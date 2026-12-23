@@ -7,7 +7,7 @@ use egui::{Id, Rect, Sense, Ui, pos2, vec2};
 
 use super::clean::{self, Act, Shown, number, say};
 use super::lines;
-use crate::cleaning::clean::{CutFile, Past, words};
+use crate::cleaning::clean::{CutFile, Failed, Past, words};
 use crate::list::{Command, SortKey};
 use crate::metrics::Place;
 use crate::pages::dialog::{self, Dialog, LINE, Plain, Pressed, UNDER, paragraph};
@@ -280,17 +280,30 @@ impl Rows for PastRows<'_> {
     }
 }
 
+/// What is known of the earlier cleans. Only a true list takes orders.
+pub(super) enum Listed<'a> {
+    True(&'a [Past]),
+    /// A new one is asked for.
+    Old(&'a [Past]),
+    /// It couldn't be read.
+    Unread(&'a Failed),
+}
+
 /// The earlier cleans, under what the last undo or deletion did (`said`), with what can be done
-/// with the selected ones, all of them together. `fresh`: the list is as things are now; an old
-/// one takes no order.
+/// with the selected ones, all of them together.
 pub(super) fn list(
     ui: &mut Ui,
     p: Place,
     said: &[String],
     cut: &[CutFile],
-    (past, fresh): (&[Past], bool),
+    listed: &Listed,
     st: &mut table::State,
 ) -> Option<Act> {
+    let (past, fresh): (&[Past], bool) = match listed {
+        Listed::True(all) => (all, true),
+        Listed::Old(all) => (all, false),
+        Listed::Unread(_) => (&[], false),
+    };
     let mut n = say(ui, p, 0, said.first().map_or("Past cleans", |s| s), true);
     for line in said.iter().skip(1) {
         n = say(ui, p, n, line, false);
@@ -308,7 +321,9 @@ pub(super) fn list(
         all.fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
     };
     let (files, bytes) = kept(&|p| picked.contains(&p.clean));
-    let note = if !fresh {
+    let note = if let Listed::Unread(why) = listed {
+        words::list_unread(why)
+    } else if !fresh {
         "Reading the list of cleans...".into()
     } else if files > 0 {
         words::deleting_frees(files, bytes)
@@ -336,7 +351,7 @@ pub(super) fn list(
         label: "Past cleans",
         cols: &COLS,
         ids: &ids,
-        message: ids.is_empty().then_some("No cleans yet."),
+        message: (fresh && ids.is_empty()).then_some("No cleans yet."),
         menu: &[
             Command::ShowFiles,
             Command::Undo,

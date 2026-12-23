@@ -48,33 +48,50 @@ pub fn frees(bytes: u64) -> String {
     format!("This frees about {}.", size_text(bytes))
 }
 
-/// Why nothing was done, and what that means.
+/// An order that wasn't started: only here nothing was changed.
 pub fn failed(f: &Failed) -> String {
+    format!("Nothing was changed. {}", why(f))
+}
+
+/// An order that ended early, or nobody knows how far it came.
+pub fn unfinished(f: &Failed) -> Vec<String> {
+    vec!["This couldn't be finished.".into(), why(f)]
+}
+
+/// The list of the earlier cleans, when it couldn't be read.
+pub fn list_unread(f: &Failed) -> String {
+    let why = why(f);
+    format!("The list of cleans couldn't be read. {why} Press Past cleans to try again.")
+}
+
+/// The files of a clean, when they couldn't be read.
+pub fn files_unread(f: &Failed) -> Vec<String> {
+    vec!["The files of this clean couldn't be read.".into(), why(f)]
+}
+
+fn why(f: &Failed) -> String {
     match f {
-        Failed::NoRoom(drive) => format!(
-            "There isn't enough free space on {drive} to note what is moved. Nothing was changed."
-        ),
+        Failed::NoRoom(drive) => {
+            format!("There isn't enough free space on {drive} to note what is moved.")
+        }
         Failed::Insecure(folder) => format!(
-            "Other accounts can write to the folder where Mister Cleaner keeps files. Nothing was \
-             changed. The folder: {folder}"
+            "Other accounts can write to the folder where Mister Cleaner keeps files: {folder}."
         ),
         Failed::InUse => "Another program is looking into Mister Cleaner's folder just now, \
-                          often a virus scanner. Nothing was changed."
+                          often a virus scanner."
             .into(),
-        Failed::Busy => "Another Mister Cleaner is at work. Nothing was changed.".into(),
-        Failed::OtherPage => {
-            "Another page of Mister Cleaner is at work. Nothing was changed.".into()
-        }
+        Failed::Busy => "Another Mister Cleaner is at work.".into(),
+        Failed::OtherPage => "Another page of Mister Cleaner is at work.".into(),
         Failed::Raised => "Started as administrator, Mister Cleaner doesn't touch your own files. \
-                           Nothing was changed. Start it normally to do that."
+                           Start it normally to do that."
             .into(),
         Failed::Folder(name) => format!(
-            "Nothing was changed: Windows didn't say where your {name} folder is, so Mister \
-             Cleaner can't make sure to leave it alone."
+            "Windows didn't say where your {name} folder is, so Mister Cleaner can't make sure to \
+             leave it alone."
         ),
-        Failed::Inside => "Something went wrong inside Mister Cleaner. Nothing was changed; the \
-                           log has the details."
-            .into(),
+        Failed::Inside => {
+            "Something went wrong inside Mister Cleaner; the log has the details.".into()
+        }
     }
 }
 
@@ -287,9 +304,10 @@ mod tests {
         );
     }
 
-    /// Whatever stops an order says that nothing was changed.
+    /// Whatever stops an order before it starts says that nothing was changed; after that, and of a
+    /// list, nothing does.
     #[test]
-    fn a_failure_says_that_nothing_happened() {
+    fn only_an_order_that_never_started_changed_nothing() {
         for f in [
             Failed::NoRoom("C:".into()),
             Failed::Insecure("X".into()),
@@ -301,6 +319,8 @@ mod tests {
             Failed::Inside,
         ] {
             assert!(failed(&f).contains("Nothing was changed"), "{f:?}");
+            let others = [unfinished(&f), files_unread(&f), vec![list_unread(&f)]];
+            assert!(!others.concat().concat().contains("changed"), "{f:?}");
         }
     }
 

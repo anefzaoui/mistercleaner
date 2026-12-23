@@ -32,12 +32,16 @@ pub enum State {
     Cut,
     /// The same, with seven of them.
     CutMany,
-    /// An undo that can't be carried out.
+    /// An undo that can't be started.
     Failed,
+    /// An undo that ends early.
+    Unfinished,
+    /// After an undo or a deletion the list can't be read, until it is asked for again.
+    Unread,
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 9] = [
+    pub const ALL: [(&'static str, State); 11] = [
         ("past", State::Past),
         ("past-selected", State::Selected),
         ("files", State::Files),
@@ -47,6 +51,8 @@ impl State {
         ("cut", State::Cut),
         ("cut-many", State::CutMany),
         ("undo-failed", State::Failed),
+        ("undo-unfinished", State::Unfinished),
+        ("list-unread", State::Unread),
     ];
 
     fn named(name: &str) -> Option<State> {
@@ -170,6 +176,17 @@ impl Cleaner for Demo {
             self.tell(order, News::Failed(Failed::InUse));
             return;
         }
+        if self.state == State::Unfinished {
+            for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
+                let (files, bytes) = super::words::held(p);
+                p.state = PastState::PartlyUndone {
+                    files: files.div_ceil(2),
+                    bytes: bytes / 2,
+                };
+            }
+            self.tell(order, News::Unfinished(Failed::NoRoom("C:".into())));
+            return;
+        }
         let half = match self.state {
             State::Cut => 1,
             State::CutMany => 7,
@@ -231,8 +248,16 @@ impl Cleaner for Demo {
     }
 
     fn ask_past(&mut self, order: u64) {
+        let after = matches!(self.orders.last(), Some(Order::Undo(_) | Order::Delete(_)));
         self.orders.push(Order::Past);
-        self.tell(order, News::Past(self.past.clone()));
+        self.tell(
+            order,
+            if after && self.state == State::Unread {
+                News::Failed(Failed::InUse)
+            } else {
+                News::Past(self.past.clone())
+            },
+        );
     }
 
     fn ask_files(&mut self, order: u64, clean: u64) {

@@ -8,8 +8,8 @@ use egui::{Context, Event, PointerButton, Pos2, RawInput, Vec2};
 
 use super::super::custom;
 use super::*;
-use crate::cleaning::clean::PastState;
 use crate::cleaning::clean::demo::{Demo, Order, State};
+use crate::cleaning::clean::{Failed, PastState};
 use crate::pages::PageState;
 use crate::text::Seen;
 
@@ -518,6 +518,87 @@ fn a_failed_undo_can_be_tried_again() {
         .filter(|o| matches!(o, Order::Undo(_)))
         .count();
     assert_eq!(undos, 2);
+}
+
+/// The list can't be read after an undo or a deletion: what was done is still said, the old list
+/// is gone and takes no orders, and Past cleans asks again.
+#[test]
+fn a_list_that_cannot_be_read_keeps_what_was_done() {
+    for (press, done) in [
+        ("Undo", "Undone: 212 files are back"),
+        ("Delete for good now", "Deleted: 212 files"),
+    ] {
+        let mut h = Harness::fresh(State::Unread);
+        h.click("Past cleans");
+        h.click_text("212");
+        h.click(press);
+        if press != "Undo" {
+            h.click(&words::delete_question(212, 1).1);
+        }
+        h.says(done);
+        h.says("The list of cleans couldn't be read.");
+        assert!(!h.said().contains("Nothing was changed"), "{press}");
+        assert!(!h.said().contains("can be undone"), "{press}: the old list");
+        assert!(h.off("Undo") && h.off("Delete for good now"), "{press}");
+        assert!(!h.st.clean.waits());
+        let before = h.orders();
+        h.st.clean.act(Act::Undo(vec![3]));
+        h.st.clean.act(Act::AskDelete(vec![3]));
+        assert_eq!(h.orders(), before, "{press}");
+        assert!(h.st.clean.confirm.is_none());
+        h.click("Past cleans");
+        h.says(done);
+        h.click_text("88");
+        assert!(h.button("Undo").is_some() && h.button("Delete for good now").is_some());
+    }
+}
+
+/// The first list that can't be read: the button is there, and asks again.
+#[test]
+fn a_first_list_that_cannot_be_read_is_asked_for_again() {
+    let mut h = Harness::fresh(State::Past);
+    h.demo.borrow_mut().late = true;
+    h.st.clean.past.clear();
+    h.st.clean.ask_past();
+    {
+        let mut demo = h.demo.borrow_mut();
+        demo.waiting.pop();
+        let order = h.st.clean.past_asked;
+        demo.waiting.push((order, News::Failed(Failed::Busy)));
+    }
+    h.answer(0);
+    h.demo.borrow_mut().late = false;
+    h.click("Past cleans");
+    h.says("can be undone");
+}
+
+/// An undo that ended early never says that nothing was changed, and the list is read again.
+#[test]
+fn an_undo_that_ended_early_says_so() {
+    let mut h = Harness::at(State::Unfinished);
+    h.says("This couldn't be finished.");
+    assert!(!h.said().contains("Nothing was changed"));
+    h.says("partly undone: 106 files are still kept");
+    assert!(!h.st.clean.waits());
+    h.click_text("212");
+    h.says("Deleting the 106 kept files");
+}
+
+/// Files that can't be read lead back to the list, which is still true.
+#[test]
+fn files_that_cannot_be_read_say_so() {
+    let mut h = Harness::fresh(State::Past);
+    h.click("Past cleans");
+    h.demo.borrow_mut().late = true;
+    h.menu("212", "Show files");
+    let order = h.demo.borrow_mut().waiting.pop().expect("the order").0;
+    let failed = (order, News::Failed(Failed::InUse));
+    h.demo.borrow_mut().waiting.push(failed);
+    h.answer(0);
+    h.says("The files of this clean couldn't be read.");
+    assert!(!h.said().contains("Nothing was changed"));
+    h.click_text("88");
+    assert!(h.button("Undo").is_some());
 }
 
 /// Nobody cleaned yet, or a build with no cleaner: no button for the earlier cleans, and Run

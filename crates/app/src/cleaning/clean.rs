@@ -32,8 +32,11 @@ pub trait Cleaner {
 /// What a cleaner tells the page.
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
-    /// The order wasn't carried out, and nothing was changed.
+    /// The order wasn't started: nothing was changed, for sure.
     Failed(Failed),
+    /// It ended early, or nobody knows how far it came. When that is known it is [`News::PutBack`]
+    /// or [`News::Deleted`], with what was done.
+    Unfinished(Failed),
     PutBack(PutBack),
     Deleted(Deleted),
     Past(Vec<Past>),
@@ -53,7 +56,7 @@ impl Progress {
     }
 }
 
-/// Why an order wasn't carried out, or ended early.
+/// Why an order wasn't started, or not finished: [`News`] says which.
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "the engine's side tells the others (#19)")

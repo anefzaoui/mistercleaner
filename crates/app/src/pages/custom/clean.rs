@@ -7,9 +7,9 @@ use std::time::Duration;
 use egui::accesskit::{Live, Role};
 use egui::{Id, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 
-use super::past::{self, Confirm, Doing};
+use super::past::{self, Confirm, Doing, Listed};
 use super::{PANEL_TEXT_X, RES_BOTTOM, ROW_H, button, button_off, lines, progress_bar};
-use crate::cleaning::clean::{Cleaner, CutFile, File, News, Past, Progress, words};
+use crate::cleaning::clean::{Cleaner, CutFile, Failed, File, News, Past, Progress, words};
 use crate::list::{Command, Output, SortKey};
 use crate::metrics::Place;
 use crate::pages::table::{self, Col, Rows, Table};
@@ -71,6 +71,8 @@ pub struct Clean {
     /// The undo or deletion under way, and the order for the list of cleans; 0 for none.
     work: u64,
     past_asked: u64,
+    /// Why the list of cleans couldn't be read; the old one is gone then.
+    unread: Option<Failed>,
 }
 
 impl Clean {
@@ -94,6 +96,7 @@ impl Clean {
     }
 
     fn ask_past(&mut self) {
+        self.unread = None;
         self.past_asked = self.order(|c, n| c.ask_past(n));
     }
 
@@ -129,7 +132,13 @@ impl Clean {
             S::Selected => self.past_table.list.sel.set(newest as usize),
             S::Files => self.act(Act::Files(newest, words::moment(self.past[0].at))),
             S::DeleteKept => self.act(Act::AskDelete(vec![newest])),
-            S::PuttingBack | S::PutBack | S::Cut | S::CutMany | S::Failed => {
+            S::PuttingBack
+            | S::PutBack
+            | S::Cut
+            | S::CutMany
+            | S::Failed
+            | S::Unfinished
+            | S::Unread => {
                 self.act(Act::Undo(vec![newest]));
             }
         }
@@ -170,22 +179,31 @@ impl Clean {
                         f.all = Some(all);
                     }
                 }
-                News::Failed(why) => {
-                    let list_failed = order == self.past_asked;
-                    if list_failed {
-                        self.past_asked = 0;
-                    }
-                    if order == self.work || listed {
-                        self.work = 0;
-                        self.files = None;
-                    } else if !list_failed || !matches!(self.view, View::Past { .. }) {
-                        // Nobody waits for it, or nobody looks at the list.
-                        tracing::warn!("past cleans: order {order} failed: {why:?}");
-                        continue;
-                    }
+                News::Failed(why) if order == self.work => {
                     // Nothing was changed: the list is still true, and it can be tried again.
+                    self.work = 0;
                     self.view = View::Past {
                         said: vec![words::failed(&why)],
+                        cut: Vec::new(),
+                    };
+                }
+                News::Unfinished(why) if order == self.work => {
+                    self.after(words::unfinished(&why), Vec::new());
+                }
+                News::Failed(why) | News::Unfinished(why) if order == self.past_asked => {
+                    // What the last undo or deletion did stays said. The old list isn't true any
+                    // more, nor is a question about it.
+                    tracing::warn!("past cleans: the list can't be read: {why:?}");
+                    self.past_asked = 0;
+                    self.past.clear();
+                    self.past_table.changed();
+                    self.confirm = None;
+                    self.unread = Some(why);
+                }
+                News::Failed(why) | News::Unfinished(why) if listed => {
+                    self.files = None;
+                    self.view = View::Past {
+                        said: words::files_unread(&why),
                         cut: Vec::new(),
                     };
                 }
@@ -206,12 +224,18 @@ impl Clean {
         if self.cleaner.is_none() {
             return;
         }
-        // One order at a time, and none on an old list.
-        let free = !self.at_work() && self.past_asked == 0;
+        // One order at a time, and none without a list that is true.
+        let free = !self.at_work() && self.past_asked == 0 && self.unread.is_none();
         match act {
             Act::Back if self.files.is_some() => self.files = None,
             Act::Back => self.view = View::Analyze,
+            Act::Past if self.unread.is_some() && matches!(self.view, View::Past { .. }) => {
+                self.ask_past();
+            }
             Act::Past => {
+                if self.unread.is_some() {
+                    self.ask_past();
+                }
                 self.view = View::Past {
                     said: Vec::new(),
                     cut: Vec::new(),
@@ -284,8 +308,12 @@ impl Clean {
                 View::PuttingBack => at_work(ui, p, "Putting files back...", &progress),
                 View::Deleting => at_work(ui, p, "Deleting for good...", &progress),
                 View::Past { said, cut } => {
-                    let list = (&self.past[..], self.past_asked == 0);
-                    past::list(ui, p, said, cut, list, &mut self.past_table)
+                    let list = match &self.unread {
+                        Some(why) => Listed::Unread(why),
+                        None if self.past_asked > 0 => Listed::Old(&self.past),
+                        None => Listed::True(&self.past),
+                    };
+                    past::list(ui, p, said, cut, &list, &mut self.past_table)
                 }
             }
         };
@@ -315,8 +343,8 @@ impl Clean {
             self.files = None;
             pressed = true;
         }
-        // The earlier cleans, once there are any.
-        if !self.past.is_empty() {
+        // The earlier cleans, once there are any, or nobody could say whether there are.
+        if !self.past.is_empty() || self.unread.is_some() {
             let second = from_left(461.0);
             if busy || self.at_work() {
                 button_off(ui, second, "Past cleans");
