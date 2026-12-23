@@ -207,3 +207,47 @@ fn what_was_recorded_under_such_a_name_still_goes_back() {
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
     assert_eq!(env.fake.snapshot(), before);
 }
+
+/// Sorted as a file by itself, it may have become a database since, or its size told nothing: what
+/// belongs to it would stay behind. How it starts is looked at again as it is moved, in a set too
+/// (a browser's file is a set of its own), unless it was handed over as a database.
+#[test]
+fn a_file_that_starts_like_a_database_stays_unless_it_is_known_for_one() {
+    use crate::fake::Head;
+    let env = Env::new();
+    env.fake.put_dir(&p(r"D:\Junk"));
+    let file = |n: u32| p(&format!(r"D:\Junk\{n}.tmp"));
+    let heads = [
+        Head::Plain,
+        Head::Database,
+        Head::Unreadable,
+        Head::Database,
+        Head::Unreadable,
+        Head::Database,
+        Head::Plain,
+    ];
+    let mut changes = Vec::new();
+    for (n, head) in (1..).zip(heads) {
+        env.fake.put_file(&file(n), 5);
+        env.fake.starts(&file(n), head);
+        changes.push(Change::Clean {
+            path: file(n),
+            root: p(r"D:\Junk"),
+        });
+    }
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes);
+    // 4 and 5 are sets of one file; 6 and 7 are a database and its log.
+    let preview = preview.together(4, 4).together(5, 5).together(6, 7);
+    let report = go(&mut engine, &preview.known_database(6, 7));
+    assert_eq!(report.outcome, Outcome::Complete);
+    assert_eq!(report.done, vec![1, 6, 7]);
+    let left = [Left::Changed, Left::Refused, Left::Changed, Left::Refused];
+    assert_eq!(report.left, (2..).zip(left).collect::<Vec<_>>());
+    for n in 1..=7 {
+        assert_eq!(exists(&env, &file(n)), !report.done.contains(&n), "{n}");
+    }
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert!((1..=7).all(|n| exists(&env, &file(n))));
+}

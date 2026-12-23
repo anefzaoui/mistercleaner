@@ -3521,8 +3521,9 @@ impl System for Win32System {
         security: Option<&str>,
         into: FileId,
         lock: Option<&str>,
+        database: bool,
     ) -> SysResult<Taken> {
-        take::take_file(from, to, seen, security, into, lock)
+        take::take_file(from, to, seen, security, into, lock, database)
     }
 
     fn move_path(

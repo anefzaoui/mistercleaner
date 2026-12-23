@@ -1813,13 +1813,16 @@ impl System for Probe {
         security: Option<&str>,
         into: FileId,
         lock: Option<&str>,
+        database: bool,
     ) -> SysResult<Taken> {
         self.before("take_file", from);
         let lock = match &self.held_as {
             Some(own) if lock == Some(HELD_SECURITY) => Some(own.as_str()),
             _ => lock,
         };
-        let taken = self.sys.take_file(from, to, seen, security, into, lock);
+        let taken = self
+            .sys
+            .take_file(from, to, seen, security, into, lock, database);
         self.before("take_file is done", to);
         taken
     }

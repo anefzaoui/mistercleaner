@@ -442,6 +442,8 @@ pub struct Preview {
     at_once: bool,
     /// The first and last change of each set.
     sets: Vec<(u32, u32)>,
+    /// The first and last change of each run of files known as databases.
+    databases: Vec<(u32, u32)>,
     /// How many changes to files didn't fit.
     rest: usize,
 }
@@ -503,6 +505,21 @@ impl Preview {
         }
         self.sets.push((first, last));
         self
+    }
+
+    /// The same preview, the files of its changes `first` to `last` known as a database with all that
+    /// belongs to it ([`Preview::together`] keeps them together). Any other file to clean that starts
+    /// like a database when it is to be moved is left, also one in a set: it was none when it was
+    /// sorted, and what belongs to it may stay behind.
+    pub fn known_database(mut self, first: u32, last: u32) -> Preview {
+        self.databases.push((first, last));
+        self
+    }
+
+    fn is_database(&self, seq: u32) -> bool {
+        self.databases
+            .iter()
+            .any(|(first, last)| (*first..=*last).contains(&seq))
     }
 
     /// The first change of the set `seq` belongs to.
@@ -1258,6 +1275,7 @@ impl<S: System> Engine<S> {
             run: None,
             at_once: false,
             sets: Vec::new(),
+            databases: Vec::new(),
             rest,
         })
     }
@@ -1814,7 +1832,13 @@ impl<S: System> Engine<S> {
                     after.push(self.skipped(pos, reason, Some(why), &mut report));
                     continue;
                 }
-                match self.apply(pos, &step, &checked, seen.as_ref()) {
+                match self.apply(
+                    pos,
+                    &step,
+                    &checked,
+                    seen.as_ref(),
+                    preview.is_database(seq),
+                ) {
                     Ok(made @ (Made::Yes | Made::Unlocked)) => {
                         // Before its outcome: a crash that cuts the line after it finds the
                         // change unsettled, and locks the item then.
@@ -2243,14 +2267,25 @@ impl<S: System> Engine<S> {
     }
 
     /// One file to clean, taken into the holding area by one handle ([`System::take_file`]).
-    fn take(&mut self, at: Pos, step: &Step, path: &Path, seen: &OnDisk) -> SysResult<Made> {
+    /// `database`: also when it starts like one.
+    fn take(
+        &mut self,
+        at: Pos,
+        step: &Step,
+        path: &Path,
+        seen: &OnDisk,
+        database: bool,
+    ) -> SysResult<Made> {
         let to = self.held_or_err(at, step)?;
         let into = self.nearest_folder(&to)?;
         // One with other names isn't locked: they share its rights.
         let lock = (self.places.is_none() && seen.id.links <= 1).then_some(HELD_SECURITY);
         let own = step.security.as_deref();
         Ok(
-            match self.sys.take_file(path, &to, seen, own, into, lock)? {
+            match self
+                .sys
+                .take_file(path, &to, seen, own, into, lock, database)?
+            {
                 Taken::Held => Made::Yes,
                 Taken::Unlocked => {
                     tracing::warn!(batch = at.0, seq = at.1, "held item not locked down");
@@ -2287,6 +2322,7 @@ impl<S: System> Engine<S> {
         step: &Step,
         checked: &Checked,
         seen: Option<&OnDisk>,
+        database: bool,
     ) -> SysResult<Made> {
         let target = checked.target;
         if let Change::Truncate { path, .. } = &step.change {
@@ -2328,7 +2364,7 @@ impl<S: System> Engine<S> {
                 SysError::new(ErrorKind::Changed, "it wasn't there at the preview")
             })?;
             if seen.kind != EntryKind::Folder {
-                return self.take(at, step, path, seen);
+                return self.take(at, step, path, seen, database);
             }
         }
         if let Change::Clean { path, .. } | Change::Remove { path, .. } = &step.change {
