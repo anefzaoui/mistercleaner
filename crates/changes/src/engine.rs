@@ -1599,7 +1599,8 @@ impl<S: System> Engine<S> {
                         after.push(self.skipped(pos, reason, left(Left::NotEmpty), &mut report));
                     }
                     // Swapped between its check and the call (the system saw another file on the
-                    // handle it opened): nothing was done.
+                    // handle it opened): nothing was done. Of a key too: its removal answers so only
+                    // before the first subkey goes, so its saved copy may be deleted below.
                     Err(e) if e.kind == ErrorKind::Changed => {
                         tracing::warn!(batch, seq, "change target swapped as it was made");
                         let reason = format!("changed as it was to be made ({e}): left untouched");
