@@ -332,7 +332,10 @@ impl Make<'_> {
         let above = ((self.t.scroll - head.rect.max.y) / row).max(0.0) as usize;
         let page = (self.t.area.height() / row).ceil() as usize;
         let reach = list::access::reachable(rows.len(), above.min(rows.len()), page);
-        for (r, stop) in rows.iter().enumerate().skip(reach.start).take(reach.len()) {
+        // The row that has the focus stays, wherever the wheel went.
+        let held = self.t.held.map(|h| h.id);
+        let there = |(r, stop): &(usize, &Stop)| reach.contains(r) || Some(stop.id) == held;
+        for (r, stop) in rows.iter().enumerate().filter(there) {
             self.stop(stop, None, head.id, Role::Row, |b| b.set_row_index(r));
             for c in 0..stop.parts.len() {
                 self.stop(stop, Some(c), stop.id, Role::Cell, |b| {

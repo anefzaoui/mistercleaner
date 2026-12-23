@@ -748,6 +748,13 @@ fn a_long_table_reaches_the_rows_around_the_view() {
     assert_eq!(h.said(), "Name: row 4999");
     let last = h.role(Role::Row).pop().expect("rows").1;
     assert_eq!(last.row_index(), Some(4999));
+    // The wheel goes far away: the row that has the focus stays, with no more than the others.
+    h.view.scroll = 0.0;
+    h.frame(vec![]);
+    let rows = h.role(Role::Row);
+    assert_eq!(rows[0].1.row_index(), Some(0), "the view is at the top");
+    assert!(rows.len() <= 301, "{}", rows.len());
+    assert_eq!(h.said(), "Name: row 4999");
 }
 
 #[test]
