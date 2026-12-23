@@ -1020,6 +1020,58 @@ fn the_engine_folder_is_made_checked_and_held() {
     std::fs::rename(s.path().join("Mister Cleaner"), &renamed).unwrap();
 }
 
+/// The person's own engine keeps its folder in their profile: made with their rule, owned by an
+/// account that is trusted, held, and refused when it is a link, leads through one, holds one, or
+/// lets other people change it.
+#[test]
+fn the_persons_own_folder_is_made_checked_and_held() {
+    let s = scratch();
+    let sid = sid();
+    let dir = s.path().join("Mister Cleaner").join("changes");
+    let holding = dir.join("holding");
+    let refused = |dir: &Path, what: &str| {
+        let mut sys = Win32System::with_person_top(s.path());
+        let e = sys.own_dir(dir).expect_err(what);
+        assert_eq!(e.kind, ErrorKind::AccessDenied, "{what}: {e}");
+    };
+    let mut sys = Win32System::with_person_top(s.path());
+    sys.own_dir(&dir).unwrap();
+    std::fs::create_dir_all(holding.join("b1")).unwrap();
+    sys.own_dir(&holding).unwrap();
+    assert!(std::fs::rename(&dir, s.path().join("x")).is_err());
+    assert!(std::fs::rename(&holding, dir.join("x")).is_err());
+    // What is made in it is the account's, and nobody else may change it.
+    std::fs::write(dir.join("journal.jsonl"), b"{}").unwrap();
+    std::fs::remove_dir(holding.join("b1")).unwrap();
+    drop(sys);
+    // Another account may write a batch folder.
+    let real = s.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    std::fs::create_dir(holding.join("b2")).unwrap();
+    set_rule(
+        &holding.join("b2"),
+        &format!("D:P(A;OICI;FA;;;{sid})(A;OICI;0x1301bf;;;BU)"),
+    );
+    refused(&holding, "a batch folder others may write");
+    std::fs::remove_dir(holding.join("b2")).unwrap();
+    // A batch folder, the holding folder, a file of the engine's, and a folder on the way are links.
+    junction(&holding.join("b2"), &real);
+    refused(&holding, "a batch folder that is a link");
+    std::fs::remove_dir(holding.join("b2")).unwrap();
+    std::fs::remove_dir(&holding).unwrap();
+    junction(&holding, &real);
+    refused(&dir, "a holding folder that is a link");
+    refused(&holding, "a holding folder that is a link, itself");
+    std::fs::remove_dir(&holding).unwrap();
+    junction(&s.path().join("j"), &real);
+    refused(&s.path().join("j").join("changes"), "a link on the way");
+    assert!(!real.join("changes").exists());
+    // Outside the profile's folder, or that folder itself.
+    let outside = scratch();
+    refused(&outside.path().join(unique()), "outside");
+    refused(s.path(), "the top itself");
+}
+
 #[test]
 fn an_engine_folder_others_could_change_is_refused() {
     let s = scratch();
