@@ -13,6 +13,7 @@
 //! PC ([`local_file`]), a shortcut is read by us and never handed to the shell.
 
 pub mod command;
+pub mod demo;
 pub mod lnk;
 pub mod plain;
 pub mod reading;
