@@ -545,3 +545,6 @@ fn tabs(ui: &mut Ui, p: Place, frame: Rect, tab: &mut usize) -> bool {
     );
     *tab != before
 }
+
+#[cfg(test)]
+mod tests;

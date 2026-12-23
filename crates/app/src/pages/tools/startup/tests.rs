@@ -1,0 +1,250 @@
+//! The Startup page run headless with made-up entries: its states, and what a new reading keeps.
+
+use super::*;
+use crate::text::take_drawn;
+use crate::tools::startup::Place as From;
+use egui::{Context, RawInput};
+
+fn area(w: f32, h: f32) -> Rect {
+    Rect::from_min_max(pos2(106.0, 60.0), pos2(w, h - 42.0))
+}
+
+/// One frame of the page; the texts it drew.
+fn frame(ctx: &Context, st: &mut State, size: (f32, f32), events: Vec<egui::Event>) -> Vec<String> {
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(size.0, size.1))),
+        events,
+        ..Default::default()
+    };
+    take_drawn();
+    let mut out = ctx.run_ui(input, |ui| startup(ui, area(size.0, size.1), st));
+    out.textures_delta.clear();
+    take_drawn().into_iter().map(|s| s.text).collect()
+}
+
+/// The page in the made-up state `which`: its own readings don't start.
+fn shown(which: &str) -> (Context, State) {
+    let (ctx, mut st) = (Context::default(), State::default());
+    st.made_up(which);
+    still(&ctx, &mut st);
+    (ctx, st)
+}
+
+/// As if the page had been drawn in the frame before: nothing makes it read this PC.
+fn still(ctx: &Context, st: &mut State) {
+    (st.seen, st.focused) = (Some(ctx.cumulative_frame_nr()), true);
+}
+
+const SIZE: (f32, f32) = (1008.0, 669.0);
+
+#[test]
+fn the_list_shows_every_column_and_the_count() {
+    let (ctx, mut st) = shown("1");
+    let drawn = frame(&ctx, &mut st, SIZE, vec![]);
+    for want in [
+        "12 programs start with Windows, 2 switched off",
+        "Enabled",
+        "Key",
+        "Program",
+        "Publisher",
+        "File",
+        "Example Chat",
+        "HKCU:Run",
+        "Startup User",
+        "Example Software Ltd",
+        "Yes",
+        "No",
+    ] {
+        assert!(drawn.iter().any(|d| d == want), "{want} in {drawn:?}");
+    }
+}
+
+#[test]
+fn each_state_says_what_happened() {
+    for (which, want) in [
+        ("none", "Nothing starts with Windows."),
+        ("reading", "Reading what starts with Windows…"),
+        (
+            "failed",
+            "The list couldn't be read. Press F5 to try again.",
+        ),
+        ("unread", "Windows didn't give this list."),
+        (
+            "unread",
+            "Programs that start with Windows. Not read: HKCU:Run, HKLM:Run",
+        ),
+        ("tasks", TABS[1].3),
+        ("menu", TABS[2].3),
+        ("services", TABS[3].3),
+    ] {
+        let (ctx, mut st) = shown(which);
+        let drawn = frame(&ctx, &mut st, SIZE, vec![]);
+        assert!(
+            drawn.iter().any(|d| d == want),
+            "{which}: {want} in {drawn:?}"
+        );
+    }
+    // Late with rows: the ones whose file wasn't reached say so, the others stay whole.
+    let (_, st) = shown("late");
+    assert!(st.cell(st.items[0].id, 4).starts_with("\"C:\\"));
+    assert!(
+        st.cell(st.items[5].id, 4)
+            .starts_with("Not read in time: C:\\")
+    );
+    let icons = st.items.iter().all(|i| st.icon(i.id).is_some());
+    assert!(icons, "each row has an icon");
+}
+
+/// The switched-off reason and every button show whole in the narrowest and a larger window.
+#[test]
+fn the_reason_for_the_buttons_shows_whole() {
+    for size in [SIZE, (1400.0, 900.0)] {
+        let (ctx, mut st) = shown("1");
+        let drawn = frame(&ctx, &mut st, size, vec![]).join(" ");
+        assert!(drawn.contains(OFF), "{drawn}");
+    }
+}
+
+/// A new reading: an entry keeps its number and what was known of it; a changed command
+/// doesn't; one that went is gone.
+#[test]
+fn a_new_reading_keeps_what_hasnt_changed() {
+    let made = |name: &str, command: &str| Entry::made_up(From::AccountRun, true, name, command);
+    let listed = |entries| Listed {
+        entries,
+        unread: vec![],
+    };
+    let details = |file: &str| Details {
+        file: file.into(),
+        publisher: Some("Someone".into()),
+        why: None,
+        icon: Known::default(),
+    };
+    let mut st = State::default();
+    st.news(News::Rows(listed(vec![
+        made("a", "a.exe"),
+        made("b", "b.exe"),
+        made("c", "c.exe"),
+    ])));
+    for i in 0..3 {
+        st.news(News::Detail(i, details("x")));
+    }
+    let ids: Vec<usize> = st.items.iter().map(|i| i.id).collect();
+    st.news(News::Rows(listed(vec![
+        made("0", "new.exe"),
+        made("b", "b.exe"),
+        made("c", "other.exe"),
+    ])));
+    assert_eq!((st.items[1].id, st.items[2].id), (ids[1], ids[2]));
+    assert!(!ids.contains(&st.items[0].id));
+    let known: Vec<bool> = st.items.iter().map(|i| i.details.is_some()).collect();
+    assert_eq!(known, [false, true, false]);
+    // News for a row that isn't there changes nothing.
+    st.news(News::Detail(9, details("y")));
+    assert_eq!(st.items.len(), 3);
+}
+
+#[test]
+fn a_screen_reader_hears_the_name_first_then_the_rest() {
+    let (_, st) = shown("1");
+    assert_eq!(
+        st.name(st.items[1].id),
+        "Game Launcher, off, Starts each time this account signs in, Sample Games, \
+         C:\\Games\\Launcher\\launcher.exe -silent"
+    );
+    assert_eq!(
+        st.note(st.items[1].id).unwrap(),
+        "Starts each time this account signs in, but is switched off"
+    );
+}
+
+/// The tabs are clicked, and the list's page comes back as it was.
+#[test]
+fn a_click_shows_another_tab() {
+    let (ctx, mut st) = shown("1");
+    frame(&ctx, &mut st, SIZE, vec![]);
+    let p = pos2(490.0, 120.0);
+    let button = |pressed| egui::Event::PointerButton {
+        pos: p,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
+    still(&ctx, &mut st);
+    frame(
+        &ctx,
+        &mut st,
+        SIZE,
+        vec![egui::Event::PointerMoved(p), button(true)],
+    );
+    still(&ctx, &mut st);
+    let drawn = frame(&ctx, &mut st, SIZE, vec![button(false)]);
+    assert_eq!(st.tab, 1);
+    assert!(drawn.iter().any(|d| d == TABS[1].3));
+}
+
+/// The list is read when the page opens, when the window is used again and with F5; not in every
+/// frame. (A test's own reading is the made-up list.)
+#[test]
+fn the_list_is_read_when_the_page_opens_when_the_window_is_back_and_with_f5() {
+    let (ctx, mut st) = (Context::default(), State::default());
+    let run = |st: &mut State, focused: bool, events: Vec<egui::Event>| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(SIZE.0, SIZE.1))),
+            focused,
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| startup(ui, area(SIZE.0, SIZE.1), st));
+        out.textures_delta.clear();
+        // Emptied after each look, so that only a new reading fills it.
+        !std::mem::take(&mut st.items).is_empty()
+    };
+    let f5 = egui::Event::Key {
+        key: Key::F5,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::default(),
+    };
+    assert!(run(&mut st, true, vec![]), "opened");
+    assert!(!run(&mut st, true, vec![]), "shown on");
+    assert!(run(&mut st, true, vec![f5]), "F5");
+    assert!(!run(&mut st, false, vec![]), "another window is used");
+    assert!(run(&mut st, true, vec![]), "back");
+    // Another page was shown in between.
+    st.seen = st.seen.map(|n| n - 1);
+    assert!(run(&mut st, true, vec![]), "opened again");
+}
+
+/// Enable, Disable, Delete and Save are off: a click on each changes nothing and starts nothing.
+#[test]
+fn the_buttons_do_nothing() {
+    let (ctx, mut st) = shown("1");
+    let before: Vec<Entry> = st.items.iter().map(|i| i.entry.clone()).collect();
+    for y in [119.0, 157.0, 195.0, 600.0] {
+        for pressed in [true, false] {
+            let p = pos2(938.0, y);
+            let button = egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            still(&ctx, &mut st);
+            let mut out = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(SIZE.0, SIZE.1))),
+                    events: vec![egui::Event::PointerMoved(p), button],
+                    ..Default::default()
+                },
+                |ui| startup(ui, area(SIZE.0, SIZE.1), &mut st),
+            );
+            out.textures_delta.clear();
+            assert!(out.platform_output.commands.is_empty());
+        }
+    }
+    let after: Vec<Entry> = st.items.iter().map(|i| i.entry.clone()).collect();
+    assert_eq!(before, after);
+    assert_eq!(st.tab, 0);
+}
