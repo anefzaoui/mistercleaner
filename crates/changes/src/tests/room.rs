@@ -55,3 +55,31 @@ fn what_doesnt_fit_waits_for_the_next_clean() {
     assert!(next.is_empty());
     assert_eq!(next.rest(), 2);
 }
+
+/// What was put back or freed makes room, of the newest batch too, and after a restart.
+#[test]
+fn what_is_put_back_or_freed_makes_room() {
+    for freed in [false, true] {
+        let (env, mut engine) = three_fit(3);
+        run(&mut engine, (1..=3).map(clean).collect());
+        assert_eq!(engine.room(), 0);
+        if freed {
+            env.fake.advance(DAY);
+            let purged = engine.purge(BatchKind::Other, env.fake.now());
+            assert_eq!(purged.expect("purge").purged.len(), 3);
+        } else {
+            let undo = engine.undo_batch(1, UndoOptions::default());
+            assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+        }
+        assert_eq!(engine.held_files(), 0);
+        engine.compact().expect("compacts");
+        assert_eq!(engine.room(), 3, "freed: {freed}");
+        drop(engine);
+        let mut engine = env.open();
+        engine.most_files = 3;
+        assert_eq!(engine.room(), 3, "freed: {freed}");
+        // Its number isn't given again.
+        env.fake.put_file(&file(9), 5);
+        assert_eq!(run(&mut engine, vec![clean(9)]).batch, Some(2));
+    }
+}
