@@ -12,7 +12,7 @@
 //!    (`%TEMP%`, `*`, `~`), nothing follows a link to somewhere else unless the method says so.
 //!    A path is absolute; a relative one is an [`ErrorKind::Invalid`] error.
 //! 2. **All or nothing where it can be.** A method that fails leaves its target as it found it,
-//!    except where it says otherwise ([`System::reg_delete_key`] and [`System::delete_tree`] may
+//!    except where it says otherwise ([`System::reg_delete_key_as`] and [`System::delete_tree`] may
 //!    stop partway; the engine checks what is left).
 //! 3. **Reads say "missing" with `Ok(None)`**, never with an error: [`ErrorKind::NotFound`] is
 //!    for a method that needs its target to exist.
@@ -68,8 +68,8 @@
 //!    checks the top against the id it is given.
 //! 6. The registry: each part of a key opened with `REG_OPTION_OPEN_LINK` and a link refused;
 //!    [`System::reg_export_key`] fails whole on anything it can't read and records class,
-//!    volatile flag and SDDL; [`System::reg_delete_key`] is recursive, deepest first, never
-//!    `RegDeleteTreeW`; [`System::reg_import_key`] restores class, volatile flag and SDDL.
+//!    volatile flag and SDDL; [`System::reg_delete_key_as`] is recursive, deepest first, each key
+//!    compared right before it goes, never `RegDeleteTreeW`; [`System::reg_import_key`] restores class, volatile flag and SDDL.
 //! 7. [`System::remove_package`] runs only an `HKLM` `QuietUninstallString`, split by
 //!    `CommandLineToArgvW`, whose program is an absolute path that exists, never through a
 //!    shell.
@@ -296,13 +296,16 @@ pub trait System {
     /// exactly.
     fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>>;
 
-    /// Removes a key and everything under it, in the key's view: a recursive delete that opens
-    /// each subkey with `REG_OPTION_OPEN_LINK` (`RegOpenKeyExW` with `DELETE` access, then
-    /// `NtDeleteKey` on that handle, deepest first), so a symbolic link subkey is removed as a
-    /// link and its target is never entered.
-    /// Not `RegDeleteTreeW`, which follows link subkeys. It may stop partway on an error; the
-    /// engine compares what is left with the export.
-    fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()>;
+    /// Removes a key and everything under it, in the key's view, as long as it is what `saved` (its
+    /// export) says: a recursive delete that opens each subkey with `REG_OPTION_OPEN_LINK` and
+    /// deletes it by its handle (`NtDeleteKey`), deepest first. Right before each key goes, its
+    /// values are read again on that handle, and a subkey that isn't in the export, a link among them,
+    /// stops it: what another program wrote meanwhile is in no copy. A subkey that is gone by then is
+    /// no reason to stop.
+    /// [`ErrorKind::Changed`] only when nothing was removed; stopped later, or by an error of
+    /// Windows, it is another kind, and the engine compares what is left with the export.
+    /// Not `RegDeleteTreeW`, which follows link subkeys.
+    fn reg_delete_key_as(&mut self, key: &RegKey, saved: &RegTree) -> SysResult<()>;
 
     /// Writes an exported tree back at `key`: creates each key that is missing (`RegCreateKeyExW`
     /// with the tree's class, `REG_OPTION_VOLATILE` for a volatile one, and its security
@@ -518,7 +521,10 @@ pub trait System {
     ///    `POSIX_SEMANTICS` where the system has it), deepest first, the top last.
     ///
     /// May stop partway (an item in use); the next purge goes on.
-    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()>;
+    ///
+    /// Answers with the bytes that frees: a file counts with its size when the name that goes is its
+    /// last one, read on the handle that deletes it.
+    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<u64>;
 
     /// Deletes a held folder for good, itself and nothing in it: [`ErrorKind::AlreadyExists`],
     /// nothing deleted, when something is in it. The deletion says so, not a look before it (a

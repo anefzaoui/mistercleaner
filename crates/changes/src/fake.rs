@@ -121,6 +121,9 @@ struct FakeState {
     keys: BTreeMap<String, FakeKey>,
     /// The keys as they are on the disk: what a power cut leaves ([`FakeSystem::power_cut`]).
     keys_on_disk: BTreeMap<String, FakeKey>,
+    /// What the last step with files was before it, by path, and how often a journal had been put on
+    /// the disk by then.
+    last_step: Option<(u64, Vec<(String, Option<FakeEntry>)>)>,
     /// Link keys a test made, as (link, target) ids; Windows' own are in [`links`].
     key_links: Vec<(String, String)>,
     files: BTreeMap<String, FakeEntry>,
@@ -209,7 +212,8 @@ struct Hook {
 enum When {
     /// Before the call takes effect: between the engine's last check and its call.
     Before,
-    /// While it takes effect: between two items of a [`System::delete_tree`].
+    /// While it takes effect: between two items of a [`System::delete_tree`], or two keys of a
+    /// [`System::reg_delete_key_as`].
     During,
     /// After it took effect.
     After,
@@ -353,6 +357,23 @@ fn not_found(what: &str) -> SysError {
     SysError::new(ErrorKind::NotFound, format!("{what} not found")).with_code(2)
 }
 
+impl FakeState {
+    /// Keeps what is at these paths, which a step is about to change: a power cut takes it back.
+    fn before_step(&mut self, paths: Vec<String>) {
+        let were = paths.into_iter().map(|p| {
+            let entry = self.files.get(&p).cloned();
+            (p, entry)
+        });
+        self.last_step = Some((crate::journal::flushes(), were.collect()));
+    }
+}
+
+/// The hive a key's id is in: its root and the first part of its path.
+fn hive(id: &str) -> &str {
+    let end = id.match_indices('\\').nth(1).map_or(id.len(), |(at, _)| at);
+    &id[..end]
+}
+
 impl FakeSystem {
     pub fn new() -> FakeSystem {
         let fake = FakeSystem::default();
@@ -409,6 +430,13 @@ impl FakeSystem {
             });
             entry.value = value;
         }
+    }
+
+    /// Another program removes a key with all that is in it.
+    pub fn take_key(&self, key: &RegKey) {
+        let mut st = self.state.borrow_mut();
+        let id = key_id(&st, key);
+        st.keys.retain(|k, _| !key_within(k, &id));
     }
 
     /// Creates a key and the keys above it.
@@ -755,6 +783,17 @@ impl FakeSystem {
         });
     }
 
+    /// Runs `f` right after the `n`-th key (from 0) of the next key removal is gone: another program's
+    /// step while a key goes from its subkeys up.
+    pub fn during_key_delete(&self, n: usize, f: impl FnOnce(&FakeSystem) + Send + 'static) {
+        self.hooks().push(Hook {
+            op: Op::DeleteKey,
+            after: n,
+            when: When::During,
+            run: Box::new(f),
+        });
+    }
+
     fn hooks(&self) -> MutexGuard<'_, Vec<Hook>> {
         self.hooks.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -888,10 +927,24 @@ impl FakeSystem {
         st.keys_on_disk = st.keys.clone();
     }
 
-    /// The power went and came back: the registry is as it was last put on the disk.
+    /// The power went and came back: the registry is as it was last put on the disk, and the last step
+    /// with files is taken back, unless a journal was put on the disk since (which puts the file system's
+    /// own log there too, with all that came before).
     pub fn power_cut(&self) {
         let mut st = self.state.borrow_mut();
         st.keys = st.keys_on_disk.clone();
+        let Some((flushes, before)) = st.last_step.take() else {
+            return;
+        };
+        if flushes != crate::journal::flushes() {
+            return;
+        }
+        for (path, entry) in before {
+            match entry {
+                Some(e) => st.files.insert(path, e),
+                None => st.files.remove(&path),
+            };
+        }
     }
 
     // ---- Looking ----
@@ -1029,6 +1082,9 @@ impl FakeSystem {
                 );
             }
             let moving: Vec<String> = st.files.keys().filter(|k| within(k, &f)).cloned().collect();
+            let there = moving.iter().map(|k| format!("{t}{}", &k[f.len()..]));
+            let both = moving.iter().cloned().chain(there).collect();
+            st.before_step(both);
             for k in moving {
                 if let Some(mut e) = st.files.remove(&k) {
                     let rest = &k[f.len()..];
@@ -1062,13 +1118,13 @@ impl FakeSystem {
         Ok(())
     }
 
-    /// The hook due after the `i`-th item of a tree removal, if any.
-    fn hook_during(&self, i: usize) {
+    /// The hook due after the `i`-th item of a removal, if any.
+    fn hook_during(&self, op: Op, i: usize) {
         let due = {
             let mut hooks = self.hooks();
             let at = hooks
                 .iter()
-                .position(|h| h.op == Op::DeleteTree && h.when == When::During);
+                .position(|h| h.op == op && h.when == When::During);
             match at {
                 Some(at) if hooks[at].after == i => Some(hooks.remove(at)),
                 _ => None,
@@ -1244,7 +1300,7 @@ impl System for FakeSystem {
         export_id(&self.state.borrow(), &id, true)
     }
 
-    fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
+    fn reg_delete_key_as(&mut self, key: &RegKey, saved: &RegTree) -> SysResult<()> {
         if let Err(f) = self.check(Op::DeleteKey) {
             if f.partway {
                 let mut st = self.state.borrow_mut();
@@ -1262,12 +1318,42 @@ impl System for FakeSystem {
         }
         let id = self.open_key(key)?;
         {
-            let mut st = self.state.borrow_mut();
-            if !st.keys.contains_key(&id) {
+            if !self.state.borrow().keys.contains_key(&id) {
                 return Err(not_found("key"));
             }
             let prefix = format!("{id}\\");
-            st.keys.retain(|k, _| k != &id && !k.starts_with(&prefix));
+            // Of the keys there as it begins, each after what is in it.
+            let keys = self.state.borrow().keys.clone();
+            let all = keys
+                .keys()
+                .rev()
+                .filter(|k| **k == id || k.starts_with(&prefix));
+            for (i, k) in all.enumerate() {
+                let rest = k[id.len()..].split('\\').filter(|part| !part.is_empty());
+                let copy = rest
+                    .into_iter()
+                    .try_fold(saved, |tree, name| tree.subkey(name));
+                {
+                    let mut st = self.state.borrow_mut();
+                    let inside = format!("{k}\\");
+                    let Some(now) = st.keys.get(k) else { continue };
+                    let values: Vec<NamedValue> = now.values.values().cloned().collect();
+                    if copy.is_none_or(|c| !c.same_values(&values))
+                        || st.keys.keys().any(|k| k.starts_with(&inside))
+                    {
+                        return Err(SysError::new(
+                            match i {
+                                0 => ErrorKind::Changed,
+                                _ => ErrorKind::Other,
+                            },
+                            "another program wrote into the key as it was removed",
+                        ));
+                    }
+                    st.keys.remove(k);
+                }
+                self.hook_during(Op::DeleteKey, i);
+            }
+            let mut st = self.state.borrow_mut();
             // A link key inside goes as a link: what it leads to stays.
             st.key_links.retain(|(link, _)| !key_within(link, &id));
         }
@@ -1312,9 +1398,18 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn reg_flush(&mut self, _key: &RegKey) -> SysResult<()> {
+    fn reg_flush(&mut self, key: &RegKey) -> SysResult<()> {
         self.check(Op::FlushKey).map_err(|f| f.error)?;
-        self.registry_written();
+        let id = self.open_key(key)?;
+        {
+            // The key's own hive, no other.
+            let mut st = self.state.borrow_mut();
+            let here = hive(&id);
+            st.keys_on_disk.retain(|k, _| hive(k) != here);
+            let now = st.keys.iter().filter(|(k, _)| hive(k) == here);
+            let now: Vec<_> = now.map(|(k, v)| (k.clone(), v.clone())).collect();
+            st.keys_on_disk.extend(now);
+        }
         self.did(Op::FlushKey);
         Ok(())
     }
@@ -1518,6 +1613,9 @@ impl System for FakeSystem {
                 .get(&key)
                 .map(|e| e.id)
                 .ok_or_else(|| not_found("file"))?;
+            let names = st.files.iter().filter(|(_, e)| e.id == id);
+            let names = names.map(|(path, _)| path.clone()).collect();
+            st.before_step(names);
             // Every hard link of the file sees it.
             for e in st.files.values_mut().filter(|e| e.id == id) {
                 e.info.size = 0;
@@ -1683,7 +1781,11 @@ impl System for FakeSystem {
             return Err(SysError::new(ErrorKind::AlreadyExists, "not empty").with_code(145));
         }
         let key = self.key(path);
-        self.state.borrow_mut().files.remove(&key);
+        {
+            let mut st = self.state.borrow_mut();
+            st.before_step(vec![key.clone()]);
+            st.files.remove(&key);
+        }
         self.did(Op::DeleteFolder);
         Ok(())
     }
@@ -1692,7 +1794,7 @@ impl System for FakeSystem {
         Ok(self.file_security(path, expected)? == crate::system::HELD_SECURITY)
     }
 
-    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<u64> {
         if let Some(e) = invalid_path(path) {
             return Err(e);
         }
@@ -1700,6 +1802,13 @@ impl System for FakeSystem {
         // The top, on its handle: the item held, by no link.
         verify(self, path, expected, false)?;
         let top = self.key(path);
+        {
+            let mut st = self.state.borrow_mut();
+            let all = st.files.keys().filter(|k| within(k, &top)).cloned();
+            let all = all.collect();
+            st.before_step(all);
+        }
+        let mut freed = 0;
         // Then item by item, deepest first, each opened relative to its folder: what is
         // inside the top's folder now (a junction swapped in is an item of its own, deleted as
         // itself), never a path looked up again from the top.
@@ -1713,11 +1822,21 @@ impl System for FakeSystem {
                     .cloned()
             };
             let Some(next) = next else { break };
-            self.state.borrow_mut().files.remove(&next);
-            self.hook_during(i);
+            {
+                let mut st = self.state.borrow_mut();
+                // A file's room is free once its last name goes.
+                if let Some(gone) = st.files.remove(&next)
+                    && !gone.info.dir
+                    && !gone.reparse
+                    && !st.files.values().any(|e| e.id == gone.id)
+                {
+                    freed += gone.info.size;
+                }
+            }
+            self.hook_during(Op::DeleteTree, i);
         }
         self.did(Op::DeleteTree);
-        Ok(())
+        Ok(freed)
     }
 
     fn service_start(&self, service: &str) -> SysResult<Option<StartType>> {

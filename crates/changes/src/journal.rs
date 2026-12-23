@@ -454,6 +454,23 @@ pub(crate) fn put(file: &mut File, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)
 }
 
+#[cfg(any(test, feature = "fake"))]
+thread_local! {
+    /// How often this thread put a journal on the disk.
+    static FLUSHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// For the made-up Windows: whether a step of it came before or after the journal's last flush.
+#[cfg(any(test, feature = "fake"))]
+pub(crate) fn flushes() -> u64 {
+    FLUSHES.get()
+}
+
+fn flushed() {
+    #[cfg(any(test, feature = "fake"))]
+    FLUSHES.set(FLUSHES.get() + 1);
+}
+
 /// A drive with only so much room for the journal's files, on this thread.
 #[cfg(test)]
 pub(crate) mod room {
@@ -655,7 +672,9 @@ impl Journal {
         self.next = records.len() as u64 + 1;
         fs::rename(&new, &self.path)?;
         // Its new name is on the disk too before anything counts on it.
-        self.file.sync_all()
+        self.file.sync_all()?;
+        flushed();
+        Ok(())
     }
 
     /// Appends records in one write and flushes them to the disk. On a full drive what a cut write left
@@ -685,6 +704,7 @@ impl Journal {
     /// Writes lines at the journal's end, `end`, and takes them off again when the drive is full.
     fn write(&mut self, lines: &[u8], end: u64) -> Result<(), Unwritten> {
         let Err(error) = put(&mut self.file, lines).and_then(|()| self.file.sync_data()) else {
+            flushed();
             return Ok(());
         };
         let full = is_full(&error) && self.cut_to(end).is_ok();

@@ -266,3 +266,73 @@ fn a_key_left_as_it_is_leaves_no_saved_copy() {
         .expect("purge");
     assert_eq!(engine.stray_items(), vec![]);
 }
+
+/// One flush writes one hive: each that a batch wrote in is flushed, and once.
+#[test]
+fn each_hive_a_batch_wrote_in_is_put_on_the_disk_once() {
+    let env = with_key();
+    let machine = hklm(r"SOFTWARE\Cut");
+    env.fake.put_value(&machine, "v", RegValue::dword(1));
+    env.fake.registry_written();
+    let mut engine = env.open();
+    let mut changes = kinds();
+    changes.retain(|c| !matches!(c, Change::DeleteKey { .. }));
+    for n in [2, 3] {
+        changes.push(Change::SetValue {
+            key: machine.clone(),
+            name: format!("v{n}"),
+            value: RegValue::dword(n),
+        });
+    }
+    // Two changes to one value aren't for one batch.
+    changes.remove(1);
+    let count = changes.len();
+    let report = run(&mut engine, changes);
+    assert_eq!(report.done.len(), count, "{report:?}");
+    let flushes = env
+        .fake
+        .ops()
+        .iter()
+        .filter(|o| **o == Op::FlushKey)
+        .count();
+    assert_eq!(flushes, 2);
+    let made = env.fake.snapshot();
+    drop(engine);
+    env.fake.power_cut();
+    assert_eq!(env.fake.snapshot(), made);
+}
+
+/// A file's move is in memory too until the journal's next flush: a cut takes it back, and the start
+/// sees that. Behind a "done" nothing is taken back.
+#[test]
+fn a_move_no_line_was_written_after_is_taken_back() {
+    for power in [true, false] {
+        let env = Env::new();
+        let file = p(r"D:\Junk\a.tmp");
+        env.fake.put_file(&file, 5);
+        let engine = env.open();
+        let preview = engine.preview("Test", vec![Change::remove(file.clone())]);
+        env.fake.crash_after(1);
+        run_crashing(engine, &preview);
+        assert!(!exists(&env, &file));
+        if power {
+            env.fake.power_cut();
+            assert!(exists(&env, &file));
+        }
+        let (mut engine, recovery) = env.reopen();
+        let found = if power {
+            Found::NotApplied
+        } else {
+            Found::Applied
+        };
+        assert_eq!(recovery.found, vec![(1, 1, found)]);
+        if !power {
+            continue;
+        }
+        run(&mut engine, vec![Change::remove(file.clone())]);
+        drop(engine);
+        env.fake.power_cut();
+        assert!(!exists(&env, &file), "back behind a \"done\"");
+        assert_eq!(status(&env.open()), Status::Failed { partial: false });
+    }
+}

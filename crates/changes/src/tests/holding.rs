@@ -705,3 +705,29 @@ fn a_held_item_is_for_administrators_only_until_it_goes_back() {
         );
     }
 }
+
+/// What a deletion for good says it freed is what the drive has got back: a file with another name frees
+/// nothing until the last one goes, and a folder frees what was in it.
+#[test]
+fn only_a_files_last_name_frees_its_room() {
+    let env = Env::new();
+    let (linked, other) = (p(r"D:\Junk\linked.tmp"), p(r"D:\Junk\other.tmp"));
+    env.fake.put_dir(&p(r"D:\Junk"));
+    env.fake.put_file(&linked, 1000);
+    env.fake.hard_link(&linked, &other);
+    env.fake.put_file(&p(r"D:\Junk\plain.tmp"), 30);
+    env.fake.put_dir(&p(r"D:\Junk\folder"));
+    env.fake.put_file(&p(r"D:\Junk\folder\x"), 5);
+    env.fake.put_file(&p(r"D:\Junk\folder\y"), 7);
+    let mut engine = env.open();
+    let first = [&linked, &p(r"D:\Junk\plain.tmp"), &p(r"D:\Junk\folder")];
+    run(
+        &mut engine,
+        first.map(|path| Change::remove(path.clone())).to_vec(),
+    );
+    let freed = engine.purge_batch(1).expect("deleted");
+    assert_eq!((freed.purged.len(), freed.bytes), (3, 42), "{freed:?}");
+    run(&mut engine, vec![Change::remove(other)]);
+    let freed = engine.purge_batch(2).expect("deleted");
+    assert_eq!((freed.purged.len(), freed.bytes), (1, 1000), "{freed:?}");
+}

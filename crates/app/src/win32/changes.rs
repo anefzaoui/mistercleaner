@@ -1274,9 +1274,10 @@ fn delete_key_handle(h: &RegKeyHandle) -> SysResult<()> {
     Ok(())
 }
 
-/// The key open as `h` and everything under it deleted, deepest first, each subkey opened
+/// Tests: the key open as `h` and everything under it deleted, deepest first, each subkey opened
 /// relative to its key as itself (`REG_OPTION_OPEN_LINK`) and deleted by handle: a link subkey
 /// goes as a link, its target never entered (`RegDeleteTreeW` would follow it). May stop partway.
+#[cfg(test)]
 fn delete_key_tree(h: &RegKeyHandle, view: u32) -> SysResult<()> {
     use windows_sys::Win32::Storage::FileSystem::DELETE;
     use windows_sys::Win32::System::Registry::{KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE};
@@ -1295,6 +1296,54 @@ fn delete_key_tree(h: &RegKeyHandle, view: u32) -> SysResult<()> {
         }
     }
     delete_key_handle(h)
+}
+
+/// As [`delete_key_tree`], but only what `saved`, the key's export, has: each key's subkeys are listed
+/// first, and its values are read again right before it goes. `gone`: whether anything went.
+fn delete_key_as(h: &RegKeyHandle, view: u32, saved: &RegTree, gone: &mut bool) -> SysResult<()> {
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+    use windows_sys::Win32::System::Registry::{KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE};
+    let theirs = |gone: bool| {
+        let kind = match gone {
+            false => ErrorKind::Changed,
+            true => ErrorKind::Other,
+        };
+        SysError::new(kind, "another program wrote into the key as it was removed")
+    };
+    for name in subkey_names(h)? {
+        let copy = saved.subkey(&name).ok_or_else(|| theirs(*gone))?;
+        let rights = DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE;
+        let s = open_part(h.0, &reg_name(&name)?, rights, view)
+            .map_err(|c| win_error(c, "a subkey couldn't be opened"))?;
+        // An export never has a link in it: one that is there was made since.
+        if key_flags(&s)? & KEY_LINK != 0 {
+            return Err(theirs(*gone));
+        }
+        delete_key_as(&s, view, copy, gone)?;
+    }
+    #[cfg(test)]
+    KEY_GOES.with(|hook| {
+        if let Some(f) = hook.borrow_mut().as_mut() {
+            f(&saved.name);
+        }
+    });
+    if !saved.same_values(&all_values(h)?) {
+        return Err(theirs(*gone));
+    }
+    // Windows itself refuses while a subkey is in it.
+    delete_key_handle(h)?;
+    *gone = true;
+    Ok(())
+}
+
+/// Tests: what a key's removal calls right before it looks at a key for the last time ([`KEY_GOES`]).
+#[cfg(test)]
+type KeyGoes = Box<dyn FnMut(&str)>;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: called with a key's name (another program's step in between).
+    static KEY_GOES: std::cell::RefCell<Option<KeyGoes>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The security descriptor `sddl`, made to be set on a key, file or folder as it is. A rule marked
@@ -1916,8 +1965,9 @@ thread_local! {
 /// What is in the plain folder open as `h` (to list) deleted, deepest first: each entry listed on
 /// the folder's handle and opened relative to it as itself ([`open_doomed`]), a link deleted as
 /// the link, its target never entered; everything by handle ([`mark_deleted`]). May stop partway
-/// (an entry in use, or kept from administrators).
-fn delete_in(h: &OwnedHandle) -> SysResult<()> {
+/// (an entry in use, or kept from administrators). Answers with the bytes it freed.
+fn delete_in(h: &OwnedHandle) -> SysResult<u64> {
+    let mut freed = 0;
     let names = list(h)?;
     #[cfg(test)]
     LISTED.with(|hook| {
@@ -1927,13 +1977,25 @@ fn delete_in(h: &OwnedHandle) -> SysResult<()> {
     });
     for name in names {
         let (child, kind) = open_doomed(|how| open_in(h, &name, how))?;
+        let room = room_of(&child, kind);
         if kind == Kind::Folder {
-            delete_in(&child)?;
+            freed += delete_in(&child)?;
         }
         mark_deleted(&child)?;
+        freed += room;
         drop(child);
     }
-    Ok(())
+    Ok(freed)
+}
+
+/// The bytes that go back to the drive when this name goes: a file's size, if it has no other name.
+fn room_of(h: &OwnedHandle, kind: Kind) -> u64 {
+    match by_handle(h) {
+        Ok(info) if kind == Kind::File && info.nNumberOfLinks <= 1 => {
+            u64::from(info.nFileSizeHigh) << 32 | u64::from(info.nFileSizeLow)
+        }
+        _ => 0,
+    }
 }
 
 // ---- The engine's folder: checked, made and held ----
@@ -3275,6 +3337,19 @@ fn raised(elevated: Option<bool>, all_admins: bool) -> bool {
     elevated != Some(false) && !all_admins
 }
 
+#[cfg(test)]
+impl Win32System {
+    /// A key and everything under it removed, whatever is in it: the tests' own keys.
+    pub(in crate::win32) fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
+        use windows_sys::Win32::Storage::FileSystem::DELETE;
+        use windows_sys::Win32::System::Registry::KEY_ENUMERATE_SUB_KEYS;
+        key_names(key)?;
+        let h =
+            open_key(key, DELETE | KEY_ENUMERATE_SUB_KEYS)?.ok_or_else(|| not_found("the key"))?;
+        delete_key_tree(&h, view_flag(key.view))
+    }
+}
+
 impl System for Win32System {
     fn now(&self) -> SystemTime {
         SystemTime::now()
@@ -3355,13 +3430,13 @@ impl System for Win32System {
         export_tree(&h, name, view_flag(key.view)).map(Some)
     }
 
-    fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
+    fn reg_delete_key_as(&mut self, key: &RegKey, saved: &RegTree) -> SysResult<()> {
         use windows_sys::Win32::Storage::FileSystem::DELETE;
-        use windows_sys::Win32::System::Registry::KEY_ENUMERATE_SUB_KEYS;
+        use windows_sys::Win32::System::Registry::{KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE};
         key_names(key)?;
-        let h =
-            open_key(key, DELETE | KEY_ENUMERATE_SUB_KEYS)?.ok_or_else(|| not_found("the key"))?;
-        delete_key_tree(&h, view_flag(key.view))
+        let rights = DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE;
+        let h = open_key(key, rights)?.ok_or_else(|| not_found("the key"))?;
+        delete_key_as(&h, view_flag(key.view), saved, &mut false)
     }
 
     fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree, must_make: bool) -> SysResult<()> {
@@ -3554,14 +3629,16 @@ impl System for Win32System {
         }
     }
 
-    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<u64> {
         let parts = Parts::of(path)?;
         let (h, kind) = open_doomed(|how| reach(&parts, how))?;
         verify(&h, &parts, expected, false)?;
+        let mut freed = room_of(&h, kind);
         if kind == Kind::Folder {
-            delete_in(&h)?;
+            freed += delete_in(&h)?;
         }
-        mark_deleted(&h)
+        mark_deleted(&h)?;
+        Ok(freed)
     }
 
     fn delete_empty_folder(&mut self, path: &Path, expected: FileId) -> SysResult<()> {

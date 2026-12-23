@@ -254,3 +254,70 @@ fn a_file_made_at_the_last_moment_isnt_replaced() {
         assert_eq!(env.fake.file(&log()).expect("there").size, 7);
     }
 }
+
+/// A key goes from its subkeys up, which takes a moment: each part is looked at again right before it
+/// goes. What is newer than the saved copy stays, and only the person can say that it may go.
+#[test]
+fn what_is_written_into_a_key_as_it_goes_stays() {
+    let key = hkcu(r"Software\Going");
+    let scene = || {
+        let env = Env::new();
+        env.fake.put_value(&key, "top", RegValue::dword(1));
+        for sub in ["A", "B"] {
+            env.fake.put_value(&key.child(sub), "v", RegValue::dword(1));
+        }
+        env.fake.put_value(&place(1), "v", RegValue::dword(1));
+        env
+    };
+    let both = || vec![Change::DeleteKey { key: key.clone() }, delete(1)];
+    // Before anything of it went: it stays whole, and the clean goes on.
+    let env = scene();
+    let mut engine = env.open();
+    let theirs = key.child("B");
+    env.fake.before_op(Op::DeleteKey, 0, move |f| {
+        f.put_value(&theirs, "v", RegValue::dword(NINE));
+    });
+    let report = run(&mut engine, both());
+    assert_eq!(report.done, vec![2], "{report:?}");
+    assert_eq!(report.left.len(), 1, "{report:?}");
+    assert!(env.fake.key_exists(&key.child("A")));
+    assert_eq!(
+        env.fake.value(&key.child("B"), "v"),
+        Some(RegValue::dword(NINE))
+    );
+
+    // After a part went: in a subkey that is still to go, in the key itself, and a new subkey.
+    for (sub, name) in [("A", "v"), ("A", "new"), ("", "top"), ("C", "v")] {
+        let env = scene();
+        let mut engine = env.open();
+        let theirs = match sub {
+            "" => key.clone(),
+            sub => key.child(sub),
+        };
+        let at = theirs.clone();
+        env.fake.during_key_delete(0, move |f| {
+            f.put_value(&at, name, RegValue::dword(NINE));
+        });
+        let report = run(&mut engine, both());
+        assert!(report.done.is_empty(), "{report:?}");
+        assert!(matches!(
+            report.outcome,
+            crate::Outcome::Halted { at: 1, .. }
+        ));
+        let status = engine.batch(1).expect("batch").steps[&1].status.clone();
+        assert!(matches!(status, Status::Unknown(_)), "{status:?}");
+        let undo = engine.undo_batch(1, UndoOptions::default());
+        assert!(
+            matches!(undo.failed[..], [(1, 1, UndoError::Drifted(_))]),
+            "{undo:?}"
+        );
+        assert_eq!(env.fake.value(&theirs, name), Some(RegValue::dword(NINE)));
+        engine
+            .undo_change(1, 1, UndoOptions { force: true })
+            .expect("undone");
+        assert_eq!(
+            env.fake.value(&key.child("B"), "v"),
+            Some(RegValue::dword(1))
+        );
+    }
+}
