@@ -73,12 +73,16 @@ Off in every release until it has passed in the test machines: the buttons say s
   since. It writes the record back byte for byte, or removes it when there was none, also after a
   restart of Mister Cleaner. A record that something else changed since stays as it is. An entry that
   can't be read whole isn't undone until it can be.
+- **A switch that something else changed since** is passed over once its undo said so; the ones before it
+  can still be undone.
 - **A switch that failed or was cut in the middle:** the page looks up at once what stands, says so, and
   offers its undo.
 - **Off, with the reason:** an entry that is the whole computer's; one that runs once; one whose record,
   value or file can't be read whole; one whose name isn't whole text, or that Windows takes for
   another's (it ends in a dot or a space, or is a device's); a file that shares its record with another;
   Windows 7.
+- A file in the Startup folder that is larger than 1 MB, which a shortcut never is, counts as one that
+  can't be read whole: the button says so once it is pressed.
 - Started as administrator, Mister Cleaner doesn't switch the account's entries: it says to start it
   normally.
 
