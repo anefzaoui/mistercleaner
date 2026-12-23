@@ -166,13 +166,17 @@ fn run(mode: &str, how: How) -> Run {
 /// crashy's log and its monitor's, for a test that fails (the test harness shows what a test
 /// prints only then): their standard error isn't kept, and the data folder goes with the test.
 fn print_logs(data: &Path) {
-    for log in std::fs::read_dir(data.join("logs")).unwrap().flatten() {
-        let said = std::fs::read(log.path()).unwrap();
-        println!(
-            "== {}\n{}",
-            log.file_name().display(),
-            String::from_utf8_lossy(&said)
-        );
+    // What can't be read is said, never a failure of its own: it would hide the test's.
+    let logs = match std::fs::read_dir(data.join("logs")) {
+        Ok(logs) => logs,
+        Err(e) => return println!("== no logs: {e}"),
+    };
+    for log in logs.flatten() {
+        let said = match std::fs::read(log.path()) {
+            Ok(said) => String::from_utf8_lossy(&said).into_owned(),
+            Err(e) => format!("can't be read: {e}"),
+        };
+        println!("== {}\n{said}", log.file_name().display());
     }
 }
 
