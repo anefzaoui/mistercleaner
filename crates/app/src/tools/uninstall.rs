@@ -341,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn an_entrys_values() {
+    fn values_of_an_entry() {
         let values = [
             ("DisplayName", "Example\r\n Writer\u{202E}"),
             ("Publisher", "Example Ltd"),
