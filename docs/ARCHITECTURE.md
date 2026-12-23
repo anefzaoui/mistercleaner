@@ -86,15 +86,20 @@ for any copy, if the folder passes the check above.
 
 Its options are its own once picked there. Until then the theme, the language and the last section
 are the person's, read again at each start from the first of their places that has a `settings.json`
-and never written down (`prefs.rs` `follow`). Any program could have written that file, so it is only
-read (`win32.rs` `persons_file`): its folder reached through held handles as above, the file by its
-name alone, shared for everything, only when it is a plain file with no other name, at most 64 KiB,
-and never waiting for a program that has it open or holds an oplock on it. Only values this version
-knows are used (`mcl-settings`' `carry.rs`), and whether updates are looked for isn't one of them.
+and never written down (`prefs.rs` `follow`). After a crash or a freeze the section the window opens
+on instead is saved as this copy's own, so that theirs isn't followed again. Any program could have
+written that file, so it is only read (`win32.rs` `persons_file`): its folder reached through held
+handles as above, with no look at the path before (one would follow a link to another computer), the
+file by its name alone, shared for everything, only when it is a plain file with no other name, at
+most 64 KiB, and never waiting for a program that has it open or holds an oplock on it. Only values
+this version knows are used (`mcl-settings`' `carry.rs`), and whether updates are looked for isn't
+one of them.
 
 The window's title then starts with "Administrator:", as Windows' own command windows do: a normal
 copy and one started as administrator can run side by side, each with its own folder, lock and
-channel. The first start leaves a note in the bar, until it is closed, that says where the folder is.
+channel. The first start leaves a note in the bar, until it is closed, that says where the folder is
+and names the three options followed: the account's it runs as, which isn't that of the person at the
+screen when another account's password started it.
 The crash report's window gives that path to copy instead of opening the folder, which the desktop
 can't open. An account's SID in a log line shows as `<account>` (`mcl-crash`' `scrub.rs`).
 
