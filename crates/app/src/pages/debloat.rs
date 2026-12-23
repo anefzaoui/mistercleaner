@@ -497,6 +497,7 @@ fn search_box(ui: &mut Ui, r: Rect, words: &mut String) {
     let id = egui::Id::unique("debloat-search");
     ui.painter().rect_filled(r, 0.0, t.box_fill);
     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(vec2(6.0, 3.0))));
+    let empty = words.is_empty();
     let edit = egui::TextEdit::singleline(words)
         .id(id)
         .frame(egui::Frame::NONE)
@@ -505,7 +506,6 @@ fn search_box(ui: &mut Ui, r: Rect, words: &mut String) {
         .text_color(t.text)
         .desired_width(r.width() - 12.0)
         .char_limit(200);
-    let empty = words.is_empty();
     let got = inner.add(edit);
     // Its name for screen readers, beside the text in it, which egui gives.
     ui.ctx()
