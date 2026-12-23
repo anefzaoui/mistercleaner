@@ -147,8 +147,10 @@ fn take_in(
         }
     }
     if let Some(no_turn) = no_turn {
-        let why = refused.map_or("none is written down".to_owned(), |(_, why)| why);
-        return Err(format!("{why}, and none is made now: {no_turn}"));
+        return Err(match refused {
+            Some((_, why)) => format!("{why}, and a new one can't be made safely now: {no_turn}"),
+            None => format!("it can't be made safely now: {no_turn}"),
+        });
     }
     // Judged first, and held: a link in its place would have the folder made where it leads.
     let above = secure_top(rules).map_err(|e| e.to_string())?;
@@ -296,7 +298,8 @@ enum NoTurn {
 impl std::fmt::Display for NoTurn {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            NoTurn::Taken => "another program has taken the name of the lock for it",
+            NoTurn::Taken => "another program has taken the name of the lock that keeps two copies from making it \
+                 at once (when that program has ended, or after a restart, it works again)",
             NoTurn::Late => "another copy is still at it",
             NoTurn::Failed => "the lock for it can't be had",
         })

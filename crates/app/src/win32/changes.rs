@@ -3009,7 +3009,6 @@ impl std::fmt::Display for NotSecure {
 /// The engine's folder and the ones above it walked, checked and made as
 /// [`System::secure_dir`] says; the handles to hold.
 fn secure_walk(parts: &Parts, rules: &Rules) -> Result<Vec<OwnedHandle>, NotSecure> {
-    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND};
     let top = Parts::of(&rules.top()?)?;
     if top.names.is_empty() || !within(parts, &top) || parts.names.len() == top.names.len() {
         let why = "the engine's folder must be inside %ProgramData%";
@@ -3025,6 +3024,7 @@ fn secure_walk(parts: &Parts, rules: &Rules) -> Result<Vec<OwnedHandle>, NotSecu
 /// [`secure_walk`]'s way down to `parts`, which is `top` or in it: each folder on it from `top` on
 /// judged, one missing below `top` made. The handles to hold, the last one its own.
 fn walk_checked(parts: &Parts, top: &Parts, rules: &Rules) -> Result<Vec<OwnedHandle>, NotSecure> {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND};
     let make = super::Descriptor::of(&rules.make)
         .map_err(|e| io_error(&e, "the new folder's access rule isn't valid"))?;
     let mut held = Vec::new();
