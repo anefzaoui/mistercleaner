@@ -60,9 +60,14 @@ The plan goes well beyond a cleaner. Mister Cleaner is to **debloat** Windows, s
 Update**, **harden security** and **tweak the interface**: each tweak its own switch, with a risk
 label and an exact undo, never one "run everything" button.
 
-One rule holds for all of it: **nothing changes without a way back.** Every clean, fix,
-uninstall or tweak is previewed first and can be undone (a registry backup, a restore point, or
-the item's own undo), and it is tested in a virtual machine, never on a real PC first.
+One rule holds for all of it: **nothing changes before you have seen it.** Every clean, fix,
+uninstall or tweak is previewed first, and has a way back wherever there can be one (a registry
+backup, a restore point, or the item's own undo). It is tested in a virtual machine, never on a
+real PC first.
+
+Some things can't be undone by Mister Cleaner: what a program's own uninstaller does, the settings
+and sign-ins of a Store app you remove, and files you choose to delete for good. It is to say so
+before you click, every time.
 
 **Where it is today:** an early version. The window, its sections and their pages are in place,
 in light and dark. **Analyze** in Custom Clean lists what each ticked item would remove, System Info
