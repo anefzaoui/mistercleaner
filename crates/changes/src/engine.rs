@@ -2541,15 +2541,18 @@ impl<S: System> Engine<S> {
 
     /// Whether a change stands (or may): an undo of an earlier one on its target waits for it.
     fn stands(&self, batch: u64, seq: u32) -> bool {
-        self.step(batch, seq).is_some_and(|s| {
-            matches!(
-                s.status,
-                Status::Done
-                    | Status::Pending
-                    | Status::Undoing
-                    | Status::Unknown(_)
-                    | Status::Failed { partial: true }
-            )
+        self.step(batch, seq).is_some_and(|s| match s.status {
+            // A file nobody knows of any more, and nothing of it is held: no undo of it can come
+            // first, so none is waited for. (What is at its place now is never written over.)
+            Status::Unknown(_) if s.step.change.moves() => {
+                !matches!(self.held_there((batch, seq), &s.step), Ok(false))
+            }
+            Status::Done
+            | Status::Pending
+            | Status::Undoing
+            | Status::Unknown(_)
+            | Status::Failed { partial: true } => true,
+            _ => false,
         })
     }
 
