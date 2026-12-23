@@ -1079,7 +1079,11 @@ pub fn show(
     // A click on one of its lines, or on its menu, is a click on the page: it keeps the keys
     // (egui takes them from a widget when another one, the line, is clicked).
     let inside = |p: Pos2| view.contains(p) || v.menu.is_some();
-    if had_keys && !vp.has_focus() && ui.input(|i| i.pointer.interact_pos()).is_some_and(inside) {
+    let clicked_at = ui.input(|i| {
+        let click = i.pointer.any_pressed() || i.pointer.any_click();
+        i.pointer.interact_pos().filter(|_| click)
+    });
+    if had_keys && !vp.has_focus() && clicked_at.is_some_and(inside) {
         list::take_keys(ui, view_id);
     }
     if reader {
