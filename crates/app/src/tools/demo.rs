@@ -152,14 +152,14 @@ pub fn startup() -> (Listed, Vec<Details>) {
 }
 
 /// Installed programs that don't exist.
-pub fn uninstall() -> super::uninstall::Listed {
-    use super::uninstall::{Day, Listed, Program};
+pub fn uninstall() -> (super::uninstall::Listed, Vec<Known>) {
+    use super::uninstall::{Day, IconAt, Listed, Program};
     const MB: u64 = 1024 * 1024;
     let day = |year, month, day| Some(Day { year, month, day });
     let rows = [
         (
             "Archive Tools",
-            "Archive Tools",
+            "Sample Tools",
             day(2025, 11, 2),
             12 * MB,
             "9.20",
@@ -207,28 +207,31 @@ pub fn uninstall() -> super::uninstall::Listed {
             Kind::Browser,
         ),
     ];
+    let icons = rows
+        .iter()
+        .map(|(name, .., kind)| Known {
+            name: (*name).into(),
+            kind: *kind,
+            ..Known::default()
+        })
+        .collect();
     let programs = rows
         .into_iter()
-        .map(
-            |(name, publisher, installed, size, version, kind)| Program {
-                id: name.into(),
-                name: name.into(),
-                publisher: Some(publisher.to_string()).filter(|p| !p.is_empty()),
-                version: Some(version.to_string()).filter(|v| !v.is_empty()),
-                installed,
-                size: Some(size).filter(|s| *s > 0),
-                icon: Known {
-                    name: name.into(),
-                    kind,
-                    ..Known::default()
-                },
-            },
-        )
+        .map(|(name, publisher, installed, size, version, _)| Program {
+            id: name.into(),
+            name: name.into(),
+            publisher: Some(publisher.to_string()).filter(|p| !p.is_empty()),
+            version: Some(version.to_string()).filter(|v| !v.is_empty()),
+            installed,
+            size: Some(size).filter(|s| *s > 0),
+            icon: IconAt::default(),
+        })
         .collect();
-    Listed {
+    let listed = Listed {
         programs,
-        unread: Vec::new(),
-    }
+        ..Listed::default()
+    };
+    (listed, icons)
 }
 
 enum Icon {

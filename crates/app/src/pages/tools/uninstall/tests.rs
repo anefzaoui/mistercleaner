@@ -5,15 +5,21 @@ use crate::text::take_drawn;
 use egui::{Context, Event, RawInput};
 
 const SIZE: (f32, f32) = (1008.0, 669.0);
+/// Wide enough for every column.
+const WIDE: (f32, f32) = (1400.0, 669.0);
 
 /// One frame of the page; the texts it drew.
 fn frame(ctx: &Context, st: &mut State, events: Vec<Event>) -> Vec<String> {
+    frame_in(SIZE, ctx, st, events)
+}
+
+fn frame_in(size: (f32, f32), ctx: &Context, st: &mut State, events: Vec<Event>) -> Vec<String> {
     let input = RawInput {
-        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(SIZE.0, SIZE.1))),
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(size.0, size.1))),
         events,
         ..Default::default()
     };
-    let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(SIZE.0, SIZE.1 - 42.0));
+    let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(size.0, size.1 - 42.0));
     st.due.still(ctx);
     take_drawn();
     let mut out = ctx.run_ui(input, |ui| uninstall(ui, area, st));
@@ -28,13 +34,13 @@ fn shown(which: &str) -> (Context, State) {
 }
 
 fn names(st: &State) -> Vec<String> {
-    st.shown().into_iter().map(|id| st.cell(id, 0)).collect()
+    st.shown.iter().map(|id| st.cell(*id, 0)).collect()
 }
 
 #[test]
 fn the_list_shows_its_columns_and_the_total() {
     let (ctx, mut st) = shown("1");
-    let drawn = frame(&ctx, &mut st, vec![]);
+    let drawn = frame_in(WIDE, &ctx, &mut st, vec![]);
     for want in [
         "7 programs, 3.5 GB in the 6 that give a size",
         "Programs to Remove",
@@ -67,7 +73,7 @@ fn each_state_says_what_happened() {
         ("unread", "Installed programs. Not read: HKLM, HKCU"),
         ("nomatch", "No program matches the search."),
         ("nomatch", "0 of 7 programs"),
-        ("search", "2 of 7 programs, 2.3 GB"),
+        ("search", "3 of 7 programs, 2.6 GB"),
     ] {
         let (ctx, mut st) = shown(which);
         let drawn = frame(&ctx, &mut st, vec![]);
@@ -75,6 +81,16 @@ fn each_state_says_what_happened() {
             drawn.iter().any(|d| d == want),
             "{which}: {want} in {drawn:?}"
         );
+    }
+}
+
+/// The box says what it is for until something is typed.
+#[test]
+fn an_empty_search_box_names_itself() {
+    for (which, named) in [("1", true), ("search", false)] {
+        let (ctx, mut st) = shown(which);
+        let drawn = frame(&ctx, &mut st, vec![]);
+        assert_eq!(drawn.iter().any(|d| d == "Search"), named, "{which}");
     }
 }
 
@@ -89,9 +105,9 @@ fn the_reasons_show_whole() {
 #[test]
 fn columns_sort_by_their_values() {
     let (ctx, mut st) = shown("1");
-    let mut first = |st: &mut State, col: usize| -> Vec<String> {
+    let first = |st: &mut State, col: usize| -> Vec<String> {
         st.table.list.sort = Some((col, true));
-        let drawn = frame(&ctx, st, vec![]);
+        let drawn = frame_in(WIDE, &ctx, st, vec![]);
         let names = names(st);
         drawn
             .into_iter()
@@ -126,6 +142,7 @@ fn the_search_looks_in_names_and_publishers_for_every_word() {
     let (_, mut st) = shown("1");
     let mut found = |s: &str| {
         st.search = s.into();
+        st.narrow();
         names(&st).len()
     };
     assert_eq!(found(""), 7);
@@ -170,18 +187,48 @@ fn a_new_reading_keeps_the_numbers() {
     let (_, mut st) = shown("1");
     let chat = st.items.iter().find(|i| i.program.name == "Example Chat");
     let id = chat.unwrap().id;
-    let mut listed = demo::uninstall();
+    let (mut listed, _) = demo::uninstall();
     listed.programs.remove(0);
     st.rows(listed);
     assert_eq!(st.cell(id, 0), "Example Chat");
     assert_eq!(st.items.len(), 6);
+    // Its icon stays too, until its files are looked at again.
+    assert_eq!(st.icon(id).unwrap().kind, crate::appicons::Kind::App);
+    assert!(st.items.iter().all(|i| i.icon.is_some()));
+}
+
+/// While the files are looked at a program has no icon yet; when that ended early, our drawing.
+#[test]
+fn an_icon_not_read_yet_is_awaited_and_one_not_read_in_time_is_drawn() {
+    let (_, mut st) = shown("1");
+    let id = st.shown[0];
+    st.items[0].icon = None;
+    st.stands = Some(Stands::Reading);
+    assert!(st.icon(id).is_none());
+    st.stands = Some(Stands::Late);
+    assert_eq!(st.icon(id).unwrap().name, st.cell(id, 0));
+}
+
+/// More than is read, and entries that can't be, are told above the list.
+#[test]
+fn the_strip_tells_what_is_missing() {
+    let (_, mut st) = shown("1");
+    let (mut listed, _) = demo::uninstall();
+    listed.programs.truncate(1);
+    listed.unread = vec!["2 entries of HKLM".into()];
+    listed.cut = vec!["HKCU"];
+    st.rows(listed);
+    assert_eq!(
+        st.summary,
+        "1 program, 12 MB. Not read: 2 entries of HKLM. Only the first 5,000 of: HKCU"
+    );
 }
 
 #[test]
 fn a_screen_reader_hears_the_name_first() {
     let (_, st) = shown("search");
     assert_eq!(
-        st.name(st.shown()[0]),
+        st.name(st.shown[0]),
         "Example Chat, Example Software Ltd, version 4.10.2, installed 2026-12-18, 413 MB"
     );
 }

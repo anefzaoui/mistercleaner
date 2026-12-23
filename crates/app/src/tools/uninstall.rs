@@ -6,10 +6,11 @@
 //! that name no way to uninstall them. Store apps aren't in these keys.
 
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 use super::plain::plain;
-use super::{Data, Hive, Pc, Value};
-use crate::appicons::Known;
+use super::{Data, Found, Hive, MOST_ITEMS, Pc, Value, command, local_dir, local_file, variables};
+use crate::appicons::{Known, main_program, parse_icon_location};
 
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 
@@ -39,14 +40,25 @@ pub struct Program {
     pub installed: Option<Day>,
     /// In bytes: what the installer wrote down, which nobody keeps up to date.
     pub size: Option<u64>,
-    pub icon: Known,
+    /// Where its icon may be, as the entry has it.
+    pub icon: IconAt,
 }
 
-/// Everything found, and the places that couldn't be read, by name.
+/// What an entry says of where its program's icon is. Any program can write it: [`icon`] judges it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IconAt {
+    pub display_icon: Option<String>,
+    pub install_location: Option<String>,
+    pub uninstaller: Option<String>,
+}
+
+/// Everything found; the places, or how many of their entries, that couldn't be read; and the
+/// places that hold more than is read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Listed {
     pub programs: Vec<Program>,
-    pub unread: Vec<&'static str>,
+    pub unread: Vec<String>,
+    pub cut: Vec<&'static str>,
 }
 
 struct Values(Vec<Value>);
@@ -66,6 +78,13 @@ impl Values {
             Data::Number(n) if v.name.eq_ignore_ascii_case(name) => Some(n),
             _ => None,
         })
+    }
+
+    /// Whether a value is there, longer than anything that is read.
+    fn too_long(&self, name: &str) -> bool {
+        self.0
+            .iter()
+            .any(|v| v.data == Data::TooLong && v.name.eq_ignore_ascii_case(name))
     }
 
     fn shown(&self, name: &str) -> Option<String> {
@@ -120,10 +139,15 @@ fn program(place: &str, key: &str, v: Values) -> Option<Program> {
     }
     // Windows Installer's own programs are uninstalled by their product code, the key's name.
     let by_code = v.number("WindowsInstaller") == Some(1);
-    if v.text("UninstallString").is_none() && !by_code {
+    if v.text("UninstallString").is_none() && !v.too_long("UninstallString") && !by_code {
         return None;
     }
-    let name = v.shown("DisplayName")?;
+    // A name too long to read still is a program: it goes by its key's.
+    let name = match v.shown("DisplayName") {
+        Some(name) => name,
+        None if v.too_long("DisplayName") => plain(key),
+        None => return None,
+    };
     Some(Program {
         id: format!("{place}\n{}", key.to_lowercase()),
         publisher: v.shown("Publisher"),
@@ -133,11 +157,10 @@ fn program(place: &str, key: &str, v: Values) -> Option<Program> {
             .number("EstimatedSize")
             .filter(|kb| *kb > 0)
             .map(|kb| u64::from(kb) * 1024),
-        icon: Known {
-            name: name.clone(),
+        icon: IconAt {
             display_icon: v.text("DisplayIcon").map(str::to_string),
             install_location: v.text("InstallLocation").map(str::to_string),
-            ..Known::default()
+            uninstaller: v.text("UninstallString").map(str::to_string),
         },
         name,
     })
@@ -157,14 +180,19 @@ pub fn programs(pc: &dyn Pc) -> Listed {
             continue;
         }
         let Ok(keys) = pc.keys(hive, UNINSTALL) else {
-            out.unread.push(place);
+            out.unread.push(place.into());
             continue;
         };
+        if keys.len() >= MOST_ITEMS {
+            out.cut.push(place);
+        }
+        let mut refused = 0;
         for key in keys {
-            // One entry that can't be read doesn't hide the others.
-            let values = pc
-                .values(hive, &format!(r"{UNINSTALL}\{key}"))
-                .unwrap_or_default();
+            // One entry that can't be read doesn't hide the others, and is told.
+            let Ok(values) = pc.values(hive, &format!(r"{UNINSTALL}\{key}")) else {
+                refused += 1;
+                continue;
+            };
             let Some(p) = program(place, &key, Values(values)) else {
                 continue;
             };
@@ -173,10 +201,61 @@ pub fn programs(pc: &dyn Pc) -> Listed {
                 out.programs.push(p);
             }
         }
+        match refused {
+            0 => {}
+            1 => out.unread.push(format!("1 entry of {place}")),
+            n => out.unread.push(format!("{n} entries of {place}")),
+        }
     }
     out.programs
         .sort_by_cached_key(|p| (p.name.to_lowercase(), p.id.clone()));
     out
+}
+
+/// The files program `p`'s own icon may be read from, best first: the icon its entry names, its
+/// install folder's main program, its uninstaller. Each is judged before it is opened. Read on
+/// the reading's thread only.
+pub fn icon(p: &Program, pc: &dyn Pc) -> Known {
+    let mut files: Vec<(PathBuf, i32)> = Vec::new();
+    let named = p
+        .icon
+        .display_icon
+        .as_deref()
+        .and_then(|d| variables(d, pc))
+        .and_then(|d| parse_icon_location(&d, &|_| None));
+    if let Some((path, index)) = named
+        && let Found::File(file) = local_file(&path, pc)
+    {
+        files.push((file, index));
+    }
+    let folder = p
+        .icon
+        .install_location
+        .as_deref()
+        .and_then(|d| variables(d.trim().trim_matches('"'), pc))
+        .and_then(|d| local_dir(Path::new(d.trim()), pc));
+    if let Some(dir) = folder
+        && let Some(exe) = main_program(&pc.exes_in(&dir), &p.name)
+        && let Found::File(file) = local_file(&exe, pc)
+    {
+        files.push((file, 0));
+    }
+    // Windows' own programs that uninstall others' have an icon that says nothing of this one.
+    let windows = pc.env("SystemRoot").map(|w| w.to_lowercase() + "\\");
+    if let Some(Found::File(file)) = p
+        .icon
+        .uninstaller
+        .as_deref()
+        .map(|u| command::program(u, pc))
+        && windows.is_some_and(|w| !file.to_string_lossy().to_lowercase().starts_with(&w))
+    {
+        files.push((file, 0));
+    }
+    Known {
+        name: p.name.clone(),
+        files,
+        ..Known::default()
+    }
 }
 
 #[cfg(test)]
@@ -280,6 +359,7 @@ mod tests {
         assert_eq!(p.installed, None, "2026 had no 29 February");
         assert_eq!(p.size, Some(u64::from(u32::MAX) * 1024));
         assert_eq!(p.icon.display_icon.as_deref(), Some(r"C:\w.exe,0"));
+        assert_eq!(p.icon.uninstaller.as_deref(), Some(r"C:\gone.exe"));
         // The list itself looks at no file.
         assert!(pc.opened().is_empty());
         pc.only_local_paths_were_asked();
@@ -315,5 +395,129 @@ mod tests {
             .text(Hive::Machine, &path, "EstimatedSize", "big");
         let p = programs(&pc).programs.remove(0);
         assert_eq!((p.publisher, p.version, p.size), (None, None, None));
+    }
+
+    #[test]
+    fn a_name_or_an_uninstaller_too_long_to_read_is_still_a_program() {
+        let path = |key: &str| format!(r"{UNINSTALL}\{key}");
+        let pc = FakePc::new()
+            .value(
+                Hive::Machine,
+                &path("Long name"),
+                "DisplayName",
+                Data::TooLong,
+            )
+            .text(
+                Hive::Machine,
+                &path("Long name"),
+                "UninstallString",
+                "u.exe",
+            )
+            .text(Hive::Machine, &path("b"), "DisplayName", "Long uninstaller")
+            .value(Hive::Machine, &path("b"), "UninstallString", Data::TooLong);
+        assert_eq!(names(&pc), ["Long name", "Long uninstaller"]);
+    }
+
+    /// What isn't in the list is told: an entry that can't be read, and more than is read.
+    #[test]
+    fn what_is_missing_is_told() {
+        let mut pc = FakePc::new();
+        for key in ["a", "b", "c"] {
+            pc = with(pc, Hive::Machine, key, &[]);
+        }
+        pc = with(pc, Hive::Account, "d", &[]);
+        pc = pc
+            .refuse(Hive::Machine, &format!(r"{UNINSTALL}\a"))
+            .refuse(Hive::Machine, &format!(r"{UNINSTALL}\b"))
+            .refuse(Hive::Account, &format!(r"{UNINSTALL}\d"));
+        assert_eq!(names(&pc), ["c"]);
+        let listed = programs(&pc);
+        assert_eq!(listed.unread, ["2 entries of HKLM", "1 entry of HKCU"]);
+        assert!(listed.cut.is_empty());
+        let none = programs(&FakePc::new().refuse(Hive::Machine32, UNINSTALL));
+        assert_eq!(none.unread, ["HKLM (32-bit)"]);
+        let mut many = FakePc::new();
+        for i in 0..MOST_ITEMS {
+            many = many.text(Hive::Account, &format!(r"{UNINSTALL}\k{i}"), "x", "");
+        }
+        assert_eq!(programs(&many).cut, ["HKCU"]);
+    }
+
+    fn files(pc: &FakePc) -> Vec<(String, i32)> {
+        let p = programs(pc).programs.remove(0);
+        let files = icon(&p, pc).files;
+        pc.only_local_paths_were_asked();
+        files
+            .into_iter()
+            .map(|(p, i)| (p.to_string_lossy().into_owned(), i))
+            .collect()
+    }
+
+    #[test]
+    fn the_icon_comes_from_the_entry_its_folder_then_its_uninstaller() {
+        let values = [
+            ("DisplayName", "Writer"),
+            ("DisplayIcon", r#""%ProgramFiles%\Writer\art.dll",-7"#),
+            ("InstallLocation", r#""C:\Program Files\Writer\""#),
+            (
+                "UninstallString",
+                r#""C:\Program Files\Writer\unins000.exe" /x"#,
+            ),
+        ];
+        let pc = with(FakePc::new(), Hive::Machine, "w", &values)
+            .file(r"C:\Program Files\Writer\art.dll")
+            .file(r"C:\Program Files\Writer\writer.exe")
+            .file(r"C:\Program Files\Writer\unins000.exe");
+        let at = |f: &str| format!(r"C:\Program Files\Writer\{f}");
+        assert_eq!(
+            files(&pc),
+            [
+                (at("art.dll"), -7),
+                (at("writer.exe"), 0),
+                (at("unins000.exe"), 0)
+            ]
+        );
+    }
+
+    /// Windows' installer uninstalls most programs: its icon isn't theirs.
+    #[test]
+    fn windows_own_uninstallers_icon_isnt_the_programs() {
+        let by = [("UninstallString", r"C:\Windows\System32\msiexec.exe /X{1}")];
+        let pc =
+            with(FakePc::new(), Hive::Machine, "w", &by).file(r"C:\Windows\System32\msiexec.exe");
+        assert!(files(&pc).is_empty());
+    }
+
+    /// An entry leads to another computer in every way it can: nothing there is asked for.
+    #[test]
+    fn no_icon_is_taken_from_another_computer() {
+        for to in [
+            r"\\server\share\a.exe",
+            r"\\?\UNC\server\share\a.exe",
+            r"N:\a.exe",
+            r"C:\Link\a.exe",
+            r"%SHARE%\a.exe",
+        ] {
+            let folder = to.trim_end_matches(r"\a.exe");
+            let values = [
+                ("DisplayIcon", to),
+                ("InstallLocation", folder),
+                ("UninstallString", to),
+            ];
+            let pc = with(FakePc::new(), Hive::Account, "w", &values)
+                .network_drive('N')
+                .variable("SHARE", r"\\server\share")
+                .link(r"C:\Link", r"\\server\share");
+            assert!(files(&pc).is_empty(), "{to}");
+        }
+    }
+
+    #[test]
+    fn an_icon_whose_variables_grow_without_end_is_left_alone() {
+        let icon = "%BIG%".repeat(200);
+        let values = [("DisplayIcon", icon.as_str()), ("InstallLocation", &icon)];
+        let pc =
+            with(FakePc::new(), Hive::Account, "w", &values).variable("BIG", &"x".repeat(30_000));
+        assert!(files(&pc).is_empty());
     }
 }

@@ -13,6 +13,7 @@ use crate::list::{Command, SortKey};
 use crate::metrics::Place;
 use crate::pages::custom::size_text;
 use crate::pages::table::{self, Col, Rows, Table, px_rect};
+use crate::text;
 use crate::theme;
 use crate::tools::demo;
 use crate::tools::reading::{News, Reading, Stands, THREADS};
@@ -21,7 +22,7 @@ use crate::tools::uninstall::{Day, Listed, Program};
 const COLS: [Col; 5] = [
     Col {
         icon: true,
-        ..Col::new("Programs to Remove", 400.0)
+        ..Col::new("Programs to Remove", 278.0)
     },
     Col::new("Publisher", 200.0),
     Col::new("Install Date", 80.0),
@@ -42,6 +43,10 @@ const STORE: &str = "Store apps aren't listed here. They get a page of their own
 struct Item {
     id: usize,
     program: Program,
+    /// Where its icon is read from, once its files were looked at.
+    icon: Option<Known>,
+    /// Shown when the reading ended before it came to them (GENERIC_USES).
+    unknown: Known,
 }
 
 /// The page's state across frames.
@@ -49,26 +54,80 @@ struct Item {
 pub struct State {
     table: table::State,
     items: Vec<Item>,
-    unread: Vec<&'static str>,
+    /// Where each item stands in `items`, by its number: the table asks for every cell by it.
+    places: HashMap<usize, usize>,
+    /// The programs the search box lets through and the line above them, worked out again when
+    /// the list or the search changes, not in every frame.
+    shown: Vec<usize>,
+    summary: String,
+    /// What couldn't be read, and the places that hold more than is read.
+    unread: Vec<String>,
+    cut: Vec<&'static str>,
     /// Each program's number for the list, by its own id: it keeps it from one reading to the next.
     numbers: HashMap<String, usize>,
-    reading: Option<Reading<Listed, ()>>,
+    reading: Option<Reading<Listed, Known>>,
     /// How the last reading stands; none before the first.
     stands: Option<Stands>,
     due: Due,
-    /// What the search box holds.
+    /// What the search box holds, and what `shown` was worked out for.
     search: String,
+    searched: String,
 }
 
 impl State {
+    /// Takes in a list of programs: the icon of one that hasn't changed stays with it until its
+    /// files are looked at again.
     fn rows(&mut self, listed: Listed) {
-        self.items.clear();
+        let mut known: HashMap<String, Item> = self
+            .items
+            .drain(..)
+            .map(|i| (i.program.id.clone(), i))
+            .collect();
         for program in listed.programs {
             let next = self.numbers.len();
             let id = *self.numbers.entry(program.id.clone()).or_insert(next);
-            self.items.push(Item { id, program });
+            let icon = known
+                .remove(&program.id)
+                .filter(|old| old.program.icon == program.icon && old.program.name == program.name)
+                .and_then(|old| old.icon);
+            let unknown = Known {
+                name: program.name.clone(),
+                ..Known::default()
+            };
+            self.items.push(Item {
+                id,
+                program,
+                icon,
+                unknown,
+            });
         }
+        self.places = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(place, i)| (i.id, place))
+            .collect();
         self.unread = listed.unread;
+        self.cut = listed.cut;
+        self.narrow();
+    }
+
+    fn news(&mut self, news: News<Listed, Known>) {
+        match news {
+            News::Rows(listed) => self.rows(listed),
+            News::Detail(i, icon) => {
+                if let Some(item) = self.items.get_mut(i) {
+                    item.icon = Some(icon);
+                }
+            }
+        }
+    }
+
+    /// Works out what is shown, and the line above it.
+    fn narrow(&mut self) {
+        self.searched = self.search.clone();
+        self.shown = self.found();
+        self.summary = self.count();
         self.table.changed();
     }
 
@@ -82,9 +141,7 @@ impl State {
         };
         let (news, stands) = reading.look(Instant::now());
         for n in news {
-            if let News::Rows(listed) = n {
-                self.rows(listed);
-            }
+            self.news(n);
         }
         self.stands = Some(stands);
         if stands == Stands::Reading {
@@ -114,7 +171,7 @@ impl State {
 
     /// The state `MCL_TOOLS_DEMO` asks for.
     fn made_up(&mut self, which: &str) {
-        let mut listed = demo::uninstall();
+        let (mut listed, icons) = demo::uninstall();
         let mut stands = Stands::Done;
         match which {
             "search" => self.search = "example".into(),
@@ -122,7 +179,7 @@ impl State {
             "none" => listed.programs.clear(),
             "unread" => {
                 listed.programs.clear();
-                listed.unread = vec!["HKLM", "HKCU"];
+                listed.unread = vec!["HKLM".into(), "HKCU".into()];
             }
             "reading" => {
                 listed.programs.clear();
@@ -139,15 +196,22 @@ impl State {
             _ => {}
         }
         self.rows(listed);
+        for (i, icon) in icons.into_iter().enumerate() {
+            self.news(News::Detail(i, icon));
+        }
         self.stands = Some(stands);
     }
 
     fn program(&self, id: usize) -> Option<&Program> {
-        self.items.iter().find(|i| i.id == id).map(|i| &i.program)
+        self.item(id).map(|i| &i.program)
+    }
+
+    fn item(&self, id: usize) -> Option<&Item> {
+        self.items.get(*self.places.get(&id)?)
     }
 
     /// The programs the search box lets through: every word of it in the name or the publisher.
-    fn shown(&self) -> Vec<usize> {
+    fn found(&self) -> Vec<usize> {
         let search = self.search.to_lowercase();
         let words: Vec<&str> = search.split_whitespace().collect();
         self.items
@@ -162,8 +226,8 @@ impl State {
     }
 
     /// Said in place of the rows when there are none.
-    fn message(&self, shown: usize) -> Option<&'static str> {
-        if shown > 0 {
+    fn message(&self) -> Option<&'static str> {
+        if !self.shown.is_empty() {
             return None;
         }
         if !self.items.is_empty() {
@@ -180,14 +244,22 @@ impl State {
 
     /// The line above the list: how many programs are shown and what they take together, with how
     /// many of them say it.
-    fn summary(&self, shown: &[usize]) -> String {
-        if self.items.is_empty() {
-            let mut s = String::from("Installed programs");
-            if !self.unread.is_empty() {
-                s += &format!(". Not read: {}", self.unread.join(", "));
-            }
-            return s;
+    fn count(&self) -> String {
+        let mut s = self.programs();
+        if !self.unread.is_empty() {
+            s += &format!(". Not read: {}", self.unread.join(", "));
         }
+        if !self.cut.is_empty() {
+            s += &format!(". Only the first 5,000 of: {}", self.cut.join(", "));
+        }
+        s
+    }
+
+    fn programs(&self) -> String {
+        if self.items.is_empty() {
+            return "Installed programs".into();
+        }
+        let shown = &self.shown;
         let programs = |n: usize| match n {
             1 => "1 program".to_string(),
             n => format!("{n} programs"),
@@ -207,22 +279,29 @@ impl State {
                 s += &format!(" in the {} that give a size", sizes.len());
             }
         }
-        if !self.unread.is_empty() {
-            s += &format!(". Not read: {}", self.unread.join(", "));
-        }
         s
     }
 }
 
 /// The reading itself, on its own thread.
-fn read(tell: &dyn Fn(News<Listed, ()>) -> bool) {
+fn read(tell: &dyn Fn(News<Listed, Known>) -> bool) {
     #[cfg(windows)]
     {
-        let listed = crate::tools::uninstall::programs(&crate::win32::programs::ThisPc);
+        use crate::tools::uninstall;
+        let pc = crate::win32::programs::ThisPc;
+        let listed = uninstall::programs(&pc);
         for place in &listed.unread {
             tracing::warn!("Uninstall: {place} couldn't be read");
         }
-        tell(News::Rows(listed));
+        let programs = listed.programs.clone();
+        if !tell(News::Rows(listed)) {
+            return;
+        }
+        for (i, p) in programs.iter().enumerate() {
+            if !tell(News::Detail(i, uninstall::icon(p, &pc))) {
+                return;
+            }
+        }
     }
     // Only Windows has these places.
     #[cfg(not(windows))]
@@ -297,7 +376,13 @@ impl Rows for State {
     }
 
     fn icon(&self, id: usize) -> Option<&Known> {
-        self.program(id).map(|p| &p.icon)
+        let item = self.item(id)?;
+        match &item.icon {
+            Some(icon) => Some(icon),
+            // Its own icon comes in a moment.
+            None if self.stands == Some(Stands::Reading) => None,
+            None => Some(&item.unknown),
+        }
     }
 }
 
@@ -305,8 +390,9 @@ impl Rows for State {
 pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
     st.update(ui);
     let p = Place::new(r);
-    let shown = st.shown();
-    let frame = parts::page(ui, r, "uninstall", &st.summary(&shown));
+    let frame = parts::page(ui, r, "uninstall", &st.summary);
+    let message = st.message();
+    let shown = std::mem::take(&mut st.shown);
     let table = Table {
         id: Id::unique("tools-uninstall"),
         label: "Installed programs",
@@ -316,7 +402,7 @@ pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
         cols: &COLS,
         ids: &shown,
         levels: &[],
-        message: st.message(shown.len()),
+        message,
         menu: &[Command::Copy],
         take_keys: false,
         dev: "uninstall",
@@ -325,6 +411,7 @@ pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
     let mut own = std::mem::take(&mut st.table);
     table::show(ui, &table, st, &mut own);
     st.table = own;
+    st.shown = shown;
 
     let buttons = [
         ("Uninstall", 103.0),
@@ -335,6 +422,10 @@ pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
     parts::off(ui, r, &buttons, OFF);
     let field = Rect::from_min_size(pos2(p.right(879.0), p.y(278.0)), vec2(116.0, 23.0));
     search(ui, field, &mut st.search);
+    if st.search != st.searched {
+        st.narrow();
+        ui.ctx().request_repaint();
+    }
     parts::aside(ui, r, 314.0, OFF);
     parts::aside(ui, r, 370.0, STORE);
 }
@@ -355,16 +446,19 @@ fn search(ui: &mut Ui, r: Rect, s: &mut String) {
         .id(Id::unique("uninstall-search"))
         .font(crate::widgets::font(12.0))
         .frame(egui::Frame::NONE)
-        .hint_text("Search")
         .text_color(c.panel_text)
         .background_color(c.content_bg)
         .char_limit(200)
         .desired_width(field.width());
     let resp = ui.put(field, edit);
-    if resp.has_focus() || resp.lost_focus() {
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
-            s.clear();
-        }
+    if s.is_empty() {
+        // Drawn here: egui's own hint is too faint to read in the dark theme.
+        let at = field.min + vec2(0.0, 1.0);
+        text::draw(ui, at, "Search", text::UI, c.panel_dim, c.content_bg);
+    }
+    let ours = resp.has_focus() || resp.lost_focus();
+    if ours && ui.input(|i| i.key_pressed(Key::Escape)) {
+        s.clear();
     }
     ui.ctx()
         .accesskit_node_builder(resp.id, |b| b.set_label("Search the installed programs"));
