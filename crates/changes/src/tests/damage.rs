@@ -453,3 +453,13 @@ fn a_newer_formats_lines_are_never_read_as_ours() {
         }
     }
 }
+
+/// A line with a right checksum and the highest number there is: damage like any other.
+#[test]
+fn a_line_with_the_highest_number_is_damage() {
+    let env = three_held();
+    let count = lines(&env).len();
+    let last = crate::journal::line(u64::MAX, r#"{"t":"purged","batch":1,"seq":1,"time":0}"#);
+    write(&env, &[&bytes(&env)[..], last.as_bytes()].concat());
+    assert_eq!(damaged_line(&env), count + 1);
+}
