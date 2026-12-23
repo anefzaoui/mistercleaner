@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use super::super::command::{self, Line};
-use super::super::{Found, Hive, Pc, is_misread, local_file};
+use super::super::{Found, Hive, Pc, file_to_start};
 use super::{Program, UNINSTALL, Values, product, program};
 
 /// The endings of what is started. A shortcut or a console file would lead to something else again.
@@ -63,7 +63,7 @@ pub enum Cant {
     Unread,
     Elsewhere,
     Online,
-    /// Its path has a part that Windows takes for another name.
+    /// Its path has a name that Windows takes for another, and which is meant can't be told.
     Misread,
     /// The entry names no program.
     NoProgram,
@@ -112,6 +112,7 @@ impl From<Found> for Cant {
             Found::Unread => Cant::Unread,
             Found::Elsewhere => Cant::Elsewhere,
             Found::Online => Cant::Online,
+            Found::Misread => Cant::Misread,
             Found::TooLong => Cant::TooLong,
             Found::File(_) | Found::Folder | Found::NoFile => Cant::NoProgram,
         }
@@ -137,7 +138,7 @@ pub fn start(p: &Program, here: Here, pc: &dyn Pc) -> Result<Start, Cant> {
     // Windows' installer is told the product, not what the entry says: that often opens "change".
     if v.number("WindowsInstaller") == Some(1) && product(key).is_some() {
         let installer = here.windows.join("System32").join("msiexec.exe");
-        return match local_file(&installer, pc) {
+        return match file_to_start(&installer, pc) {
             Found::File(file) => Ok(started(file, format!("/X{key}"))),
             other => Err(other.into()),
         };
@@ -151,9 +152,6 @@ pub fn start(p: &Program, here: Here, pc: &dyn Pc) -> Result<Start, Cant> {
         Line::Several => return Err(Cant::Several),
         Line::Not(found) => return Err(found.into()),
     };
-    if file.iter().skip(2).any(is_misread) {
-        return Err(Cant::Misread);
-    }
     let ending = file.extension().unwrap_or_default();
     if !STARTED.iter().any(|e| ending.eq_ignore_ascii_case(e)) {
         return Err(Cant::NoProgram);

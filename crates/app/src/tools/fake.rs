@@ -216,6 +216,10 @@ impl Pc for FakePc {
         self.note(path);
         self.at.get(&opens(path)).cloned().unwrap_or(Look::Nothing)
     }
+    fn look_whole(&self, path: &Path) -> Look {
+        self.note(path);
+        self.at.get(&low(path)).cloned().unwrap_or(Look::Nothing)
+    }
     fn names_in(&self, dir: &Path) -> Result<Vec<String>, String> {
         self.note(dir);
         let under = format!("{}\\", low(dir));

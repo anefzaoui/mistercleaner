@@ -367,7 +367,7 @@ fn why(found: &Found) -> Option<&'static str> {
         Found::Missing => Some("file not found"),
         Found::NoSuchName => Some("no program of this name found"),
         Found::Folder => Some("a folder"),
-        Found::Unread => Some("couldn't be read"),
+        Found::Unread | Found::Misread => Some("couldn't be read"),
         Found::Elsewhere => Some("not on this PC's drives, not looked at"),
         Found::Online => Some("kept online only, not opened"),
         Found::NoFile => Some("names no file"),

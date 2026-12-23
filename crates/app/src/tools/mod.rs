@@ -96,6 +96,8 @@ pub trait Pc: System {
     fn keys(&self, hive: Hive, key: &str) -> Result<Vec<String>, String>;
     /// What is at `path`. Asked only of paths [`is_local`] allows, one part at a time.
     fn look(&self, path: &Path) -> Look;
+    /// The same of the name to the letter: a dot or a space at its end isn't dropped.
+    fn look_whole(&self, path: &Path) -> Look;
     /// The names of what is in a folder of this PC.
     fn names_in(&self, dir: &Path) -> Result<Vec<String>, String>;
     /// A file's bytes, when there are at most `cap`.
@@ -124,6 +126,9 @@ pub enum Found {
     Elsewhere,
     /// Kept online only: not opened.
     Online,
+    /// Its path has a name that Windows takes for another, and which is meant can't be told
+    /// ([`file_to_start`] only).
+    Misread,
     /// No file is named.
     NoFile,
     /// Longer than any command line: not looked at.
@@ -137,25 +142,43 @@ const MOST_LINKS: usize = 8;
 /// link's target is judged as `path` was before anything there is asked: so no link leads to
 /// another computer.
 pub fn local_file(path: &Path, pc: &dyn Pc) -> Found {
-    resolve(path, pc, false)
+    resolve(path, pc, Want::File)
+}
+
+/// [`local_file`] for a file that is to be started: the path it gives is the one Windows opens,
+/// with nothing in it that Windows reads as something else. A folder is often written with a dot
+/// at its end that Windows dropped when it was made (`Example Inc.`): it is dropped here as well,
+/// but only when surely no folder has the name to the letter. The file's own name isn't touched:
+/// one that Windows takes for another is [`Found::Misread`].
+pub fn file_to_start(path: &Path, pc: &dyn Pc) -> Found {
+    resolve(path, pc, Want::Start)
 }
 
 /// The folder at `path`, when it is on this PC, judged as [`local_file`] judges a file.
 pub fn local_dir(path: &Path, pc: &dyn Pc) -> Option<PathBuf> {
-    match resolve(path, pc, true) {
+    match resolve(path, pc, Want::Folder) {
         Found::File(dir) => Some(dir),
         _ => None,
     }
 }
 
-/// [`local_file`], or with `folder` the same for a folder.
-fn resolve(path: &Path, pc: &dyn Pc, folder: bool) -> Found {
+/// What a path is resolved for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Want {
+    File,
+    Folder,
+    /// A file, by a path that says what Windows opens.
+    Start,
+}
+
+/// [`local_file`], [`local_dir`] and [`file_to_start`].
+fn resolve(path: &Path, pc: &dyn Pc, want: Want) -> Found {
     let mut path = path.to_path_buf();
     for _ in 0..=MOST_LINKS {
         if !is_local(&path, pc) || path.components().any(|c| is_device(c.as_os_str())) {
             return Found::Elsewhere;
         }
-        match walk(&path, pc, folder) {
+        match walk(&path, pc, want) {
             Step::Is(found) => return found,
             Step::Link(to) => path = to,
         }
@@ -193,7 +216,29 @@ enum Step {
     Link(PathBuf),
 }
 
-fn walk(path: &Path, pc: &dyn Pc, folder: bool) -> Step {
+/// `name` in `dir` without the dots and spaces that Windows drops at its end; none when something
+/// has the name to the letter or may have it, or when nothing is left.
+fn dropped(dir: &Path, name: &std::ffi::OsStr, pc: &dyn Pc) -> Option<String> {
+    if pc.look_whole(&dir.join(name)) != Look::Nothing {
+        return None;
+    }
+    let text = name.to_str()?.trim_end_matches(['.', ' ']);
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// What a path to start whose own name, the last of `at`, Windows takes for another is. No file
+/// with it or without its dots: then it is only the start of a longer path, cut at a blank.
+fn misread(at: &Path, pc: &dyn Pc) -> Found {
+    let none = |l: Look| matches!(l, Look::Nothing | Look::Dir);
+    if none(pc.look(at)) && none(pc.look_whole(at)) {
+        Found::Missing
+    } else {
+        Found::Misread
+    }
+}
+
+fn walk(path: &Path, pc: &dyn Pc, want: Want) -> Step {
+    let folder = want == Want::Folder;
     // `..` is taken off the text first, as Windows does it.
     let mut parts: Vec<&std::ffi::OsStr> = Vec::new();
     let mut at = PathBuf::new();
@@ -209,8 +254,18 @@ fn walk(path: &Path, pc: &dyn Pc, folder: bool) -> Step {
     }
     for (i, part) in parts.iter().enumerate() {
         let from = at.clone();
-        at.push(part);
         let last = i + 1 == parts.len();
+        if want == Want::Start && is_misread(part) {
+            if last {
+                return Step::Is(misread(&at.join(part), pc));
+            }
+            match dropped(&at, part, pc) {
+                Some(name) => at.push(name),
+                None => return Step::Is(Found::Misread),
+            }
+        } else {
+            at.push(part);
+        }
         match pc.look(&at) {
             Look::Dir if !last => {}
             Look::Dir if folder => return Step::Is(Found::File(at)),

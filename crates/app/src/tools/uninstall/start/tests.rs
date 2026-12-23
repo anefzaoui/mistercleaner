@@ -130,26 +130,100 @@ fn what_cant_be_started_says_why() {
     assert_eq!(command_of(&long), Err(Cant::TooLong));
 }
 
-/// Windows starts `un ins.exe` for `un ins.exe.`: which of the two is meant can't be told, and the
-/// path on the screen would be another than the one that starts.
+/// `Example Inc.` is a common way to write a folder that Windows made without the dot: the path
+/// shown and started is the one Windows opens.
 #[test]
-fn a_path_windows_takes_for_another_is_never_started() {
-    let port = pc().file(r"C:\Program Files\Example\com1.exe");
-    let there = |pc: FakePc, command| command_of(&entry(pc, Hive::Machine, "x", command));
+fn a_folder_written_with_a_dot_goes_by_the_name_it_has() {
+    let there = |pc: FakePc, command| {
+        let pc = entry(pc, Hive::Machine, "x", command);
+        let got = start(&listed(&pc), here(None), &pc)?;
+        assert!(
+            got.command()
+                .starts_with(&format!("\"{}\"", got.file.display()))
+        );
+        assert_eq!(Some(got.folder.as_path()), got.file.parent());
+        Ok(got.command())
+    };
+    let want = r#""C:\Program Files\Example\un ins.exe" /S _?=C:\a. b"#;
+    // Each with a folder that would have the name to the letter.
+    for (command, odd) in [
+        (
+            r#""C:\Program Files\Example.\un ins.exe" /S _?=C:\a. b"#,
+            r"C:\Program Files\Example.",
+        ),
+        (
+            r#""C:\Program Files \Example. .\un ins.exe" /S _?=C:\a. b"#,
+            r"C:\Program Files ",
+        ),
+        (
+            r#""C:\Program Files \Example. .\un ins.exe" /S _?=C:\a. b"#,
+            r"C:\Program Files\Example. .",
+        ),
+        (
+            r"C:\Program Files.\Example\un ins /S _?=C:\a. b",
+            r"C:\Program Files.",
+        ),
+    ] {
+        assert_eq!(there(pc(), command).as_deref(), Ok(want), "{command}");
+        // It is there as well, or may be: which one is meant can't be told.
+        assert_eq!(
+            there(pc().dir(odd), command),
+            Err(Cant::Misread),
+            "both: {command}"
+        );
+        assert_eq!(
+            there(pc().denied(odd), command),
+            Err(Cant::Misread),
+            "not known: {command}"
+        );
+    }
+    // Behind a link too.
+    let link = || pc().link(r"C:\Short", r"C:\Program Files\Example.");
+    let command = r#""C:\Short\un ins.exe" /S"#;
+    let want = r#""C:\Program Files\Example\un ins.exe" /S"#;
+    assert_eq!(there(link(), command).as_deref(), Ok(want));
+    let both = link().dir(r"C:\Program Files\Example.");
+    assert_eq!(there(both, command), Err(Cant::Misread));
+    // A name that is the start of a longer one isn't the program's.
+    let long = pc().file(r"C:\Program Files\Example Inc. Tools\un.exe");
+    let command = r"C:\Program Files\Example Inc. Tools\un.exe /S";
+    let want = r#""C:\Program Files\Example Inc. Tools\un.exe" /S"#;
+    assert_eq!(there(long, command).as_deref(), Ok(want));
+}
+
+/// Windows starts `un ins.exe` for `un ins.exe.`, and opens the port for `com1.exe`.
+#[test]
+fn a_program_whose_own_name_is_misread_is_never_started() {
+    fn there(pc: FakePc, command: &str) -> Result<String, Cant> {
+        command_of(&entry(pc, Hive::Machine, "x", command))
+    }
     for command in [
         r#""C:\Program Files\Example\un ins.exe." /S"#,
         r"C:\Program Files\Example\un ins.exe. /S",
-        r#""C:\Program Files\Example.\un ins.exe" /S"#,
-        r#""C:\Program Files \Example\un ins.exe" /S"#,
+        r"C:\Program Files\Example\un ins.exe.",
     ] {
         assert_eq!(there(pc(), command), Err(Cant::Misread), "{command}");
+        let only = pc().file(r"C:\Program Files\Example\un ins.exe.");
+        assert_eq!(there(only, command), Err(Cant::Misread), "{command}");
     }
-    let command = r#""C:\Program Files\Example\com1.exe" /S"#;
-    assert_eq!(there(port, command), Err(Cant::Elsewhere));
-    // Behind a link too: what counts is the program at its end.
-    let link = pc().link(r"C:\Short", r"C:\Program Files\Example.");
-    let got = there(link, r#""C:\Short\un ins.exe" /S"#);
-    assert_eq!(got, Err(Cant::Misread));
+    for port in [
+        r"C:\Program Files\Example\com1.exe",
+        r"C:\Example\com1.a\un.exe",
+    ] {
+        let command = format!("\"{port}\" /S");
+        assert_eq!(there(pc().file(port), &command), Err(Cant::Elsewhere));
+    }
+}
+
+/// With an administrator's rights the path that is started is judged, not the one written.
+#[test]
+fn the_rules_for_an_administrators_rights_see_the_path_that_starts() {
+    let command = r#""C:\Program Files\Example.\un ins.exe" /S"#;
+    let pc = entry(pc(), Hive::Machine, "x", command);
+    let whole = Path::new(r"C:\Program Files\Example\un ins.exe");
+    let safe = |p: &Path| p == whole;
+    let got = start(&listed(&pc), here(Some(&safe)), &pc).unwrap();
+    assert_eq!(got.file, whole);
 }
 
 /// Each reason in its own words: beside the button they are all that is seen.
