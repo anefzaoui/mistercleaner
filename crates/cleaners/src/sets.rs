@@ -26,7 +26,7 @@
 //! (Firefox: `parent.lock`, nsProfileLock.cpp; Chromium: `lockfile`, process_singleton_win.cc).
 //! So does every other file there: in a cache one file tells where the others are (Chromium's
 //! `index` and `data_*`, net/disk_cache/blockfile/disk_format.h), and a cache nobody has open now
-//! may be opened next.
+//! may be opened next. A `lockfile` counts only where a Chromium browser keeps its profiles.
 //! Where that can't tell, the set stays: a program built on Chromium may never make a `lockfile`,
 //! so that none is there counts as closed only in a `User Data` folder, where Chrome's code does.
 
@@ -342,7 +342,9 @@ impl Sorter<'_> {
     fn is_lock_file(&mut self, path: &Path) -> bool {
         match folded_name(path).as_str() {
             "parent.lock" => true,
-            "lockfile" => path.parent().is_some_and(|dir| self.is_chromium(dir)),
+            "lockfile" => path
+                .parent()
+                .is_some_and(|dir| self.is_chromium(dir) || self.has_preferences(dir)),
             _ => false,
         }
     }
@@ -351,6 +353,11 @@ impl Sorter<'_> {
     /// `User Data` is the name that Chrome's own code gives it.
     fn is_chromium(&mut self, dir: &Path) -> bool {
         folded_name(dir) == "user data" || self.there(&dir.join("Local State"))
+    }
+
+    /// Whether `dir` is a Chromium profile or holds the first one, by the settings in it.
+    fn has_preferences(&mut self, dir: &Path) -> bool {
+        self.there(&dir.join("Preferences")) || self.there(&dir.join(r"Default\Preferences"))
     }
 
     /// The browser that the files of `dir` belong to, if any.
@@ -386,7 +393,9 @@ impl Sorter<'_> {
             profile |= self.there(&dir.join("Preferences"));
             let lock = dir.join("lockfile");
             let there = self.there(&lock);
-            if there || self.is_chromium(dir) {
+            // Another program's file of that name says nothing about a browser.
+            let own = there && (profile || self.has_preferences(dir));
+            if own || self.is_chromium(dir) {
                 // Only Chrome's own code is known to make one: elsewhere its absence says nothing.
                 browser.no_lockfile |= !there && folded_name(dir) != "user data";
                 browser.locks.push(lock);

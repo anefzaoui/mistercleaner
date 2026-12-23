@@ -734,6 +734,47 @@ fn firefoxs_cache_stays_when_no_lock_file_of_its_profile_is_found() {
 }
 
 #[test]
+fn a_lockfile_counts_only_where_a_chromium_browser_keeps_its_profiles() {
+    // Another program's file of that name, in a folder above: held or not, it says nothing.
+    let (db, file) = (r"Local\X\App\a.db", r"Local\X\App\a.tmp");
+    let made = format!("{db}=sqlite");
+    for lock in [r"Local\X\lockfile", r"Local\lockfile", "lockfile"] {
+        let mut p = Place::new(&[&made, file, lock]);
+        for held in [false, true] {
+            if held {
+                p.held.insert(p.at(lock));
+            }
+            assert!(p.only_set(&[db]).locks.is_empty(), "{lock}, held: {held}");
+            assert_eq!(p.told(&[file]), [format!("one {file}")]);
+            assert_eq!(p.told(&[lock]), [format!("one {lock}")]);
+        }
+    }
+    // Above a browser it doesn't count beside the browser's own.
+    let history = r"Local\B\User Data\Default\History";
+    let mut p = Place::new(&[&format!("{history}=sqlite"), r"Local\lockfile"]);
+    p.held.insert(p.at(r"Local\lockfile"));
+    let own = p.at(r"Local\B\User Data\lockfile");
+    assert_eq!(p.only_set(&[history]).locks, [own]);
+    // A profile's `Preferences` shows the browser, wherever the listed file lies.
+    for (preferences, file) in [
+        (r"B\Default\Preferences", r"B\Default\Cache\a1_0"),
+        (r"B\Work\Preferences", r"B\Work\Cache\a1_0"),
+        (r"B\Default\Preferences", r"B\ShaderCache\a1_0"),
+        (r"B\Preferences", r"B\Cache\a1_0"),
+    ] {
+        let lock = r"B\lockfile";
+        let mut p = Place::new(&[preferences, file, lock]);
+        assert_eq!(p.only_set(&[file]).locks, [p.at(lock)], "{file}");
+        p.held.insert(p.at(lock));
+        assert_eq!(p.told(&[file]), [format!("stay {file}: BrowserOpen")]);
+    }
+    for preferences in [r"B\Default\Preferences", r"B\Preferences"] {
+        let p = Place::new(&[preferences, r"B\lockfile"]);
+        assert_eq!(p.told(&[r"B\lockfile"]), [r"stay B\lockfile: LockFile"]);
+    }
+}
+
+#[test]
 fn a_database_of_any_size_is_known_in_a_browsers_profile() {
     let mut p = Place::new(&[r"p\parent.lock", r"p\cut.sqlite", r"p\small"]);
     let db = p.at(r"p\cut.sqlite");
