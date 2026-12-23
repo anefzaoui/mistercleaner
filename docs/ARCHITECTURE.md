@@ -832,8 +832,9 @@ read.
 that nobody has a file open proves nothing. A set inside a browser's profile names the profile's
 lock file, and stays while it is held or can't be judged: Firefox's `parent.lock`, which stays on
 disk and can't be opened while Firefox runs, and Chromium's `lockfile`, there only while it runs. It
-has to be looked at again right before the move. The lock files themselves always stay. A `lockfile`
-counts only where a Chromium browser keeps its profiles: a folder named `User Data`, or one with a
+has to be looked at again right before the move. The lock files themselves stay where they are
+recognised. One that isn't (its folder has no `Local State`, and its only profile isn't named `Default`)
+is held while the browser runs, and only a leftover after. A `lockfile` counts only where a Chromium browser keeps its profiles: a folder named `User Data`, or one with a
 `Local State`, or with a profile's `Preferences` in it, in its `Default`, or on the way to the file.
 Another program's `lockfile` in a folder above says nothing.
 
@@ -851,8 +852,8 @@ Where a lock file can't tell, the set stays:
   they stay when there is no lock file at all.
 - Firefox's `Profile Groups` lies beside `Profiles` and belongs to all of them: it names every
   profile's `parent.lock`, and stays when there is none. `profiles.ini` can name profiles elsewhere:
-  theirs count too. It stays when one of those has no `parent.lock`, isn't on a drive of this PC, or
-  when `profiles.ini` can't be read or understood.
+  theirs count too. It stays when one of those has no `parent.lock` or is a network path
+  (`\\server\...`), or when `profiles.ini` can't be read or understood.
 
 **The other files of a browser** need no other file, but they need the browser closed. In a cache
 one file tells where the others are (Chromium's `index` and `data_*` for its `f_*`, the `index` of
