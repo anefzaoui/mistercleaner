@@ -1,7 +1,7 @@
 # What a pull request adds, line by line, against the rules no reviewer should have to repeat:
 # no merge-conflict marker, no secret-shaped string or path into someone's user folder
-# (scan-for-secrets; in each of its commits and their messages too), no invisible character that changes how text
-# reads (scan-control-chars), changelog fragments in their one form, and the AI assistants' files in
+# (scan-for-secrets; in each of its commits and their messages too), no invisible character that
+# changes how text reads (scan-control-chars), changelog fragments in their one form, and the AI assistants' files in
 # step with AGENTS.md.
 # The scanners are AI Rulebook's toolbox at the commit pinned in
 # .github/actions/rulebook-toolbox; the pull request's lines are read as data.
