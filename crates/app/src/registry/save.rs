@@ -5,6 +5,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use super::Issue;
+use crate::tools::plain::plain;
 
 /// The file's name; a second one gets a number.
 const NAME: &str = "Mister Cleaner registry issues";
@@ -18,8 +19,9 @@ pub fn text(issues: &[&Issue], cells: impl Fn(&Issue) -> [String; 4]) -> String 
         out += ticked;
         for cell in cells(issue) {
             out.push('\t');
-            // An entry's text may hold anything: it stays on its line and in its column.
-            out.extend(cell.chars().map(|c| if c.is_control() { ' ' } else { c }));
+            // An entry's text may hold anything: it stays on its line, in its column, and reads
+            // as it does in the list.
+            out += &plain(&cell);
         }
         out += "\r\n";
     }

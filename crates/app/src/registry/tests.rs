@@ -162,7 +162,7 @@ fn the_list_is_saved_as_text_never_over_another_file() {
     wait(&mut scan);
     let issues: Vec<&Issue> = scan.issues.iter().collect();
     let text = save::text(&issues, |i| {
-        let odd = format!("{}\t\r\nx", i.finding.data);
+        let odd = format!("{}\t\r\n\u{202E}x", i.finding.data);
         [
             problem(i.finding.check).into(),
             odd,
@@ -179,6 +179,9 @@ fn the_list_is_saved_as_text_never_over_another_file() {
         (cells[0], cells[1], cells[4]),
         ("Yes", "Run At Startup", "me")
     );
+
+    // As the list shows it.
+    assert_eq!(cells[2], format!("{} x", scan.issues[0].finding.data));
 
     let folder = tempfile::tempdir().unwrap();
     let first = save::write(folder.path(), &text).unwrap();
