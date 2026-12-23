@@ -48,6 +48,17 @@ fn updates_turned_off_are_told_and_nothing_else_is_taken() {
     assert!(!format!("{got:?}").contains("C:"));
 }
 
+/// Custom Clean's ticks decide what is cleaned: told, never handed over.
+#[test]
+fn ticks_are_never_taken() {
+    let got = old(br#"{ "version": 1, "custom_ticks": { "winapp2/Some App": "safe" } }"#);
+    let told = Old {
+        others: true,
+        ..Old::default()
+    };
+    assert_eq!(got, Some(told));
+}
+
 /// A wrong type, or a text no setting has, loses that setting alone.
 #[test]
 fn a_setting_in_another_form_is_left_and_told() {
