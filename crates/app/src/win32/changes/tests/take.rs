@@ -483,6 +483,13 @@ fn files_marked_as_kept_in_the_cloud_or_read_only_are_never_offered() {
     set_attributes(&w.work().join("offline.tmp"), OFFLINE);
     set_attributes(&w.work().join("pinned.tmp"), PINNED);
     set_attributes(&w.work().join("kept.tmp"), READ_ONLY);
+    // Windows 7 knows nothing of the last mark: it answers that it set it and drops it, so no file
+    // there has it.
+    let marks = std::fs::metadata(w.work().join("pinned.tmp")).unwrap();
+    let pinned = marks.file_attributes() & PINNED != 0;
+    let windows = super::super::super::windows_numbers();
+    let older = windows.is_some_and(|v| v < (10, 0));
+    assert!(pinned || older, "{windows:?}");
     let engine = open(&w);
     let preview = engine.preview("Test", names.map(|n| clean(&w, n)).to_vec());
     let actions: Vec<_> = preview.items().iter().map(|i| i.action.clone()).collect();
@@ -491,7 +498,7 @@ fn files_marked_as_kept_in_the_cloud_or_read_only_are_never_offered() {
     let expected = vec![
         Action::Apply,
         cloud.clone(),
-        cloud,
+        if pinned { cloud } else { Action::Apply },
         Action::Refused(Refusal::ReadOnly),
     ];
     assert_eq!(actions, expected);
