@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::rc::Rc;
 
 use crate::analyze::{self, fold_path, kind_of, under};
@@ -406,21 +406,43 @@ impl Sorter<'_> {
         browser
     }
 
-    /// Firefox's `Profile Groups` lies beside `Profiles` and belongs to all of them.
+    /// Firefox's `Profile Groups` lies beside `Profiles` and belongs to all of them, and to those
+    /// that `profiles.ini` names elsewhere.
     fn firefox_profiles(&mut self, groups: &Path, browser: &mut Browser) {
         let Some(root) = groups.parent() else { return };
-        if !self.there(&root.join("profiles.ini")) {
+        let ini = root.join("profiles.ini");
+        if !self.there(&ini) {
             return;
         }
-        let profiles = self.read(&root.join("Profiles"));
+        let profiles = root.join("Profiles");
         let before = browser.locks.len();
-        for profile in profiles.iter().flat_map(|p| p.values()) {
+        for profile in self.read(&profiles).iter().flat_map(|p| p.values()) {
+            // One that Firefox never opened has none.
             let lock = profile.path.join("parent.lock");
             if self.there(&lock) {
                 browser.locks.push(lock);
             }
         }
         browser.unsure |= browser.locks.len() == before;
+        let named = match self.contents.head(&ini, INI + 1) {
+            Head::Bytes(b) if b.len() <= INI => profile_folders(root, &b),
+            _ => None,
+        };
+        let Some(named) = named else {
+            browser.unsure = true;
+            return;
+        };
+        for folder in named {
+            if folder.parent().map(fold_path) == Some(fold_path(&profiles)) {
+                continue;
+            }
+            let lock = folder.join("parent.lock");
+            if self.there(&lock) {
+                browser.locks.push(lock);
+            } else {
+                browser.unsure = true;
+            }
+        }
     }
 
     /// The folders that go whole or stay whole and hold `path`: the outermost ones.
@@ -770,6 +792,56 @@ impl Area {
 const SQLITE: &[u8] = b"SQLite format 3\0";
 /// As many first bytes as tell all of them.
 const HEAD: usize = 16;
+
+/// The most bytes that a `profiles.ini` is read for; Firefox's has a few hundred.
+const INI: usize = 256 * 1024;
+
+/// The profiles' folders that Firefox's `profiles.ini` in `root` names. `None`: a part of it can't
+/// be understood, or names a place that isn't on a drive of this PC.
+/// How Firefox reads it: toolkit/profile/nsToolkitProfileService.cpp.
+fn profile_folders(root: &Path, ini: &[u8]) -> Option<Vec<PathBuf>> {
+    let text = std::str::from_utf8(ini).ok()?;
+    if text.contains('\0') {
+        return None;
+    }
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    // `Path` and `IsRelative` of each section that is a profile's.
+    let mut found: Vec<(Option<&str>, Option<&str>)> = Vec::new();
+    let mut in_profile = false;
+    for line in text
+        .split(['\r', '\n'])
+        .map(|l| l.trim_start_matches([' ', '\t']))
+    {
+        if line.starts_with('[') {
+            in_profile = line.starts_with("[Profile");
+            if in_profile {
+                found.push((None, None));
+            }
+        } else if let (true, Some(profile), Some((key, value))) =
+            (in_profile, found.last_mut(), line.split_once('='))
+        {
+            match key {
+                "Path" => profile.0 = Some(value),
+                "IsRelative" => profile.1 = Some(value),
+                _ => {}
+            }
+        }
+    }
+    let mut folders = Vec::new();
+    for (path, relative) in found {
+        let path = PathBuf::from(path?.replace('/', "\\"));
+        let on_a_drive = matches!(
+            path.components().next(),
+            Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_))
+        );
+        folders.push(match relative? {
+            "1" if !path.has_root() && !on_a_drive => root.join(path),
+            "0" if path.is_absolute() && on_a_drive => path,
+            _ => return None,
+        });
+    }
+    Some(folders)
+}
 
 fn is_ese_head(head: &[u8]) -> bool {
     head.get(4..8) == Some(&0x89ab_cdef_u32.to_le_bytes())

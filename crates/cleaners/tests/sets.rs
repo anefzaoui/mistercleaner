@@ -775,6 +775,62 @@ fn a_lockfile_counts_only_where_a_chromium_browser_keeps_its_profiles() {
 }
 
 #[test]
+fn firefoxs_profile_groups_ask_the_profiles_that_lie_elsewhere() {
+    let db = r"Firefox\Profile Groups\1.sqlite";
+    let lock = r"Firefox\Profiles\x\parent.lock";
+    let inside = "[Profile0]\nName=x\nIsRelative=1\nPath=Profiles/x\n\n";
+    let place = |ini: &str, more: &[&str]| {
+        let made = format!("{db}=sqlite");
+        let p = Place::new(&[&[made.as_str(), lock, r"Firefox\profiles.ini"], more].concat());
+        let ini = ini.replace("HERE", &p.dir.path().to_string_lossy());
+        fs::write(p.at(r"Firefox\profiles.ini"), ini).unwrap();
+        p
+    };
+    let unknown = [format!("stay {db}: BrowserUnknown")];
+    // Only those in `Profiles`, each named once; lines may end as Windows' do.
+    for ini in [inside.to_string(), inside.replace('\n', "\r\n")] {
+        let p = place(&ini, &[]);
+        assert_eq!(p.only_set(&[db]).locks, [p.at(lock)]);
+    }
+    // Elsewhere, by its whole path or from the folder of `profiles.ini`.
+    let far = r"far\parent.lock";
+    for path in [
+        "IsRelative=0\nPath=HERE\\far",
+        "Path=HERE\\far\nIsRelative=0",
+        "IsRelative=1\nPath=../far",
+    ] {
+        let ini = format!("{inside}[Profile1]\nName=y\n{path}\n");
+        let mut p = place(&ini, &[far]);
+        assert_eq!(p.only_set(&[db]).locks.len(), 2, "{path}");
+        p.held
+            .extend([p.at(far), p.at(r"Firefox\..\far\parent.lock")]);
+        assert_eq!(p.told(&[db]), [format!("stay {db}: BrowserOpen")], "{path}");
+        // No lock file there, or a drive that isn't connected.
+        assert_eq!(place(&ini, &[]).told(&[db]), unknown, "{path}");
+    }
+    // What can't be understood is a doubt, and a place on another PC isn't asked.
+    for more in [
+        "[Profile1]\nPath=HERE\\far\n",
+        "[Profile1]\nIsRelative=0\nPath=far\n",
+        "[Profile1]\nIsRelative=0\nPath=\\\\server\\share\\far\n",
+        "[Profile1]\nIsRelative=1\nPath=HERE\\far\n",
+        "[Profile1]\nIsRelative=1\n",
+        "\0",
+    ] {
+        let p = place(&format!("{inside}{more}"), &[far]);
+        assert_eq!(p.told(&[db]), unknown, "{more:?}");
+    }
+    let p = place(&format!("{inside};{}", "x".repeat(1 << 20)), &[]);
+    assert_eq!(p.told(&[db]), unknown, "a file too long to be one");
+    let mut p = place(inside, &[]);
+    p.denied.insert(p.at(r"Firefox\profiles.ini"));
+    assert_eq!(p.told(&[db]), unknown);
+    p.denied.clear();
+    fs::write(p.at(r"Firefox\profiles.ini"), b"[Profile0]\nPath=\xff\n").unwrap();
+    assert_eq!(p.told(&[db]), unknown);
+}
+
+#[test]
 fn a_database_of_any_size_is_known_in_a_browsers_profile() {
     let mut p = Place::new(&[r"p\parent.lock", r"p\cut.sqlite", r"p\small"]);
     let db = p.at(r"p\cut.sqlite");
