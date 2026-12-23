@@ -294,7 +294,11 @@ fn a_sorted_column_says_so_and_the_rows_follow() {
     let (id, _) = h.named(Role::ColumnHeader, "Size");
     h.ask(Action::Click, id);
     let (_, n) = h.named(Role::ColumnHeader, "Size");
-    assert_eq!(n.description(), Some("sorted ascending"));
+    // What the column is stays said.
+    assert_eq!(
+        n.description(),
+        Some("sorted ascending. How much it holds.")
+    );
 }
 
 /// Each fact's and cell's place, through the tree's own scaling, holds the text drawn for it.

@@ -565,7 +565,7 @@ fn screen_readers_get_the_headers_their_sort_and_the_rows_in_order() {
     assert!(order.is_sorted(), "{order:?}");
     let head = h.head("Size", 0).1;
     assert_eq!(head.sort_direction(), Some(SortDirection::Ascending));
-    assert_eq!(head.description(), Some("sorted ascending"));
+    assert_eq!(head.description(), Some("sorted ascending. How big it is."));
     assert_eq!(h.head("Name", 0).1.description(), None);
     // A reader's click sorts, as the mouse's does.
     assert!(head.supports_action(Action::Click));
