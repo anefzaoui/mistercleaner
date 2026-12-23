@@ -516,7 +516,8 @@ def parse(text, ps=None):
             i = j + 1
         elif ch == "\\" and ps is not True and nxt in ("\n", "\r"):
             i += 3 if text.startswith("\r\n", i + 1) else 2
-        elif ch == "\\" and ps is not True and nxt and not (nxt.isalnum() or nxt in "._-\\*"):
+        elif ch == "\\" and ps is not True and nxt and not (nxt.isalnum() or nxt in "._-\\*") and not (
+                ps is None and word and re.match(r"[A-Za-z]:", word[0])):  # C:\out\; may end a path
             add(nxt)
             i += 2
         elif ch == "\n":

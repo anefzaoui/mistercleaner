@@ -81,6 +81,10 @@ class Refused(unittest.TestCase):
         ("cat k/.env.local", "secret-read"),
         ("Remove-Item -Recurse -Force target\\debug\\incremental", "relative-delete"),
         ("Remove-Item -Path C:\\Windows\\Temp\\x -ErrorAction SilentlyContinue", "outside-workspace"),
+        ("Get-ChildItem C:\\out\\; git stash", "stash"),  # the backslash once hid the next command
+        ("cd D:\\work\\ && git reset --hard", "discard-work"),
+        ("echo 'a > b' > scripts/check.sh", "protected-path"),
+        ('echo x >> "scripts/check.sh"', "protected-path"),
     ]
 
     def test_each_case_is_refused_by_its_rule(self):
@@ -111,6 +115,8 @@ class Allowed(unittest.TestCase):
         "pkill -P 16139", "Remove-Item Env:MDM_TOKEN -ErrorAction SilentlyContinue",
         "Remove-Item -LiteralPath '" + WS + "/a.lock' -Recurse -Force -ErrorAction SilentlyContinue",
         "if (x) { Remove-Item " + WS.replace("/", "\\") + "\\b.log }", "gh pr comment 5 --body 'this closes #4 once merged'",
+        "awk 'NR>75' " + WS + "/a.log", "grep -o '<dt>[^<]*</dt>' " + WS + "/a.html",  # a > in quotes
+        "Select-String -Path a.md -Pattern '^(<<<<<<<|=======|>>>>>>>)'",
         "cat >> " + RUN + "/REVIEW.md <<'EOF'\nnotes\nEOF",  # a notes file, not the checklist
     ]
 
