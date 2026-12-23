@@ -463,3 +463,61 @@ fn a_line_with_the_highest_number_is_damage() {
     write(&env, &[&bytes(&env)[..], last.as_bytes()].concat());
     assert_eq!(damaged_line(&env), count + 1);
 }
+
+/// Spoils the first line that has `text` in it.
+fn lose(env: &Env, text: &str) {
+    let mut all = lines(env);
+    let at = all
+        .iter()
+        .position(|l| String::from_utf8_lossy(l).contains(text))
+        .expect("the line");
+    spoil(&mut all[at]);
+    write(env, &all.concat());
+}
+
+/// Whose batch it was isn't known any more: the person can still have everything back that is told
+/// without knowing it. What is each account's own registry isn't.
+#[test]
+fn what_isnt_an_accounts_own_goes_back_though_the_account_is_lost() {
+    let env = Env::new();
+    let (log, traces, mine) = (
+        p(r"D:\Logs\app.log"),
+        hklm(r"SOFTWARE\Traces"),
+        hkcu(r"Software\App"),
+    );
+    env.fake.put_file(&log, 9);
+    env.fake.put_value(&traces, "v", RegValue::dword(1));
+    env.fake.put_value(&mine, "seen", RegValue::dword(1));
+    let mut engine = env.open();
+    let changes = vec![
+        Change::Truncate {
+            path: log.clone(),
+            root: None,
+        },
+        Change::DeleteKey {
+            key: traces.clone(),
+        },
+        Change::DeleteValue {
+            key: mine.clone(),
+            name: "seen".to_owned(),
+        },
+    ];
+    assert_eq!(run(&mut engine, changes).done, vec![1, 2, 3]);
+    drop(engine);
+    lose(&env, "\"t\":\"batch\"");
+    let mut engine = repaired(&env);
+    for seq in [1, 2, 3] {
+        let undo = engine.undo_change(1, seq, UndoOptions::default());
+        assert_eq!(undo, Err(UndoError::OtherAccount), "{seq}");
+    }
+    let force = UndoOptions { force: true };
+    engine.undo_change(1, 1, force).expect("the emptied file");
+    assert_eq!(env.fake.file(&log).expect("the file").size, 9);
+    engine.undo_change(1, 2, force).expect("the computer's key");
+    assert!(env.fake.key_exists(&traces));
+    assert_eq!(
+        engine.undo_change(1, 3, force),
+        Err(UndoError::OtherAccount)
+    );
+    assert_eq!(env.fake.value(&mine, "seen"), None);
+}
