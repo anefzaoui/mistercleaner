@@ -159,6 +159,24 @@ pub fn text(input: &Input, homes: &Homes) -> String {
                 let _ = writeln!(s, "It answered again later.");
             }
         }
+        Kind::Crash if input.notes.exception_lost.is_some() => {
+            let stacks = if input.analysis.is_some() {
+                " The stacks below could."
+            } else {
+                ""
+            };
+            let _ = writeln!(
+                s,
+                "What kind of crash it was isn't known: its own record couldn't be read.{stacks}"
+            );
+        }
+        // The snapshot read alone, without the monitor's word for it.
+        Kind::Crash if record_lost(input) => {
+            let _ = writeln!(
+                s,
+                "This snapshot has no record of the crash itself: neither what kind it was nor which thread it was in."
+            );
+        }
         Kind::Crash => {
             if let Some(a) = input.analysis {
                 let _ = writeln!(
@@ -175,6 +193,13 @@ pub fn text(input: &Input, homes: &Homes) -> String {
                 "Mister Cleaner ended without closing normally, and no crash was caught (it may have been ended from outside, or the system stopped it)."
             );
         }
+    }
+    // A crash can come during a freeze, whose report this then stays.
+    if kind != Kind::Crash && input.notes.exception_lost.is_some() {
+        let _ = writeln!(
+            s,
+            "The record sent with this report couldn't be read: if Mister Cleaner also crashed, how isn't known."
+        );
     }
     let _ = writeln!(s);
 
@@ -219,7 +244,9 @@ pub fn text(input: &Input, homes: &Homes) -> String {
         let _ = writeln!(s, "Installed with: {}", ss.install);
         let _ = writeln!(s, "System: {} ({})", ss.os_version, ss.arch);
         let _ = writeln!(s, "Language: {}", ss.language);
-        let _ = writeln!(s, "Theme: {}", if ss.dark { "dark" } else { "light" });
+        if let Some(dark) = ss.dark {
+            let _ = writeln!(s, "Theme: {}", if dark { "dark" } else { "light" });
+        }
         let _ = writeln!(s, "Program: {}", ss.exe);
         if let Ok(now) = chrono::DateTime::parse_from_rfc3339(&input.time)
             && ss.started > 0
@@ -333,7 +360,7 @@ impl Made {
             return None;
         }
         let a = self.analysis.as_ref()?;
-        a.thread(a.requesting?)
+        a.thread(a.requesting.or(self.notes.exception_lost)?)
     }
 }
 
@@ -663,6 +690,11 @@ pub fn description(kind: Kind, notes: &Notes) -> &'static str {
 /// already filed for it): the kind and the first of Mister Cleaner's own functions on the stack
 /// that matters ("freeze in mistercleaner::registry::scan").
 pub fn signature(kind: Kind, input: &Input) -> String {
+    // Without its record a crash's stack starts in the crash handler, the same for all of them: no
+    // place to file it under.
+    if kind == Kind::Crash && record_lost(input) {
+        return "crash without its record".to_owned();
+    }
     let main_module = main_module(input);
     // The freeze ended before the snapshot: its stack says nothing about it, and without this
     // every such report would be filed under the start-up function that runs the event loop.
@@ -702,6 +734,11 @@ pub fn signature(kind: Kind, input: &Input) -> String {
             .unwrap_or_else(|| "unknown".to_owned()),
     };
     format!("{} in {place}", kind.word())
+}
+
+/// The crash's own record is missing: the monitor says so, or the snapshot has none.
+fn record_lost(input: &Input) -> bool {
+    input.notes.exception_lost.is_some() || input.analysis.is_some_and(|a| a.reason.is_none())
 }
 
 /// The program's own module (the dump's first).
@@ -868,7 +905,7 @@ fn key_thread<'a>(kind: Kind, input: &Input<'a>) -> Option<&'a Thread> {
     if kind == Kind::Freeze {
         return window_thread(a, input.notes.freeze.as_ref()?);
     }
-    a.thread(a.requesting?)
+    a.thread(a.requesting.or(input.notes.exception_lost)?)
 }
 
 /// A freeze's window thread in its dump: by its id, or the first when it is the main thread.
