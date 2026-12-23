@@ -3,7 +3,7 @@
 
 use egui::{
     Align2, Color32, CornerRadius, FontFamily, FontId, Rect, Response, Sense, Stroke, StrokeKind,
-    Ui, pos2, vec2,
+    Ui, WidgetInfo, pos2, vec2,
 };
 
 use crate::metrics as m;
@@ -27,8 +27,14 @@ pub fn button(ui: &mut Ui, r: Rect, label: &str, primary: bool, enabled: bool) -
         r,
         ui.scope_id()
             .with(("btn", label, r.min.x as i32, r.min.y as i32)),
-        Sense::click(),
+        // One that is off takes no click, and the Tab key passes it.
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
     );
+    resp.widget_info(|| WidgetInfo::labeled(egui::accesskit::Role::Button, enabled, label));
     let t = theme::get();
     let (bg, fg, border) = match (primary, enabled) {
         (_, false) => (t.button_off_bg, t.text_dim, t.border),
