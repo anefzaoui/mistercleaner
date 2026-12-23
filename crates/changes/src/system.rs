@@ -469,6 +469,8 @@ pub trait System {
     /// 2. It must be what the preview saw in everything an [`OnDisk`] holds, at its place by its real path,
     ///    and its rights the ones in the journal (`security`, when given). Anything else is
     ///    [`ErrorKind::Changed`].
+    ///    Its extra streams are opened alone too, until it has moved: one that a program has open is
+    ///    [`ErrorKind::InUse`], and a list of them that can't be read is an error.
     /// 3. It is moved into the folder of `to` as [`System::move_path`] says (`into`, no link on
     ///    the way, nothing written over).
     /// 4. With `lock`, it gets these rights; then its names are counted again, and one that has

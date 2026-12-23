@@ -1724,7 +1724,9 @@ impl System for Probe {
             Some(own) if lock == Some(HELD_SECURITY) => Some(own.as_str()),
             _ => lock,
         };
-        self.sys.take_file(from, to, seen, security, into, lock)
+        let taken = self.sys.take_file(from, to, seen, security, into, lock);
+        self.before("take_file is done", to);
+        taken
     }
     fn move_path(
         &mut self,

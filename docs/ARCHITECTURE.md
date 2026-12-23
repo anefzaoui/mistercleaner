@@ -286,7 +286,7 @@ journalled with its old value, and can be undone (#18).
 | Change | Old state kept | Undo |
 |---|---|---|
 | `SetValue`, `DeleteValue` (registry) | the value's raw type and bytes, or "missing"; the keys a write created | exact: the bytes written back, created keys removed again when empty |
-| `DeleteKey` | the whole key, exported (values, subkeys, SDDL) to the holding area, with a hash | exact: imported back |
+| `DeleteKey` | the whole key, exported (values, subkeys, SDDL) to the holding area, with a hash; it goes only if that is still what the preview saw, looked at when it is saved and again right before | exact: imported back |
 | `Remove` (file or folder), `RemoveEmptyFolder` | kind, size, write time; the item itself in the holding area | exact until the holding area is purged: moved back |
 | `Truncate` (empty a file in place) | size, write time; a copy of the content in the holding area | exact until purged: the copy written back into the same file |
 | `ServiceStart` | the start type (delayed included) | exact |
@@ -436,7 +436,12 @@ system says of it (`System::look`: its id, names, size, three times and the time
 one that is read-only or kept in the cloud, before anything else opens it. `System::take_file` then does
 everything through one handle: the file is opened alone, so one that any program has open stays, and
 without waiting for a program that holds a lock on it; it is compared whole with what the preview saw,
-its rights with the ones the journal has; it is moved, locked, and its names are counted again. A folder
+its rights with the ones the journal has; its extra streams are opened alone too, and kept open while it
+moves (a program can have only one of those open); it is moved, locked, and its names are counted again.
+A file whose streams can't be listed or opened stays. A program can also close a file and keep it mapped
+in its memory: one that can write there keeps the file where it is, one that only reads doesn't (it goes
+on reading what it had). A program that opens its file anew for each write, and has it closed at that
+moment, isn't seen; nor is one that has a stream open only for its attributes. A folder
 to clean and what a tweak removes are still moved in three steps, each checked against the file id.
 
 Only what is on the holding area's volume is taken: a move there is a
@@ -445,7 +450,8 @@ holding folder per volume is for later). A held item is for administrators only 
 (`HELD_SECURITY`): its own security descriptor is kept in its step and put back before it moves
 back. One that can't be locked down goes back where it was; if that fails too it stays held, the
 journal says it isn't locked, and each start tries again. An undo that can't move it back locks it
-again. A file with other names (hard links) isn't locked: they share its rights. An empty folder is
+again. A file with other names (hard links) isn't locked: they share its rights; one that got another
+name while it was locked gets its own back, at the next start if the PC stopped in between. An empty folder is
 listed on its own handle before it moves and again once it is held: a file made in it on the way
 sends it back. `Engine::orphaned` lists the batch folders a set-aside journal left, and
 `Engine::purge_orphaned` deletes one when a person says so. A purge deletes by handle, checked
