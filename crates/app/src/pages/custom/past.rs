@@ -58,7 +58,7 @@ impl Confirm {
             .iter()
             .filter(|p| cleans.contains(&p.clean) && p.state.deletable())
             .collect();
-        let all = sum(held.iter().copied());
+        let all = sum(held.iter().copied(), words::deletable);
         all.any().then(|| {
             Confirm::new(
                 Doing::DeleteForGood(held.iter().map(|p| p.clean).collect()),
