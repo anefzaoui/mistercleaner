@@ -277,7 +277,7 @@ journalled with its old value, and can be undone (#18).
 | Change | Old state kept | Undo |
 |---|---|---|
 | `SetValue`, `DeleteValue` (registry) | the value's raw type and bytes, or "missing"; the keys a write created | exact: the bytes written back, created keys removed again when empty |
-| `DeleteKey` | the whole key, exported (values, subkeys, SDDL) to the holding area, with a hash | exact: imported back |
+| `DeleteKey` | the whole key, exported (values, subkeys, SDDL) to the holding area, with a hash; it goes only if that is still what the preview saw, looked at when it is saved and again right before | exact: imported back |
 | `Remove` (file or folder), `RemoveEmptyFolder` | kind, size, write time; the item itself in the holding area | exact until the holding area is purged: moved back |
 | `Truncate` (empty a file in place) | size, write time; a copy of the content in the holding area | exact until purged: the copy written back into the same file |
 | `ServiceStart` | the start type (delayed included) | exact |
