@@ -189,7 +189,7 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
   - 📋 The Windows versions of each item confirmed; the features the catalog missed worked through
 - 🔄 Apps ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
   - ✅ The Debloat section in the sidebar, and its Apps page: this account's Store apps by group, each with its icon, publisher, version, date and size, with a search (it only shows them)
-  - 📋 Removing them, previewed and with a way back; stopping apps from coming back
+  - 📋 Removing them, previewed, each saying whether and how it can come back; stopping apps from coming back
   - 📋 Edge, OneDrive and old Teams where they aren't Store apps
 - 📋 Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
 - 📋 Privacy; AI features, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
