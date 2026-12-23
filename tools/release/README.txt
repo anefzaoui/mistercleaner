@@ -9,11 +9,12 @@ START IT
 It is made for Windows 7 (with Service Pack 1) to Windows 11. There are two zips: "x64" for 64-bit
 Windows and "x86" for 32-bit Windows. This one is {bits}-bit.
 
-WINDOWS WILL WARN YOU
+WINDOWS MAY WARN YOU
 This version isn't signed yet, so Windows can't tell who made it, and it is right to warn you.
 {warnings}
-Before you go on, compare the zip's SHA-256 with the one given beside the download. In a Command
-Prompt:  certutil -hashfile <the zip> SHA256
+The only place we give it out is {where}
+Before you go on, compare the zip's SHA-256 with the one given there. In a Command Prompt:
+certutil -hashfile <the zip> SHA256
 If they differ, or if you aren't sure, don't start it. If they are the same, you have the file we
 made; that is all it shows, it doesn't replace a signature. Leave your antivirus and Windows'
 protection switched on, also if they block it: tell us instead.
@@ -45,6 +46,18 @@ What is empty, or only drawn: its buttons do nothing.
   Services and Tasks, Network, Security, Taskbar and Start, File Explorer, Desktop and Input.
 - Options: Cookies, Include, Exclude, Scheduling, Smart Cleaning, Users, Updates, Advanced, Privacy,
   About.
+
+KNOWN LIMITS
+* The window needs a graphics driver with OpenGL 2.0 or later. Without one, in many virtual machines
+  and some remote sessions for example, a message says so and the program ends.
+* Everything is in English.
+* Analyze stops at a limit when there is very much to look at. The page then says so and marks the
+  items it didn't finish: tick fewer of them and analyze again.
+* On Windows 7, a copy started as administrator from an ordinary folder makes no crash reports. A bar
+  in the window says so. Start it normally instead.
+* Of the screen readers, only Narrator was tried, and only in part. If you use one, we would like to
+  hear how it goes.
+{known}
 
 WHAT WAS TESTED
 {tested}
