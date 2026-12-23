@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::hives::Hives;
 use crate::journal::{
-    BatchView, End, Found, Journal, JournalError, Record, RestorePointRecord, Status, Step,
+    BatchView, Damage, End, Found, Journal, JournalError, Record, RestorePointRecord, Status, Step,
     StepView, fold,
 };
 use crate::model::{
@@ -704,6 +704,8 @@ pub struct Recovery {
     pub found: Vec<(u64, u32, Found)>,
     /// Batches the crash cut, now ended as interrupted.
     pub interrupted: Vec<u64>,
+    /// What [`Engine::open_damaged`] had to leave out.
+    pub damage: Option<Damage>,
 }
 
 /// Where the system stands for a change, compared with its step.
@@ -731,6 +733,16 @@ pub struct Engine<S: System> {
 }
 
 impl<S: System> Engine<S> {
+    /// [`Engine::open`] for a damaged journal ([`JournalError::Corrupt`]), when the person asked
+    /// for it: from its good lines, the damaged file kept beside it ([`Recovery::damage`]). What
+    /// is held is found by its file id, whatever the lines that are left say of it, and nothing is
+    /// deleted, not even what a purge was about to. A batch whose first line was lost has no
+    /// account: its files go back only with [`UndoOptions::force`]. A held item whose own line
+    /// was lost is in [`Engine::stray_items`].
+    pub fn open_damaged(sys: S, config: Config) -> Result<(Engine<S>, Recovery), EngineError> {
+        Engine::open_with(sys, config, true)
+    }
+
     /// Opens the journal in `config.dir` (holding it locked while the engine lives), replays it,
     /// and settles what a crash cut: each change with an intent and no outcome is looked at on
     /// the system and its outcome appended.
@@ -1975,18 +1987,6 @@ impl<S: System> Engine<S> {
 
     // ---- Recovery ----
 
-    fn recover(&mut self) -> Result<Recovery, EngineError> {
-        let mut recovery = Recovery::default();
-        let this = &*self;
-        let cut: Vec<(u64, u32, Status, Step)> = this
-            .batches
-            .values()
-            .flat_map(|b| {
-                b.steps
-                    .values()
-                    .filter(move |s| {
-                        matches!(
-                            s.status,
     /// What the journal says of a change after lines of it were lost ([`Engine::open_damaged`]):
     /// a file is held when it is found in the holding area by its id, and nothing is deleted.
     fn settle_doubtful(&mut self, recovery: &mut Recovery) -> Result<(), EngineError> {
@@ -2036,9 +2036,21 @@ impl<S: System> Engine<S> {
         Ok(())
     }
 
+    fn recover(&mut self) -> Result<Recovery, EngineError> {
+        let mut recovery = Recovery::default();
+        self.settle_doubtful(&mut recovery)?;
+        let this = &*self;
+        let cut: Vec<(u64, u32, Status, Step)> = this
+            .batches
+            .values()
+            .flat_map(|b| {
+                b.steps
+                    .values()
+                    .filter(move |s| {
+                        matches!(
+                            s.status,
                             Status::Pending | Status::Undoing | Status::Purging
                         ) && (b.account.is_none()
-        self.settle_doubtful(&mut recovery)?;
                             || !this.foreign(b, &s.step, s.status == Status::Purging))
                     })
                     .map(|s| (b.id, s.seq, s.status.clone(), s.step.clone()))
@@ -2127,6 +2139,7 @@ impl<S: System> Engine<S> {
     /// Whether a step was another account's: everything in the person's own journal, and an entry
     /// of `HKCU` in the administrators', where it would name this account's. What is held of
     /// the latter is deleted all the same (`deleting`).
+    /// A batch whose account isn't known counts as another's.
     fn foreign(&self, batch: &BatchView, step: &Step, deleting: bool) -> bool {
         let Some(account) = &batch.account else {
             return true;
@@ -2139,7 +2152,6 @@ impl<S: System> Engine<S> {
                         .key()
                         .is_some_and(|k| k.root == RegRoot::CurrentUser))
     }
-    /// A batch whose account isn't known counts as another's.
 
     // ---- Undo ----
 
@@ -2703,18 +2715,6 @@ impl<S: System> Engine<S> {
         found
     }
 
-    /// Deletes an orphaned batch folder ([`Engine::orphaned`]) and everything in it, for good:
-    /// through [`System::delete_tree`], with the folder's identity read right before (no step
-    /// pins one). A batch the journal owns is refused ([`ErrorKind::Invalid`]): its items go by
-    /// [`Engine::purge`].
-    pub fn purge_orphaned(&mut self, batch: u64) -> SysResult<()> {
-        if self.batches.contains_key(&batch) {
-            return Err(SysError::new(
-                ErrorKind::Invalid,
-                "the journal owns this batch: purge it",
-            ));
-        }
-        let dir = self.holding.join(format!("b{batch}"));
     /// What lies in the folder of a batch the journal knows, but belongs to none of its changes
     /// (their lines were lost): its batch, and where it is. Shown, never touched.
     pub fn stray_items(&self) -> Vec<(u64, PathBuf)> {
@@ -2739,6 +2739,18 @@ impl<S: System> Engine<S> {
         found
     }
 
+    /// Deletes an orphaned batch folder ([`Engine::orphaned`]) and everything in it, for good:
+    /// through [`System::delete_tree`], with the folder's identity read right before (no step
+    /// pins one). A batch the journal owns is refused ([`ErrorKind::Invalid`]): its items go by
+    /// [`Engine::purge`].
+    pub fn purge_orphaned(&mut self, batch: u64) -> SysResult<()> {
+        if self.batches.contains_key(&batch) {
+            return Err(SysError::new(
+                ErrorKind::Invalid,
+                "the journal owns this batch: purge it",
+            ));
+        }
+        let dir = self.holding.join(format!("b{batch}"));
         if let Some(id) = self.sys.file_id(&dir)? {
             self.sys.delete_tree(&dir, id)?;
         }
@@ -2923,6 +2935,14 @@ impl IdCache {
 }
 
 impl FileId {
+    /// Whether two ids, read at different times, are one file's.
+    pub fn same(&self, other: &FileId) -> bool {
+        // Windows 7 has the low half of a volume's number only.
+        let short = self.volume >> 32 == 0 || other.volume >> 32 == 0;
+        self.id == other.id
+            && (self.volume == other.volume || short && self.volume as u32 == other.volume as u32)
+    }
+
     fn key(&self) -> (u64, u128) {
         (self.volume, self.id)
     }
@@ -2935,14 +2955,6 @@ enum Prep {
     /// This change's undo couldn't be saved: it alone is left as it is.
     Skip(Left, String),
 }
-    /// Whether two ids, read at different times, are one file's.
-    pub fn same(&self, other: &FileId) -> bool {
-        // Windows 7 has the low half of a volume's number only.
-        let short = self.volume >> 32 == 0 || other.volume >> 32 == 0;
-        self.id == other.id
-            && (self.volume == other.volume || short && self.volume as u32 == other.volume as u32)
-    }
-
 
 /// What [`Engine::apply`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
