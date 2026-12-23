@@ -1960,13 +1960,25 @@ pub fn holding(home: &Path) -> PathBuf {
 /// `%ProgramData%` as Windows gives it (`SHGetFolderPathW(CSIDL_COMMON_APPDATA)`, read from the
 /// machine's settings, never from the environment, which the account's programs can set).
 pub(super) fn program_data() -> SysResult<PathBuf> {
-    use windows_sys::Win32::UI::Shell::{CSIDL_COMMON_APPDATA, SHGetFolderPathW};
+    use windows_sys::Win32::UI::Shell::CSIDL_COMMON_APPDATA;
+    shell_folder(CSIDL_COMMON_APPDATA, "%ProgramData%")
+}
+
+/// The account's `AppData\Local` as Windows gives it, never from the environment.
+fn local_app_data() -> SysResult<PathBuf> {
+    use windows_sys::Win32::UI::Shell::CSIDL_LOCAL_APPDATA;
+    shell_folder(CSIDL_LOCAL_APPDATA, r"AppData\Local")
+}
+
+/// One of Windows' own folders by its number; `name` is for the error.
+fn shell_folder(number: u32, name: &str) -> SysResult<PathBuf> {
+    use windows_sys::Win32::UI::Shell::SHGetFolderPathW;
     let mut buf = [0u16; 260];
     // SAFETY: `buf` holds MAX_PATH characters, as the call needs; no window or token.
     let hr = unsafe {
         SHGetFolderPathW(
             std::ptr::null_mut(),
-            CSIDL_COMMON_APPDATA as i32,
+            number as i32,
             std::ptr::null_mut(),
             0,
             buf.as_mut_ptr(),
@@ -1974,7 +1986,8 @@ pub(super) fn program_data() -> SysResult<PathBuf> {
     };
     if hr < 0 {
         return Err(
-            SysError::new(ErrorKind::Other, "%ProgramData% wasn't given").with_code(i64::from(hr)),
+            SysError::new(ErrorKind::Other, format!("{name} wasn't given"))
+                .with_code(i64::from(hr)),
         );
     }
     let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
@@ -2758,6 +2771,9 @@ pub struct Win32System {
     /// The engine's folder and every folder above it, held open without delete sharing.
     held: Vec<OwnedHandle>,
     rules: Rules,
+    /// Where the checks of the person's own folder start: their `AppData\Local`, asked of
+    /// Windows each time, when none (tests: a folder of their own).
+    person_top: Option<PathBuf>,
     /// The program run as the restore point helper: this one.
     helper: Option<Program>,
 }
@@ -2773,7 +2789,17 @@ impl Win32System {
         Win32System {
             held: Vec::new(),
             rules: Rules::default(),
+            person_top: None,
             helper: Some(Program::Own),
+        }
+    }
+
+    /// One whose person's folder is checked from `top` on (tests: a folder of their own).
+    #[cfg(test)]
+    fn with_person_top(top: &Path) -> Win32System {
+        Win32System {
+            person_top: Some(top.to_owned()),
+            ..Win32System::new()
         }
     }
 
@@ -2784,6 +2810,7 @@ impl Win32System {
         Win32System {
             held: Vec::new(),
             rules,
+            person_top: None,
             helper: Some(Program::Own),
         }
     }
@@ -3019,7 +3046,7 @@ fn secure_walk(parts: &Parts, rules: &Rules) -> Result<Vec<OwnedHandle>, NotSecu
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND};
     let top = Parts::of(&rules.top()?)?;
     if top.names.is_empty() || !within(parts, &top) || parts.names.len() == top.names.len() {
-        let why = "the engine's folder must be inside %ProgramData%";
+        let why = "the engine's folder must be inside the folder kept for it";
         return Err(NotSecure::Above(why.to_owned()));
     }
     let make = super::Descriptor::of(&rules.make)
@@ -3270,13 +3297,21 @@ impl System for Win32System {
 
     // ---- Files and folders ----
 
-    fn own_dir(&mut self, _path: &Path) -> SysResult<()> {
-        // Its walk comes with the removal of files (#19): until then the person's own engine
-        // doesn't open.
-        Err(SysError::new(
-            ErrorKind::Unsupported,
-            "the account's own changes aren't supported yet",
-        ))
+    fn own_dir(&mut self, path: &Path) -> SysResult<()> {
+        // The same walk, but the account is trusted too, and it starts in its profile: its other
+        // programs can change what is there anyway, other people can't.
+        let sid = self.user_sid()?;
+        let rules = Rules {
+            top: Some(match &self.person_top {
+                Some(top) => top.clone(),
+                None => local_app_data()?,
+            }),
+            make: format!("O:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"),
+            trusted: vec![sid],
+        };
+        let held = secure_walk(&Parts::of(path)?, &rules)?;
+        self.held.extend(held);
+        Ok(())
     }
 
     fn raised(&self) -> SysResult<bool> {
