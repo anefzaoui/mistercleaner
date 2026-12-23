@@ -682,6 +682,7 @@ fn item(program: &str, loses: &str, files: u64, bytes: u64) -> Planned {
             bytes,
             ..Counts::default()
         },
+        added: 0,
     }
 }
 
@@ -754,7 +755,10 @@ fn looked(state: State, closed: bool) -> Looked {
                 item("Firefox", "Firefox history", 2, 8 << 20),
                 item("Firefox", "", 20, 80 << 20),
                 item("Google Chrome", "Chrome history", 4, 20 << 20),
-                item("Google Chrome", "Chrome cookies", 2, 4 << 20),
+                Planned {
+                    added: 1,
+                    ..item("Google Chrome", "Chrome cookies", 2, 4 << 20)
+                },
                 item("Microsoft Edge", "Edge history", 3, 12 << 20),
                 item("Microsoft Edge", "Edge cookies", 2, 4 << 20),
                 item("", "Recent documents", 45, 1 << 20),

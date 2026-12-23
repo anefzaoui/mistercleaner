@@ -17,7 +17,7 @@ page offers and mentions no deletion; `MCL_CLEAN_DELETES=1` shows a development 
 - The number in the title and on the button is what will be tried, and "You lose" comes from the
   same plan. What stays is in neither.
 - Everything the person loses is named, never "and 4 more". The box scrolls for it.
-- Keeping is chosen first in every question; no answer is remembered. With "Delete them now" the title
+- Keeping is chosen first in every question, also after "Look again"; no answer is remembered. With "Delete them now" the title
   and the button say "Delete 412 files", and nothing in the box promises a backup.
 - Registry entries are counted wherever files are: "0 files" never stands alone when entries changed.
 - "Freed" is said only of files that are deleted. Kept files are "kept": no space is free yet.
@@ -63,6 +63,7 @@ The window behind it is dimmed. It is closed in the same frame as its answer.
 | You lose | everything, by its name |
 | Stays | one for each running program, with its files and their size; "Look again" makes the question new |
 | Stays | one for each reason, four at most, "and 2 more reasons" opens the rest |
+| Also | files that no item listed and that go all the same, as they belong to a database: Analyze doesn't count them |
 | Later | more files than can be kept at once: how many go now |
 | Later | the look ended before it had seen everything: there may be more |
 | Also | registry entries, whose backup is kept |
