@@ -3,14 +3,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::hives::Hives;
 use crate::journal::{
     BatchView, Damage, End, Found, Journal, JournalError, Record, RestorePointRecord, Status, Step,
-    StepView, fold, unseen,
+    StepView, fold, is_full, put, unseen,
 };
 use crate::model::{
     BatchKind, Change, Exclusions, PackageInfo, PathInfo, Pos, RegKey, RegRoot, RegTree, State,
@@ -231,7 +231,7 @@ impl From<&Refusal> for Left {
 
 /// Windows' ways to say that the drive, or the account's share of it, is full:
 /// `ERROR_HANDLE_DISK_FULL`, `ERROR_DISK_FULL`, `ERROR_DISK_QUOTA_EXCEEDED`.
-const FULL: [i64; 3] = [39, 112, 1295];
+pub(crate) const FULL: [i64; 3] = [39, 112, 1295];
 
 /// A held item that isn't deleted, and why a person has to look at it: only the very file or
 /// folder that was confirmed goes, a folder only while it is empty. None for an error that a later
@@ -721,6 +721,9 @@ pub enum EngineError {
     /// A record couldn't be written after its change was made; the engine stops until it is
     /// opened again (which looks at the system and completes the journal).
     Poisoned,
+    /// The journal's drive is full, its spare room used up. What couldn't be written down wasn't
+    /// begun, or is settled when the engine is opened again.
+    Full,
     /// Other batches took the room since the preview ([`MOST_FILES`]): nothing was started, and a
     /// new preview says what fits now.
     NoRoom,
@@ -758,6 +761,9 @@ impl fmt::Display for EngineError {
                 f,
                 "another program is using the change journal's folder; try again in a moment ({e})"
             ),
+            EngineError::Full => f.write_str(
+                "the drive is full: Mister Cleaner changes nothing until there is some room on it",
+            ),
             EngineError::Poisoned => f.write_str(
                 "the change journal couldn't be written; Mister Cleaner needs to start again \
                  before it changes anything",
@@ -774,13 +780,16 @@ impl std::error::Error for EngineError {}
 
 impl From<JournalError> for EngineError {
     fn from(e: JournalError) -> EngineError {
-        EngineError::Journal(e)
+        match e {
+            JournalError::Io(e) if is_full(&e) => EngineError::Full,
+            e => EngineError::Journal(e),
+        }
     }
 }
 
 impl From<io::Error> for EngineError {
     fn from(e: io::Error) -> EngineError {
-        EngineError::Journal(JournalError::Io(e))
+        JournalError::Io(e).into()
     }
 }
 
@@ -1062,6 +1071,7 @@ impl<S: System> Engine<S> {
         }
         engine.journal.take_off_cut()?;
         let mut recovery = engine.recover()?;
+        engine.journal.keep_spare();
         for (batch, seq, found) in engine.settle_apps()? {
             // Told once, as what it is now.
             recovery.found.retain(|f| (f.0, f.1) != (batch, seq));
@@ -1135,12 +1145,25 @@ impl<S: System> Engine<S> {
     /// the engine: a record may be cut short on the disk, and nothing is written after it until
     /// the engine is opened again (which drops the cut line and looks at the system).
     fn append_all(&mut self, records: Vec<Record>) -> Result<(), EngineError> {
+        let wrote = self.append_intents(records, true);
+        // What they tell of is done, and isn't written down.
+        self.poisoned |= wrote.is_err();
+        wrote
+    }
+
+    /// [`Engine::append_all`] for what isn't begun yet: when the drive is full nothing was written and
+    /// nothing is begun, so the engine goes on. `spare`: they may use the room kept for the journal,
+    /// which only what makes room again may (an undo, a deletion for good).
+    fn append_intents(&mut self, records: Vec<Record>, spare: bool) -> Result<(), EngineError> {
         if self.poisoned {
             return Err(EngineError::Poisoned);
         }
-        if let Err(e) = self.journal.append_all(&records) {
+        if let Err(e) = self.journal.append_all(&records, spare) {
+            tracing::error!(error = %e.error.kind(), full = e.full, "change journal write failed");
+            if e.full {
+                return Err(EngineError::Full);
+            }
             self.poisoned = true;
-            tracing::error!(error = %e.kind(), "change journal write failed");
             return Err(EngineError::Poisoned);
         }
         for r in &records {
@@ -1671,6 +1694,7 @@ impl<S: System> Engine<S> {
         if files.count() > self.room() {
             return Err(EngineError::NoRoom);
         }
+        self.journal.keep_spare();
         let mut batch = self.batches.keys().next_back().map_or(1, |b| b + 1);
         // The batch's folder in the holding area, made now: a number whose folder is already
         // there (left by batches of a journal lost since) is taken, and nothing is written over.
@@ -1683,7 +1707,7 @@ impl<S: System> Engine<S> {
         }
         report.batch = Some(batch);
         let time = self.now();
-        self.append(Record::Batch {
+        let first = Record::Batch {
             batch,
             time,
             title: preview.title.clone(),
@@ -1693,7 +1717,14 @@ impl<S: System> Engine<S> {
             account: self.hives.account().to_owned(),
             run: preview.run,
             at_once: preview.at_once,
-        })?;
+        };
+        if let Err(e) = self.append_intents(vec![first], false) {
+            if matches!(e, EngineError::Full) {
+                // Empty: the batch never was.
+                let _ = fs::remove_dir(self.holding.join(format!("b{batch}")));
+            }
+            return Err(e);
+        }
         tracing::info!(batch, summary = %preview.summary(), "change batch starts");
 
         // None on the person's side: that takes an administrator.
@@ -1807,7 +1838,22 @@ impl<S: System> Engine<S> {
                 }
             }
             // 2. Their intents reach the disk before any of them is made.
-            self.append_all(before)?;
+            if let Err(e) = self.append_intents(before, false) {
+                let EngineError::Full = e else {
+                    return Err(e);
+                };
+                // None of the chunk is begun: the batch ends here, and what it made stays to undo.
+                for (seq, step, _) in &steps {
+                    if let (Change::DeleteKey { .. }, Some(copy)) =
+                        (&step.change, self.held((batch, *seq), step))
+                    {
+                        let _ = fs::remove_file(copy);
+                    }
+                }
+                let at = steps.first().map_or(chunk[0].seq, |(seq, ..)| *seq);
+                halted = Some((at, e.to_string()));
+                break;
+            }
             // 3. Made in order; their outcomes reach the disk together.
             let mut after = Vec::new();
             // The saved copy of each key to remove.
@@ -3091,7 +3137,7 @@ impl<S: System> Engine<S> {
                 Err(e) => results.push(Some(e)),
             }
         }
-        if let Err(e) = self.append_all(intents) {
+        if let Err(e) = self.append_intents(intents, true) {
             for (i, _) in plans {
                 results[i] = Some(UndoError::Journal(e.to_string()));
             }
@@ -3732,7 +3778,7 @@ impl<S: System> Engine<S> {
                 }
             }
             // From here on these changes can't be undone, whatever happens next.
-            self.append_all(intents)?;
+            self.append_intents(intents, true)?;
             let mut after = Vec::new();
             for (batch, seq, _, step) in chunk {
                 let _one = progress.one();
@@ -3785,6 +3831,7 @@ impl<S: System> Engine<S> {
             let rewritten = self.compact().is_ok();
             report.still_told = !rewritten || told.iter().any(|at| self.step(at.0, at.1).is_some());
         }
+        self.journal.keep_spare();
         tracing::info!(
             purged = report.purged.len(),
             kept = report.kept.len(),
@@ -4403,10 +4450,15 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         ));
     }
     let tmp = path.with_extension("tmp");
-    {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
+    let written = fs::File::create(&tmp)
+        .and_then(|mut f| {
+            put(&mut f, bytes)?;
+            f.sync_all()
+        })
+        .and_then(|()| fs::rename(&tmp, path));
+    if written.is_err() {
+        // Nobody would take it away: its batch's folder would never be empty.
+        let _ = fs::remove_file(&tmp);
     }
-    fs::rename(&tmp, path)
+    written
 }

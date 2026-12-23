@@ -887,8 +887,11 @@ changes. A set can't lie on two volumes: its files are
 in one folder, or in folders side by side, and no link is followed.
 
 **A full drive.** A rename copies nothing, so a set needs no room for its size. The journal does
-need room, on the engine's own drive: when the intents can't be written, nothing has moved, and the
-batch stops with "the drive is full". When a rename fails because the holding folder can't grow,
+need room, on the engine's own drive: when the intents can't be written, what was written of them is
+taken off again, nothing has moved, and the batch stops with "the drive is full" (`EngineError::Full`
+when none of it was begun). An undo and a deletion for good, which make room, and the start after a crash
+need a few lines too: the journal keeps 1 MB for them (`journal.spare`), gives it up when Windows says that
+the drive is full, and keeps what is left of it again. A clean never uses it for what it is about to do. When a rename fails because the holding folder can't grow,
 2 applies: going back needs next to no room. When an outcome
 can't be written after its move, the engine stops, and 3 settles the set at the next start. The
 page must not promise free space for what is only held: it comes with the purge.

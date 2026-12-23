@@ -39,7 +39,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::engine::{Left, digest};
+use crate::engine::{FULL, Left, digest};
 use crate::model::{BatchKind, Change, Exclusions, RegKey, State};
 use crate::progress::CancelledPoint;
 use crate::system::RestorePoint;
@@ -422,6 +422,80 @@ pub(crate) fn unseen(found: &mut Vec<Damage>, record: &Record) {
 /// Where a rewritten journal is written before it takes the journal's place.
 const NEW: &str = "journal.jsonl.new";
 
+/// Room the journal keeps for itself, given up when the drive is full: without a few lines of it, what is
+/// held could be neither put back nor deleted, and that is what would make room.
+const SPARE: &str = "journal.spare";
+/// More than a cut write saved aside and the lines of several chunks take.
+const SPARE_SIZE: u64 = 1 << 20;
+
+/// Lines that couldn't be written.
+pub(crate) struct Unwritten {
+    pub(crate) error: io::Error,
+    /// The drive is full, and the journal is as it was before them.
+    pub(crate) full: bool,
+}
+
+impl From<io::Error> for Unwritten {
+    fn from(error: io::Error) -> Unwritten {
+        Unwritten { error, full: false }
+    }
+}
+
+/// Whether Windows says that the drive, or the account's share of it, is full.
+pub(crate) fn is_full(e: &io::Error) -> bool {
+    e.raw_os_error()
+        .is_some_and(|c| FULL.contains(&i64::from(c)))
+}
+
+/// Writes to a file of the journal's folder. (A test says how much room its drive has.)
+pub(crate) fn put(file: &mut File, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(test)]
+    room::take(file, bytes)?;
+    file.write_all(bytes)
+}
+
+/// A drive with only so much room for the journal's files, on this thread.
+#[cfg(test)]
+pub(crate) mod room {
+    use std::cell::Cell;
+    use std::fs::File;
+    use std::io::{self, Write};
+
+    thread_local! {
+        static LEFT: Cell<Option<u64>> = const { Cell::new(None) };
+    }
+
+    /// None: as much as there really is.
+    pub(crate) fn set(left: Option<u64>) {
+        LEFT.set(left);
+    }
+
+    pub(super) fn give(bytes: u64) {
+        LEFT.set(LEFT.get().map(|n| n + bytes));
+    }
+
+    /// Room for `bytes` more, or Windows' answer.
+    pub(super) fn grow(bytes: u64) -> io::Result<()> {
+        match LEFT.get() {
+            Some(left) if left < bytes => Err(io::Error::from_raw_os_error(112)),
+            left => {
+                LEFT.set(left.map(|n| n - bytes));
+                Ok(())
+            }
+        }
+    }
+
+    /// As [`grow`], what still fits written: a full drive cuts a write short.
+    pub(super) fn take(file: &mut File, bytes: &[u8]) -> io::Result<()> {
+        let fits = LEFT.get().unwrap_or(u64::MAX).min(bytes.len() as u64);
+        if fits < bytes.len() as u64 {
+            file.write_all(&bytes[..fits as usize])?;
+            LEFT.set(Some(0));
+        }
+        grow(bytes.len() as u64)
+    }
+}
+
 impl Journal {
     /// Opens (or starts) the journal in `dir`, what a cut write left at its end still on it (until
     /// [`Journal::take_off_cut`]), and gives each of its records to `each`, in order, as it reads it: they
@@ -447,7 +521,9 @@ impl Journal {
         };
         if read.good == 0 {
             let header = Record::Header { format: FORMAT };
-            journal.append(&header)?;
+            journal
+                .append_all(&[header.clone()], false)
+                .map_err(|e| e.error)?;
             each(header);
         }
         Ok(journal)
@@ -480,7 +556,11 @@ impl Journal {
             return Ok(());
         };
         let dir = self.path.parent().unwrap_or(Path::new(""));
-        keep(dir, "journal.cut-", ".txt", &cut.bytes)?;
+        let save = || keep(dir, "journal.cut-", ".txt", &cut.bytes);
+        match save() {
+            Err(e) if is_full(&e) && self.give_up_spare().is_some() => save()?,
+            saved => saved?,
+        };
         let f = OpenOptions::new().write(true).open(&self.path)?;
         f.set_len(cut.good_len)?;
         f.sync_all()?;
@@ -564,8 +644,11 @@ impl Journal {
                 _ => {}
             }
             let mut f = OpenOptions::new().write(true).create_new(true).open(&new)?;
-            f.write_all(&lines)?;
-            f.sync_all()?;
+            if let Err(e) = put(&mut f, &lines).and_then(|()| f.sync_all()) {
+                drop(f);
+                let _ = fs::remove_file(&new);
+                return Err(e);
+            }
         }
         // The old journal's handle goes first; the new file is appended to from here on.
         self.file = OpenOptions::new().append(true).open(&new)?;
@@ -575,20 +658,95 @@ impl Journal {
         self.file.sync_all()
     }
 
-    /// Appends one record and flushes it to the disk.
-    pub(crate) fn append(&mut self, record: &Record) -> io::Result<()> {
-        self.append_all(std::slice::from_ref(record))
-    }
-
-    /// Appends records in one write and flushes them to the disk.
-    pub(crate) fn append_all(&mut self, records: &[Record]) -> io::Result<()> {
+    /// Appends records in one write and flushes them to the disk. On a full drive what a cut write left
+    /// is taken off again, and with `spare` the room kept for this is given up and they are written
+    /// once more.
+    pub(crate) fn append_all(&mut self, records: &[Record], spare: bool) -> Result<(), Unwritten> {
         if records.is_empty() {
             return Ok(());
         }
         let lines = to_lines(self.next, records)?;
+        // Nobody else writes it: the lock is ours.
+        let end = self.file.metadata()?.len();
+        let mut wrote = self.write(&lines, end);
+        if spare
+            && matches!(&wrote, Err(e) if e.full)
+            && let Some(size) = self.give_up_spare()
+        {
+            wrote = self.write(&lines, end);
+            // What they left of it is kept again: the next lines may be no ones that make room.
+            self.keep(size.saturating_sub(lines.len() as u64 + 8192));
+        }
+        wrote?;
         self.next += records.len() as u64;
-        self.file.write_all(&lines)?;
-        self.file.sync_data()
+        Ok(())
+    }
+
+    /// Writes lines at the journal's end, `end`, and takes them off again when the drive is full.
+    fn write(&mut self, lines: &[u8], end: u64) -> Result<(), Unwritten> {
+        let Err(error) = put(&mut self.file, lines).and_then(|()| self.file.sync_data()) else {
+            return Ok(());
+        };
+        let full = is_full(&error) && self.cut_to(end).is_ok();
+        Err(Unwritten { error, full })
+    }
+
+    fn cut_to(&self, end: u64) -> io::Result<()> {
+        // The journal's own handle can only append.
+        let f = OpenOptions::new().write(true).open(&self.path)?;
+        #[cfg(test)]
+        room::give(f.metadata()?.len() - end);
+        f.set_len(end)?;
+        f.sync_all()
+    }
+
+    fn spare(&self) -> std::path::PathBuf {
+        self.path.with_file_name(SPARE)
+    }
+
+    /// Keeps the journal's spare room, or on a nearly full drive what there is of it. Without any
+    /// everything goes on as long as the drive has room.
+    pub(crate) fn keep_spare(&self) {
+        self.keep(SPARE_SIZE);
+    }
+
+    fn keep(&self, mut size: u64) {
+        let path = self.spare();
+        if fs::symlink_metadata(&path).is_ok() {
+            return;
+        }
+        while size >= SPARE_SIZE / 16 {
+            let made = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .and_then(|f| {
+                    #[cfg(test)]
+                    room::grow(size)?;
+                    f.set_len(size)
+                });
+            match made {
+                Ok(()) => return,
+                Err(e) => {
+                    let _ = fs::remove_file(&path);
+                    if !is_full(&e) {
+                        tracing::warn!(error = %e.kind(), "no spare room kept for the change journal");
+                        return;
+                    }
+                }
+            }
+            size /= 2;
+        }
+    }
+
+    /// Gives the spare room back to the drive; how much there was.
+    fn give_up_spare(&self) -> Option<u64> {
+        let size = fs::symlink_metadata(self.spare()).ok()?.len();
+        fs::remove_file(self.spare()).ok()?;
+        #[cfg(test)]
+        room::give(size);
+        tracing::warn!("the drive is full: the change journal uses its spare room");
+        Some(size)
     }
 }
 
@@ -626,8 +784,12 @@ fn keep(dir: &Path, name: &str, ending: &str, bytes: &[u8]) -> io::Result<std::p
         let to = dir.join(format!("{name}{n}{ending}"));
         match OpenOptions::new().write(true).create_new(true).open(&to) {
             Ok(mut f) => {
-                f.write_all(bytes)?;
-                f.sync_all()?;
+                if let Err(e) = put(&mut f, bytes).and_then(|()| f.sync_all()) {
+                    // Each start would leave one more.
+                    drop(f);
+                    let _ = fs::remove_file(&to);
+                    return Err(e);
+                }
                 return Ok(to);
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => n += 1,
