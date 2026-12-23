@@ -777,10 +777,10 @@ page must not promise free space for what is only held: it comes with the purge.
 that all ticked items list, and what has to stay (excluded, too recent, Mister Cleaner's own), and
 gives back sets, single files, and files that stay with the reason. A file's first bytes decide, not
 its name alone: `SQLite format 3` and a zero byte, `regf`, or `0x89abcdef` at byte 4 (ESE). It
-opens a file only when it has a side file's name beside it, lies in a browser's profile, or has a
-size a database can have (whole 512 bytes), and never one that is only in the cloud. A file that has a side file's name beside it and
-doesn't start like a database may still be one (encrypted, or empty): if all of them are listed they
-go together, else all stay. Where the main file can't be read or is only in the cloud, all stay,
+opens a file only when it has a side file's name beside it, lies in a browser's profile or beside ESE
+logs, or has a size a database can have (whole 512 bytes), and never one that is only in the cloud.
+A file that has a side file's name beside it and doesn't start like a database may still be one
+(encrypted, or empty): if all of them are listed they go together, else all stay. Where the main file can't be read or is only in the cloud, all stay,
 and so does a file by itself that can't be read.
 
 **Not while the browser is open.** A browser opens some databases only when a website needs them, so
@@ -795,7 +795,7 @@ Where a lock file can't tell, the set stays:
   folder named `User Data`, where Chrome's own code makes one; elsewhere (a folder with a `Local
   State`, or a profile with `Preferences` and nothing known above it) it says nothing.
 - Firefox's folder under `Local` has no lock file: the one of the same profile under `Roaming`
-  counts, and without it the set stays. So does any set in a folder of a `Profiles` folder.
+  counts. Any set below a folder named `Profiles` stays when neither place has a `parent.lock`.
 - IndexedDB, `Service Worker`, `File System` and a website's folder in Firefox are only a browser's:
   they stay when there is no lock file at all.
 
