@@ -273,16 +273,9 @@ impl Analyzing {
     }
 }
 
-/// Analyze on this thread: each definition once (for the first row that names it), then each
-/// row's sums.
-fn run(
-    selected: &[Selected],
-    defs: &[Item],
-    account: &Account,
-    progress: Arc<Progress>,
-    owners_out: &OnceLock<Vec<usize>>,
-) -> Result<Report, NotProtected> {
-    let started = Instant::now();
+/// The definitions of the ticked rows in the order Analyze takes them, each once, and for each the
+/// row it counts for: the first that names it.
+pub fn definitions<'a>(selected: &[Selected], defs: &'a [Item]) -> (Vec<&'a Item>, Vec<usize>) {
     let by_id: HashMap<&str, &Item> = defs.iter().map(|d| (d.id.as_str(), d)).collect();
     let mut items: Vec<&Item> = Vec::new();
     let mut owners: Vec<usize> = Vec::new();
@@ -297,6 +290,20 @@ fn run(
             }
         }
     }
+    (items, owners)
+}
+
+/// Analyze on this thread: each definition once (for the first row that names it), then each
+/// row's sums.
+fn run(
+    selected: &[Selected],
+    defs: &[Item],
+    account: &Account,
+    progress: Arc<Progress>,
+    owners_out: &OnceLock<Vec<usize>>,
+) -> Result<Report, NotProtected> {
+    let started = Instant::now();
+    let (items, owners) = definitions(selected, defs);
     let _ = owners_out.set(owners.clone());
     let options = Options {
         limits: Limits::default(),
