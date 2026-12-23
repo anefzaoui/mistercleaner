@@ -25,9 +25,9 @@ These need no reviewer's eye; CI fails with the place, the reason and the fix.
   [config](.github/pr-description.json)): a `Verified:` and a `Not verified:` line; issues named
   with allowed words only; a screenshot when the listed paths change.
 - **PR files** (`.github/workflows/pr-files.yml`), on the lines a pull request adds: merge-conflict
-  markers; secret-shaped strings and paths into a user folder, in each of its commits too (a merge
-  keeps them all); invisible characters (control, bidirectional, zero-width); changelog
-  fragments in their one form; the AI assistants' files in step with AGENTS.md.
+  markers; secret-shaped strings and paths into a user folder, in each of its commits and their
+  messages too (a merge keeps them all); invisible characters (control, bidirectional, zero-width);
+  changelog fragments in their one form; the AI assistants' files in step with AGENTS.md.
 - **CI** (`.github/workflows/ci.yml`, one required check `ci-ok`): the project's own build, lint
   and test for the areas the change touches; everything on the default branch and nightly.
 - **Docs** (`.github/workflows/docs.yml`): spelling, and links between the repository's files.

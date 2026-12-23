@@ -132,8 +132,9 @@ impl View {
 /// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied,mask,gap,open,keys` and
 /// `MCL_FACTS_SCROLL=<points>` in debug builds or with the `dev` feature): a test copy is never
 /// given real mouse or keyboard input, so these show what a click, a drag, a hover or the wheel
-/// would (`keys`: the page has the keys, on its first fact). `mask` draws every identifying value as a copy with the switch on has it, for shots
-/// that are published; `storage` gives the Storage page a made-up PC's drives
+/// would (`keys`: the page has the keys, on its first fact). `mask` draws every identifying value
+/// as a copy with the switch on has it, for shots that are published; `storage` gives the Storage
+/// page a made-up PC's drives, `bitlocker` one with a volume for each thing its BitLocker row can say
 /// (pages/storage_demo.rs).
 #[derive(Default, Clone)]
 struct Demo {

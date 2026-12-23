@@ -40,10 +40,10 @@ fn unique() -> String {
 /// A test's own registry key, `HKCU\Software\MisterCleanerTest-<unique>` (not made yet), removed
 /// with all it holds when the test ends (link keys as links, by the system under test's own
 /// walk: `RegDeleteTreeW` would follow them). It has no parent that a test removes.
-struct TestKey(RegKey);
+pub(in crate::win32) struct TestKey(pub(in crate::win32) RegKey);
 
 impl TestKey {
-    fn new() -> TestKey {
+    pub(in crate::win32) fn new() -> TestKey {
         TestKey(RegKey::new(
             RegRoot::CurrentUser,
             &format!(r"Software\MisterCleanerTest-{}", unique()),
@@ -127,7 +127,7 @@ fn sid() -> String {
 /// The rules a test's engine folder is judged by: `top` stands for `%ProgramData%`, this account
 /// is trusted (the tests don't run elevated here), new folders get full control for it, the
 /// system and the Administrators.
-fn rules(top: &Path) -> Rules {
+pub(in crate::win32) fn rules(top: &Path) -> Rules {
     let sid = sid();
     Rules {
         top: Some(top.to_owned()),
