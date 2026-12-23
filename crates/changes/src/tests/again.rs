@@ -1,0 +1,234 @@
+//! What another program writes while a batch or its undo is under way: up to 256 changes are checked
+//! together and made one after another, so each place is looked at again right before it is written.
+
+use super::*;
+use crate::fake::Op;
+use crate::system::ErrorKind;
+use crate::{HOLDING, Left, RegValue, StartType, Status, UndoError, UndoOptions};
+
+fn place(n: u32) -> RegKey {
+    hkcu(&format!(r"Software\Again{n}"))
+}
+
+fn delete(n: u32) -> Change {
+    Change::DeleteValue {
+        key: place(n),
+        name: "v".to_owned(),
+    }
+}
+
+fn set(n: u32) -> Change {
+    Change::SetValue {
+        key: place(n),
+        name: "v".to_owned(),
+        value: RegValue::dword(50),
+    }
+}
+
+fn log() -> PathBuf {
+    p(r"D:\Logs\a.log")
+}
+
+fn empty() -> Change {
+    Change::Truncate {
+        path: log(),
+        root: None,
+    }
+}
+
+/// The value `v` of place 1 and of place 2, a service, a task and a log.
+fn world() -> Env {
+    let env = Env::new();
+    for n in 1..=2 {
+        env.fake.put_value(&place(n), "v", RegValue::dword(n));
+    }
+    env.fake.put_service("Again", StartType::Manual);
+    env.fake.put_task(r"\Again", true);
+    env.fake.put_dir(&p(r"D:\Logs"));
+    env.fake.put_file(&log(), 7);
+    env
+}
+
+const NINE: u32 = 9;
+
+fn nine(f: &FakeSystem) {
+    f.put_value(&place(2), "v", RegValue::dword(NINE));
+}
+
+#[test]
+fn what_is_written_after_the_check_of_its_chunk_isnt_changed() {
+    type Scene = fn(&FakeSystem);
+    let service = Change::ServiceStart {
+        service: "Again".to_owned(),
+        start: StartType::Disabled,
+    };
+    let task = Change::Task {
+        task: r"\Again".to_owned(),
+        enabled: false,
+    };
+    let gone: Scene = |f| {
+        let mut f = f.clone();
+        f.reg_delete_value(&place(2), "v").expect("removed");
+    };
+    let scenes: [(&str, Change, Scene, Left); 6] = [
+        ("a value to delete", delete(2), nine, Left::Changed),
+        ("a value to set", set(2), nine, Left::Changed),
+        ("a value gone since", delete(2), gone, Left::Gone),
+        ("a value to set, gone since", set(2), gone, Left::Changed),
+        (
+            "a service",
+            service,
+            |f| f.put_service("Again", StartType::Automatic),
+            Left::Changed,
+        ),
+        (
+            "a task, gone and made again switched off",
+            task,
+            |f| f.put_task(r"\Again", false),
+            Left::Changed,
+        ),
+    ];
+    for (what, change, scene, why) in scenes {
+        let env = world();
+        let mut engine = env.open();
+        // Both are checked and their intents written before the first is made.
+        let preview = engine.preview("Test", vec![set(1), change]);
+        env.fake.before_op(Op::SetValue, 0, scene);
+        let report = engine.run(&preview, &mut yes).expect("runs");
+        assert_eq!(report.done, [1], "{what}");
+        assert_eq!(report.left, [(2, why)], "{what}");
+        let theirs = |f: &FakeSystem| {
+            let value = f.value(&place(2), "v");
+            (value, f.service("Again"), f.task(r"\Again"))
+        };
+        let left = theirs(&env.fake);
+        let undo = engine.undo_batch(1, UndoOptions::default());
+        assert!(undo.failed.is_empty(), "{what}: {:?}", undo.failed);
+        assert_eq!(env.fake.value(&place(1), "v"), Some(RegValue::dword(1)));
+        assert_eq!(
+            theirs(&env.fake),
+            left,
+            "{what}: theirs, after the undo too"
+        );
+    }
+}
+
+/// The copy is what the undo has: what is written to a log after it was copied is in no copy.
+#[test]
+fn a_log_written_after_its_copy_isnt_emptied() {
+    let env = world();
+    let mut engine = env.open();
+    let preview = engine.preview("Test", vec![empty()]);
+    env.fake.after_op(Op::Copy, 0, |f| f.touch(&log(), 99));
+    let report = engine.run(&preview, &mut yes).expect("runs");
+    assert_eq!(report.left, [(1, Left::Changed)]);
+    assert_eq!(env.fake.file(&log()).expect("there").size, 99);
+    let copy = env.dir().join(HOLDING).join("b1").join("1");
+    assert!(!exists(&env, &copy), "its copy is in the way of nothing");
+}
+
+/// The first of the undo is written, and by then something new is where the second goes.
+#[test]
+fn an_undo_writes_over_nothing_that_appeared_since_its_check() {
+    for made in [delete(2), set(2)] {
+        let env = world();
+        let mut engine = env.open();
+        assert_eq!(run(&mut engine, vec![made.clone(), delete(1)]).done, [1, 2]);
+        env.fake.before_op(Op::SetValue, 0, nine);
+        let undo = engine.undo_batch(1, UndoOptions::default());
+        assert_eq!(undo.undone, [(1, 2)], "{made:?}");
+        assert!(
+            matches!(undo.failed[..], [(1, 1, UndoError::Drifted(_))]),
+            "{made:?}: {:?}",
+            undo.failed
+        );
+        assert_eq!(
+            env.fake.value(&place(2), "v"),
+            Some(RegValue::dword(NINE)),
+            "{made:?}"
+        );
+        // It stands, also after a start, and only the person's own yes writes over it.
+        drop(engine);
+        let mut engine = env.open();
+        let again = engine.undo_change(1, 1, UndoOptions::default());
+        assert!(matches!(again, Err(UndoError::Drifted(_))), "{again:?}");
+        engine
+            .undo_change(1, 1, UndoOptions { force: true })
+            .expect("undone");
+        assert_eq!(env.fake.value(&place(2), "v"), Some(RegValue::dword(2)));
+    }
+}
+
+/// Even between that look and the write: Windows says whether it made the key or found one.
+#[test]
+fn a_key_made_at_the_last_moment_isnt_written_into() {
+    let env = world();
+    let mut engine = env.open();
+    let key = place(2);
+    run(&mut engine, vec![Change::DeleteKey { key: key.clone() }]);
+    env.fake.before_op(Op::ImportKey, 0, nine);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(
+        matches!(&undo.failed[..], [(1, 1, UndoError::System(e))] if e.kind == ErrorKind::AlreadyExists),
+        "{:?}",
+        undo.failed
+    );
+    assert_eq!(env.fake.value(&key, "v"), Some(RegValue::dword(NINE)));
+    // Nothing was put back, so the change stands as it was made: asked again, still not over it.
+    assert_eq!(
+        engine.batch(1).expect("there").steps[&1].status,
+        Status::Done
+    );
+    let again = engine.undo_change(1, 1, UndoOptions::default());
+    assert!(matches!(again, Err(UndoError::Drifted(_))), "{again:?}");
+    engine
+        .undo_change(1, 1, UndoOptions { force: true })
+        .expect("undone");
+    assert_eq!(env.fake.value(&key, "v"), Some(RegValue::dword(2)));
+}
+
+/// The same for a log: emptied, and written again at the last moment.
+#[test]
+fn a_log_written_at_the_last_moment_isnt_put_back_over() {
+    let env = world();
+    let mut engine = env.open();
+    run(&mut engine, vec![empty()]);
+    env.fake
+        .before_op(Op::WriteBack, 0, |f| f.touch(&log(), 99));
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(
+        matches!(&undo.failed[..], [(1, 1, UndoError::System(e))] if e.kind == ErrorKind::Changed),
+        "{:?}",
+        undo.failed
+    );
+    assert_eq!(env.fake.file(&log()).expect("there").size, 99);
+    let again = engine.undo_change(1, 1, UndoOptions::default());
+    assert!(matches!(again, Err(UndoError::Drifted(_))), "{again:?}");
+    engine
+        .undo_change(1, 1, UndoOptions { force: true })
+        .expect("undone");
+    assert_eq!(env.fake.file(&log()).expect("there").size, 7);
+}
+
+/// A file or folder goes back only where nothing is: the move itself refuses.
+#[test]
+fn a_file_made_at_the_last_moment_isnt_replaced() {
+    for force in [false, true] {
+        let env = world();
+        let mut engine = env.open();
+        run(&mut engine, vec![Change::remove(log())]);
+        env.fake.before_op(Op::Move, 0, |f| f.put_file(&log(), 99));
+        let undo = engine.undo_batch(1, UndoOptions { force });
+        assert!(
+            matches!(&undo.failed[..], [(1, 1, UndoError::System(e))] if e.kind == ErrorKind::AlreadyExists),
+            "{:?}",
+            undo.failed
+        );
+        assert_eq!(env.fake.file(&log()).expect("there").size, 99);
+        assert!(env.fake.take_away(&log()));
+        engine
+            .undo_change(1, 1, UndoOptions::default())
+            .expect("undone once its place is free");
+        assert_eq!(env.fake.file(&log()).expect("there").size, 7);
+    }
+}
