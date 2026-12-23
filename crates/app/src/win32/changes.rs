@@ -1467,10 +1467,9 @@ fn list(h: &OwnedHandle) -> SysResult<Vec<OsString>> {
 /// read-only file that way).
 fn mark_deleted(h: &OwnedHandle) -> SysResult<()> {
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_DISPOSITION_FLAG_DELETE,
-        FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
-        FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FileDispositionInfo,
-        FileDispositionInfoEx, SetFileInformationByHandle,
+        FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+        FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FileDispositionInfoEx,
+        SetFileInformationByHandle,
     };
     let ex = FILE_DISPOSITION_INFO_EX {
         Flags: FILE_DISPOSITION_FLAG_DELETE
@@ -1489,6 +1488,16 @@ fn mark_deleted(h: &OwnedHandle) -> SysResult<()> {
     {
         return Ok(());
     }
+    mark_deleted_plainly(h)
+}
+
+/// [`mark_deleted`] where Windows doesn't have the newer way: a read-only mark is put back when
+/// Windows refuses the deletion (a folder that isn't empty).
+fn mark_deleted_plainly(h: &OwnedHandle) -> SysResult<()> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_DISPOSITION_INFO, FileDispositionInfo,
+        SetFileInformationByHandle,
+    };
     let info = by_handle(h)?;
     if info.dwFileAttributes & FILE_ATTRIBUTE_READONLY != 0 {
         let left = info.dwFileAttributes & !FILE_ATTRIBUTE_READONLY;
@@ -1515,7 +1524,17 @@ fn mark_deleted(h: &OwnedHandle) -> SysResult<()> {
         )
     } == 0
     {
-        return Err(last_error("it couldn't be deleted"));
+        let refused = last_error("it couldn't be deleted");
+        if info.dwFileAttributes & FILE_ATTRIBUTE_READONLY != 0 {
+            let _ = set_basic(
+                h,
+                Basic {
+                    attributes: info.dwFileAttributes,
+                    ..Basic::default()
+                },
+            );
+        }
+        return Err(refused);
     }
     Ok(())
 }
