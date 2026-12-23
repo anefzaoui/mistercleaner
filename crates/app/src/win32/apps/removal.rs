@@ -287,6 +287,34 @@ mod tests {
         assert_eq!(wait(Duration::ZERO, || Ok(0)).unwrap(), Ended::NotYet);
     }
 
+    /// In a test machine: who is told which apps Windows keeps the files of. Only a question.
+    #[test]
+    #[ignore = "lists the machine's own apps: run in a test machine"]
+    fn vm_who_is_told_what_windows_keeps() {
+        let mut names = Vec::new();
+        let asked = ask(|m| {
+            let all = m.FindProvisionedPackages()?;
+            for n in 0..all.Size()? {
+                names.push(all.GetAt(n)?.Id()?.FamilyName()?.to_string());
+            }
+            Ok(())
+        });
+        println!(
+            "KEPT\t{:?}\t{asked:?}\t{names:?}",
+            super::super::super::is_elevated()
+        );
+    }
+
+    /// In a test machine, as another account: whether it has these apps (`MCL_VM_FAMILIES`).
+    #[test]
+    #[ignore = "asks for the machine's own apps: run in a test machine"]
+    fn vm_what_this_account_has() {
+        let families = std::env::var("MCL_VM_FAMILIES").expect("the apps' family names");
+        for family in families.split(';').filter(|f| !f.is_empty()) {
+            println!("HAS\t{family}\t{:?}", has(family));
+        }
+    }
+
     /// Reads only, of names nothing has.
     #[test]
     fn an_app_nobody_has_isnt_there() {
