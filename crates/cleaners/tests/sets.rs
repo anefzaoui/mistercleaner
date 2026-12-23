@@ -107,6 +107,17 @@ impl Place {
         let mut want: Vec<&PathBuf> = listed.iter().collect();
         want.sort();
         assert_eq!(out, want, "each listed file once");
+        // What was there at this look didn't come later: a set knows only its own files.
+        for group in &groups {
+            if let Group::Set(set) = group {
+                for path in claimed(set) {
+                    assert!(
+                        set.files.contains(&path),
+                        "{path:?} came later than {set:?}"
+                    );
+                }
+            }
+        }
         groups
     }
     /// The groups as text, sorted: `set a b`, `one a`, `stay a: Why`.
@@ -130,6 +141,23 @@ impl Place {
             other => panic!("not one set: {other:?}"),
         }
     }
+}
+
+/// What is in the set's folders now that it knows, looked for as the move does.
+fn claimed(set: &Set) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut todo = set.folders();
+    while let Some((dir, below)) = todo.pop() {
+        for entry in fs::read_dir(&dir).into_iter().flatten() {
+            let path = entry.unwrap().path();
+            if below && path.is_dir() {
+                todo.push((path, true));
+            } else if set.claims(&path) {
+                found.push(path);
+            }
+        }
+    }
+    found
 }
 
 /// Files, what is listed, what comes out.
@@ -966,6 +994,130 @@ fn a_set_names_the_folders_where_a_later_file_would_be() {
     let p = Place::new(&[r"p\parent.lock", r"p\Cache\a1"]);
     let set = p.only_set(&[r"p\Cache\a1"]);
     assert_eq!(set.folders(), [(p.at(r"p\Cache"), false)]);
+}
+
+#[test]
+fn what_a_file_that_appears_late_does_to_each_set() {
+    const TM: &str = "{016888bd-6c6f-11de-8d1d-001e0bcde3ec}.TM";
+    let blf = format!("s.dat{TM}.blf");
+    let container = format!("s.dat{TM}Container00000000000000000001.regtrans-ms");
+    let site = r"p\storage\default\https+++a.example";
+    let (meta, late_site) = (
+        format!(r"{site}\.metadata-v2"),
+        format!(r"{site}\idb\1.files\1"),
+    );
+    let worker = r"User Data\Default\Service Worker";
+    let (cached, late_worker) = (
+        format!(r"{worker}\1"),
+        format!(r"{worker}\Database\CURRENT"),
+    );
+    let idb = r"User Data\Default\IndexedDB\a.indexeddb";
+    let idb_files = ["CURRENT", "LOCK", "MANIFEST-1"].map(|f| format!(r"{idb}.leveldb\{f}"));
+    let (blob, late_log) = (
+        format!(r"{idb}.blob\1\00\2"),
+        format!(r"{idb}.leveldb\3.log"),
+    );
+    let idb_files = idb_files.each_ref().map(String::as_str);
+    // The files, their kind, what keeps the set when it appears, and what says nothing.
+    type Late<'a> = (&'a [&'a str], Kind, &'a [&'a str], &'a [&'a str]);
+    let rows: [Late; 8] = [
+        // SQLite: its journals, and Firefox's folder of large values. Not a log of the same name.
+        (
+            &["1.sqlite=sqlite"],
+            Kind::Sqlite,
+            &[
+                "1.sqlite-wal",
+                "1.sqlite-shm",
+                "1.sqlite-journal",
+                "1.sqlite-mj5C2E1A90F",
+                r"1.files\1",
+            ],
+            &[
+                "1.sqlite.log",
+                "1.sqlite.LOG1",
+                "1.sqlite.LOG2",
+                r"2.files\1",
+                "2.sqlite-wal",
+            ],
+        ),
+        // A hive: its logs, and what `group` counts to it too.
+        (
+            &["s.dat=regf", "s.dat.LOG1"],
+            Kind::Hive,
+            &["s.dat.LOG", "s.dat.LOG2", &blf, &container, "s.dat-journal"],
+            &["s.dat.txt", "t.dat.LOG1"],
+        ),
+        (
+            &[r"l\CURRENT", r"l\LOCK", r"l\MANIFEST-1"],
+            Kind::LevelDb,
+            &[r"l\000003.log", r"l\000005.ldb", r"l\MANIFEST-2"],
+            &[r"l\LOG", r"l\LOG.old"],
+        ),
+        (
+            &idb_files,
+            Kind::IndexedDb,
+            &[&blob, &late_log],
+            &[r"User Data\Default\x"],
+        ),
+        (
+            &[r"p\parent.lock", &meta],
+            Kind::FirefoxSite,
+            &[&late_site],
+            &[r"p\x"],
+        ),
+        (
+            &[&cached],
+            Kind::ChromiumStore,
+            &[&late_worker],
+            &[r"User Data\Default\x"],
+        ),
+        (
+            &["1.sqlite", "1.sqlite-wal"],
+            Kind::Unsure,
+            &["1.sqlite-shm", r"1.files\1"],
+            &["1.sqlite.log"],
+        ),
+        // No database when it was looked at; with one of these beside it, it may be one now.
+        (
+            &[r"p\parent.lock", r"p\1.sqlite"],
+            Kind::BrowserFile,
+            &[r"p\1.sqlite-wal", r"p\1.sqlite-journal", r"p\1.files\1"],
+            &[r"p\1.sqlite.log", r"p\2"],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (files, kind, keeps, nothing) in rows {
+        for (late, want) in keeps
+            .iter()
+            .map(|l| (l, true))
+            .chain(nothing.iter().map(|l| (l, false)))
+        {
+            let p = Place::new(files);
+            let listed = files
+                .iter()
+                .map(|f| f.split_once('=').map_or(*f, |(n, _)| n));
+            let listed: Vec<&str> = listed.filter(|f| !f.ends_with("parent.lock")).collect();
+            let set = p.only_set(&listed);
+            assert_eq!(set.kind, kind);
+            fs::create_dir_all(p.at(late).parent().unwrap()).unwrap();
+            fs::write(p.at(late), b"late").unwrap();
+            let later = claimed(&set).iter().any(|f| !set.files.contains(f));
+            if later != want {
+                wrong.push(format!("{kind:?}, {late}: {later}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn an_encrypted_database_with_its_large_values_beside_it_stays() {
+    // It doesn't start like one, and its journal says that it is one.
+    check(&[(
+        &["1.sqlite", "1.sqlite-wal", r"1.files\1"],
+        &["1.sqlite", "1.sqlite-wal"],
+        &["stay 1.sqlite 1.sqlite-wal: FilesBeside"],
+    )]);
 }
 
 #[test]
