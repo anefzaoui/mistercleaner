@@ -66,9 +66,10 @@ uninstall or tweak is previewed first, and has a way back wherever there can be 
 backup, a restore point, or the item's own undo; cleaned files are kept for 7 days, or until you
 free the space). It is tested in a virtual machine, never on a real PC first.
 
-Some things can't be undone by Mister Cleaner: what a program's own uninstaller does, the settings
-and sign-ins of a Store app you remove, and files you choose to delete for good. It is to say so
-before you click, every time.
+Some things can't be undone by Mister Cleaner: what a program's own uninstaller does, files you
+choose to delete for good, and a drive you wipe. A Store app you remove can at best be installed
+again, without its settings and sign-ins. Mister Cleaner is to say so before you click, every
+time.
 
 **Where it is today:** an early version. The window, its sections and their pages are in place,
 in light and dark. **Analyze** in Custom Clean lists what each ticked item would remove, System Info
