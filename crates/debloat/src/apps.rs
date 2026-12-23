@@ -384,7 +384,7 @@ mod tests {
 
     #[test]
     fn no_exact_name_is_caught_by_an_earlier_line_of_another_group() {
-        let rules = parse(TABLE).ok().expect("read above");
+        let rules = parse(TABLE).expect("read above");
         for r in rules.iter().filter(|r| !r.open_start && !r.open_end) {
             let first = rules.iter().find(|x| x.fits(&r.text)).expect("itself");
             assert_eq!(first.group, r.group, "{}", r.text);
