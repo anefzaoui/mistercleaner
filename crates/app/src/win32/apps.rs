@@ -200,7 +200,7 @@ mod tests {
         };
         for p in &list {
             println!(
-                "PACKAGE\t{}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{}\t{}",
+                "PACKAGE\t{}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{}\t{}\t{:?}",
                 p.full_name,
                 p.display_name,
                 p.publisher,
@@ -210,6 +210,7 @@ mod tests {
                 p.part,
                 p.in_windows,
                 p.folder.is_some(),
+                mcl_debloat::apps::group(p),
             );
         }
         assert!(!list.is_empty());
