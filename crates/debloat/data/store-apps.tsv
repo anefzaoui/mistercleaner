@@ -2,7 +2,8 @@
 #
 # One app per line: group, a tab, the package name; letter case doesn't matter. A `*` at an end
 # stands for anything: `king.com.*` begins with it, `*SlingTV*` holds it. The first line that fits
-# counts, so `needed` comes first. A name no line fits is sorted by its publisher (src/apps.rs).
+# counts, so `needed` comes first. A name no line fits is sorted by its publisher (src/apps.rs), and is
+# needed when that is the one of Windows' own parts.
 #
 # Anybody can give a package any name, so a name that begins with "Microsoft" or "MSTeams" counts only
 # from one of Microsoft's two publisher ids. After another tab a line may name the publisher id its
@@ -14,6 +15,8 @@
 # disk in its own data. Names: Microsoft's list of them (github.com/microsoft/WSL, MIT,
 # distributions/DistributionInfo.json); others are known by Windows' own notes (the app's
 # win32/apps/linux.rs).
+#
+# `android`: Windows Subsystem for Android, which stays for the same reason.
 #
 # Most names of the other groups come from Win11Debloat's Config/Apps.json (MIT, Copyright (c) 2020
 # Raphire, https://github.com/Raphire/Win11Debloat, commit 4e9da4c913cfa4e1f2bcbce96a9a28a05a58bb77);
@@ -46,6 +49,7 @@ linux	46932SUSE.*
 linux	*Linux*
 linux	*Ubuntu*
 linux	*Debian*
+android	*WindowsSubsystemForAndroid*
 windows	Clipchamp.Clipchamp	yxz26nhyzhsrt
 windows	Microsoft.3DBuilder
 windows	Microsoft.549981C3F5F10
