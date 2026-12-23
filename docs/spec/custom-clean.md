@@ -36,7 +36,7 @@ so an item that names one has its icon between its check box and its name:
 The reference starts with history, cookies, the Recycle Bin and others ticked. Mister Cleaner
 ticks only what comes back by itself
 ([#149](https://github.com/anefzaoui/mistercleaner/issues/149)): on the Windows tab, Microsoft
-Edge's Internet Cache, Thumbnail Cache, Temporary Files and DNS Cache; on the
+Edge's Internet Cache, Thumbnail Cache, Temporary Files and (once it is built) DNS Cache; on the
 Applications tab, Firefox's and Google Chrome's Internet Cache. Rows, order and layout stay the
 reference's; an unticked row has its lighter text.
 
@@ -55,12 +55,19 @@ by itself when a heading's icon ticks its group. Three kinds start unticked agai
 nobody has checked yet; one that loses something, and deletes or says something else than when it
 was ticked; and every one when an earlier copy of the settings had to be used, which the bar says.
 
+An item that nothing does the job of yet keeps its place in the list and is off: its name lighter
+than an unticked one's, its icon faded, its box filled with the list's grey. No click, key, menu or
+heading's icon ticks it; a heading's icon ticks the others of its group. Its tip, where the others
+say what goes, says "Not built yet.", and screen readers hear that and that it is off. A tick saved
+for it stays in the settings and counts once the item is built, except where the item then loses
+something: nobody could agree to that before.
+
 ## Checking it against the reference
 
 `tools/dev/compare.py` compares a shot of the page with the reference screen. The difference
 above is expected in the rows with an icon of their own only, from the check box's right edge
 (x 147) to the row's end (x 303): leave those out with one `--ignore 147,<top>,303,<top + 18>`
-per such row. Every other pixel of the list, its group headings and rows without an icon
+per such row. The rows not built yet differ in their name, icon and box. Every other pixel of the list, its group headings and rows without an icon
 included, is compared as before.
 
 ## Selection, keys and scrolling (#112)
