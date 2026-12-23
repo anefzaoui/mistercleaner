@@ -30,7 +30,8 @@ impl Page {
 
     /// One frame; the texts it drew and where.
     fn frame(&mut self, events: Vec<Event>) -> Vec<(String, Pos2)> {
-        self.time += 1.0;
+        // A press this long is still a click, and two clicks are no double click.
+        self.time += 0.25;
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(SIZE.0, SIZE.1))),
             time: Some(self.time),
@@ -72,12 +73,12 @@ const ALL_BOX: Pos2 = pos2(350.0, 133.0);
 #[test]
 fn each_state_says_what_happened() {
     for (which, want) in [
-        ("1", "Scan complete. 15 issues found, 8 ticked."),
+        ("1", "Scan complete. 14 issues found, 9 ticked."),
         ("none", "Scan complete. No issues found."),
-        ("stopped", "Scan stopped. 7 issues found, 4 ticked."),
+        ("stopped", "Scan stopped. 7 issues found, 3 ticked."),
         (
             "unread",
-            "Scan complete. 15 issues found, 8 ticked. 2 places couldn't be read.",
+            "Scan complete. 14 issues found, 9 ticked. 2 places couldn't be read.",
         ),
         (
             "late",
