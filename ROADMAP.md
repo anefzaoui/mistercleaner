@@ -179,6 +179,7 @@ Phase E, the classic cleaner's features done properly:
     - 🔄 The hard power cut: a program for the test machines that cleans and undoes until its machine is switched off, and one that then looks at every file, every registry key and the journal, for the computer's engine and the person's own
     - ✅ Which files are one database is told before anything is cleaned: an SQLite database with its journals, a LevelDB folder, what a browser keeps for one website, a registry hive with its logs. All of it goes or all stays, and it stays while its browser is open; a Windows (ESE) database stays for now ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
       - ✅ On Windows 11 the test finds the fault it is there for: with the engine from before the fix, registry keys were lost in each of three runs, when the registry was written between the cleaning and the undo (the loop forces that write; 15 cuts without it didn't show the fault)
+      - 📋 The long rounds on Windows 11, 10 and 7, and a short one on the final build: nothing in the app opens the engine before both have passed
     - 📋 The change engine moves such a set whole or puts it back; until then every database file is refused
     - 📋 A holding folder on each volume, for administrators only: until then nothing on another drive than Windows' can be cleaned, so not a profile that was moved to a second drive either
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze
