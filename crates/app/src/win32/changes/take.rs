@@ -349,10 +349,25 @@ pub(super) fn take_file(
         return Err(changed("not a file to clean"));
     }
     let home = through(&from, from.names.len() - 1)?;
+    // The same answer as at the preview: a folder can become a synced one, its files unchanged.
+    if in_sync_root(&home)? {
+        return Err(changed("its folder is synced now"));
+    }
     let (folder, made) = destination(&to, Some(into))?;
     let taken = (|| {
         let how = if lock.is_some() { ALONE_TO_LOCK } else { ALONE };
-        let h = open_in(&home, name, &how)?;
+        let h = match open_in(&home, name, &how) {
+            Ok(h) => h,
+            // A file made read-only since the preview can't be opened to be written: it changed,
+            // which says more than Windows' refusal.
+            Err(e) if e.kind == ErrorKind::AccessDenied => {
+                return Err(match look(&from.verbatim()) {
+                    Ok(Some(now)) if now != *seen => changed("it changed since the preview"),
+                    _ => e,
+                });
+            }
+            Err(e) => return Err(e),
+        };
         if facts(&h, &from)? != *seen {
             return Err(changed("it changed since the preview"));
         }
