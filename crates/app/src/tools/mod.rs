@@ -18,6 +18,7 @@ pub mod lnk;
 pub mod plain;
 pub mod reading;
 pub mod startup;
+pub mod uninstall;
 
 use std::path::{Component, Path, PathBuf};
 
