@@ -144,7 +144,8 @@ pub fn windows_rows(own: bool) -> Vec<Row> {
 ///   Utilities and Windows, then the other headings (Games, a publisher's) in name order.
 ///
 /// Only Winapp2's entries carry a detection; the other definitions are reached through the
-/// page's own items, and an entry a page item already names isn't listed again.
+/// page's own items, and an entry a page item already names, or whose job it does
+/// ([`page::REPEATS`]), isn't listed again.
 pub fn app_rows(
     page: &[PageItem],
     groups: &[(&str, &str)],
@@ -175,6 +176,7 @@ pub fn app_rows(
     let on_page: HashSet<&str> = page
         .iter()
         .flat_map(|p| p.definitions.iter().copied())
+        .chain(page::repeated(page, page::own_code))
         .collect();
     let mut by_heading: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
     for (i, d) in defs.iter().enumerate() {
@@ -375,6 +377,157 @@ mod tests {
                 .unwrap(),
             Kind::Browser
         );
+    }
+
+    /// "Windows Recycle Bin" repeats the Windows tab's "Empty Recycle Bin" (#86): it is left out as
+    /// soon as that item does something, and not before.
+    #[test]
+    fn an_entry_that_repeats_a_working_item_is_not_listed() {
+        const ENTRY: &str = "winapp2/Windows Recycle Bin";
+        const ITEM: &str = "mcl/system/empty-recycle-bin";
+        let defs = &mcl_cleaners::definitions().items;
+        let listed = |page: &[PageItem]| {
+            app_rows(page, &[], &[], defs, &vec![true; defs.len()], WinVer(10, 0))
+                .iter()
+                .any(|r| matches!(r, Row::Item { id, .. } if id == ENTRY))
+        };
+        let mut page = page::PAGE_ITEMS.to_vec();
+        let bin = page.iter().position(|p| p.id == ITEM).unwrap();
+        page[bin].definitions = &[];
+        assert!(listed(&page), "the only one that works");
+        page[bin].definitions = &["bleachbit/made/up"];
+        assert!(!listed(&page));
+        // Our own code counts as well.
+        page[bin].definitions = &[];
+        let ours = |id: &str| (id == ITEM).then_some("empties it");
+        assert_eq!(page::repeated(&page, |_| None).count(), 0);
+        assert_eq!(page::repeated(&page, ours).collect::<Vec<_>>(), [ENTRY]);
+
+        // The list names items and entries there are, and none whose item says less is lost.
+        for r in page::REPEATS {
+            let item = page::PAGE_ITEMS.iter().find(|p| p.id == r.item).unwrap();
+            let entry = defs.iter().find(|d| d.id == r.entry).unwrap();
+            assert!(page::sorted(item).kind >= entry.kind, "{}", r.entry);
+            assert!(!r.why.is_empty(), "{}", r.entry);
+        }
+    }
+
+    /// A path or key as text to compare: lower case, one spelling for a folder with several.
+    fn plain(path: &str) -> String {
+        let mut p = path.trim_end_matches('\\').to_lowercase();
+        for (from, to) in [
+            ("%temp%", r"%localappdata%\temp"),
+            ("%tmp%", r"%localappdata%\temp"),
+            (r"%userprofile%\appdata\local\", r"%localappdata%\"),
+            (r"%userprofile%\appdata\roaming\", r"%appdata%\"),
+            ("%commonappdata%", "%programdata%"),
+            ("%systemroot%", "%windir%"),
+            ("%windowssystem%", r"%windir%\system32"),
+        ] {
+            p = p.replace(from, to);
+        }
+        p
+    }
+
+    /// Whether `by` takes all that `rule` takes, by their folders, names and keys alone. An age
+    /// limit, an exclusion or a filter isn't looked at: what is found is for a person to compare.
+    fn covers(by: &mcl_cleaners::Rule, rule: &mcl_cleaners::Rule) -> bool {
+        use mcl_cleaners::Rule;
+        use mcl_cleaners::pattern::Glob;
+        match (by, rule) {
+            (Rule::Files(by), Rule::Files(rule)) => {
+                // A mask is matched as if it were a name: `*` takes `*.log`, `*.log` doesn't take `*`.
+                let takes = |mask: &str, name: &str| Glob::parse(mask, by.dialect).matches(name);
+                let (over, under) = (plain(&by.folder), plain(&rule.folder));
+                let over: Vec<&str> = over.split('\\').collect();
+                let under: Vec<&str> = under.split('\\').collect();
+                let deeper = under.len() > over.len() || rule.recurse;
+                let every = |names: &[String]| names.is_empty() || names.iter().any(|n| n == "*");
+                under.len() >= over.len()
+                    && (by.recurse || !deeper)
+                    && over.iter().zip(&under).all(|(o, u)| takes(o, u))
+                    && (every(&by.names)
+                        || !rule.names.is_empty()
+                            && rule
+                                .names
+                                .iter()
+                                .all(|n| by.names.iter().any(|mask| takes(mask, n))))
+            }
+            (
+                Rule::Registry { key: by, value: v },
+                Rule::Registry {
+                    key: rule,
+                    value: w,
+                },
+            ) => {
+                let (over, under) = (plain(&by.path), plain(&rule.path));
+                let below = under
+                    .strip_prefix(&over)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'));
+                by.hive == rule.hive
+                    && match v {
+                        None => below,
+                        Some(_) => over == under && v == w,
+                    }
+            }
+            _ => by == rule,
+        }
+    }
+
+    /// No entry the Applications tab lists does only what an item of the page does already (#86).
+    /// One found here, after an update of the definitions, is compared by hand and goes into
+    /// `page::REPEATS`, or its item gets it as a definition.
+    #[test]
+    fn no_listed_entry_repeats_an_item_of_the_page() {
+        let defs = &mcl_cleaners::definitions().items;
+        let get = |id: &str| defs.iter().find(|d| d.id == id);
+        let jobs: Vec<(&str, Vec<&mcl_cleaners::Rule>)> = page::PAGE_ITEMS
+            .iter()
+            .map(|p| {
+                let of = p.definitions.iter().filter_map(|id| get(id));
+                (p.id, of.flat_map(|d| &d.rules).collect())
+            })
+            .collect();
+        let repeats = |entry: &Item| -> Vec<&str> {
+            let all = |by: &[&mcl_cleaners::Rule]| {
+                entry
+                    .rules
+                    .iter()
+                    .all(|rule| by.iter().any(|by| covers(by, rule)))
+            };
+            jobs.iter()
+                .filter(|(_, by)| !entry.rules.is_empty() && all(by))
+                .map(|(id, _)| *id)
+                .collect()
+        };
+
+        let mut met = 0;
+        for row in every_row(false) {
+            if let Row::Item { id, .. } = &row
+                && let Some(entry) = get(id)
+            {
+                let found = repeats(entry);
+                assert!(found.is_empty(), "{id} does what {found:?} does");
+                met += 1;
+            }
+        }
+        assert!(met > 1000, "{met}");
+
+        // The search finds one: made-up entries that do a part of an item's job, or more than it.
+        let made = |keys: &str| {
+            let ini = format!("[Made up *]\nLangSecRef=3025\n{keys}\n");
+            let p = mcl_cleaners::winapp2::parse("made-up.ini", &ini);
+            assert!(p.problems.is_empty(), "{:?}", p.problems);
+            repeats(&p.items[0]).len()
+        };
+        let cbs = r"FileKey1=%WinDir%\Logs\CBS|*.log";
+        assert_eq!(made(cbs), 1);
+        assert_eq!(made(r"FileKey1=%LocalAppData%\Temp\made|*.tmp|RECURSE"), 1);
+        assert_eq!(made(r"FileKey1=%WinDir%\Logs\CBS|*"), 0);
+        assert_eq!(made(&format!("{cbs}\nFileKey2=%WinDir%\\Made|*.log")), 0);
+        let run = r"RegKey1=HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU";
+        assert_eq!(made(run), 1);
+        assert_eq!(made(&format!("{run}Else")), 0);
     }
 
     #[test]
