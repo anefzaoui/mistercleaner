@@ -334,8 +334,8 @@ fn each_bar_leaves_room_for_the_other() {
     };
     let t = table(Box::leak(Box::new(cols)));
     // 146 px of rows: seven whole ones.
-    assert_eq!(bars(&t, &[100.0, 100.0], 7).0, false);
-    assert_eq!(bars(&t, &[100.0, 100.0], 8).0, true);
+    assert!(!bars(&t, &[100.0, 100.0], 7).0);
+    assert!(bars(&t, &[100.0, 100.0], 8).0);
     let (down, across, _) = bars(&t, &[250.0, 250.0], 7);
     assert!(down && across, "the lower bar hides the seventh row");
     let (down, across, _) = bars(&t, &[200.0, 190.0], 8);
