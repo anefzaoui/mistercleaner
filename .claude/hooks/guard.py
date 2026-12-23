@@ -12,7 +12,7 @@ What it does
 
   Rules (ids in brackets):
   [stash]           git stash: the stash list is shared by every checkout of a repository.
-  [discard-work]    git reset --hard, clean -f, checkout -- / checkout ., checkout -f, switch -f,
+  [discard-work]    git reset --hard or --merge, clean -f, checkout -- / checkout ., checkout -f, switch -f,
                     restore without --staged: they throw away uncommitted work.
   [force-push]      git push --force / -f / --force-with-lease / +ref.
                     git push --mirror counts.
@@ -112,9 +112,11 @@ READERS = SEARCHERS | {
 SHELLS = {"bash", "sh", "zsh", "dash", "powershell", "pwsh", "cmd"}
 # Commands whose arguments are text or patterns, never a server's address.
 TEXT_COMMANDS = SEARCHERS | {"git", "gh", "echo", "printf", "write-output", "write-host"}
-# PowerShell commands that run a script block on another machine: its files are not this one's.
-REMOTE_BLOCKS = {"invoke-hvguest"}
+# Invoke-Command with one of these runs its script block on another machine: its files are not this one's.
 REMOTE_PARAMS = {"-vmname", "-vmid", "-computername", "-session", "-hostname", "-containerid"}
+REMOTE_KEY = re.compile(r"(?:^|[;\s])['\"]?(?:%s)['\"]?\s*=" % "|".join(p[1:] for p in sorted(REMOTE_PARAMS)), re.I)
+# The machine or the block is in a variable: a refusal then says which form can be judged.
+MAYBE_REMOTE = re.compile(r"\b(invoke-command|icm)\b[^\n;|]{0,300}?\s[@$]\w", re.I)
 KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "time", "try", "finally"}
 
 
@@ -401,9 +403,41 @@ def closing(text, i, opener, closer):
     return len(text)
 
 
-def parse(text, ps=None):
+def runs_elsewhere(argv, text):
+    """Does this command run its script block on another machine? `Invoke-Command @p` does when the
+    text gives $p once, as a table that names one, and doesn't use it otherwise."""
+    argv = [a.lower() for a in unwrap(argv)]  # $r = Invoke-Command ... { ... }
+    start = re.sub(r"^\$[\w:]+\+?=", "", argv[0]) if argv else ""  # $r=Invoke-Command
+    if start not in ("invoke-command", "icm"):
+        return False
+    if set(argv) & REMOTE_PARAMS:
+        return True
+    for name in (a[1:] for a in argv if re.match(r"^@\w+$", a)):
+        tables = re.findall(rf"\${name}\s*=\s*@\{{([^{{}}]*)\}}", text, re.I)
+        if len(tables) == 1 and mentions(text, name) == 1 and REMOTE_KEY.search(tables[0]):
+            return True
+    return False
+
+
+def mentions(text, name):
+    """How often a PowerShell text writes $name."""
+    return len(re.findall(rf"\$\{{?(?:\w+:)?{name}\b", text, re.I))
+
+
+def only_runs_elsewhere(name, rest):
+    """Is $name, a script block, used at least once in the rest of the text, and only by commands
+    that run it on another machine? (Its assignment is the one other place it stands.)"""
+    if not re.search(r"\b(invoke-command|icm)\b", rest, re.I):
+        return False
+    used = sum([a.lower() for a in c.argv].count("$" + name.lower())
+               for c in parse(rest, True, whole=False) if runs_elsewhere(c.argv, rest))
+    return used > 0 and mentions(rest, name) == used + 1
+
+
+def parse(text, ps=None, whole=True):
     """Every simple command in a shell text, those inside $(...) included. `ps` is True for
-    PowerShell, False for a POSIX shell, None when it isn't known (read as either)."""
+    PowerShell, False for a POSIX shell, None when it isn't known (read as either). `whole`: this is
+    all the text, so every use of a variable is in sight."""
     out, cur, word = [], Command(), None  # word: the parts of the word being read
     want = None  # the next word is a redirection's: "write", "read" or, after <<<, "text"
     heredocs, i, n = [], 0, len(text)
@@ -436,7 +470,7 @@ def parse(text, ps=None):
         word.append(part)
 
     def sub(inner):
-        found = parse(inner, ps)
+        found = parse(inner, ps, whole=False)
         for c in found:
             out.append(c)
             cur.bodies.extend(c.bodies)
@@ -574,9 +608,11 @@ def parse(text, ps=None):
             end_command(pipe=False)
             i += 1
         elif ch == "{" and (ps or (word is None and (nxt.isspace() or not nxt))):
-            argv = [a.lower() for a in unwrap(cur.argv)]  # $r = Invoke-Command ... { ... }
-            start = re.sub(r"^\$[\w:]+\+?=", "", argv[0]) if argv else ""  # $r=Invoke-Command
-            if start in REMOTE_BLOCKS or (start in ("invoke-command", "icm") and set(argv) & REMOTE_PARAMS):
+            block = re.match(r"^\$(\w+) ?=$", " ".join(cur.argv + ["".join(word)] if word else cur.argv))
+            if runs_elsewhere(cur.argv, text):
+                i = closing(text, i + 1, "{", "}")
+            elif ps and whole and block and only_runs_elsewhere(  # $sb = { ... }
+                    block.group(1), text[:i] + text[closing(text, i + 1, "{", "}"):]):
                 i = closing(text, i + 1, "{", "}")
             else:
                 before = cur.piped
@@ -817,7 +853,7 @@ def refuse_merge(args, cfg, cwd, elsewhere):
                       "report the pull request and its full head SHA to the session that started you.")
     ours = cfg.get("repository") or ""
     form = f"gh pr merge <number> --merge --match-head-commit <full SHA> -R {ours or '<owner/repo>'}."
-    plain = {"--merge", "-m", "--delete-branch", "-d"}
+    plain = {"--merge", "-m", "--delete-branch", "-d", "--delete-branch=true", "--delete-branch=false"}
     valued = {"--match-head-commit", "--subject", "-t", "--body", "-b", "--body-file", "-F", "--repo", "-R"}
     pinned, target, repo, merge, j = None, None, None, False, 0
     while j < len(args):
@@ -922,6 +958,11 @@ def check_command(text, cfg, cwd=None, ps=None, end=None):
     Clock.end = end or time.monotonic() + BUDGET
     try:
         judge_commands(text, cfg, cwd, ps, allow)
+    except Refusal as r:
+        if ps is not False and MAYBE_REMOTE.search(text):
+            r.instead += (" If it is in a block for another machine, write the machine and the block in the "
+                          "call: Invoke-Command -VMName <vm> -ScriptBlock { ... }")
+        raise
     except RecursionError:
         raise Refusal("too-long", "this command is too nested to judge.", "write it to a script file.") from None
     finally:
@@ -1071,8 +1112,8 @@ def check_git(args, bodies, cfg, cwd, allow, refuse):
     if sub == "stash" and (not rest or low[0] not in ("list", "show")):
         refuse("stash", "the stash list is shared by every checkout of the repository, and a "
                "pop can apply someone else's changes.", "commit to a scratch branch.")
-    if sub == "reset" and "--hard" in low:
-        refuse("discard-work", "a hard reset throws away uncommitted work for good.",
+    if sub == "reset" and {"--hard", "--merge"} & set(low):
+        refuse("discard-work", "git reset --hard or --merge throws away uncommitted work for good.",
                "commit or copy the work aside first, or ask the owner.")
     options_only = without_values(rest, {"-e", "--exclude", "-s", "--source"})
     if sub == "clean" and any(re.match(r"^-[a-z]*f|^--force$", a) for a in low) and \

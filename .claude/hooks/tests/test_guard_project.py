@@ -93,6 +93,7 @@ REFUSED_BASH = [
     ("git checkout main -- crates/app/src/nav.rs", "discard-work"),
     ("git checkout -f main", "discard-work"), ("git switch --discard-changes main", "discard-work"),
     ("git clean --force -d", "discard-work"),
+    ("git reset --merge", "discard-work"), ("git reset -q --merge ORIG_HEAD", "discard-work"),
     ("git push --force-with-lease=lane origin lane", "force-push"),
     ("git push -uf origin lane", "force-push"),
     ("git commit -nm 'quick'", "skip-hooks"),
@@ -192,7 +193,17 @@ REFUSED_POWERSHELL = [
     ("function sc { sc.exe @args }", "alias-name"),
     # A block that runs on this machine, and what follows a block that doesn't.
     ("$r = Invoke-Command -ScriptBlock { git stash }", "stash"),
-    ("$r = Invoke-HvGuest vm-1 { Get-Date }; git stash", "stash"),
+    ("$r = Invoke-Command -VMName vm-1 { Get-Date }; git stash", "stash"),
+    # A block in a variable that may also run here, or a machine that isn't in sight.
+    ("$sb = { git stash }; & $sb", "stash"), ("$sb = { git stash }", "stash"),
+    ("$sb = { git stash }; Invoke-Command -ScriptBlock $sb", "stash"),
+    ("$sb = { git stash }; Invoke-Command -VMName vm-1 -ScriptBlock $sb; & $sb", "stash"),
+    ("$sb = { git stash }; Invoke-Command -VMName vm-1 -ScriptBlock $sb; Start-Job $sb", "stash"),
+    ("$(; $sb = { git stash }; icm -VMName vm-1 $sb ); & $sb", "stash"),
+    ("$sb = { Get-Date }; Invoke-Command -VMName vm-1 -ScriptBlock $sb; git stash", "stash"),
+    ("Invoke-Command @p -ScriptBlock { git stash }", "stash"),
+    ("$p = @{ ScriptBlock = $x }; Invoke-Command @p -ScriptBlock { git stash }", "stash"),
+    ("$p = @{ VMName = 'vm-1' }; $p.Remove('VMName'); Invoke-Command @p -ScriptBlock { git stash }", "stash"),
     ("$r = ForEach-Object { Remove-Item C:\\Temp\\* }", "wildcard-delete"),
     ("gh pr merge 12 --squash", "merge"),
     ("Start-Process gh -ArgumentList 'pr','merge','12'", "merge"),
@@ -225,6 +236,7 @@ ALLOWED_BASH = [
     "git show HEAD:REVIEW.md", "git show origin/main:.github/workflows/ci.yml > E:/build/tmp/ci.yml",
     "git diff origin/main...HEAD -- .github/workflows", "git log --oneline -5 -- REVIEW.md",
     "git merge-base --is-ancestor abc origin/main", "git merge origin/main", "git fetch origin",
+    "git reset --keep HEAD~1", "git reset --mixed HEAD~1",
     "git restore --staged REVIEW.md", "git restore -S crates/app/src/nav.rs", "git clean -nd",
     "git stash list",
     "grep -rn --exclude-dir=k --exclude='.env*' 'git stash' docs/",
@@ -269,9 +281,16 @@ ALLOWED_POWERSHELL = [
     "Get-Content REVIEW.md | Select-String 'Paths'", "Select-String -Pattern '.env' -Path .gitignore",
     "$dir = 'E:\\build'; dir $dir", "$sort = 'Name'; Get-ChildItem E:\\build | sort $sort",
     "Copy-Item E:\\build\\a.png E:\\build\\b.png -ErrorAction Stop",
-    "Invoke-HvGuest vm-1 { Remove-Item C:\\Temp\\* -Recurse; Stop-Process -Name mistercleaner }",
-    "$r = Invoke-HvGuest -Vm vm-1 -ScriptBlock { Remove-Item C:\\Temp\\* -Recurse; git stash }",
-    "$r=Invoke-HvGuest vm-1 { Remove-Item C:\\Temp\\* }", "$all += icm -VMName vm-1 { Get-ChildItem Env: }",
+    "Invoke-HvGuest vm-1 'C:\\Windows\\System32\\cmd.exe' '/c', 'rmdir', '/s', '/q', 'C:\\lab'",
+    "$r = Invoke-HvGuest -Vm vm-1 -Exe taskkill.exe -ArgumentList '/IM', 'mistercleaner.exe', '/F'",
+    "$r = Invoke-HvGuest vm-1 $ps @('-NoProfile', '-Command', 'Remove-Item C:\\Temp\\* -Recurse') -TimeoutSec 60",
+    "$r = Invoke-Command -VMName vm-1 -ScriptBlock { Remove-Item C:\\Temp\\* -Recurse; git stash }",
+    "$r=Invoke-Command -VMName vm-1 { Remove-Item C:\\Temp\\* }", "$all += icm -VMName vm-1 { Get-ChildItem Env: }",
+    # The block or the machine kept in a variable, when every use of it is in sight.
+    "$sb = { Stop-Process -Name mistercleaner }; Invoke-Command -VMName vm-1 -ScriptBlock $sb",
+    "$sb={ Remove-Item C:\\Temp\\* }\n$a = icm -Session $s $sb\n$b = Invoke-Command -VMName vm-2 -ScriptBlock $SB",
+    "$p = @{ VMName = 'vm-1'; Credential = $c }; Invoke-Command @p -ScriptBlock { Remove-Item C:\\Temp\\* }",
+    "$p = @{\n  VMName = 'vm-1'\n  Credential = $c\n}\n$sb = { git stash }\n$r = Invoke-Command @p -ScriptBlock $sb",
     "$r = Invoke-Command -Session $s -ScriptBlock { Stop-Process -Name mistercleaner }",
     "Restore-VMSnapshot -VMName vm-1 -Name clean -Confirm:$false",
     "Remove-Item \\tmp\\lane-1\\b.log", "Remove-Item @('E:\\build\\a.log', 'E:\\build\\b.log')",
@@ -366,6 +385,17 @@ class Commands(unittest.TestCase):
 
     def test_ordinary_powershell_passes(self):
         self.each("PowerShell", [(c, None) for c in ALLOWED_POWERSHELL])
+
+
+class Hints(unittest.TestCase):
+    def test_a_block_the_guard_cannot_place_is_refused_with_the_form_that_passes(self):
+        form = "Invoke-Command -VMName <vm> -ScriptBlock { ... }"
+        for command, said in (("Invoke-Command @p -ScriptBlock { Remove-Item C:\\Temp\\* }", True),
+                              ("$sb = { git stash }; & $sb; Invoke-Command -VMName vm-1 -ScriptBlock $sb", True),
+                              ("Remove-Item C:\\Temp\\*", False)):
+            with self.subTest(command=command), self.assertRaises(guard.Refusal) as caught:
+                guard.check_command(command, config(), PROJECT, True)
+            self.assertEqual(form in caught.exception.text(), said, command)
 
 
 class Docs(unittest.TestCase):
@@ -466,7 +496,8 @@ class Merge(unittest.TestCase):
     BARE = f"gh pr merge 12 --merge --match-head-commit {SHA}"
 
     def test_the_main_session_merges_a_pinned_commit(self):
-        for command in (PINNED, PINNED + " --subject 'Merge #12' --body-file E:/build/tmp/b.md",
+        for command in (PINNED, PINNED + " --delete-branch=false", PINNED + " --delete-branch=true",
+                        PINNED + " --subject 'Merge #12' --body-file E:/build/tmp/b.md",
                         f"gh pr merge --match-head-commit={SHA} 12 --repo=github.com/{OURS} -m",
                         f"cd D:/code/mistercleaner && {PINNED}"):
             for tool in ("Bash", "PowerShell"):
@@ -477,7 +508,8 @@ class Merge(unittest.TestCase):
         for command in (f"gh pr merge 12 -R {OURS}", f"gh pr merge 12 --merge -R {OURS}",
                         PINNED.replace(" 12 ", " "), PINNED.replace(SHA, SHA[:12]),
                         PINNED.replace(SHA, "$sha"), PINNED.replace(SHA, ""),
-                        PINNED + " --auto", PINNED + " --admin", PINNED + " 13",
+                        PINNED + " --auto", PINNED + " --admin", PINNED + " --delete-branch=x",
+                        PINNED + " --admin=false", PINNED.replace("--merge ", "--merge=false "), PINNED + " 13",
                         PINNED.replace(" 12 ", " lane "), PINNED.replace("--merge ", ""),
                         PINNED + " --squash", PINNED + " --rebase", PINNED.replace("--merge", "--squash"),
                         PINNED.replace(OURS, "o/r"), PINNED + " -R o/r", "GH_REPO=o/r " + self.BARE,
@@ -643,14 +675,38 @@ class Setup(unittest.TestCase):
 
     def test_no_python_is_said_once_at_the_start_and_blocks_nothing(self):
         with tempfile.TemporaryDirectory(prefix="guard-path-") as tmp:
-            # The Store's stand-in (9009, 49 to a shell), and a Python 2 that doesn't know -I.
-            for bodies in ({}, {"python3": "exit 49"}, {"python3": "exit 49", "python": "exit 2"}):
+            for bodies in ({}, {"python3": "exit 49"}):  # the Store's stand-in: 9009, 49 to a shell
                 with self.subTest(bodies=bodies):
                     self.fakes(tmp, **bodies)
                     self.assertEqual(self.start("PreToolUse", self.call("git stash"), path=tmp).returncode, 0)
                     run = self.start("SessionStart", "{}", path=tmp)
                     self.assertEqual(run.returncode, 0)
                     self.assertIn("no Python 3", json.loads(run.stdout)["systemMessage"])
+
+    def test_a_python_too_old_for_the_guard_is_shown_and_blocks_nothing(self):
+        with tempfile.TemporaryDirectory(prefix="guard-path-") as tmp:
+            self.fakes(tmp, python3="exit 49", python="echo 'Unknown option: -I' >&2; exit 2")
+            self.assertEqual(self.start("PreToolUse", self.call("git stash"), path=tmp).returncode, 1)
+            run = self.start("SessionStart", "{}", path=tmp)
+            self.assertEqual(run.returncode, 0)
+            self.assertIn("did not start", json.loads(run.stdout)["systemMessage"])
+
+    def test_a_guard_py_that_is_missing_or_broken_is_shown_on_each_call_and_at_the_start(self):
+        for text, says in ((None, "guard.py is missing"), ("def (:\n", "did not start")):
+            with self.subTest(says=says), tempfile.TemporaryDirectory(prefix="guard-gone-") as tmp:
+                hooks = Path(tmp) / ".claude" / "hooks"
+                hooks.mkdir(parents=True)
+                shutil.copy(HOOKS / "guard.sh", hooks)
+                if text:
+                    (hooks / "guard.py").write_text(text, encoding="utf-8")
+                run = self.start("PreToolUse", self.call("git stash"), project=tmp)
+                self.assertEqual(run.returncode, 1)
+                self.assertTrue(run.stderr.strip())
+                run = self.start("SessionStart", "{}", project=tmp)
+                self.assertEqual(run.returncode, 0, "Claude Code reads the message only then")
+                said = json.loads(run.stdout)["systemMessage"]
+                self.assertIn(says, said)
+                self.assertNotIn("no Python 3", said)
 
     def test_macos_stand_in_is_not_started(self):
         """/usr/bin/python3 without Apple's command line tools opens a window: a made-up /usr/bin."""
@@ -715,6 +771,11 @@ class Setup(unittest.TestCase):
                     run = subprocess.run(["git", "-C", tmp, "check-ignore", "-q", path], capture_output=True)
                     with self.subTest(path=path):
                         self.assertEqual(run.returncode, 0 if denied else 1)
+
+    def test_the_page_names_what_gets_past_the_protected_files(self):
+        page = (HOOKS / "README.md").read_text(encoding="utf-8")
+        for name in ("`git apply`", "`patch`"):
+            self.assertIn(name, page)
 
     def test_what_no_setting_lifts_is_not_listed_as_liftable(self):
         page = (HOOKS / "README.md").read_text(encoding="utf-8")
