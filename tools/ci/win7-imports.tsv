@@ -122,7 +122,6 @@ kernel32.dll	AcquireSRWLockShared	6.0	docs: sdk-api-src/content/synchapi/nf-sync
 kernel32.dll	AddVectoredExceptionHandler	5.1	docs: sdk-api-src/content/errhandlingapi/nf-errhandlingapi-addvectoredexceptionhandler.md (Windows XP [desktop apps only])
 kernel32.dll	CancelIo	5.1	docs: sdk-api-src/content/ioapiset/nf-ioapiset-cancelio.md (Windows XP [desktop apps | UWP apps])
 kernel32.dll	CancelIoEx	6.0	docs: sdk-api-src/content/ioapiset/nf-ioapiset-cancelioex.md (Windows Vista [desktop apps | UWP apps])
-kernel32.dll	CancelSynchronousIo	6.0	docs: sdk-api-src/content/ioapiset/nf-ioapiset-cancelsynchronousio.md (Windows Vista [desktop apps only])
 kernel32.dll	CloseHandle	5.0	docs: sdk-api-src/content/handleapi/nf-handleapi-closehandle.md (Windows 2000 Professional [desktop apps | UWP apps])
 kernel32.dll	CompareStringOrdinal	6.0	docs: sdk-api-src/content/stringapiset/nf-stringapiset-comparestringordinal.md (Windows Vista [desktop apps | UWP apps])
 kernel32.dll	CompareStringW	5.0	docs: sdk-api-src/content/stringapiset/nf-stringapiset-comparestringw.md (Windows 2000 Professional [desktop apps only])

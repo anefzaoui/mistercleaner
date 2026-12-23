@@ -105,7 +105,7 @@ pub fn start(data: &Path, dark: bool) -> bool {
 
 /// The session's description for the report.
 fn session(dark: Option<bool>) -> Session {
-    let install = if mcl_ipc::portable_dir().is_some() {
+    let install = if mcl_ipc::is_portable() {
         "A portable copy"
     } else if cfg!(debug_assertions) {
         "Built from source (debug)"
@@ -457,6 +457,8 @@ pub enum Test {
     SpinThenCrash,
     /// The report window, shown at once from a made-up report (`report`): nothing crashes.
     Report,
+    /// The same as a copy started as administrator shows it (`report-admin`).
+    ReportAdmin,
     /// The crash monitor itself panics as it starts (`monitor-panic`): its log says why.
     MonitorPanic,
 }
@@ -470,6 +472,7 @@ impl Test {
             "spin" => Test::Spin,
             "spin-crash" => Test::SpinThenCrash,
             "report" => Test::Report,
+            "report-admin" => Test::ReportAdmin,
             "monitor-panic" => Test::MonitorPanic,
             _ => return None,
         })
@@ -501,7 +504,8 @@ const CRASH_AFTER_SPIN: u64 = 4_000;
 /// The crash test, once its time came (each frame's logic): the monitor connected and
 /// [`TEST_AFTER`] past the start. Until then the window asks for frames to come back.
 pub fn test_tick(ctx: &egui::Context) {
-    let Some(t) = test().filter(|t| !matches!(t, Test::Report | Test::MonitorPanic)) else {
+    let own = |t: &Test| !matches!(t, Test::Report | Test::ReportAdmin | Test::MonitorPanic);
+    let Some(t) = test().filter(own) else {
         return;
     };
     if TEST_DONE.load(Ordering::Acquire) {
@@ -540,7 +544,7 @@ pub fn test_tick(ctx: &egui::Context) {
             CRASH_AT.store(now_ms() + CRASH_AFTER_SPIN, Ordering::Release);
             ctx.request_repaint_after(Duration::from_millis(250));
         }
-        Test::Report | Test::MonitorPanic => {}
+        Test::Report | Test::ReportAdmin | Test::MonitorPanic => {}
     }
 }
 
@@ -810,6 +814,7 @@ mod tests {
         assert_eq!(Test::parse("spin"), Some(Test::Spin));
         assert_eq!(Test::parse("spin-crash"), Some(Test::SpinThenCrash));
         assert_eq!(Test::parse("report"), Some(Test::Report));
+        assert_eq!(Test::parse("report-admin"), Some(Test::ReportAdmin));
         assert_eq!(Test::parse("monitor-panic"), Some(Test::MonitorPanic));
         assert_eq!(Test::parse("1"), None);
         assert_eq!(Test::parse(""), None);
