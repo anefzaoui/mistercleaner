@@ -119,7 +119,7 @@ pub use engine::{
     PreviewItem, PurgeReport, Recovery, Refusal, Side, UndoError, UndoOptions, UndoReport,
 };
 pub use journal::{
-    BatchView, End, Found, JournalError, RestorePointRecord, Status, Step, StepView,
+    BatchView, Damage, End, Found, JournalError, RestorePointRecord, Status, Step, StepView,
 };
 pub use model::{
     BatchKind, Change, DesktopApp, Exclusions, MenuHide, NamedValue, PackageId, PackageInfo,
