@@ -131,6 +131,11 @@ windows = { version = "0.62.2", default-features = false, features = [
     # The networks Windows is connected to, and whether each is public or private
     # (win32/network.rs, #77).
     "Win32_Networking_NetworkListManager",
+    # The Store apps of this account (win32/apps.rs, #30): WinRT's package manager, whose factory
+    # is looked up at run time (Windows 7 has no WinRT); nothing here may import it.
+    "ApplicationModel",
+    "Management_Deployment",
+    "Win32_System_WinRT",
 ] }
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
 tracing = "0.1.44"

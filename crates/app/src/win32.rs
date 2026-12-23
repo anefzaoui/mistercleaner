@@ -8,6 +8,9 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
+/// The Store apps of this account (#30), in a file of its own (`win32/apps.rs`).
+pub mod apps;
+
 /// The change engine's Windows side (#18): `mcl_changes::System` for real, in a file of its own
 /// (`win32/changes.rs`), part of this module.
 pub mod changes;
