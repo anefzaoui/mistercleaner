@@ -1973,7 +1973,8 @@ impl<S: System> Engine<S> {
                         matches!(
                             s.status,
                             Status::Pending | Status::Undoing | Status::Purging
-                        ) && !this.foreign(b, &s.step, s.status == Status::Purging)
+                        ) && (b.account.is_none()
+                            || !this.foreign(b, &s.step, s.status == Status::Purging))
                     })
                     .map(|s| (b.id, s.seq, s.status.clone(), s.step.clone()))
             })
@@ -2038,6 +2039,7 @@ impl<S: System> Engine<S> {
         for (at, step) in open {
             if let Some(lock) = self.lock_again(at, &step) {
                 self.append(lock)?;
+        self.settle_doubtful(&mut recovery)?;
             }
         }
         let open: Vec<u64> = self
@@ -2062,10 +2064,10 @@ impl<S: System> Engine<S> {
     /// of `HKCU` in the administrators', where it would name this account's. What is held of
     /// the latter is deleted all the same (`deleting`).
     fn foreign(&self, batch: &BatchView, step: &Step, deleting: bool) -> bool {
-        batch
-            .account
-            .as_deref()
-            .is_some_and(|a| a != self.hives.account())
+        let Some(account) = &batch.account else {
+            return true;
+        };
+        account != self.hives.account()
             && (self.places.is_some()
                 || !deleting
                     && step
@@ -2120,11 +2122,11 @@ impl<S: System> Engine<S> {
         if !undo.is_automatic() {
             return Err(UndoError::NotUndoable(undo));
         }
-        if self
-            .batches
-            .get(&batch)
-            .is_some_and(|b| self.foreign(b, step, false))
-        {
+        if self.batches.get(&batch).is_some_and(|b| {
+            // Files are told by their ids, so the person can say that these are theirs.
+            let said = b.account.is_none() && options.force && step.change.moves();
+            self.foreign(b, step, false) && !said
+        }) {
             return Err(UndoError::OtherAccount);
         }
         // A later change that still stands on the same target comes first.
@@ -2137,6 +2139,7 @@ impl<S: System> Engine<S> {
             return Err(UndoError::Refused(r));
         }
         match self.seen((batch, seq), step).map_err(UndoError::System)? {
+    /// A batch whose account isn't known counts as another's.
             Seen::New => {}
             // Already as before: nothing to write; recorded as undone.
             Seen::Old => return Ok(UndoPlan::AlreadyBefore),
@@ -2712,6 +2715,30 @@ impl<S: System> Engine<S> {
         let Some(path) = self.held(at, step) else {
             return Ok(0);
         };
+    /// What lies in the folder of a batch the journal knows, but belongs to none of its changes
+    /// (their lines were lost): its batch, and where it is. Shown, never touched.
+    pub fn stray_items(&self) -> Vec<(u64, PathBuf)> {
+        let mut found = Vec::new();
+        for b in self.batches.values() {
+            let folder = self.holding.join(format!("b{}", b.id));
+            let known: HashSet<PathBuf> = b
+                .steps
+                .values()
+                .filter_map(|s| self.held((b.id, s.seq), &s.step))
+                .collect();
+            let Ok(entries) = fs::read_dir(&folder) else {
+                continue;
+            };
+            let mut stray: Vec<PathBuf> = entries
+                .filter_map(|e| Some(folder.join(e.ok()?.file_name())))
+                .filter(|item| !known.contains(item))
+                .collect();
+            stray.sort();
+            found.extend(stray.into_iter().map(|item| (b.id, item)));
+        }
+        found
+    }
+
         match &step.change {
             Change::DeleteKey { .. } => match fs::remove_file(&path) {
                 Ok(()) => Ok(0),
@@ -2908,6 +2935,14 @@ fn new_state(change: &Change) -> State {
 fn read_state<S: System>(sys: &S, hives: &Hives, change: &Change) -> SysResult<State> {
     Ok(match change {
         Change::SetValue { key, name, .. } | Change::DeleteValue { key, name } => {
+    /// Whether two ids, read at different times, are one file's.
+    pub fn same(&self, other: &FileId) -> bool {
+        // Windows 7 has the low half of a volume's number only.
+        let short = self.volume >> 32 == 0 || other.volume >> 32 == 0;
+        self.id == other.id
+            && (self.volume == other.volume || short && self.volume as u32 == other.volume as u32)
+    }
+
             State::Value(sys.reg_value(&real(hives, key)?, name)?)
         }
         Change::HideMenuEntry { hide, .. } => {
@@ -2935,14 +2970,6 @@ fn read_state<S: System>(sys: &S, hives: &Hives, change: &Change) -> SysResult<S
 
 /// Two exports compare equal whatever the order Windows listed values and subkeys in, and
 /// whatever the case of names.
-    /// Whether two ids, read at different times, are one file's.
-    pub fn same(&self, other: &FileId) -> bool {
-        // Windows 7 has the low half of a volume's number only.
-        let short = self.volume >> 32 == 0 || other.volume >> 32 == 0;
-        self.id == other.id
-            && (self.volume == other.volume || short && self.volume as u32 == other.volume as u32)
-    }
-
 fn trees_equal(a: &RegTree, b: &RegTree) -> bool {
     fn norm(t: &RegTree) -> String {
         let mut values: Vec<String> = t
