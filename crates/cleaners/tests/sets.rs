@@ -7,7 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use mcl_cleaners::sets::{Contents, Group, Head, Kind, Lock, Set, Why, group};
+use mcl_cleaners::sets::{
+    Contents, Group, HEAD, Head, Kind, Lock, Set, Why, group, starts_like_a_database,
+};
 use mcl_cleaners::{Definitions, Env, MemoryRegistry, Options, OwnFolders, Target};
 
 const SQLITE: &[u8] = b"SQLite format 3\0";
@@ -801,9 +803,9 @@ fn firefoxs_profile_groups_ask_the_profiles_that_lie_elsewhere() {
     ] {
         let ini = format!("{inside}[Profile1]\nName=y\n{path}\n");
         let mut p = place(&ini, &[far]);
-        assert_eq!(p.only_set(&[db]).locks.len(), 2, "{path}");
-        p.held
-            .extend([p.at(far), p.at(r"Firefox\..\far\parent.lock")]);
+        // Without a `..`, which Windows doesn't resolve in every way of opening a file.
+        assert_eq!(p.only_set(&[db]).locks, [p.at(lock), p.at(far)], "{path}");
+        p.held.insert(p.at(far));
         assert_eq!(p.told(&[db]), [format!("stay {db}: BrowserOpen")], "{path}");
         // No lock file there, or a drive that isn't connected.
         assert_eq!(place(&ini, &[]).told(&[db]), unknown, "{path}");
@@ -815,6 +817,7 @@ fn firefoxs_profile_groups_ask_the_profiles_that_lie_elsewhere() {
         "[Profile1]\nIsRelative=0\nPath=\\\\server\\share\\far\n",
         "[Profile1]\nIsRelative=1\nPath=HERE\\far\n",
         "[Profile1]\nIsRelative=1\n",
+        &format!("[Profile1]\nIsRelative=1\nPath={}far\n", "../".repeat(99)),
         "\0",
     ] {
         let p = place(&format!("{inside}{more}"), &[far]);
@@ -931,6 +934,51 @@ fn a_set_knows_a_file_that_came_later() {
     let p = Place::new(&["parent.lock", r"o\.metadata-v2"]);
     let set = p.only_set(&[r"o\.metadata-v2"]);
     assert!(set.claims(&p.at(r"o\cache\x")) && !set.claims(&p.at(r"o2\x")));
+}
+
+#[test]
+fn a_hive_without_logs_is_a_set_of_one() {
+    let p = Place::new(&["s.dat"]);
+    fs::write(p.at("s.dat"), [REGF, &[0; 4088]].concat()).unwrap();
+    let set = p.only_set(&["s.dat"]);
+    assert_eq!((set.kind, set.files.len()), (Kind::Hive, 1));
+    // A log that comes later belongs to it.
+    assert!(set.claims(&p.at("s.dat.LOG1")));
+}
+
+#[test]
+fn a_set_names_the_folders_where_a_later_file_would_be() {
+    // Real paths, not folded: they are opened.
+    let p = Place::new(&[r"Dir\A.db=sqlite"]);
+    let set = p.only_set(&[r"Dir\A.db"]);
+    assert_eq!(set.folders(), [(p.at("Dir"), false)]);
+    let p = Place::new(LEVEL);
+    assert_eq!(p.only_set(&LEVEL[..5]).folders(), [(p.at("l"), false)]);
+    // Both halves of an IndexedDB, also the one that isn't there yet.
+    let dir = r"User Data\Default\IndexedDB\A.indexeddb";
+    let files = ["CURRENT", "LOCK", "MANIFEST-1"].map(|f| format!(r"{dir}.leveldb\{f}"));
+    let files = files.each_ref().map(String::as_str);
+    let p = Place::new(&files);
+    let set = p.only_set(&files);
+    let halves = ["blob", "leveldb"].map(|end| (p.at(&format!("{dir}.{end}")), true));
+    assert_eq!(set.folders(), halves);
+    assert!(set.claims(&p.at(&format!(r"{dir}.BLOB\1\00\2"))));
+    let p = Place::new(&[r"p\parent.lock", r"p\Cache\a1"]);
+    let set = p.only_set(&[r"p\Cache\a1"]);
+    assert_eq!(set.folders(), [(p.at(r"p\Cache"), false)]);
+}
+
+#[test]
+fn the_first_bytes_tell_a_database() {
+    for head in [SQLITE, REGF, ESE] {
+        assert!(starts_like_a_database(head), "{head:?}");
+        let mut long = head.to_vec();
+        long.resize(4096, 7);
+        assert!(starts_like_a_database(&long[..HEAD]), "{head:?}");
+    }
+    for head in [&b""[..], b"reg", b"SQLite format 3", b"data", &[0; HEAD]] {
+        assert!(!starts_like_a_database(head), "{head:?}");
+    }
 }
 
 #[test]
