@@ -341,7 +341,7 @@ pub(super) fn help(
             },
             settle: limits.settle,
         },
-        || std::thread::sleep(limits.pause),
+        &Pauses(limits.pause),
     ));
     u8::from(ended != 0)
 }
@@ -389,8 +389,29 @@ pub(super) struct Looks {
     pub(super) settle: Duration,
 }
 
-/// Stays until System Restore lists the point `sequence`, made for `text` (`list`, `pause` between
-/// two looks): Windows drops a point whose helper ends before it is whole, and may have deleted an
+/// The time as [`finish`] tells it, and its pauses (tests have a clock they set).
+pub(super) trait Clock {
+    fn now(&self) -> Instant;
+    /// Between two looks.
+    fn pause(&self);
+}
+
+/// The computer's own, with pauses of this length. An [`Instant`] doesn't follow the clock people
+/// set, so setting it back or forward changes nothing. It does count the time the PC sleeps.
+struct Pauses(Duration);
+
+impl Clock for Pauses {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn pause(&self) {
+        std::thread::sleep(self.0);
+    }
+}
+
+/// Stays until System Restore lists the point `sequence`, made for `text` (`list`, a pause of
+/// `clock` between two looks): Windows drops a point whose helper ends before it is whole, and may have deleted an
 /// older one for it by then. A list that can't be read says nothing of the point, whatever the
 /// reason: it is looked at again.
 ///
@@ -410,20 +431,20 @@ pub(super) fn finish(
     mut list: impl FnMut() -> Result<Vec<Point>, WmiError>,
     mut remove: impl FnMut(u32) -> u32,
     looks: Looks,
-    mut pause: impl FnMut(),
+    clock: &impl Clock,
 ) -> Helper {
     let left = |status| Helper::Left { sequence, status };
     let kept = || match older.before {
         Some(_) => left(0),
         None => Helper::Listed(sequence),
     };
-    let started = Instant::now();
+    let started = clock.now();
     let mut shows: Option<Instant> = None;
     loop {
         // What the list shows may be as old as the moment it was asked for: a slow read isn't time
         // the older points have lasted. So the settling time runs from the end of the first look
         // that shows the point to the start of the one that decides.
-        let asked = Instant::now();
+        let asked = clock.now();
         if let Ok(points) = list() {
             let own = points.iter().find(|(n, _)| i64::from(*n) == sequence);
             if let Some((number, listed)) = own {
@@ -434,7 +455,7 @@ pub(super) fn finish(
                 {
                     return kept();
                 }
-                let since = *shows.get_or_insert_with(Instant::now);
+                let since = *shows.get_or_insert_with(|| clock.now());
                 if asked.saturating_duration_since(since) >= looks.settle {
                     return match remove(*number) {
                         0 => Helper::Removed(sequence),
@@ -449,10 +470,10 @@ pub(super) fn finish(
             Some(_) => looks.wait + looks.settle,
             None => looks.wait,
         };
-        if started.elapsed() >= most {
+        if clock.now().saturating_duration_since(started) >= most {
             return left(0);
         }
-        pause();
+        clock.pause();
     }
 }
 
