@@ -315,19 +315,33 @@ or a junction, anywhere between it and `%ProgramData%`; the engine doesn't open 
 (`EngineError::Insecure`). It keeps the folder and its parents open while the engine lives, so none
 can be swapped while it works. The export hash catches damage, not forgery: the DACL does that.
 
-**The journal** (`journal.jsonl`): one JSON record per line, only appended, every write flushed
-(`sync_data`) before the engine goes on; one engine at a time holds `journal.lock`. A first line
-`{"t":"header","format":2}` (an older journal is marked so when it is opened, before anything new
-is written to it), then per batch: `batch` (id, time, title, count, what made it, the account it
+**The journal** (`journal.jsonl`): one record per line, only appended, every write flushed
+(`sync_data`) before the engine goes on; one engine at a time holds `journal.lock`. A line is its
+number in the file, a checksum of the number and the record (FNV-1a, 64 bits: it catches damage, not
+forgery) and the record as JSON: `1 <checksum> {"t":"header","format":3}` first (formats 1 and 2
+were never released and aren't read), then per batch: `batch` (id, time, title, count, what made it, the account it
 was made for, the run's number, and whether its files were to be deleted at once), `restore_point`
 (made or failed, and whether the caller went on), per change an `intent` (batch, number, time, the
 change, old and new state, created keys, holding item, export hash) and its outcome (`done`,
 `failed` with `partial`, or `skipped`, for a file to clean with the reason a page counts), and
 `end` (complete, halted, stopped, cancelled, interrupted). Undo and purge are journalled the same
 way (`undo_intent` / `undone` / `undo_failed`, `purge_intent` / `purged`), and so is a held item
-that couldn't be locked down (`lock`). Times are milliseconds since 1970. A last line cut by a
-crash is dropped on opening; a damaged line with good ones after it stops the journal from opening
-rather than guessing, and `journal::set_aside` moves it aside, untouched, so a new one can start.
+that couldn't be locked down (`lock`). Times are milliseconds since 1970. A field this
+version doesn't know is ignored, so one that changes what may be undone or deleted needs a new
+format.
+
+**A damaged journal.** What a cut write leaves at the end (part of a line without its line end, zero
+bytes, or both) is saved in `journal.cut-<n>.txt` and taken off when the journal is opened. Anything
+else that doesn't read, a line missing or there twice is damage: the journal doesn't open
+(`JournalError::Corrupt`), nothing is changed, and the person is asked. `Engine::open_damaged` then
+opens it from its good lines, with the damaged file kept as `journal.damaged-<n>.jsonl`. As a later
+line about a change may be lost, each is looked at again: a file found in the holding area by its id is
+held, whatever the lines say. Nothing is deleted by that, not even what a purge was about to delete.
+A batch whose first line was lost has no account, and its files go back only when the person says
+that they are theirs (`force`). A held item whose own line was lost is listed by
+`Engine::stray_items`: where it was isn't known any more. `journal::set_aside` still moves a journal
+aside, untouched, so that a new one can start.
+
 `Engine::compact` rewrites the journal (beside it, flushed, then one rename) without the batches
 nothing is left to do for, so it grows with what can still be undone, not with history.
 
@@ -336,6 +350,7 @@ intent and no outcome: as after → applied; as before → not applied; a key pa
 (its undo imports what is missing); anything else → unknown (undo needs `force`). An undo or purge
 cut short is settled the same way. A file or folder that was moved is known by its id in the
 holding area, whatever is at its old place by then (a program makes its cache file again at once).
+Windows 7 has only the low half of a drive's number, so after an upgrade that half is compared.
 A start never begins a deletion; it finishes the ones that were written down, each only for the
 file with the id that was held. Batches without an end are ended as interrupted.
 
