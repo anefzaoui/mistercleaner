@@ -32,13 +32,14 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::SystemTime;
 
 use self::start::Started;
+use super::apps::removal;
 use super::own::Program;
 use mcl_changes::{
     CancelledPoint, NoRestorePoint, OnDisk, RestorePointResult, RunProgress, RunStage, Taken,
 };
 use mcl_changes::{
-    ErrorKind, FileId, KeyInfo, NamedValue, PackageId, PackageInfo, PathInfo, RegKey, RegRoot,
-    RegTree, RegValue, RegView, RestorePoint, StartType, SysError, SysResult, System,
+    ErrorKind, FileId, KeyInfo, NamedValue, PackageId, PackageInfo, PackageKind, PathInfo, RegKey,
+    RegRoot, RegTree, RegValue, RegView, RestorePoint, StartType, SysError, SysResult, System,
 };
 
 mod cancel;
@@ -613,21 +614,10 @@ fn hive(root: RegRoot) -> SysResult<HKEY> {
     }
 }
 
-/// Whether this Windows is 64-bit, so its registry has a 32-bit view of its own: a 64-bit
-/// program runs only there; a 32-bit one asks whether it runs under WOW64 (`IsWow64Process`).
+/// Whether this Windows is 64-bit, so its registry has a 32-bit view of its own.
 fn two_registry_views() -> SysResult<bool> {
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, IsWow64Process};
-    if cfg!(target_pointer_width = "64") {
-        return Ok(true);
-    }
-    let mut wow64 = 0;
-    // SAFETY: the current process's pseudo handle and a local for the answer.
-    if unsafe { IsWow64Process(GetCurrentProcess(), &mut wow64) } == 0 {
-        return Err(last_error(
-            "whether this Windows is 64-bit couldn't be read",
-        ));
-    }
-    Ok(wow64 != 0)
+    super::windows_is_64_bit()
+        .map_err(|e| io_error(&e, "whether this Windows is 64-bit couldn't be read"))
 }
 
 /// The view every open of a key in `view` asks for, explicitly: the 64-bit one
@@ -1066,15 +1056,28 @@ fn all_values(h: &RegKeyHandle) -> SysResult<Vec<NamedValue>> {
             .collect();
         let name = String::from_utf16(&units)
             .map_err(|_| invalid("a value's name isn't valid Unicode"))?;
-        let data = bytes
-            .get(offset..offset + n)
-            .ok_or_else(|| invalid("a value's data was cut short"))?
-            .to_vec();
+        // Without data the offset leads nowhere (Windows gives -1).
+        let data = match n {
+            0 => Vec::new(),
+            _ => bytes
+                .get(offset..offset + n)
+                .ok_or_else(|| invalid("a value's data was cut short"))?
+                .to_vec(),
+        };
         out.push(NamedValue {
             name,
             value: RegValue { kind, data },
         });
         i += 1;
+    }
+}
+
+/// The names of a key's subkeys; none when the key isn't there.
+pub(super) fn subkeys(key: &RegKey) -> SysResult<Vec<String>> {
+    use windows_sys::Win32::System::Registry::KEY_READ;
+    match open_key(key, KEY_READ)? {
+        Some(h) => subkey_names(&h),
+        None => Ok(Vec::new()),
     }
 }
 
@@ -1982,10 +1985,11 @@ pub(super) fn program_data() -> SysResult<PathBuf> {
     shell_folder(CSIDL_COMMON_APPDATA, "%ProgramData%")
 }
 
-/// The account's `AppData\Local` as Windows gives it, never from the environment.
-fn local_app_data() -> SysResult<PathBuf> {
-    use windows_sys::Win32::UI::Shell::CSIDL_LOCAL_APPDATA;
-    shell_folder(CSIDL_LOCAL_APPDATA, r"AppData\Local")
+/// The account's `AppData\Local`, from the one function that asks Windows for it: the list of our
+/// own places (`own_places.rs`) goes by the same answer.
+pub(super) fn local_app_data() -> SysResult<PathBuf> {
+    super::local_app_data()
+        .ok_or_else(|| SysError::new(ErrorKind::Other, r"AppData\Local wasn't given"))
 }
 
 /// One of Windows' own folders by its number; `name` is for the error.
@@ -2848,7 +2852,7 @@ impl Win32System {
     /// One whose engine's folder is checked by `rules` (tests: a folder of their own as the top,
     /// the account trusted where tests don't run elevated).
     #[cfg(test)]
-    fn with_rules(rules: Rules) -> Win32System {
+    pub(super) fn with_rules(rules: Rules) -> Win32System {
         Win32System {
             held: Vec::new(),
             rules,
@@ -3356,6 +3360,20 @@ impl System for Win32System {
         import_tree(&h, made, tree, view_flag(key.view), &reopen)
     }
 
+    fn reg_flush(&mut self, key: &RegKey) -> SysResult<()> {
+        // A key above it is in the same hive: the first one found is at the latest the hive's own.
+        let mut at = key.clone();
+        loop {
+            match flush_key(&at) {
+                Err(e) if e.kind == ErrorKind::NotFound => match at.path.rfind('\\') {
+                    Some(end) => at.path.truncate(end),
+                    None => return Err(e),
+                },
+                done => return done,
+            }
+        }
+    }
+
     // ---- Files and folders ----
 
     fn own_dir(&mut self, path: &Path) -> SysResult<()> {
@@ -3637,12 +3655,26 @@ impl System for Win32System {
         Err(not_yet("scheduled tasks"))
     }
 
-    fn package(&self, _package: &PackageId) -> SysResult<Option<PackageInfo>> {
-        Err(not_yet("apps"))
+    fn package(&self, package: &PackageId) -> SysResult<Option<PackageInfo>> {
+        match package.kind {
+            PackageKind::Store => removal::installed(&package.id),
+            PackageKind::Provisioned | PackageKind::Desktop => Err(not_yet("such apps")),
+        }
     }
 
-    fn remove_package(&mut self, _package: &PackageId) -> SysResult<()> {
-        Err(not_yet("apps"))
+    fn remove_package(&mut self, package: &PackageId) -> SysResult<()> {
+        match package.kind {
+            PackageKind::Store => removal::remove(&package.id),
+            PackageKind::Provisioned | PackageKind::Desktop => Err(not_yet("such apps")),
+        }
+    }
+
+    fn has_app(&self, family: &str) -> SysResult<bool> {
+        removal::has(family)
+    }
+
+    fn register_app(&mut self, family: &str) -> SysResult<()> {
+        removal::register(family)
     }
 
     // ---- Restore points ----

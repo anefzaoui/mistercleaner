@@ -105,6 +105,8 @@ pub enum ErrorKind {
     /// The target isn't the one the engine checked: another file id, a link on its path, a
     /// final path that differs (it was swapped since). Nothing was done.
     Changed,
+    /// Windows was asked and hasn't answered in time: it may still do it.
+    NoAnswer,
     /// Anything else, with its code.
     Other,
 }
@@ -312,6 +314,11 @@ pub trait System {
     /// that stopped partway, too, but for those two.
     fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()>;
 
+    /// Puts on the disk what was written at `key` or removed there (`RegFlushKey`, which writes the
+    /// hive the key is in; where the key is gone, on the nearest one above it). Windows does it by
+    /// itself only some seconds later, and a power cut before that takes the write back.
+    fn reg_flush(&mut self, key: &RegKey) -> SysResult<()>;
+
     // ---- Files and folders ----
 
     /// Makes sure the engine's own folder (the journal and the holding area) can be written only
@@ -453,7 +460,8 @@ pub trait System {
     ) -> SysResult<()>;
 
     /// What the file system says of the entry at this path, from one handle that follows no link;
-    /// `Ok(None)` when missing. It never fetches a file from the cloud. One without a stable
+    /// `Ok(None)` when missing, except in a synced folder, where nothing is looked at and all is
+    /// said to be in the cloud. It never fetches a file from the cloud. One without a stable
     /// identity is [`ErrorKind::Changed`].
     fn look(&self, path: &Path) -> SysResult<Option<OnDisk>>;
 
@@ -564,7 +572,17 @@ pub trait System {
     /// none is [`ErrorKind::Unsupported`]. The command line is split by `CommandLineToArgvW`
     /// rules and its program must be an absolute path that exists; it is never handed to a
     /// shell.
+    ///
+    /// A Store app that Windows hasn't said it removed in time is [`ErrorKind::NoAnswer`].
     fn remove_package(&mut self, package: &PackageId) -> SysResult<()>;
+
+    /// Whether this account has a Store app in any version, by its family name.
+    fn has_app(&self, family: &str) -> SysResult<bool>;
+
+    /// Gives this account a Store app back from the files Windows keeps
+    /// (`RegisterPackageByFamilyNameAsync`), waiting for it to finish; [`ErrorKind::NotFound`]
+    /// when it keeps none.
+    fn register_app(&mut self, family: &str) -> SysResult<()>;
 
     // ---- Restore points ----
 

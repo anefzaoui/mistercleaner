@@ -2291,6 +2291,7 @@ dependencies = [
  "mcl-crash",
  "mcl-debloat",
  "mcl-ipc",
+ "mcl-registry",
  "mcl-settings",
  "mcl-sysinfo",
  "mcl-update",
@@ -2340,6 +2341,7 @@ dependencies = [
  "minidump-processor",
  "minidump-unwind",
  "minidump-writer",
+ "pdb-addr2line",
  "serde",
  "serde_json",
  "sha2",
@@ -2365,6 +2367,13 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
+]
+
+[[package]]
+name = "mcl-registry"
+version = "0.1.0-pre.1"
+dependencies = [
+ "mcl-changes",
 ]
 
 [[package]]
