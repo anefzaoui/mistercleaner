@@ -80,14 +80,13 @@ impl Question {
         }
     }
 
-    /// What a new look found, asked for from the question.
+    /// What a new look found, asked for from the question. It can be more than was asked about, as
+    /// a program was closed: keeping is chosen anew, as in every question.
     pub fn looked_again(&mut self, look: u64, looked: Looked) {
         self.look = look;
         self.looked = looked;
         self.looking = false;
-        if !self.choice() {
-            self.how = How::Keep;
-        }
+        self.how = How::Keep;
     }
 
     /// As a click on "Delete them now" does.
@@ -146,6 +145,13 @@ impl Question {
                 text: "The space is freed at once. Mister Cleaner can't undo this. Recovery \
                        programs may still find some of it."
                     .into(),
+                ..Part::default()
+            });
+        }
+        if l.added > 0 {
+            out.push(Part {
+                label: "Also",
+                text: words::added(l.added),
                 ..Part::default()
             });
         }

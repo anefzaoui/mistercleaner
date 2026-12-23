@@ -25,6 +25,8 @@ pub trait Cleaner {
     /// asks for news, only then. Given once, before the first news is fetched.
     fn wake_with(&mut self, wake: Wake);
     /// Looks at what cleaning `items` would do: nothing is changed, and no program is touched.
+    /// Which programs run is asked once: what the plan leaves for one and what [`Looked::of`] is
+    /// given are the same list, or files would go that neither the number nor "You lose" has.
     /// Again with the same items, it looks anew.
     fn look(&mut self, order: u64, items: Vec<Selected>);
     /// Cleans what the look under this number told ([`Looked`]), the one the person said yes to,
@@ -388,6 +390,9 @@ pub struct Looked {
     pub empty: usize,
     /// The look ended before it had seen everything: there may be more than this.
     pub partial: bool,
+    /// So many of the files in `all` were listed by no item: they belong to a database that is, and
+    /// can only go with it.
+    pub added: u64,
 }
 
 /// One item's part in a clean.
@@ -398,12 +403,15 @@ pub struct Planned {
     /// The program it belongs to, named as in [`OpenProgram`].
     pub program: Option<String>,
     pub counts: Counts,
+    /// Of its files, those that no item listed ([`Looked::added`]).
+    pub added: u64,
 }
 
 impl Looked {
     /// Adds the items up. This is the only way to a number and to "You lose", so both are told
     /// from the same plan: an item of a program that is open has no part in either (its files
-    /// are left), and one that nothing goes from takes nothing from the person.
+    /// are left), and one that nothing goes from takes nothing from the person. `open`: the list
+    /// the plan was made with, not a newer one.
     pub fn of(items: Vec<Planned>, open: Vec<OpenProgram>) -> Looked {
         let mut looked = Looked {
             open,
@@ -425,6 +433,7 @@ impl Looked {
                 looked.loses.push(what);
             }
             looked.all.add(c);
+            looked.added += item.added;
         }
         looked
     }
@@ -557,6 +566,7 @@ mod tests {
                 registry: 0,
                 left,
             },
+            added: files / 10,
         }
     }
 
@@ -578,6 +588,7 @@ mod tests {
         let stays = &l.open[0];
         assert_eq!((stays.files, stays.bytes), (105, 1_050));
         assert_eq!((l.all.files, l.all.bytes), (27, 270));
+        assert_eq!(l.added, 2, "not those of Firefox, which stay");
         assert_eq!(l.empty, 1, "Edge's, which needs rights; not Firefox's");
         assert_eq!(l.all.left, [(Why::Recent, 5), (Why::Rights, 3)]);
         let l = Looked::of(items(), vec![]);

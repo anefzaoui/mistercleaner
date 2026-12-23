@@ -17,7 +17,7 @@ page offers and mentions no deletion; `MCL_CLEAN_DELETES=1` shows a development 
 - The number in the title and on the button is what will be tried, and "You lose" comes from the
   same plan. What stays is in neither.
 - Everything the person loses is named, never "and 4 more". The box scrolls for it.
-- Keeping is chosen first in every question; no answer is remembered. With "Delete them now" the title
+- Keeping is chosen first in every question, also after "Look again"; no answer is remembered. With "Delete them now" the title
   and the button say "Delete 412 files", and nothing in the box promises a backup.
 - Registry entries are counted wherever files are: "0 files" never stands alone when entries changed.
 - "Freed" is said only of files that are deleted. Kept files are "kept": no space is free yet.
@@ -34,6 +34,8 @@ page offers and mentions no deletion; `MCL_CLEAN_DELETES=1` shows a development 
 - Every order has a number, and so has its answer. One that nobody waits for is dropped when it only
   looked; when something was changed it goes to the log and the list of cleans is read anew. After an
   undo or a deletion the old list takes no orders until the new one is there.
+- Run Cleaner finds the installed applications first, as Analyze does: before, nobody knows what is
+  ticked of them. When that fails nothing is looked at, and the page says so.
 - "Look again" and "Try again" are about what is ticked then, not when it was looked at before.
 - A new Analyze ends the last result.
 - What a stop left is counted, registry entries too, and is as it was: a clean with "Delete them now" that
@@ -63,6 +65,7 @@ The window behind it is dimmed. It is closed in the same frame as its answer.
 | You lose | everything, by its name |
 | Stays | one for each running program, with its files and their size; "Look again" makes the question new |
 | Stays | one for each reason, four at most, "and 2 more reasons" opens the rest |
+| Also | files that no item listed and that go all the same, as they belong to a database: Analyze doesn't count them |
 | Later | more files than can be kept at once: how many go now |
 | Later | the look ended before it had seen everything: there may be more |
 | Also | registry entries, whose backup is kept |
@@ -81,6 +84,7 @@ Tables start under them and are the shared one (`pages/table.rs`), rows 18 px hi
 |---|---|---|
 | Asking | `question`, `delete-now`, `one`, `registry`, `too-many`, `long`, `background` | the question |
 | Nothing to clean | `nothing`, `only-background`, `full` | why; "Look again" for a running program, "Past cleans" when no more files can be kept. Beside a running program it says that the other ticked items have nothing |
+| Finding the applications | `finding` | that they are looked for |
 | Looking | `checking` | the bar, the item, how many are done of all: files and registry entries together, as the engine counts them, so neither is named |
 | Cleaning | `cleaning` | the same |
 | Not done | `failed` | why, that nothing was changed, and "Try again" where that can help |

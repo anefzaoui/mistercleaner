@@ -134,6 +134,24 @@ impl Custom {
         matches!(self.run, Run::Running(_) | Run::Finding)
     }
 
+    /// The Applications tab's rows are there, and their ticks with them.
+    pub fn apps_found(&self) -> bool {
+        self.apps.is_some()
+    }
+
+    /// The installed applications are these, all as they start: nothing of this PC is looked at.
+    #[cfg(test)]
+    pub fn found(&mut self, rows: Vec<Row>) {
+        self.apps_on = vec![false; rows.len()];
+        self.apps = Some(rows);
+    }
+
+    /// The search for the installed applications failed.
+    #[cfg(test)]
+    pub fn not_found(&mut self) {
+        (self.apps, self.detecting, self.apps_failed) = (None, None, true);
+    }
+
     /// Whether the installed applications are being looked for.
     pub fn finding_apps(&self) -> bool {
         self.detecting.is_some()
@@ -283,7 +301,7 @@ impl Custom {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::cleaning::account::{memory_registry, test_env};
     use std::path::Path;
@@ -304,7 +322,9 @@ mod tests {
         })
     }
 
-    fn custom(root: &Path) -> Custom {
+    /// The list on a made-up account below `root`; "Delta Logs" is ticked where `Program Files\Delta`
+    /// is.
+    pub(crate) fn custom(root: &Path) -> Custom {
         let root = mcl_cleaners::real_path(root).unwrap();
         let account = Account {
             env: test_env(&root),

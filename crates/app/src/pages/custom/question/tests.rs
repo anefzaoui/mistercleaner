@@ -102,6 +102,8 @@ impl Harness {
             ..PageState::default()
         };
         st.clean = Clean::with(Box::new(cleaner), deletes);
+        // The applications are found, and none is there: this PC isn't searched.
+        st.custom.found(Vec::new());
         st.clean.look(Vec::new());
         let mut h = Harness {
             ctx,
@@ -437,6 +439,31 @@ fn an_early_end_of_the_look_is_told() {
     assert!(said.contains(words::NOTHING_YET), "{said}");
     assert!(!said.contains("Nothing to clean"), "{said}");
     assert!(said.contains("Look again"));
+}
+
+/// Looked at again, there may be more to lose than was asked about: "Delete them now" has to be chosen
+/// anew.
+#[test]
+fn looking_again_chooses_keeping_again() {
+    let mut h = Harness::new(State::DeleteNow);
+    h.st.clean.question.as_mut().unwrap().choose_delete();
+    h.frame(vec![]);
+    assert!(h.said().contains("Delete 412 files, about"));
+    h.click_on("Look again");
+    h.frame(vec![]);
+    let said = h.said();
+    assert!(said.contains("Clean 435 files, about"), "{said}");
+    assert_eq!(h.st.clean.question.as_ref().unwrap().how, How::Keep);
+}
+
+/// Files that no item listed are in the number: the question says how many, and why.
+#[test]
+fn side_files_of_a_database_are_told() {
+    let h = Harness::new(State::Question);
+    let said = h.said().replace('\n', " ");
+    assert!(said.contains(&words::added(1)), "{said}");
+    let h = Harness::new(State::One);
+    assert!(!h.said().contains("database"));
 }
 
 /// Look again only looks: one order more, the box stays, and its numbers are the new ones.

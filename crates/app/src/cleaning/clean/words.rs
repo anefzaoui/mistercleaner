@@ -180,6 +180,25 @@ fn line(w: Why, n: u64) -> String {
     format!("{} {rest}", files(n))
 }
 
+/// Files of the question's number that Analyze doesn't list.
+pub fn added(n: u64) -> String {
+    let (belong, go) = if n == 1 {
+        ("belongs", "goes")
+    } else {
+        ("belong", "go")
+    };
+    format!(
+        "{} of these {belong} to a database that is cleaned, and {go} with it. Analyze doesn't list \
+         such files.",
+        count_text(n)
+    )
+}
+
+/// What a clean says when nobody knows which ticked applications there are.
+pub const APPS_UNKNOWN: &str = "Nothing was changed. Mister Cleaner couldn't find out which \
+                                applications are installed, so it can't tell what you ticked of \
+                                them. The log has the details.";
+
 /// More files than fit: "50,000 of 63,120 files now, the rest in the next clean."
 pub fn rest(now: u64, rest: u64) -> String {
     format!(
