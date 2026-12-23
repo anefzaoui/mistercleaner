@@ -46,6 +46,21 @@ fn reg_string(key: &str, value: &str) -> Option<String> {
     reg_string_in(HKEY_LOCAL_MACHINE, key, value)
 }
 
+/// Whether this Windows says of its own computer that it is a Hyper-V virtual machine, which is
+/// what the test machines are.
+pub fn in_a_virtual_machine() -> bool {
+    let bios = r"HARDWARE\DESCRIPTION\System\BIOS";
+    let of = |name| reg_string(bios, name);
+    names_a_virtual_machine(of("SystemManufacturer"), of("SystemProductName"))
+}
+
+/// By the maker and the model of the computer. A PC that only runs such machines has its own
+/// maker's; what can't be read is no.
+fn names_a_virtual_machine(maker: Option<String>, model: Option<String>) -> bool {
+    let is = |v: Option<String>, want| v.is_some_and(|v| v.trim() == want);
+    is(maker, "Microsoft Corporation") && is(model, "Virtual Machine")
+}
+
 /// A REG_SZ value under `root`, if present.
 fn reg_string_in(root: HKEY, key: &str, value: &str) -> Option<String> {
     let (k, v) = (wide(key), wide(value));
@@ -7546,6 +7561,21 @@ pub(crate) mod tests {
         let found = mcl_cleaners::analyze(&[&items[0]], &env, &nothing, &own, &options).unwrap();
         assert_eq!(found.files(), 2, "{:?}", found.items[0].targets);
         assert_eq!(found.items[0].skipped.protected, 1);
+    }
+
+    /// The PC that runs the machines, a computer Microsoft makes and an answer that can't be read
+    /// are none.
+    #[test]
+    fn only_a_virtual_machine_names_itself_one() {
+        let is = |maker: Option<&str>, model: Option<&str>| {
+            names_a_virtual_machine(maker.map(Into::into), model.map(Into::into))
+        };
+        let (microsoft, machine) = (Some("Microsoft Corporation"), Some("Virtual Machine"));
+        assert!(is(microsoft, machine));
+        assert!(!is(Some("Example Boards Ltd"), Some("Desktop 1")));
+        assert!(!is(microsoft, Some("Surface Pro")));
+        assert!(!is(Some("Example Boards Ltd"), machine));
+        assert!(!is(None, machine) && !is(microsoft, None) && !is(None, None));
     }
 
     #[test]

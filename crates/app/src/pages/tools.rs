@@ -2,6 +2,7 @@
 
 use egui::{Rect, Ui, pos2, vec2};
 
+mod parts;
 pub mod startup;
 
 use super::{bottom_bar, heading};

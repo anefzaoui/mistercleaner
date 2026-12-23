@@ -60,6 +60,8 @@ windows.workspace = true
 mcl-version = { workspace = true, features = ["winres"] }
 
 [dev-dependencies]
+# The change engine's made-up Windows, for the tests that make a change and undo it.
+mcl-changes = { workspace = true, features = ["fake"] }
 # The crash tests speak to the real monitor as the app does.
 serde_json.workspace = true
 tempfile.workspace = true

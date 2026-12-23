@@ -1,0 +1,521 @@
+//! The switch from the button to the undo, over the change engine's made-up Windows.
+
+use std::sync::Mutex;
+
+use mcl_changes::fake::{FakeSystem, Op};
+use mcl_changes::{RegKey, RegRoot, RegValue};
+
+use super::*;
+use crate::tools::fake::FakePc;
+use crate::tools::startup::switch::look;
+use crate::tools::startup::{Place, entries};
+use crate::tools::{Data, Hive};
+
+const NOW: (u32, u32) = (10, 0);
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+fn record() -> RegKey {
+    let key = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    RegKey::new(RegRoot::CurrentUser, key)
+}
+
+/// Two entries of the account, one that runs once, one of the computer.
+fn listed() -> Vec<Entry> {
+    let pc = FakePc::new()
+        .text(Hive::Account, RUN, "Chat", "a.exe")
+        .text(Hive::Account, RUN, "Notes", "b.exe")
+        .text(Hive::Account, &format!("{RUN}Once"), "Once", "c.exe")
+        .text(Hive::Machine, RUN, "Sound", "d.exe");
+    entries(&pc).entries
+}
+
+fn named<'a>(all: &'a [Entry], names: &[&str]) -> Vec<&'a Entry> {
+    names
+        .iter()
+        .map(|n| all.iter().find(|e| e.name == *n).expect(n))
+        .collect()
+}
+
+/// The account's entries on a made-up PC: names and commands, which a test changes under way.
+#[derive(Clone)]
+pub struct Entries(Arc<Mutex<Vec<(String, String)>>>);
+
+impl Entries {
+    pub fn of(all: &[(&str, &str)]) -> Entries {
+        let owned = all.iter().map(|(n, c)| (n.to_string(), c.to_string()));
+        Entries(Arc::new(Mutex::new(owned.collect())))
+    }
+
+    /// `name` starts `command` from now on; none: it is gone.
+    fn becomes(&self, name: &str, command: Option<&str>) {
+        let mut all = self.0.lock().unwrap();
+        all.retain(|(n, _)| n != name);
+        all.extend(command.map(|c| (name.to_string(), c.to_string())));
+    }
+
+    /// What a change is about, with the records of `system`.
+    pub fn watch(&self, system: &FakeSystem) -> Watch {
+        let (mine, system) = (self.clone(), system.clone());
+        Arc::new(move |change| {
+            let mut pc = FakePc::new();
+            for (name, command) in mine.0.lock().unwrap().iter() {
+                pc = pc.text(Hive::Account, RUN, name, command);
+                if let Some(v) = system.value(&record(), name) {
+                    pc = pc.value(Hive::Account, &record().path, name, Data::Bytes(v.data));
+                }
+            }
+            look(&pc, change)
+        })
+    }
+}
+
+struct Page {
+    mine: Entries,
+    ctx: Context,
+    system: FakeSystem,
+    dir: tempfile::TempDir,
+    switching: Switching,
+}
+
+impl Page {
+    fn new() -> Page {
+        let (system, dir) = (FakeSystem::new(), tempfile::tempdir().unwrap());
+        let (s, d) = (system.clone(), dir.path().to_path_buf());
+        let open = move |_: &Context| crate::own_changes::made_up(&d, s.clone());
+        let mine = Entries::of(&[("Chat", "a.exe"), ("Notes", "b.exe")]);
+        let watch = mine.watch(&system);
+        Page {
+            ctx: Context::default(),
+            system,
+            dir,
+            switching: Switching::with(Box::new(open), watch),
+            mine,
+        }
+    }
+
+    /// Frames until `there`; whether the list was to be read again.
+    fn until(&mut self, there: impl Fn(&Switching) -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs(60);
+        let mut again = false;
+        loop {
+            again |= self.switching.update(&self.ctx);
+            if there(&self.switching) {
+                return again;
+            }
+            assert!(
+                Instant::now() < end,
+                "it didn't come: {:?}",
+                self.switching.said()
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn press(&mut self, names: &[&str], on: bool) {
+        let all = listed();
+        self.switching
+            .press(&self.ctx, &named(&all, names), on, NOW);
+    }
+
+    /// Undo, up to its question.
+    fn asks_back(&mut self) -> Vec<String> {
+        self.switching.press_undo(&self.ctx);
+        self.until(|s| s.shows_a_question() || s.idle());
+        let asking = self.switching.asking();
+        asking.map(|a| a.lines.clone()).unwrap_or_default()
+    }
+
+    /// Yes, and what came of it. The list is read again after every one.
+    fn yes(&mut self) -> String {
+        self.switching.answer(true);
+        assert!(self.until(Switching::idle), "the list is read again");
+        self.switching.said().unwrap_or_default().to_string()
+    }
+
+    fn first_byte(&self, name: &str) -> Option<u8> {
+        self.system.value(&record(), name).map(|v| v.data[0])
+    }
+}
+
+#[test]
+fn it_asks_then_switches_off_and_undo_puts_the_old_record_back() {
+    let mut p = Page::new();
+    let old = RegValue {
+        kind: RegValue::BINARY,
+        data: vec![6, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8],
+    };
+    p.system.put_value(&record(), "Chat", old.clone());
+    p.press(&["Chat", "Notes", "Sound"], false);
+    p.until(Switching::shows_a_question);
+    let asking = p.switching.asking().unwrap();
+    assert_eq!(asking.button(), "Switch off");
+    let expected = [
+        "Chat: switched off. Starts each time this account signs in (HKCU:Run): a.exe".to_string(),
+        "Notes: switched off. Starts each time this account signs in (HKCU:Run): b.exe".into(),
+        "These stay as they are:".into(),
+        format!("Sound: {COMPUTERS}"),
+        KEPT.into(),
+    ];
+    assert_eq!(asking.lines, expected);
+    // Nothing is written before the answer.
+    assert_eq!(p.system.value(&record(), "Chat"), Some(old.clone()));
+    p.switching.answer(true);
+    assert!(p.until(Switching::idle), "the list is read again");
+    assert_eq!(p.switching.said(), Some("2 entries are switched off."));
+    assert_eq!(
+        (p.first_byte("Chat"), p.first_byte("Notes")),
+        (Some(3), Some(3))
+    );
+    assert_eq!(p.switching.undoable(), Some("switch off 2 entries"));
+    let asked = p.asks_back();
+    assert_eq!(
+        asked[0],
+        "Chat: switched on again. Starts each time this account signs in (HKCU:Run): a.exe"
+    );
+    assert_eq!(p.first_byte("Chat"), Some(3), "not before the yes");
+    assert_eq!(p.yes(), "Undone: 2 entries are as they were.");
+    assert_eq!(p.system.value(&record(), "Chat"), Some(old));
+    assert_eq!(p.system.value(&record(), "Notes"), None);
+    assert_eq!(p.switching.undoable(), None);
+}
+
+/// Two entries of one name are told apart by where they are and what they start.
+#[test]
+fn the_question_shows_the_place_and_the_command() {
+    let of = |command: &str| said_about(Place::AccountFolder, command);
+    assert_eq!(
+        of(r"C:\Start\Chat.lnk"),
+        r"In this account's Startup folder (Startup User): C:\Start\Chat.lnk"
+    );
+    let long = of(&"é".repeat(600));
+    assert!(long.ends_with("é…") && long.chars().count() < 600, "{long}");
+}
+
+#[test]
+fn a_no_changes_nothing() {
+    let mut p = Page::new();
+    p.press(&["Chat"], false);
+    p.until(Switching::shows_a_question);
+    p.switching.answer(false);
+    assert!(!p.until(Switching::idle));
+    assert_eq!((p.first_byte("Chat"), p.switching.said()), (None, None));
+    assert_eq!(p.switching.undoable(), None);
+}
+
+/// Something else switched the entry between the question and the answer.
+#[test]
+fn an_entry_that_changed_meanwhile_is_left_and_said() {
+    let mut p = Page::new();
+    p.press(&["Chat"], false);
+    p.until(Switching::shows_a_question);
+    let theirs = RegValue {
+        kind: RegValue::BINARY,
+        data: vec![3; 12],
+    };
+    p.system.put_value(&record(), "Chat", theirs.clone());
+    p.switching.answer(true);
+    p.until(Switching::idle);
+    let said = p.switching.said().unwrap();
+    assert!(
+        said.starts_with("Nothing was changed. Chat was changed"),
+        "{said}"
+    );
+    assert_eq!(p.system.value(&record(), "Chat"), Some(theirs));
+}
+
+#[test]
+fn a_button_that_is_off_says_why() {
+    let all = listed();
+    let page = Page::new();
+    let s = &page.switching;
+    let why = |names: &[&str], on, windows| s.off(&named(&all, names), on, windows);
+    assert_eq!(why(&[], false, NOW).as_deref(), Some(NOTHING_SELECTED));
+    assert_eq!(why(&["Chat"], false, NOW), None);
+    assert_eq!(why(&["Chat", "Sound"], false, NOW), None, "one of them can");
+    assert_eq!(why(&["Sound"], false, NOW).as_deref(), Some(COMPUTERS));
+    for (name, on, windows, part) in [
+        ("Chat", true, NOW, "already"),
+        ("Once", false, NOW, "runs once"),
+        ("Chat", false, (6, 1), "Windows 7"),
+    ] {
+        let said = why(&[name], on, windows).unwrap();
+        assert!(said.contains(part), "{said}");
+        assert!(!said.starts_with(name), "{said}");
+    }
+}
+
+/// While another page has the session, it is asked for again, and the order isn't lost.
+#[test]
+fn it_waits_for_another_page_and_goes_on() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let mut p = Page::new();
+    let (system, dir) = (p.system.clone(), p.dir.path().to_path_buf());
+    let busy = Rc::new(Cell::new(true));
+    let is = busy.clone();
+    let watch = p.mine.watch(&p.system);
+    let open = move |_: &Context| {
+        if is.get() {
+            return Err(Refused::Busy);
+        }
+        crate::own_changes::made_up(&dir, system.clone())
+    };
+    p.switching = Switching::with(Box::new(open), watch);
+    p.press(&["Chat"], false);
+    assert_eq!(p.switching.said(), Some(BUSY));
+    assert!(!p.switching.idle());
+    busy.set(false);
+    p.until(Switching::shows_a_question);
+    p.switching.answer(false);
+}
+
+/// Stopped in the middle of a switch: the next time the page opens it says so, and what was done
+/// can be undone.
+#[test]
+fn a_switch_that_was_cut_is_said_and_can_be_undone() {
+    let mut p = Page::new();
+    p.press(&["Chat", "Notes"], false);
+    p.until(Switching::shows_a_question);
+    p.system.crash_after(0);
+    p.switching.answer(true);
+    p.until(Switching::idle);
+    assert_eq!(
+        p.switching.said(),
+        Some("Mister Cleaner couldn't finish this.")
+    );
+    p.switching.look(&p.ctx);
+    p.until(Switching::idle);
+    assert_eq!(p.switching.said(), Some(CUT));
+    assert_eq!(
+        (p.first_byte("Chat"), p.first_byte("Notes")),
+        (Some(3), None)
+    );
+    assert_eq!(p.asks_back().len(), 2);
+    p.yes();
+    assert_eq!(p.first_byte("Chat"), None);
+}
+
+/// What was switched before Mister Cleaner was started again can still be undone.
+#[test]
+fn the_last_switch_is_found_when_the_page_opens() {
+    let mut p = Page::new();
+    p.press(&["Chat"], false);
+    p.until(Switching::shows_a_question);
+    p.switching.answer(true);
+    p.until(Switching::idle);
+    let (system, dir) = (p.system.clone(), p.dir.path().to_path_buf());
+    let watch = p.mine.watch(&p.system);
+    let open = move |_: &Context| crate::own_changes::made_up(&dir, system.clone());
+    p.switching = Switching::with(Box::new(open), watch);
+    p.switching.look(&p.ctx);
+    p.until(Switching::idle);
+    assert_eq!(p.switching.undoable(), Some("switch off Chat"));
+    assert_eq!(p.switching.said(), None);
+    assert_eq!(p.asks_back().len(), 2);
+    p.yes();
+    assert_eq!(p.first_byte("Chat"), None);
+}
+
+/// The entry isn't the one of the list any more, or can't be told: it isn't even asked about, and
+/// the others are.
+#[test]
+fn an_entry_that_changed_since_the_list_isnt_asked_about() {
+    let mut p = Page::new();
+    p.mine.becomes("Chat", Some("evil.exe"));
+    p.press(&["Chat", "Notes"], false);
+    assert!(
+        p.until(Switching::shows_a_question),
+        "the list is read again"
+    );
+    let lines = &p.switching.asking().unwrap().lines;
+    assert!(lines[0].starts_with("Notes: switched off."), "{lines:?}");
+    assert_eq!(lines[2], format!("Chat: {CHANGED}"));
+    assert_eq!(p.yes(), "Notes is switched off.");
+    assert_eq!(p.first_byte("Chat"), None);
+    for now in [Some("evil.exe"), None] {
+        let mut p = Page::new();
+        p.mine.becomes("Chat", now);
+        p.press(&["Chat"], false);
+        assert!(p.until(Switching::idle), "the list is read again");
+        assert_eq!(p.switching.said(), Some(&*format!("Chat: {CHANGED}")));
+        assert_eq!(p.first_byte("Chat"), None);
+    }
+}
+
+/// It becomes another one while the question is open: nothing at all is written.
+#[test]
+fn an_entry_that_changes_during_the_question_stops_the_switch() {
+    for now in [Some("evil.exe"), None] {
+        let mut p = Page::new();
+        p.press(&["Chat", "Notes"], false);
+        p.until(Switching::shows_a_question);
+        p.mine.becomes("Notes", now);
+        assert_eq!(p.yes(), format!("{STALE} It is about: Notes."));
+        assert_eq!((p.first_byte("Chat"), p.first_byte("Notes")), (None, None));
+        assert_eq!(p.switching.undoable(), None);
+    }
+}
+
+/// It becomes another one between the last look and the write, for off and for on: that one switch
+/// is taken back at once, the other stands.
+#[test]
+fn a_switch_that_hit_another_entry_is_taken_back() {
+    for on in [false, true] {
+        let mut p = Page::new();
+        let old = (on).then(|| RegValue {
+            kind: RegValue::BINARY,
+            data: vec![7, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8],
+        });
+        for name in ["Chat", "Notes"] {
+            if let Some(v) = &old {
+                p.system.put_value(&record(), name, v.clone());
+            }
+        }
+        let mut all = listed();
+        for e in &mut all {
+            e.on = Some(!on);
+        }
+        let chosen = named(&all, &["Chat", "Notes"]);
+        p.switching.press(&p.ctx, &chosen, on, NOW);
+        p.until(Switching::shows_a_question);
+        let mine = p.mine.clone();
+        p.system.before_op(Op::SetValue, 0, move |_| {
+            mine.becomes("Chat", Some("evil.exe"));
+        });
+        let state = if on { "on" } else { "off" };
+        assert_eq!(
+            p.yes(),
+            format!(
+                "Notes is switched {state}. Chat became another entry at that very moment, so its switch was taken back."
+            )
+        );
+        assert_eq!(p.system.value(&record(), "Chat"), old, "as it was");
+        assert_eq!(p.first_byte("Notes"), Some(if on { 2 } else { 3 }));
+    }
+}
+
+/// The same, and the record was changed too by then: it can't be taken back, and that is said.
+#[test]
+fn a_switch_that_cant_be_taken_back_is_said() {
+    let mut p = Page::new();
+    p.press(&["Chat"], false);
+    p.until(Switching::shows_a_question);
+    let mine = p.mine.clone();
+    let theirs = RegValue {
+        kind: RegValue::BINARY,
+        data: vec![5; 12],
+    };
+    let new = theirs.clone();
+    p.system.after_op(Op::SetValue, 0, move |s| {
+        mine.becomes("Chat", Some("evil.exe"));
+        s.put_value(&record(), "Chat", new);
+    });
+    p.switching.answer(true);
+    p.until(Switching::idle);
+    let said = p.switching.said().unwrap();
+    assert!(said.contains("Chat"), "{said}");
+    assert!(!said.contains("is switched off"), "{said}");
+    assert_eq!(p.system.value(&record(), "Chat"), Some(theirs));
+}
+
+/// Windows shows something else than what was asked for: it isn't said to be switched.
+#[test]
+fn what_windows_doesnt_show_isnt_said() {
+    let mut p = Page::new();
+    let (watch, blind) = (p.mine.watch(&p.system), p.mine.watch(&FakeSystem::new()));
+    p.switching.watch = blind;
+    p.press(&["Chat"], false);
+    p.until(Switching::shows_a_question);
+    let said = p.yes();
+    assert!(
+        said.contains("doesn't show the entry switched off"),
+        "{said}"
+    );
+    assert!(!said.contains("is switched"), "{said}");
+    p.switching.watch = watch;
+    p.asks_back();
+    assert_eq!(p.yes(), "Undone: the entry is as it was.");
+}
+
+/// Days later another command has the name: the question shows that one; it is undone only if it
+/// is still that one after the yes.
+#[test]
+fn an_undo_shows_what_the_entry_starts_now() {
+    let mut p = Page::new();
+    p.press(&["Chat"], false);
+    p.until(Switching::shows_a_question);
+    p.yes();
+    p.mine.becomes("Chat", Some("other.exe"));
+    let (system, dir) = (p.system.clone(), p.dir.path().to_path_buf());
+    let open = move |_: &Context| crate::own_changes::made_up(&dir, system.clone());
+    p.switching = Switching::with(Box::new(open), p.mine.watch(&p.system));
+    p.switching.look(&p.ctx);
+    p.until(Switching::idle);
+    let asked = p.asks_back();
+    assert!(asked[0].ends_with("(HKCU:Run): other.exe"), "{asked:?}");
+    p.mine.becomes("Chat", Some("evil.exe"));
+    let said = p.yes();
+    assert!(said.contains("so it isn't undone"), "{said}");
+    assert_eq!(p.first_byte("Chat"), Some(3));
+    // Between the look and the undo: it can only be said.
+    p.asks_back();
+    let mine = p.mine.clone();
+    p.system.before_op(Op::DeleteValue, 0, move |_| {
+        mine.becomes("Chat", Some("worse.exe"));
+    });
+    let said = p.yes();
+    assert!(
+        said.contains("became another entry while it was undone"),
+        "{said}"
+    );
+    assert!(said.contains("(HKCU:Run): worse.exe. To stop it"), "{said}");
+}
+
+/// What it starts can't be read now: it stays as it is, that is said, and the undo stays there for
+/// later.
+#[test]
+fn an_undo_that_cant_look_waits_for_later() {
+    let mut p = Page::new();
+    p.press(&["Chat"], false);
+    p.until(Switching::shows_a_question);
+    p.yes();
+    let watch = std::mem::replace(&mut p.switching.watch, Arc::new(|_| Now::Unread));
+    assert!(p.asks_back().is_empty(), "no question");
+    assert_eq!(p.switching.said(), Some(&*format!("Chat: {UNREAD_BACK}")));
+    assert_eq!(p.first_byte("Chat"), Some(3));
+    p.switching.watch = watch;
+    p.asks_back();
+    assert_eq!(p.yes(), "Undone: the entry is as it was.");
+}
+
+/// An entry that is gone gets its old record back, which starts nothing.
+#[test]
+fn an_undo_for_an_entry_that_is_gone_is_fine() {
+    let mut p = Page::new();
+    p.press(&["Chat"], false);
+    p.until(Switching::shows_a_question);
+    p.yes();
+    p.mine.becomes("Chat", None);
+    let asked = p.asks_back();
+    assert!(
+        asked[0].starts_with("Chat: this entry is gone."),
+        "{asked:?}"
+    );
+    assert_eq!(p.yes(), "Undone: the entry is as it was.");
+    assert_eq!(p.first_byte("Chat"), None);
+}
+
+/// Where no real switch is allowed every button says so, and pressing does nothing.
+#[test]
+fn a_closed_page_says_why_and_does_nothing() {
+    let mut p = Page::new();
+    p.switching.closed = Some("Later.");
+    let all = listed();
+    for names in [&["Chat"][..], &[]] {
+        let off = p.switching.off(&named(&all, names), false, NOW);
+        assert_eq!(off.as_deref(), Some("Later."));
+    }
+    p.press(&["Chat"], false);
+    p.switching.look(&p.ctx);
+    assert!(p.switching.idle() && p.switching.session.is_none());
+}

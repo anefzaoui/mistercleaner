@@ -1865,8 +1865,70 @@ fn more_rights_than_the_accounts_other_programs() {
     }
 }
 
-/// Nothing outside the tests opens the change engine, cleans or deletes for good yet: Run Cleaner
-/// (#19) is built in steps, and the step that puts it behind its button changes this test.
+/// A startup entry's switch by the real engine, in this test's own key: Windows keeps the 12 bytes
+/// as they are given, and the undo puts back what was there, or nothing.
+#[test]
+fn a_startup_switch_is_written_and_undone_in_a_test_key() {
+    use crate::tools::startup::exact::{Exact, Holds};
+    use crate::tools::startup::{Place, switch};
+    use mcl_changes::{Change, Config, Engine, EngineError, Side, UndoOptions};
+    let (key, dir) = (TestKey::new(), tempfile::tempdir().unwrap());
+    let config = Config {
+        side: Side::Person {
+            places: Vec::new(),
+            personal: Vec::new(),
+        },
+        dir: dir.path().join("changes"),
+        protected_paths: Vec::new(),
+        protected_keys: Vec::new(),
+    };
+    let mut engine = match Engine::open(Win32System::with_person_top(dir.path()), config) {
+        Ok((engine, _)) => engine,
+        // An elevated test run: it never works with a person's journal.
+        Err(EngineError::Raised) => return,
+        Err(e) => panic!("{e}"),
+    };
+    let old = value(3, &[6, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    let mut sys = Win32System::new();
+    sys.reg_set_value(&key.0, "Here", &old).unwrap();
+    for (name, was) in [("Here", Some(old)), ("New \u{e9}\u{30c6}", None)] {
+        let entry = Exact {
+            place: Place::AccountRun,
+            name: name.encode_utf16().collect(),
+            holds: Holds::Value(crate::tools::Stored::TooLong),
+            alone: true,
+        };
+        let made = switch::change(&entry, false, std::time::SystemTime::now()).unwrap();
+        let Change::SetValue {
+            name, value: off, ..
+        } = made
+        else {
+            panic!("only a value is written");
+        };
+        // The same record, in the test's key.
+        let change = Change::SetValue {
+            key: key.0.clone(),
+            name: name.clone(),
+            value: off.clone(),
+        };
+        let preview = engine.preview("Test", vec![change]);
+        let mut no = |_: &mcl_changes::SysError| false;
+        let report = engine.run(&preview, &mut no).unwrap();
+        assert_eq!(report.done, [1], "{report:?}");
+        assert_eq!(sys.reg_value(&key.0, &name).unwrap(), Some(off.clone()));
+        assert_eq!((off.kind, off.data.len(), off.data[0]), (3, 12, 3));
+        let batch = report.batch.unwrap();
+        engine
+            .undo_change(batch, 1, UndoOptions::default())
+            .unwrap();
+        assert_eq!(sys.reg_value(&key.0, &name).unwrap(), was);
+    }
+}
+
+/// Nothing outside the tests cleans or deletes for good yet: Run Cleaner (#19) is built in steps,
+/// and the step that puts it behind its button changes this test. The engine is opened in one place
+/// only, `own_changes.rs`, which passes nothing but a startup entry's record and isn't compiled into
+/// a release (its own tests, and the last lines here).
 #[test]
 fn nothing_starts_a_clean_yet() {
     const STARTS: [&str; 4] = [
@@ -1905,6 +1967,21 @@ fn nothing_starts_a_clean_yet() {
     assert!(found.len() > 20, "{} files", found.len());
     for file in found {
         let source = std::fs::read_to_string(&file).expect("source");
+        // The one place may open it, once, and nothing else of the list.
+        let source = if file.ends_with("app/src/own_changes.rs") {
+            let source = source.replace("\r\n", "\n");
+            let door = "#[cfg(all(windows, not(test), any(debug_assertions, feature = \"dev\")))]\n\
+                        pub fn open(";
+            assert_eq!(source.matches(door).count(), 1, "a release has no way in");
+            assert_eq!(
+                source.matches("Session::start(").count(),
+                2,
+                "the door, the tests'"
+            );
+            source.replacen("Engine::open(", "", 1)
+        } else {
+            source
+        };
         assert_eq!(starts(&source), None, "{}", file.display());
     }
 }

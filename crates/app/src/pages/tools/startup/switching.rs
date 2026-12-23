@@ -1,0 +1,725 @@
+//! Startup's Enable, Disable and Undo (#22): from the selected rows to what would change, the
+//! question, the change and what came of it. The engine works in a session of its own thread
+//! ([`crate::own_changes`]), opened for one order and dropped after it; this never waits for it.
+//!
+//! Only the account's own entries are switched here. The whole computer's need an administrator's
+//! rights, which this process neither has nor takes.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+
+use egui::Context;
+use mcl_changes::{
+    Action, BatchKind, BatchReport, BatchView, Change, Exclusions, Outcome, Preview, Status,
+    UndoError,
+};
+
+use crate::own_changes::{self, After, Agreed, Failure, News, Refused, Session, Undid, Watch};
+use crate::tools::plain::plain;
+use crate::tools::startup::Entry;
+use crate::tools::startup::switch::{Cant, Now, Whose, said_about, switch, wants};
+
+/// How long until a session is asked for again while another page has one.
+const AGAIN: Duration = Duration::from_millis(500);
+
+const COMPUTERS: &str = "This entry starts for everyone on this computer. Switching it needs an administrator's rights, which comes in a later version.";
+pub const NOTHING_SELECTED: &str = "Select an entry to switch it on or off.";
+const BUSY: &str = "Another page of Mister Cleaner is at work. This goes on by itself after it.";
+const CUT: &str = "Mister Cleaner was stopped in the middle of the last switch. What it had already switched can be undone.";
+const KEPT: &str = "Only Windows' record of whether an entry is on is written, as Task Manager does. The entry itself isn't touched. Undo puts the old record back.";
+const STAY: &str = "These stay as they are:";
+const CHANGED: &str =
+    "it changed since the list was read, so it isn't switched. The list is read again.";
+const UNREAD_BACK: &str = "what it starts can't be read whole now, so it isn't undone and stays switched as it is. Undo works again once it can be read; until then, Task Manager can switch it.";
+const STALE: &str = "Nothing was changed: what is selected became something else while the question was open. The list is read again.";
+
+/// Gives a page its session; a test gives one over a made-up Windows.
+type Open = Box<dyn Fn(&Context) -> Result<Session, Refused>>;
+
+/// What is asked of the engine.
+enum Want {
+    /// What can be undone.
+    Look,
+    Switch(Switch),
+    Undo(u64),
+}
+
+/// One entry to switch.
+struct One {
+    entry: Entry,
+    change: Change,
+    /// What it was as the question was made.
+    now: Now,
+}
+
+/// The entries to switch, and what is said of those that can't be.
+struct Switch {
+    on: bool,
+    all: Vec<One>,
+    /// Selected entries that stay as they are, and why.
+    not: Vec<String>,
+}
+
+impl Switch {
+    /// As the journal names it.
+    fn title(&self) -> String {
+        let what = if self.on { "switch on" } else { "switch off" };
+        match self.all.as_slice() {
+            [one] => format!("{TITLE}{what} {}", one.entry.name),
+            all => format!("{TITLE}{what} {} entries", all.len()),
+        }
+    }
+
+    fn changes(&self) -> Vec<Change> {
+        self.all.iter().map(|o| o.change.clone()).collect()
+    }
+}
+
+const TITLE: &str = "Startup: ";
+
+/// What a yes starts.
+enum Yes {
+    Switch {
+        on: bool,
+        preview: Box<Preview>,
+    },
+    Undo {
+        batch: u64,
+    },
+    /// In a picture: nothing.
+    Nothing,
+}
+
+/// The question, while it is shown.
+pub struct Asking {
+    title: &'static str,
+    button: &'static str,
+    yes: Yes,
+    /// The entries' names by the numbers of their changes, and what each was.
+    names: Names,
+    agreed: Agreed,
+    /// What the box says, a paragraph each.
+    pub lines: Vec<String>,
+    pub scroll: f32,
+}
+
+impl Asking {
+    pub fn title(&self) -> &'static str {
+        self.title
+    }
+
+    pub fn button(&self) -> &'static str {
+        self.button
+    }
+}
+
+/// The question's title and its button.
+fn asks(on: bool) -> (&'static str, &'static str) {
+    if on {
+        ("Start these with Windows?", "Switch on")
+    } else {
+        ("Stop these from starting with Windows?", "Switch off")
+    }
+}
+
+type Names = Vec<(u32, String)>;
+
+fn name(names: &Names, n: u32) -> &str {
+    let found = names.iter().find(|(of, _)| *of == n);
+    found.map_or("", |(_, name)| name)
+}
+
+enum Step {
+    Idle,
+    /// Another page has the session: asked for again then.
+    Waiting(Want, Instant),
+    Opening(Want),
+    /// What the entries are now is looked up.
+    Looking(Switch),
+    /// What the changes that are to be undone are about now.
+    LookingBack(u64, Vec<(u32, Change)>),
+    Previewing(Switch),
+    Asking(Box<Asking>),
+    Running(bool, Names),
+    Undoing(Names),
+}
+
+/// The switching's state across frames.
+pub struct Switching {
+    open: Open,
+    watch: Watch,
+    /// Why nothing can be switched by this Mister Cleaner.
+    closed: Option<&'static str>,
+    session: Option<Session>,
+    step: Step,
+    /// The last switch that stands: its batch, and what it did.
+    undo: Option<(u64, String)>,
+    /// What came of the last order.
+    said: Option<String>,
+    /// The list is older than what was seen since.
+    old: bool,
+}
+
+impl Default for Switching {
+    fn default() -> Switching {
+        // Pictures show the page as it will be. No test opens this PC's journal ([`open`]).
+        let looks = cfg!(test) || crate::tools::demo::asked_for().is_some();
+        Switching {
+            closed: own_changes::closed().filter(|_| !looks),
+            ..Switching::with(Box::new(open), Arc::new(this_pcs))
+        }
+    }
+}
+
+/// What a change is about on this PC.
+#[cfg(windows)]
+fn this_pcs(change: &Change) -> Now {
+    crate::tools::startup::switch::look(&crate::win32::programs::ThisPc, change)
+}
+
+/// Only Windows has these entries.
+#[cfg(not(windows))]
+fn this_pcs(_: &Change) -> Now {
+    Now::Unread
+}
+
+#[cfg(all(windows, not(test), any(debug_assertions, feature = "dev")))]
+fn open(ctx: &Context) -> Result<Session, Refused> {
+    // What is made up is only looked at.
+    if crate::tools::demo::asked_for().is_some() {
+        return Err(Refused::NoThread);
+    }
+    let ctx = ctx.clone();
+    own_changes::open(move || ctx.request_repaint())
+}
+
+/// Only Windows has these records; no test opens this PC's own journal, and a release has no way in.
+#[cfg(not(all(windows, not(test), any(debug_assertions, feature = "dev"))))]
+fn open(_: &Context) -> Result<Session, Refused> {
+    Err(Refused::NoThread)
+}
+
+/// What the selected entries give for one of the two buttons.
+fn wanted(selected: &[&Entry], on: bool, windows: (u32, u32), now: SystemTime) -> Switch {
+    let mut out = Switch {
+        on,
+        all: Vec::new(),
+        not: Vec::new(),
+    };
+    for e in selected {
+        match switch(e, on, now, windows) {
+            Ok((Whose::Account, change)) => out.all.push(One {
+                entry: (*e).clone(),
+                change,
+                now: Now::Unread,
+            }),
+            Ok((Whose::Computer, _)) => out.not.push(format!("{}: {COMPUTERS}", e.name)),
+            Err(why) => out.not.push(format!("{}: {}", e.name, why.why())),
+        }
+    }
+    out
+}
+
+impl Switching {
+    pub fn with(open: Open, watch: Watch) -> Switching {
+        Switching {
+            open,
+            watch,
+            closed: None,
+            session: None,
+            step: Step::Idle,
+            undo: None,
+            said: None,
+            old: false,
+        }
+    }
+
+    /// Nothing is asked of the engine, so the buttons can be used.
+    pub fn idle(&self) -> bool {
+        matches!(self.step, Step::Idle)
+    }
+
+    /// Why the button that switches `selected` on or off can't be pressed; none when it can.
+    pub fn off(&self, selected: &[&Entry], on: bool, windows: (u32, u32)) -> Option<String> {
+        if let Some(why) = self.closed {
+            return Some(why.into());
+        }
+        if !self.idle() {
+            return Some("Mister Cleaner is at work.".into());
+        }
+        if selected.is_empty() {
+            return Some(NOTHING_SELECTED.into());
+        }
+        let wanted = wanted(selected, on, windows, SystemTime::UNIX_EPOCH);
+        if !wanted.all.is_empty() {
+            return None;
+        }
+        // One entry's reason needs no name: it is the selected one.
+        match (selected, wanted.not.first()) {
+            ([e], Some(why)) => why.strip_prefix(&format!("{}: ", e.name)).map(Into::into),
+            _ => Some("None of the selected entries can be switched that way.".into()),
+        }
+    }
+
+    /// What can be undone, in words.
+    pub fn undoable(&self) -> Option<&str> {
+        self.undo.as_ref().map(|(_, what)| what.as_str())
+    }
+
+    /// What there is to say: what came of the last order, or what is waited for.
+    pub fn said(&self) -> Option<&str> {
+        match &self.step {
+            Step::Waiting(Want::Look, _) => None,
+            Step::Waiting(..) => Some(BUSY),
+            Step::Running(true, _) => Some("Switching on…"),
+            Step::Running(false, _) => Some("Switching off…"),
+            Step::Undoing(_) => Some("Undoing…"),
+            _ => self.said.as_deref(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn shows_a_question(&self) -> bool {
+        matches!(self.step, Step::Asking(_))
+    }
+
+    pub fn asking(&mut self) -> Option<&mut Asking> {
+        match &mut self.step {
+            Step::Asking(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    /// For a picture: the question about `name`, or what is said after its switch.
+    pub fn made_up(&mut self, e: &Entry, asking: bool) {
+        let name = &e.name;
+        if asking {
+            let (title, button) = asks(false);
+            let about = said_about(e.place, &e.command);
+            self.step = Step::Asking(Box::new(Asking {
+                title,
+                button,
+                yes: Yes::Nothing,
+                names: Vec::new(),
+                agreed: Vec::new(),
+                lines: vec![format!("{name}: switched off. {about}"), KEPT.into()],
+                scroll: 0.0,
+            }));
+        } else {
+            self.undo = Some((0, format!("switch off {name}")));
+            self.said = Some(format!("{name} is switched off."));
+        }
+    }
+
+    /// Looks up what can be undone, once the page opens.
+    pub fn look(&mut self, ctx: &Context) {
+        if self.idle() && self.closed.is_none() {
+            self.start(ctx, Want::Look);
+        }
+    }
+
+    /// Enable or Disable: what the entries are now comes next, then the preview and the question.
+    pub fn press(&mut self, ctx: &Context, selected: &[&Entry], on: bool, windows: (u32, u32)) {
+        let wanted = wanted(selected, on, windows, SystemTime::now());
+        if self.idle() && self.closed.is_none() && !wanted.all.is_empty() {
+            self.said = None;
+            self.start(ctx, Want::Switch(wanted));
+        }
+    }
+
+    /// Undo: it asks too, as the entry may be another one by now.
+    pub fn press_undo(&mut self, ctx: &Context) {
+        if let (true, None, Some((batch, _))) = (self.idle(), self.closed, &self.undo) {
+            let batch = *batch;
+            self.said = None;
+            self.start(ctx, Want::Undo(batch));
+        }
+    }
+
+    /// The answer to the question.
+    pub fn answer(&mut self, yes: bool) {
+        let Step::Asking(asking) = std::mem::replace(&mut self.step, Step::Idle) else {
+            return;
+        };
+        let Asking {
+            yes: what,
+            names,
+            agreed,
+            ..
+        } = *asking;
+        let Some(session) = self.session.as_mut().filter(|_| yes) else {
+            return self.end(None);
+        };
+        let (sent, next) = match what {
+            Yes::Switch { on, preview } => (
+                session.run(*preview, agreed, &self.watch),
+                Step::Running(on, names),
+            ),
+            Yes::Undo { batch } => (
+                session.undo(batch, agreed, &self.watch),
+                Step::Undoing(names),
+            ),
+            Yes::Nothing => return self.end(None),
+        };
+        self.sent(sent, next);
+    }
+
+    /// An order was given: `next` is waited for, or it is said why not.
+    fn sent(&mut self, sent: Result<(), Refused>, next: Step) {
+        match sent {
+            Ok(()) => self.step = next,
+            Err(r) => self.end(Some(refused(r))),
+        }
+    }
+
+    fn start(&mut self, ctx: &Context, want: Want) {
+        match (self.open)(ctx) {
+            Ok(session) => {
+                self.session = Some(session);
+                self.step = Step::Opening(want);
+            }
+            Err(Refused::Busy) => {
+                self.step = Step::Waiting(want, Instant::now() + AGAIN);
+                ctx.request_repaint_after(AGAIN);
+            }
+            // What can be undone isn't asked by the person: nothing is said of it.
+            Err(_) if matches!(want, Want::Look) => self.end(None),
+            Err(r) => self.end(Some(refused(r))),
+        }
+    }
+
+    /// The order is done with, and the session with it.
+    fn end(&mut self, said: Option<String>) {
+        self.session = None;
+        self.step = Step::Idle;
+        self.said = said;
+    }
+
+    /// Takes in what the session told. True when something may have changed: the list is to be
+    /// read again.
+    pub fn update(&mut self, ctx: &Context) -> bool {
+        if let Step::Waiting(_, again) = &self.step {
+            let left = again.saturating_duration_since(Instant::now());
+            if !left.is_zero() {
+                ctx.request_repaint_after(left);
+                return false;
+            }
+            if let Step::Waiting(want, _) = std::mem::replace(&mut self.step, Step::Idle) {
+                self.start(ctx, want);
+            }
+        }
+        while let Some(news) = self.session.as_mut().and_then(Session::look) {
+            self.news(news);
+        }
+        std::mem::take(&mut self.old)
+    }
+
+    fn news(&mut self, news: News) {
+        let step = std::mem::replace(&mut self.step, Step::Idle);
+        self.old |= matches!(step, Step::Running(..) | Step::Undoing(_));
+        match (news, step) {
+            (News::Opened(recovery, batches), Step::Opening(want)) => {
+                self.undo = last(&batches);
+                let cut = |b: &BatchView| {
+                    recovery.interrupted.contains(&b.id) && b.title.starts_with(TITLE)
+                };
+                let looks = matches!(want, Want::Look);
+                self.order(want, &batches);
+                if looks && batches.iter().any(cut) {
+                    self.said = Some(CUT.into());
+                }
+            }
+            (News::Looked(now), Step::Looking(wanted)) => self.looked(now, wanted),
+            (News::Looked(now), Step::LookingBack(batch, steps)) => {
+                self.ask_back(batch, steps, now);
+            }
+            (News::Previewed(preview), Step::Previewing(wanted)) => self.ask(preview, wanted),
+            (News::Stale(changed), Step::Running(_, names)) => {
+                self.end(Some(stale(&changed, &names)));
+            }
+            (News::Ran(report, after, batches), Step::Running(on, names)) => {
+                self.undo = last(&batches);
+                self.end(Some(ran(&report, &after, on, &names)));
+            }
+            (News::Undone(all, batches), Step::Undoing(names)) => {
+                self.undo = last(&batches);
+                self.end(Some(undone(&all, &names)));
+            }
+            (News::Failed(_), Step::Opening(Want::Look)) => self.end(None),
+            (News::Failed(f), _) => self.end(Some(failed(f))),
+            (News::Ended, Step::Idle) => self.session = None,
+            (News::Ended, _) => self.end(Some("Mister Cleaner couldn't finish this.".into())),
+            // Nothing else is ordered at that time.
+            (_, step) => self.step = step,
+        }
+    }
+
+    /// The session is open: what it was opened for.
+    fn order(&mut self, want: Want, batches: &[BatchView]) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        let (changes, next) = match want {
+            Want::Look => return self.end(None),
+            Want::Switch(w) => (w.changes(), Step::Looking(w)),
+            Want::Undo(id) => {
+                let batch = batches.iter().find(|b| b.id == id);
+                let steps = batch.map(own_changes::standing).unwrap_or_default();
+                let changes = steps.iter().map(|(_, c)| c.clone()).collect();
+                (changes, Step::LookingBack(id, steps))
+            }
+        };
+        let sent = session.look_at(changes, &self.watch);
+        self.sent(sent, next);
+    }
+
+    /// What the entries are now: the ones that are still as the list has them are previewed.
+    fn looked(&mut self, now: Vec<Now>, mut wanted: Switch) {
+        let mut all = Vec::new();
+        for (one, now) in wanted.all.into_iter().zip(now) {
+            let name = &one.entry.name;
+            if now == Now::Unread {
+                wanted.not.push(format!("{name}: {}", Cant::Unread.why()));
+            } else if !now.is(&one.entry) {
+                wanted.not.push(format!("{name}: {CHANGED}"));
+                self.old = true;
+            } else {
+                all.push(One { now, ..one });
+            }
+        }
+        wanted.all = all;
+        if wanted.all.is_empty() {
+            return self.end(Some(wanted.not.join(" ")));
+        }
+        let Some(session) = &self.session else {
+            return;
+        };
+        let (title, changes) = (wanted.title(), wanted.changes());
+        let sent = session.preview(&title, BatchKind::Tweak, changes, Exclusions::default());
+        self.sent(sent, Step::Previewing(wanted));
+    }
+
+    fn ask(&mut self, preview: Box<Preview>, wanted: Switch) {
+        let to = if wanted.on { "on" } else { "off" };
+        let mut lines = Vec::new();
+        let mut left = Vec::new();
+        let (mut names, mut agreed) = (Names::new(), Agreed::new());
+        for (n, (item, one)) in (1..).zip(preview.items().iter().zip(wanted.all)) {
+            let name = one.entry.name;
+            let about = match &one.now {
+                Now::There(seen) => seen.about.as_str(),
+                _ => "",
+            };
+            match &item.action {
+                Action::Apply => lines.push(format!("{name}: switched {to}. {about}")),
+                Action::AlreadyDone => left.push(format!("{name}: already so.")),
+                Action::Missing => left.push(format!("{name}: no longer there.")),
+                Action::Refused(why) => left.push(format!("{name}: not switched, {why}.")),
+                Action::Unreadable(why) => {
+                    left.push(format!("{name}: not switched, it can't be read ({why})."))
+                }
+            }
+            names.push((n, name));
+            agreed.push((n, one.now));
+        }
+        left.extend(wanted.not);
+        let on = wanted.on;
+        let yes = Yes::Switch { on, preview };
+        self.question(asks(on), yes, names, agreed, lines, left, KEPT);
+    }
+
+    /// The question before an undo: the entries as they are now, not as they were then.
+    fn ask_back(&mut self, batch: u64, steps: Vec<(u32, Change)>, now: Vec<Now>) {
+        let mut lines = Vec::new();
+        let mut left = Vec::new();
+        let (mut names, mut agreed) = (Names::new(), Agreed::new());
+        for ((n, change), now) in steps.into_iter().zip(now) {
+            let back = if wants(&change) == Some(false) {
+                "on"
+            } else {
+                "off"
+            };
+            let written = match &change {
+                Change::SetValue { name, .. } => plain(name),
+                _ => String::new(),
+            };
+            let name = match &now {
+                Now::There(seen) => {
+                    lines.push(format!(
+                        "{}: switched {back} again. {}",
+                        seen.name, seen.about
+                    ));
+                    seen.name.clone()
+                }
+                Now::Gone => {
+                    lines.push(format!(
+                        "{written}: this entry is gone. Only Windows' old record of it is put back."
+                    ));
+                    written
+                }
+                Now::Unread => {
+                    left.push(format!("{written}: {UNREAD_BACK}"));
+                    continue;
+                }
+            };
+            names.push((n, name));
+            agreed.push((n, now));
+        }
+        let asks = ("Undo the last switch?", "Undo");
+        let kept =
+            "Look at what each entry starts now: another program may have taken its name since.";
+        self.question(asks, Yes::Undo { batch }, names, agreed, lines, left, kept);
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "the parts of one box")]
+    fn question(
+        &mut self,
+        (title, button): (&'static str, &'static str),
+        yes: Yes,
+        names: Names,
+        agreed: Agreed,
+        mut lines: Vec<String>,
+        mut left: Vec<String>,
+        kept: &str,
+    ) {
+        if lines.is_empty() {
+            return self.end(Some(left.join(" ")).filter(|s| !s.is_empty()));
+        }
+        if !left.is_empty() {
+            lines.push(STAY.into());
+            lines.append(&mut left);
+        }
+        lines.push(kept.into());
+        self.step = Step::Asking(Box::new(Asking {
+            title,
+            button,
+            yes,
+            names,
+            agreed,
+            lines,
+            scroll: 0.0,
+        }));
+    }
+}
+
+/// Nothing was written, because of these entries.
+fn stale(changed: &[u32], names: &Names) -> String {
+    let which: Vec<&str> = changed.iter().map(|n| name(names, *n)).collect();
+    format!("{STALE} It is about: {}.", which.join(", "))
+}
+
+/// What came of a switch. An entry is said to be switched only when Windows shows it so.
+fn ran(report: &BatchReport, after: &[(u32, After)], on: bool, names: &Names) -> String {
+    let state = if on { "on" } else { "off" };
+    let mut said = Vec::new();
+    if let Outcome::Halted { error, .. } = &report.outcome {
+        said.push(format!("Windows refused a change: {error}."));
+    }
+    let good: Vec<u32> = after
+        .iter()
+        .filter(|(_, a)| *a == After::AsAsked)
+        .map(|(n, _)| *n)
+        .collect();
+    match good.as_slice() {
+        [] if report.done.is_empty() => said.push("Nothing was changed.".into()),
+        [] => {}
+        [one] => said.push(format!("{} is switched {state}.", name(names, *one))),
+        all => said.push(format!("{} entries are switched {state}.", all.len())),
+    }
+    for (n, after) in after {
+        let name = name(names, *n);
+        said.push(match after {
+            After::AsAsked => continue,
+            After::NotShown => format!(
+                "{name}: the record is written, but Windows doesn't show the entry switched {state}."
+            ),
+            After::TakenBack => format!(
+                "{name} became another entry at that very moment, so its switch was taken back."
+            ),
+            After::Left(why) => format!(
+                "{name} became another entry at that very moment, and its switch couldn't be taken back ({why}). Look at what it starts now."
+            ),
+        });
+    }
+    for (n, _) in &report.skipped {
+        said.push(format!(
+            "{} was changed by something else meanwhile, so it stays as it is.",
+            name(names, *n)
+        ));
+    }
+    said.join(" ")
+}
+
+/// The last switch that still stands, and what it did.
+fn last(batches: &[BatchView]) -> Option<(u64, String)> {
+    let stands = |b: &&BatchView| b.steps.values().any(|s| s.status == Status::Done);
+    let ours = |b: &BatchView| Some((b.id, b.title.strip_prefix(TITLE)?.to_string()));
+    batches.iter().rev().filter(stands).find_map(ours)
+}
+
+fn undone(all: &[(u32, Undid)], names: &Names) -> String {
+    let mut said = match all.iter().filter(|(_, u)| *u == Undid::Done).count() {
+        0 => Vec::new(),
+        1 => vec!["Undone: the entry is as it was.".to_string()],
+        n => vec![format!("Undone: {n} entries are as they were.")],
+    };
+    for (n, undid) in all {
+        let name = name(names, *n);
+        said.push(match undid {
+            Undid::Done => continue,
+            Undid::NotShown => format!(
+                "{name}: the old record is back, but Windows doesn't show the entry as it was."
+            ),
+            Undid::Replaced(Now::There(now)) => format!(
+                "{name} became another entry while it was undone, and the old record holds for that one now. \
+                 {}. To stop it, select it and press Disable.",
+                now.about
+            ),
+            Undid::Replaced(_) => {
+                format!("{name} went away or changed while it was undone. Look at the list.")
+            }
+            Undid::Stale => format!(
+                "{name} became another entry while the question was open, so it isn't undone."
+            ),
+            Undid::Failed(UndoError::Drifted(_)) => {
+                format!("{name} was switched by something else since, so it stays as it is now.")
+            }
+            Undid::Failed(why) => format!("{name}: not undone: {why}."),
+        });
+    }
+    said.join(" ")
+}
+
+fn refused(r: Refused) -> String {
+    match r {
+        Refused::Busy => BUSY,
+        Refused::NotAllowed => "Mister Cleaner doesn't make this change. Nothing was changed.",
+        Refused::NoThread => "Mister Cleaner couldn't start this. Nothing was changed.",
+    }
+    .into()
+}
+
+fn failed(f: Failure) -> String {
+    match f {
+        Failure::InUse => {
+            "Another Mister Cleaner is making a change. Try again when it is done.".into()
+        }
+        Failure::Raised => {
+            "Mister Cleaner was started as administrator. Start it normally to switch your own \
+             entries."
+                .into()
+        }
+        Failure::Insecure(why) => {
+            format!(
+                "The folder for undoing changes isn't safe to use, so nothing was changed: {why}"
+            )
+        }
+        Failure::Damaged(why) => {
+            format!("The record of earlier changes is damaged, so nothing was changed: {why}")
+        }
+        Failure::Other(why) => why,
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests;
