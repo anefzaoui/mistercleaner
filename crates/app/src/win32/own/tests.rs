@@ -166,7 +166,12 @@ pub(super) fn refuses() -> bool {
 fn stand_in_crash_start() {
     REFUSES.store(true, Ordering::Relaxed);
     let dir = scratch();
-    assert!(!crate::crash::start(dir.path(), false), "a monitor started");
+    let started = crate::crash::start(dir.path(), false);
+    assert_eq!(
+        started,
+        Err("refused by the test".to_owned()),
+        "a monitor started"
+    );
     assert_eq!(REFUSED.load(Ordering::Relaxed), 1);
     println!("{READY}");
 }
