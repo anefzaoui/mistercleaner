@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::loopback::{self, Key};
-use crate::protocol::{AppState, Freeze, Panic, Session, kind};
+use crate::protocol::{AppState, Freeze, Panic, Session, kind, pipe};
 
 /// How long the window thread tries the connection itself. The first moments are the riskiest
 /// stretch (the renderer starting, a graphics driver loading): a crash there is reported when
@@ -101,8 +101,9 @@ impl Reporter {
     /// can't start: Mister Cleaner runs on without crash reports.
     ///
     /// The monitor's standard input is a pipe whose other end only this process holds (kept in
-    /// the reporter): the key goes over it first, and nothing after; Windows closes it when this
-    /// process ends, however it ends, which is how the monitor sees it gone. Its standard output
+    /// the reporter): the key goes over it first, and after it only that Windows is ending the
+    /// session ([`Self::ending`]); Windows closes it when this process ends, however it ends, which is
+    /// how the monitor sees it gone. Its standard output
     /// is the other way: the monitor's port.
     pub fn start(exe: &Path, data: &Path) -> Option<Arc<Reporter>> {
         let key = match loopback::new_key() {
@@ -245,6 +246,7 @@ impl Reporter {
                     }
                     // First of all, as Windows may end the app at any moment now.
                     if kept.ending {
+                        self.say_over_pipe(true);
                         Self::send_json(&client, kind::ENDING, &true);
                     }
                     if let Some(s) = &kept.session {
@@ -259,7 +261,7 @@ impl Reporter {
                     // In before the system ends the process. Not under the lock: a monitor that
                     // hangs now would hold back what Windows says next as well.
                     if ending && let Some(client) = self.client.get() {
-                        let _ = client.ping();
+                        let _ = client.ping_for(loopback::AT_SESSION_END);
                     }
                     tracing::info!(
                         "crash monitor {} listening, {} ms after start",
@@ -333,8 +335,16 @@ impl Reporter {
     /// be taken for a fresh app, and a monitor that never connected is ended at once instead of
     /// lingering beside a closed app.
     pub fn clean(&self) {
-        self.lock_kept().clean = true;
+        let ending = {
+            let mut kept = self.lock_kept();
+            kept.clean = true;
+            kept.ending
+        };
         if let Some(client) = self.client.get() {
+            if ending {
+                let _ = client.tell_at_session_end(kind::CLEAN, b"null");
+                return;
+            }
             Self::send_json(client, kind::CLEAN, &());
             let _ = client.ping();
         } else if let Some(mut child) = self.lock_monitor().take() {
@@ -346,12 +356,39 @@ impl Reporter {
     /// Windows is ending the session (`true`: the window heard WM_QUERYENDSESSION), or called
     /// it off (`false`: WM_ENDSESSION said no). Logging off or shutting down may end the app
     /// before it quits normally; the monitor then makes no report of it.
+    ///
+    /// The window waits meanwhile, so the monitor's answer gets a second at most
+    /// ([`loopback::AT_SESSION_END`]). One that is too slow for it still learns it: what the app sent
+    /// over the connection is lost when it ends unread, what it wrote to the monitor's standard
+    /// input isn't.
     pub fn ending(&self, ending: bool) {
         self.lock_kept().ending = ending;
+        // Not before the monitor has said its port: it holds the app's process by then, for which
+        // its standard input has to be empty. The connector says it otherwise.
+        if self.port.get().is_some() {
+            self.say_over_pipe(ending);
+        }
         if let Some(client) = self.client.get() {
-            Self::send_json(client, kind::ENDING, &ending);
             // In before the system ends the process.
-            let _ = client.ping();
+            Self::tell_ending(client, ending);
+        }
+    }
+
+    fn tell_ending(client: &loopback::Client, ending: bool) {
+        let word: &[u8] = if ending { b"true" } else { b"false" };
+        if let Err(e) = client.tell_at_session_end(kind::ENDING, word) {
+            tracing::warn!("the crash monitor didn't answer as the session ends: {e}");
+        }
+    }
+
+    /// The same over the monitor's standard input ([`pipe`]): a byte, so it never waits for a
+    /// monitor that doesn't read.
+    fn say_over_pipe(&self, ending: bool) {
+        let word = if ending { pipe::ENDING } else { pipe::GOES_ON };
+        if let Some(stdin) = self.lock_monitor().as_mut().and_then(|m| m.stdin.as_mut())
+            && let Err(e) = stdin.write_all(&[word])
+        {
+            tracing::warn!("the crash monitor's standard input is closed: {e}");
         }
     }
 

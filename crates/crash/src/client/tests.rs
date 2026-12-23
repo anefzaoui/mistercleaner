@@ -262,6 +262,65 @@ fn a_monitor_that_hangs_as_windows_ends_the_session_holds_nothing_back() {
     drop(go);
 }
 
+/// Windows gives a program about five seconds in all when the session ends, and tells it twice: a
+/// monitor that never answers holds neither up. In this crate's tests an ordinary wait for an
+/// answer is far longer than the limit here.
+#[test]
+fn a_monitor_that_never_answers_does_not_hold_up_the_end_of_the_session() {
+    let reporter = reporter(None);
+    let (says, said) = channel();
+    let (go, held) = channel::<()>();
+    serve_with(
+        &reporter,
+        Box::new(Hangs(says, std::sync::Mutex::new(held))),
+    );
+    let mut tries = Tries::new();
+    assert!(!reporter.connect_until(tries.started + CONNECT_FOR, &mut tries));
+    assert!(reporter.connected());
+    let (done, returned) = channel();
+    let app = Arc::clone(&reporter);
+    std::thread::spawn(move || {
+        app.ending(true);
+        app.ending(true);
+        let _ = done.send(());
+    });
+    // The word was sent, and the monitor hangs on it.
+    let first = said.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert_eq!(first, kind::ENDING);
+    returned
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the end of the session waits for a monitor that never answers");
+    drop(go);
+}
+
+/// The end of the session is also said over the monitor's standard input, where it isn't lost when
+/// the app ends before the monitor reads it; not before the monitor has said its port, as it looks at
+/// that pipe until then.
+#[test]
+fn the_end_of_the_session_goes_over_the_monitors_standard_input_too() {
+    for port_said in [true, false] {
+        // Windows' own sort in the monitor's place: it gives back what it read once its input closes.
+        let system = std::env::var_os("SystemRoot").unwrap();
+        let sort = std::process::Command::new(Path::new(&system).join(r"System32\sort.exe"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
+        let reporter = reporter(Some(sort));
+        if port_said {
+            // No one listens on it: nothing here connects.
+            reporter.port.set(1).unwrap();
+        }
+        reporter.ending(true);
+        reporter.ending(false);
+        let sort = reporter.lock_monitor().take().unwrap();
+        let read = sort.wait_with_output().unwrap().stdout;
+        let read = String::from_utf8(read).unwrap();
+        assert_eq!(read.trim(), if port_said { "EG" } else { "" });
+    }
+}
+
 /// A monitor that never says its port is ended when the time is up, not waited for past it, and
 /// nothing is left behind.
 #[test]
