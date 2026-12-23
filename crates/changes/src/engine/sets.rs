@@ -64,27 +64,34 @@ impl Preview {
                 item.action = Action::Refused(Refusal::NotAFile);
             }
         }
-        let stays = self.items.iter_mut().filter(of_set).find_map(|i| {
-            let left = i.left().or(match &i.action {
-                Action::Refused(r) => Some(r.into()),
-                _ => None,
-            })?;
-            Some((i.seq, left))
-        });
-        if let Some((seq, left)) = stays {
-            for item in self.items.iter_mut().filter(of_set) {
-                if item.action == Action::Apply {
-                    item.action = Action::Refused(Refusal::OfSet(seq, left));
-                }
-            }
-        }
         self.sets.push(SetOf {
             first,
             last,
             names: Vec::new(),
             hold: None,
         });
+        self.keep_sets_whole();
         self
+    }
+
+    /// Where one of a set stays, by now, all of it does.
+    pub(super) fn keep_sets_whole(&mut self) {
+        for set in &self.sets {
+            let of_set = |i: &&mut PreviewItem| (set.first..=set.last).contains(&i.seq);
+            let stays = self.items.iter_mut().filter(of_set).find_map(|i| {
+                let left = i.left().or(match &i.action {
+                    Action::Refused(r) => Some(r.into()),
+                    _ => None,
+                })?;
+                Some((i.seq, left))
+            });
+            let Some((seq, left)) = stays else { continue };
+            for item in self.items.iter_mut().filter(of_set) {
+                if item.action == Action::Apply {
+                    item.action = Action::Refused(Refusal::OfSet(seq, left));
+                }
+            }
+        }
     }
 
     /// The same preview, with the names of everything that belongs to the set that starts with change
@@ -200,24 +207,11 @@ pub(super) struct WayBack {
     names: Vec<Names>,
 }
 
-/// A file of a set to be put back.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Part {
-    pub(super) set: u32,
-    /// It is held: else it never went.
-    pub(super) held: bool,
-    /// All of the set is held.
-    pub(super) whole: bool,
-}
-
 impl WayBack {
-    pub(super) fn part(&self, set: u32, seq: u32) -> Part {
-        let is_held = |m: &Member| m.at == Where::Held;
-        Part {
-            set,
-            held: self.members.iter().any(|m| m.seq == seq && is_held(m)),
-            whole: self.members.iter().all(is_held),
-        }
+    /// Whether this file is held: else it lies at its place already.
+    pub(super) fn holds(&self, seq: u32) -> bool {
+        let mut members = self.members.iter();
+        members.any(|m| m.seq == seq && m.at == Where::Held)
     }
 }
 
@@ -683,8 +677,8 @@ impl<S: System> Engine<S> {
     /// Makes whole each set that a crash cut, one way or the other, and writes down which. Back is tried
     /// first: every place must be free. If one isn't, the files still at their places go too, when they
     /// are as they were: an old log must not lie beside a new database. Where neither can be done,
-    /// it is written down as it is, in two halves, with why; the person's undo can still bring it back
-    /// once the way is free. A set that a program has open is left for the next start. These sets, and only
+    /// each file is written down as what it is, held or never gone; the person's undo looks at all of
+    /// them, and can still bring the set back once the way is free. A set that a program has open is left for the next start. These sets, and only
     /// these, are given back: nothing else may settle their files one by one.
     pub(super) fn settle_sets(
         &mut self,
@@ -724,31 +718,33 @@ impl<S: System> Engine<S> {
             return Ok(false);
         };
         let held = before.iter().filter(|m| m.at == Where::Held).count();
-        let mut half = None;
         if 0 < held && held < before.len() {
             let exclusions = self.batches[&batch].exclusions.clone();
             let guard = self.guard(&exclusions);
             match self.make_whole(batch, set, &guard) {
                 Ok(()) => {}
-                Err(Some(why)) => half = Some(why),
+                Err(Some(why)) => {
+                    tracing::error!(batch, set, %why, "set stays in two halves");
+                }
                 Err(None) => return Ok(false),
             }
         }
         let Ok(now) = self.members(batch, set) else {
             return Ok(false);
         };
-        let nowhere = now.iter().all(|m| m.at == Where::Neither { taken: false });
+        // Of a set that never went, its program may delete a file. Else nobody can tell how one went.
+        let never =
+            now.iter().all(|m| m.at != Where::Held) && now.iter().any(|m| m.at == Where::Here);
         let undoing = self
             .steps_of(batch, set)
             .any(|s| s.status == Status::Undoing);
         let mut records = Vec::new();
         for m in &now {
             let status = &self.batches[&batch].steps[&m.seq].status;
-            let found = match (m.at, &half) {
-                (Where::Held, Some(why)) => Found::Unknown(why.clone()),
-                (Where::Held, None) if undoing => Found::NotUndone,
-                (Where::Held, None) => Found::Applied,
-                _ if nowhere => {
+            let found = match m.at {
+                Where::Held if undoing => Found::NotUndone,
+                Where::Held => Found::Applied,
+                Where::Neither { taken: false } if !never => {
                     Found::Unknown("neither at its place nor in the holding area".to_owned())
                 }
                 _ if undoing => Found::Undone,

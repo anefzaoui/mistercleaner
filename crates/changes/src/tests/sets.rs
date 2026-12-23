@@ -370,8 +370,8 @@ fn an_old_log_never_stays_beside_a_new_database() {
     }
 }
 
-/// The program went on with what was left of it, so neither way is open: nothing is moved, and the
-/// journal says that it is in two halves.
+/// The program went on with what was left of it, so neither way is open: nothing is moved, and each
+/// file is written down as what it is.
 #[test]
 fn half_a_set_that_cant_be_made_whole_is_written_down_as_that() {
     let (env, _) = cut_clean(4);
@@ -381,7 +381,7 @@ fn half_a_set_that_cant_be_made_whole_is_written_down_as_that() {
     let (mut engine, recovery) = env.reopen();
     assert_eq!(stand(&env), ([true; 3], [true, false, false]));
     let found = |seq| recovery.found.iter().find(|f| f.1 == seq).map(|f| &f.2);
-    assert!(matches!(found(2), Some(Found::Unknown(why)) if why.contains("a.db")));
+    assert_eq!(found(2), Some(&Found::Applied));
     assert_eq!(found(3), Some(&Found::NotApplied));
     // `force` doesn't write over the new one either.
     for forced in [false, true] {
@@ -390,10 +390,9 @@ fn half_a_set_that_cant_be_made_whole_is_written_down_as_that() {
     }
 }
 
-/// The way back is free later, and the move itself fails: still a part of a set, which no deletion takes,
-/// and the undo after that brings it back.
+/// The way back is free later: the undo makes it whole, also after one that failed at the move itself.
 #[test]
-fn half_a_set_is_never_called_whole_by_an_undo_that_failed() {
+fn half_a_set_comes_back_once_its_place_is_free() {
     let (env, _) = cut_clean(4);
     env.fake.put_file(&at(DB[0]), 77);
     env.fake.set_read_only(&at(DB[1]));
@@ -402,7 +401,6 @@ fn half_a_set_is_never_called_whole_by_an_undo_that_failed() {
     env.fake.take_away(&at(DB[0]));
     env.fake.fail(Op::Move, 0, error(ErrorKind::AccessDenied));
     assert!(engine.undo_change(1, 2, force(false)).is_err());
-    assert_eq!(engine.purge_batch(1).expect("deletes").purged, vec![(1, 1)]);
     assert_eq!(stand(&env), ([false, true, true], [true, false, false]));
     assert_eq!(engine.undo_change(1, 2, force(false)), Ok(()));
     assert_eq!(stand(&env), ALL_HERE);
@@ -827,5 +825,26 @@ fn a_set_with_something_that_is_no_file_stays() {
     assert_eq!(action(2), Action::Refused(Refusal::NotAFile));
     for n in [1, 3] {
         assert!(matches!(action(n), Action::Refused(Refusal::OfSet(3, _))));
+    }
+}
+
+/// An item's age limit, whether it is told before or after what belongs together.
+#[test]
+fn one_that_is_too_recent_keeps_all_of_it() {
+    for set_first in [false, true] {
+        let (env, changes) = world();
+        env.fake.advance(Duration::from_secs(3600));
+        let limit = env.fake.now();
+        env.fake.advance(Duration::from_secs(1));
+        env.fake.stir(&at(DB[1]));
+        let engine = env.open();
+        let preview = engine.preview("Test", changes);
+        let preview = match set_first {
+            true => preview.together(FIRST, LAST).settled_before(1, 5, limit),
+            false => preview.settled_before(1, 5, limit).together(FIRST, LAST),
+        };
+        let left: Vec<_> = preview.items().iter().map(|i| i.left()).collect();
+        let recent = Some(Left::Recent);
+        assert_eq!(left, vec![None, recent, recent, recent, None]);
     }
 }

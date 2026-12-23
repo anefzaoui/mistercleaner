@@ -1035,7 +1035,7 @@ fn cut_before_the_moves(since: fn(&Env)) -> (Env, Engine<FakeSystem>, crate::Rec
 }
 
 /// The program wrote its file, or made it anew, before the next start: with nothing held it never
-/// went, and there is nothing to undo or to wait for.
+/// went. The two that did are held, and don't come back beside a file that isn't their own any more.
 #[test]
 fn a_file_never_moved_and_written_since_the_crash_is_not_applied() {
     let ways: [fn(&Env); 2] = [
@@ -1052,8 +1052,10 @@ fn a_file_never_moved_and_written_since_the_crash_is_not_applied() {
             "{recovery:?}"
         );
         let undo = engine.undo_batch(1, UndoOptions::default());
-        assert!(undo.failed.is_empty(), "{:?}", undo.failed);
-        assert_eq!(undo.undone.len(), 2);
+        assert!(undo.undone.is_empty(), "{:?}", undo.undone);
+        for (.., why) in &undo.failed {
+            assert!(matches!(why, UndoError::InTheWay(_)), "{why:?}");
+        }
         let new = env.fake.file(&p(r"D:\Junk\3.tmp")).map(|f| f.size);
         assert_eq!(new, Some(99));
     }

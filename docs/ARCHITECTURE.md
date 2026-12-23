@@ -869,8 +869,7 @@ at the purge. The changes of one database are one set (`Preview::together`; the 
    database. Then **forward**: the rest of the old files goes to the holding area too, but only
    when each is exactly as it was (its id, size, times and rights), so that no old log lies beside
    the new database. If the program has gone on with one of them, or deleted one, neither way is open: nothing
-   moves, the journal says of the held files that they are only a part (`Found::Unknown`, with what is in the
-   way), and they stay held. A set of which a program has a file open waits for the next start.
+   moves, and the journal says of each file what it is: held (applied), or never gone (not applied). A set of which a program has a file open waits for the next start.
    A start that is cut while it does this is made good by the one after it.
 4. **Undo** takes the whole set, also when one change of it was asked for, the last moved first, so
    that the file its program looks for comes back last (LevelDB's `LOCK` is the exception, below).
@@ -902,8 +901,8 @@ at the purge. The changes of one database are one set (`Preview::together`; the 
   program looks for goes first and comes back last, so it finds no database rather than half of one.
   SQLite then makes a new one, and may delete a log left beside it: that log is lost, and the old database
   stays held without it.
-- A set whose rest was changed by its program before that start stays in two halves for good. Its held part can
-  be put back once the way is free, and nothing deletes it without being asked.
+- A set whose rest was changed by its program before that start stays in two halves. Its held part comes
+  back only when the rest is as it was; else it stays held until it is deleted like any other clean.
 - A new file with a name of the set can be made after the names were looked for and before the last move,
   a few milliseconds: the engine holds the set's files, not their folder. `held_by` closes this for a program
   whose lock file is held, when the set goes. An undo doesn't ask whether the program runs: it sees what is
@@ -1082,7 +1081,7 @@ every case with "gone" is undone in the test, after which all is as before):
 | `a.db`, `a.db-wal` | both, the second move fails and the way back too | the batch halts; both there after the next start |
 | `a.db`, `a.db-wal` | both, a crash after the first move | both there after the next start |
 | `a.db`, `a.db-wal` | both, a crash after the first move, then a new `a.db` made | after the next start the new `a.db` there, the old `a.db` and its `a.db-wal` both held |
-| `a.db`, `a.db-wal` | both, the same, and the `a.db-wal` written to since | the new `a.db` and the `a.db-wal` there, the old `a.db` held and called a part |
+| `a.db`, `a.db-wal` | both, the same, and the `a.db-wal` written to since | the new `a.db` and the `a.db-wal` there, the old `a.db` held, and an undo refused |
 | `a.db`, and `a.db-wal` made after the preview | `a.db` | both there |
 | `a.db`, `a.db-wal` | `a.db`, `a.db-wal` excluded | both there |
 | `a.db`, `a.db-wal` on another volume | both | both there, refused in the preview |
