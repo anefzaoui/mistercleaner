@@ -530,6 +530,17 @@ by handle), copies, empties or writes back through it. A swap between the check 
 `ErrorKind::Changed`: nothing done, the change skipped. Within a batch, two changes overlap when
 their paths do or their file ids do (a short 8.3 name and the long one are one place).
 
+**Written by another program meanwhile.** A chunk is checked together and made one after another, and
+so is its undo, so each place is looked at again right before it is written. A registry value, a
+service or a task that isn't what the undo would bring back is left (`Left::Changed`, `Left::Gone`)
+and the batch goes on. A file to empty must have the size and write time its copy was made at, read
+from the handle that empties it. An undo that finds something new in its place leaves it
+(`UndoError::Drifted`; only `force` writes over it), and three calls refuse by themselves at the very
+last moment: a file is never moved onto another, a key has to be newly made, and an emptied file must
+still be empty on a handle that lets no one else write. Two gaps stay, since Windows has no call
+for them: a registry value written between that last look and the write, and a line that a program adds
+to its own open log between the look and the emptying.
+
 **Registry keys** are compared in one spelling (`hives.rs`): `HKCU` as `HKU\<SID>` (the SID from
 `System::user_sid`), `HKCU\Software\Classes` as `HKU\<SID>_Classes`, the 32-bit view as
 `WOW6432Node` where WOW64 redirects (Microsoft's table of shared and redirected keys, Windows 7
