@@ -127,7 +127,9 @@ fn as_data(kind: u32, data: &[u8]) -> Data {
     match kind {
         REG_SZ | REG_EXPAND_SZ => {
             let units: Vec<u16> = data
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|c| u16::from_le_bytes([c[0], c[1]]))
                 .collect();
             Data::Text(until_nul(&units))
@@ -296,7 +298,9 @@ fn company(path: &Path) -> Option<String> {
     }
     let mut languages: Vec<(u16, u16)> = part(&data, r"\VarFileInfo\Translation", 1)
         .unwrap_or_default()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .take(16)
         .map(|c| {
             (
@@ -309,7 +313,9 @@ fn company(path: &Path) -> Option<String> {
     languages.iter().find_map(|(language, page)| {
         let what = format!(r"\StringFileInfo\{language:04x}{page:04x}\CompanyName");
         let units: Vec<u16> = part(&data, &what, 2)?
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         Some(until_nul(&units)).filter(|s| !s.trim().is_empty())

@@ -199,7 +199,7 @@ pub fn entries(pc: &dyn Pc) -> Listed {
         out.entries.extend(taken_out(pc));
     }
     out.entries
-        .sort_by(|a, b| (a.place, a.name.to_lowercase()).cmp(&(b.place, b.name.to_lowercase())));
+        .sort_by_key(|e| (e.place, e.name.to_lowercase()));
     // Two entries of one name and place (an entry switched off and added again): each its own id.
     let mut seen: HashMap<String, usize> = HashMap::new();
     for e in &mut out.entries {

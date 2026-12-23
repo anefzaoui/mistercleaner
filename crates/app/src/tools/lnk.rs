@@ -43,7 +43,9 @@ fn u32_at(b: &[u8], at: usize) -> Option<usize> {
 /// UTF-16 up to its NUL, or to the end.
 fn wide(b: &[u8]) -> String {
     let units: Vec<u16> = b
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
         .take_while(|u| *u != 0)
         .collect();
