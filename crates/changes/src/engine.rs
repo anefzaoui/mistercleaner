@@ -725,6 +725,14 @@ pub enum EngineError {
     /// The journal's drive is full, its spare room used up. What couldn't be written down wasn't
     /// begun, or is settled when the engine is opened again.
     Full,
+    /// Changes were made, and couldn't be written down as made: the report says which. They were
+    /// written down as begun, so the next start finds them, and they can be undone then (those that
+    /// `report.deleted` names can't). Nothing more is done until then.
+    NotWritten {
+        report: Box<BatchReport>,
+        /// The drive is full: the next start needs some room on it first.
+        full: bool,
+    },
     /// Other batches took the room since the preview ([`MOST_FILES`]): nothing was started, and a
     /// new preview says what fits now.
     NoRoom,
@@ -765,6 +773,18 @@ impl fmt::Display for EngineError {
             EngineError::Full => f.write_str(
                 "the drive is full: Mister Cleaner changes nothing until there is some room on it",
             ),
+            EngineError::NotWritten { report, full } => {
+                let made = report.done.len();
+                match made {
+                    1 => f.write_str("1 change was made, but the change journal ")?,
+                    n => write!(f, "{n} changes were made, but the change journal ")?,
+                }
+                f.write_str(match full {
+                    true => "has no room left on the drive. Make some room, then start Mister Cleaner again: ",
+                    false => "couldn't be written. Start Mister Cleaner again: ",
+                })?;
+                f.write_str("it finds what was made, and what was kept can be put back")
+            }
             EngineError::Poisoned => f.write_str(
                 "the change journal couldn't be written; Mister Cleaner needs to start again \
                  before it changes anything",
@@ -1982,26 +2002,51 @@ impl<S: System> Engine<S> {
                     }
                     Err(e) => {
                         // Did it change anything before failing?
-                        let partial = !matches!(self.seen(pos, &step), Ok(Seen::Old));
+                        let now = self.seen(pos, &step);
+                        let partial = !matches!(now, Ok(Seen::Old));
                         tracing::warn!(batch, seq, error = %e.log_form(), partial, "change failed");
-                        after.push(Record::Failed {
-                            batch,
-                            seq,
-                            time,
-                            error: e.to_string(),
-                            partial,
+                        // Another program wrote into the key: what is there now is newer than
+                        // its copy, and only the person can say that it may go.
+                        let theirs = match now {
+                            Ok(Seen::Neither(why))
+                                if matches!(step.change, Change::DeleteKey { .. })
+                                    && !self.half_removed(pos, &step) =>
+                            {
+                                Some(Found::Unknown(why))
+                            }
+                            _ => None,
+                        };
+                        after.push(match theirs {
+                            Some(found) => Record::Recovered {
+                                batch,
+                                seq,
+                                time,
+                                found,
+                            },
+                            None => Record::Failed {
+                                batch,
+                                seq,
+                                time,
+                                error: e.to_string(),
+                                partial,
+                            },
                         });
                         failed = Some((seq, e.to_string()));
                     }
                 }
             }
-            // A key gone from the disk before "done" is on it: a power cut leaves no half of it that
-            // an undo takes for another program's change.
+            // On the disk before "done" is: a power cut would bring back what was removed, or half of
+            // a key, and take back a value. All after the last write, each hive once: one flush writes
+            // the whole of it.
+            let mut flushed: HashSet<String> = HashSet::new();
             for &seq in &report.done[before_chunk..] {
-                if exports.contains_key(&seq)
+                let Some(hive) = self.hive((batch, seq)) else {
+                    continue;
+                };
+                if flushed.insert(hive)
                     && let Err(e) = self.flush_registry((batch, seq))
                 {
-                    tracing::warn!(batch, seq, error = %e.log_form(), "removal not on the disk yet");
+                    tracing::warn!(batch, seq, error = %e.log_form(), "change not on the disk yet");
                 }
             }
             // A key left as it is has no step for a purge to find its copy by: gone once that is
@@ -2013,7 +2058,9 @@ impl<S: System> Engine<S> {
                     _ => None,
                 })
                 .collect();
-            self.append_all(after)?;
+            if let Err(e) = self.append_all(after) {
+                return Err(unwritten(e, report));
+            }
             for copy in unused {
                 let _ = fs::remove_file(copy);
             }
@@ -2026,7 +2073,9 @@ impl<S: System> Engine<S> {
             if preview.at_once && !stopped {
                 let mut made = report.done[before_chunk..].to_vec();
                 made.retain(|&seq| preview.whole(seq, &report.done));
-                self.delete_now(batch, &made, &mut report)?;
+                if let Err(e) = self.delete_now(batch, &made, &mut report) {
+                    return Err(unwritten(e, report));
+                }
             }
             if failed.is_some() {
                 halted = failed;
@@ -2055,7 +2104,9 @@ impl<S: System> Engine<S> {
             }
         };
         let time = self.now();
-        self.append(Record::End { batch, time, end })?;
+        if let Err(e) = self.append(Record::End { batch, time, end }) {
+            return Err(unwritten(e, report));
+        }
         tracing::info!(
             batch,
             done = report.done.len(),
@@ -2499,13 +2550,13 @@ impl<S: System> Engine<S> {
             }
             Change::DeleteKey { key } => {
                 // What another program wrote since the export was saved is in no undo.
+                let changed = |why: String| SysError::new(ErrorKind::Changed, why);
                 if self.key_digest(key)? != step.digest {
-                    return Err(SysError::new(
-                        ErrorKind::Changed,
-                        "the key changed since it was saved",
-                    ));
+                    return Err(changed("the key changed since it was saved".to_owned()));
                 }
-                self.sys.reg_delete_key(&real(&self.hives, key)?)
+                let saved = self.export(at, step).map_err(|e| changed(e.to_string()))?;
+                // And each part of it is looked at again right before it goes.
+                self.sys.reg_delete_key_as(&real(&self.hives, key)?, &saved)
             }
             Change::ServiceStart { service, start } => self.sys.set_service_start(service, *start),
             Change::Task { task, enabled } => self.sys.set_task_enabled(task, *enabled),
@@ -2544,6 +2595,19 @@ impl<S: System> Engine<S> {
                 let reason = format!("it couldn't be read ({e}): left as it is");
                 Some((Left::of(&e), reason))
             }
+        }
+    }
+
+    /// Whether a key is a part of its saved copy, with nothing in it that isn't there: what a removal
+    /// cut in the middle leaves. Anything newer than the copy is its program's.
+    fn half_removed(&self, at: Pos, step: &Step) -> bool {
+        let Change::DeleteKey { key } = &step.change else {
+            return false;
+        };
+        let now = real(&self.hives, key).and_then(|key| self.sys.reg_export_key(&key));
+        match (now, self.export(at, step)) {
+            (Ok(Some(now)), Ok(saved)) => left_of(&saved, &now),
+            _ => false,
         }
     }
 
@@ -2894,12 +2958,10 @@ impl<S: System> Engine<S> {
                     // What is held stays unsettled until it can be looked at.
                     (Err(_), _) if step.change.moves() => continue,
                     (Err(e), _) => Found::Unknown(format!("couldn't be read: {e}")),
-                    // As in the run itself: a removed key is gone from the disk before it says so.
+                    // As in the run itself: on the disk before it says so.
                     (Ok(Seen::New), Status::Pending) => {
-                        if matches!(step.change, Change::DeleteKey { .. })
-                            && let Err(e) = self.flush_registry((batch, seq))
-                        {
-                            tracing::warn!(batch, seq, error = %e.log_form(), "removal not on the disk yet");
+                        if let Err(e) = self.flush_registry((batch, seq)) {
+                            tracing::warn!(batch, seq, error = %e.log_form(), "change not on the disk yet");
                         }
                         Found::Applied
                     }
@@ -2927,7 +2989,7 @@ impl<S: System> Engine<S> {
                         Found::NotApplied
                     }
                     (Ok(Seen::Neither(_)), Status::Pending)
-                        if matches!(step.change, Change::DeleteKey { .. }) =>
+                        if self.half_removed((batch, seq), &step) =>
                     {
                         Found::Partial
                     }
@@ -3042,7 +3104,12 @@ impl<S: System> Engine<S> {
             .ok_or(UndoError::NoSuchChange)?;
         let force = match &view.status {
             Status::Done => options.force,
-            Status::Failed { partial: true } => true,
+            // What is left of a half removed key is as it was, or its program wrote there since.
+            Status::Failed { partial: true } => {
+                options.force
+                    || !matches!(view.step.change, Change::DeleteKey { .. })
+                    || self.half_removed((batch, seq), &view.step)
+            }
             Status::Failed { partial: false } => return Err(UndoError::NothingToUndo),
             // Windows may still be at it: what is there now says nothing.
             Status::Unknown(_) if view.step.change.removes_app() => {
@@ -3288,6 +3355,17 @@ impl<S: System> Engine<S> {
             Some(key) => self.sys.reg_flush(&real(&self.hives, &key)?),
             None => Ok(()),
         }
+    }
+
+    /// The hive a change writes in, by its name; none when it writes in no registry.
+    fn hive(&self, (batch, seq): Pos) -> Option<String> {
+        let key = self.step(batch, seq)?.step.change.key()?;
+        // Its root and the first part of its path: `hklm\software`, `hku\<sid>`.
+        Some(match self.hives.canon(&key) {
+            Some(path) => path.split('\\').take(2).collect::<Vec<_>>().join("\\"),
+            // By itself: once too often is no harm.
+            None => key.to_string().to_lowercase(),
+        })
     }
 
     /// Whether an undo that wasn't to write over anything found its place taken, and wrote nothing.
@@ -4082,7 +4160,8 @@ impl<S: System> Engine<S> {
         Ok(gone.len())
     }
 
-    /// Deletes a step's holding item; the bytes a file had.
+    /// Deletes a step's holding item; the bytes that gave back to the drive: those of each file whose last
+    /// name went, in a folder too.
     fn delete_holding(&mut self, at: Pos, step: &Step) -> SysResult<u64> {
         let Some(path) = self.held(at, step) else {
             return Ok(0);
@@ -4098,21 +4177,16 @@ impl<S: System> Engine<S> {
                     return Ok(0);
                 }
                 match &step.change {
-                    Change::Truncate { .. } => delete_copy(&mut self.sys, &path)?,
+                    Change::Truncate { .. } => delete_copy(&mut self.sys, &path),
                     // Itself only: what was made in it since is nobody's to delete unseen.
-                    Change::RemoveEmptyFolder { .. } => {
-                        self.sys.delete_empty_folder(&path, expect_id(step.id)?)?;
-                    }
+                    Change::RemoveEmptyFolder { .. } => self
+                        .sys
+                        .delete_empty_folder(&path, expect_id(step.id)?)
+                        .map(|()| 0),
                     // The file or folder the change moved there, by the identity it was held
                     // with: nothing that took its place since.
-                    _ => self.sys.delete_tree(&path, expect_id(step.id)?)?,
+                    _ => self.sys.delete_tree(&path, expect_id(step.id)?),
                 }
-                Ok(match step.old {
-                    State::Path(Some(PathInfo {
-                        dir: false, size, ..
-                    })) => size,
-                    _ => 0,
-                })
             }
         }
     }
@@ -4329,6 +4403,17 @@ fn read_state<S: System>(sys: &S, hives: &Hives, change: &Change) -> SysResult<S
     })
 }
 
+/// A batch's error, with its report when something was made.
+fn unwritten(e: EngineError, report: BatchReport) -> EngineError {
+    if report.done.is_empty() {
+        return e;
+    }
+    EngineError::NotWritten {
+        full: matches!(e, EngineError::Full),
+        report: Box::new(report),
+    }
+}
+
 /// Two exports compare equal whatever the order Windows listed values and subkeys in, and
 /// whatever the case of names.
 fn trees_equal(a: &RegTree, b: &RegTree) -> bool {
@@ -4359,12 +4444,24 @@ fn trees_equal(a: &RegTree, b: &RegTree) -> bool {
     norm(a) == norm(b)
 }
 
+/// Whether `now` is what a removal of `saved` left when it was cut. Keys go from their subkeys up, each
+/// whole: one that is there still has all its values, and only subkeys can be missing.
+fn left_of(saved: &RegTree, now: &RegTree) -> bool {
+    saved.same_values(&now.values)
+        && (&saved.class, saved.volatile, &saved.security)
+            == (&now.class, now.volatile, &now.security)
+        && now
+            .subkeys
+            .iter()
+            .all(|sub| saved.subkey(&sub.name).is_some_and(|s| left_of(s, sub)))
+}
+
 /// Deletes a truncated file's copy, which the engine made in its own folder (its identity
 /// read right before: no change pinned one).
-fn delete_copy<S: System>(sys: &mut S, copy: &Path) -> SysResult<()> {
+fn delete_copy<S: System>(sys: &mut S, copy: &Path) -> SysResult<u64> {
     match sys.file_id(copy)? {
         Some(id) => sys.delete_tree(copy, id),
-        None => Ok(()),
+        None => Ok(0),
     }
 }
 

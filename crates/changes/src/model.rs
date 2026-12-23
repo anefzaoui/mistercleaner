@@ -264,6 +264,20 @@ pub struct RegTree {
 }
 
 impl RegTree {
+    /// The subkey of this name, whatever its case.
+    pub fn subkey(&self, name: &str) -> Option<&RegTree> {
+        self.subkeys.iter().find(|s| fold(&s.name) == fold(name))
+    }
+
+    /// Whether `now` holds just the key's own values, in any order.
+    pub fn same_values(&self, now: &[NamedValue]) -> bool {
+        self.values.len() == now.len()
+            && now.iter().all(|v| {
+                let same = |s: &&NamedValue| fold(&s.name) == fold(&v.name);
+                self.values.iter().find(same).map(|s| &s.value) == Some(&v.value)
+            })
+    }
+
     /// Values and keys in the tree, this key included.
     pub fn counts(&self) -> (usize, usize) {
         self.subkeys

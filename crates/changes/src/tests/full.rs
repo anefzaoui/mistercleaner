@@ -211,3 +211,42 @@ fn a_key_whose_copy_doesnt_fit_leaves_nothing_behind() {
     let folder = engine.holding_dir().join("b1");
     assert_eq!(fs::read_dir(folder).map_or(0, Iterator::count), 0);
 }
+
+/// The room goes while changes are made, the spare room too: what was made can't be written down as made.
+/// The error says so, with the report, and the next start finds it all.
+#[test]
+fn what_was_made_and_couldnt_be_written_down_is_said() {
+    let env = Env::new();
+    let changes = cleaning(&env, 3);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes);
+    let spare = env.dir().join("journal.spare");
+    env.fake.before_op(Op::Move, 2, move |_| {
+        fs::remove_file(&spare).expect("there was spare room");
+        room::set(Some(0));
+    });
+    let full = Drive;
+    let result = engine.run(&preview, &mut yes);
+    let Err(e @ EngineError::NotWritten { .. }) = result else {
+        panic!("{result:?}");
+    };
+    let said = e.to_string();
+    assert!(said.starts_with("3 changes were made"), "{said}");
+    assert!(said.contains("can be put back"), "{said}");
+    let EngineError::NotWritten { report, full: true } = e else {
+        panic!("{said}");
+    };
+    assert_eq!(report.done, vec![1, 2, 3]);
+    assert_eq!(report.batch, Some(1));
+    assert!((1..=3).all(|n| !exists(&env, &file(n))));
+    // Nothing more until it is opened again, which needs some room.
+    let more = engine.undo_change(1, 1, UndoOptions::default());
+    assert!(matches!(more, Err(UndoError::Journal(_))), "{more:?}");
+    drop(engine);
+    drop(full);
+    let (mut engine, recovery) = env.reopen();
+    assert_eq!(recovery.found.len(), 3);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{undo:?}");
+    assert!((1..=3).all(|n| exists(&env, &file(n))));
+}

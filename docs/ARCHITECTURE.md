@@ -308,8 +308,8 @@ journal and flushed to the disk; then each change is checked once more right bef
 (the checks below, nothing remembered from the changes before it) and made through a handle
 the system checks against the file id that check read; their outcomes are written and flushed.
 Two disk flushes per chunk, not per change: 4,000 file moves take about 0.2 s against the fake.
-The registry is put on the disk too (`System::reg_flush`) before the journal says that a key is
-removed or that a change of it is undone: Windows does that only seconds later, and a power cut in
+The registry is put on the disk too (`System::reg_flush`: each hive a chunk wrote in, once) before the
+journal says that a value or key is changed, or that a change of it is undone: Windows does that only seconds later, and a power cut in
 between would make the journal's word untrue. If it can't be, the undo isn't done and can be tried again.
 A change whose undo can't be saved whole (a key whose security can't be read) is skipped, not
 made without it.
@@ -320,7 +320,8 @@ deletion for good each count their changes from 0, those left or failed too, for
 its own for each). All four can be stopped, never inside a set. A stopped preview is none: a part would
 look like the whole. A batch stops between two changes. An undo and a deletion stop between two chunks,
 since a chunk's intents are written first, and what they didn't begin is in their report (`not_begun`):
-it stands as before, to be undone or deleted later. One whose deletion had begun earlier can't be undone
+it stands as before, to be undone or deleted later. What a deletion says it freed (`PurgeReport::bytes`)
+is what the drive gets back: a file counts when its last name goes, in a folder too. One whose deletion had begun earlier can't be undone
 any more, so it is among the failed ones, for the next deletion.
 
 **Failure halfway:** the first change that fails stops the batch (`Outcome::Halted`). The
@@ -414,7 +415,10 @@ nothing is left to do for, so it grows with what can still be undone, not with h
 
 **After a crash**, opening replays the journal and looks at the system for each change with an
 intent and no outcome: as after → applied; as before → not applied; a key partly removed → partial
-(its undo imports what is missing); anything else → unknown (undo needs `force`). An undo or purge
+(its undo imports what is missing); anything else → unknown (undo needs `force`). A key is only partly
+removed when all that is left of it is in its saved copy, unchanged; one that its program wrote into, or
+made again, since the crash is unknown, since what is there is newer than the copy. The undo asks the same
+again. An undo or purge
 cut short is settled the same way. A file or folder that was moved is known by its id in the
 holding area, whatever is at its old place by then (a program makes its cache file again at once).
 Windows 7 has only the low half of a drive's number, so after an upgrade that half is compared.
@@ -574,9 +578,13 @@ from the handle that empties it. The copy gets that write time last, after its c
 without it was cut by a crash, before anything was emptied, and is never written back, forced or not. An undo that finds something new in its place leaves it
 (`UndoError::Drifted`; only `force` writes over it), and three calls refuse by themselves at the very
 last moment: a file is never moved onto another, a key has to be newly made, and an emptied file must
-still be empty on a handle that lets no one else write. Two gaps stay, since Windows has no call
-for them: a registry value written between that last look and the write, and a line that a program adds
-to its own open log between the look and the emptying.
+still be empty on a handle that lets no one else write. A key goes from its subkeys up, and each of
+them is compared with the saved copy again right before it goes (`System::reg_delete_key_as`). When
+something newer is found after a part went, the batch stops there, the key is "unknown", and only the
+person can say that the copy may be written over what is there. Three gaps stay, since Windows has no
+call for them: a registry value written between that last look and the write, a value written into a key
+between its last look and its removal, and a line that a program adds to its own open log between the
+look and the emptying.
 
 **Registry keys** are compared in one spelling (`hives.rs`): `HKCU` as `HKU\<SID>` (the SID from
 `System::user_sid`), `HKCU\Software\Classes` as `HKU\<SID>_Classes`, the 32-bit view as
@@ -902,7 +910,8 @@ when none of it was begun). An undo and a deletion for good, which make room, an
 need a few lines too: the journal keeps 1 MB for them (`journal.spare`), gives it up when Windows says that
 the drive is full, and keeps what is left of it again. A clean never uses it for what it is about to do. When a rename fails because the holding folder can't grow,
 2 applies: going back needs next to no room. When an outcome
-can't be written after its move, the engine stops, and 3 settles the set at the next start. The
+can't be written after its move, the engine stops, and 3 settles the set at the next start; the error then
+has the batch's report with it (`EngineError::NotWritten`), and says that something was made. The
 page must not promise free space for what is only held: it comes with the purge.
 
 **Which files are a set** is told by `mcl_cleaners::sets::group`, which only reads. It gets the files

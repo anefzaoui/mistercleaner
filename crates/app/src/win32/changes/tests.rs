@@ -965,6 +965,72 @@ fn a_purge_deletes_everything_and_enters_no_link() {
     assert!(!ro.exists());
 }
 
+/// The bytes a deletion says it freed: each file whose last name went, in a folder too.
+#[test]
+fn a_purge_counts_what_the_drive_gets_back() {
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let doomed = s.path().join("doomed");
+    std::fs::create_dir_all(doomed.join("sub")).unwrap();
+    std::fs::write(doomed.join("a"), [0; 300]).unwrap();
+    std::fs::write(doomed.join("sub").join("b"), [0; 40]).unwrap();
+    // Two names inside: its room goes with the second. One name outside: it stays.
+    std::fs::write(doomed.join("twice"), [0; 7]).unwrap();
+    std::fs::hard_link(doomed.join("twice"), doomed.join("sub").join("again")).unwrap();
+    let kept = s.path().join("kept");
+    std::fs::write(&kept, [0; 1000]).unwrap();
+    std::fs::hard_link(&kept, doomed.join("kept")).unwrap();
+    let id = id_of(&sys, &doomed);
+    assert_eq!(sys.delete_tree(&doomed, id), Ok(347));
+    let id = id_of(&sys, &kept);
+    assert_eq!(sys.delete_tree(&kept, id), Ok(1000));
+}
+
+/// A key goes as it was saved, each part looked at right before it goes: what another program writes
+/// meanwhile stops it. Nothing went: `Changed`. Something went: another kind, for the engine to look.
+#[test]
+fn a_key_written_into_as_it_is_removed_stops_there() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let made = key.0.child("made");
+    let subs = ["Classy", "Inherited", "Ruled", "Volatile"];
+    // The key another program writes into, as which key is looked at; what is left then.
+    for (at, into, left) in [
+        ("Classy", "Classy", Some(4)),
+        ("made", "", Some(0)),
+        ("made", "new", Some(1)),
+        ("none", "", None),
+    ] {
+        sample_tree(&mut sys, &made);
+        let saved = sys.reg_export_key(&made).unwrap().expect("exported");
+        let theirs = match into {
+            "" => made.clone(),
+            sub => made.child(sub),
+        };
+        super::KEY_GOES.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |name: &str| {
+                if name == at {
+                    Win32System::new()
+                        .reg_set_value(&theirs, "theirs", &value(4, &[9, 0, 0, 0]))
+                        .unwrap();
+                }
+            }));
+        });
+        let result = sys.reg_delete_key_as(&made, &saved);
+        super::KEY_GOES.with(|hook| hook.borrow_mut().take());
+        let now = sys.reg_key(&made).unwrap();
+        assert_eq!(now.map(|k| k.subkeys), left, "{at}: {result:?}");
+        match left {
+            None => result.unwrap(),
+            Some(n) => {
+                let changed = kind(result) == ErrorKind::Changed;
+                assert_eq!(changed, n == subs.len(), "{at}");
+                sys.reg_delete_key(&made).unwrap();
+            }
+        }
+    }
+}
+
 #[test]
 fn a_folder_swapped_for_a_junction_during_a_purge_is_removed_as_the_junction() {
     let s = scratch();
@@ -1760,9 +1826,9 @@ impl System for Probe {
     fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>> {
         self.sys.reg_export_key(key)
     }
-    fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
+    fn reg_delete_key_as(&mut self, key: &RegKey, saved: &RegTree) -> SysResult<()> {
         self.before("reg_delete_key", Path::new(&key.path));
-        self.sys.reg_delete_key(key)
+        self.sys.reg_delete_key_as(key, saved)
     }
     fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree, new: bool) -> SysResult<()> {
         self.before("reg_import_key", Path::new(&key.path));
@@ -1848,7 +1914,7 @@ impl System for Probe {
         self.before("move_path", from);
         self.sys.move_path(from, to, expected, into)
     }
-    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<u64> {
         self.before("delete_tree", path);
         self.sys.delete_tree(path, expected)
     }

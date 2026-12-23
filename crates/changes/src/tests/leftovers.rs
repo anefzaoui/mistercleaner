@@ -58,7 +58,7 @@ fn copies_saved_before_a_cut_go_at_the_next_start() {
 #[test]
 fn a_copy_whose_key_is_gone_or_different_stays() {
     let env = cut_while_saving();
-    env.fake.clone().reg_delete_key(&key(1)).expect("goes");
+    env.fake.take_key(&key(1));
     env.fake.put_value(&key(2), "number", RegValue::dword(9));
     let engine = env.reopen().0;
     assert_eq!(names(&engine), ["1.key.json", "2.key.json"]);
@@ -162,7 +162,7 @@ fn an_empty_folder_without_a_batch_goes() {
 fn zeros_that_hide_a_removed_key_are_damage() {
     for own_line in [true, false] {
         let env = cut_while_saving();
-        env.fake.clone().reg_delete_key(&key(1)).expect("goes");
+        env.fake.take_key(&key(1));
         let mut all = fs::read(env.dir().join(FILE)).expect("journal");
         if !own_line {
             let first = all.iter().position(|b| *b == b'\n').expect("a line") + 1;
