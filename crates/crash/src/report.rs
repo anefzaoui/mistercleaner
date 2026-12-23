@@ -358,10 +358,10 @@ pub fn stem(kind: Kind) -> String {
 }
 
 /// How many files of the same name (`<name>-2`, `<name>-3`…) a new one may step over.
-const SAME_NAME: u32 = 100;
+pub(crate) const SAME_NAME: u32 = 100;
 
 /// `<name>.<ext>`, or `<name>-<n>.<ext>` past the first.
-fn numbered(name: &str, n: u32, ext: &str) -> String {
+pub(crate) fn numbered(name: &str, n: u32, ext: &str) -> String {
     if n <= 1 {
         format!("{name}.{ext}")
     } else {
@@ -369,18 +369,10 @@ fn numbered(name: &str, n: u32, ext: &str) -> String {
     }
 }
 
-/// A new file in `dir`, open for writing: `<name>.<ext>`, or `<name>-2.<ext>`… when that is
-/// taken. The monitor may run elevated: so the folder is taken as the data folder is
-/// ([`place::made`]: no link an administrator doesn't keep at it or on the way to it, and held from
-/// then on), and the file is always a new one, never one already there (nor what a link put there
-/// leads to). Its access rules are those its folder passes on.
-pub fn new_file(dir: &Path, name: &str, ext: &str) -> std::io::Result<(std::fs::File, PathBuf)> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true);
-    new_file_with(&place::made(dir)?, name, ext, &mut options)
-}
-
-/// [`new_file`], opened with `options`, in a folder already taken.
+/// A new file in `dir` (a folder [`place::made`] gave), opened with `options`: `<name>.<ext>`, or
+/// `<name>-2.<ext>`... when that is taken. The monitor may run elevated: so the file is always a new
+/// one, never one already there (nor what a link put there leads to). Its access rules are those its
+/// folder passes on.
 fn new_file_with(
     dir: &Path,
     name: &str,
@@ -429,6 +421,20 @@ fn written(mut file: &std::fs::File, text: &str) -> std::io::Result<()> {
 /// through, when that closes, however the monitor ends: never by its path, which is looked up
 /// again. (Its other name, [`link_in_place`]'s, stays.)
 fn staging(dir: &Path, name: &str) -> std::io::Result<(std::fs::File, PathBuf)> {
+    let mut options = stage_options();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        options.custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
+    }
+    staged(dir, &format!("{name}.txt"), &mut options)
+}
+
+/// How a staged file is opened: for writing, and on Windows with the right to remove and rename it
+/// by its handle, which no other program gets meanwhile (nor another monitor's
+/// [`crate::dumpfile::sweep`]).
+pub(crate) fn stage_options() -> std::fs::OpenOptions {
     let mut options = std::fs::OpenOptions::new();
     options.write(true);
     #[cfg(windows)]
@@ -436,12 +442,22 @@ fn staging(dir: &Path, name: &str) -> std::io::Result<(std::fs::File, PathBuf)> 
         use std::os::windows::fs::OpenOptionsExt;
         const GENERIC_WRITE: u32 = 0x4000_0000;
         const DELETE: u32 = 0x0001_0000;
-        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        const SHARE_READ_WRITE: u32 = 0x1 | 0x2;
         options
             .access_mode(GENERIC_WRITE | DELETE)
-            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
+            .share_mode(SHARE_READ_WRITE);
     }
-    new_file_with(dir, &format!("{name}.txt"), "part", &mut options)
+    options
+}
+
+/// A new file for what is to be `name` once it is whole: `<name>.part`
+/// ([`crate::dumpfile::sweep`] knows these names).
+pub(crate) fn staged(
+    dir: &Path,
+    name: &str,
+    options: &mut std::fs::OpenOptions,
+) -> std::io::Result<(std::fs::File, PathBuf)> {
+    new_file_with(dir, name, "part", options)
 }
 
 /// Give `staged`, which holds `text`, the first free name of `<name>.txt`, `<name>-2.txt`… in
@@ -491,7 +507,7 @@ fn write_in_place(dir: &Path, name: &str, text: &str) -> std::io::Result<PathBuf
 /// Read `dump` (none for an exit nothing caught), write the report beside it in `data`'s crashes
 /// folder, and return it. `symbols`: Breakpad symbol stores to try (a release's). The text is
 /// written whole, then put in place: a reader never sees half of it. It never replaces a file, and
-/// its folder is the one the monitor holds ([`new_file`]).
+/// its folder is the one the monitor holds ([`place::made`]).
 pub fn make(
     dump: Option<&Path>,
     kind: Kind,

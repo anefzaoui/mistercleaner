@@ -1,6 +1,17 @@
 use super::*;
 use std::time::Instant;
 
+/// What stands for Windows' calls on a dump's file, which only the app has: nothing is marked, and the
+/// `.dmp` name is a link to the staged file.
+const FILES: ByHandle = ByHandle {
+    going: |_, _| Ok(()),
+    rename: |_, to| {
+        let mut staged = to.as_os_str().to_owned();
+        staged.push(".part");
+        std::fs::hard_link(staged, to)
+    },
+};
+
 /// The app's connection, once the monitor listens on `port`.
 fn connect(port: u16, key: &Key) -> loopback::Client {
     let limit = Instant::now() + Duration::from_secs(10);
@@ -24,7 +35,7 @@ fn a_connection_gone_before_it_said_anything_is_not_the_app_leaving() {
     let (tx, rx) = std::sync::mpsc::channel();
     let (told, port) = std::sync::mpsc::channel();
     let served = std::thread::spawn(move || {
-        serve(key, &data, std::process::id(), None, tx, move |p| {
+        serve(key, &data, std::process::id(), None, FILES, tx, move |p| {
             told.send(p).map_err(std::io::Error::other)
         })
     });
@@ -120,7 +131,7 @@ fn watching(
     let (said, out) = std::sync::mpsc::channel();
     let watch = {
         let m = m.clone();
-        std::thread::spawn(move || watch_with(&m, holding(held), pipe, Out(said), grace))
+        std::thread::spawn(move || watch_with(&m, holding(held), FILES, pipe, Out(said), grace))
     };
     let line = out.recv_timeout(Duration::from_secs(10)).unwrap();
     let port = loopback::read_port_line(&mut line.as_slice()).unwrap();
@@ -410,7 +421,7 @@ fn a_dump_without_a_file_is_told() {
     std::fs::write(crashes_dir(dir.path()), b"").unwrap();
     let data = dir.path().to_path_buf();
     let served = std::thread::spawn(move || {
-        serve(key, &data, pid, held, tx, move |p| {
+        serve(key, &data, pid, held, FILES, tx, move |p| {
             told.send(p).map_err(std::io::Error::other)
         })
     });
@@ -454,7 +465,7 @@ fn the_app_is_held_after_its_key_is_read() {
         held.send(read.load(Ordering::Acquire)).unwrap();
         Err(std::io::Error::other("not held, by the test"))
     };
-    watch_with(&m, hold, pipe, Out(said), Duration::ZERO);
+    watch_with(&m, hold, FILES, pipe, Out(said), Duration::ZERO);
     assert_eq!(when.try_recv(), Ok(true), "held before the key was read");
 }
 
@@ -470,6 +481,7 @@ fn a_monitor_without_its_folder_says_so_at_once() {
     let outcome = watch_with(
         &m,
         holding(None),
+        FILES,
         std::io::empty(),
         Out(said),
         Duration::ZERO,
@@ -488,6 +500,7 @@ fn an_app_gone_before_its_key_ends_the_watch_without_a_report() {
     let outcome = watch_with(
         &m,
         holding(None),
+        FILES,
         std::io::empty(),
         Out(said),
         Duration::from_millis(50),

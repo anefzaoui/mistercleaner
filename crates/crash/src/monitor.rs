@@ -17,6 +17,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use crate::MonitorArgs;
+use crate::dumpfile::{self, ByHandle};
 use crate::loopback::{self, Key, LoopAction};
 use crate::protocol::{Kind, Notes};
 use crate::report::{self, Made};
@@ -55,6 +56,8 @@ struct Handler {
     events: Mutex<Sender<Event>>,
     /// The app has said something: a connection gone before that was no app leaving.
     heard: AtomicBool,
+    /// Windows' calls for a dump's file.
+    files: ByHandle,
 }
 
 impl Handler {
@@ -70,11 +73,11 @@ impl Handler {
 }
 
 impl loopback::Handler for Handler {
-    /// A new file, never one already there, in the crashes folder the monitor holds
-    /// ([`report::new_file`]).
+    /// A new file, never one already there, in the crashes folder the monitor holds, under a name no
+    /// one takes for a dump's until it is whole ([`dumpfile::stage`]).
     fn create_minidump_file(&self) -> std::io::Result<(std::fs::File, PathBuf)> {
         let kind = self.notes().dump_kind();
-        report::new_file(&self.dir, &stem(kind), "dmp")
+        dumpfile::stage(&self.dir, &stem(kind), self.files)
     }
 
     fn on_minidump_created(&self, result: Result<(std::fs::File, PathBuf), String>) -> LoopAction {
@@ -84,9 +87,15 @@ impl loopback::Handler for Handler {
             n.dump_done();
             n.exception_lost = None;
         }
-        match result {
-            Ok((mut file, path)) => {
-                let _ = file.flush();
+        // Written whole: now it gets its `.dmp` name.
+        let placed = result.and_then(|(file, staged)| {
+            dumpfile::place(file, &staged, self.files).map_err(|e| {
+                tracing::warn!("crash monitor: the dump wasn't put in place: {e}");
+                format!("the dump couldn't be put in place: {}", loopback::told(&e))
+            })
+        });
+        match placed {
+            Ok(path) => {
                 tracing::info!("crash monitor: {} dump at {}", kind.word(), path.display());
                 self.send(Event::Dump { path, kind, notes });
             }
@@ -153,12 +162,13 @@ impl loopback::Handler for Handler {
 /// Serve the app holding `key` on 127.0.0.1 until it disconnects, sending what happens to
 /// `events`; `ready` tells the app the port (the monitor's standard output). Blocks: run it on a
 /// thread of its own. `parent`: the app's process, the only one whose dump is written, and `app`
-/// that process held open ([`watch`]'s `hold`); with None no dump is written.
+/// that process held open ([`watch`]'s `hold`); with None no dump is written. `files`: [`watch`]'s.
 pub fn serve(
     key: Key,
     data: &Path,
     parent: u32,
     app: Option<OwnedHandle>,
+    files: ByHandle,
     events: Sender<Event>,
     ready: impl FnOnce(u16) -> std::io::Result<()>,
 ) -> Result<(), String> {
@@ -167,6 +177,7 @@ pub fn serve(
         notes: Mutex::new(Notes::default()),
         events: Mutex::new(events),
         heard: AtomicBool::new(false),
+        files,
     };
     loopback::serve(key, parent, app, Box::new(handler), ready)
 }
@@ -209,9 +220,21 @@ pub enum Outcome {
 /// as soon as the key is read and before anything else reads the pipe: the pipe is then empty, and
 /// `hold` can ask whether the app still has its end of it open. The process is held for the whole
 /// watch: every try of every dump is then of that process, whatever becomes of its id. When it
-/// can't be held, dumps are refused, and reports are made without one.
-pub fn watch(m: &MonitorArgs, hold: impl FnOnce(u32) -> std::io::Result<OwnedHandle>) -> Outcome {
-    watch_with(m, hold, std::io::stdin(), std::io::stdout(), PARENT_GRACE)
+/// can't be held, dumps are refused, and reports are made without one. `files`: the app's calls into
+/// Windows for a dump's file.
+pub fn watch(
+    m: &MonitorArgs,
+    hold: impl FnOnce(u32) -> std::io::Result<OwnedHandle>,
+    files: ByHandle,
+) -> Outcome {
+    watch_with(
+        m,
+        hold,
+        files,
+        std::io::stdin(),
+        std::io::stdout(),
+        PARENT_GRACE,
+    )
 }
 
 /// [`watch`], with the app's end of the pipe read from `parent`, the port told to `app`, and
@@ -219,13 +242,15 @@ pub fn watch(m: &MonitorArgs, hold: impl FnOnce(u32) -> std::io::Result<OwnedHan
 fn watch_with(
     m: &MonitorArgs,
     hold: impl FnOnce(u32) -> std::io::Result<OwnedHandle>,
+    files: ByHandle,
     mut parent: impl Read + Send + 'static,
     mut app: impl Write + Send + 'static,
     grace: Duration,
 ) -> Outcome {
     // Where the reports go, held from now on: with nowhere to write there is nothing to watch for.
-    if let Err(e) = crate::place::made(&crashes_dir(&m.data)) {
-        return Outcome::Failed(format!("the crashes folder can't be used: {e}"));
+    match crate::place::made(&crashes_dir(&m.data)) {
+        Ok(dir) => dumpfile::sweep(&dir),
+        Err(e) => return Outcome::Failed(format!("the crashes folder can't be used: {e}")),
     }
     // Then the key: an app gone before it gave it had no crash to report.
     let key = match loopback::read_key_line(&mut parent) {
@@ -249,7 +274,7 @@ fn watch_with(
         let spawned = std::thread::Builder::new()
             .name("crash monitor serve".into())
             .spawn(move || {
-                if let Err(e) = serve(key, &data, parent, held, events, ready) {
+                if let Err(e) = serve(key, &data, parent, held, files, events, ready) {
                     // The app can't connect: say so, rather than waiting beside it as a second
                     // process that can never report anything.
                     let _ = failed.send(Event::ServeFailed(e));
@@ -318,7 +343,7 @@ fn watch_with(
 
 /// Read `parent` until its other end is closed (an end of file, or an error other than an
 /// interruption).
-fn wait_for_end(mut parent: impl Read) {
+pub(crate) fn wait_for_end(mut parent: impl Read) {
     let mut buf = [0u8; 64];
     loop {
         match parent.read(&mut buf) {

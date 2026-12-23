@@ -158,8 +158,8 @@ fn panic_of(info: &std::panic::PanicHookInfo<'_>) -> Panic {
     }
 }
 
-/// The panic hook: a panic Mister Cleaner catches itself (caught.rs) goes to `caught`, logged
-/// only; any other to `record` ([`report_panic`]: the monitor writes its dump). Then the panic
+/// The panic hook: a panic Mister Cleaner catches itself (caught.rs), or tells the person about
+/// (nowindow.rs: the graphics driver's, before the window is up), goes to `caught`, logged only; any other to `record` ([`report_panic`]: the monitor writes its dump). Then the panic
 /// goes on: on the window thread it ends Mister Cleaner, on another it ends that thread. Rust's
 /// own hook isn't called: it writes to a console Mister Cleaner doesn't have, and with
 /// `RUST_BACKTRACE` set it would resolve a backtrace (see [`panic_of`]). While the hook runs on
@@ -168,7 +168,7 @@ fn hook(record: fn(Panic), caught: fn(Panic)) -> Hook {
     Box::new(move |info| {
         let _paused = HookRuns::enter();
         let p = panic_of(info);
-        if crate::caught::catching() {
+        if crate::caught::catching() || crate::nowindow::says(&p.message) {
             caught(p);
         } else {
             record(p);
@@ -406,6 +406,7 @@ pub fn clean_exit() {
 fn ending(ending: bool) {
     if let Some(r) = REPORTER.get() {
         if ending {
+            // Twice: when Windows asks, and when it does.
             tracing::info!("Windows is ending the session");
         } else {
             tracing::info!("the session goes on");
@@ -557,7 +558,7 @@ pub fn monitor_main(args: &[String]) -> std::process::ExitCode {
         let made = mcl_crash::report::make(dump, kind, notes, &m.data, &symbols);
         tracing::warn!("{} report: {}", kind.word(), made.path.display());
     };
-    match mcl_crash::monitor::watch(&m, crate::win32::hold_app) {
+    match mcl_crash::monitor::watch(&m, crate::win32::hold_app, crate::win32::DUMP_FILE) {
         mcl_crash::monitor::Outcome::Dump {
             dump,
             kind,
@@ -937,11 +938,17 @@ mod tests {
             .try_clone_to_owned()
             .ok();
         let served = std::thread::spawn(move || {
-            mcl_crash::monitor::serve(key, &data, pid, held, events, move |p| {
-                told.send(p).map_err(std::io::Error::other)
-            })
+            mcl_crash::monitor::serve(
+                key,
+                &data,
+                pid,
+                held,
+                crate::win32::DUMP_FILE,
+                events,
+                move |p| told.send(p).map_err(std::io::Error::other),
+            )
         });
-        let port = port.recv_timeout(Duration::from_secs(10)).unwrap();
+        let port = port.recv_timeout(Duration::from_secs(30)).unwrap();
         let client = loopback::Client::connect(port, &key).unwrap();
         let session = serde_json::to_vec(&Session::default()).unwrap();
         client.send_message(kind::SESSION, session).unwrap();

@@ -38,8 +38,16 @@ pub struct Item {
     pub windows: WindowsRange,
     /// The item shows only when one of these is found (none: always).
     pub detect: Vec<Detect>,
+    /// The programs its definition says to close first, as file names (`firefox.exe`; BleachBit's
+    /// `<running>`): cleaning under a running one can fail or damage what it has open. Winapp2
+    /// names none. Not shown yet; for Run Cleaner to warn with. It proves nothing about files: a
+    /// database is still opened to see whether it is in use.
+    pub close_first: Vec<String>,
     /// What it cleans.
     pub rules: Vec<Rule>,
+    /// The line each rule was read from, in the same order (`FileKey3=%AppData%\A|*.log`): how a
+    /// rule to leave out is named ([`crate::kinds`]). Winapp2 only; the other files number nothing.
+    pub lines: Vec<String>,
     /// What it must leave alone, inside what it cleans.
     pub excludes: Vec<Exclude>,
 }

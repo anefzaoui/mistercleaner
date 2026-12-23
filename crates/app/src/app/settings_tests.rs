@@ -1,0 +1,543 @@
+//! The settings bound to the window (#16), as a person meets them: the whole window drawn without
+//! a screen, clicked and typed at, on a data folder of the test's own; then started again on it.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use egui::{Event, Key, Modifiers, PointerButton};
+use mcl_settings::{Store, Timing};
+
+use super::*;
+use crate::notice::{Act, button_id};
+use crate::pages::options::{NOT_KEPT, NOT_YET, theme_id};
+use crate::prefs::Prefs;
+use crate::theme::Choice;
+
+/// A window on the data folder `dir`, as `lib.rs` makes it: `asked` is what the command line
+/// says.
+struct Window {
+    app: App,
+    ctx: egui::Context,
+}
+
+type Asked<'a> = (Option<&'a str>, Option<Choice>);
+
+const NOTHING: Asked = (None, None);
+
+impl Window {
+    fn open(dir: &Path, asked: Asked) -> Window {
+        let at_once = Timing {
+            settle: Duration::ZERO,
+            longest: Duration::ZERO,
+        };
+        Window::with(Store::open_timed(dir, at_once), asked, false, None)
+    }
+
+    /// `crashed`: a crash report waits. `sysinfo`: what System Info reads, in place of this PC.
+    fn with(
+        store: Store<mcl_settings::Settings>,
+        asked: Asked,
+        crashed: bool,
+        sysinfo: Option<crate::pages::sysinfo::State>,
+    ) -> Window {
+        let mut prefs = Prefs::with(store);
+        let theme = asked.1.or_else(|| prefs.theme()).unwrap_or_default();
+        let start = asked.0.and_then(crate::nav::target);
+        let last = prefs.section(crashed);
+        let mut app = App::new(start.or(last), theme);
+        if let Some(sysinfo) = sysinfo {
+            app.state.sysinfo = sysinfo;
+        }
+        app.keep_in(prefs);
+        let mut window = Window {
+            app,
+            ctx: egui::Context::default(),
+        };
+        window.frame(vec![]);
+        window
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> Vec<String> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                Pos2::ZERO,
+                vec2(m::CLIENT_W, m::CLIENT_H),
+            )),
+            events,
+            ..Default::default()
+        };
+        text::take_drawn();
+        let mut out = self.ctx.run_ui(input, |ui| self.app.window(ui));
+        out.textures_delta.clear();
+        text::take_drawn().into_iter().map(|d| d.text).collect()
+    }
+
+    fn click(&mut self, at: Pos2) {
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(at)]);
+        self.frame(vec![button(true)]);
+        self.frame(vec![button(false)]);
+        self.frame(vec![]);
+    }
+
+    /// Where `id` is on the page now.
+    fn place(&mut self, id: egui::Id) -> Rect {
+        // egui answers from the frame before the last one: two that are the same.
+        self.frame(vec![]);
+        self.frame(vec![]);
+        self.ctx.read_response(id).expect("on the page").rect
+    }
+
+    fn click_on(&mut self, id: egui::Id) {
+        let at = self.place(id).center();
+        self.click(at);
+    }
+
+    fn press(&mut self, key: Key) {
+        for pressed in [true, false] {
+            self.frame(vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+    }
+
+    /// Tab to `id`, then press `key` on it.
+    fn tab_to_and_press(&mut self, id: egui::Id, key: Key) {
+        for _ in 0..100 {
+            if self.ctx.memory(|m| m.focused()) == Some(id) {
+                self.press(key);
+                self.frame(vec![]);
+                return;
+            }
+            self.press(Key::Tab);
+        }
+        panic!("Tab never reaches it");
+    }
+
+    /// Frames until `done` says so of the texts drawn (the writer thread has its own time).
+    fn until(&mut self, what: &str, done: impl Fn(&str) -> bool) -> String {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let drawn = self.frame(vec![]).join(" ");
+            if done(&drawn) {
+                return drawn;
+            }
+            assert!(Instant::now() < end, "never {what}: {drawn}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn drawn(&mut self) -> String {
+        self.frame(vec![]).join(" ")
+    }
+
+    /// The window closes, as eframe says it to the app.
+    fn close(mut self) {
+        eframe::App::on_exit(&mut self.app, None);
+    }
+}
+
+fn file(dir: &Path) -> std::path::PathBuf {
+    dir.join("settings.json")
+}
+
+fn saved(dir: &Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(file(dir)).unwrap()).unwrap()
+}
+
+const OPTIONS: Asked = (Some("options/settings"), None);
+
+/// A click on each theme uses it at once and at the next start.
+#[test]
+fn a_clicked_theme_is_used_at_once_and_at_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    for c in [Choice::Dark, Choice::Light, Choice::System] {
+        let mut w = Window::open(dir.path(), OPTIONS);
+        w.click_on(theme_id(c));
+        assert_eq!(w.app.state.theme, c, "at once");
+        w.close();
+        assert_eq!(saved(dir.path())["theme"], c.id());
+        assert_eq!(
+            Window::open(dir.path(), NOTHING).app.state.theme,
+            c,
+            "next start"
+        );
+    }
+}
+
+#[test]
+fn a_theme_is_picked_with_the_keyboard() {
+    let dir = tempfile::tempdir().unwrap();
+    for (c, key) in [
+        (Choice::Dark, Key::Space),
+        (Choice::Light, Key::Enter),
+        (Choice::System, Key::Space),
+    ] {
+        let mut w = Window::open(dir.path(), OPTIONS);
+        w.tab_to_and_press(theme_id(c), key);
+        assert_eq!(w.app.state.theme, c);
+        w.close();
+        assert_eq!(saved(dir.path())["theme"], c.id());
+    }
+}
+
+/// The section gone to, by a click in the sidebar, by the page list or by a second launch, is the
+/// next start's.
+#[test]
+fn the_next_start_opens_where_the_person_last_went() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(dir.path(), NOTHING);
+    assert_eq!(w.app.section_id(), "health", "a first start");
+    let tools = m::sidebar_item(Section::Tools as usize) + 40.0;
+    w.click(pos2(m::SIDEBAR_CX, tools));
+    w.close();
+    assert_eq!(saved(dir.path())["last_section"], "tools/uninstall");
+
+    let mut w = Window::open(dir.path(), NOTHING);
+    assert_eq!(w.app.section_id(), "tools/uninstall");
+    // The page list's third button.
+    w.click(pos2(m::SIDEBAR_W + 60.0, m::HEADER_H + 35.0 * 2.0 + 17.0));
+    w.close();
+
+    let mut w = Window::open(dir.path(), NOTHING);
+    assert_eq!(w.app.section_id(), "tools/startup");
+    w.app.select(Section::Registry, None);
+    w.frame(vec![]);
+    w.close();
+    let w = Window::open(dir.path(), NOTHING);
+    assert_eq!(w.app.section_id(), "registry");
+}
+
+/// What the command line asks for is this run's: nothing is written until the person picks
+/// something, and then only that.
+#[test]
+fn the_command_line_changes_no_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(dir.path(), (Some("options/settings"), Some(Choice::Dark)));
+    w.frame(vec![]);
+    w.close();
+    assert!(!file(dir.path()).exists(), "written without a change");
+
+    let mut w = Window::open(dir.path(), (Some("options/settings"), Some(Choice::Dark)));
+    w.app.select(Section::Registry, None);
+    w.frame(vec![]);
+    w.close();
+    assert_eq!(saved(dir.path())["last_section"], "registry");
+    assert_eq!(saved(dir.path())["theme"], serde_json::Value::Null);
+}
+
+/// A theme or a section only a newer version has: the defaults, and the file keeps them.
+#[test]
+fn an_unknown_theme_or_section_is_left_in_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let json = r#"{ "version": 1, "theme": "contrast", "last_section": "defrag" }"#;
+    std::fs::write(file(dir.path()), json).unwrap();
+    let mut w = Window::open(dir.path(), NOTHING);
+    assert_eq!(w.app.state.theme, Choice::System);
+    assert_eq!(w.app.section_id(), "health");
+    w.app.select(Section::Registry, None);
+    w.frame(vec![]);
+    w.close();
+    assert_eq!(saved(dir.path())["theme"], "contrast");
+}
+
+/// A newer version's settings: the window says so, the control shows that nothing is kept, and
+/// the way out keeps the old file and the choices in use.
+#[test]
+fn a_file_read_in_part_is_said_and_has_a_way_out() {
+    for by_keyboard in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let newer = br#"{ "version": 2, "theme": "dark", "language": ["de"] }"#;
+        std::fs::write(file(dir.path()), newer).unwrap();
+        let mut w = Window::open(dir.path(), OPTIONS);
+        assert_eq!(w.app.state.theme, Choice::Dark, "what can be read is used");
+        let drawn = w.drawn();
+        assert!(drawn.contains("newer version of Mister Cleaner"), "{drawn}");
+        assert!(drawn.contains("the old files are kept"), "{drawn}");
+        assert!(drawn.contains(NOT_KEPT), "{drawn}");
+        // A choice made meanwhile is used, and nothing is written.
+        w.click_on(theme_id(Choice::Light));
+        assert_eq!(std::fs::read(file(dir.path())).unwrap(), newer);
+
+        let way_out = button_id(Act::StartFresh.label());
+        if by_keyboard {
+            w.tab_to_and_press(way_out, Key::Enter);
+        } else {
+            w.click_on(way_out);
+        }
+        let drawn = w.until("started anew", |d| d.contains("started new settings"));
+        assert!(!drawn.contains(NOT_KEPT), "{drawn}");
+        assert!(!drawn.contains("newer version"), "{drawn}");
+        w.close();
+        assert_eq!(saved(dir.path())["theme"], "light");
+        let old: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".old-"))
+            .map(|e| std::fs::read(e.path()).unwrap())
+            .collect();
+        assert_eq!(old, [newer.to_vec()], "the old file is kept");
+        let mut w = Window::open(dir.path(), OPTIONS);
+        let drawn = w.drawn();
+        assert!(!drawn.contains("Close"), "no notice any more: {drawn}");
+    }
+}
+
+/// A damaged file is said once: closed, and not at the next start.
+#[test]
+fn a_damaged_file_is_said_and_the_notice_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(file(dir.path()), b"{ damaged").unwrap();
+    let mut w = Window::open(dir.path(), OPTIONS);
+    let drawn = w.drawn();
+    assert!(drawn.contains("was damaged"), "{drawn}");
+    assert!(!drawn.contains(Act::StartFresh.label()), "{drawn}");
+    assert!(!drawn.contains(NOT_KEPT), "{drawn}");
+    w.tab_to_and_press(button_id("Close"), Key::Space);
+    let drawn = w.drawn();
+    assert!(!drawn.contains("was damaged"), "{drawn}");
+    w.click_on(theme_id(Choice::Dark));
+    w.close();
+    let mut w = Window::open(dir.path(), OPTIONS);
+    let drawn = w.drawn();
+    assert!(!drawn.contains("damaged"), "{drawn}");
+    assert_eq!(w.app.state.theme, Choice::Dark);
+}
+
+/// A save that fails is said once, the control shows it, and Try again saves once it can.
+#[test]
+fn a_failed_save_is_said_once_and_shown_until_one_works() {
+    let tmp = tempfile::tempdir().unwrap();
+    // A file where the data folder should be: every save fails.
+    let dir = tmp.path().join("data");
+    std::fs::write(&dir, b"in the way").unwrap();
+    let mut w = Window::open(&dir, OPTIONS);
+    assert!(!w.drawn().contains(NOT_YET));
+    w.click_on(theme_id(Choice::Dark));
+    let drawn = w.until("said", |d| d.contains("couldn't be saved"));
+    assert_eq!(w.app.state.theme, Choice::Dark, "in use all the same");
+    assert!(drawn.contains("couldn't be saved"));
+    assert!(w.drawn().contains(NOT_YET));
+    // Closed, then another change fails: not said again, still shown.
+    w.click_on(button_id("Close"));
+    w.click_on(theme_id(Choice::Light));
+    w.app.prefs.settled();
+    let drawn = w.drawn();
+    let drawn = drawn + &w.drawn();
+    assert!(!drawn.contains("couldn't be saved"), "{drawn}");
+    assert!(drawn.contains(NOT_YET), "{drawn}");
+    // The folder is there again: the next change is saved, and nothing says otherwise.
+    std::fs::remove_file(&dir).unwrap();
+    w.click_on(theme_id(Choice::Dark));
+    w.until("kept again", |d| !d.contains(NOT_YET));
+    w.close();
+    assert_eq!(saved(&dir)["theme"], "dark");
+}
+
+#[test]
+fn try_again_saves_the_change_that_failed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("data");
+    std::fs::write(&dir, b"in the way").unwrap();
+    let mut w = Window::open(&dir, OPTIONS);
+    w.click_on(theme_id(Choice::Dark));
+    w.until("said", |d| d.contains("couldn't be saved"));
+    w.click_on(button_id(Act::SaveAgain.label()));
+    w.app.prefs.settled();
+    w.until("said again: the person asked", |d| {
+        d.contains("couldn't be saved")
+    });
+    std::fs::remove_file(&dir).unwrap();
+    w.tab_to_and_press(button_id(Act::SaveAgain.label()), Key::Enter);
+    w.app.prefs.settled();
+    let drawn = w.drawn() + &w.drawn();
+    assert!(!drawn.contains("couldn't be saved"), "{drawn}");
+    assert!(!drawn.contains(NOT_YET), "{drawn}");
+    assert_eq!(saved(&dir)["theme"], "dark");
+}
+
+/// A save that failed is tried once more as the window closes.
+#[test]
+fn a_failed_save_is_tried_again_at_the_end() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("data");
+    std::fs::write(&dir, b"in the way").unwrap();
+    let mut w = Window::open(&dir, OPTIONS);
+    w.click_on(theme_id(Choice::Dark));
+    w.until("said", |d| d.contains("couldn't be saved"));
+    std::fs::remove_file(&dir).unwrap();
+    w.close();
+    assert_eq!(saved(&dir)["theme"], "dark");
+}
+
+/// With nothing to say, the page starts where it was measured; under a notice, right below it.
+#[test]
+fn a_notice_moves_the_page_down_and_closing_it_moves_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(file(dir.path()), b"{ damaged").unwrap();
+    let mut w = Window::open(dir.path(), OPTIONS);
+    let measured = m::HEADER_H + 92.0;
+    let below = w.place(theme_id(Choice::Dark)).min.y - measured;
+    assert!(below >= 60.0, "{below}");
+    w.click_on(button_id("Close"));
+    assert_eq!(w.place(theme_id(Choice::Dark)).min.y, measured);
+}
+
+/// Slow to write by itself: what is saved within a test was hurried.
+const NEVER: Timing = Timing {
+    settle: Duration::from_secs(3600),
+    longest: Duration::from_secs(3600),
+};
+
+/// No start asks a device by itself: every section and page saved in the settings, by the app or
+/// by hand, with System Info's live reader and its drives' reader counted, both made up; then the
+/// Storage page, which the person goes to, for contrast.
+#[cfg(windows)]
+#[test]
+fn a_start_on_the_saved_section_asks_no_drive() {
+    use mcl_sysinfo::{live::Live, storage};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static AT_START: AtomicU32 = AtomicU32::new(0);
+    static DRIVES_AT_START: AtomicU32 = AtomicU32::new(0);
+    static BY_HAND: AtomicU32 = AtomicU32::new(0);
+    static DRIVES_BY_HAND: AtomicU32 = AtomicU32::new(0);
+    fn counts(on: &'static AtomicU32) -> Box<dyn FnMut() -> Live> {
+        Box::new(move || {
+            on.fetch_add(1, Ordering::SeqCst);
+            Live::default()
+        })
+    }
+    fn drives(on: &'static AtomicU32) -> Box<dyn FnMut(storage::Depth) -> storage::Snapshot> {
+        Box::new(move |_| {
+            on.fetch_add(1, Ordering::SeqCst);
+            storage::Snapshot {
+                drives: Ok(Vec::new()),
+                volumes: Ok(Vec::new()),
+            }
+        })
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut saved: Vec<String> = vec!["sysinfo/nothing".into()];
+    for s in Section::ALL {
+        saved.push(s.id().to_owned());
+        let pages = s.pages().iter();
+        saved.extend(pages.map(|p| format!("{}/{}", s.id(), p.id)));
+    }
+    for id in &saved {
+        let json = format!(r#"{{ "version": 1, "last_section": "{id}" }}"#);
+        std::fs::write(file(dir.path()), json).unwrap();
+        let reader =
+            crate::pages::sysinfo::read_by(|| counts(&AT_START), || drives(&DRIVES_AT_START));
+        let store = Store::open_timed(dir.path(), NEVER);
+        let mut w = Window::with(store, NOTHING, false, Some(reader));
+        w.frame(vec![]);
+        if id.starts_with("sysinfo") {
+            assert_eq!(w.app.section_id(), "health", "{id}");
+        } else {
+            assert!(w.app.section_id().starts_with(id.as_str()), "{id}");
+        }
+    }
+    let reader = crate::pages::sysinfo::read_by(|| counts(&BY_HAND), || drives(&DRIVES_BY_HAND));
+    let store = Store::open_timed(dir.path(), NEVER);
+    let mut w = Window::with(store, NOTHING, false, Some(reader));
+    w.app.select(Section::SysInfo, Some("storage"));
+    w.until("asked", |_| DRIVES_BY_HAND.load(Ordering::SeqCst) > 0);
+    assert!(BY_HAND.load(Ordering::SeqCst) > 0);
+    assert_eq!(DRIVES_AT_START.load(Ordering::SeqCst), 0);
+    assert_eq!(AT_START.load(Ordering::SeqCst), 0);
+}
+
+/// A crash or freeze report waits: the saved section may be what did it. This start opens the
+/// first section, and so does the next.
+#[test]
+fn after_a_crash_the_saved_section_is_not_reopened() {
+    let dir = tempfile::tempdir().unwrap();
+    let json = r#"{ "version": 1, "theme": "dark", "last_section": "tools/startup" }"#;
+    std::fs::write(file(dir.path()), json).unwrap();
+    let w = Window::with(Store::open_timed(dir.path(), NEVER), NOTHING, true, None);
+    assert_eq!(w.app.section_id(), "health");
+    assert_eq!(w.app.state.theme, Choice::Dark, "the rest is kept");
+    w.close();
+    let w = Window::open(dir.path(), NOTHING);
+    assert_eq!(w.app.section_id(), "health");
+    assert_eq!(w.app.state.theme, Choice::Dark);
+}
+
+/// A theme this run was only started with becomes the person's when they pick it.
+#[test]
+fn the_theme_of_the_command_line_is_kept_once_picked() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = (Some("options/settings"), Some(Choice::Dark));
+    let mut w = Window::open(dir.path(), asked);
+    w.click_on(theme_id(Choice::Dark));
+    w.close();
+    assert_eq!(saved(dir.path())["theme"], "dark");
+}
+
+/// Windows ends the session just after a change: it is on the disk when Windows' question is
+/// answered, and a change made after that when the end comes. The process may be gone then: the
+/// window isn't closed here.
+#[cfg(windows)]
+#[test]
+fn a_change_just_before_sign_out_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_timed(dir.path(), NEVER);
+    let mut w = Window::with(store, OPTIONS, false, None);
+    w.app.prefs.save_at_session_end();
+    w.click_on(theme_id(Choice::Dark));
+    assert!(!file(dir.path()).exists());
+    crate::win32::end_session_of_a_window(|| {
+        assert_eq!(saved(dir.path())["theme"], "dark");
+        w.click_on(theme_id(Choice::Light));
+        assert_eq!(saved(dir.path())["theme"], "dark");
+    });
+    assert_eq!(saved(dir.path())["theme"], "light");
+}
+
+/// A window with nothing to draw is woken when a save ends, to say that it failed.
+#[test]
+fn the_window_is_woken_when_a_save_ends() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("data");
+    std::fs::write(&dir, b"in the way").unwrap();
+    let mut w = Window::open(&dir, OPTIONS);
+    w.app.prefs.settled();
+    w.app.prefs.window_is(&w.ctx);
+    w.click_on(theme_id(Choice::Dark));
+    // Frames until nothing asks for one more; the save may have ended in one of them.
+    w.app.prefs.settled();
+    for _ in 0..5 {
+        w.frame(vec![]);
+    }
+    let (woken, wakes) = std::sync::mpsc::channel();
+    w.ctx.set_request_repaint_callback(move |_| {
+        let _ = woken.send(std::thread::current().name().map(str::to_owned));
+    });
+    w.app.prefs.asked(crate::notice::Asked::Do(Act::SaveAgain));
+    let by = wakes.recv_timeout(Duration::from_secs(60)).expect("woken");
+    assert_eq!(by.as_deref(), Some("settings saver"));
+}
+
+/// A long notice is cut, never the line that says what its button does.
+#[test]
+fn a_long_notice_keeps_the_line_about_its_button() {
+    let mut w = Window::open(tempfile::tempdir().unwrap().path(), OPTIONS);
+    w.app.prefs.bar.put(crate::notice::Notice {
+        about: crate::notice::About::Found,
+        text: "word ".repeat(400),
+        hint: Some("What the button does."),
+        act: Some(Act::StartFresh),
+    });
+    let drawn = w.drawn();
+    assert!(drawn.contains("(the log has the rest)"), "{drawn}");
+    assert!(drawn.contains("What the button does."), "{drawn}");
+}

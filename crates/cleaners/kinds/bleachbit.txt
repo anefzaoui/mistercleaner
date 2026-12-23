@@ -8,7 +8,7 @@ cache = safe
 logs = safe
 temp = loses: Downloads that aren't finished go: this is where aMule keeps their parts.
 known_files = loses: aMule forgets which files it downloaded, shared or cancelled.
-known_clients = loses: Your list of friends goes, and the credits other users earned with you.
+known_clients = not offered: the person's list of friends.
 backup = loses: aMule's spare copy of its list of users goes: it can't repair a damaged list.
 
 [bleachbit/android_studio]
@@ -51,7 +51,7 @@ backup = loses: Claude Code's spare copies of its settings go: damaged settings 
 cache = loses: The plugins and plugin lists you added go until Claude Code downloads them again.
 file_history = not offered: the earlier versions of files Claude Code edited, the way back to them.
 logs = safe
-memory = loses: Claude Code forgets what it noted about you and your projects.
+memory = not offered: the notes about the person and their projects, which they may have written themselves.
 session = loses: Your past conversations go: they can't be continued or read again.
 shell_snapshots = safe
 tmp = safe
@@ -85,7 +85,7 @@ vacuum = safe
 
 [bleachbit/flash]
 cache = loses: Besides the cache, the licences of protected videos go and must be fetched again.
-cookies = loses: What Flash games and sites saved goes: game progress, scores and settings.
+cookies = not offered: the person's saved games on Flash websites.
 
 [bleachbit/gimp]
 tmp = safe
@@ -325,7 +325,7 @@ url_history = loses: The list of pages you visited and of files you downloaded g
 vacuum = safe
 
 [bleachbit/winamp]
-mru = loses: The playlist now in Winamp goes, unless you saved it under a name.
+mru = not offered: the playlist the person put together, which may be saved nowhere else.
 
 [bleachbit/windows_defender]
 history = loses: The list of what Microsoft Defender found and did goes.
@@ -359,7 +359,7 @@ mru = loses: WordPad forgets the files you opened last.
 [bleachbit/yahoo_messenger]
 cache = safe
 chat_logs = loses: Your saved conversations go.
-logs = safe
+logs = loses: Yahoo Messenger's logs go; they may hold conversations.
 
 [bleachbit/zen]
 backup = not offered: the browser's own copies of the bookmarks, the only way back for bookmarks deleted by mistake.
@@ -377,4 +377,4 @@ vacuum = safe
 [bleachbit/zoom]
 cache = safe
 logs = safe
-recordings = loses: The meetings you recorded on this PC go: video, sound and all.
+recordings = not offered: the meetings the person recorded.

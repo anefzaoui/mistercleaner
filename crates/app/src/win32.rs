@@ -16,8 +16,13 @@ pub mod changes;
 /// own (`win32/own.rs`).
 pub mod own;
 
+/// A plain message box, for when there is no window (#99), in a file of its own too.
+pub mod message;
+
 /// What System Info's Network page asks Windows (#77), in a file of its own too.
 pub mod network;
+/// What System Info's Storage page asks Windows (#77), in a file of its own too.
+pub mod storage;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -279,8 +284,8 @@ type KeepTitleBar = unsafe extern "system" fn(
 /// window as Windows' app mode again and asks for no new frame, the title bar is set back to the
 /// app's theme. A real change of Windows' theme then reaches the app as a new frame (app.rs).
 ///
-/// It also hears the session's end for the crash monitor ([`on_session_end`]): Windows asks
-/// (`WM_QUERYENDSESSION`) before it logs off or shuts down, and says when that was called off
+/// It also hears the session's end for the settings and the crash monitor ([`on_session_end`]):
+/// Windows asks (`WM_QUERYENDSESSION`) before it logs off or shuts down, and says when that was called off
 /// (`WM_ENDSESSION` with no). winit answers neither itself; the answer stays winit's.
 unsafe extern "system" fn keep_title_bar(
     w: windows_sys::Win32::Foundation::HWND,
@@ -294,7 +299,8 @@ unsafe extern "system" fn keep_title_bar(
     };
     match msg {
         WM_QUERYENDSESSION => session_ending(true),
-        WM_ENDSESSION if wp == 0 => session_ending(false),
+        // Called off, or going through (once more: something may have changed since the question).
+        WM_ENDSESSION => session_ending(wp != 0),
         _ => {}
     }
     let prev = WINDOW_PROC.load(Ordering::Relaxed);
@@ -314,18 +320,65 @@ unsafe extern "system" fn keep_title_bar(
 }
 
 /// Who hears that Windows is ending the session (`true`) or called it off (`false`).
-static SESSION_END: std::sync::OnceLock<fn(bool)> = std::sync::OnceLock::new();
+static SESSION_END: std::sync::Mutex<Vec<fn(bool)>> = std::sync::Mutex::new(Vec::new());
 
 /// Tell `told` when Windows is about to end the session (log off, restart, shut down: `true`)
 /// and when that was called off (`false`), from the main window's procedure. The crash monitor
-/// then takes the app's end for the session's, not for an unexplained exit.
+/// then takes the app's end for the session's, not for an unexplained exit; the settings save what
+/// waits. In the order they asked to be told. `true` comes twice, before the end and at it.
 pub fn on_session_end(told: fn(bool)) {
-    let _ = SESSION_END.set(told);
+    let mut all = SESSION_END.lock().unwrap_or_else(|e| e.into_inner());
+    if !all.iter().any(|t| std::ptr::fn_addr_eq(*t, told)) {
+        all.push(told);
+    }
 }
 
 fn session_ending(ending: bool) {
-    if let Some(told) = SESSION_END.get() {
+    // Not held while they run: one may take a moment.
+    let all = SESSION_END
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    for told in all {
         told(ending);
+    }
+}
+
+/// Tests: a message-only window (never on a screen) with the main window's procedure, sent
+/// Windows' question before the session ends, then what follows it.
+#[cfg(test)]
+pub fn end_session_of_a_window(between: impl FnOnce()) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GWLP_WNDPROC, HWND_MESSAGE, SendMessageW,
+        SetWindowLongPtrW, WM_ENDSESSION, WM_QUERYENDSESSION,
+    };
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    let none = std::ptr::null_mut();
+    // SAFETY: the class is a NUL-terminated system class; the window is this thread's, gets this
+    // module's own procedure, is sent two plain messages and is destroyed here.
+    unsafe {
+        let name = class.as_ptr();
+        let w = CreateWindowExW(
+            0,
+            name,
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            none,
+            none,
+            std::ptr::null(),
+        );
+        assert!(!w.is_null(), "no window");
+        let new: KeepTitleBar = keep_title_bar;
+        SetWindowLongPtrW(w, GWLP_WNDPROC, new as usize as _);
+        assert_ne!(SendMessageW(w, WM_QUERYENDSESSION, 0, 0), 0, "refused");
+        between();
+        SendMessageW(w, WM_ENDSESSION, 1, 0);
+        DestroyWindow(w);
     }
 }
 
@@ -891,90 +944,6 @@ fn live_memory() -> Option<mcl_sysinfo::live::Memory> {
     })
 }
 
-/// Each drive letter on a fixed, removable or RAM drive, with its size and free space. A drive
-/// with no media (an empty card reader) answers "not ready" and is asked again only every
-/// [`NotReady::RETRY`](mcl_sysinfo::live::NotReady::RETRY); the calling thread fails such calls
-/// quietly ([`quiet_thread_errors`]) instead of showing Windows' "No Disk" box.
-fn live_volumes(not_ready: &mut mcl_sysinfo::live::NotReady) -> Vec<mcl_sysinfo::live::Volume> {
-    use mcl_sysinfo::live::DriveKind;
-    use windows_sys::Win32::Foundation::{ERROR_NOT_READY, GetLastError};
-    use windows_sys::Win32::Storage::FileSystem::{
-        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW, GetVolumeInformationW,
-    };
-    const DRIVE_REMOVABLE: u32 = 2;
-    const DRIVE_FIXED: u32 = 3;
-    const DRIVE_RAMDISK: u32 = 6;
-    let mut buf = [0u16; 512];
-    // SAFETY: `buf` holds 512 characters.
-    let n = unsafe { GetLogicalDriveStringsW(buf.len() as u32, buf.as_mut_ptr()) } as usize;
-    if n == 0 || n > buf.len() {
-        return Vec::new();
-    }
-    let now = std::time::Instant::now();
-    let mut out = Vec::new();
-    for root in buf[..n].split(|&c| c == 0).filter(|r| !r.is_empty()) {
-        let name = String::from_utf16_lossy(root);
-        if not_ready.skip(&name, now) {
-            continue;
-        }
-        let mut w = root.to_vec();
-        w.push(0);
-        // Fixed, removable and RAM drives. Never a network drive (its space would be asked of
-        // another computer, which can hang) nor an optical one (asking spins the disc up).
-        // SAFETY: `w` is NUL-terminated.
-        let kind = match unsafe { GetDriveTypeW(w.as_ptr()) } {
-            DRIVE_FIXED => DriveKind::Fixed,
-            DRIVE_REMOVABLE => DriveKind::Removable,
-            DRIVE_RAMDISK => DriveKind::Ram,
-            _ => continue,
-        };
-        // The volume's name first: with no media it fails at once with "not ready", and the
-        // drive is left alone for a while.
-        let (mut label, mut fs) = ([0u16; 261], [0u16; 261]);
-        // SAFETY: both buffers hold 261 characters; the other outputs are optional.
-        let ok = unsafe {
-            GetVolumeInformationW(
-                w.as_ptr(),
-                label.as_mut_ptr(),
-                label.len() as u32,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                fs.as_mut_ptr(),
-                fs.len() as u32,
-            )
-        } != 0;
-        // SAFETY: a plain call, right after the one that failed.
-        if !ok && unsafe { GetLastError() } == ERROR_NOT_READY {
-            not_ready.failed(&name, now);
-            continue;
-        }
-        let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
-        // SAFETY: `w` is NUL-terminated; the three numbers are written.
-        if unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut avail, &mut total, &mut free) } == 0 {
-            // SAFETY: a plain call, right after the one that failed.
-            if unsafe { GetLastError() } == ERROR_NOT_READY {
-                not_ready.failed(&name, now);
-            }
-            continue;
-        }
-        not_ready.ready(&name);
-        let text = |b: &[u16]| {
-            let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-            String::from_utf16_lossy(&b[..end])
-        };
-        out.push(mcl_sysinfo::live::Volume {
-            letter: name.trim_end_matches('\\').to_string(),
-            kind,
-            label: if ok { text(&label) } else { String::new() },
-            file_system: if ok { text(&fs) } else { String::new() },
-            total,
-            free,
-        });
-    }
-    out
-}
-
 /// The battery, if the PC has one.
 fn live_battery() -> Option<mcl_sysinfo::live::Battery> {
     use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -1129,8 +1098,6 @@ pub struct LiveReader {
     nets: std::collections::HashMap<u64, (u64, u64)>,
     /// Each network interface's device instance id, read once.
     net_devices: std::collections::HashMap<u64, Option<String>>,
-    /// Drive letters with no media just now, asked again only now and then.
-    not_ready: mcl_sysinfo::live::NotReady,
     last: Option<std::time::Instant>,
 }
 
@@ -1187,14 +1154,13 @@ impl LiveReader {
             gpu_shared: add(r"\GPU Adapter Memory(*)\Shared Usage"),
             nets: std::collections::HashMap::new(),
             net_devices: std::collections::HashMap::new(),
-            not_ready: mcl_sysinfo::live::NotReady::default(),
             last: None,
         }
     }
 
-    /// One sample. The counters' rates need two: the first sample has no loads or clocks.
-    /// `drives` false: no drive is opened, and there are no volumes.
-    pub fn sample(&mut self, drives: bool) -> mcl_sysinfo::live::Live {
+    /// One sample. The counters' rates need two: the first sample has no loads or clocks. No
+    /// drive is asked anything here: the drives' own reader does that (win32/storage.rs).
+    pub fn sample(&mut self) -> mcl_sysinfo::live::Live {
         use mcl_sysinfo::live::Live;
         if self.query != 0 {
             // SAFETY: the open query.
@@ -1211,11 +1177,6 @@ impl LiveReader {
             memory: live_memory(),
             perf: live_perf(),
             page_files: live_page_files(),
-            volumes: if drives {
-                live_volumes(&mut self.not_ready)
-            } else {
-                Vec::new()
-            },
             battery: live_battery(),
             now: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1775,12 +1736,7 @@ impl mcl_sysinfo::os::OsSystem for OsWin {
     }
 
     fn user(&self) -> Option<String> {
-        use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
-        let mut buf = vec![0u16; 257];
-        let mut len = buf.len() as u32;
-        // SAFETY: `buf` holds `len` characters.
-        let ok = unsafe { GetUserNameW(buf.as_mut_ptr(), &mut len) };
-        (ok != 0).then(|| icon::until_nul(&buf))
+        user_name()
     }
 
     fn locales(&self) -> mcl_sysinfo::os::Locales {
@@ -2305,8 +2261,9 @@ mod wmi {
             0x8004_100E | 0x8004_1010 | 0x8004_1002 | 0x8004_100C => WmiError::Missing,
             // Access denied (WMI's own, and Windows').
             0x8004_1003 | 0x8007_0005 => WmiError::Denied,
-            // Timed out (WMI's own, and Windows' wait).
-            0x8004_3001 | 0x8007_0102 => WmiError::TimedOut,
+            // Timed out (WMI's own, Windows' wait, and a call COM gave up on: what connecting
+            // with a limit answers when WMI's service doesn't, after a minute on Windows 11).
+            0x8004_3001 | 0x8007_0102 | 0x8001_0002 => WmiError::TimedOut,
             _ => WmiError::Failed(code),
         }
     }
@@ -2316,7 +2273,7 @@ mod wmi {
     }
 
     /// The namespace's services, allowed to act as this account (impersonation).
-    fn connect(namespace: &str) -> Result<IWbemServices, WmiError> {
+    pub fn connect(namespace: &str) -> Result<IWbemServices, WmiError> {
         let none = BSTR::new();
         // SAFETY: COM calls with their documented arguments, each a local that outlives them;
         // every interface is released when dropped.
@@ -2349,39 +2306,182 @@ mod wmi {
         }
     }
 
-    /// Runs `f` with COM started on this thread (a single-threaded apartment, as
-    /// [`super::with_com`] starts it), or in the multi-threaded COM the thread is already in:
-    /// everything asked for here works in both, and that COM is the caller's to end, after `f`.
-    /// Everything COM made (interfaces, BSTRs, VARIANTs, and
-    /// `windows::core::Error`s, which hold the call's error object) is dropped inside `f`,
-    /// before COM ends: only plain data ([`WmiError`], rows) leaves it. An error object
-    /// released after `CoUninitialize` may call into an unloaded library. Not `with_com`
-    /// itself: its answers must be `Copy` (#108), which a query's rows aren't, and its errors
-    /// lose the HRESULT a [`WmiError`] keeps.
-    fn on_com<T>(f: impl FnOnce() -> Result<T, WmiError>) -> Result<T, WmiError> {
-        use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
-        use windows::Win32::System::Com::{
-            COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
-        };
-        /// Undoes this thread's COM start when dropped.
-        struct Com;
-        impl Drop for Com {
-            fn drop(&mut self) {
-                // SAFETY: paired with the successful CoInitializeEx below, on the same thread.
-                unsafe { CoUninitialize() };
+    /// The longest a question to WMI takes, all together: connecting (two minutes at most, by
+    /// `WBEM_FLAG_CONNECT_USE_MAX_WAIT`), starting the query (which Windows gives no limit of its
+    /// own: half a minute here), its answers ([`WAIT`]).
+    pub const LIMIT: std::time::Duration =
+        std::time::Duration::from_secs(2 * 60 + 30 + WAIT.as_secs());
+
+    /// The places for calls to Windows, each on a thread of its own: at most `most` threads at
+    /// once, those left behind in a call that didn't come back among them. A call can't be ended
+    /// from outside (a thread killed inside COM would leave its locks held for the whole
+    /// process), so whoever asked goes on without it, and its place stays taken until it is back.
+    pub struct Places {
+        most: usize,
+        now: std::sync::Mutex<Taken>,
+        freed: std::sync::Condvar,
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Taken {
+        /// Every thread there is.
+        pub all: usize,
+        /// Those nobody waits for any more.
+        pub behind: usize,
+    }
+
+    impl Places {
+        pub const fn new(most: usize) -> Places {
+            Places {
+                most,
+                now: std::sync::Mutex::new(Taken { all: 0, behind: 0 }),
+                freed: std::sync::Condvar::new(),
             }
         }
-        // SAFETY: no arguments but the apartment's kind; balanced by `Com` when it succeeds.
-        let started =
-            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-        // Refused because the thread is in multi-threaded COM: not counted, so not undone.
-        let _com = if started == RPC_E_CHANGED_MODE {
-            None
-        } else {
-            started.ok().map_err(fail)?;
-            Some(Com)
+
+        fn lock(&self) -> std::sync::MutexGuard<'_, Taken> {
+            self.now.lock().unwrap_or_else(|e| e.into_inner())
+        }
+
+        #[cfg(test)]
+        pub fn taken(&self) -> Taken {
+            *self.lock()
+        }
+    }
+
+    /// WMI's.
+    static PLACES: Places = Places::new(4);
+
+    /// A place taken, given back when dropped (by the thread at its end, even by a panic).
+    struct Place {
+        places: &'static Places,
+        fate: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    }
+
+    /// A [`Place`]'s fate, changed only while its places are locked.
+    const RUNNING: u8 = 0;
+    const LEFT: u8 = 1;
+    const OVER: u8 = 2;
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            use std::sync::atomic::Ordering::SeqCst;
+            let mut now = self.places.lock();
+            now.all -= 1;
+            if self.fate.swap(OVER, SeqCst) == LEFT {
+                now.behind -= 1;
+            }
+            drop(now);
+            self.places.freed.notify_all();
+        }
+    }
+
+    /// `f` on a thread of its own, waited for up to `limit` and as long as `stop` says no (looked
+    /// at ten times a second). Given up on, it is [`WmiError::TimedOut`] and the thread is left
+    /// behind: it owns everything it uses, COM included, ends COM itself when the call comes back,
+    /// and its answer goes nowhere. The place is taken before the thread starts: with none free
+    /// one is waited for, within the same limit; with every one held by a call left behind, `f`
+    /// isn't run and the answer is `TimedOut` at once.
+    pub fn within<T: Send + 'static>(
+        places: &'static Places,
+        limit: std::time::Duration,
+        stop: &dyn Fn() -> bool,
+        f: impl FnOnce() -> Result<T, WmiError> + Send + 'static,
+    ) -> Result<T, WmiError> {
+        use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
+        use std::sync::mpsc::RecvTimeoutError;
+        const LOOK: std::time::Duration = std::time::Duration::from_millis(100);
+        let started = std::time::Instant::now();
+        let fate = std::sync::Arc::new(AtomicU8::new(RUNNING));
+        let mut now = places.lock();
+        while now.all >= places.most {
+            if now.behind >= places.most || started.elapsed() >= limit || stop() {
+                return Err(WmiError::TimedOut);
+            }
+            now = places
+                .freed
+                .wait_timeout(now, LOOK)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        now.all += 1;
+        drop(now);
+        let place = Place {
+            places,
+            fate: fate.clone(),
         };
-        f()
+        let (send, answer) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("wmi".into())
+            .spawn(move || {
+                let _place = place;
+                super::quiet_thread_errors();
+                let _ = send.send(f());
+            })
+            // E_OUTOFMEMORY: no thread to be had.
+            .map_err(|_| WmiError::Failed(0x8007_000E_u32 as i32))?;
+        // E_UNEXPECTED: it ended without an answer.
+        let ended = || WmiError::Failed(0x8000_FFFF_u32 as i32);
+        loop {
+            match answer.recv_timeout(LOOK) {
+                Ok(got) => return got,
+                Err(RecvTimeoutError::Disconnected) => return Err(ended()),
+                Err(RecvTimeoutError::Timeout) if started.elapsed() < limit && !stop() => {}
+                Err(RecvTimeoutError::Timeout) => {
+                    let mut now = places.lock();
+                    if fate.load(SeqCst) == RUNNING {
+                        fate.store(LEFT, SeqCst);
+                        now.behind += 1;
+                        return Err(WmiError::TimedOut);
+                    }
+                    drop(now);
+                    // It came back at the last moment: its answer is there.
+                    return answer.recv().unwrap_or_else(|_| Err(ended()));
+                }
+            }
+        }
+    }
+
+    /// Runs `f` on a thread of its own ([`within`] [`LIMIT`], in one of WMI's places) with COM started on
+    /// it (a single-threaded apartment, as [`super::with_com`] starts it): the caller's thread and
+    /// its COM, whatever kind it is, aren't touched. Everything COM made (interfaces, BSTRs,
+    /// VARIANTs, and `windows::core::Error`s, which hold the call's error object) is dropped
+    /// inside `f`, before COM ends: only plain data ([`WmiError`], rows) leaves it. An error
+    /// object released after `CoUninitialize` may call into an unloaded library. Not `with_com`
+    /// itself: its answers must be `Copy` (#108), which a query's rows aren't, and its errors
+    /// lose the HRESULT a [`WmiError`] keeps.
+    fn on_com<T: Send + 'static>(
+        stop: &dyn Fn() -> bool,
+        f: impl FnOnce() -> Result<T, WmiError> + Send + 'static,
+    ) -> Result<T, WmiError> {
+        within(&PLACES, LIMIT, stop, || {
+            let _com = Com::start()?;
+            f()
+        })
+    }
+
+    /// COM started on this thread, ended when dropped.
+    pub struct Com;
+
+    impl Com {
+        pub fn start() -> Result<Com, WmiError> {
+            use windows::Win32::System::Com::{
+                COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
+            };
+            // SAFETY: no arguments but the apartment's kind; balanced by the drop when it
+            // succeeds.
+            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }
+                .ok()
+                .map_err(fail)?;
+            Ok(Com)
+        }
+    }
+
+    impl Drop for Com {
+        fn drop(&mut self) {
+            // SAFETY: paired with the successful CoInitializeEx above, on the same thread.
+            unsafe { windows::Win32::System::Com::CoUninitialize() };
+        }
     }
 
     /// A WQL query's objects, each with its properties (the system ones too, such as
@@ -2390,37 +2490,104 @@ mod wmi {
         if refused(query) {
             return Err(WmiError::Denied);
         }
-        on_com(|| {
-            let services = connect(namespace)?;
-            let flags =
-                WBEM_GENERIC_FLAG_TYPE(WBEM_FLAG_FORWARD_ONLY.0 | WBEM_FLAG_RETURN_IMMEDIATELY.0);
-            // SAFETY: a COM call with BSTRs that outlive it.
-            let found: IEnumWbemClassObject =
-                unsafe { services.ExecQuery(&BSTR::from("WQL"), &BSTR::from(query), flags, None) }
-                    .map_err(fail)?;
-            let deadline = std::time::Instant::now() + WAIT;
-            let mut rows = Vec::new();
-            while rows.len() < MAX_ROWS {
-                let left = deadline.saturating_duration_since(std::time::Instant::now());
-                if left.is_zero() {
-                    return Err(WmiError::TimedOut);
-                }
-                let mut one: [Option<IWbemClassObject>; 1] = [None];
-                let mut got = 0u32;
-                // SAFETY: room for one object; `got` receives how many came.
-                let hr = unsafe { found.Next(left.as_millis() as i32, &mut one, &mut got) };
-                if hr.0 == WBEM_S_TIMEDOUT.0 {
-                    return Err(WmiError::TimedOut);
-                }
-                hr.ok().map_err(fail)?;
-                match (got, one[0].take()) {
-                    (1, Some(obj)) => rows.push(row(&obj)),
-                    // No more objects (S_FALSE).
-                    _ => break,
-                }
-            }
-            Ok(rows)
+        let (namespace, query) = (namespace.to_owned(), query.to_owned());
+        on_com(&|| false, move || {
+            rows(&connect(&namespace)?, &query, Cut::Kept)
         })
+    }
+
+    /// What becomes of an answer WMI cuts short: an object whose properties can't all be read,
+    /// more objects than are taken.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum Cut {
+        /// What was read is the answer: good enough to show.
+        Kept,
+        /// An error: for a list something is decided by.
+        Refused,
+    }
+
+    /// WBEM_E_FAILED: what a cut answer is refused with, WMI having given no reason.
+    pub const CUT: WmiError = WmiError::Failed(0x8004_1001_u32 as i32);
+
+    /// [`query`], whole or an error ([`Cut::Refused`]), given up on as soon as `stop` says so
+    /// (then [`WmiError::TimedOut`]).
+    pub fn query_whole(
+        namespace: &str,
+        query: &str,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<WmiRow>, WmiError> {
+        if refused(query) {
+            return Err(WmiError::Denied);
+        }
+        let (namespace, query) = (namespace.to_owned(), query.to_owned());
+        on_com(stop, move || {
+            rows(&connect(&namespace)?, &query, Cut::Refused)
+        })
+    }
+
+    /// A query's objects, asked of a namespace's services, on a thread COM is started on.
+    pub fn rows(services: &IWbemServices, query: &str, cut: Cut) -> Result<Vec<WmiRow>, WmiError> {
+        let flags =
+            WBEM_GENERIC_FLAG_TYPE(WBEM_FLAG_FORWARD_ONLY.0 | WBEM_FLAG_RETURN_IMMEDIATELY.0);
+        // SAFETY: a COM call with BSTRs that outlive it.
+        let found: IEnumWbemClassObject =
+            unsafe { services.ExecQuery(&BSTR::from("WQL"), &BSTR::from(query), flags, None) }
+                .map_err(fail)?;
+        let deadline = std::time::Instant::now() + WAIT;
+        gather(cut, || {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Err(WmiError::TimedOut);
+            }
+            let mut one: [Option<IWbemClassObject>; 1] = [None];
+            let mut got = 0u32;
+            // SAFETY: room for one object; `got` receives how many came.
+            let hr = unsafe { found.Next(left.as_millis() as i32, &mut one, &mut got) };
+            if hr.0 == WBEM_S_TIMEDOUT.0 {
+                return Err(WmiError::TimedOut);
+            }
+            hr.ok().map_err(fail)?;
+            Ok(match (got, one[0].take()) {
+                (1, Some(obj)) => {
+                    let mut row = WmiRow::new();
+                    let read = read_row(&obj, &mut row);
+                    Next::Object(row, read)
+                }
+                _ if hr.0 == windows::Win32::Foundation::S_FALSE.0 => Next::End,
+                _ => Next::Nothing,
+            })
+        })
+    }
+
+    /// What WMI gives when asked for the next object.
+    pub enum Next {
+        /// An object: what was read of it, and the error that cut it short, when one did.
+        Object(WmiRow, Result<(), WmiError>),
+        /// There are no more.
+        End,
+        /// A success with no object, though it isn't said that there are no more.
+        Nothing,
+    }
+
+    /// The objects `next` gives, to the last one; an answer cut short is what `cut` says.
+    pub fn gather(
+        cut: Cut,
+        mut next: impl FnMut() -> Result<Next, WmiError>,
+    ) -> Result<Vec<WmiRow>, WmiError> {
+        let mut rows = Vec::new();
+        loop {
+            // One more than are taken is asked for, to know whether there are more.
+            match next()? {
+                Next::End => return Ok(rows),
+                Next::Object(_, Err(e)) if cut == Cut::Refused => return Err(e),
+                Next::Nothing if cut == Cut::Refused => return Err(CUT),
+                Next::Object(..) if cut == Cut::Refused && rows.len() >= MAX_ROWS => {
+                    return Err(CUT);
+                }
+                Next::Object(row, _) if rows.len() < MAX_ROWS => rows.push(row),
+                Next::Object(..) | Next::Nothing => return Ok(rows),
+            }
+        }
     }
 
     /// Windows Update's last successful check and install, from its own COM object
@@ -2430,7 +2597,7 @@ mod wmi {
         use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
         use windows::Win32::System::UpdateAgent::{AutomaticUpdates, IAutomaticUpdates2};
         use windows::Win32::System::Variant::VT_DATE;
-        on_com(|| {
+        on_com(&|| false, || {
             // SAFETY: a COM call with a known class and interface.
             let au: IAutomaticUpdates2 =
                 unsafe { CoCreateInstance(&AutomaticUpdates, None, CLSCTX_INPROC_SERVER) }
@@ -2463,19 +2630,21 @@ mod wmi {
 
     /// A method of the object at `path` that only reads (Win32_Tpm's `IsReady`), with no
     /// arguments: its answers. Asked semi-synchronously, so the wait for them has the same
-    /// limit as a query's ([`WAIT`]): a provider that hangs can't hold the reading thread.
+    /// limit as a query's ([`WAIT`]), and the whole call the same [`LIMIT`]: a provider that hangs
+    /// can't hold the reading thread.
     pub fn call(namespace: &str, path: &str, method: &str) -> Result<WmiRow, WmiError> {
         use windows::Win32::System::Wmi::IWbemCallResult;
         use windows::core::{HRESULT, Interface};
-        on_com(|| {
-            let services = connect(namespace)?;
+        let (namespace, path, method) = (namespace.to_owned(), path.to_owned(), method.to_owned());
+        on_com(&|| false, move || {
+            let services = connect(&namespace)?;
             let mut pending: Option<IWbemCallResult> = None;
             // SAFETY: a COM call with BSTRs that outlive it; it returns at once, `pending`
             // receiving the call to wait for (its answers must then not be asked for here).
             unsafe {
                 services.ExecMethod(
-                    &BSTR::from(path),
-                    &BSTR::from(method),
+                    &BSTR::from(path.as_str()),
+                    &BSTR::from(method.as_str()),
                     WBEM_GENERIC_FLAG_TYPE(WBEM_FLAG_RETURN_IMMEDIATELY.0),
                     None,
                     None,
@@ -2507,15 +2676,22 @@ mod wmi {
         })
     }
 
-    /// Every property of an object, by name.
+    /// Every property of an object, by name; those read before an error, when there is one.
     fn row(obj: &IWbemClassObject) -> WmiRow {
         let mut row = WmiRow::new();
+        let _ = read_row(obj, &mut row);
+        row
+    }
+
+    /// Every property of an object into `row`; the error that cut it short, when one did.
+    fn read_row(obj: &IWbemClassObject, row: &mut WmiRow) -> Result<(), WmiError> {
         // SAFETY: COM calls on a live object; each VARIANT is read by its tag, then cleared.
         unsafe {
-            if obj.BeginEnumeration(0).is_err() {
-                return row;
-            }
-            while row.len() < MAX_PROPS {
+            obj.BeginEnumeration(0).map_err(fail)?;
+            let read = loop {
+                if row.len() >= MAX_PROPS {
+                    break Err(CUT);
+                }
                 let mut name = BSTR::new();
                 let mut v = VARIANT::default();
                 let r = obj.Next(
@@ -2528,15 +2704,15 @@ mod wmi {
                 // WBEM_S_NO_MORE_DATA leaves the name empty.
                 if r.is_err() || name.is_empty() {
                     let _ = VariantClear(&mut v);
-                    break;
+                    break r.map_err(fail);
                 }
                 let value = value(&v);
                 let _ = VariantClear(&mut v);
                 row.insert(name.to_string(), value);
-            }
+            };
             let _ = obj.EndEnumeration();
+            read
         }
-        row
     }
 
     fn capped(s: String) -> String {
@@ -2823,6 +2999,41 @@ pub fn profile_dir() -> Result<std::path::PathBuf, String> {
         .ok_or("the machine's list of profiles has no folder for this account")?;
     let system = system_dir().ok_or("the system's folder wasn't given")?;
     expand_system(&raw, &system)
+}
+
+/// The folders every account shares, from the machine's own record of them, which only
+/// administrators can change (`HKLM`: the list of profiles, and `Windows\\CurrentVersion`), and
+/// the account's name. Never from the environment, which each account can set for itself; what is
+/// written with `%SystemDrive%` is expanded as [`profile_dir`] does.
+pub fn machine_folders() -> crate::cleaning::account::Machine {
+    const PROFILES: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
+    const VERSION: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion";
+    let windows = system_dir();
+    let at = |key: &str, value: &str| {
+        expand_system(&reg_value_unexpanded(key, value)?, windows.as_deref()?).ok()
+    };
+    // A 32-bit program on 64-bit Windows is given the 32-bit folders without `W6432`.
+    let program = |native: &str, usual: &str| at(VERSION, native).or_else(|| at(VERSION, usual));
+    crate::cleaning::account::Machine {
+        program_data: at(PROFILES, "ProgramData"),
+        public: at(PROFILES, "Public"),
+        program_files: program("ProgramW6432Dir", "ProgramFilesDir"),
+        program_files_x86: at(VERSION, "ProgramFilesDir (x86)"),
+        common_files: program("CommonW6432Dir", "CommonFilesDir"),
+        common_files_x86: at(VERSION, "CommonFilesDir (x86)"),
+        user: user_name(),
+        windows,
+    }
+}
+
+/// The name of the account this program runs as.
+fn user_name() -> Option<String> {
+    use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
+    let mut buf = vec![0u16; 257];
+    let mut len = buf.len() as u32;
+    // SAFETY: `buf` holds `len` characters.
+    let ok = unsafe { GetUserNameW(buf.as_mut_ptr(), &mut len) };
+    (ok != 0).then(|| icon::until_nul(&buf))
 }
 
 /// A REG_SZ or REG_EXPAND_SZ value under HKEY_LOCAL_MACHINE as it is written, `%...%` left as they
@@ -3533,14 +3744,17 @@ fn open_beneath(
     name: &std::ffi::OsStr,
     make: Option<&Descriptor>,
 ) -> std::io::Result<std::os::windows::io::OwnedHandle> {
-    use windows_sys::Wdk::Storage::FileSystem::{FILE_CREATE, FILE_DIRECTORY_FILE, FILE_OPEN};
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_COMPLETE_IF_OPLOCKED, FILE_CREATE, FILE_DIRECTORY_FILE, FILE_OPEN,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_DIRECTORY, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
         FILE_SHARE_WRITE, READ_CONTROL,
     };
     let (disposition, options, attributes) = match make {
         Some(_) => (FILE_CREATE, FILE_DIRECTORY_FILE, FILE_ATTRIBUTE_DIRECTORY),
-        None => (FILE_OPEN, 0, 0),
+        // Never waiting for a program that holds an oplock on it: busy then ([`busy`]).
+        None => (FILE_OPEN, FILE_COMPLETE_IF_OPLOCKED, 0),
     };
     open_relative(
         here,
@@ -3590,7 +3804,8 @@ fn open_relative(
         FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
     };
     use windows_sys::Win32::Foundation::{
-        OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
+        ERROR_OPLOCK_BREAK_IN_PROGRESS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError,
+        STATUS_OPLOCK_BREAK_IN_PROGRESS, UNICODE_STRING,
     };
     use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
@@ -3638,7 +3853,16 @@ fn open_relative(
         return Err(std::io::Error::from_raw_os_error(code as i32));
     }
     // SAFETY: a handle just opened, owned once.
-    Ok(unsafe { OwnedHandle::from_raw_handle(h) })
+    let opened = unsafe { OwnedHandle::from_raw_handle(h) };
+    // Opened without waiting for the program that holds an oplock on it (what
+    // `FILE_COMPLETE_IF_OPLOCKED` asks): a success to Windows, but whatever is then asked of the
+    // file waits for that program all the same.
+    if status == STATUS_OPLOCK_BREAK_IN_PROGRESS {
+        return Err(std::io::Error::from_raw_os_error(
+            ERROR_OPLOCK_BREAK_IN_PROGRESS as i32,
+        ));
+    }
+    Ok(opened)
 }
 
 /// Whether the entry open as `child` is right in the folder open as `parent`, by the paths Windows
@@ -4071,10 +4295,20 @@ fn rename_in_place(
     h: &std::os::windows::io::OwnedHandle,
     name: &std::ffi::OsStr,
 ) -> std::io::Result<()> {
+    rename_in_place_with(h, name, |volume| final_path_as(h, volume))
+}
+
+/// [`rename_in_place`], the entry's path given by `path_as` for each way to name its volume.
+fn rename_in_place_with(
+    h: &std::os::windows::io::OwnedHandle,
+    name: &std::ffi::OsStr,
+    path_as: impl Fn(u32) -> std::io::Result<Vec<u16>>,
+) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle,
+        FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle, VOLUME_NAME_DOS,
+        VOLUME_NAME_GUID,
     };
     let wide: Vec<u16> = name.encode_wide().collect();
     if wide.is_empty()
@@ -4087,7 +4321,8 @@ fn rename_in_place(
             "a name alone, without a folder",
         ));
     }
-    let here = final_path_as(h, windows_sys::Win32::Storage::FileSystem::VOLUME_NAME_DOS)?;
+    // A volume without a drive letter or a folder of its own is named by its GUID.
+    let here = path_as(VOLUME_NAME_DOS).or_else(|_| path_as(VOLUME_NAME_GUID))?;
     let folder = here
         .iter()
         .rposition(|&c| c == u16::from(b'\\'))
@@ -4128,9 +4363,99 @@ const SET_ASIDE_NAMES: u32 = 99;
 
 /// mcl-ipc's set-aside (`set_folder_set_aside`, startup.rs, in an elevated copy): the data folder
 /// `dir` the hold refused, renamed aside when it was refused only for who made it or who can
-/// change it ([`set_aside`]); its path now.
-pub fn set_aside_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    set_aside(dir, is_elevated() == Some(true))
+/// change it ([`set_aside`]); its path now, and its settings file ([`read_old`]).
+pub fn set_aside_dir(dir: &std::path::Path) -> Result<mcl_ipc::Aside, String> {
+    set_aside_within(SET_ASIDE_LIMIT, dir, is_elevated() == Some(true))
+}
+
+/// How long a set-aside may take: the window waits for it, and a program that holds an oplock on
+/// the folder or on a file in it could keep the rename waiting for ever.
+const SET_ASIDE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// [`set_aside_dir`] for a copy that is `elevated` or not.
+fn set_aside_within(
+    limit: std::time::Duration,
+    dir: &std::path::Path,
+    elevated: bool,
+) -> Result<mcl_ipc::Aside, String> {
+    let (h, now) = rename_within(limit, dir, elevated, || {}, &rename_in_place)?;
+    let settings = read_old(&h, <mcl_settings::Settings as mcl_settings::Document>::FILE);
+    Ok(mcl_ipc::Aside { now, settings })
+}
+
+/// The file `name` in the folder open as `folder`, which any of the account's programs may have
+/// made and may be changing now: read as bytes nobody vouches for.
+fn read_old(folder: &std::os::windows::io::OwnedHandle, name: &str) -> mcl_ipc::OldFile {
+    use mcl_ipc::OldFile;
+    use std::io::Read;
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_COMPLETE_IF_OPLOCKED, FILE_OPEN, FILE_OPEN_NO_RECALL,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    let left = |why: &str| OldFile::Left(why.to_owned());
+    // By its name in that very folder, a link opened as the link, nothing fetched from a cloud, and
+    // no wait for a program that holds an oplock on it.
+    let how = Relative {
+        access: FILE_READ_DATA | FILE_READ_ATTRIBUTES,
+        share: FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        options: FILE_OPEN_NO_RECALL | FILE_COMPLETE_IF_OPLOCKED,
+        disposition: FILE_OPEN,
+        attributes: 0,
+        sd: None,
+    };
+    // Asked a few times: an indexer or an antivirus lets go of it within moments.
+    let mut tries = 0;
+    let opened = loop {
+        tries += 1;
+        match open_relative(folder, name.as_ref(), &how) {
+            Err(e) if busy(&e) && tries < 10 => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            opened => break opened,
+        }
+    };
+    let file = match opened {
+        Ok(file) => file,
+        Err(e) if missing(&e) => return OldFile::None,
+        Err(e) if busy(&e) => return left("another program has the file open"),
+        Err(e) => return OldFile::Left(format!("the file can't be opened: {e}")),
+    };
+    match entry_kind(&file) {
+        Ok(Kind::File) => {}
+        Ok(Kind::Link) => return left("the file is a link"),
+        Ok(Kind::Folder) => return left("it isn't a file"),
+        Err(e) => return OldFile::Left(format!("the file can't be looked at: {e}")),
+    }
+    // A second name: a file of another place, which may be one that isn't theirs to read.
+    if file_names(&file) != Some(1) {
+        return left("the file has another name elsewhere");
+    }
+    // Its size may change as it is read: what counts is what is read, one byte past the most.
+    let most = mcl_settings::carry::MOST;
+    let mut bytes = Vec::new();
+    match std::fs::File::from(file)
+        .take(most + 1)
+        .read_to_end(&mut bytes)
+    {
+        Ok(_) if bytes.len() as u64 > most => left("the file is too large"),
+        Ok(_) => OldFile::Read(bytes.into()),
+        Err(e) => OldFile::Left(format!("the file can't be read: {e}")),
+    }
+}
+
+/// How many names the file open as `h` has (hard links).
+fn file_names(h: &std::os::windows::io::OwnedHandle) -> Option<u32> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: an open handle; `info` outlives the call.
+    let ok = unsafe { GetFileInformationByHandle(h.as_raw_handle(), &mut info) };
+    (ok != 0).then_some(info.nNumberOfLinks)
 }
 
 /// The folder `dir`, renamed `<name>.refused-<n>` in the folder it is in (the first `n` from 1
@@ -4138,7 +4463,7 @@ pub fn set_aside_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String
 /// is renamed by, is a plain folder (not a link, not a file) that is refused only for who made it
 /// or who can change it ([`NotKept::judged`]: never one whose owner or rule can't be read), and
 /// neither it nor a folder above it is a link an administrator doesn't keep. Its new path; else
-/// why it was left as it is, in words for the log. Nothing in it is read, moved or removed.
+/// why it was left as it is, in words for the log. Nothing in it is moved, changed or removed.
 ///
 /// It renames nothing the account's own unelevated programs couldn't rename there themselves
 /// ([`theirs_to_rename`], asked through the handle): what they could try, and why it fails:
@@ -4156,17 +4481,129 @@ pub fn set_aside_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String
 ///
 /// The way to it is checked for links too ([`mcl_ipc::trust::trusted`]), but by its text: a check
 /// a race can pass, so not the one that keeps the rename safe.
+#[cfg(test)]
 fn set_aside(dir: &std::path::Path, elevated: bool) -> Result<std::path::PathBuf, String> {
     set_aside_with(dir, elevated, || {})
 }
 
-/// [`set_aside`], with `opened` called once the folder is open (tests: a link taken away then).
+/// [`set_aside`], with `opened` called once the folder is open (a link taken away then).
+#[cfg(test)]
 fn set_aside_with(
     dir: &std::path::Path,
     elevated: bool,
-    opened: impl FnOnce(),
+    opened: impl FnOnce() + Send,
 ) -> Result<std::path::PathBuf, String> {
-    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS};
+    rename_aside(dir, elevated, opened).map(|(_, now)| now)
+}
+
+/// What `work` gives, on a thread of its own. Once no time is `left` it is told to stop (`work`'s
+/// argument says so) and whatever it then waits for in Windows is cancelled, until it has ended:
+/// this comes back only once the thread has, so nothing of it happens later. A cancelled step may
+/// have been done all the same: the caller looks.
+fn cancelled_after<T: Send>(
+    left: Left<'_>,
+    work: impl FnOnce(&dyn Fn() -> bool) -> T + Send,
+) -> std::io::Result<T> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows_sys::Win32::System::IO::CancelSynchronousIo;
+    use windows_sys::Win32::System::Threading::{GetCurrentThreadId, OpenThread, THREAD_TERMINATE};
+    let stop = AtomicBool::new(false);
+    let (tell, told) = std::sync::mpsc::channel::<OwnedHandle>();
+    std::thread::scope(|s| {
+        let work = std::thread::Builder::new().spawn_scoped(s, || {
+            // SAFETY: this thread's own id; the handle is checked, then owned once.
+            let me = unsafe { OpenThread(THREAD_TERMINATE, 0, GetCurrentThreadId()) };
+            if me.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            // SAFETY: as above.
+            let _ = tell.send(unsafe { OwnedHandle::from_raw_handle(me) });
+            // Dropped when the work is done: what the wait below ends on.
+            let _tell = tell;
+            Ok(work(&|| stop.load(Ordering::SeqCst)))
+        })?;
+        if let Ok(thread) = told.recv() {
+            let _ = told.recv_timeout(left());
+            while !work.is_finished() {
+                if left().is_zero() {
+                    stop.store(true, Ordering::SeqCst);
+                    // Again and again: a step may start between the look at `stop` and this.
+                    // SAFETY: a thread's handle with the right this call asks for.
+                    unsafe { CancelSynchronousIo(thread.as_raw_handle()) };
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        work.join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+/// How much of its time a set-aside has left: by the clock ([`rename_within`]), or as a test says.
+type Left<'a> = &'a dyn Fn() -> std::time::Duration;
+
+/// [`rename_in_place`], or a test's in its place.
+type Rename<'a> = &'a (
+        dyn Fn(&std::os::windows::io::OwnedHandle, &std::ffi::OsStr) -> std::io::Result<()> + Sync
+    );
+
+/// [`set_aside`]'s work, with the folder's handle: it stays the folder that was renamed, whatever is
+/// done to its name. With more time than the app takes: no test of what is done depends on the clock.
+#[cfg(test)]
+fn rename_aside(
+    dir: &std::path::Path,
+    elevated: bool,
+    opened: impl FnOnce() + Send,
+) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
+    let limit = std::time::Duration::from_secs(60);
+    rename_within(limit, dir, elevated, opened, &rename_in_place)
+}
+
+/// [`rename_aside`] within `limit` in all. When it is over, what it waits for is cancelled
+/// ([`cancelled_after`]) and the folder's own name, asked of its handle, says whether it was
+/// renamed: Windows may have done it at the last moment.
+fn rename_within(
+    limit: std::time::Duration,
+    dir: &std::path::Path,
+    elevated: bool,
+    opened: impl FnOnce() + Send,
+    rename: Rename<'_>,
+) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
+    let until = std::time::Instant::now() + limit;
+    let left = || until.saturating_duration_since(std::time::Instant::now());
+    rename_while(&left, dir, elevated, opened, rename)
+}
+
+/// [`rename_within`], while there is `time` left.
+fn rename_while(
+    time: Left<'_>,
+    dir: &std::path::Path,
+    elevated: bool,
+    opened: impl FnOnce() + Send,
+    rename: Rename<'_>,
+) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
+    let left = |why: &str| format!("{} {why}: not set aside", dir.display());
+    let no_thread = |e: std::io::Error| left(&format!("can't be renamed (no thread for it: {e})"));
+    let h = cancelled_after(time, |_| open_aside(dir, elevated, opened)).map_err(no_thread)??;
+    // No one else can rename it while it is open so: another name is this rename's doing.
+    let was = final_path(&h).map_err(|e| left(&format!("has no path Windows can give ({e})")))?;
+    let done =
+        cancelled_after(time, |stop| name_aside(&h, dir, stop, rename)).map_err(no_thread)?;
+    match (done, final_path(&h)) {
+        (_, Ok(now)) if now.file_name() != was.file_name() => Ok((h, now)),
+        (Ok(new), _) => Ok((h, dir.with_file_name(new))),
+        (Err(why), _) => Err(left(&why)),
+    }
+}
+
+/// The folder `dir` opened to be renamed, once it is found to be one to set aside
+/// ([`set_aside`]).
+fn open_aside(
+    dir: &std::path::Path,
+    elevated: bool,
+    opened: impl FnOnce(),
+) -> Result<std::os::windows::io::OwnedHandle, String> {
     use windows_sys::Win32::Storage::FileSystem::{
         DELETE, FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
@@ -4174,7 +4611,6 @@ fn set_aside_with(
     if !elevated {
         return Err(left("is judged only by an elevated copy"));
     }
-    let name = dir.file_name().ok_or_else(|| left("has no name"))?;
     let h = open_entry_for(
         dir,
         DELETE | FILE_LIST_DIRECTORY,
@@ -4194,21 +4630,40 @@ fn set_aside_with(
     }
     theirs_to_rename(&h).map_err(|why| left(&why))?;
     mcl_ipc::trust::trusted(dir).map_err(|why| format!("{why} (not set aside)"))?;
+    Ok(h)
+}
+
+/// The folder `dir`, open as `h`, given the first free `.refused-<n>` name; that name, or why not.
+/// `stop`: no other name is tried.
+fn name_aside(
+    h: &std::os::windows::io::OwnedHandle,
+    dir: &std::path::Path,
+    stop: &dyn Fn() -> bool,
+    rename: Rename<'_>,
+) -> Result<std::ffi::OsString, String> {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS};
+    let name = dir.file_name().ok_or("has no name")?;
+    let over =
+        "can't be renamed: a program that has it, or a file in it, open didn't let go in time";
     for n in 1..=SET_ASIDE_NAMES {
+        if stop() {
+            return Err(over.into());
+        }
         let mut new = name.to_os_string();
         new.push(format!(".refused-{n}"));
-        match rename_in_place(&h, &new) {
-            Ok(()) => return Ok(final_path(&h).unwrap_or_else(|_| dir.with_file_name(&new))),
+        match rename(h, &new) {
+            Ok(()) => return Ok(new),
             Err(e)
                 if [ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS]
                     .map(|c| Some(c as i32))
                     .contains(&e.raw_os_error()) => {}
-            Err(e) => return Err(left(&format!("can't be renamed ({e})"))),
+            Err(_) if stop() => return Err(over.into()),
+            Err(e) => return Err(format!("can't be renamed ({e})")),
         }
     }
-    Err(left(&format!(
+    Err(format!(
         "can't be renamed: every name from .refused-1 to .refused-{SET_ASIDE_NAMES} is taken"
-    )))
+    ))
 }
 
 /// Whether the account's own unelevated programs could already rename the folder open as `h` in
@@ -4265,11 +4720,13 @@ fn theirs_to_rename(h: &std::os::windows::io::OwnedHandle) -> Result<(), String>
     Ok(())
 }
 
-/// Whether `e` is Windows' sharing violation: another program has the entry open without sharing
-/// what was asked, which passes once it lets go.
+/// Whether `e` says that another program has the entry open, which passes once it lets go: without
+/// sharing what was asked, or with an oplock it was asked to give up and hasn't yet.
 fn busy(e: &std::io::Error) -> bool {
-    use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
-    e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32)
+    use windows_sys::Win32::Foundation::{ERROR_OPLOCK_BREAK_IN_PROGRESS, ERROR_SHARING_VIOLATION};
+    [ERROR_SHARING_VIOLATION, ERROR_OPLOCK_BREAK_IN_PROGRESS]
+        .map(|c| Some(c as i32))
+        .contains(&e.raw_os_error())
 }
 
 /// Why a folder couldn't be opened to be held, in words for the log. Open in another program
@@ -4493,7 +4950,7 @@ fn canonical_rule(sddl: &str) -> Option<String> {
 /// `f` run on a thread of its own as one of this account's unelevated programs
 /// ([`user_programs_token`]).
 #[cfg(test)]
-fn as_unelevated<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+pub fn as_unelevated<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Security::{RevertToSelf, SecurityImpersonation};
     use windows_sys::Win32::System::Threading::SetThreadToken;
@@ -4926,7 +5383,69 @@ impl Drop for RegKeyHandle {
     }
 }
 
+/// How many names a file has, for Analyze to know Mister Cleaner's own files by any of them (#48).
+pub struct FileNames;
+
+impl mcl_cleaners::HardLinks for FileNames {
+    fn of(&self, path: &std::path::Path) -> mcl_cleaners::Links {
+        changes::names_of(path)
+    }
+}
+
+/// The longest registry text read for Analyze, in bytes: a path is far shorter.
+const MOST_VALUE_BYTES: u32 = 1 << 20;
+
 impl mcl_cleaners::RegistryView for LiveRegistry {
+    fn value_text(&self, key: &mcl_cleaners::RegKey, name: &str) -> mcl_cleaners::ValueText {
+        use mcl_cleaners::ValueText;
+        use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA};
+        use windows_sys::Win32::System::Registry::{
+            REG_EXPAND_SZ, REG_MULTI_SZ, REG_SZ, RegQueryValueExW,
+        };
+        // A key that is gone, or that can't be read: Analyze found it there just before.
+        let Some(h) = LiveRegistry::open(key) else {
+            return ValueText::Unreadable;
+        };
+        let name = wide(name);
+        let mut data: Vec<u16> = Vec::new();
+        loop {
+            let (mut kind, mut bytes) = (0u32, (data.len() * 2) as u32);
+            let to = if data.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                data.as_mut_ptr().cast()
+            };
+            // SAFETY: an open key and a NUL-terminated name; `to` is null (only the size is asked
+            // for) or holds `bytes` bytes.
+            let r = unsafe {
+                RegQueryValueExW(
+                    h.0,
+                    name.as_ptr(),
+                    std::ptr::null(),
+                    &mut kind,
+                    to,
+                    &mut bytes,
+                )
+            };
+            return match r {
+                ERROR_FILE_NOT_FOUND => ValueText::NoText,
+                0 if ![REG_SZ, REG_EXPAND_SZ, REG_MULTI_SZ].contains(&kind) => ValueText::NoText,
+                0 if bytes == 0 => ValueText::Text(String::new()),
+                0 if !data.is_empty() => {
+                    data.truncate((bytes / 2) as usize);
+                    let text = String::from_utf16_lossy(&data);
+                    ValueText::Text(text.trim_end_matches('\0').replace('\0', "\n"))
+                }
+                // The size is known now; or it grew meanwhile, and is asked for again.
+                0 | ERROR_MORE_DATA if bytes <= MOST_VALUE_BYTES => {
+                    data = vec![0; (bytes as usize).div_ceil(2).max(data.len() + 1)];
+                    continue;
+                }
+                _ => ValueText::Unreadable,
+            };
+        }
+    }
+
     fn key_exists(&self, key: &mcl_cleaners::RegKey) -> bool {
         LiveRegistry::open(key).is_some()
     }
@@ -5009,6 +5528,7 @@ fn open_process(pid: u32) -> std::io::Result<std::os::windows::io::OwnedHandle> 
 /// closed (Windows says so only once it is empty): that is no proof, and an error.
 fn still_open(pipe: std::os::windows::io::BorrowedHandle<'_>) -> std::io::Result<()> {
     use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::ERROR_BROKEN_PIPE;
     let mut left = 0u32;
     // SAFETY: an open handle, no buffer asked for, and `left` outlives the call.
     let ok = unsafe {
@@ -5023,15 +5543,54 @@ fn still_open(pipe: std::os::windows::io::BorrowedHandle<'_>) -> std::io::Result
     };
     if ok == 0 {
         let e = std::io::Error::last_os_error();
-        return Err(std::io::Error::new(
-            e.kind(),
-            format!("the app has ended: {e}"),
-        ));
+        let ended = e.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32);
+        let what = if ended {
+            "the app has ended"
+        } else {
+            "whether the app still runs can't be told"
+        };
+        return Err(std::io::Error::new(e.kind(), format!("{what}: {e}")));
     }
     if left > 0 {
         return Err(std::io::Error::other(
             "the app's pipe isn't empty: whether the app still runs can't be told",
         ));
+    }
+    Ok(())
+}
+
+/// What the crash monitor does with a dump's file by its handle (mcl-crash's `dumpfile`).
+pub const DUMP_FILE: mcl_crash::dumpfile::ByHandle = mcl_crash::dumpfile::ByHandle {
+    going: mark_going,
+    rename: |file, to| {
+        rename_in_place(
+            &file.try_clone()?.into(),
+            to.file_name().unwrap_or_default(),
+        )
+    },
+};
+
+/// The file open as `file` (with the right to delete it) marked to be removed when its last handle
+/// closes, however the program that has it ends, or that mark taken off again (`going` false):
+/// `FileDispositionInfo`, which every Windows and file system has. (`FileDispositionInfoEx`'s way of
+/// deleting takes the name away at once, for good.)
+fn mark_going(file: &std::fs::File, going: bool) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
+    };
+    let info = FILE_DISPOSITION_INFO { DeleteFile: going };
+    // SAFETY: an open handle; `info` is the class's structure and outlives the call.
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            (&raw const info).cast(),
+            std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
     }
     Ok(())
 }
@@ -6670,7 +7229,7 @@ pub mod icon {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A test's own folder in the temporary folder, removed with all it holds when the test ends,
@@ -6893,6 +7452,65 @@ mod tests {
         let missing = RegKey::parse(r"HKLM\SOFTWARE\No Such Key Of Mister Cleaner").unwrap();
         assert!(!reg.key_exists(&missing));
         assert!(!reg.value_exists(&missing, "x"));
+        use mcl_cleaners::ValueText;
+        let text = reg.value_text(&cur, "CurrentBuildNumber");
+        let digits = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit());
+        assert!(matches!(&text, ValueText::Text(t) if digits(t)), "{text:?}");
+        // A number, and a value that isn't there.
+        for none in [
+            "CurrentMajorVersionNumber",
+            "No Such Value Of Mister Cleaner",
+        ] {
+            assert_eq!(reg.value_text(&cur, none), ValueText::NoText, "{none}");
+        }
+    }
+
+    /// A file's other names are known by the file's identity, the same from each of them; one that
+    /// isn't there is unknown, never taken for a file with one name.
+    #[test]
+    fn a_file_s_hard_links_have_one_identity() {
+        use mcl_cleaners::{HardLinks, Links};
+        let tmp = tempfile::tempdir().unwrap();
+        let [a, b, c] = ["a", "b", "c"].map(|n| tmp.path().join(n));
+        std::fs::write(&a, b"x").unwrap();
+        std::fs::write(&c, b"x").unwrap();
+        assert_eq!(FileNames.of(&a), Links::One);
+        std::fs::hard_link(&a, &b).unwrap();
+        let first = FileNames.of(&a);
+        assert!(matches!(first, Links::Several { .. }), "{first:?}");
+        assert_eq!(FileNames.of(&b), first);
+        assert_eq!(FileNames.of(&c), Links::One);
+        assert_eq!(FileNames.of(&tmp.path().join("none")), Links::Unknown);
+    }
+
+    /// Analyze with the app's own reader: a file linked to one in Mister Cleaner's folder is left
+    /// out, a file with two names of its own isn't.
+    #[test]
+    fn analyze_leaves_out_a_hard_link_to_an_own_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+        for d in ["Own", "App"] {
+            std::fs::create_dir(root.join(d)).unwrap();
+        }
+        std::fs::write(root.join(r"Own\settings.json"), b"{}").unwrap();
+        std::fs::write(root.join(r"App\a.log"), b"x").unwrap();
+        std::fs::hard_link(root.join(r"Own\settings.json"), root.join(r"App\ours.log")).unwrap();
+        std::fs::hard_link(root.join(r"App\a.log"), root.join(r"App\b.log")).unwrap();
+        let ini = "[A *]\nLangSecRef=3021\nFileKey1=%AppData%\\App|*.log\n";
+        let items = mcl_cleaners::winapp2::parse("t.ini", ini).items;
+        let env = mcl_cleaners::Env::new().with("AppData", root.display().to_string());
+        let own = mcl_cleaners::OwnFolders::new(
+            &root.join("Own"),
+            None,
+            [],
+            std::sync::Arc::new(FileNames),
+        )
+        .unwrap();
+        let options = mcl_cleaners::Options::default();
+        let nothing = mcl_cleaners::NoRegistry;
+        let found = mcl_cleaners::analyze(&[&items[0]], &env, &nothing, &own, &options).unwrap();
+        assert_eq!(found.files(), 2, "{:?}", found.items[0].targets);
+        assert_eq!(found.items[0].skipped.protected, 1);
     }
 
     #[test]
@@ -7037,7 +7655,7 @@ mod tests {
 
     /// A junction at `link` to `target`, made as `mklink /J` does; `cmd` opens no window of its
     /// own (`CREATE_NO_WINDOW`), so a test never shows one.
-    pub(super) fn junction(link: &std::path::Path, target: &std::path::Path) {
+    pub(crate) fn junction(link: &std::path::Path, target: &std::path::Path) {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let made = std::process::Command::new("cmd")
@@ -7647,6 +8265,30 @@ mod tests {
         assert!(!tmp.path().join("second").exists() && !tmp.path().join("..").join("out").exists());
     }
 
+    /// On a volume that has no drive letter and no folder of its own, the rename goes by the volume's
+    /// GUID. (Windows takes that path; that such a volume has no other is what the test makes up.)
+    #[test]
+    fn a_rename_by_handle_works_on_a_volume_with_no_letter() {
+        use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_SHARE_READ, VOLUME_NAME_DOS};
+        let tmp = scratch();
+        let first = tmp.path().join("first.txt");
+        std::fs::write(&first, b"kept").unwrap();
+        let h = open_entry_for(&first, DELETE, FILE_SHARE_READ).unwrap();
+        rename_in_place_with(&h, "second.txt".as_ref(), |volume| {
+            if volume == VOLUME_NAME_DOS {
+                return Err(std::io::Error::other("no letter, by the test"));
+            }
+            final_path_as(&h, volume)
+        })
+        .unwrap();
+        drop(h);
+        assert!(!first.exists());
+        assert_eq!(
+            std::fs::read(tmp.path().join("second.txt")).unwrap(),
+            b"kept"
+        );
+    }
+
     /// Only a judged refusal (who made it, who can change it) lets a folder be set aside, never
     /// one whose owner or rule can't be read.
     #[test]
@@ -7733,6 +8375,363 @@ mod tests {
         assert!(dir.is_dir());
     }
 
+    /// The settings of a folder set aside (#177) are read through the handle it is renamed by: a
+    /// plain file with one name, as large as one can be and no more. Never a link, a folder, a
+    /// file that is another one too; and nothing in the folder is changed by it.
+    #[test]
+    fn a_folder_set_asides_settings_are_read_and_left_as_they_are() {
+        use mcl_ipc::OldFile;
+        const FILE: &str = "settings.json";
+        let tmp = scratch();
+        let secret = tmp.path().join("secret");
+        std::fs::create_dir(&secret).unwrap();
+        std::fs::write(secret.join("x"), b"another file").unwrap();
+        let most = mcl_settings::carry::MOST as usize;
+        let mut n = 0;
+        let mut read = |make: &(dyn Fn(&std::path::Path) + Sync)| {
+            n += 1;
+            let dir = tmp.path().join(format!("MisterCleaner{n}"));
+            as_unelevated(|| {
+                std::fs::create_dir(&dir).expect("their folder");
+                make(&dir.join(FILE));
+            });
+            let (h, now) = rename_aside(&dir, true, || {}).unwrap();
+            // Something else under the old name since: not what is read.
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join(FILE), b"put there since").unwrap();
+            (read_old(&h, FILE), now.join(FILE))
+        };
+        let left = |got: OldFile, why: &str| match got {
+            OldFile::Left(said) => assert!(said.contains(why), "{said}"),
+            other => panic!("{why}: {other:?}"),
+        };
+        assert_eq!(read(&|_| {}).0, OldFile::None);
+        let (got, there) = read(&|f| std::fs::write(f, b"{}").unwrap());
+        assert_eq!(got, OldFile::Read(b"{}".as_slice().into()));
+        assert_eq!(std::fs::read(&there).unwrap(), b"{}");
+        let names = std::fs::read_dir(there.parent().unwrap()).unwrap().count();
+        assert_eq!(names, 1, "nothing added");
+        let full = vec![b' '; most];
+        let (got, _) = read(&|f| std::fs::write(f, &full).unwrap());
+        assert_eq!(got, OldFile::Read(full.as_slice().into()));
+        let (got, there) = read(&|f| std::fs::write(f, vec![b' '; most + 1]).unwrap());
+        left(got, "too large");
+        assert_eq!(std::fs::metadata(there).unwrap().len(), most as u64 + 1);
+        left(read(&|f| std::fs::create_dir(f).unwrap()).0, "isn't a file");
+        left(read(&|f| junction(f, &secret)).0, "link");
+        let two = |f: &std::path::Path| std::fs::hard_link(secret.join("x"), f).unwrap();
+        left(read(&two).0, "another name");
+        assert_eq!(std::fs::read(secret.join("x")).unwrap(), b"another file");
+        // Opened, since the rename, by a program that shares nothing of it.
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut alone = std::fs::File::options();
+        alone.write(true).create(true).share_mode(0);
+        let _open = alone.open(secret.join(FILE)).unwrap();
+        let h = open_dir(&secret, false).unwrap();
+        left(read_old(&h, FILE), "another program");
+    }
+
+    /// A program's oplock on a file or a folder, never given up while this lives: Windows makes
+    /// whoever would break it wait for the holder's answer, for ever unless they asked not to.
+    struct Oplock(Option<std::os::windows::io::OwnedHandle>);
+
+    impl Oplock {
+        /// On `path`, opened with `access` and shared as `share`; `level`: what the holder keeps
+        /// (1 reading, 2 its handle, 4 writing).
+        fn on(path: &std::path::Path, access: u32, share: u32, level: u32) -> Oplock {
+            use std::os::windows::fs::OpenOptionsExt;
+            use std::os::windows::io::{AsRawHandle, OwnedHandle};
+            use windows_sys::Win32::Foundation::ERROR_IO_PENDING;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
+            };
+            use windows_sys::Win32::System::IO::{DeviceIoControl, OVERLAPPED};
+            /// winioctl.h: `REQUEST_OPLOCK_INPUT_BUFFER`.
+            #[repr(C)]
+            struct Ask {
+                version: u16,
+                length: u16,
+                level: u32,
+                flags: u32,
+            }
+            const FSCTL_REQUEST_OPLOCK: u32 = 0x0009_0240;
+            let file: OwnedHandle = std::fs::File::options()
+                .access_mode(access)
+                .share_mode(share)
+                .custom_flags(FILE_FLAG_OVERLAPPED | FILE_FLAG_BACKUP_SEMANTICS)
+                .open(path)
+                .unwrap()
+                .into();
+            let ask = Ask {
+                version: 1,
+                length: 12,
+                level,
+                flags: 1,
+            };
+            // Windows writes to both when the oplock is broken or the handle closed, whenever that
+            // is: never freed (a test's).
+            // SAFETY: a plain structure, all zeros is how it starts.
+            let pending = Box::leak(Box::new(unsafe { std::mem::zeroed::<OVERLAPPED>() }));
+            let answer = Box::leak(Box::new([0u32; 6]));
+            // SAFETY: an open handle; `ask` is read during the call, the two others live for good.
+            let ok = unsafe {
+                DeviceIoControl(
+                    file.as_raw_handle(),
+                    FSCTL_REQUEST_OPLOCK,
+                    (&raw const ask).cast(),
+                    12,
+                    answer.as_mut_ptr().cast(),
+                    24,
+                    std::ptr::null_mut(),
+                    pending,
+                )
+            };
+            let e = std::io::Error::last_os_error();
+            assert!(
+                ok == 0 && e.raw_os_error() == Some(ERROR_IO_PENDING as i32),
+                "the oplock is held: {e}"
+            );
+            Oplock(Some(file))
+        }
+
+        /// What `f` gives while the oplock is held. A wait that has no end fails the test instead
+        /// of hanging it: after 60 s the oplock is given up, which ends the wait.
+        fn held_while<T: Send>(mut self, what: &str, f: impl FnOnce() -> T + Send) -> T {
+            std::thread::scope(|s| {
+                let start = std::time::Instant::now();
+                let work = s.spawn(f);
+                while !work.is_finished() && start.elapsed().as_secs() < 60 {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                let waited = !work.is_finished();
+                self.0 = None;
+                let got = work.join().unwrap();
+                assert!(
+                    !waited,
+                    "{what}: waits for the program that holds an oplock"
+                );
+                got
+            })
+        }
+    }
+
+    /// Whether this Windows has oplocks on folders (8 and later); before, only files have them. A
+    /// test that leaves one out for it says so in the log.
+    fn folders_have_oplocks() -> bool {
+        use std::io::Write;
+        let numbers = windows_numbers().expect("Windows' version");
+        let have = numbers >= (6, 2);
+        if !have {
+            let _ = writeln!(
+                std::io::stderr(),
+                "note: an oplock on a folder: NOT CHECKED, this Windows has none"
+            );
+        }
+        have
+    }
+
+    const ALL: u32 = 7;
+    const READING: u32 = 0x8000_0000;
+
+    /// A program that keeps an oplock on the old settings file can't make the start wait: the file
+    /// is said to be open elsewhere, and the options are the defaults.
+    #[test]
+    fn an_oplock_on_the_old_settings_makes_no_start_wait() {
+        let tmp = scratch();
+        let file = tmp.path().join("settings.json");
+        std::fs::write(&file, b"{}").unwrap();
+        for level in [1 | 2 | 4, 1 | 2, 1] {
+            let folder = open_dir(tmp.path(), false).unwrap();
+            let held = Oplock::on(&file, READING, ALL, level);
+            let got = held.held_while("reading", || read_old(&folder, "settings.json"));
+            match got {
+                mcl_ipc::OldFile::Left(why) if level & 4 != 0 => {
+                    assert!(why.contains("another program has the file open"), "{why}");
+                }
+                // Reading breaks no oplock that lets others read.
+                mcl_ipc::OldFile::Read(bytes) if level & 4 == 0 => assert_eq!(*bytes, *b"{}"),
+                got => panic!("{level}: {got:?}"),
+            }
+        }
+        // Given up: read as ever.
+        let folder = open_dir(tmp.path(), false).unwrap();
+        let got = read_old(&folder, "settings.json");
+        assert_eq!(got, mcl_ipc::OldFile::Read(b"{}".as_slice().into()));
+    }
+
+    /// Nor can one kept on a file in the folder, or on the folder, which the rename would break:
+    /// the folder stays as it is, and the start goes on. The time runs from the rename, so that it is
+    /// the rename that waits however slow the PC is; where the opening does, from the start.
+    #[test]
+    fn an_oplock_in_the_folder_makes_no_set_aside_wait() {
+        use std::time::{Duration, Instant};
+        let limit = Duration::from_millis(500);
+        for (what, on_the_folder, share) in [
+            ("a file in it", false, ALL),
+            ("the folder", true, ALL),
+            ("the folder, not shared", true, 3),
+        ] {
+            if on_the_folder && !folders_have_oplocks() {
+                continue;
+            }
+            let tmp = scratch();
+            let dir = tmp.path().join("MisterCleaner");
+            as_unelevated(|| {
+                std::fs::create_dir(&dir).unwrap();
+                std::fs::write(dir.join("settings.json"), b"{}").unwrap();
+            });
+            let held = match on_the_folder {
+                true => Oplock::on(&dir, 1, share, 1 | 2),
+                false => Oplock::on(&dir.join("settings.json"), READING, share, 1 | 2 | 4),
+            };
+            let opens = share == ALL;
+            let begun = std::sync::OnceLock::new();
+            if !opens {
+                begun.set(Instant::now()).unwrap();
+            }
+            let got = held.held_while(what, || {
+                let time = || {
+                    let gone = begun.get().map_or(Duration::ZERO, Instant::elapsed);
+                    // Asked again soon: it may begin at any moment.
+                    limit.saturating_sub(gone).min(Duration::from_millis(5))
+                };
+                rename_while(&time, &dir, true, || {}, &|h, new| {
+                    assert!(opens, "{what}: open all the same");
+                    let _ = begun.set(Instant::now());
+                    rename_in_place(h, new)
+                })
+            });
+            let why = got.unwrap_err();
+            assert!(why.contains("not set aside"), "{what}: {why}");
+            assert_eq!(
+                why.contains("didn't let go in time"),
+                opens,
+                "{what}: {why}"
+            );
+            assert!(begun.get().is_some(), "{what}: the rename was tried");
+            assert!(dir.join("settings.json").is_file(), "{what}: left as it is");
+            assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1, "{what}");
+            // Given up: set aside, with its settings.
+            let aside = set_aside_within(Duration::from_secs(60), &dir, true).unwrap();
+            let read = mcl_ipc::OldFile::Read(b"{}".as_slice().into());
+            assert_eq!(aside.settings, read, "{what}");
+        }
+    }
+
+    /// A rename that Windows had done when it was cancelled counts as done: what the start goes by is
+    /// the folder's own name after it, not the answer. Made up: the rename is done, and said to be
+    /// cancelled. The time is over when the rename says so, not by the clock: however long the
+    /// folder takes to be opened and checked, the rename is tried.
+    #[test]
+    fn a_rename_done_as_it_is_cancelled_is_taken_as_done() {
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+        use std::time::{Duration, Instant};
+        use windows_sys::Win32::Foundation::ERROR_OPERATION_ABORTED;
+        let cancelled = || std::io::Error::from_raw_os_error(ERROR_OPERATION_ABORTED as i32);
+        for done in [true, false] {
+            let tmp = scratch();
+            let dir = tmp.path().join("MisterCleaner");
+            as_unelevated(|| std::fs::create_dir(&dir).unwrap());
+            let (tries, looks) = (AtomicU32::new(0), AtomicU32::new(0));
+            let over = AtomicBool::new(false);
+            let time = || match over.load(SeqCst) {
+                false => Duration::from_millis(1),
+                true => {
+                    looks.fetch_add(1, SeqCst);
+                    Duration::ZERO
+                }
+            };
+            let got = rename_while(&time, &dir, true, || {}, &|h, new| {
+                tries.fetch_add(1, SeqCst);
+                if done {
+                    rename_in_place(h, new)?;
+                }
+                over.store(true, SeqCst);
+                // The first look at the time that finds it over may be the one before the wait; the
+                // second tells the work to stop, which is done when the third comes.
+                let start = Instant::now();
+                while looks.load(SeqCst) < 3 {
+                    assert!(start.elapsed().as_secs() < 60, "never told to stop");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(cancelled())
+            });
+            let aside = tmp.path().join("MisterCleaner.refused-1");
+            match got {
+                Ok((_, now)) if done => assert_eq!(canonical(&now), canonical(&aside)),
+                Err(why) if !done => assert!(why.contains("didn't let go in time"), "{why}"),
+                got => panic!("{done}: {got:?}"),
+            }
+            assert_eq!((dir.exists(), aside.exists()), (!done, done));
+            assert_eq!(
+                tries.into_inner(),
+                1,
+                "no other name is tried after the limit"
+            );
+        }
+    }
+
+    /// The same with Windows' own rename, let go of around the limit: whatever comes of it, what
+    /// is said is what is there, and it stays so (no thread renames later).
+    #[test]
+    fn a_rename_let_go_of_around_the_limit_is_told_as_it_is() {
+        let limit = std::time::Duration::from_millis(40);
+        let mut seen = [0, 0];
+        for round in 0..40_u64 {
+            let tmp = scratch();
+            let dir = tmp.path().join("MisterCleaner");
+            as_unelevated(|| {
+                std::fs::create_dir(&dir).unwrap();
+                std::fs::write(dir.join("settings.json"), b"{}").unwrap();
+            });
+            let mut held = Oplock::on(&dir.join("settings.json"), READING, ALL, 1 | 2 | 4);
+            let start = std::time::Instant::now();
+            let got = std::thread::scope(|s| {
+                let work = s.spawn(|| set_aside_within(limit, &dir, true));
+                // From well before the limit to well after it.
+                let at = std::time::Duration::from_micros(20_000 + round * 1_000);
+                std::thread::sleep(at.saturating_sub(start.elapsed()));
+                held.0 = None;
+                work.join().unwrap()
+            });
+            let there = || {
+                (
+                    dir.exists(),
+                    tmp.path().join("MisterCleaner.refused-1").exists(),
+                )
+            };
+            let now = there();
+            assert_eq!(now, (got.is_err(), got.is_ok()), "round {round}: {got:?}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            assert_eq!(there(), now, "round {round}: nothing happens later");
+            seen[usize::from(got.is_ok())] += 1;
+        }
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr(),
+            "note: a rename let go of around the limit: {} done, {} cancelled",
+            seen[1],
+            seen[0]
+        );
+    }
+
+    /// The hold of the data folder, which comes before a set-aside and after it, doesn't wait for a
+    /// program that keeps the folder to itself either: the folder is busy.
+    #[test]
+    fn an_oplock_on_the_folder_makes_no_hold_wait() {
+        use windows_sys::Win32::Storage::FileSystem::DELETE;
+        if !folders_have_oplocks() {
+            return;
+        }
+        let tmp = scratch();
+        let dir = tmp.path().join("MisterCleaner");
+        std::fs::create_dir(&dir).unwrap();
+        let held = Oplock::on(&dir, DELETE | 1, ALL, 1 | 2);
+        let got = held.held_while("holding", || hold(&dir, false).map(|(_, path)| path));
+        assert!(got.unwrap_err().busy);
+        assert!(hold(&dir, false).is_ok(), "given up: held");
+    }
+
     /// Two copies starting at the same moment (#84): while one sets the folder aside (open to be
     /// renamed, without sharing delete), the other's hold meets it busy, which mcl-ipc waits for;
     /// once the set-aside is over, the place made new is held. The moment is a hook of the
@@ -7743,12 +8742,16 @@ mod tests {
         let dir = tmp.path().join("Roaming").join("MisterCleaner");
         std::fs::create_dir(tmp.path().join("Roaming")).unwrap();
         as_unelevated(|| std::fs::create_dir(&dir).expect("their folder"));
-        let meanwhile = std::cell::RefCell::new(None);
+        let meanwhile = std::sync::Mutex::new(None);
         let aside = set_aside_with(&dir, true, || {
-            *meanwhile.borrow_mut() = Some(hold(&dir, false).map(|(_, path)| path));
+            *meanwhile.lock().unwrap() = Some(hold(&dir, false).map(|(_, path)| path));
         })
         .unwrap();
-        let refused = meanwhile.take().expect("held meanwhile").unwrap_err();
+        let refused = meanwhile
+            .into_inner()
+            .unwrap()
+            .expect("held meanwhile")
+            .unwrap_err();
         assert!(refused.busy, "{refused}");
         assert!(aside.ends_with("MisterCleaner.refused-1"), "{aside:?}");
         make_private_dir(&dir).unwrap();
@@ -7845,20 +8848,20 @@ mod tests {
         let roaming = tmp.path().join("Roaming");
         junction(&roaming, &elsewhere);
         let dir = roaming.join("MisterCleaner");
-        let taken_away = std::cell::Cell::new(false);
+        let taken_away = std::sync::OnceLock::new();
         let why = set_aside_with(&dir, true, || {
             std::fs::remove_dir(&roaming).unwrap();
-            taken_away.set(true);
+            taken_away.set(()).unwrap();
         })
         .unwrap_err();
         // A run that isn't elevated can't even open it to rename it (its folder lets this account
         // only read): the link is taken away here instead.
-        if !taken_away.get() {
+        if taken_away.get().is_none() {
             assert!(!elevated, "{why}");
             std::fs::remove_dir(&roaming).unwrap();
         }
         if elevated {
-            assert!(taken_away.get());
+            assert!(taken_away.get().is_some());
             assert!(
                 why.contains("couldn't be renamed by the account's own programs"),
                 "{why}"
@@ -8049,6 +9052,7 @@ mod tests {
         assert_eq!(wmi::error(0x8004_1003_u32 as i32), WmiError::Denied);
         assert_eq!(wmi::error(0x8007_0005_u32 as i32), WmiError::Denied);
         assert_eq!(wmi::error(0x8004_3001_u32 as i32), WmiError::TimedOut);
+        assert_eq!(wmi::error(0x8001_0002_u32 as i32), WmiError::TimedOut);
         assert_eq!(
             wmi::error(0x8004_1017_u32 as i32),
             WmiError::Failed(0x8004_1017_u32 as i32)
@@ -8194,6 +9198,186 @@ mod tests {
             assert_eq!(owner.get("ReturnValue"), Some(&Wmi::Int(0)));
             assert_eq!(missing, Err(WmiError::Missing));
         }
+    }
+
+    /// An answer WMI cuts short (an object whose properties can't all be read, a success without an
+    /// object, more objects than are taken) is shown as far as it goes, and refused where something
+    /// is decided by it.
+    #[test]
+    fn a_wmi_answer_cut_short_is_kept_to_show_and_refused_to_decide_by() {
+        use mcl_sysinfo::os::{Wmi, WmiError, WmiRow};
+        use wmi::{Cut, Next};
+        let row = |n: i64| WmiRow::from([("N".to_owned(), Wmi::Int(n))]);
+        let gather = |cut, mut left: Vec<Next>| {
+            left.reverse();
+            wmi::gather(cut, || Ok(left.pop().expect("asked past the end")))
+        };
+        let denied = WmiError::Denied;
+        let whole = || vec![Next::Object(row(1), Ok(())), Next::End];
+        let cut_row = || {
+            let cut = Next::Object(WmiRow::new(), Err(denied));
+            vec![Next::Object(row(1), Ok(())), cut, Next::End]
+        };
+        let nothing = || vec![Next::Object(row(1), Ok(())), Next::Nothing];
+        let many = |n: i64| -> Vec<Next> {
+            let rows = (0..n).map(|n| Next::Object(row(n), Ok(())));
+            rows.chain([Next::End]).collect()
+        };
+        assert_eq!(gather(Cut::Refused, whole()), Ok(vec![row(1)]));
+        assert_eq!(gather(Cut::Refused, cut_row()), Err(denied));
+        assert_eq!(gather(Cut::Refused, nothing()), Err(wmi::CUT));
+        assert_eq!(gather(Cut::Refused, many(1024)).map(|r| r.len()), Ok(1024));
+        assert_eq!(gather(Cut::Refused, many(1025)), Err(wmi::CUT));
+        assert_eq!(
+            gather(Cut::Kept, cut_row()),
+            Ok(vec![row(1), WmiRow::new()])
+        );
+        assert_eq!(gather(Cut::Kept, nothing()), Ok(vec![row(1)]));
+        assert_eq!(gather(Cut::Kept, many(1025)).map(|r| r.len()), Ok(1024));
+        // An error of the call itself is one either way.
+        for cut in [Cut::Kept, Cut::Refused] {
+            assert_eq!(wmi::gather(cut, || Err(denied)), Err(denied));
+        }
+    }
+
+    /// Many callers at once share the places: never more threads than places, and each gets its
+    /// answer in turn. With every place held by a call that hangs, none of them starts a thread.
+    #[test]
+    fn many_wmi_callers_at_once_never_have_more_threads_than_places() {
+        use mcl_sysinfo::os::WmiError;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+        use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+        use std::time::{Duration, Instant};
+        static PLACES: wmi::Places = wmi::Places::new(3);
+        static NOW: AtomicUsize = AtomicUsize::new(0);
+        static MOST: AtomicUsize = AtomicUsize::new(0);
+        static BACK: AtomicBool = AtomicBool::new(false);
+        let long = Duration::from_secs(3);
+        // Each call has its own copy of `begun`.
+        type Call = fn(Sender<()>) -> Result<u8, WmiError>;
+        let at_once = |limit: Duration, begun: Sender<()>, call: Call| {
+            let start = std::sync::Arc::new(std::sync::Barrier::new(12));
+            let callers: Vec<_> = (0..12)
+                .map(|_| {
+                    let (start, begun) = (start.clone(), begun.clone());
+                    std::thread::spawn(move || {
+                        start.wait();
+                        wmi::within(&PLACES, limit, &|| false, move || call(begun))
+                    })
+                })
+                .collect();
+            callers
+                .into_iter()
+                .map(|c| c.join().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let got = at_once(wmi::LIMIT, channel().0, |_| {
+            MOST.fetch_max(NOW.fetch_add(1, SeqCst) + 1, SeqCst);
+            std::thread::sleep(Duration::from_millis(20));
+            NOW.fetch_sub(1, SeqCst);
+            Ok(7)
+        });
+        assert_eq!(got, vec![Ok(7); 12]);
+        assert!(MOST.load(SeqCst) <= 3, "{MOST:?} at once");
+        // Calls that hang until the test has looked (or come back by themselves after a while).
+        let started = Instant::now();
+        let (begun, began) = channel();
+        let got = at_once(Duration::from_millis(200), begun, |begun| {
+            let _ = begun.send(());
+            let since = Instant::now();
+            while !BACK.load(SeqCst) && since.elapsed() < Duration::from_secs(3) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(7)
+        });
+        assert_eq!(got, vec![Err(WmiError::TimedOut); 12]);
+        assert_eq!((PLACES.taken().all, PLACES.taken().behind), (3, 3));
+        assert!(started.elapsed() < long);
+        // Three began, however late their threads start, and no other: with every call gone, run or
+        // not, nothing more can be said.
+        for n in 1..=3 {
+            assert_eq!(began.recv_timeout(long), Ok(()), "call {n}");
+        }
+        BACK.store(true, SeqCst);
+        assert_eq!(
+            began.recv_timeout(long),
+            Err(RecvTimeoutError::Disconnected)
+        );
+    }
+
+    /// A WMI call that hangs is given up on after its limit, or when told to stop; its thread is
+    /// left behind and counted until the call comes back. With as many stuck as may be, nothing
+    /// more is started: repeated failures don't pile up threads.
+    #[test]
+    fn a_wmi_call_that_hangs_is_left_behind_and_never_piles_up() {
+        use mcl_sysinfo::os::WmiError;
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        use std::time::{Duration, Instant};
+        static BEHIND: wmi::Places = wmi::Places::new(2);
+        let soon = Duration::from_secs(5);
+        // Every call says here that it has begun: a thread may start late, also after `within` has
+        // given its call up.
+        let (begun, began) = channel();
+        // Comes back when released; on its own after a while, so a call without a limit fails the
+        // test instead of hanging it.
+        let hang = || {
+            let (release, held) = channel::<()>();
+            let begun = begun.clone();
+            let call = move || {
+                let _ = begun.send(());
+                let _ = held.recv_timeout(2 * Duration::from_secs(5));
+                Ok(7)
+            };
+            (release, call)
+        };
+        let started = Instant::now();
+        let (first, call) = hang();
+        let got = wmi::within(&BEHIND, Duration::from_millis(200), &|| false, call);
+        assert_eq!(got, Err(WmiError::TimedOut));
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        // Told to stop: long before its limit.
+        let (second, call) = hang();
+        let got = wmi::within(&BEHIND, wmi::LIMIT, &|| true, call);
+        assert_eq!(got, Err(WmiError::TimedOut));
+        assert!(started.elapsed() < soon, "{:?}", started.elapsed());
+        assert_eq!(BEHIND.taken().behind, 2);
+        for call in ["first", "second"] {
+            assert_eq!(began.recv_timeout(soon), Ok(()), "the {call} call");
+        }
+        // Full: many more calls start no thread and answer at once.
+        for _ in 0..50 {
+            let begun = begun.clone();
+            let got = wmi::within(&BEHIND, wmi::LIMIT, &|| false, move || {
+                let _ = begun.send(());
+                Ok(7)
+            });
+            assert_eq!(got, Err(WmiError::TimedOut));
+            assert_eq!((BEHIND.taken().all, BEHIND.taken().behind), (2, 2));
+        }
+        assert!(started.elapsed() < soon, "{:?}", started.elapsed());
+        // The calls come back: their threads end, and WMI is asked again.
+        drop((first, second));
+        while BEHIND.taken().behind > 0 {
+            assert!(started.elapsed() < 2 * soon, "still counted");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // None of the fifty has begun, or still can: each of them is gone.
+        drop(begun);
+        assert_eq!(
+            began.recv_timeout(soon),
+            Err(RecvTimeoutError::Disconnected)
+        );
+        let got = wmi::within(&BEHIND, wmi::LIMIT, &|| false, || Ok(7));
+        assert_eq!(got, Ok(7));
+        // One that ends without an answer is an error, not a wait, and isn't counted.
+        let got = wmi::within(
+            &BEHIND,
+            wmi::LIMIT,
+            &|| false,
+            || -> Result<u8, WmiError> { std::panic::resume_unwind(Box::new(())) },
+        );
+        assert_eq!(got, Err(WmiError::Failed(0x8000_FFFF_u32 as i32)));
+        assert_eq!(BEHIND.taken().behind, 0);
     }
 
     /// Registry values become what they hold, by their type; a value too short for its type
@@ -8361,6 +9545,125 @@ mod tests {
             .unwrap()
     }
 
+    const DUMP: &str = "2026-11-01_04-12-09-crash";
+
+    fn names_in(dir: &std::path::Path) -> Vec<String> {
+        let entries = std::fs::read_dir(dir).unwrap();
+        let mut names: Vec<String> = entries
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A dump has its `.dmp` name only once it is whole, never one that is taken; one cut short (the
+    /// disk full half way: its file is closed) leaves nothing, with no one there to remove it.
+    #[test]
+    fn a_dump_has_its_name_only_once_it_is_whole() {
+        use mcl_crash::dumpfile;
+        use std::io::Write;
+        let tmp = scratch();
+        let dir = tmp.path();
+        let (mut file, staged) = dumpfile::stage(dir, DUMP, DUMP_FILE).unwrap();
+        file.write_all(b"half").unwrap();
+        assert_eq!(names_in(dir), [format!("{DUMP}.dmp.part")]);
+        drop(file);
+        assert!(names_in(dir).is_empty(), "{:?}", names_in(dir));
+        assert!(!staged.exists());
+
+        for name in [format!("{DUMP}.dmp"), format!("{DUMP}-2.dmp")] {
+            let (mut file, staged) = dumpfile::stage(dir, DUMP, DUMP_FILE).unwrap();
+            file.write_all(name.as_bytes()).unwrap();
+            let placed = dumpfile::place(file, &staged, DUMP_FILE).unwrap();
+            assert_eq!(placed, dir.join(&name));
+        }
+        assert_eq!(
+            names_in(dir),
+            [format!("{DUMP}-2.dmp"), format!("{DUMP}.dmp")]
+        );
+        for name in names_in(dir) {
+            assert_eq!(std::fs::read_to_string(dir.join(&name)).unwrap(), name);
+        }
+    }
+
+    /// Where a dump's writer stops, and in which folder: `<where>;<folder>`.
+    const STOP: &str = "MCL_TEST_DUMP_STOPS";
+
+    /// The writer of [`a_writer_ended_in_the_middle_leaves_no_dump`], a process of its own: it says
+    /// where it is, and waits there to be ended.
+    #[test]
+    #[ignore = "the program another test starts and ends"]
+    fn a_dumps_writer_that_stops() {
+        use mcl_crash::dumpfile::{self, ByHandle};
+        use std::io::Write;
+        fn stop() -> ! {
+            println!("stopped here");
+            loop {
+                std::thread::park();
+            }
+        }
+        let Ok(told) = std::env::var(STOP) else {
+            return;
+        };
+        let (at, dir) = told.split_once(';').unwrap();
+        let (mut file, staged) = dumpfile::stage(dir.as_ref(), DUMP, DUMP_FILE).unwrap();
+        if at == "empty" {
+            stop();
+        }
+        file.write_all(&[7; 100_000]).unwrap();
+        if at == "half" {
+            stop();
+        }
+        file.write_all(&[7; 100_000]).unwrap();
+        if at == "whole" {
+            stop();
+        }
+        // The last moment: no longer marked to go, not renamed yet.
+        let by = ByHandle {
+            rename: |_, _| stop(),
+            ..DUMP_FILE
+        };
+        let _ = dumpfile::place(file, &staged, by);
+    }
+
+    /// A monitor ended while it writes a dump, early, late or at the very last moment, leaves no
+    /// `.dmp`: Windows removes what it wrote, and the next monitor what little that misses.
+    #[test]
+    fn a_writer_ended_in_the_middle_leaves_no_dump() {
+        use std::io::BufRead;
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+        for at in ["empty", "half", "whole", "last"] {
+            let tmp = scratch();
+            let dir = tmp.path();
+            let mut writer = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "win32::tests::a_dumps_writer_that_stops"])
+                .args(["--ignored", "--nocapture"])
+                .env(STOP, format!("{at};{}", dir.display()))
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .unwrap();
+            let said = std::io::BufReader::new(writer.stdout.take().unwrap());
+            let stopped = said
+                .lines()
+                .map_while(Result::ok)
+                .any(|l| l.contains("stopped here"));
+            let there = names_in(dir);
+            writer.kill().unwrap();
+            writer.wait().unwrap();
+            assert!(stopped, "{at}: the writer ended by itself");
+            let part = format!("{DUMP}.dmp.part");
+            assert_eq!(there, [part.as_str()], "{at}");
+            let left = names_in(dir);
+            let expected: &[String] = if at == "last" { &[part] } else { &[] };
+            assert_eq!(left, expected, "{at}");
+            mcl_crash::dumpfile::sweep(dir);
+            assert!(names_in(dir).is_empty(), "{at}: {:?}", names_in(dir));
+        }
+    }
+
     /// The monitor holds the process of the app's id only while the app has its end of the pipe open:
     /// closed, the app has ended, and the id may be another program's. When that process started, by
     /// the clock, says nothing (one younger than the monitor is held: a clock can be set back).
@@ -8378,6 +9681,9 @@ mod tests {
         apps_end.write_all(b"x").unwrap();
         drop(apps_end);
         let full = hold_while_open(app.id(), monitors_end.as_handle());
+        // Not a pipe at all: nothing is known of the app, and nothing more is said.
+        let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        let unknown = hold_while_open(app.id(), file.as_handle());
         app.kill().unwrap();
         app.wait().unwrap();
         assert!(open.is_ok(), "{open:?}");
@@ -8385,6 +9691,9 @@ mod tests {
         assert!(why.contains("the app has ended"), "{why}");
         let why = full.expect_err("held with no proof").to_string();
         assert!(why.contains("isn't empty"), "{why}");
+        let why = unknown.expect_err("held with no pipe").to_string();
+        assert!(why.contains("can't be told"), "{why}");
+        assert!(!why.contains("has ended"), "{why}");
     }
 
     /// When the process open as `h` started, in Windows' file time (100 ns units).

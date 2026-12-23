@@ -26,8 +26,8 @@ queues = loses: Videos waiting to be converted leave HandBrake's queue; you must
 [cleanerml/heroes_of_the_storm]
 cache = loses: Besides the cache, the cookies of the game's own browser go: it may ask you to sign in.
 logs = safe
-screenshots = loses: The pictures you took in the game go.
-replays = loses: The recordings of the matches you played go.
+replays = not offered: replays of the person's matches.
+screenshots = not offered: screenshots the person took.
 
 [cleanerml/infrarecorder]
 logs = safe
@@ -35,7 +35,7 @@ logs = safe
 [cleanerml/kchmviewer]
 mru = loses: KchmViewer forgets the files you opened last.
 lastdir = loses: KchmViewer forgets the folder you used last.
-profile = loses: Your bookmarks go, and your place and settings in each help file.
+profile = not offered: the bookmarks the person set.
 
 [cleanerml/midori]
 cache = loses: Besides the cache, what websites saved on this PC goes.
@@ -46,15 +46,15 @@ tabtrash = loses: Tabs you closed can no longer be opened again.
 [cleanerml/paintnet]
 lastdir = loses: Paint.NET forgets the folder you used last.
 mru = loses: Paint.NET forgets the files you opened last.
-lockdir = loses: Everything Paint.NET keeps in its local folder goes, not only its locks.
+lockdir = not offered: everything Paint.NET keeps in its local folder; nobody has said what that is.
 
 [cleanerml/pokerth]
 logs = loses: The records of the games you played go.
 
 [cleanerml/simutrans]
-screenshot = loses: The pictures you took in the game go.
-save = loses: Your saved games go.
-maps = loses: The height maps you made or added go.
+save = not offered: the person's saved games.
+screenshot = not offered: screenshots the person took.
+maps = not offered: the height maps the person made or added.
 
 [cleanerml/stuffit]
 temp = safe
@@ -68,7 +68,7 @@ log = loses: The record of the files you copied goes.
 last = loses: The list of files in your last copy goes: an unfinished copy can't be continued.
 
 [cleanerml/textsrch]
-lastdir = loses: The searches you saved go.
+lastdir = not offered: the searches the person saved.
 startupdir = loses: The folder you chose for TextSrch to start in goes.
 
 [cleanerml/virtualdub]

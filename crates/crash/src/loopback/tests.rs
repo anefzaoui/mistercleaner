@@ -676,7 +676,21 @@ fn a_dump_that_keeps_failing_is_given_up() {
     )
     .unwrap_err();
     assert_eq!(calls, DUMP_TRIES);
-    assert!(e.ends_with(&format!("(after {DUMP_TRIES} tries)")), "{e}");
+    // The code, not Windows' words for it, which are in the computer's language.
+    assert_eq!(
+        e,
+        format!("Windows error 0x80070018 (after {DUMP_TRIES} tries)")
+    );
+}
+
+/// What a report says of an error: Windows' code for it, never its words, which are in the computer's
+/// language; the reasons written here are said as they are.
+#[test]
+fn a_windows_error_is_told_by_its_code() {
+    let told = |code| super::told(&io::Error::from_raw_os_error(code));
+    assert_eq!(told(5), "Windows error 5");
+    assert_eq!(told(DUMP_BAD_LENGTH), "Windows error 0x80070018");
+    assert_eq!(super::told(&io::Error::other("our words")), "our words");
 }
 
 /// A dump is tried again only while the app's connection is open: an app that left meanwhile (the

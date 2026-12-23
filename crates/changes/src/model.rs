@@ -465,8 +465,16 @@ pub enum Change {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         root: Option<PathBuf>,
     },
+    /// Clean one file away: moved to the holding area as [`Change::Remove`] does, but one that
+    /// can't go is left where it is, with why ([`crate::Left`]), and the batch goes on.
+    Clean {
+        path: PathBuf,
+        /// The folder its item names: the file must be inside it.
+        root: PathBuf,
+    },
     /// Move a folder to the holding area only if it is empty when its turn comes (after the
-    /// batch's earlier removals of what was in it); otherwise it is left, and reported skipped.
+    /// batch's earlier removals of what was in it); otherwise, or when it can't be moved, it is
+    /// left, and reported skipped.
     /// Earlier changes of the batch inside it don't count as overlapping it.
     RemoveEmptyFolder {
         path: PathBuf,
@@ -506,6 +514,20 @@ impl Exclusions {
     pub fn is_empty(&self) -> bool {
         self.paths.is_empty() && self.keys.is_empty()
     }
+}
+
+/// What made a batch: a purge takes the batches of one kind, so what one kind's held files are
+/// freed for never ends another's undo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BatchKind {
+    /// Files and entries cleaned away: the only kind whose undo ends by itself, after some days.
+    Clean,
+    Tweak,
+    Uninstall,
+    /// Not said.
+    #[default]
+    Other,
 }
 
 /// How a change can be taken back.
@@ -561,6 +583,7 @@ impl Change {
     /// The path of a change to a file or folder, and its declared root.
     pub fn path(&self) -> Option<(&Path, Option<&Path>)> {
         match self {
+            Change::Clean { path, root } => Some((path, Some(root))),
             Change::Remove { path, root }
             | Change::RemoveEmptyFolder { path, root }
             | Change::Truncate { path, root } => Some((path, root.as_deref())),
@@ -568,12 +591,38 @@ impl Change {
         }
     }
 
+    /// Whether one that can't be made is left, with why, and its batch goes on: a file or an
+    /// empty folder to clean.
+    pub fn may_be_left(&self) -> bool {
+        matches!(
+            self,
+            Change::Clean { .. } | Change::RemoveEmptyFolder { .. }
+        )
+    }
+
+    /// Whether it moves its file or folder itself into the holding area.
+    pub(crate) fn moves(&self) -> bool {
+        self.may_be_left() || matches!(self, Change::Remove { .. })
+    }
+
+    /// The registry key it changes, if it changes one.
+    pub(crate) fn key(&self) -> Option<RegKey> {
+        match self {
+            Change::SetValue { key, .. }
+            | Change::DeleteValue { key, .. }
+            | Change::DeleteKey { key } => Some(key.clone()),
+            Change::HideMenuEntry { hide, .. } => Some(hide.value().0),
+            _ => None,
+        }
+    }
+
     /// How this change is undone.
     pub fn undo(&self) -> Undo {
         match self {
-            Change::Remove { .. } | Change::RemoveEmptyFolder { .. } | Change::Truncate { .. } => {
-                Undo::UntilPurged
-            }
+            Change::Clean { .. }
+            | Change::Remove { .. }
+            | Change::RemoveEmptyFolder { .. }
+            | Change::Truncate { .. } => Undo::UntilPurged,
             Change::RemovePackage { package } => match package.kind {
                 PackageKind::Store => {
                     Undo::Reinstall("it can be installed again from the Microsoft Store".to_owned())
@@ -596,7 +645,9 @@ impl Change {
         match self {
             Change::SetValue { .. } | Change::DeleteValue { .. } => "registry values",
             Change::DeleteKey { .. } => "registry keys",
-            Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => "files and folders",
+            Change::Clean { .. } | Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => {
+                "files and folders"
+            }
             Change::Truncate { .. } => "files emptied",
             Change::ServiceStart { .. } => "services",
             Change::Task { .. } => "scheduled tasks",
@@ -618,7 +669,8 @@ impl Change {
                 Target::Value(canon(&key), fold(&name))
             }
             Change::DeleteKey { key } => Target::Key(canon(key)),
-            Change::Remove { path, .. }
+            Change::Clean { path, .. }
+            | Change::Remove { path, .. }
             | Change::RemoveEmptyFolder { path, .. }
             | Change::Truncate { path, .. } => Target::Path(crate::protect::normal(path)),
             Change::ServiceStart { service, .. } => Target::Other(format!("svc|{}", fold(service))),

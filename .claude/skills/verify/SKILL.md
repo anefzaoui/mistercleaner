@@ -24,10 +24,18 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   clicks: `MCL_CUSTOM_TAB=applications`, `MCL_CUSTOM_SCROLL=<row>`, `MCL_ANALYZE=1` (debug
   builds and the `dev` feature only; the ones that start work refuse without a test profile).
   `tools/dev/shot.ps1 -KeepLog` keeps the copy's log beside the shot.
+- The settings and the bar above the page: `tools/dev/shot.ps1 -Seed <folder>` puts a
+  `settings.json` (or its backups) in the test copy's data folder first; `MCL_SETTINGS_BAR=rights` and
+  `rights-release` show a folder this copy may only read; `MCL_SETTINGS_BAR=unsaved`
+  shows a save that failed, `fresh` clicks "Start with new settings" (with a seeded file from a
+  newer version), `alone` shows a copy that may not be the only one (debug and `dev` builds).
 - System Info's states are shown by switches too: `MCL_FACTS_SCROLL=<points>` scrolls,
   `MCL_FACTS_DEMO=mask` hides the identifying values (for a shot that is published; look at it
-  all the same). A table's sort: `MCL_LIST=sysinfo-<its section's title, in lower case with
-  dashes>` (`sysinfo-cores`, `sysinfo-modules`; `sysinfo-pci-devices-2` is that section's second
+  all the same). Its Summary and Storage pages ask this PC's drives while
+  they show: with `MCL_FACTS_DEMO=storage` a made-up PC's are shown instead (both:
+  `mask,storage`). The Operating System page asks every volume about BitLocker, once a visit,
+  and that switch doesn't replace it. A table's sort: `MCL_LIST=sysinfo-<its section's title, in
+  lower case with dashes>` (`sysinfo-cores`, `sysinfo-modules`; `sysinfo-pci-devices-2` is that section's second
   table), then `MCL_LIST_SORT=<column>[,desc]` and `MCL_LIST_HEADER=<column>,hot|pressed`, the
   columns counted from 0 as the table first shows them (the cores' Load comes a second later).
 - Build with `. tools/dev/env.ps1` first (it applies this machine's `tools/dev/local.ps1`).
@@ -75,9 +83,9 @@ through it; check every state the change adds.
 
 The change engine's Windows side (`crates/app/src/win32/changes.rs`) is run by its tests: on the
 PC they use a test folder in the temporary folder (on a disk with access rules: point `TMP` and
-`TEMP` at one) and `HKCU\Software\MisterCleanerTest`, and remove both. Its `vm_*` tests (HKLM,
-System32, `%ProgramData%`, restore points, FAT and exFAT disks) run only in a VM: build the test
-binary (`cargo test -p mcl-app --lib --no-run`; for Windows 7, its Windows 7 build) and the app
+`TEMP` at one) and a key of each test's own (`HKCU\Software\MisterCleanerTest-...`), and remove
+both. Its `vm_*` tests (HKLM, System32, `%ProgramData%`, restore points, FAT and exFAT disks) run
+only in a VM: build the test binary (`cargo test -p mcl-app --lib --no-run`; for Windows 7, its Windows 7 build) and the app
 (the restore point helper), copy both in, set `MCL_VM_APP` to the app's path there, and run
 elevated: `<binary> win32::changes --include-ignored --test-threads=1 --skip
 win32::changes::tests::vm::`, then each `vm_*` test on its own (`--exact --include-ignored
@@ -127,6 +135,18 @@ the machine it was copied from. After every run, stop it and revert:
 `Restore-VMSnapshot -VMName <vm> -Name clean`. Windows 7 runs the Windows 7 build
 ([docs/windows-7.md](../../../docs/windows-7.md)), the 32-bit one on the 32-bit machine. Name the
 machines in `Verified:`.
+
+Two things to settle before the machine starts, or the run is lost:
+
+- **The C runtime.** An ordinary build imports Microsoft's `VCRUNTIME140.dll`, which a clean Windows
+  doesn't have: the program ends at once with 0xC0000135 (a DLL not found). Build the copy for a
+  test machine with the runtime inside it: `-C target-feature=+crt-static` in `RUSTFLAGS`, for that
+  build only and in a target folder of its own (the Windows 7 build has it already). Then read its
+  imports: `python -I tools/ci/win7_imports.py list <program>` must name no `VCRUNTIME140.dll`.
+- **OpenGL.** A machine without a real graphics driver has only OpenGL 1.1, so the app shows a
+  message that says so instead of its window. To see the window, put a software OpenGL beside the
+  program: Mesa's `opengl32.dll` and `libgallium_wgl.dll`, of the program's own architecture. It is
+  test equipment, no part of Mister Cleaner: name it in `Verified:`.
 
 ## 5. Say what was and wasn't verified
 

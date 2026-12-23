@@ -16,7 +16,10 @@ mod instance;
 mod list;
 mod metrics;
 mod nav;
+mod notice;
+mod nowindow;
 mod pages;
+mod prefs;
 mod startup;
 mod text;
 mod theme;
@@ -24,6 +27,8 @@ mod widgets;
 #[cfg(windows)]
 mod win32;
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use egui::{FontData, FontDefinitions, FontFamily};
@@ -111,13 +116,13 @@ enum Role {
     /// window.
     DumpIcons,
     /// `--restore-point <description>` (Windows): asks System Restore for a restore point and
-    /// says what happened on one line (win32/changes.rs `restore_point_main`), for the change
-    /// engine in the app's own process. Never a window.
+    /// says what happened, a line at a time (win32/changes.rs `restore_point_main`), for the
+    /// change engine in the app's own process. Never a window.
     RestorePoint,
     /// `--dump-sysinfo <folder>` (Windows; debug and `dev` builds): reads System Info's
-    /// Operating System, RAM and Motherboard facts as the pages do and writes each page as the
-    /// text "Copy page" gives, identifying details hidden: to check the readers on a Windows
-    /// with no screen to look at (a test VM). No window.
+    /// Operating System, RAM, Motherboard and Storage facts as the pages do and writes each
+    /// page as the text "Copy page" gives, identifying details hidden: to check the readers on a
+    /// Windows with no screen to look at (a test VM). No window.
     DumpSysinfo,
     /// The app's window (its own options: `--section`, `--theme`, `MCL_POS`, `MCL_THEME`,
     /// `MCL_SIZE`).
@@ -195,12 +200,8 @@ pub fn main() -> std::process::ExitCode {
             let (result, instance) = app();
             let code = match result {
                 Ok(()) => std::process::ExitCode::SUCCESS,
-                // As `main` returning the error would.
-                Err(e) => {
-                    tracing::error!("the window ended with an error: {e}");
-                    eprintln!("Error: {e:?}");
-                    std::process::ExitCode::FAILURE
-                }
+                // `app` has said why.
+                Err(_) => std::process::ExitCode::FAILURE,
             };
             startup::end();
             drop(instance);
@@ -253,27 +254,35 @@ fn window_size(asked: Option<[f32; 2]>) -> ([f32; 2], [f32; 2]) {
 }
 
 /// The main window, unless another copy runs: then this launch hands it its command line
-/// (instance.rs) and ends. With the running copy's lock, for the caller to let go of.
-fn app() -> (eframe::Result, Option<instance::Instance>) {
+/// (instance.rs) and ends. When the window can't be made, a message says so (nowindow.rs). With the
+/// running copy's lock, for the caller to let go of.
+fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
     startup::harden();
     let instance::Claim::Runs(instance) = instance::claim() else {
         return (Ok(()), None);
     };
-    startup::begin_log(instance.alone());
-    // TODO(#16): shown in the window once settings land (startup::note_to_show).
-    let _note = startup::note_to_show();
-    // `--theme light|dark|system`, else MCL_THEME: the theme this run starts with (shots take both).
+    let startup::Begun {
+        data,
+        log,
+        sweep: _sweep,
+    } = startup::begin(instance.alone());
+    let mut prefs = startup::options(&instance);
+    prefs.demo();
+    prefs.save_at_session_end();
+    // `--theme light|dark|system`, else MCL_THEME (shots take both), else the theme picked in
+    // Options: the theme this run starts with.
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let choice = theme::start_choice(&args, std::env::var("MCL_THEME").ok().as_deref());
+    let choice = theme::start_choice(&args, std::env::var("MCL_THEME").ok().as_deref())
+        .or_else(|| prefs.theme())
+        .unwrap_or_default();
     // Crash reports: the monitor beside this copy, and the report a crash left last time.
-    let data = mcl_ipc::data_dir();
     #[cfg(windows)]
     if let Some(data) = &data {
         crash::start(data, choice.dark(app::system_dark()));
     }
-    let report = data.as_deref().and_then(report_to_offer);
-    let inbox = instance.serve();
-    let start = start_section().or_else(|| instance.start());
+    // Taken by the window once it is made; still here for the message when it isn't.
+    let inbox = Rc::new(RefCell::new(Some(instance.serve())));
+    let asked = start_section().or_else(|| instance.start());
     let zoom = zoom();
     let (size, min) = window_size(size_switch(std::env::var("MCL_SIZE").ok().as_deref()));
     let mut viewport = egui::ViewportBuilder::default()
@@ -295,25 +304,85 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
         dithering: false,
         ..Default::default()
     };
-    let result = eframe::run_native(
-        "Mister Cleaner",
-        options,
-        Box::new(move |cc| {
+    let (for_window, running) = (inbox.clone(), &instance);
+    let make = move |up: nowindow::Up| {
+        let create: eframe::AppCreator<'_> = Box::new(move |cc| {
             #[cfg(windows)]
             win32::title_bar(cc, choice.dark(app::system_dark()));
             cc.egui_ctx.set_fonts(fonts());
             cc.egui_ctx.set_zoom_factor(zoom);
             cc.egui_ctx.set_visuals(egui::Visuals::light());
+            let inbox = for_window.take().ok_or("the window was made twice")?;
             inbox.window_is(&cc.egui_ctx);
-            let mut app = app::App::new(start, choice);
+            // Asked for only now: a report counts as offered once it is taken.
+            let (report, crashed) = crash_report(running, data.as_deref());
+            // Asked for on the command line, else where the person last went (not after a crash).
+            let last = prefs.section(crashed);
+            let mut app = app::App::new(asked.or(last), choice);
             app.crash_report = report;
-            Ok(Box::new(instance::Shell::new(app, inbox)))
-        }),
-    );
-    // The window closed normally: the crash monitor leaves without a report.
+            prefs.window_is(&cc.egui_ctx);
+            app.keep_in(prefs);
+            let shell = instance::Shell::new(app, inbox);
+            up.made();
+            Ok(Box::new(shell))
+        });
+        eframe::run_native("Mister Cleaner", options, create)
+    };
+    let result = nowindow::open(make);
+    if let Err(no) = &result {
+        tracing::error!("the window ended with an error: {}", no.why);
+        eprintln!("Error: {}", no.why);
+    }
+    // The window closed normally, or a message says why there is none: the crash monitor leaves
+    // without a report.
     #[cfg(windows)]
     crash::clean_exit();
+    #[cfg(windows)]
+    if let Err(no) = &result {
+        // The log is whole before the message names it.
+        mcl_crash::logs::flush(startup::LOG_AT_THE_END);
+        // A window that was up closed its inbox as it went.
+        let inbox = inbox.take().unwrap_or_else(|| instance.serve());
+        nowindow::tell(no, log.as_deref(), &inbox, show_message);
+    }
     (result, Some(instance))
+}
+
+/// The message on the screen (win32/message.rs), when somebody can see it there. A test copy
+/// (`MCL_NO_FOREGROUND`) only logs its text: it opens nothing in front of the person at the
+/// computer.
+#[cfg(windows)]
+fn show_message(title: &str, text: &str) -> Option<win32::message::MessageBox> {
+    if !instance::foreground_allowed() {
+        tracing::info!("a message left out (MCL_NO_FOREGROUND, a test copy): {text:?}");
+        return None;
+    }
+    if !win32::message::can_be_seen() {
+        tracing::warn!("no message: this copy runs where nobody sees a window (a service?)");
+        return None;
+    }
+    tracing::info!("a message says why there is no window");
+    win32::message::open(title, text)
+        .inspect_err(|e| tracing::error!("the message can't be shown ({e})"))
+        .ok()
+}
+
+/// The crash report this start offers, and whether one waits (the last section isn't reopened
+/// then). A copy that couldn't mark a report as offered leaves it to one that can.
+fn crash_report(
+    instance: &instance::Instance,
+    data: Option<&std::path::Path>,
+) -> (Option<crashui::Offer>, bool) {
+    let Some(data) = data else {
+        return (None, false);
+    };
+    if instance.denied() {
+        let waits = crashui::waits(&mcl_crash::report::crashes_dir(data));
+        return (None, waits);
+    }
+    let report = report_to_offer(data);
+    let crashed = report.is_some();
+    (report, crashed)
 }
 
 /// The report a crash, a freeze or an unexplained exit left in the data folder `data`, not
