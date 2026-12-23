@@ -1,6 +1,9 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+/// Only a hang gets there, not a busy machine: how fast one is says nothing about the log.
+const HANG: Duration = Duration::from_secs(60);
+
 #[test]
 fn it_rolls_over_and_the_tail_spans_the_files() {
     let tmp = tempfile::tempdir().unwrap();
@@ -139,9 +142,9 @@ impl Held {
         }
     }
 
-    /// Wait, up to 5 s, until the log's thread is held writing a line.
+    /// Wait until the log's thread is held writing a line.
     fn until_held(&self) {
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + HANG;
         while !self.waiting.load(Ordering::SeqCst) {
             assert!(
                 Instant::now() < until,
@@ -202,23 +205,21 @@ impl Write for Held {
     }
 }
 
-/// Log `n` lines ("line 0" …) on a thread of its own (the window's), and how long it took; fails
-/// when it waited for the disk.
-fn log_from_another_thread(log: &Rolling, n: usize) -> Duration {
-    let (said, took) = mpsc::channel();
+/// Log `n` lines ("line 0" …) on a thread of its own (the window's), `logged` told of each; fails
+/// when it waits for a disk that is held until it is done.
+fn log_from_another_thread(log: &Rolling, n: usize, logged: impl Fn() + Send + 'static) {
+    let (said, done) = mpsc::channel();
     let mut w = log.clone();
     let window = std::thread::spawn(move || {
-        let start = Instant::now();
         for k in 0..n {
             w.write_all(format!("line {k}\n").as_bytes()).unwrap();
+            logged();
         }
-        said.send(start.elapsed()).unwrap();
+        said.send(()).unwrap();
     });
-    let took = took
-        .recv_timeout(Duration::from_secs(5))
+    done.recv_timeout(HANG)
         .expect("logging waited for the held disk");
     window.join().unwrap();
-    took
 }
 
 /// A line is logged at once while the disk holds the log's writes (Windows making a shadow copy
@@ -228,53 +229,64 @@ fn log_from_another_thread(log: &Rolling, n: usize) -> Duration {
 fn logging_never_waits_for_the_disk() {
     let disk = Held::new(false);
     let log = disk.log(QUEUE);
-    let took = log_from_another_thread(&log, 100);
-    assert!(took < Duration::from_secs(1), "{took:?}");
+    log_from_another_thread(&log, 100, || {});
+    assert_eq!(disk.text(), "", "all logged before the disk took one");
     assert!(!log.flush_within(Duration::from_millis(100)), "still held");
 
     disk.set(true);
-    assert!(log.flush_within(Duration::from_secs(5)));
+    assert!(log.flush_within(HANG));
     let text = disk.text();
     let lines: Vec<&str> = text.lines().collect();
     let want: Vec<String> = (0..100).map(|k| format!("line {k}")).collect();
     assert_eq!(lines, want, "every line, in order");
 }
 
-/// A file whose every write takes a while (a slow disk) slows only the log's thread.
+/// A disk that works all along and is always behind slows only the log's thread: it finishes each
+/// line only once that line's logging is over, so logging that waited for it would never end.
 #[test]
 fn a_slow_disk_slows_only_the_logs_thread() {
-    struct Slow(Arc<Mutex<Vec<u8>>>);
+    /// The lines whose logging is over, and those written.
+    #[derive(Default)]
+    struct Lines {
+        logged: Mutex<usize>,
+        more: Condvar,
+        written: Mutex<Vec<u8>>,
+    }
+    struct Slow(Arc<Lines>);
     impl Write for Slow {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            std::thread::sleep(Duration::from_millis(50));
-            self.0.lock().unwrap().extend_from_slice(buf);
+            let mut written = self.0.written.lock().unwrap();
+            let this = written.iter().filter(|b| **b == b'\n').count() + 1;
+            let logged = self.0.logged.lock().unwrap();
+            let _logged = self.0.more.wait_while(logged, |n| *n < this).unwrap();
+            written.extend_from_slice(buf);
             Ok(buf.len())
         }
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
     }
-    let out = Arc::new(Mutex::new(Vec::new()));
+    let lines = Arc::new(Lines::default());
     let log = Rolling::over(
         Inner {
             dir: std::env::temp_dir(),
             name: APP,
-            file: Some(Box::new(Slow(out.clone()))),
+            file: Some(Box::new(Slow(lines.clone()))),
             size: 0,
         },
         QUEUE,
         Homes::default(),
     )
     .unwrap();
-    // 40 lines are 2 s of writing; logging them takes a fraction of one write.
-    let took = log_from_another_thread(&log, 40);
-    assert!(took < Duration::from_millis(500), "{took:?}");
-    // Five times the writing's time. No test of this program stops its threads meanwhile: the
-    // dumps the tests write are of other processes (one of this one stopped it 9 s once, #94).
-    assert!(log.flush_within(Duration::from_secs(10)));
-    let text = String::from_utf8(out.lock().unwrap().clone()).unwrap();
-    assert_eq!(text.lines().count(), 40);
-    assert_eq!(text.lines().last(), Some("line 39"));
+    let logged = lines.clone();
+    log_from_another_thread(&log, 40, move || {
+        *logged.logged.lock().unwrap() += 1;
+        logged.more.notify_all();
+    });
+    assert!(log.flush_within(HANG));
+    let text = String::from_utf8(lines.written.lock().unwrap().clone()).unwrap();
+    let want: String = (0..40).map(|k| format!("line {k}\n")).collect();
+    assert_eq!(text, want, "every line, in order");
 }
 
 /// The disk stuck past the queue: the lines that don't fit are dropped rather than waited for,
@@ -289,18 +301,17 @@ fn a_full_queue_drops_lines_and_says_how_many() {
     // left for "after", #105. The next test has that case.)
     log.clone().write_all(b"first\n").unwrap();
     disk.until_held();
-    let took = log_from_another_thread(&log, 100);
-    assert!(took < Duration::from_secs(1), "{took:?}");
+    log_from_another_thread(&log, 100, || {});
     assert!(!log.flush_within(Duration::from_millis(50)), "still held");
 
     // The disk answers again and takes the lines that waited; the next line logged brings the
     // count with it.
     disk.set(true);
     let waited = log.hand().queued;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + HANG;
     assert!(log.shared.done.wait_for(waited, deadline));
     writeln!(log.clone(), "after").unwrap();
-    assert!(log.flush_within(Duration::from_secs(5)));
+    assert!(log.flush_within(HANG));
     // The line being written and the queue's 8, in order, the count, and the line logged after.
     let mut want = vec!["first".to_owned()];
     want.extend((0..8).map(|k| format!("line {k}")));
@@ -325,10 +336,10 @@ fn each_gap_has_its_own_count_where_its_lines_were() {
     let mut w = log.clone();
     writeln!(w, "first").unwrap();
     disk.until_held();
-    log_from_another_thread(&log, 10);
+    log_from_another_thread(&log, 10, || {});
     // "first" is written, and the log's thread takes "line 0" to the disk: one place is free.
     disk.let_through(1);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + HANG;
     assert!(log.shared.done.wait_for(1, deadline));
     disk.until_held();
     writeln!(w, "in the free place").unwrap();
@@ -338,7 +349,7 @@ fn each_gap_has_its_own_count_where_its_lines_were() {
     let waited = log.hand().queued;
     assert!(log.shared.done.wait_for(waited, deadline));
     writeln!(w, "after").unwrap();
-    assert!(log.flush_within(Duration::from_secs(5)));
+    assert!(log.flush_within(HANG));
     assert_eq!(
         kept_and_dropped(&disk.text()),
         [
@@ -383,7 +394,7 @@ fn a_line_written_in_pieces_is_remembered_whole() {
     writeln!(log, "{a} {b}").unwrap();
     log.write_all(b"two\r\nlines\n").unwrap();
     assert_eq!(log.recent(), ["in pieces", "two", "lines"]);
-    assert!(log.flush_within(Duration::from_secs(5)));
+    assert!(log.flush_within(HANG));
     assert_eq!(disk.text(), "in pieces\ntwo\r\nlines\n");
 }
 
@@ -394,7 +405,7 @@ fn a_flush_writes_a_piece_with_no_end() {
     let mut log = disk.log(QUEUE);
     log.write_all(b"no end").unwrap();
     assert!(log.recent().is_empty(), "not a line yet");
-    assert!(log.flush_within(Duration::from_secs(5)));
+    assert!(log.flush_within(HANG));
     assert_eq!(disk.text(), "no end");
     assert_eq!(log.recent(), ["no end"]);
 }
@@ -424,9 +435,9 @@ fn a_flush_writes_the_count_too() {
     // being logged and "line 9" found a place).
     log.clone().write_all(b"first\n").unwrap();
     disk.until_held();
-    log_from_another_thread(&log, 10);
+    log_from_another_thread(&log, 10, || {});
     disk.set(true);
-    assert!(log.flush_within(Duration::from_secs(5)));
+    assert!(log.flush_within(HANG));
     let text = disk.text();
     let (mut kept, mut dropped) = (0, 0);
     for l in text.lines() {
@@ -476,7 +487,7 @@ fn a_report_has_the_last_lines_while_the_disk_holds_them() {
     .unwrap();
     let mut w = log.clone();
     writeln!(w, "before the freeze").unwrap();
-    assert!(log.flush_within(Duration::from_secs(5)));
+    assert!(log.flush_within(HANG));
 
     disk.set(false);
     writeln!(w, "a slow frame").unwrap();
@@ -502,7 +513,7 @@ fn a_report_has_the_last_lines_while_the_disk_holds_them() {
     // Once the disk caught up, the file is taken again (it may have lines logged since).
     disk.set(true);
     writeln!(w, "recovered").unwrap();
-    assert!(log.flush_within(Duration::from_secs(5)));
+    assert!(log.flush_within(HANG));
     let file = tail_or_recent(data, RECENT, &want.map(String::from));
     assert_eq!(file.last().map(String::as_str), Some("recovered"));
 }
@@ -606,7 +617,7 @@ fn a_line_that_never_ends_is_written_in_pieces_of_a_bounded_size() {
         log.write_all(&chunk).unwrap();
         assert!(log.hand().partial.len() < PIECE + chunk.len());
     }
-    assert!(log.flush_within(Duration::from_secs(5)));
+    assert!(log.flush_within(HANG));
     assert_eq!(disk.text().len(), (PIECE / 1000) * 3 * 1000, "nothing lost");
     assert!(log.hand().partial.is_empty());
     assert!(log.recent().len() >= 3, "written as lines of their own");
