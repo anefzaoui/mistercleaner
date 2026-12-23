@@ -20,6 +20,7 @@ mod holding;
 mod keys;
 mod kinds;
 mod outcomes;
+mod power;
 mod progress;
 mod side;
 mod take;

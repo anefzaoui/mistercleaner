@@ -140,6 +140,51 @@ impl World {
     }
 }
 
+/// What an undo wrote in the registry is put on the disk after its last write, also where it took
+/// away the very key the change had made; a removal too.
+#[test]
+fn registry_changes_and_their_undos_are_put_on_the_disk() {
+    let w = World::new();
+    let (made, tree) = (w.key.child("made").child("deeper"), w.key.child("tree"));
+    Win32System::new()
+        .reg_set_value(&tree.child("sub"), "deep", &value(4, &[1, 0, 0, 0]))
+        .unwrap();
+    let before = w.state();
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = calls.clone();
+    let mut engine = Engine::open(w.system(), w.config())
+        .expect("engine opens")
+        .0;
+    engine.system_mut().hook = Some(Box::new(move |what: &str, key: &Path| {
+        let name = key.file_name().unwrap_or_default().to_string_lossy();
+        if what.starts_with("reg_") {
+            seen.borrow_mut().push(format!("{what} {name}"));
+        }
+    }));
+    let changes = vec![
+        Change::SetValue {
+            key: made,
+            name: "v".to_owned(),
+            value: value(4, &[1, 0, 0, 0]),
+        },
+        Change::DeleteKey { key: tree },
+    ];
+    let preview = engine.preview("Test", changes);
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1, 2], "{report:?}");
+    assert_eq!(
+        calls.take(),
+        ["reg_set_value v", "reg_delete_key tree", "reg_flush tree"]
+    );
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(
+        calls.take(),
+        ["reg_import_key tree", "reg_flush tree", "reg_flush deeper"]
+    );
+    assert_eq!(w.state(), before);
+}
+
 /// A key another program wrote into stays, whether that was after the preview or after its backup
 /// was saved; untouched, it goes.
 #[test]

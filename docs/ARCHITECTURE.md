@@ -295,6 +295,9 @@ journal and flushed to the disk; then each change is checked once more right bef
 (the checks below, nothing remembered from the changes before it) and made through a handle
 the system checks against the file id that check read; their outcomes are written and flushed.
 Two disk flushes per chunk, not per change: 4,000 file moves take about 0.2 s against the fake.
+The registry is put on the disk too (`System::reg_flush`) before the journal says that a key is
+removed or that a change of it is undone: Windows does that only seconds later, and a power cut in
+between would make the journal's word untrue. If it can't be, the undo isn't done and can be tried again.
 A change whose undo can't be saved whole (a key whose security can't be read) is skipped, not
 made without it.
 
