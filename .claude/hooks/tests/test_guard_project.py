@@ -175,6 +175,11 @@ REFUSED_BASH = [
     ("cat <<'END OF'\ndon't\nEND OF\ngit stash; echo 'a'", "stash"), ("cat <<}E\n5\"\n}E\ngit stash; echo '\"'", "stash"),
     ("cat <<EOF\nIt's `date # )\ngit stash`\nEOF'\n", "stash"),
     ("(( x << y ))\ngit stash", "stash"), ("echo $(( x << y ))\ngit stash", "stash"),
+    # Inside $(...), a line that begins with the marker and holds a ) ends the text; the rest of it runs.
+    ("echo \"$(cat <<'EOF'\ndon't\nEOF)\"; git stash; echo 'a'", "stash"),
+    ("echo $(cat <<'EOF'\na\nEOF git stash)\nEOF\n)", "stash"), ("echo $(cat <<'EOF'\na\nEOF)\ngit stash\nEOF\n)", "stash"),
+    ("cat <<EOF\n$(cat <<'E'\na\nE git stash)\nEOF", "stash"), ("(cat <<'EOF'\na\nEOF)\ngit stash", "stash"),
+    ("coproc git stash", "stash"), ("coproc S { git stash; }", "stash"),
     ("{ echo a; }#b; git stash; }", "stash"), ("echo a#b; git stash", "stash"), ("echo $#; git stash", "stash"),
     ("echo `echo \\`date\\` 'a'`; git stash", "stash"),
     # Nothing closes it: all of it is judged, to its last character.
@@ -325,6 +330,9 @@ ALLOWED_BASH = [
     "cat <<'EOF'\n$(git stash) `git stash`\nEOF", "cat <<\\EOF\n$(git stash) don't\nEOF",
     "cat <<EOF\ngit stash; \\$(git stash) \\`git stash\\` ${x:-5\"} $(date) don't\nEOF",
     "cat <<'END OF'\ngit stash; don't\nEND OF", "echo $(( 1 << 4 ))\ngit status",
+    "gh pr create -t t --body \"$(cat <<'EOF'\nIt doesn't matter :( git stash\n\nRefs #138\nEOF)\"",
+    "git commit -m \"$(cat <<-EOF\n\tnever git stash, don't\n\tEOF\n\t)\" -m \"$(cat <<-EOF\n\tnor rm *\n\tEOF )\"",
+    "echo $( (cat <<'EOF'\na) git stash\n EOF) git stash\nEOF))", "diff <(cat <<'EOF'\ngit stash\nEOF) a.txt",
     "echo $'don\\'t; git stash'", "echo \"${x:-'}; git stash'}\"",
     "cp .claude/guard.json E:/build/tmp/guard.json", "sort -k2 docs/list.txt", "case $x in a) echo b;; esac",
 ]

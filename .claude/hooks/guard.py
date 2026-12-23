@@ -475,15 +475,20 @@ def begins_comment(text, i, ps, start, glued):
     return i == start or bool(ps and glued and not (text[start].isalpha() or text[start] == "-"))
 
 
-def heredoc_body(text, i, end, tabs):
+def heredoc_body(text, i, end, tabs, nested=False):
     """The here-document whose text begins at `i`, the index after it, and whether its last line is
-    there; without one, what looked like a here-document may be (( x << y ))."""
+    there; without one, what looked like a here-document may be (( x << y )). `nested`: it stands in
+    $(...), where Bash also takes a line that begins with the marker and holds a ) for the last one,
+    and runs what follows the marker."""
     body = []
     while i < len(text):
         j = text.find("\n", i)
         j = len(text) if j < 0 else j
-        line, i = text[i:j].rstrip("\r"), j + 1
-        if (line.lstrip("\t") if tabs else line).strip(" ") == end:
+        begin, line, i = i, text[i:j].rstrip("\r"), j + 1
+        bare_line = line.lstrip("\t") if tabs else line
+        if nested and bare_line.startswith(end) and (")" in line or j == len(text)):
+            return "\n".join(body), begin + len(line) - len(bare_line) + len(end), True
+        if bare_line.strip(" ") == end:
             return "\n".join(body), min(i, len(text)), True
         body.append(line)
     return "\n".join(body), len(text), False
@@ -513,7 +518,7 @@ def closing(text, i, opener, closer, ps, glued=False):
         elif ch == "\n":
             i += 1
             for end, tabs in heredocs:
-                _, i, ended = heredoc_body(text, i, end, tabs)
+                _, i, ended = heredoc_body(text, i, end, tabs, opener == "(")
                 if not ended:
                     return -1
             heredocs, start = [], i
@@ -613,11 +618,12 @@ def only_runs_elsewhere(name, rest, glued=False):
     return used > 0 and mentions(rest, name) == used + 1
 
 
-def parse(text, ps=None, whole=True, glued=False):
+def parse(text, ps=None, whole=True, glued=False, nested=False):
     """Every simple command in a shell text, those inside $(...) included. `ps` is True for
     PowerShell, False for a POSIX shell, None when it isn't known (read as either). `whole`: this is
     all the text, so every use of a variable is in sight. `glued`: in PowerShell a # right after a
-    word begins a comment ($x = 1#...) or doesn't (echo a#...); this says which way to read it."""
+    word begins a comment ($x = 1#...) or doesn't (echo a#...); this says which way to read it.
+    `nested`: the text stands in $(...)."""
     out, cur, word = [], Command(), None  # word: the parts of the word being read
     want = None  # the next word is a redirection's: "write", "read" or, after <<<, "text"
     heredocs, i, n = [], 0, len(text)
@@ -650,8 +656,8 @@ def parse(text, ps=None, whole=True, glued=False):
             word = []
         word.append(part)
 
-    def sub(inner):
-        found = parse(inner, ps, False, glued)
+    def sub(inner, nested=nested):
+        found = parse(inner, ps, False, glued, nested)
         for c in found:
             out.append(c)
             cur.bodies.extend(c.bodies)
@@ -669,7 +675,7 @@ def parse(text, ps=None, whole=True, glued=False):
                 k += 2
             elif body.startswith("$(", k):
                 end = closing(body, k + 2, "(", ")", ps, glued)
-                sub(body[k + 2:end - 1 if end >= 0 else None])
+                sub(body[k + 2:end - 1 if end >= 0 else None], True)
                 k = end if end >= 0 else len(body)
             elif body[k] == "`":
                 end = quote_end(body, k, ps)
@@ -740,7 +746,7 @@ def parse(text, ps=None, whole=True, glued=False):
                     i += 2
                 elif text.startswith("$(", i):
                     inner, i = inside(i + 2, closing(text, i + 2, "(", ")", ps, glued))
-                    sub(inner)
+                    sub(inner, True)
                     add("$()")
                 elif text.startswith("${", i):
                     j = variable_end(text, i, ps, glued)
@@ -752,7 +758,7 @@ def parse(text, ps=None, whole=True, glued=False):
             i = end + 1
         elif text.startswith(("$(", "<(", ">("), i) and not (ps and ch != "$"):
             inner, i = inside(i + 2, closing(text, i + 2, "(", ")", ps, glued))
-            sub(inner)
+            sub(inner, True)
             add("$()")
         elif text.startswith("${", i):
             j = variable_end(text, i, ps, glued)
@@ -778,7 +784,7 @@ def parse(text, ps=None, whole=True, glued=False):
             end_command()
             i += 1
             for end, tabs, quoted, owner in heredocs:
-                body, i, ended = heredoc_body(text, i, end, tabs)
+                body, i, ended = heredoc_body(text, i, end, tabs, nested)
                 owner.bodies.append(body)
                 if not ended:
                     sub(body)
@@ -866,7 +872,7 @@ WRAPPERS = {
     "doas": {"-u", "-C"}, "env": {"-u", "-C", "--unset", "--chdir"}, "nohup": set(), "setsid": set(),
     "time": {"-f", "-o"}, "timeout": {"-k", "-s", "--kill-after", "--signal"}, "nice": {"-n"},
     "ionice": {"-c", "-n"}, "stdbuf": {"-i", "-o", "-e"}, "exec": {"-a"}, "command": set(),
-    "builtin": set(), "winpty": set(), "eval": set(),
+    "builtin": set(), "coproc": set(), "winpty": set(), "eval": set(),
     "xargs": {"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s", "--max-args", "--max-procs", "--delimiter"},
 }
 
