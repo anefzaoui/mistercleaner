@@ -109,6 +109,7 @@ changelog says.
   - ✅ The engine, tested against a simulated Windows (the app doesn't use it yet)
   - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal
   - ✅ The checks the Windows side must keep written as its contract, and the simulated Windows made to refuse what it must refuse: links on the way back of an undo, in a purge and in a registry path; held items for administrators only; the preview's file identity pinned
+    - ✅ The simulated Windows works from any thread, so a page whose engine has a thread of its own can be tested against it
   - ✅ The Windows side: registry, files, the engine's folder and restore points done for real, proved in the Windows 10 and Windows 7 (64- and 32-bit) test machines; services, scheduled tasks and app removal say “not supported yet” until their own steps
   - ✅ The administrators' folder it will keep its journal in: a name nobody can make first, written down where only administrators can write, kept from every program without administrator rights; not used by the app yet ([#177](https://github.com/anefzaoui/mistercleaner/issues/177))
   - ✅ Restore points on a slow disk: a point is waited for up to ten minutes, a slow read of the list no longer fails it, and the list is read on any thread, whatever COM it uses; proved in the Windows 11, Windows 10 and Windows 7 test machines ([#127](https://github.com/anefzaoui/mistercleaner/issues/127))
@@ -204,7 +205,17 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
   - 📋 The Windows versions of each item confirmed; the features the catalog missed worked through
 - 🔄 Apps ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
   - ✅ The Debloat section in the sidebar, and its Apps page: this account's Store apps by group, each with its icon, publisher, version, date and size, with a search (it only shows them)
-  - 📋 Removing them, previewed, each saying whether and how it can come back; stopping apps from coming back
+  - 🔄 Removing them, previewed and with a way back
+    - ✅ The change engine removes a Store app for its own account, one by one, each with the way back found for it
+    - ✅ An app that may be a part of Windows is never offered: also one whose signature or folder can't be read, and Microsoft's names count only from Microsoft
+    - ✅ An app stays when other packages add to it or run on it, or when that can't be read; Gaming Services, the Xbox sign-in and dialogs and the widgets' runtime stay too
+    - ✅ A crash between two apps says nothing of those Windows wasn't asked about; only the account that has an app removes it
+    - ✅ Linux systems stay, by their names and by Windows' own notes of them: removing one would delete every file in it
+    - ✅ "Put back" tries the files Windows may still have for every app from the Store, and says when it didn't work
+    - 📋 Tried on Windows 10 and 11, and measured there: where an app keeps what the person made, and whether it goes with the app
+    - 📋 The page's tick boxes, preview and result
+    - 📋 Before the page can remove an app that may hold what the person made in it (notes, worlds, video projects, alarms, unsaved text, connections, settings, playlists, places, messages, game progress), its question names what may be lost; until then that app can't be removed there. For one that keeps it in an account too: what isn't synced yet is lost. For one that saves files: where they are, and that they stay
+  - 📋 Stopping apps from coming back
   - 📋 Edge, OneDrive and old Teams where they aren't Store apps
 - 📋 Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
 - 📋 Privacy; AI features, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
