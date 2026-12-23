@@ -96,8 +96,9 @@ pub struct Set {
 }
 
 impl Set {
-    /// Whether a file found right before the move belongs to this set. One that isn't in `files`
-    /// means that the database changed.
+    /// Whether what is found in [`folders`](Self::folders) right before the move belongs to this
+    /// set. One that isn't in `files` means that the database changed: it came later. Ask about
+    /// every file, and about a folder where the set's folder isn't searched below.
     pub fn claims(&self, path: &Path) -> bool {
         let name = folded_name(path);
         let dir = path.parent().map(fold_path).unwrap_or_default();
@@ -108,7 +109,11 @@ impl Set {
             }
             Area::Level(level) => dir == *level && is_leveldb(&name),
             Area::Beside { dir: own, main } => {
-                dir == *own && (name == *main || side_of(&name).is_some_and(|(m, _)| m == main))
+                // A log beside a file that is no hive is another program's, and was no part of it.
+                let side =
+                    |(m, side)| m == main && (side == Side::Sqlite || self.kind == Kind::Hive);
+                let values = self.kind != Kind::Hive && is_values_of(&name, main);
+                dir == *own && (name == *main || values || side_of(&name).is_some_and(side))
             }
         }
     }
@@ -250,12 +255,6 @@ struct Browser {
     /// A program built on Chromium that may have no lock file: its databases stay, and its caches
     /// can still be asked.
     no_lockfile: bool,
-}
-
-impl Browser {
-    fn is_one(&self) -> bool {
-        self.unsure || self.no_lockfile || !self.locks.is_empty()
-    }
 }
 
 impl Sorter<'_> {
@@ -614,14 +613,15 @@ impl Sorter<'_> {
         if values_beside(folder, name) {
             return self.stay(listed, Why::FilesBeside);
         }
-        // A database is written in pages of 512 bytes and more: outside a browser's profile, where
-        // no lock file has a say, and without ESE logs beside it, other sizes needn't be opened.
-        if len == 0 || (len % 512 != 0 && !ese && !self.browser_of(dir).is_one()) {
+        // A database is written in pages of 512 bytes and more: without ESE logs beside it, other
+        // sizes needn't be opened, and a cache has thousands of them. What moves a single file
+        // looks at how it starts again ([`starts_like_a_database`]).
+        if len == 0 || (len % 512 != 0 && !ese) {
             return self.single(listed);
         }
         match self.contents.head(&entry.path, HEAD) {
             Head::Bytes(b) if b.starts_with(SQLITE) => {
-                self.sqlite(dir, folder, name, vec![entry.clone()], listed);
+                self.sqlite(dir, name, vec![entry.clone()], listed);
             }
             Head::Bytes(b) if b.starts_with(REGF) => {
                 let area = Area::beside(dir, name);
@@ -669,8 +669,11 @@ impl Sorter<'_> {
         if listed.is_empty() {
             return;
         }
+        if values_beside(folder, main) {
+            return self.stay(listed, Why::FilesBeside);
+        }
         if head.starts_with(SQLITE) {
-            self.sqlite(dir, folder, main, members, listed);
+            self.sqlite(dir, main, members, listed);
         } else if is_ese_head(&head) {
             self.stay(listed, Why::Ese);
         } else if sides.sqlite.is_empty() {
@@ -681,17 +684,7 @@ impl Sorter<'_> {
         }
     }
 
-    fn sqlite(
-        &mut self,
-        dir: &Path,
-        folder: &Folder,
-        main: &str,
-        members: Vec<Entry>,
-        listed: Vec<PathBuf>,
-    ) {
-        if values_beside(folder, main) {
-            return self.stay(listed, Why::FilesBeside);
-        }
+    fn sqlite(&mut self, dir: &Path, main: &str, members: Vec<Entry>, listed: Vec<PathBuf>) {
         let area = Area::beside(dir, main);
         self.finish(Kind::Sqlite, members, listed, true, area);
     }
@@ -898,6 +891,12 @@ fn is_ese_head(head: &[u8]) -> bool {
 
 fn folded_name(path: &Path) -> String {
     fold_path(Path::new(path.file_name().unwrap_or_default()))
+}
+
+/// Whether `name` is the folder of the large values of the database `main`.
+fn is_values_of(name: &str, main: &str) -> bool {
+    let stem = main.strip_suffix(".sqlite");
+    stem.is_some() && name.strip_suffix(".files") == stem
 }
 
 /// Firefox keeps the large values of `1.sqlite` in the folder `1.files` beside it.

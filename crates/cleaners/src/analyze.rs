@@ -425,8 +425,10 @@ fn registry_target(
     walk.push(report, target);
 }
 
-/// An item's exclusions, expanded.
-struct Excludes {
+/// An item's exclusions on this computer: what Analyze leaves out, and what cleaning has to leave
+/// alone. They are the item's own: another ticked item may take the same file.
+#[derive(Clone, Debug)]
+pub struct Excludes {
     files: Vec<(PathPattern, Vec<Glob>)>,
     trees: Vec<(PathPattern, Vec<Glob>)>,
     registry: Vec<(RegKey, Option<String>)>,
@@ -435,6 +437,29 @@ struct Excludes {
 }
 
 impl Excludes {
+    /// The exclusions of `item`, or why some can't be placed (a variable this computer doesn't
+    /// have): Analyze lists nothing for such an item, and nothing of it may be cleaned.
+    pub fn of(item: &Item, env: &Env) -> Result<Excludes, Vec<String>> {
+        let mut report = ItemReport::default();
+        let excludes = Excludes::new(item, env, &mut Disk::default(), &mut report);
+        if excludes.unknown {
+            Err(report.unresolved)
+        } else {
+            Ok(excludes)
+        }
+    }
+
+    /// Whether the item leaves this file alone. A real path, as Analyze lists it.
+    pub fn keeps(&self, path: &Path) -> bool {
+        self.path(path)
+    }
+
+    /// Whether the item leaves this value alone, or, without one, this key: also when something in
+    /// or below the key is excluded, as the key goes whole.
+    pub fn keeps_key(&self, key: &RegKey, value: Option<&str>) -> bool {
+        self.registry(key, value) || (value.is_none() && self.registry_inside(key).is_some())
+    }
+
     fn new(item: &Item, env: &Env, disk: &mut Disk, report: &mut ItemReport) -> Excludes {
         let mut x = Excludes {
             files: Vec::new(),
