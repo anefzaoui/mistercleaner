@@ -4,7 +4,7 @@
 use super::holding::forge;
 use super::*;
 use crate::journal::{FILE, JournalError};
-use crate::{EngineError, FileId, Status, UndoError, UndoOptions};
+use crate::{EngineError, ErrorKind, FileId, RegValue, Status, UndoError, UndoOptions};
 use std::fs;
 
 const A: &str = r"D:\Junk\a.tmp";
@@ -392,4 +392,232 @@ fn wherever_it_is_damaged_every_held_file_is_shown() {
             assert_eq!(kept, !clean_cut, "{what}");
         }
     }
+}
+
+/// The first line's format is believed only when its checksum is right: with one digit changed the
+/// journal is a damaged one, not an old or a newer one that nothing could open.
+#[test]
+fn a_changed_format_digit_is_damage() {
+    for digit in *b"27" {
+        let env = three_held();
+        let mut all = bytes(&env);
+        let at = all
+            .iter()
+            .position(|&b| b == b'}')
+            .expect("the header's end")
+            - 1;
+        assert_eq!(all[at], b'3');
+        all[at] = digit;
+        write(&env, &all);
+        assert_eq!(damaged_line(&env), 1);
+        let engine = repaired(&env);
+        for seq in [1, 3] {
+            let step = engine.batch(1).and_then(|b| b.steps.get(&seq));
+            assert_eq!(step.expect("the change").status, Status::Done);
+        }
+    }
+}
+
+/// A newer format's journal is left alone, also when the line that names the format is lost: its
+/// other lines are never read as this format's.
+#[test]
+fn a_newer_formats_lines_are_never_read_as_ours() {
+    for lost in [false, true] {
+        let env = three_held();
+        let mut all = Vec::new();
+        for line in lines(&env) {
+            let text = String::from_utf8(line).expect("text");
+            let mut parts = text.trim_end().splitn(3, ' ');
+            let (n, _, json) = (parts.next(), parts.next(), parts.next());
+            let (n, json) = (n.expect("number"), json.expect("record"));
+            let json = json.replace("\"format\":3", "\"format\":4");
+            let sum = crate::engine::digest(format!("4 {n} {json}").as_bytes());
+            all.push(format!("{n} {sum} {json}\n").into_bytes());
+        }
+        if lost {
+            spoil(&mut all[0]);
+        }
+        let all = all.concat();
+        write(&env, &all);
+        for damaged in [false, true] {
+            let opened = match damaged {
+                false => Engine::open(env.fake.clone(), env.config()),
+                true => Engine::open_damaged(env.fake.clone(), env.config()),
+            };
+            match opened {
+                Err(EngineError::Journal(JournalError::NewerFormat(4))) => {}
+                Err(e) => panic!("header lost: {lost}: {e}"),
+                Ok(_) => panic!("header lost: {lost}: opened a newer journal"),
+            }
+            assert_eq!(bytes(&env), all, "header lost: {lost}");
+        }
+    }
+}
+
+/// A line with a right checksum and the highest number there is: damage like any other.
+#[test]
+fn a_line_with_the_highest_number_is_damage() {
+    let env = three_held();
+    let count = lines(&env).len();
+    let last = crate::journal::line(u64::MAX, r#"{"t":"purged","batch":1,"seq":1,"time":0}"#);
+    write(&env, &[&bytes(&env)[..], last.as_bytes()].concat());
+    assert_eq!(damaged_line(&env), count + 1);
+}
+
+/// Spoils the first line that has `text` in it.
+fn lose(env: &Env, text: &str) {
+    let mut all = lines(env);
+    let at = all
+        .iter()
+        .position(|l| String::from_utf8_lossy(l).contains(text))
+        .expect("the line");
+    spoil(&mut all[at]);
+    write(env, &all.concat());
+}
+
+/// Whose batch it was isn't known any more: the person can still have everything back that is told
+/// without knowing it. What is each account's own registry isn't.
+#[test]
+fn what_isnt_an_accounts_own_goes_back_though_the_account_is_lost() {
+    let env = Env::new();
+    let (log, traces, mine) = (
+        p(r"D:\Logs\app.log"),
+        hklm(r"SOFTWARE\Traces"),
+        hkcu(r"Software\App"),
+    );
+    env.fake.put_file(&log, 9);
+    env.fake.put_value(&traces, "v", RegValue::dword(1));
+    env.fake.put_value(&mine, "seen", RegValue::dword(1));
+    let mut engine = env.open();
+    let changes = vec![
+        Change::Truncate {
+            path: log.clone(),
+            root: None,
+        },
+        Change::DeleteKey {
+            key: traces.clone(),
+        },
+        Change::DeleteValue {
+            key: mine.clone(),
+            name: "seen".to_owned(),
+        },
+    ];
+    assert_eq!(run(&mut engine, changes).done, vec![1, 2, 3]);
+    drop(engine);
+    lose(&env, "\"t\":\"batch\"");
+    let mut engine = repaired(&env);
+    for seq in [1, 2, 3] {
+        let undo = engine.undo_change(1, seq, UndoOptions::default());
+        assert_eq!(undo, Err(UndoError::OtherAccount), "{seq}");
+    }
+    let force = UndoOptions { force: true };
+    engine.undo_change(1, 1, force).expect("the emptied file");
+    assert_eq!(env.fake.file(&log).expect("the file").size, 9);
+    engine.undo_change(1, 2, force).expect("the computer's key");
+    assert!(env.fake.key_exists(&traces));
+    assert_eq!(
+        engine.undo_change(1, 3, force),
+        Err(UndoError::OtherAccount)
+    );
+    assert_eq!(env.fake.value(&mine, "seen"), None);
+}
+
+/// An account's own registry isn't compared with this account's to settle a cut change when
+/// nobody knows whose it was.
+#[test]
+fn a_cut_change_of_an_unknown_accounts_registry_stays_unsettled() {
+    let env = Env::new();
+    let mine = hkcu(r"Software\App");
+    env.fake.put_value(&mine, "seen", RegValue::dword(1));
+    let mut engine = env.open();
+    let change = Change::DeleteValue {
+        key: mine,
+        name: "seen".to_owned(),
+    };
+    assert_eq!(run(&mut engine, vec![change]).done, vec![1]);
+    drop(engine);
+    forge(&env, |lines| {
+        lines.retain(|l| l["t"] != "done" && l["t"] != "end");
+    });
+    lose(&env, "\"t\":\"batch\"");
+    let engine = repaired(&env);
+    let step = engine.batch(1).and_then(|b| b.steps.get(&1));
+    assert_eq!(step.expect("the change").status, Status::Pending);
+}
+
+/// A later clean of the same file whose deletion lines are lost is unknown, and nothing of it is
+/// held: it doesn't keep the earlier one from going back. What is at the place by then stays.
+#[test]
+fn a_lost_deletion_doesnt_block_the_file_held_before_it() {
+    for taken in [false, true] {
+        let env = Env::new();
+        let file = p(r"D:\Junk\cache.tmp");
+        env.fake.put_dir(&p(r"D:\Junk"));
+        let mut engine = env.open();
+        env.fake.put_file(&file, 5);
+        run(&mut engine, vec![Change::remove(file.clone())]);
+        env.fake.put_file(&file, 6);
+        let preview = engine
+            .preview("Test", vec![Change::remove(file.clone())])
+            .deleting_at_once();
+        let report = engine.run(&preview, &mut yes).expect("batch runs");
+        assert_eq!(report.deleted, vec![1]);
+        drop(engine);
+        // Zeros over all from the second batch's deletion on.
+        let mut all = lines(&env);
+        let from = all
+            .iter()
+            .position(|l| String::from_utf8_lossy(l).contains("\"purge_intent\""))
+            .expect("the deletion");
+        for line in &mut all[from..] {
+            line.fill(0);
+        }
+        write(&env, &all.concat());
+        if taken {
+            env.fake.put_file(&file, 7);
+        }
+        let mut engine = repaired(&env);
+        let undo = engine.undo_change(1, 1, UndoOptions { force: true });
+        let size = env.fake.file(&file).expect("a file").size;
+        let held = env.dir().join(crate::HOLDING).join("b1").join("1");
+        if taken {
+            // Never over what is there now: this one stays held, and the answer says why.
+            assert!(
+                matches!(&undo, Err(UndoError::System(e)) if e.kind == ErrorKind::AlreadyExists),
+                "{undo:?}"
+            );
+            assert_eq!((size, exists(&env, &held)), (7, true));
+        } else {
+            assert_eq!(undo, Ok(()));
+            assert_eq!((size, exists(&env, &held)), (5, false));
+        }
+    }
+}
+
+/// What was about to be deleted, when it isn't a file told by its id, is said to be just that.
+#[test]
+fn a_copy_that_was_about_to_be_deleted_is_told_so() {
+    let env = Env::new();
+    let log = p(r"D:\Logs\app.log");
+    env.fake.put_file(&log, 9);
+    let mut engine = env.open();
+    run(
+        &mut engine,
+        vec![Change::Truncate {
+            path: log,
+            root: None,
+        }],
+    );
+    drop(engine);
+    forge(&env, |lines| {
+        let mut purge = lines.last().cloned().expect("a line");
+        purge["t"] = "purge_intent".into();
+        purge["seq"] = 1.into();
+        lines.push(purge);
+    });
+    lose(&env, "\"t\":\"end\"");
+    let engine = repaired(&env);
+    let step = engine.batch(1).and_then(|b| b.steps.get(&1));
+    let told = Status::Unknown("it was about to be deleted".to_owned());
+    assert_eq!(step.expect("the change").status, told);
 }

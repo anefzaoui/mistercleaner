@@ -11,7 +11,9 @@
 //!
 //! **A new field.** One this version doesn't know is ignored when it is read. So a field, or a
 //! record, that changes what may be undone or deleted needs a new [`FORMAT`]: an older Mister
-//! Cleaner then leaves the journal alone.
+//! Cleaner then leaves the journal alone. Every line's checksum counts the format in, so a line is
+//! never read as another format's, not even when the first line, which names it, is lost. **The
+//! first line keeps its shape in every format:** `1 <checksum> {"t":"header","format":<n>}`.
 //!
 //! Changes are journalled in chunks of up to [`crate::CHUNK`]: the chunk's intents in one write,
 //! flushed, before any of them is made; then their outcomes in another. So a batch of thousands
@@ -48,17 +50,30 @@ pub const FILE: &str = "journal.jsonl";
 /// The file one engine at a time holds locked.
 pub const LOCK: &str = "journal.lock";
 
-/// A line of the journal: a record's JSON, its number in the file (from 1) and a checksum of both.
+/// A line of the journal: a record's JSON, its number in the file (from 1) and a checksum of both
+/// and of the format (for the header, the one it names).
 pub(crate) fn line(n: u64, json: &str) -> String {
-    format!("{n} {} {json}\n", digest(format!("{n} {json}").as_bytes()))
+    let format = match n {
+        1 => format_named(json).unwrap_or(FORMAT),
+        _ => FORMAT,
+    };
+    format!("{n} {} {json}\n", sum(format, &n.to_string(), json))
+}
+
+fn sum(format: u32, n: &str, json: &str) -> String {
+    digest(format!("{format} {n} {json}").as_bytes())
+}
+
+/// A line's number, checksum and JSON, as they stand there.
+fn parts(line: &[u8]) -> Option<(&str, &str, &str)> {
+    let mut parts = std::str::from_utf8(line).ok()?.splitn(3, ' ');
+    Some((parts.next()?, parts.next()?, parts.next()?))
 }
 
 /// A line's number and record, when its checksum is right.
 fn read_line(line: &[u8]) -> Option<(u64, Record)> {
-    let text = std::str::from_utf8(line).ok()?;
-    let mut parts = text.splitn(3, ' ');
-    let (n, sum, json) = (parts.next()?, parts.next()?, parts.next()?);
-    if digest(format!("{n} {json}").as_bytes()) != sum {
+    let (n, given, json) = parts(line)?;
+    if sum(FORMAT, n, json) != given {
         return None;
     }
     Some((n.parse().ok()?, serde_json::from_str(json).ok()?))
@@ -616,8 +631,14 @@ fn parse_file(path: &Path) -> Result<Lines, JournalError> {
         if n != next && read.bad.last() != Some(&at) {
             read.bad.push(at + 1);
         }
-        next = n + 1;
+        next = n.saturating_add(1);
         read.records.push(record);
+    }
+    // Not one line of ours: perhaps a newer format's, whose first line was lost.
+    if read.records.is_empty()
+        && let Some(format) = newer_lines(&bytes[..whole])
+    {
+        return Err(JournalError::NewerFormat(format));
     }
     // Zeros may stand where whole lines were, and a file without one whole line isn't a new
     // journal: neither is only a write that was cut.
@@ -628,13 +649,31 @@ fn parse_file(path: &Path) -> Result<Lines, JournalError> {
     Ok(read)
 }
 
-/// The format a journal's first line names, whatever that format's lines look like.
+/// The format a journal's first line names, when it can be believed: its checksum is right, or it
+/// is the bare record that formats 1 and 2 began with.
 fn format_of(line: &[u8]) -> Option<u32> {
-    let text = std::str::from_utf8(line).ok()?;
-    match serde_json::from_str(&text[text.find('{')?..]).ok()? {
+    if line.starts_with(b"{") {
+        return format_named(std::str::from_utf8(line).ok()?);
+    }
+    let (n, given, json) = parts(line)?;
+    let format = format_named(json)?;
+    (n == "1" && sum(format, n, json) == given).then_some(format)
+}
+
+fn format_named(json: &str) -> Option<u32> {
+    match serde_json::from_str(json).ok()? {
         Record::Header { format } => Some(format),
         _ => None,
     }
+}
+
+/// The newer format whose checksum one of these lines has: the next few formats are tried, on the
+/// first lines.
+fn newer_lines(bytes: &[u8]) -> Option<u32> {
+    let lines = bytes.split(|&b| b == b'\n').take(100);
+    lines.filter_map(parts).find_map(|(n, given, json)| {
+        (FORMAT + 1..=FORMAT + 20).find(|&format| sum(format, n, json) == given)
+    })
 }
 
 impl Record {

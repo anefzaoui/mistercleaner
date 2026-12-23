@@ -2045,9 +2045,10 @@ impl<S: System> Engine<S> {
                 (status != Status::Done).then_some(Found::Applied)
             } else if status == Status::Purging {
                 match self.held_there(at, &step) {
-                    Ok(true) => Some(Found::Unknown(
+                    Ok(true) if step.change.moves() => Some(Found::Unknown(
                         "it was about to be deleted, and another file is in its place".to_owned(),
                     )),
+                    Ok(true) => Some(Found::Unknown("it was about to be deleted".to_owned())),
                     Ok(false) => Some(Found::Purged),
                     // Not known now: it must not be deleted by the next start.
                     Err(e) => Some(Found::Unknown(format!("couldn't be read: {e}"))),
@@ -2093,8 +2094,12 @@ impl<S: System> Engine<S> {
                         matches!(
                             s.status,
                             Status::Pending | Status::Undoing | Status::Purging
-                        ) && (b.account.is_none()
-                            || !this.foreign(b, &s.step, s.status == Status::Purging))
+                        ) && !match b.account {
+                            // Whose it was isn't known: only an account's own registry can't be
+                            // told by looking.
+                            None => s.status != Status::Purging && per_account(&s.step),
+                            Some(_) => this.foreign(b, &s.step, s.status == Status::Purging),
+                        }
                     })
                     .map(|s| (b.id, s.seq, s.status.clone(), s.step.clone()))
             })
@@ -2187,13 +2192,7 @@ impl<S: System> Engine<S> {
         let Some(account) = &batch.account else {
             return true;
         };
-        account != self.hives.account()
-            && (self.places.is_some()
-                || !deleting
-                    && step
-                        .change
-                        .key()
-                        .is_some_and(|k| k.root == RegRoot::CurrentUser))
+        account != self.hives.account() && (self.places.is_some() || !deleting && per_account(step))
     }
 
     // ---- Undo ----
@@ -2243,8 +2242,9 @@ impl<S: System> Engine<S> {
             return Err(UndoError::NotUndoable(undo));
         }
         if self.batches.get(&batch).is_some_and(|b| {
-            // Files are told by their ids, so the person can say that these are theirs.
-            let said = b.account.is_none() && options.force && step.change.moves();
+            // Whose it was is lost: the person can say that it is theirs, but for an account's own
+            // registry, where another's would be written into this one's.
+            let said = b.account.is_none() && options.force && !per_account(step);
             self.foreign(b, step, false) && !said
         }) {
             return Err(UndoError::OtherAccount);
@@ -2584,15 +2584,18 @@ impl<S: System> Engine<S> {
 
     /// Whether a change stands (or may): an undo of an earlier one on its target waits for it.
     fn stands(&self, batch: u64, seq: u32) -> bool {
-        self.step(batch, seq).is_some_and(|s| {
-            matches!(
-                s.status,
-                Status::Done
-                    | Status::Pending
-                    | Status::Undoing
-                    | Status::Unknown(_)
-                    | Status::Failed { partial: true }
-            )
+        self.step(batch, seq).is_some_and(|s| match s.status {
+            // A file nobody knows of any more, and nothing of it is held: no undo of it can come
+            // first, so none is waited for. (What is at its place now is never written over.)
+            Status::Unknown(_) if s.step.change.moves() => {
+                !matches!(self.held_there((batch, seq), &s.step), Ok(false))
+            }
+            Status::Done
+            | Status::Pending
+            | Status::Undoing
+            | Status::Unknown(_)
+            | Status::Failed { partial: true } => true,
+            _ => false,
         })
     }
 
@@ -3178,6 +3181,12 @@ pub(crate) fn ms(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH)
         .unwrap_or(Duration::ZERO)
         .as_millis() as u64
+}
+
+/// Whether it changed an account's own registry (`HKCU`), which is another one for each account.
+fn per_account(step: &Step) -> bool {
+    let key = step.change.key();
+    key.is_some_and(|k| k.root == RegRoot::CurrentUser)
 }
 
 /// FNV-1a 64, as hex: a check that a key export is the one written.

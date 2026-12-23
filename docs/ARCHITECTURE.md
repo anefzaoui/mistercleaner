@@ -337,7 +337,7 @@ can be swapped while it works. The export hash catches damage, not forgery: the 
 
 **The journal** (`journal.jsonl`): one record per line, only appended, every write flushed
 (`sync_data`) before the engine goes on; one engine at a time holds `journal.lock`. A line is its
-number in the file, a checksum of the number and the record (FNV-1a, 64 bits: it catches damage, not
+number in the file, a checksum of the format, the number and the record (FNV-1a, 64 bits: it catches damage, not
 forgery) and the record as JSON: `1 <checksum> {"t":"header","format":3}` first (formats 1 and 2
 were never released and aren't read), then per batch: `batch` (id, time, title, count, what made it, the account it
 was made for, the run's number, and whether its files were to be deleted at once), `restore_point`
@@ -358,8 +358,8 @@ the place of a line, of all from there on or of the whole file: the journal does
 opens it from its good lines, with the damaged file kept as `journal.damaged-<n>.jsonl`. As a later
 line about a change may be lost, each is looked at again: a file found in the holding area by its id is
 held, whatever the lines say. Nothing is deleted by that, not even what a purge was about to delete.
-A batch whose first line was lost has no account, and its files go back only when the person says
-that they are theirs (`force`). A held item whose own line was lost is listed by
+A batch whose first line was lost has no account, and what it changed goes back only when the person
+says that it is theirs (`force`), but never an account's own registry (`HKCU`). A held item whose own line was lost is listed by
 `Engine::stray_items`: where it was isn't known any more. `journal::set_aside` still moves a journal
 aside, untouched, so that a new one can start.
 
