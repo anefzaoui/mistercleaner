@@ -175,7 +175,9 @@ pub fn options(instance: &crate::instance::Instance) -> Prefs {
     if mcl_ipc::in_elevated_place() {
         let (from, file) = persons_settings();
         let from = from.map_or(String::new(), |dir| format!(" in {}", dir.display()));
-        tracing::info!("the person's own options{from}: {}", prefs.follow(&file));
+        // Not in the log line itself: without a log its arguments are never looked at.
+        let found = prefs.follow(&file);
+        tracing::info!("the person's own options{from}: {found}");
         if mcl_ipc::data_dir_made()
             && let Some(data) = mcl_ipc::data_dir()
             && let Err(e) = leave_note(&data, &elevated_note(&data))
