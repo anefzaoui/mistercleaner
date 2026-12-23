@@ -19,7 +19,7 @@ use std::time::Duration;
 use crate::MonitorArgs;
 use crate::dumpfile::{self, ByHandle};
 use crate::loopback::{self, Key, LoopAction};
-use crate::protocol::{Kind, Notes};
+use crate::protocol::{Kind, Notes, Session};
 use crate::report::{self, Made};
 
 /// What the monitor saw, for the report window.
@@ -217,11 +217,13 @@ pub enum Outcome {
 /// `hold` can ask whether the app still has its end of it open. The process is held for the whole
 /// watch: every try of every dump is then of that process, whatever becomes of its id. When it
 /// can't be held, dumps are refused, and reports are made without one. `files`: the app's calls into
-/// Windows for a dump's file.
+/// Windows for a dump's file. `about`: what this program can say of the app, for the report of one
+/// that ended before it said it.
 pub fn watch(
     m: &MonitorArgs,
     hold: impl FnOnce(u32) -> std::io::Result<OwnedHandle>,
     files: ByHandle,
+    about: impl FnOnce() -> Session,
 ) -> Outcome {
     watch_with(
         m,
@@ -230,6 +232,7 @@ pub fn watch(
         std::io::stdin(),
         std::io::stdout(),
         PARENT_GRACE,
+        about,
     )
 }
 
@@ -242,6 +245,7 @@ fn watch_with(
     mut parent: impl Read + Send + 'static,
     mut app: impl Write + Send + 'static,
     grace: Duration,
+    about: impl FnOnce() -> Session,
 ) -> Outcome {
     // Where the reports go, held from now on: with nowhere to write there is nothing to watch for.
     match crate::place::made(&crashes_dir(&m.data)) {
@@ -291,6 +295,11 @@ fn watch_with(
     if let Err(e) = watching {
         tracing::warn!("crash monitor: the app's process isn't watched ({e})");
     }
+    until_over(m, rx, about)
+}
+
+/// What the watch comes to, from its events in the order they came. `about` as [`watch`]'s.
+fn until_over(m: &MonitorArgs, rx: Receiver<Event>, about: impl FnOnce() -> Session) -> Outcome {
     // The app connected, and that connection went before a word from it was read.
     let mut unheard = false;
     loop {
@@ -329,7 +338,11 @@ fn watch_with(
             // Its first message can be lost with it when it ends right after it connected: Windows
             // may drop what a process that ends has sent and the other side hasn't read yet.
             Ok(Event::ParentGone) if unheard => {
-                let made = report::make(None, Kind::Exit, Notes::default(), &m.data, &[]);
+                let notes = Notes {
+                    session: Some(about()),
+                    ..Default::default()
+                };
+                let made = report::make(None, Kind::Exit, notes, &m.data, &[]);
                 tracing::warn!(
                     "Mister Cleaner ended right after it connected: {}",
                     made.path.display()

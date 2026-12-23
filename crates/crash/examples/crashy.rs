@@ -299,7 +299,14 @@ mod windows {
             std::thread::sleep(Duration::from_millis(ms));
         }
         logs::init_monitor(&m.data);
-        match monitor::watch(&m, hold, FILES) {
+        // What the app says of itself, for one that ended before it could.
+        let about = || Session {
+            version: "test".into(),
+            os: "Windows".into(),
+            pid: m.parent,
+            ..Default::default()
+        };
+        match monitor::watch(&m, hold, FILES, about) {
             Outcome::Dump {
                 dump, kind, notes, ..
             } => {

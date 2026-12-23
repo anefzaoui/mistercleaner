@@ -85,7 +85,7 @@ pub fn start(data: &Path, dark: bool) -> bool {
     let Some(reporter) = Reporter::start(&exe, data) else {
         return false;
     };
-    reporter.session(&session(dark));
+    reporter.session(&session(Some(dark)));
     if !crate::win32::attach_crash_handler(reporter.clone()) {
         tracing::warn!("crash reports: native crashes won't be caught");
     }
@@ -104,7 +104,7 @@ pub fn start(data: &Path, dark: bool) -> bool {
 }
 
 /// The session's description for the report.
-fn session(dark: bool) -> Session {
+fn session(dark: Option<bool>) -> Session {
     let install = if mcl_ipc::portable_dir().is_some() {
         "A portable copy"
     } else if cfg!(debug_assertions) {
@@ -132,6 +132,16 @@ fn session(dark: bool) -> Session {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64),
         renderer: "OpenGL (glow)".to_owned(),
+    }
+}
+
+/// The description of the app of process `pid`, by its monitor, for one that ended before it could
+/// say it: the same program on the same system. Its start and its theme aren't known.
+fn session_of(pid: u32) -> Session {
+    Session {
+        pid,
+        started: 0,
+        ..session(None)
     }
 }
 
@@ -577,7 +587,8 @@ pub fn monitor_main(args: &[String]) -> std::process::ExitCode {
         let made = mcl_crash::report::make(dump, kind, notes, &m.data, &symbols);
         tracing::warn!("{} report: {}", kind.word(), made.path.display());
     };
-    match mcl_crash::monitor::watch(&m, crate::win32::hold_app, crate::win32::DUMP_FILE) {
+    let about = || session_of(m.parent);
+    match mcl_crash::monitor::watch(&m, crate::win32::hold_app, crate::win32::DUMP_FILE, about) {
         mcl_crash::monitor::Outcome::Dump {
             dump,
             kind,
@@ -665,6 +676,17 @@ mod tests {
 
     const FREEZE: u64 = FREEZE_AFTER.as_millis() as u64;
     const STEP: u64 = TICK.as_millis() as u64;
+
+    /// The monitor's own description of the app has the versions a report needs, and leaves out
+    /// what only the app knows.
+    #[test]
+    fn the_monitor_describes_an_app_that_never_did() {
+        let said = session_of(7);
+        assert_eq!(said.version, mcl_version::Version::current().display());
+        assert_eq!(said.os_version, crate::win32::windows_version());
+        assert!(!said.os_version.is_empty());
+        assert_eq!((said.pid, said.started, said.dark), (7, 0, None));
+    }
 
     /// The watchdog's ticks over `ms`, the window thread in `stretch` all along; the first tick
     /// that saw a freeze, and its seconds.
