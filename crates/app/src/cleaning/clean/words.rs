@@ -58,6 +58,10 @@ pub fn day(d: Day) -> String {
 pub const NO_WAY_BACK: &str =
     "Mister Cleaner can't undo this. Recovery programs may still find some of it.";
 
+/// What a deletion for good can't promise of registry entries, whose old data was in the record.
+pub const OLD_RECORD: &str = "If Mister Cleaner's own record was damaged once, the copy it kept \
+                              of that record may still hold old registry data.";
+
 /// "Deleting the 403 kept files frees about 2.1 GB.", beside buttons of which only one frees anything.
 pub fn deleting_frees(h: Held) -> String {
     let kept = match h.files {
@@ -101,6 +105,9 @@ pub fn deleting_says(h: Held) -> Vec<String> {
         }
     }
     out.push(NO_WAY_BACK.into());
+    if h.registry > 0 {
+        out.push(OLD_RECORD.into());
+    }
     out
 }
 
@@ -444,10 +451,12 @@ mod tests {
             [
                 "This frees about 96 MB.",
                 "The backup of 18 registry entries goes too.",
-                NO_WAY_BACK
+                NO_WAY_BACK,
+                OLD_RECORD
             ]
         );
-        assert_eq!(deleting_says(only), [NO_WAY_BACK]);
+        assert_eq!(deleting_says(only), [NO_WAY_BACK, OLD_RECORD]);
+        assert_eq!(deleting_says(held(2, 9, 0)).last().unwrap(), NO_WAY_BACK);
         assert_eq!(
             deleting_frees(some),
             "Deleting the 212 kept files frees about 96 MB. The backup of 18 registry entries goes \
