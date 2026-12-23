@@ -35,10 +35,17 @@ pub struct OtherAccount {
 /// domain's server: never called on the window's thread.
 pub fn other_account() -> Option<OtherAccount> {
     match (own(), signed_in()) {
-        (Some(own), Some(signed_in)) => (!own.is(&signed_in)).then_some(OtherAccount {
-            ours: own.name,
-            desktop: signed_in.name,
-        }),
+        (Some((own, id)), Some(signed_in)) => match same(&own, &id, &signed_in, id_of) {
+            Some(true) => None,
+            Some(false) => Some(OtherAccount {
+                ours: own.name,
+                desktop: signed_in.name,
+            }),
+            None => {
+                tracing::warn!("whose account this is isn't known: the desktop's has no id");
+                None
+            }
+        },
         (own, signed_in) => {
             // Which one is missing, never a name: the log is part of what people send.
             tracing::warn!(
@@ -51,8 +58,59 @@ pub fn other_account() -> Option<OtherAccount> {
     }
 }
 
-/// The account in this program's token.
-fn own() -> Option<Account> {
+/// Whether the program's own account (its name and its id) is the desktop's. The two names come
+/// from different parts of Windows, which may write one account in two ways (after it was renamed,
+/// say), so names that differ prove nothing: the ids decide. None when the desktop's isn't found.
+fn same(
+    own: &Account,
+    own_id: &[u8],
+    desktop: &Account,
+    id_of: impl FnOnce(&Account) -> Option<Vec<u8>>,
+) -> Option<bool> {
+    if own.is(desktop) {
+        return Some(true);
+    }
+    id_of(desktop).map(|id| id == own_id)
+}
+
+/// The bytes of an account's id (its SID).
+///
+/// # Safety
+/// `sid` points to a valid SID.
+unsafe fn id_bytes(sid: windows_sys::Win32::Security::PSID) -> Vec<u8> {
+    let sid = sid.cast::<u8>();
+    // SAFETY: a SID is eight bytes, the second of which counts the four-byte numbers after them.
+    unsafe { std::slice::from_raw_parts(sid, 8 + 4 * usize::from(*sid.add(1))).to_vec() }
+}
+
+/// The id Windows has for an account's name; none when it knows none, or can't be asked now.
+fn id_of(account: &Account) -> Option<Vec<u8>> {
+    use windows_sys::Win32::Security::LookupAccountNameW;
+    let name = super::wide(&format!("{}\\{}", account.domain, account.name));
+    // The longest SID there is has 68 bytes; numbers, so that it is aligned as Windows' own.
+    let mut sid = [0u32; 17];
+    let mut sid_len = size_of_val(&sid) as u32;
+    let mut domain = [0u16; 257];
+    let mut domain_len = domain.len() as u32;
+    let mut kind = 0;
+    // SAFETY: a name with its end; both buffers are as long as said and outlive the call.
+    let ok = unsafe {
+        LookupAccountNameW(
+            null_mut(),
+            name.as_ptr(),
+            sid.as_mut_ptr().cast(),
+            &mut sid_len,
+            domain.as_mut_ptr(),
+            &mut domain_len,
+            &mut kind,
+        )
+    };
+    // SAFETY: the call wrote a valid SID.
+    (ok != 0).then(|| unsafe { id_bytes(sid.as_mut_ptr().cast()) })
+}
+
+/// The account in this program's token, and its id.
+fn own() -> Option<(Account, Vec<u8>)> {
     use windows_sys::Win32::Security::{LookupAccountSidW, TOKEN_USER, TokenUser};
     let buf = Token::open()?.info(TokenUser)?;
     // SAFETY: GetTokenInformation wrote a TOKEN_USER at the buffer's start; its SID points into
@@ -74,10 +132,12 @@ fn own() -> Option<Account> {
             &mut kind,
         )
     };
-    (ok != 0).then(|| Account {
+    let account = (ok != 0).then(|| Account {
         name: icon::until_nul(&name),
         domain: icon::until_nul(&domain),
-    })
+    })?;
+    // SAFETY: the token's valid SID, in the buffer still alive.
+    Some((account, unsafe { id_bytes(user.User.Sid) }))
 }
 
 /// The account signed in to the session this program shows in; none in a session nobody signed
@@ -134,12 +194,36 @@ mod tests {
         assert!(!a("Ann", "OFFICE").is(&a("Admin", "OFFICE")));
     }
 
-    /// Windows names this program's own account. (Nobody is signed in on a build server, so
-    /// what the session says isn't asked here.) No name is printed.
     #[test]
-    fn this_programs_account_has_a_name() {
-        let own = own().expect("this account's name");
-        assert!(!own.name.is_empty() && own.is(&own.clone()));
+    fn names_that_differ_are_settled_by_the_ids() {
+        let a = |name: &str| Account {
+            name: name.into(),
+            domain: "OFFICE".into(),
+        };
+        let never = |_: &Account| panic!("the names agree: nothing to look up");
+        assert_eq!(same(&a("Ann"), &[1], &a("ann"), never), Some(true));
+        let id = |id: u8| move |_: &Account| Some(vec![id]);
+        assert_eq!(
+            same(&a("Ann"), &[1], &a("Ann Before"), id(1)),
+            Some(true),
+            "one account under two names"
+        );
+        assert_eq!(same(&a("Ann"), &[1], &a("Admin"), id(2)), Some(false));
+        assert_eq!(same(&a("Ann"), &[1], &a("Gone"), |_| None), None);
+    }
+
+    /// Windows names this program's own account, and finds its id again by that name. (Nobody is
+    /// signed in on a build server, so what the session says isn't asked here.) No name is printed.
+    #[test]
+    fn this_programs_account_has_a_name_that_leads_to_its_id() {
+        let (own, id) = own().expect("this account's name");
+        assert!(!own.name.is_empty());
+        assert!(id_of(&own) == Some(id), "its name leads to another id");
+        let nobody = Account {
+            name: "no-such-account-here".into(),
+            domain: own.domain,
+        };
+        assert!(id_of(&nobody).is_none());
     }
 
     /// In a test machine, on its desktop: started as the signed-in person there is nothing to
