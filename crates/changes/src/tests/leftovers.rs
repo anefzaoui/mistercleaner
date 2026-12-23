@@ -185,3 +185,24 @@ fn zeros_that_hide_a_removed_key_are_damage() {
         assert!(copy(&env, "1.key.json").exists());
     }
 }
+
+/// A finished copy is whole and says whose it is before it has its name: behind zeros, one that isn't
+/// or doesn't is damage too.
+#[test]
+fn zeros_beside_a_copy_that_cant_be_read_are_damage() {
+    for spoiled in [
+        &b"{\"key\""[..],
+        b"{\"name\":\"k1\",\"values\":[],\"subkeys\":[]}",
+    ] {
+        let env = cut_while_saving();
+        fs::write(copy(&env, "1.key.json"), spoiled).expect("copy");
+        let mut all = fs::read(env.dir().join(FILE)).expect("journal");
+        all.extend([0; 700]);
+        fs::write(env.dir().join(FILE), &all).expect("journal");
+        let opened = Engine::open(env.fake.clone(), env.config());
+        assert!(matches!(
+            opened,
+            Err(EngineError::Journal(JournalError::Corrupt { .. }))
+        ));
+    }
+}
