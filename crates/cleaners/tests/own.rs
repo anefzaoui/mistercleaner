@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use mcl_cleaners::{
-    Analysis, Env, HardLinks, Item, Links, MemoryRegistry, NoRegistry, NotProtected, Options,
-    OwnFolders, RegKey, RegistryView, Target, ValueText, winapp2,
+    Analysis, Copies, Env, HardLinks, Item, Links, MemoryRegistry, NoRegistry, NotProtected,
+    Options, OwnFolders, RegKey, RegistryView, Target, ValueText, winapp2,
 };
 
 /// Analyze with `own` as Mister Cleaner's folders, the first of them its program's.
@@ -666,4 +666,135 @@ fn the_files_listed_cost_no_question_each() {
         a.disk_questions
     };
     assert_eq!(questions(200), questions(2));
+}
+
+/// How the tests' other copies are known.
+const COPIES: Copies = Copies {
+    marker: "ours.portable",
+    others: &["ours.exe", "data", "README.txt"],
+};
+
+/// [`analyze`] with [`COPIES`], every file and folder of `root`'s `Temp` gone through.
+fn analyze_temp(f: &Fixture, keys: &str) -> Analysis {
+    let own = OwnFolders::new(&f.at(PROGRAM), Some(&f.at(DATA)), [], f.names.clone())
+        .unwrap()
+        .with_copies(COPIES);
+    let options = Options::default();
+    mcl_cleaners::analyze(&[&item(keys)], &f.env, &NoRegistry, &own, &options).unwrap()
+}
+
+const ALL_OF_TEMP: &str = r"FileKey1=%LocalAppData%\Temp|*|REMOVESELF";
+
+/// A copy as it is unpacked in `at`, with what it saved there.
+fn unpack(f: &Fixture, at: &str) -> Vec<PathBuf> {
+    [
+        "ours.portable",
+        "ours.exe",
+        "readme.TXT",
+        r"data\settings.json",
+        r"data\settings.json.1.bak",
+        r"data\logs\mcl.log",
+        r"data\unknown\deep\x.bin",
+    ]
+    .map(|name| f.file(&format!(r"{at}\{name}"), 10))
+    .to_vec()
+}
+
+/// A second, portable copy nobody told of keeps what it brought and saved, `data` whole; the
+/// person's own file beside it, and everything else in Temp, goes as before.
+#[test]
+fn another_copys_files_are_left_out_wherever_it_is() {
+    let f = Fixture::new();
+    unpack(&f, r"Local\Temp\tools\MC");
+    let mine = f.file(r"Local\Temp\tools\MC\my notes.txt", 1);
+    let other = f.file(r"Local\Temp\app\data\x.bin", 1);
+    let readme = f.file(r"Local\Temp\app\README.txt", 1);
+    let a = analyze_temp(&f, ALL_OF_TEMP);
+    let mut goes = vec![
+        f.at(r"Local\Temp\app"),
+        f.at(r"Local\Temp\app\data"),
+        other,
+        readme,
+        mine,
+    ];
+    goes.sort();
+    assert_eq!(listed(&a), goes);
+    let plan = a.plan(&NoRegistry).unwrap();
+    assert_eq!(plan.targets.len(), goes.len());
+    for name in ["ours.portable", "ours.exe", "data", "README.txt"] {
+        let kept = f.at(r"Local\Temp\tools\MC").join(name);
+        assert!(plan.own.contains(&kept), "the engine isn't told of {name}");
+    }
+}
+
+/// Unpacked straight into Temp, it keeps its own files and not all of Temp.
+#[test]
+fn a_copy_straight_in_temp_keeps_only_what_is_its_own() {
+    let f = Fixture::new();
+    unpack(&f, r"Local\Temp");
+    let other = f.file(r"Local\Temp\a.tmp", 1);
+    let below = f.file(r"Local\Temp\b\data\x.bin", 1);
+    let a = analyze_temp(&f, ALL_OF_TEMP);
+    let mut goes = vec![
+        f.at(r"Local\Temp\b"),
+        f.at(r"Local\Temp\b\data"),
+        other,
+        below,
+    ];
+    goes.sort();
+    assert_eq!(listed(&a), goes);
+}
+
+/// The marker decides, not the program: half updated, or its program gone, a copy still has its
+/// data. An item that goes straight into the `data` folder finds nothing either.
+#[test]
+fn a_copy_without_its_program_and_an_item_for_its_data_folder() {
+    let f = Fixture::new();
+    unpack(&f, r"Local\Temp\MC");
+    fs::remove_file(f.at(r"Local\Temp\MC\ours.exe")).unwrap();
+    for keys in [
+        ALL_OF_TEMP,
+        r"FileKey1=%LocalAppData%\Temp\MC\data|*|RECURSE",
+        r"FileKey1=%LocalAppData%\Temp\*\data\logs|*.log",
+    ] {
+        assert_eq!(
+            listed(&analyze_temp(&f, keys)),
+            [] as [PathBuf; 0],
+            "{keys}"
+        );
+    }
+}
+
+/// A false marker makes a clean smaller, never larger, and only by the names a copy brings. A
+/// folder of that name is no marker.
+#[test]
+fn a_false_marker_keeps_only_a_copys_names() {
+    let f = Fixture::new();
+    for name in ["a.tmp", r"data\b.tmp", r"cache\c.tmp"] {
+        f.file(&format!(r"Local\Temp\app\{name}"), 1);
+    }
+    let without = listed(&analyze_temp(&f, ALL_OF_TEMP));
+    fs::create_dir(f.at(r"Local\Temp\app\ours.portable")).unwrap();
+    let folder = listed(&analyze_temp(&f, ALL_OF_TEMP));
+    assert!(without.iter().all(|p| folder.contains(p)), "{folder:?}");
+    fs::remove_dir(f.at(r"Local\Temp\app\ours.portable")).unwrap();
+    f.file(r"Local\Temp\app\ours.portable", 0);
+    let with = listed(&analyze_temp(&f, ALL_OF_TEMP));
+    assert!(with.iter().all(|p| without.contains(p)), "{with:?}");
+    assert_eq!(
+        with,
+        ["a.tmp", "cache", r"cache\c.tmp"].map(|n| f.at(r"Local\Temp\app").join(n))
+    );
+}
+
+/// A copy that came after the list was made: what was listed of it stays.
+#[test]
+fn the_plan_leaves_out_a_copy_that_came_since() {
+    let f = Fixture::new();
+    let listed_then = f.file(r"Local\Temp\MC\data\settings.json", 1);
+    let a = analyze_temp(&f, ALL_OF_TEMP);
+    assert!(listed(&a).contains(&listed_then));
+    f.file(r"Local\Temp\MC\ours.portable", 0);
+    let plan = a.plan(&NoRegistry).unwrap();
+    assert!(plan.targets.is_empty(), "{:?}", plan.targets);
 }

@@ -10,13 +10,18 @@
 //! - a file elsewhere can be a hard link to an own file, with nothing in its path to show it: then
 //!   the file's identity is compared ([`HardLinks`]).
 //!
+//! Another copy, in a folder nobody told of (a portable one unpacked in Temp), is known by the marker in
+//! its folder ([`Copies`], #239). The names a copy brings are left out there, with all that is in them,
+//! and nothing else is: neither a copy unpacked straight into Temp nor a false marker keeps a whole folder
+//! from being cleaned.
+//!
 //! A registry text is only read for the usual ways to write a path ([`Settled::is_named_in`]): one
 //! written otherwise is not seen to name an own folder.
 //!
 //! A file that can't be told from an own one is left out; an own folder whose path can't be, as it
 //! goes through a link leading nowhere, refuses the whole analysis ([`NotProtected`]).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -59,6 +64,21 @@ impl fmt::Display for NotProtected {
 
 impl std::error::Error for NotProtected {}
 
+/// How another copy of Mister Cleaner is known, wherever it is: the file `marker` is in its folder. The
+/// marker is its own there, and so is each file or folder of the names in `others`, the program's among
+/// them. The marker alone decides: a copy whose program is gone, or half updated, still has its data.
+#[derive(Clone, Copy, Debug)]
+pub struct Copies {
+    pub marker: &'static str,
+    pub others: &'static [&'static str],
+}
+
+impl Copies {
+    fn names(&self) -> impl Iterator<Item = &'static str> {
+        std::iter::once(self.marker).chain(self.others.iter().copied())
+    }
+}
+
 /// Mister Cleaner's own folders, as the app hands them over.
 #[derive(Clone)]
 pub struct OwnFolders {
@@ -66,6 +86,8 @@ pub struct OwnFolders {
     /// The change engine's holding areas ([`OwnFolders::with_holding`]).
     holding: Vec<PathBuf>,
     links: Arc<dyn HardLinks>,
+    /// How a copy elsewhere is known ([`OwnFolders::with_copies`]).
+    copies: Option<Copies>,
 }
 
 impl fmt::Debug for OwnFolders {
@@ -97,6 +119,7 @@ impl OwnFolders {
                 folders,
                 holding: Vec::new(),
                 links,
+                copies: None,
             }),
         }
     }
@@ -107,6 +130,12 @@ impl OwnFolders {
     /// count towards [`MOST_OWN_ENTRIES`].
     pub fn with_holding(mut self, dir: PathBuf) -> OwnFolders {
         self.holding.push(dir);
+        self
+    }
+
+    /// With what a copy in any other folder is known by: what it keeps there is never matched either.
+    pub fn with_copies(mut self, copies: Copies) -> OwnFolders {
+        self.copies = Some(copies);
         self
     }
 
@@ -145,6 +174,9 @@ impl OwnFolders {
             holding,
             links: self.links.clone(),
             linked: None,
+            copies: self.copies,
+            asked: HashMap::new(),
+            found: Vec::new(),
         })
     }
 }
@@ -248,6 +280,11 @@ pub(crate) struct Settled {
     links: Arc<dyn HardLinks>,
     /// Looked for once the first file is about to be listed.
     linked: Option<Linked>,
+    copies: Option<Copies>,
+    /// Whether a folder (folded) is a copy's: asked once.
+    asked: HashMap<String, bool>,
+    /// The folders of the copies met.
+    found: Vec<PathBuf>,
 }
 
 impl Settled {
@@ -258,6 +295,66 @@ impl Settled {
         self.folded
             .iter()
             .any(|q| under(&p, q) || (or_above && under(q, &p)))
+    }
+
+    /// Whether `path` is one of the names another copy brings, in that copy's folder ([`Copies`]). The
+    /// disk is asked only when the name is one of them, and once for each folder.
+    pub(crate) fn is_a_copys(&mut self, path: &Path, disk: &mut Disk) -> bool {
+        let Some(copies) = self.copies else {
+            return false;
+        };
+        let name = path.file_name().map(std::ffi::OsStr::to_string_lossy);
+        let one =
+            name.is_some_and(|name| copies.names().any(|own| own.eq_ignore_ascii_case(&name)));
+        one && path
+            .parent()
+            .is_some_and(|folder| self.is_copy(folder, disk))
+    }
+
+    /// Whether `path` is in what another copy brings: [`Settled::is_a_copys`] of it or of a folder
+    /// above it.
+    pub(crate) fn is_in_a_copy(&mut self, path: &Path, disk: &mut Disk) -> bool {
+        path.ancestors().any(|at| self.is_a_copys(at, disk))
+    }
+
+    /// Whether another copy is in `folder` itself, or one that was met is somewhere below it.
+    pub(crate) fn has_a_copy(&mut self, folder: &Path, disk: &mut Disk) -> bool {
+        let at = fold_path(folder);
+        self.found.iter().any(|copy| under(&fold_path(copy), &at)) || self.is_copy(folder, disk)
+    }
+
+    /// The folders of the copies met.
+    pub(crate) fn found(&self) -> &[PathBuf] {
+        &self.found
+    }
+
+    /// `folders` are copies' too: met by an analysis before.
+    pub(crate) fn met(&mut self, folders: &[PathBuf]) {
+        self.found.extend_from_slice(folders);
+    }
+
+    /// Whether another copy is in the folder `folder` itself.
+    fn is_copy(&mut self, folder: &Path, disk: &mut Disk) -> bool {
+        let Some(copies) = self.copies else {
+            return false;
+        };
+        let key = fold_path(folder);
+        if let Some(known) = self.asked.get(&key) {
+            return *known;
+        }
+        let is = disk.may_be_file(&folder.join(copies.marker));
+        if is {
+            self.found.push(folder.to_path_buf());
+        }
+        self.asked.insert(key, is);
+        is
+    }
+
+    /// What the copies met keep: each of their names in each of their folders, there or not.
+    pub(crate) fn of_copies(&self) -> Vec<PathBuf> {
+        let names: Vec<&str> = self.copies.iter().flat_map(Copies::names).collect();
+        let of = |folder: &PathBuf| names.iter().map(|n| folder.join(n)).collect::<Vec<_>>();
+        self.found.iter().flat_map(of).collect()
     }
 
     /// Whether the file at `path` is another name of an own file, or may be one. Costs a look at

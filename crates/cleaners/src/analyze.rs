@@ -12,6 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -170,6 +171,8 @@ pub struct Analysis {
     /// What it left out and read the definitions with, for [`Analysis::plan`] to ask again.
     own: OwnFolders,
     env: Env,
+    /// The folders of the other copies met ([`crate::Copies`]).
+    copies: Vec<PathBuf>,
 }
 
 /// What to clean, checked again when it was asked for ([`Analysis::plan`]).
@@ -180,7 +183,8 @@ pub struct Plan {
     pub targets: Vec<Target>,
     /// Listed by Analyze, and no longer sure not to be Mister Cleaner's own.
     pub left_out: Vec<Target>,
-    /// Mister Cleaner's own folders: the change engine protects these too.
+    /// Mister Cleaner's own folders, and what other copies met keep ([`crate::Copies`]): the change
+    /// engine protects these too.
     pub own: Vec<PathBuf>,
 }
 
@@ -200,6 +204,7 @@ impl Analysis {
     pub fn plan(&self, registry: &dyn RegistryView) -> Result<Plan, NotProtected> {
         let mut disk = Disk::default();
         let mut own = self.own.settle(&mut disk)?;
+        own.met(&self.copies);
         let mut seen = HashSet::new();
         let (mut targets, left_out): (Vec<Target>, Vec<Target>) = self
             .items
@@ -211,9 +216,15 @@ impl Analysis {
                 Target::File { path, .. } => {
                     is_still_real(path, &mut disk)
                         && !own.holds(path, false)
+                        && !own.is_in_a_copy(path, &mut disk)
                         && !own.is_other_name(path, &mut disk)
                 }
-                Target::Folder { path } => is_still_real(path, &mut disk) && !own.holds(path, true),
+                Target::Folder { path } => {
+                    is_still_real(path, &mut disk)
+                        && !own.holds(path, true)
+                        && !own.is_in_a_copy(path, &mut disk)
+                        && !own.has_a_copy(path, &mut disk)
+                }
                 Target::RegistryValue { key, name } => {
                     !names_own(key, Some(name), registry, &own, &self.env, &mut disk)
                 }
@@ -227,10 +238,16 @@ impl Analysis {
             Target::RegistryValue { .. } => (2, 0),
             Target::RegistryKey { .. } => (3, 0),
         });
+        let mut protect = self.own.paths().to_vec();
+        for path in own.of_copies() {
+            if !protect.contains(&path) {
+                protect.push(path);
+            }
+        }
         Ok(Plan {
             targets,
             left_out,
-            own: self.own.paths().to_vec(),
+            own: protect,
         })
     }
 }
@@ -299,6 +316,7 @@ pub fn analyze(
         disk_questions: 0,
         own: own.clone(),
         env: env.clone(),
+        copies: Vec::new(),
     };
     for (n, item) in items.iter().enumerate() {
         if let Some(p) = &walk.progress {
@@ -338,6 +356,7 @@ pub fn analyze(
         }
         out.items.push(report);
     }
+    out.copies = walk.own.as_ref().map_or(vec![], |own| own.found().to_vec());
     out.stopped = walk.stopped;
     out.entries_seen = walk.entries;
     out.disk_questions = walk.disk.questions;
@@ -642,6 +661,15 @@ impl Disk {
         fs::symlink_metadata(path).ok().map(|m| kind_of(&m))
     }
 
+    /// Whether `path` is a file, or can't be told not to be: anything but a missing one counts.
+    pub(crate) fn may_be_file(&mut self, path: &Path) -> bool {
+        self.questions += 1;
+        match fs::symlink_metadata(path) {
+            Ok(m) => matches!(kind_of(&m), Kind::File(_)),
+            Err(e) => !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
+        }
+    }
+
     /// [`real_path`], counted.
     pub(crate) fn real_path(&mut self, path: &Path) -> Option<PathBuf> {
         self.questions += 1;
@@ -810,8 +838,14 @@ impl Walk<'_> {
     }
 
     /// Whether `path` is Mister Cleaner's own, or (`or_above`) holds an own folder.
-    fn is_own(&self, path: &Path, or_above: bool) -> bool {
-        self.own.as_ref().is_some_and(|o| o.holds(path, or_above))
+    /// Another copy's too ([`Settled::is_a_copys`]): only its own name is looked at, as the folders
+    /// above it were asked about on the way down.
+    fn is_own(&mut self, path: &Path, or_above: bool) -> bool {
+        self.own.as_mut().is_some_and(|o| {
+            o.holds(path, or_above)
+                || o.is_a_copys(path, &mut self.disk)
+                || (or_above && o.has_a_copy(path, &mut self.disk))
+        })
     }
 
     /// Whether the file at `path` is, or may be, an own file under another name.
