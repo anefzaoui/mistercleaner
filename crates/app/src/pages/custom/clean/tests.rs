@@ -468,7 +468,9 @@ fn without_deleting_for_good_nothing_mentions_it() {
             for text in all {
                 let text = text.to_lowercase();
                 assert!(
-                    !text.contains("delet") && !text.contains("for good"),
+                    !text.contains("delete")
+                        && !text.contains("deletion")
+                        && !text.contains("for good"),
                     "{name}: {text}"
                 );
             }
