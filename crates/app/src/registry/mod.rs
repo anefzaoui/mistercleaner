@@ -130,11 +130,13 @@ impl Scan {
                 }
             }
         }
-        if stands != Stands::Reading {
+        if changed {
+            // The report is all there is to come: a new scan needn't wait for the thread's end.
+            self.reading = None;
+        } else if stands != Stands::Reading {
             self.reading = None;
             self.stand = match stands {
                 Stands::Late => Stand::Late,
-                Stands::Done if self.stand != Stand::Scanning => self.stand,
                 _ => Stand::Failed,
             };
         }

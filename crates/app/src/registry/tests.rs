@@ -74,6 +74,31 @@ fn a_stopped_scan_says_so() {
     assert!(scan.issues.len() < 50, "{}", scan.issues.len());
 }
 
+/// A scan that is done lets the next one start at once, also while its thread is still ending.
+#[test]
+fn a_new_scan_doesnt_wait_for_the_last_ones_thread() {
+    let mut scan = Scan::default();
+    let (go, wait_for) = std::sync::mpsc::channel::<()>();
+    let news = std::sync::atomic::AtomicUsize::new(0);
+    // Nothing to look at: one piece of news on the way, then the report, where the thread stays.
+    scan.start(
+        Box::new(FakePc::default()),
+        vec![Check::Startup],
+        move || {
+            if news.fetch_add(1, Ordering::SeqCst) == 1 {
+                let _ = wait_for.recv();
+            }
+        },
+    );
+    wait(&mut scan);
+    assert_eq!(scan.stand, Stand::Done);
+    scan.start(Box::new(demo::pc()), vec![Check::Startup], || {});
+    assert_eq!(scan.stand, Stand::Scanning);
+    drop(go);
+    wait(&mut scan);
+    assert_eq!(scan.issues.len(), 1);
+}
+
 #[test]
 fn a_scan_that_breaks_is_a_failure() {
     let mut scan = Scan::default();
