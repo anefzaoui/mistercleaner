@@ -947,6 +947,28 @@ fn a_hive_without_logs_is_a_set_of_one() {
 }
 
 #[test]
+fn a_set_names_the_folders_where_a_later_file_would_be() {
+    // Real paths, not folded: they are opened.
+    let p = Place::new(&[r"Dir\A.db=sqlite"]);
+    let set = p.only_set(&[r"Dir\A.db"]);
+    assert_eq!(set.folders(), [(p.at("Dir"), false)]);
+    let p = Place::new(LEVEL);
+    assert_eq!(p.only_set(&LEVEL[..5]).folders(), [(p.at("l"), false)]);
+    // Both halves of an IndexedDB, also the one that isn't there yet.
+    let dir = r"User Data\Default\IndexedDB\A.indexeddb";
+    let files = ["CURRENT", "LOCK", "MANIFEST-1"].map(|f| format!(r"{dir}.leveldb\{f}"));
+    let files = files.each_ref().map(String::as_str);
+    let p = Place::new(&files);
+    let set = p.only_set(&files);
+    let halves = ["blob", "leveldb"].map(|end| (p.at(&format!("{dir}.{end}")), true));
+    assert_eq!(set.folders(), halves);
+    assert!(set.claims(&p.at(&format!(r"{dir}.BLOB\1\00\2"))));
+    let p = Place::new(&[r"p\parent.lock", r"p\Cache\a1"]);
+    let set = p.only_set(&[r"p\Cache\a1"]);
+    assert_eq!(set.folders(), [(p.at(r"p\Cache"), false)]);
+}
+
+#[test]
 fn the_first_bytes_tell_a_database() {
     for head in [SQLITE, REGF, ESE] {
         assert!(starts_like_a_database(head), "{head:?}");

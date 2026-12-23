@@ -112,6 +112,18 @@ impl Set {
             }
         }
     }
+
+    /// The folders where a file that [`claims`](Self::claims) knows can be, and whether it can be
+    /// anywhere below too. One of them may not be there (yet).
+    pub fn folders(&self) -> Vec<(PathBuf, bool)> {
+        match &self.area {
+            Area::Under(roots) => roots.iter().map(|r| (r.clone(), true)).collect(),
+            Area::Level(_) | Area::Beside { .. } => {
+                let dir = self.files.first().and_then(|f| f.parent());
+                dir.map(|d| (d.to_path_buf(), false)).into_iter().collect()
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
