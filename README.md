@@ -145,7 +145,7 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
 
 One new section, **Debloat**, with a page for each part of Windows
 ([the agreed layout](docs/debloat.md)), each tweak its own switch with a risk label and an exact
-undo. Protections that are off are shown and can be turned back on; Mister Cleaner never turns one
+undo; what is removed says first whether it can come back. Protections that are off are shown and can be turned back on; Mister Cleaner never turns one
 off. Its first page, Apps, already lists your Store apps by group, with each one's size; it only
 shows them for now. Used another debloater? [Where each of its menus is planned](docs/coming-from-another-debloater.md).
 Where the tweaks come from: a catalogue of
