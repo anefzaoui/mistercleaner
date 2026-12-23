@@ -19,6 +19,7 @@ pub struct FakePc {
     /// Names in a folder that a text can't tell apart, or can't hold.
     names: Vec<(String, Vec<u16>)>,
     refused: Vec<(Hive, String)>,
+    unopened: Vec<(Hive, String)>,
     app_paths: BTreeMap<String, String>,
     network: Vec<char>,
     variables: BTreeMap<String, String>,
@@ -155,6 +156,12 @@ impl FakePc {
 
     pub fn refuse(mut self, hive: Hive, key: &str) -> FakePc {
         self.refused.push((hive, key.into()));
+        self
+    }
+
+    /// A key that is listed, and that nothing is found by its name.
+    pub fn unopened_key(mut self, hive: Hive, key: &str) -> FakePc {
+        self.unopened.push((hive, key.into()));
         self
     }
 
@@ -314,7 +321,8 @@ impl Pc for FakePc {
     fn keys(&self, hive: Hive, key: &str) -> Result<Vec<String>, String> {
         let under = format!("{}\\", key.to_lowercase());
         let mut out: Vec<String> = Vec::new();
-        for (h, k, _) in &self.values {
+        let values = self.values.iter().map(|(h, k, _)| (h, k));
+        for (h, k) in values.chain(self.unopened.iter().map(|(h, k)| (h, k))) {
             if *h == hive && k.to_lowercase().starts_with(&under) {
                 let name = k[under.len()..].split('\\').next().unwrap().to_string();
                 if !out.contains(&name) {
