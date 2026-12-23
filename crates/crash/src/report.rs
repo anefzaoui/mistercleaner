@@ -243,9 +243,16 @@ pub fn text(input: &Input, homes: &Homes) -> String {
     // The system.
     let _ = writeln!(s, "-- System details --");
     if let Some(ss) = &input.notes.session {
-        let _ = writeln!(s, "Mister Cleaner: {} ({})", ss.version, ss.commit);
+        // Which of the programs it was. Windows' own kind is the system's: the 32-bit program runs
+        // on a 64-bit Windows too.
+        let program = match ss.arch.as_str() {
+            "" => String::new(),
+            a @ "x86" => format!(", 32-bit program ({a})"),
+            a => format!(", 64-bit program ({a})"),
+        };
+        let _ = writeln!(s, "Mister Cleaner: {} ({}){program}", ss.version, ss.commit);
         let _ = writeln!(s, "Installed with: {}", ss.install);
-        let _ = writeln!(s, "System: {} ({})", ss.os_version, ss.arch);
+        let _ = writeln!(s, "System: {}", ss.os_version);
         let _ = writeln!(s, "Language: {}", ss.language);
         if let Some(dark) = ss.dark {
             let _ = writeln!(s, "Theme: {}", if dark { "dark" } else { "light" });

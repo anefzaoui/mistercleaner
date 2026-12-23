@@ -190,6 +190,44 @@ fn the_renderer_is_named_at_the_top() {
     assert!(!text(&none, &nobody()).contains("Running for"));
 }
 
+/// Windows' own kind and the program's are two facts: the 32-bit program runs on a 64-bit Windows
+/// too (#244).
+#[test]
+fn the_report_says_which_program_it_was_beside_its_own_facts() {
+    let system = "Windows 11 Pro 64-bit (24H2, build 26100)";
+    let said = |arch: &str| {
+        let session = Session {
+            version: "0.1.0".into(),
+            commit: "abc123".into(),
+            os_version: system.into(),
+            arch: arch.into(),
+            ..Default::default()
+        };
+        let notes = Notes {
+            session: Some(session),
+            ..Default::default()
+        };
+        text(
+            &Input {
+                kind: Some(Kind::Exit),
+                notes,
+                ..Default::default()
+            },
+            &nobody(),
+        )
+    };
+    for (arch, program) in [
+        ("x86", "0.1.0 (abc123), 32-bit program (x86)"),
+        ("x86_64", "0.1.0 (abc123), 64-bit program (x86_64)"),
+        ("aarch64", "0.1.0 (abc123), 64-bit program (aarch64)"),
+        ("", "0.1.0 (abc123)"),
+    ] {
+        let t = said(arch);
+        assert!(t.contains(&format!("\nMister Cleaner: {program}\n")), "{t}");
+        assert!(t.contains(&format!("\nSystem: {system}\n")), "{t}");
+    }
+}
+
 /// Mister Cleaner's state is ids and counts only.
 #[test]
 fn the_state_is_ids_and_counts() {
