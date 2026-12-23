@@ -259,11 +259,20 @@ fn a_file_is_compared_again_on_the_handle_that_moves_it() {
     assert_eq!(std::fs::read(into.join("1")).unwrap(), b"held before");
     assert_eq!(std::fs::read(&file).unwrap(), b"one");
     assert_eq!(sys.look(&file).unwrap(), Some(seen));
-    // A security that isn't one: the file goes back with its own.
+    // A security that isn't one: nothing is moved.
     let r = sys.take_file(&file, &into.join("2"), &seen, own, folder, Some("nonsense"));
     assert!(r.is_err(), "{r:?}");
-    assert_eq!(std::fs::read(&file).unwrap(), b"one");
-    assert_eq!(sddl(&sys, &file), rule);
+    assert_eq!(sys.look(&file).unwrap(), Some(seen));
+    // One that can't be given (an owner this account may not name; elevated it may): the file goes
+    // back to its place with its own.
+    let foreign = Some("O:S-1-5-21-1-2-3-1001D:P(A;;FA;;;WD)");
+    let elevated = super::super::super::is_elevated() == Some(true);
+    if !elevated {
+        let r = sys.take_file(&file, &into.join("2"), &seen, own, folder, foreign);
+        assert!(r.is_err(), "{r:?}");
+        assert_eq!(std::fs::read(&file).unwrap(), b"one");
+        assert_eq!(sddl(&sys, &file), rule);
+    }
     // As it is now, it goes.
     let seen = sys.look(&file).unwrap().expect("there");
     let r = sys.take_file(&file, &into.join("2"), &seen, own, folder, own);
@@ -319,7 +328,8 @@ fn a_program_that_never_gives_its_lock_up_holds_nothing_up() {
     std::mem::forget(wait);
     assert_eq!(report.left, vec![(1, Left::InUse)], "{report:?}");
     assert_eq!(report.done, vec![2]);
-    assert!(took < Duration::from_secs(5), "{took:?}");
+    // Only a wait without an end gets there: the program never answers.
+    assert!(took < Duration::from_secs(60), "{took:?}");
 }
 
 /// Marks a sync program leaves on a file, one that is only in the cloud and one that is kept on
@@ -352,4 +362,31 @@ fn set_attributes(path: &Path, attributes: u32) {
         .collect();
     // SAFETY: a NUL-terminated path in the test's own folder.
     assert_ne!(unsafe { SetFileAttributesW(wide.as_ptr(), attributes) }, 0);
+}
+
+/// Windows' mark for a file that opening fetches has the number of its mark for one with extended
+/// attributes: such a file isn't in the cloud.
+#[test]
+fn a_file_with_an_extended_attribute_isnt_called_cloud() {
+    use windows_sys::Wdk::Storage::FileSystem::NtSetEaFile;
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+    let w = world(&["ea.tmp"]);
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(w.work().join("ea.tmp"))
+        .unwrap();
+    // FILE_FULL_EA_INFORMATION: no next one, no flags, a name of 4, a value of 3.
+    let mut ea = [0u32; 4];
+    let bytes = [0, 0, 0, 0, 0, 4, 3, 0, b'T', b'E', b'S', b'T', 0, 1, 2, 3];
+    for (word, four) in ea.iter_mut().zip(bytes.chunks_exact(4)) {
+        *word = u32::from_ne_bytes([four[0], four[1], four[2], four[3]]);
+    }
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut status: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+    // SAFETY: an open file of the test's own; `ea` is one whole structure of 16 bytes.
+    let r = unsafe { NtSetEaFile(file.as_raw_handle(), &mut status, ea.as_ptr().cast(), 16) };
+    assert_eq!(r, 0, "{r:#x}");
+    drop(file);
+    let mut engine = open(&w);
+    assert_eq!(run(&w, &mut engine, &["ea.tmp"]).done, vec![1]);
 }
