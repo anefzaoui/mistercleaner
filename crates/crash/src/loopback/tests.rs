@@ -792,3 +792,57 @@ fn only_the_app_changing_is_a_reason_to_try_again() {
     }
     assert!(!transient(&io::Error::other("no code")));
 }
+
+/// A monitor's side that hangs on each message until the test lets it go on.
+struct Hangs(Mutex<mpsc::Receiver<()>>);
+
+impl Handler for Hangs {
+    fn create_minidump_file(&self) -> io::Result<(File, PathBuf)> {
+        Err(io::Error::other("no dumps are written here"))
+    }
+    fn on_minidump_created(&self, _: Result<(File, PathBuf), NoDump>) -> LoopAction {
+        LoopAction::Continue
+    }
+    fn on_message(&self, _: u32, _: Vec<u8>) {
+        let _ = self.0.lock().unwrap().recv();
+    }
+}
+
+/// The answer of a ping that was given up comes late: it is no later ping's (what was sent since
+/// isn't read yet), nor a dump's, which would end a crashed app before its dump is written.
+#[test]
+fn a_late_answer_is_taken_for_no_other() {
+    let key = new_key().unwrap();
+    let (go, held) = mpsc::channel();
+    let (told, port) = mpsc::channel();
+    std::thread::spawn(move || {
+        serve(
+            key,
+            std::process::id(),
+            None,
+            Box::new(Hangs(Mutex::new(held))),
+            move |p| told.send(p).map_err(io::Error::other),
+        )
+    });
+    let port = port.recv_timeout(Duration::from_secs(30)).unwrap();
+    let client = Client::connect(port, &key).unwrap();
+    const BRIEF: Duration = Duration::from_millis(300);
+    client.send_message(1, b"").unwrap();
+    assert!(client.ping_for(BRIEF).is_err(), "answered while it hangs");
+    // Told of the session's end meanwhile, it isn't waited for again: no other answer is owed.
+    assert!(client.tell_at_session_end(3, b"").is_err());
+    assert_eq!(client.owed.load(Ordering::Acquire), 1);
+    // The first ping's answer comes now, and the monitor hangs on the next message.
+    client.send_message(2, b"").unwrap();
+    go.send(()).unwrap();
+    assert!(
+        client.ping_for(BRIEF).is_err(),
+        "an earlier ping's answer was taken for this one's"
+    );
+    go.send(()).unwrap();
+    go.send(()).unwrap();
+    // Another process's dump is refused, and answered: after both late answers.
+    client.request_dump(&context(0)).unwrap();
+    client.ping().unwrap();
+    assert_eq!(client.owed.load(Ordering::Acquire), 0);
+}
