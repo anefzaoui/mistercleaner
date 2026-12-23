@@ -99,6 +99,7 @@ changelog says.
   - ✅ Restore points on a slow disk: a point is waited for up to ten minutes, a slow read of the list no longer fails it, and the list is read on any thread, whatever COM it uses; proved in the Windows 11, Windows 10 and Windows 7 test machines ([#127](https://github.com/anefzaoui/mistercleaner/issues/127))
   - 🔄 Restore points can be cancelled, and none waits without end: a page gets the stage to show and a Cancel, a cancelled point is finished, then its removal tried (never an older one's), every WMI question has a limit, and an error keeps the point's number; proved in the Windows 11, Windows 10 and Windows 7 test machines, Run Cleaner's page next ([#152](https://github.com/anefzaoui/mistercleaner/issues/152), [#19](https://github.com/anefzaoui/mistercleaner/issues/19))
     - ✅ A cancelled point on a very slow disk is given more time to be finished before its helper gives up, as is the next one waiting for it: making one took nine minutes in a test machine ([#152](https://github.com/anefzaoui/mistercleaner/issues/152))
+    - ✅ Closing Mister Cleaner, or a crash, while Windows makes a restore point no longer cuts it, which could have cost the last older one: the helper stays until the point is whole ([#152](https://github.com/anefzaoui/mistercleaner/issues/152))
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
   - ✅ Text sharp at every display scale: each string drawn at the display's own pixel size, not stretched ([#78](https://github.com/anefzaoui/mistercleaner/issues/78))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
@@ -144,6 +145,7 @@ Phase E, the classic cleaner's features done properly:
     - 📋 Winapp2's other 2,282 entries read one by one: until then an unread one says so and is never ticked, or isn't offered when it may delete a backup, saved passwords or keys, files in Documents, Pictures and the like, everything a Store app keeps, conversations, mail, unfinished downloads or work not saved yet
   - 📋 The registry, read for the account being cleaned: entries found by a registry key, and `RegKey` values in Analyze
   - 📋 Run Cleaner: files and registry values removed through the change engine, previewed, with a registry backup and an exact undo
+    - ✅ The change engine's journal and outcomes for it, against the simulated Windows: one engine for the person's own files and one for the computer's, a file that can't go is left with why and the rest goes on, files are kept for an undo or deleted at once, a stop, and a held file known by its id after a crash
     - 📋 A holding folder on each volume, for administrators only: until then nothing on another drive than Windows' can be cleaned, so not a profile that was moved to a second drive either
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze
   - 📋 A user's own `winapp2.ini` beside the program, or one chosen in Options, over the built-in one

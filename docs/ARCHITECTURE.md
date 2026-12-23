@@ -16,7 +16,7 @@ are libraries:
 
 ## The data folder
 
-Mister Cleaner always runs as administrator, while the places its data goes can be changed by any
+Mister Cleaner may run as administrator, while the places its data goes can be changed by any
 program of the user, unelevated. So the data folder is the first of these places that is neither
 a link (a junction, symbolic link or mount point) nor under one, unless an administrator made that
 link and keeps it (`trust.rs`): owned by the Administrators, the system or TrustedInstaller (an
@@ -294,33 +294,63 @@ changes before it stay made; the rest of its chunk is journalled as not made; th
 `undo_batch`. The engine doesn't undo by itself: the person sees what was done and decides, and an
 automatic undo that failed in turn would leave a state nobody chose.
 
-**The engine's folder** is `%ProgramData%\Mister Cleaner\changes`, which only administrators can
-write: Mister Cleaner runs elevated and acts on what its journal says (an undo moves files, a
-purge deletes them), so a folder any program could write would let it steer those.
+**Two sides** (`Side`). Mister Cleaner starts with the person's own rights. Their own files and
+registry are changed by an engine of theirs (`Side::Person`), what belongs to the computer by one
+in a process started as administrator for that job (`Side::Windows`; the rest of this section is
+about it unless it says otherwise). Each has its journal and holding area, and their batches of
+one run share a number (`Preview::of_run`). The person's engine keeps to the folders it is given
+and the account's own registry, in a clean and in an undo, whatever its journal says; it makes no
+restore point and leaves a held item's rights as they are. Its folder is in the profile, where any
+program of the account can write, so it never opens in a process with more rights than those
+programs have (`System::raised`, `EngineError::Raised`). A batch says which account it was made
+for: another account sees the person's batches but neither undoes nor deletes them, and doesn't
+undo an `HKCU` entry of the computer's journal. The app doesn't open either engine yet.
+
+**The engine's folder** is given to it (`Config::dir`): one in `%ProgramData%` that only
+administrators can write, as this engine runs elevated and acts on what its journal says (an undo
+moves files, a purge deletes them), so a folder any program could write would let it steer those.
 `System::secure_dir` creates it owned by Administrators with a protected DACL (SYSTEM and
-Administrators only) and refuses one that others can write, or that has a folder others can
-write, or a junction, anywhere between it and `%ProgramData%`; the engine doesn't open then
-(`EngineError::Insecure`). It keeps the folder and its parents open while the engine lives, so
-none can be swapped while it works. The export hash catches damage, not forgery: the DACL does
-that.
+Administrators only) and refuses one that others can write, or that has a folder others can write,
+or a junction, anywhere between it and `%ProgramData%`; the engine doesn't open then
+(`EngineError::Insecure`). It keeps the folder and its parents open while the engine lives, so none
+can be swapped while it works. The export hash catches damage, not forgery: the DACL does that.
 
 **The journal** (`journal.jsonl`): one JSON record per line, only appended, every write flushed
 (`sync_data`) before the engine goes on; one engine at a time holds `journal.lock`. A first line
-`{"t":"header","format":1}`, then per batch: `batch` (id, time, title, count), `restore_point`
-(made or failed, and whether the caller went on), per change an `intent` (batch, number, time,
-the change, old and new state, created keys, holding item, export hash) and its outcome (`done`,
-`failed` with `partial`, or `skipped`), and `end` (complete, halted, cancelled, interrupted). Undo
-and purge are journalled the same way (`undo_intent` / `undone` / `undo_failed`, `purge_intent` /
-`purged`). Times are milliseconds since 1970. A last line cut by a crash is dropped on opening; a
-damaged line with good ones after it stops the journal from opening rather than guessing, and
-`journal::set_aside` moves it aside, untouched, so a new one can start. `Engine::compact`
-rewrites the journal (beside it, flushed, then one rename) without the batches nothing is left
-to do for, so it grows with what can still be undone, not with history.
+`{"t":"header","format":2}` (an older journal is marked so when it is opened, before anything new
+is written to it), then per batch: `batch` (id, time, title, count, what made it, the account it
+was made for, the run's number, and whether its files were to be deleted at once), `restore_point`
+(made or failed, and whether the caller went on), per change an `intent` (batch, number, time, the
+change, old and new state, created keys, holding item, export hash) and its outcome (`done`,
+`failed` with `partial`, or `skipped`, for a file to clean with the reason a page counts), and
+`end` (complete, halted, stopped, cancelled, interrupted). Undo and purge are journalled the same
+way (`undo_intent` / `undone` / `undo_failed`, `purge_intent` / `purged`), and so is a held item
+that couldn't be locked down (`lock`). Times are milliseconds since 1970. A last line cut by a
+crash is dropped on opening; a damaged line with good ones after it stops the journal from opening
+rather than guessing, and `journal::set_aside` moves it aside, untouched, so a new one can start.
+`Engine::compact` rewrites the journal (beside it, flushed, then one rename) without the batches
+nothing is left to do for, so it grows with what can still be undone, not with history.
 
 **After a crash**, opening replays the journal and looks at the system for each change with an
-intent and no outcome: as after → applied; as before → not applied; a key partly removed →
-partial (its undo imports what is missing); anything else → unknown (undo needs `force`). An undo
-or purge cut short is settled the same way; batches without an end are ended as interrupted.
+intent and no outcome: as after → applied; as before → not applied; a key partly removed → partial
+(its undo imports what is missing); anything else → unknown (undo needs `force`). An undo or purge
+cut short is settled the same way. A file or folder that was moved is known by its id in the
+holding area, whatever is at its old place by then (a program makes its cache file again at once).
+A start never begins a deletion; it finishes the ones that were written down, each only for the
+file with the id that was held. Batches without an end are ended as interrupted.
+
+**A file to clean that can't go** (`Clean`, `RemoveEmptyFolder`) is left where it is with why
+(`Left`: in use, excluded, on another drive, changed, gone, denied, not empty, refused), and the
+batch goes on. Only a holding area that takes nothing more (the drive is full, the name is taken)
+stops it. Any other change that fails stops its batch.
+
+**Deleted at once** (`Preview::deleting_at_once`, only when the person was asked in so many
+words): each file still goes through the holding area. When a chunk's moves are journalled, the
+deletion of its files is written down, made, and written down as made. A set (`Preview::together`:
+a database and its journal) is never split between chunks, and nothing of it is deleted unless all
+of it is held. A stop (`RunProgress::stop`) comes between two changes or sets: finished chunks are
+gone, the one it came in stays held. Key exports are kept either way. What is really gone is in
+`BatchReport::deleted`, not in `done`: a page counts from there.
 
 **Undo** (`undo_change`, `undo_batch` last change first, `undo_since` a time, newest batch
 first) needs only the journal. It refuses, and says why, when a later change on the same target
@@ -331,22 +361,28 @@ journal record): an undo never puts a file back through a junction made since. A
 fails partway is recorded as partly undone: its holding item is kept, and the next undo needs
 `force`.
 
-**The holding area** (`<dir>\holding\b<batch>\<n>`, and `<n>.key.json` exports) is emptied only
-by `Engine::purge(before)`, for batches older than a time whose changes are all settled; a
-change cut by a crash, of unknown outcome, partly undone, or of a batch that hasn't ended keeps
-its item. Once a purge's intent is written, the change can't be undone any more. An item's place
-is worked out from its batch and number, never read from the journal's text, so an edited
-journal can't point a purge or an undo elsewhere. Each batch makes its `b<batch>` folder when it
-starts and takes the next number while one is there, so a lost journal never starts again over
-items still held. Only what is on the holding area's volume is taken: a move there is a rename,
-which keeps rights, streams, attributes and hard links and can't fill another drive (a holding
-folder per volume is for later). A held item is for administrators only while it is held
+**The holding area** (`<dir>\holding\b<batch>\<n>`, and `<n>.key.json` exports) is emptied only by
+`Engine::purge(kind, before)`, for batches of one kind (`BatchKind`: what frees the space of a
+clean never ends a tweak's undo) older than a time whose changes are all settled, and by a batch
+that deletes at once; a change cut by a crash, of unknown outcome, partly undone, or of a batch
+that hasn't ended keeps its item. Once a purge's intent is written, the change can't be undone any
+more. An item's place is worked out from its batch and number, never read from the journal's text,
+so an edited journal can't point a purge or an undo elsewhere. Each batch makes its `b<batch>`
+folder when it starts and takes the next number while one is there, so a lost journal never starts
+again over items still held. Only what is on the holding area's volume is taken: a move there is a
+rename, which keeps rights, streams, attributes and hard links and can't fill another drive (a
+holding folder per volume is for later). A held item is for administrators only while it is held
 (`HELD_SECURITY`): its own security descriptor is kept in its step and put back before it moves
-back, and opening after a crash locks down an item a crash left open. An empty folder is
-listed on its own handle before it moves and again once it is held: a file made in it on the
-way sends it back. `Engine::orphaned` lists the batch folders a set-aside journal left, and
+back. One that can't be locked down goes back where it was; if that fails too it stays held, the
+journal says it isn't locked, and each start tries again. An undo that can't move it back locks it
+again. A file with other names (hard links) isn't locked: they share its rights. An empty folder is
+listed on its own handle before it moves and again once it is held: a file made in it on the way
+sends it back. `Engine::orphaned` lists the batch folders a set-aside journal left, and
 `Engine::purge_orphaned` deletes one when a person says so. A purge deletes by handle, checked
-against the held item's file id, and never enters a junction swapped in during it.
+against the held item's file id, and never enters a junction swapped in during it. An emptied
+folder is deleted as a folder only (`System::delete_empty_folder`): when a program made a file in
+it while it was held, Windows refuses, the file stays, and the change becomes one a person looks
+at, as it does when something else is in a held item's place.
 
 **Never its own files, never by pattern, never through a link.** Each change names one exact
 target. Every file or folder change is checked in the preview and again right before it is made
@@ -441,8 +477,13 @@ the system only, and held open without delete sharing while the engine lives. A 
 is asked of a helper run of the app itself (`mistercleaner --restore-point <description>`,
 no window, no console): `SRSetRestorePointW` needs its caller's COM security opened first
 (`CoInitializeSecurity`, one setting for a whole process, which the app itself never makes).
-The helper stays until the app lets it go: Windows finishes the point's snapshot for the
-process that asked, after it was ended, and drops it if that process is gone. It is reported only when System Restore's own list (WMI, through `win32.rs`'s one helper, `wmi`) has a new one with its description;
+Windows finishes the point's snapshot for the process that asked, after it was ended, and drops it
+if that process is gone; it may have deleted the oldest point to make room by then. So the helper
+stays until the app says that the point is listed. When the app is closed or crashes, waits no
+longer for an answer, or can't read the list, the helper isn't ended: it looks at the list itself,
+stays until the point is there, and leaves it, as nobody cancelled it. A shutdown, a sign-out or a
+power cut while Windows works can still cost the point and the older one it made room with: no
+program can fully prevent that. A point is reported only when System Restore's own list (WMI, through `win32.rs`'s one helper, `wmi`) has a new one with its description;
 Windows' one-a-day limit is reported as skipped, and a point not listed in ten minutes as
 not listed in time, with its number, never as made. A read of the list that times out meanwhile
 counts as not listed yet; any other error ends the wait. The list is read once before the point is
@@ -450,7 +491,7 @@ asked for too (a read that times out is tried again for a minute): without it no
 for. The log says how long each step took. A Cancel is looked at throughout and the call returns
 about a second later at most, never cutting a point Windows is making: the helper, told on its
 standard input with the numbers of the points there were before, finishes it, waits until it is
-listed (three minutes at most), then tries to remove it (`SRRemoveRestorePoint`), with nobody
+listed, then tries to remove it (`SRRemoveRestorePoint`), with nobody
 waiting (`win32/changes/cancel.rs`).
 It removes only its own: Windows' daily limit answers with an older point's number, so a number
 from before, one the helper saw itself right before it asked Windows, or one listed with another
@@ -461,18 +502,23 @@ is never taken for the one being removed. An app that is gone gives up a point W
 for yet.
 
 How long it can all take, when everything is as slow as it is waited for: the list from before,
-under four minutes; the helper's answer, thirty (its turn, fourteen at most, and its own read of the
+under four minutes; the helper's answer, thirty (its turn, fifteen at most, and its own read of the
 list in them); the new point in the list, under sixteen: about fifty minutes. A Cancel ends that at
 any moment, so the limits are kept long: a slow disk took up to nine minutes to make a point and
 more than a minute to list it, and one given up on too early is a point the person doesn't have, or
 doesn't know of.
 
-A cancelled helper outlives the call, and the app when it is closed: for twenty minutes at most,
-then it ends whatever Windows does. Until it ends it runs from the program's file, which can't be
+A helper whose point isn't listed yet outlives the call, and the app when it is closed: for twenty
+minutes at most, then it ends whatever Windows does. Until it ends it runs from the program's file, which can't be
 replaced or renamed meanwhile. So an update, which has to end the app first (`win32/own.rs`), has to wait for
 the helper too, or try again later; it must not end it, as Windows would drop the point half made.
 The helper's own end isn't sooner for the same reason: the half made point may have cost the last
 older one.
+
+Nor should another program end it: Windows may let a normal program of the same sign-in end an
+elevated process. So an elevated app starts the helper with a rule on its process and first thread
+(`win32/changes/start.rs`): only administrators and the system have any right to them, from the
+first moment. What that adds in practice isn't proven, and nothing else relies on it.
 
 Windows keeps restore points within a storage limit, and may delete the oldest to make room for a new
 one, before it shows or a few seconds after (System log, Volsnap event 33). So a cancelled point is
@@ -861,7 +907,7 @@ an existing folder: no switch reads the real profile.
 
 Variables (`%LocalAppData%`, `%ProgramFiles%` with its two values on 64-bit Windows) expand
 through an environment map the caller fills for the account being cleaned, never from the
-process's own environment: the app always runs as administrator, maybe as another account.
+process's own environment: the app may run as administrator, maybe as another account.
 Values from the map are always literal; only the definition's own text has wildcards.
 
 Analyze lists what the selected items would clean (files and sizes, folders, registry values)

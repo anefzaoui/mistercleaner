@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::fake::Op;
-use crate::{Action, Exclusions, Outcome, Refusal, RegValue, Status, UndoOptions};
+use crate::{Action, BatchKind, Exclusions, Outcome, Refusal, RegValue, Status, UndoOptions};
 
 fn in_root(path: &str, root: &str) -> Change {
     Change::Remove {
@@ -208,7 +208,9 @@ fn a_crash_between_the_copy_and_the_emptying_is_found_not_applied() {
     let copy = engine.holding_dir().join("b1").join("1");
     assert!(exists(&env, &copy));
     env.fake.advance(Duration::from_secs(3600));
-    engine.purge(env.fake.now()).expect("purge");
+    engine
+        .purge(BatchKind::Other, env.fake.now())
+        .expect("purge");
     assert!(!exists(&env, &copy));
     assert_eq!(
         engine.batch(1).expect("batch").steps[&1].status,
