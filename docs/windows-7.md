@@ -45,6 +45,14 @@ windows-rs's errors without Windows 8's WinRT error report). The 32-bit build ne
 [NASM](https://www.nasm.us/) on the `PATH` for AWS-LC, the cryptography library of the update
 check.
 
+A program keeps the paths of its sources, to say where it crashed. For a program other people get,
+`-ToShare` before cargo's command takes this computer's folders out of them, from an empty target
+folder; then `python -I tools/release/private_paths.py <the program>` says whether any is left:
+
+```
+tools\win7\cargo.ps1 -Arch x64 -ToShare build --release --locked -p mcl-app
+```
+
 ### The import check
 
 A program that imports a function Windows 7 doesn't have doesn't start there ("The procedure entry
