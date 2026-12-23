@@ -53,6 +53,8 @@ pub enum State {
     Past,
     /// The question before kept files are deleted for good.
     DeleteKept,
+    /// Files being put back.
+    PuttingBack,
     /// An undo that left files kept.
     PutBack,
     /// An undo that finds what an earlier one left half done.
@@ -66,7 +68,7 @@ pub enum State {
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 23] = [
+    pub const ALL: [(&'static str, State); 24] = [
         ("question", State::Question),
         ("delete-now", State::DeleteNow),
         ("one", State::One),
@@ -85,6 +87,7 @@ impl State {
         ("files", State::Files),
         ("past", State::Past),
         ("delete-kept", State::DeleteKept),
+        ("putting-back", State::PuttingBack),
         ("put-back", State::PutBack),
         ("cut", State::Cut),
         ("background", State::Background),
@@ -319,6 +322,15 @@ impl Cleaner for Demo {
     }
 
     fn undo(&mut self, cleans: Vec<u64>) {
+        if self.state == State::PuttingBack {
+            self.progress = Some(Progress {
+                done: 127,
+                of: 403,
+                ..Progress::default()
+            });
+            self.orders.push(Order::Undo(cleans));
+            return;
+        }
         let mut back = PutBack::default();
         for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
             let (held, _) = super::words::held(p);

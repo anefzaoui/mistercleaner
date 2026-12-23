@@ -148,6 +148,7 @@ impl Clean {
                 | S::Deleted
                 | S::Files
                 | S::DeleteKept
+                | S::PuttingBack
                 | S::PutBack
                 | S::Cut
                 | S::BackgroundResult
@@ -160,7 +161,7 @@ impl Clean {
             (S::Past, _) => self.act(Act::Past),
             (S::Files, _) => self.act(Act::Files(Of::Item(0), "System - Temporary Files".into())),
             (S::DeleteKept, Some(n)) => self.act(Act::AskDelete(vec![n])),
-            (S::PutBack | S::Cut, Some(n)) => self.act(Act::Undo(vec![n])),
+            (S::PuttingBack | S::PutBack | S::Cut, Some(n)) => self.act(Act::Undo(vec![n])),
             _ => {}
         }
         self.hear();

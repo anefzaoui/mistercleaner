@@ -354,6 +354,41 @@ fn past_cleans_shows_only_when_there_are_any() {
     h.st.clean.past.clear();
     h.settle();
     assert!(h.button("Past cleans").is_none());
+    // A build with no cleaner: Run Cleaner stays off too.
+    h.st.clean = Clean::default();
+    h.settle();
+    assert!(h.button("Past cleans").is_none() && h.button("Run Cleaner").is_none());
+    h.says("Run Cleaner isn't available yet.");
+}
+
+/// How far it is can be read by a screen reader, and nothing else can be ordered meanwhile.
+#[test]
+fn an_undo_shows_how_far_it_is() {
+    let h = Harness::at(State::PuttingBack);
+    h.says("Putting files back...");
+    h.says("127 of 403 files.");
+    let bar = h.nodes.iter().find(|n| n.role() == Role::ProgressIndicator);
+    assert_eq!(bar.expect("a bar").numeric_value(), Some(31.0));
+    for name in ["Analyze", "Past cleans", "Run Cleaner"] {
+        assert!(h.button(name).is_none(), "{name}");
+    }
+}
+
+/// Enter shows the files of a clean; the keys lead back to the list, then to Analyze.
+#[test]
+fn the_files_of_a_clean_lead_back_to_the_list() {
+    let mut h = Harness::fresh(State::Past);
+    h.click("Past cleans");
+    h.click_text("212");
+    h.press(Key::Enter);
+    h.says("setup-7f31.tmp");
+    assert!(h.orders().contains(&Order::Files(Of::Clean(5))));
+    h.press(Key::Backspace);
+    assert!(h.st.clean.files.is_none());
+    assert!(matches!(h.st.clean.view, View::Past { .. }));
+    h.says("can be undone until 28 December");
+    h.press(Key::Backspace);
+    assert_eq!(h.st.clean.view, View::Analyze);
 }
 
 /// When no more fit, the way to the earlier cleans is right there.
