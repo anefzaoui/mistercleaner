@@ -790,6 +790,10 @@ impl<S: System> Engine<S> {
         };
         let holding = config.dir.join(HOLDING);
         fs::create_dir_all(&holding)?;
+        // Checked and held as the folder it is in, and with it each batch's folder.
+        if places.is_some() {
+            sys.own_dir(&holding).map_err(EngineError::Insecure)?;
+        }
         let mut protected = Protected::default();
         for p in std::iter::once(&config.dir).chain(&config.protected_paths) {
             protected.add_path(protect::normal(p));
