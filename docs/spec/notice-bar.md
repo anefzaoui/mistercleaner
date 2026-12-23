@@ -2,8 +2,8 @@
 
 Ours: the reference has no such bar. It says what a person has to know about Mister Cleaner's own
 data, above the open section, and is there only when there is something to say. Code:
-`crates/app/src/notice.rs`; what it says: `prefs.rs` (the settings) and `startup.rs` (the data
-folder).
+`crates/app/src/notice.rs`; what it says: `prefs.rs` (the settings), `startup.rs` (the data
+folder) and `pages/custom/clean.rs` (a clean that was cut off, [Run Cleaner](run-cleaner.md)).
 
 - **Place.** Across the top of the content area. The page starts at the bar's lower edge and keeps
   its measured positions from there; without a notice every page is pixel for pixel what it was.

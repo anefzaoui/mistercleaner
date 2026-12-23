@@ -74,6 +74,22 @@ stays, and the person can move it away and undo again.
 
 A partly undone clean counts only what it still keeps: that is what a deletion names and frees.
 
+## After a crash or a power cut
+
+The next start says it once in the [notice bar](notice-bar.md), above whatever section is open. It
+never opens a section by itself and never asks over the window.
+
+| Found | `MCL_CLEAN_DEMO` | Buttons beside Close |
+|---|---|---|
+| A clean was cut off: how many files had been cleaned | `start-clean` | Undo, if there were any |
+| An undo was cut off: how many files are back | `start-undo` | Go on |
+| A deletion for good was cut off, and is finished now | `start-deletion` | none |
+| The list of the kept files is damaged | `start-damage` | Past cleans |
+
+Files that aren't as Mister Cleaner left them are counted in a last sentence; they weren't touched.
+A button leads to Custom Clean. While another order is under way there it orders nothing, and the
+notice stays. An order for the same clean, wherever it came from, takes the notice away.
+
 ## Keys and screen readers
 
 - The question is a dialog named by its title and described by its lines. Tab stays inside; Escape,
