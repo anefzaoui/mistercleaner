@@ -2341,6 +2341,7 @@ dependencies = [
  "minidump-processor",
  "minidump-unwind",
  "minidump-writer",
+ "pdb-addr2line",
  "serde",
  "serde_json",
  "sha2",

@@ -1053,27 +1053,36 @@ fn thread_title(t: &Thread) -> String {
 
 fn write_frames(s: &mut String, frames: &[Frame], max: usize) {
     for (i, f) in frames.iter().take(max).enumerate() {
-        let module = f.module.as_deref().unwrap_or("?");
-        match &f.function {
-            Some(func) => {
-                let _ = write!(s, "{i:>3}: {func}");
-                if let Some(file) = &f.file {
-                    let _ = write!(
-                        s,
-                        "\n       at {}:{}",
-                        short_path(file),
-                        f.line.unwrap_or(0)
-                    );
-                }
-                let _ = writeln!(s);
-            }
-            None => {
-                let _ = writeln!(s, "{i:>3}: {module} + {:#x}", f.offset);
-            }
-        }
+        write_frame(s, Some(i), f);
     }
     if frames.len() > max {
         let _ = writeln!(s, "     … {} more", frames.len() - max);
+    }
+}
+
+/// One frame, with its number in the stack; none for a call the frame before was inlined into.
+pub(crate) fn write_frame(s: &mut String, number: Option<usize>, f: &Frame) {
+    match number {
+        Some(i) => _ = write!(s, "{i:>3}: "),
+        None => s.push_str("     "),
+    }
+    match &f.function {
+        Some(func) => {
+            let _ = write!(s, "{func}");
+            if let Some(file) = &f.file {
+                let _ = write!(
+                    s,
+                    "\n       at {}:{}",
+                    short_path(file),
+                    f.line.unwrap_or(0)
+                );
+            }
+            let _ = writeln!(s);
+        }
+        None => {
+            let module = f.module.as_deref().unwrap_or("?");
+            let _ = writeln!(s, "{module} + {:#x}", f.offset);
+        }
     }
 }
 
