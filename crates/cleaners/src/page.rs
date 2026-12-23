@@ -162,6 +162,44 @@ pub fn own_code(id: &str) -> Option<&'static str> {
     OWN_CODE.iter().find(|(own, _)| *own == id).map(|(_, w)| *w)
 }
 
+/// A Winapp2 entry that does the same job as one of the page's items, without being one of its
+/// definitions.
+#[derive(Clone, Copy, Debug)]
+pub struct Repeat {
+    /// The entry's id.
+    pub entry: &'static str,
+    /// The page item's id.
+    pub item: &'static str,
+    /// Why they are the same job.
+    pub why: &'static str,
+}
+
+/// The entries the Applications tab leaves out because an item of the page does their job, each
+/// only once that item does something ([`repeated`]): until then it is the only one that works.
+/// **Only an entry whose every rule the item covers belongs here**, loses included: one that
+/// deletes more (`Windows Shell` beside Thumbnail Cache) stays listed. An entry that is one of an
+/// item's definitions is left out by that alone.
+pub const REPEATS: &[Repeat] = &[Repeat {
+    entry: "winapp2/Windows Recycle Bin",
+    item: "mcl/system/empty-recycle-bin",
+    why: "it deletes the files in the system drive's Recycle Bin; the item empties every drive's",
+}];
+
+/// The entries of [`REPEATS`] to leave out beside the items `page`: those whose item has a
+/// definition, or code of ours (`own_code`, [`own_code`] in the app).
+pub fn repeated(
+    page: &[PageItem],
+    own_code: fn(&str) -> Option<&'static str>,
+) -> impl Iterator<Item = &'static str> {
+    REPEATS
+        .iter()
+        .filter(move |r| {
+            page.iter()
+                .any(|p| p.id == r.item && (!p.definitions.is_empty() || own_code(p.id).is_some()))
+        })
+        .map(|r| r.entry)
+}
+
 /// The Applications tab's own groups, each with the definitions' heading whose entries tell
 /// whether its application is installed. The group shows only when one of those entries is
 /// detected; the heading's entries themselves aren't listed again (the group covers them).
