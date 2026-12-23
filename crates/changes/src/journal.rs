@@ -679,8 +679,6 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
             time,
             step,
         } => {
-    /// Lines of the journal were lost after it was written: its status may not be the last word.
-    pub(crate) doubtful: bool,
             // The line that started its batch may be lost: what is known of it is kept.
             let b = batches.entry(*batch).or_insert_with(|| BatchView {
                 id: *batch,
@@ -724,12 +722,12 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
             s.last_error = Some(error.clone());
         }),
         Record::Skipped {
-            batch,
         Record::Damaged { .. } => {
             for s in batches.values_mut().flat_map(|b| b.steps.values_mut()) {
                 s.doubtful = true;
             }
         }
+            batch,
             seq,
             reason,
             left,
