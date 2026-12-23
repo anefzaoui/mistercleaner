@@ -8,7 +8,7 @@ use crate::pages::custom::Clean;
 /// The window on another section than Custom Clean, with what the start found.
 fn start(dir: &Path, state: State) -> Window {
     let mut w = Window::open(dir, (Some("options"), None));
-    w.app.state.clean = Clean::with(Box::new(Demo::new(state)));
+    w.app.state.clean = Clean::with(Box::new(Demo::new(state, true)), true);
     w.frame(vec![]);
     w
 }
@@ -28,8 +28,44 @@ fn a_clean_cut_off_is_told_and_undone_from_the_bar() {
     assert_eq!(w.app.section, Section::Options, "it stays where it was");
     w.click_on(button_id("Undo"));
     assert_eq!(w.app.section, Section::Custom);
-    assert!(w.drawn().contains("Undone: 212 files are back"));
+    assert!(
+        w.drawn()
+            .contains("Undone: 212 files and 18 registry entries are back")
+    );
     assert_eq!(bar_says(&w), "");
+}
+
+/// Run Cleaner is pressed and the person goes to another section: its question opens there unseen.
+/// The bar then orders nothing, and its notice stays; answered, its button works.
+#[test]
+fn the_bar_orders_nothing_while_a_question_is_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = start(dir.path(), State::StartClean);
+    w.app.section = Section::Custom;
+    w.frame(vec![]);
+    // The middle of Run Cleaner, which keeps its place from the window's corner.
+    let at = pos2(937.0, 680.0);
+    let button = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    w.frame(vec![Event::PointerMoved(at)]);
+    w.frame(vec![button(true)]);
+    w.frame(vec![button(false)]);
+    w.app.section = Section::Options;
+    w.frame(vec![]);
+    w.click_on(button_id("Undo"));
+    w.app.section = Section::Custom;
+    w.frame(vec![]);
+    let drawn = w.drawn();
+    assert!(drawn.contains("Clean 412 files, about"), "{drawn}");
+    assert!(!drawn.contains("Undone"), "{drawn}");
+    assert!(bar_says(&w).contains("cut off"), "the notice stays");
+    w.press(Key::Escape);
+    w.click_on(button_id("Undo"));
+    assert!(w.drawn().contains("Undone: 212 files"));
 }
 
 /// An undo that was cut off goes on from there.
