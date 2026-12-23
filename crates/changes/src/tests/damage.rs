@@ -1,0 +1,91 @@
+//! A journal that was damaged: a write a power cut left unfinished is told from damage, nothing
+//! of it is lost without a word, and what is held can still be put back.
+
+use super::holding::forge;
+use super::*;
+use crate::journal::{FILE, JournalError};
+use crate::{EngineError, FileId, Status, UndoError, UndoOptions};
+use std::fs;
+
+const A: &str = r"D:\Junk\a.tmp";
+const B: &str = r"D:\Junk\b.tmp";
+const C: &str = r"D:\Junk\c.tmp";
+
+/// Three files held, one of them put back again.
+fn three_held() -> Env {
+    let env = Env::new();
+    env.fake.put_dir(&p(r"D:\Junk"));
+    let mut engine = env.open();
+    let files = [A, B, C].map(|f| {
+        env.fake.put_file(&p(f), 5);
+        Change::remove(p(f))
+    });
+    assert_eq!(run(&mut engine, files.to_vec()).done, vec![1, 2, 3]);
+    engine
+        .undo_change(1, 2, UndoOptions::default())
+        .expect("undo");
+    env
+}
+
+fn bytes(env: &Env) -> Vec<u8> {
+    fs::read(env.dir().join(FILE)).expect("journal")
+}
+
+fn write(env: &Env, bytes: &[u8]) {
+    fs::write(env.dir().join(FILE), bytes).expect("journal written");
+}
+
+fn lines(env: &Env) -> Vec<Vec<u8>> {
+    let all = bytes(env);
+    all.split_inclusive(|&b| b == b'\n')
+        .map(<[u8]>::to_vec)
+        .collect()
+}
+
+/// The line `open` calls damaged; the journal is left as it was.
+fn damaged_line(env: &Env) -> usize {
+    let before = bytes(env);
+    let line = match Engine::open(env.fake.clone(), env.config()) {
+        Err(EngineError::Journal(JournalError::Corrupt { line })) => line,
+        Err(e) => panic!("{e}"),
+        Ok(_) => panic!("opened a damaged journal"),
+    };
+    assert_eq!(bytes(env), before);
+    line
+}
+
+/// What was cut off the journal's end, saved beside it.
+fn saved(env: &Env) -> Vec<Vec<u8>> {
+    let mut found: Vec<PathBuf> = fs::read_dir(env.dir())
+        .expect("folder")
+        .map(|e| e.expect("entry").path())
+        .filter(|f| {
+            f.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("journal.cut-"))
+        })
+        .collect();
+    found.sort();
+    found.iter().map(|f| fs::read(f).expect("saved")).collect()
+}
+
+fn repaired(env: &Env) -> Engine<FakeSystem> {
+    match Engine::open_damaged(env.fake.clone(), env.config()) {
+        Ok((engine, _)) => engine,
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// Damages a line's record, its line end left.
+fn spoil(line: &mut [u8]) {
+    let middle = line.len() / 2;
+    line[middle] ^= 1;
+}
+
+#[test]
+fn whole_lines_at_the_end_that_dont_read_are_damage() {
+    let env = three_held();
+    let good = bytes(&env);
+    let count = lines(&env).len();
+    write(&env, &[&good[..], b"{not json\n{nor this\n"].concat());
+    assert_eq!(damaged_line(&env), count + 1);
+}
