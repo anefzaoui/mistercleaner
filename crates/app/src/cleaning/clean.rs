@@ -7,28 +7,33 @@
 pub mod demo;
 pub mod words;
 
-/// What the page orders. Each order returns at once; the answer comes as [`News`]. One order at a
-/// time: the page gives the next one when the last has been answered.
+/// What the page orders. Each order returns at once; the answer comes as [`News`], with the number
+/// the order had. One order that changes something at a time: the page gives the next one when the
+/// last has been answered.
 pub trait Cleaner {
     /// Puts the files of these cleans back.
-    fn undo(&mut self, cleans: Vec<u64>);
-    /// Puts back what [`Kept::Cut`] was told of in these cleans, over what is in its place.
-    fn put_back_anyway(&mut self, cleans: Vec<u64>);
+    fn undo(&mut self, order: u64, cleans: Vec<u64>);
+    /// Puts these files back over what is in their place, and no others: the person was shown
+    /// each. Each is looked at again right before, and one that isn't as it was when it was told
+    /// of stays, as [`Kept::Newer`].
+    fn put_back_anyway(&mut self, order: u64, files: Vec<CutFile>);
     /// Deletes the kept files of these cleans.
-    fn delete_for_good(&mut self, cleans: Vec<u64>);
+    fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>);
     /// Asks for the earlier cleans, the newest first.
-    fn ask_past(&mut self);
+    fn ask_past(&mut self, order: u64);
     /// Asks for the files of an earlier clean, by its number.
-    fn ask_files(&mut self, clean: u64);
+    fn ask_files(&mut self, order: u64, clean: u64);
     /// How far the order under way is; read each frame, never waits.
     fn progress(&self) -> Option<Progress>;
-    /// What came since the last call.
-    fn news(&mut self) -> Option<News>;
+    /// What came since the last call, and the number of the order it answers.
+    fn news(&mut self) -> Option<(u64, News)>;
 }
 
 /// What a cleaner tells the page.
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
+    /// The order wasn't carried out, and nothing was changed.
+    Failed(Failed),
     PutBack(PutBack),
     Deleted(Deleted),
     Past(Vec<Past>),
@@ -48,6 +53,30 @@ impl Progress {
     }
 }
 
+/// Why an order wasn't carried out, or ended early.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the engine's side tells the others (#19)")
+)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failed {
+    /// No room to note what is moved, on this drive.
+    NoRoom(String),
+    /// Other accounts can write to the folder where the files are kept.
+    Insecure(String),
+    /// Another program has something in that folder open.
+    InUse,
+    /// Another Mister Cleaner is at work.
+    Busy,
+    /// Another page is.
+    OtherPage,
+    /// Started as administrator.
+    Raised,
+    /// A folder of the person's can't be found.
+    Folder(String),
+    Inside,
+}
+
 /// An earlier clean.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Past {
@@ -61,8 +90,8 @@ pub struct Past {
 /// What can still be done with an earlier clean.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PastState {
-    /// Its files are kept until this day.
-    Kept(Day),
+    /// Its files are kept.
+    Kept,
     /// Undone, but some files are still kept.
     PartlyUndone {
         files: u64,
@@ -70,18 +99,13 @@ pub enum PastState {
     },
     #[default]
     Undone,
-    /// Its days are over; it can be undone until it is deleted.
-    Over,
     Deleted,
 }
 
 impl PastState {
     /// Its files are still there: they can be put back or deleted.
     pub fn held(self) -> bool {
-        matches!(
-            self,
-            PastState::Kept(_) | PastState::PartlyUndone { .. } | PastState::Over
-        )
+        matches!(self, PastState::Kept | PastState::PartlyUndone { .. })
     }
 }
 
@@ -103,8 +127,17 @@ pub struct PutBack {
     pub files: u64,
     /// The files that stay kept, and why.
     pub left: Vec<(Kept, u64)>,
-    /// The cleans [`Kept::Cut`] is of.
-    pub cut: Vec<u64>,
+    /// The files that [`Kept::Cut`] counts.
+    pub cut: Vec<CutFile>,
+}
+
+/// A file or registry key that an earlier undo was cut off in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CutFile {
+    pub clean: u64,
+    /// The cleaner's own number for it, and for what was in its place when this was told.
+    pub id: u64,
+    pub path: String,
 }
 
 /// Why a file wasn't put back.

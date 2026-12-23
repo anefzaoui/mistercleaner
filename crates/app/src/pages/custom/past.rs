@@ -1,78 +1,222 @@
 //! The earlier cleans, in Custom Clean's panel (#19): what each one took, what can still be done
-//! with it, and the question before kept files are deleted for good. That can't be undone, so it
-//! is asked every time and never remembered.
+//! with it, and the question before kept files are deleted for good, or put back over something.
+//! That can't be undone, so it is asked every time and never remembered.
 
-use egui::{Id, Ui};
+use egui::accesskit::Role;
+use egui::{Id, Rect, Sense, Ui, pos2, vec2};
 
-use super::clean::{self, Act, Cut, Shown, number, say};
-use crate::cleaning::clean::{Past, words};
+use super::clean::{self, Act, Shown, number, say};
+use super::lines;
+use crate::cleaning::clean::{CutFile, Past, words};
 use crate::list::{Command, SortKey};
 use crate::metrics::Place;
-use crate::pages::dialog::{self, Dialog, Plain, Pressed};
+use crate::pages::dialog::{self, Dialog, LINE, Plain, Pressed, UNDER, paragraph};
 use crate::pages::table::{self, Col, Rows};
+use crate::text::{self, Style, UI};
+use crate::theme;
 
 /// What is asked about before it is done.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Doing {
-    DeleteForGood,
-    /// Over what is in its place.
-    PutBackAnyway,
+    /// The kept files of these cleans.
+    DeleteForGood(Vec<u64>),
+    /// These files, over what is in their place.
+    PutBackAnyway(Vec<CutFile>),
 }
+
+/// Each paragraph in lines, and what they were broken for: the width, the scale, [`Confirm::all`].
+type Broken = ((f32, f32, bool), Vec<Vec<String>>);
+
+/// So many files are named before "and 2 more".
+const NAMED: usize = 5;
 
 /// The question before kept files are deleted for good, or put back over something.
 pub(super) struct Confirm {
     pub doing: Doing,
-    pub cleans: Vec<u64>,
-    files: u64,
-    says: [String; 2],
+    title: String,
+    button: String,
+    says: Vec<String>,
+    /// The files that are replaced; `all`: each is named.
+    names: Vec<String>,
+    all: bool,
     scroll: f32,
+    /// A long list of files in lines, kept from pass to pass.
+    broken: Option<Broken>,
 }
 
 impl Confirm {
+    fn new(doing: Doing, (title, button): (String, String), says: Vec<String>) -> Confirm {
+        Confirm {
+            doing,
+            title,
+            button,
+            says,
+            names: Vec::new(),
+            all: false,
+            scroll: 0.0,
+            broken: None,
+        }
+    }
+
     /// For these of the earlier cleans; none if they keep no file.
-    pub fn of(past: &[Past], cleans: &[u64]) -> Option<Confirm> {
+    pub fn delete(past: &[Past], cleans: &[u64]) -> Option<Confirm> {
         let held: Vec<&Past> = past
             .iter()
             .filter(|p| cleans.contains(&p.clean) && words::held(p).0 > 0)
             .collect();
-        let files = held.iter().map(|p| words::held(p).0).sum();
+        let files: u64 = held.iter().map(|p| words::held(p).0).sum();
         let bytes = held.iter().map(|p| words::held(p).1).sum();
-        (files > 0).then(|| Confirm {
-            doing: Doing::DeleteForGood,
-            cleans: held.iter().map(|p| p.clean).collect(),
-            files,
-            says: [words::frees(bytes), words::NO_WAY_BACK.into()],
-            scroll: 0.0,
+        (files > 0).then(|| {
+            Confirm::new(
+                Doing::DeleteForGood(held.iter().map(|p| p.clean).collect()),
+                words::delete_question(files, held.len()),
+                vec![words::frees(bytes), words::NO_WAY_BACK.into()],
+            )
         })
     }
 
-    /// For the `files` of these cleans that an earlier undo left half done.
-    pub fn anyway(cleans: Vec<u64>, files: u64) -> Confirm {
+    /// For the files that an earlier undo was cut off in.
+    pub fn anyway(files: Vec<CutFile>) -> Confirm {
+        let names = files.iter().map(|f| f.path.clone()).collect();
+        let (ask, says) = (
+            words::anyway_question(files.len() as u64),
+            words::anyway(&files),
+        );
         Confirm {
-            doing: Doing::PutBackAnyway,
-            cleans,
-            files,
-            says: words::ANYWAY.map(String::from),
-            scroll: 0.0,
+            names,
+            ..Confirm::new(Doing::PutBackAnyway(files), ask, says)
         }
+    }
+
+    /// The same question of the list as it is now; none if there is nothing left to ask.
+    pub fn renewed(self, past: &[Past]) -> Option<Confirm> {
+        match &self.doing {
+            Doing::DeleteForGood(cleans) => {
+                let new = Confirm::delete(past, cleans)?;
+                Some(if new.title == self.title && new.says == self.says {
+                    self
+                } else {
+                    new
+                })
+            }
+            Doing::PutBackAnyway(files) => {
+                let held = |f: &CutFile| {
+                    past.iter()
+                        .any(|p| p.clean == f.clean && words::held(p).0 > 0)
+                };
+                files.iter().all(held).then_some(self)
+            }
+        }
+    }
+
+    /// How many files aren't named.
+    fn more(&self) -> usize {
+        if self.all {
+            0
+        } else {
+            self.names.len().saturating_sub(NAMED)
+        }
+    }
+
+    fn paragraphs(&self) -> Vec<&String> {
+        let named = self.names.len() - self.more();
+        self.says.iter().chain(&self.names[..named]).collect()
+    }
+
+    fn break_lines(&mut self, ui: &Ui, width: f32) {
+        let key = (width, ui.ctx().pixels_per_point(), self.all);
+        if self.broken.as_ref().is_none_or(|(k, _)| *k != key) {
+            let fits = |s: &str| text::width(ui, s, UI) <= width;
+            let all = self.paragraphs();
+            let all = all.into_iter().map(|p| lines(p, fits)).collect();
+            self.broken = Some((key, all));
+        }
+    }
+
+    fn more_id() -> Id {
+        Id::unique("past-question-more")
+    }
+}
+
+/// With more files than are named at first; else [`Plain`] words do.
+impl dialog::Words for Confirm {
+    fn height(&mut self, ui: &Ui, width: f32) -> f32 {
+        self.break_lines(ui, width);
+        let (_, all) = self.broken.as_ref().expect("just broken");
+        let words: f32 = all.iter().map(|p| p.len() as f32 * LINE + UNDER).sum();
+        words + if self.more() > 0 { LINE + UNDER } else { 0.0 }
+    }
+
+    fn draw(&mut self, ui: &mut Ui, at: Rect) -> Option<Rect> {
+        self.break_lines(ui, at.width());
+        let t = theme::get();
+        let clip = ui.clip_rect();
+        let mut y = at.min.y;
+        let (_, all) = self.broken.as_ref().expect("just broken");
+        for (n, (whole, broken)) in self.paragraphs().into_iter().zip(all).enumerate() {
+            let size = vec2(at.width(), broken.len() as f32 * LINE);
+            let place = Rect::from_min_size(pos2(at.min.x, y), size);
+            paragraph(ui, ui.scope_id().with(("said", n)), place, whole);
+            for line in broken {
+                if y + LINE >= clip.min.y && y <= clip.max.y {
+                    text::draw(ui, pos2(at.min.x, y), line, UI, t.text, t.content_bg);
+                }
+                y += LINE;
+            }
+            y += UNDER;
+        }
+        let more = self.more();
+        if more == 0 {
+            return None;
+        }
+        // All of them, one press away.
+        let label = format!("and {more} more");
+        let size = vec2(text::width(ui, &label, UI).ceil() + 2.0, LINE);
+        let place = Rect::from_min_size(pos2(at.min.x, y), size);
+        let resp = ui.interact(place, Confirm::more_id(), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(Role::Button, true, &label));
+        let style = Style {
+            underline: true,
+            ..UI
+        };
+        text::draw(ui, place.min, &label, style, t.group_text, t.content_bg);
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let focused = resp.has_focus();
+        if focused && crate::list::keyboard_in_use(ui.ctx()) {
+            crate::list::focus_mark(ui, place.expand(1.0), t.text);
+        }
+        if resp.clicked() {
+            self.all = true;
+            ui.ctx().request_repaint();
+        }
+        focused.then_some(place)
     }
 }
 
 /// Asks it over the whole window: whether it is to be done, once answered. The keys start
 /// on the box, so Enter does nothing by itself.
 pub(super) fn confirm(ui: &Ui, c: &mut Confirm) -> Option<bool> {
-    let (title, button) = match c.doing {
-        Doing::DeleteForGood => words::delete_question(c.files),
-        Doing::PutBackAnyway => words::anyway_question(c.files),
-    };
+    let said: Vec<String> = c.paragraphs().into_iter().cloned().collect();
+    let mut description = said.clone();
+    if c.more() > 0 {
+        description.push(format!("and {} more", c.more()));
+    }
+    let (title, button, mut scroll) = (c.title.clone(), c.button.clone(), c.scroll);
     let d = Dialog {
-        id: Id::unique(("past-question", c.doing == Doing::DeleteForGood)),
+        id: Id::unique(("past-question", matches!(c.doing, Doing::DeleteForGood(_)))),
         title: &title,
-        description: &c.says.join("\n"),
+        description: &description.join("\n"),
         button: &button,
         on: true,
     };
-    let pressed = dialog::show(ui, &d, &mut c.scroll, &mut Plain(&c.says));
+    let pressed = if c.names.len() > NAMED {
+        dialog::show(ui, &d, &mut scroll, c)
+    } else {
+        dialog::show(ui, &d, &mut scroll, &mut Plain(&said))
+    };
+    c.scroll = scroll;
     pressed.map(|p| p == Pressed::Do)
 }
 
@@ -137,13 +281,14 @@ impl Rows for PastRows<'_> {
 }
 
 /// The earlier cleans, under what the last undo or deletion did (`said`), with what can be done
-/// with the selected ones.
+/// with the selected ones, all of them together. `fresh`: the list is as things are now; an old
+/// one takes no order.
 pub(super) fn list(
     ui: &mut Ui,
     p: Place,
     said: &[String],
-    cut: &Option<Cut>,
-    past: &[Past],
+    cut: &[CutFile],
+    (past, fresh): (&[Past], bool),
     st: &mut table::State,
 ) -> Option<Act> {
     let mut n = say(ui, p, 0, said.first().map_or("Past cleans", |s| s), true);
@@ -154,31 +299,36 @@ pub(super) fn list(
     let held = |ids: &[usize]| -> Vec<u64> {
         let of = |id: &usize| past.iter().find(|p| p.clean as usize == *id);
         let held = ids.iter().filter_map(of).filter(|p| p.state.held());
-        held.map(|p| p.clean).collect()
+        held.map(|p| p.clean).filter(|_| fresh).collect()
     };
     let ids: Vec<usize> = past.iter().map(|p| p.clean as usize).collect();
     let picked = held(&st.list.sel.ids_in(&ids));
-    let mut buttons = vec![("Back", Act::Back)];
-    if let Some(c) = cut {
-        buttons.push(("Put back anyway", Act::AskAnyway(c.clone())));
-    }
-    let bytes: u64 = past
-        .iter()
-        .filter(|p| picked.contains(&p.clean))
-        .map(|p| words::held(p).1)
-        .sum();
-    let note = if picked.is_empty() {
-        if past.iter().any(|p| p.state.held()) {
-            "Select a clean to undo it or to delete its files for good.".into()
-        } else {
-            String::new()
-        }
-    } else {
-        buttons.push(("Undo", Act::Undo(picked.clone())));
-        buttons.push(("Delete for good now", Act::AskDelete(picked)));
-        words::frees(bytes)
+    let kept = |of: &dyn Fn(&&Past) -> bool| {
+        let all = past.iter().filter(of).map(words::held);
+        all.fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
     };
-    let act = clean::under(ui, p, n, &buttons, &note);
+    let (files, bytes) = kept(&|p| picked.contains(&p.clean));
+    let note = if !fresh {
+        "Reading the list of cleans...".into()
+    } else if files > 0 {
+        words::deleting_frees(files, bytes)
+    } else if kept(&|_| true).0 > 0 {
+        "Select a clean to undo it or to delete its files for good.".into()
+    } else {
+        "No clean has files that can be put back or deleted.".into()
+    };
+    n = say(ui, p, n, &note, false);
+    let some = |act: Act| (!picked.is_empty()).then_some(act);
+    let mut buttons = vec![
+        ("Back", Some(Act::Back)),
+        ("Undo", some(Act::Undo(picked.clone()))),
+        ("Delete for good now", some(Act::AskDelete(picked.clone()))),
+    ];
+    if !cut.is_empty() {
+        let act = Act::AskAnyway(cut.to_vec());
+        buttons.push(("Put back anyway", fresh.then_some(act)));
+    }
+    let act = clean::under(ui, p, n, &buttons);
     let shown = Shown {
         n,
         buttons: true,

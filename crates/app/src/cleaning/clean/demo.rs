@@ -8,7 +8,8 @@ compile_error!("the stand-in for the clean engine must not be in a release build
 use std::collections::VecDeque;
 
 use super::{
-    Cleaner, Day, Deleted, Fate, File, Kept, Moment, News, Past, PastState, Progress, PutBack,
+    Cleaner, CutFile, Day, Deleted, Failed, Fate, File, Kept, Moment, News, Past, PastState,
+    Progress, PutBack,
 };
 
 /// The states it can be asked for.
@@ -27,12 +28,16 @@ pub enum State {
     PuttingBack,
     /// An undo that left files kept.
     PutBack,
-    /// An undo that finds what an earlier one left half done.
+    /// An undo that finds a file that an earlier one was cut off in.
     Cut,
+    /// The same, with seven of them.
+    CutMany,
+    /// An undo that can't be carried out.
+    Failed,
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 7] = [
+    pub const ALL: [(&'static str, State); 9] = [
         ("past", State::Past),
         ("past-selected", State::Selected),
         ("files", State::Files),
@@ -40,6 +45,8 @@ impl State {
         ("putting-back", State::PuttingBack),
         ("put-back", State::PutBack),
         ("cut", State::Cut),
+        ("cut-many", State::CutMany),
+        ("undo-failed", State::Failed),
     ];
 
     fn named(name: &str) -> Option<State> {
@@ -57,6 +64,7 @@ impl State {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Order {
     Undo(Vec<u64>),
+    /// These files, by their own numbers.
     Anyway(Vec<u64>),
     Delete(Vec<u64>),
     Past,
@@ -65,7 +73,10 @@ pub enum Order {
 
 pub struct Demo {
     pub state: State,
-    news: VecDeque<News>,
+    news: VecDeque<(u64, News)>,
+    /// Answers wait until a test lets them through, in the order it likes.
+    pub late: bool,
+    pub waiting: Vec<(u64, News)>,
     pub orders: Vec<Order>,
     progress: Option<Progress>,
     past: Vec<Past>,
@@ -88,7 +99,7 @@ impl Demo {
             bytes,
             state,
         };
-        let kept = PastState::Kept(Day { month: 12, day: 28 });
+        let kept = PastState::Kept;
         let past = vec![
             past(5, at(12, 21, 21, 40), 212, 96 << 20, kept),
             past(
@@ -101,7 +112,7 @@ impl Demo {
                     bytes: 7 << 20,
                 },
             ),
-            past(3, at(12, 15, 9, 10), 88, 14 << 20, PastState::Over),
+            past(3, at(12, 15, 9, 10), 88, 14 << 20, PastState::Kept),
             past(
                 2,
                 at(12, 12, 11, 30),
@@ -114,58 +125,100 @@ impl Demo {
         Demo {
             state,
             news: VecDeque::new(),
+            late: false,
+            waiting: Vec::new(),
             orders: Vec::new(),
             progress: None,
             past,
         }
     }
+
+    fn tell(&mut self, order: u64, news: News) {
+        if self.late {
+            self.waiting.push((order, news));
+        } else {
+            self.news.push_back((order, news));
+        }
+    }
+
+    /// Lets waiting answer `n` through.
+    #[cfg(test)]
+    pub fn answer(&mut self, n: usize) {
+        let news = self.waiting.remove(n);
+        self.news.push_back(news);
+    }
+}
+
+/// The files an undo of `clean` was cut off in.
+fn cut(clean: u64, n: u64) -> Vec<CutFile> {
+    let file = |id| CutFile {
+        clean,
+        id,
+        path: format!(r"C:\Users\someone\AppData\Local\Example Browser\Profile\state-{id}.db"),
+    };
+    (1..=n).map(file).collect()
 }
 
 impl Cleaner for Demo {
-    fn undo(&mut self, cleans: Vec<u64>) {
+    fn undo(&mut self, order: u64, cleans: Vec<u64>) {
+        self.orders.push(Order::Undo(cleans.clone()));
         if self.state == State::PuttingBack {
             self.progress = Some(Progress { done: 127, of: 212 });
-            self.orders.push(Order::Undo(cleans));
             return;
         }
+        if self.state == State::Failed {
+            self.tell(order, News::Failed(Failed::InUse));
+            return;
+        }
+        let half = match self.state {
+            State::Cut => 1,
+            State::CutMany => 7,
+            _ => 0,
+        };
         let mut back = PutBack::default();
         for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
             let (held, _) = super::words::held(p);
-            if self.state == State::PutBack {
-                back.files += held - 12;
-                back.left = vec![(Kept::Newer, 11), (Kept::Later, 1)];
-                p.state = PastState::PartlyUndone {
-                    files: 12,
+            let left = match self.state {
+                State::PutBack => vec![(Kept::Newer, 11), (Kept::Later, 1)],
+                State::Cut | State::CutMany => vec![(Kept::Newer, 11), (Kept::Cut, half)],
+                _ => vec![],
+            };
+            let stay = left.iter().map(|(_, n)| n).sum();
+            back.files += held - stay;
+            back.cut.extend(cut(p.clean, half));
+            p.state = match stay {
+                0 => PastState::Undone,
+                files => PastState::PartlyUndone {
+                    files,
                     bytes: 7 << 20,
+                },
+            };
+            back.left = left;
+        }
+        self.tell(order, News::PutBack(back));
+    }
+
+    /// These and no others: what has a newer file in its place stays.
+    fn put_back_anyway(&mut self, order: u64, files: Vec<CutFile>) {
+        self.orders
+            .push(Order::Anyway(files.iter().map(|f| f.id).collect()));
+        let mut back = PutBack::default();
+        for f in &files {
+            let mut past = self.past.iter_mut();
+            if let Some(p) = past.find(|p| p.clean == f.clean)
+                && let (held @ 1.., bytes) = super::words::held(p)
+            {
+                back.files += 1;
+                p.state = match held - 1 {
+                    0 => PastState::Undone,
+                    files => PastState::PartlyUndone { files, bytes },
                 };
-            } else if self.state == State::Cut {
-                back.files += held - 1;
-                back.left = vec![(Kept::Cut, 1)];
-                back.cut.push(p.clean);
-                p.state = PastState::PartlyUndone {
-                    files: 1,
-                    bytes: 2 << 20,
-                };
-            } else {
-                back.files += held;
-                p.state = PastState::Undone;
             }
         }
-        self.orders.push(Order::Undo(cleans));
-        self.news.push_back(News::PutBack(back));
+        self.tell(order, News::PutBack(back));
     }
 
-    fn put_back_anyway(&mut self, cleans: Vec<u64>) {
-        let mut back = PutBack::default();
-        for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
-            back.files += super::words::held(p).0;
-            p.state = PastState::Undone;
-        }
-        self.orders.push(Order::Anyway(cleans));
-        self.news.push_back(News::PutBack(back));
-    }
-
-    fn delete_for_good(&mut self, cleans: Vec<u64>) {
+    fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>) {
         let mut gone = Deleted::default();
         for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
             let (files, bytes) = super::words::held(p);
@@ -174,15 +227,15 @@ impl Cleaner for Demo {
             p.state = PastState::Deleted;
         }
         self.orders.push(Order::Delete(cleans));
-        self.news.push_back(News::Deleted(gone));
+        self.tell(order, News::Deleted(gone));
     }
 
-    fn ask_past(&mut self) {
+    fn ask_past(&mut self, order: u64) {
         self.orders.push(Order::Past);
-        self.news.push_back(News::Past(self.past.clone()));
+        self.tell(order, News::Past(self.past.clone()));
     }
 
-    fn ask_files(&mut self, clean: u64) {
+    fn ask_files(&mut self, order: u64, clean: u64) {
         self.orders.push(Order::Files(clean));
         let went = match self.past.iter().find(|p| p.clean == clean).map(|p| p.state) {
             Some(PastState::Deleted) => Fate::Deleted,
@@ -191,22 +244,23 @@ impl Cleaner for Demo {
         };
         let temp = r"C:\Users\someone\AppData\Local\Temp";
         let file = |name: &str, bytes| File {
-            path: format!(r"{temp}\{name}"),
+            path: format!(r"{temp}\clean-{clean}\{name}"),
             bytes,
             fate: went,
         };
-        self.news.push_back(News::Files(vec![
+        let files = vec![
             file("setup-7f31.tmp", 61 << 20),
             file("report draft.docx.tmp", 34 << 20),
             file(r"viewer\page-1.png", 214_016),
-        ]));
+        ];
+        self.tell(order, News::Files(files));
     }
 
     fn progress(&self) -> Option<Progress> {
         self.progress.clone()
     }
 
-    fn news(&mut self) -> Option<News> {
+    fn news(&mut self) -> Option<(u64, News)> {
         self.news.pop_front()
     }
 }
