@@ -8,7 +8,7 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::system::{RestorePoint, SysError};
@@ -33,6 +33,7 @@ pub struct RunProgress {
     /// The stage, and [`CANCELLED`] when Cancel was pressed: one value, so that a Cancel either
     /// comes before the changes start or is refused, never lost in between.
     state: AtomicU8,
+    stop: AtomicBool,
 }
 
 const CANCELLED: u8 = 0x80;
@@ -74,6 +75,17 @@ impl RunProgress {
                 (RunStage::from(s) != RunStage::Changing).then_some(s | CANCELLED)
             })
             .is_ok()
+    }
+
+    /// Asks the batch to end where it is, whenever that is: before its changes as
+    /// [`RunProgress::cancel`], among them after the one being made, or after its set.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.cancel();
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
     }
 
     pub fn is_cancelled(&self) -> bool {

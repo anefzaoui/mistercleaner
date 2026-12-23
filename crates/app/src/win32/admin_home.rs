@@ -1,5 +1,5 @@
-//! The administrators' folder: where an elevated copy keeps what no other program may change or
-//! read, the change engine's journal (`changes`) and each account's settings, logs and crash
+//! The administrators' folder: where an elevated copy keeps what no program without administrator
+//! rights may change or read, the change engine's journal (`changes`) and each account's settings, logs and crash
 //! reports (`<SID>`) (#177, #19).
 //!
 //! `%ProgramData%\Mister Cleaner-<16 random hex digits>`. Every account may add a folder to
@@ -13,10 +13,23 @@
 //!   (`mcl_changes::System::secure_dir`: from `%ProgramData%` down, owner and rule, no link) and held
 //!   open; made where there is none. One that fails the check for who can change it isn't used and
 //!   nothing in it is touched: a new one is made, and the old name stays written down as an earlier
-//!   one.
+//!   one. Only that judgement leaves a folder: one Windows doesn't let us look at now, or that is in
+//!   use, is an error, and stays the one written down.
 //! - [`find`], in any copy: where they are, the earlier ones too. It judges and makes nothing.
+//!
+//! What it doesn't do:
+//! - Programs that do have administrator rights can do anything there. With UAC switched off those are
+//!   all the programs of an administrator's account.
+//! - A folder found again is checked for who can change it, not for who can read it: one that an
+//!   administrator opened to others for reading is used as it is.
+//! - Nothing removes the folders or the key yet (there is no uninstaller). A start cut off between
+//!   making a folder and writing it down leaves an empty one that no record names. And only names are
+//!   written down: when Windows' `%ProgramData%` is moved, a folder in the old place isn't known any
+//!   more.
 
-use super::changes::{Rules, Win32System, make_new, program_data, secure_folder};
+use super::changes::{
+    NotSecure, Rules, Win32System, flush_key, make_new, program_data, secure_folder,
+};
 use mcl_changes::{ErrorKind, RegKey, RegRoot, RegValue, System};
 use std::os::windows::io::OwnedHandle;
 use std::path::{Path, PathBuf};
@@ -81,8 +94,9 @@ pub fn take() -> Result<AdminHome, String> {
     if super::is_elevated() != Some(true) {
         return Err("the administrators' folder is for a copy started as administrator".into());
     }
-    let _one_at_a_time = Turn::wait(r"Global\MisterCleaner.AdminFolder", &[], TURN);
-    take_in(&Rules::default(), &Record::real(), &mut new_name)
+    let turn = Turn::wait(r"Global\MisterCleaner.AdminFolder", &[], TURN);
+    let no_turn = turn.as_ref().err().copied();
+    take_in(&Rules::default(), &Record::real(), no_turn, &mut new_name)
 }
 
 /// The folder of this run, taken once and held until the app ends; or why there is none.
@@ -105,10 +119,13 @@ fn find_in(top: &Path, record: &Record) -> Result<Found, String> {
     })
 }
 
-/// [`take`] with the rules `rules`, the names in `record` and new ones from `name`.
+/// [`take`] with the rules `rules`, the names in `record` and new ones from `name`. With `no_turn` the
+/// folder written down is used, but no new one is made: another copy may be writing one down now, and
+/// what is put in the one whose name is lost would be lost with it.
 fn take_in(
     rules: &Rules,
     record: &Record,
+    no_turn: Option<NoTurn>,
     name: &mut dyn FnMut() -> String,
 ) -> Result<AdminHome, String> {
     let top = rules.top().map_err(|e| e.to_string())?;
@@ -124,11 +141,14 @@ fn take_in(
                     _held: held,
                 });
             }
-            // Judged: someone else can change it. Anything else (busy, a drive that fails) passes,
-            // and is no reason to leave it for a new one.
-            Err(e) if e.kind == ErrorKind::AccessDenied => refused = Some((dir, e.to_string())),
+            Err(NotSecure::Unsafe(why)) => refused = Some((dir, why)),
+            // No judgement of the folder: it passes, and is no reason to leave it for a new one.
             Err(e) => return Err(format!("{}: {e}", dir.display())),
         }
+    }
+    if let Some(no_turn) = no_turn {
+        let why = refused.map_or("none is written down".to_owned(), |(_, why)| why);
+        return Err(format!("{why}, and none is made now: {no_turn}"));
     }
     let (new, dir) = make(&top, rules, name)?;
     // Removed again when it can't be used: empty, and just made here.
@@ -238,7 +258,9 @@ impl Record {
         if let Some(now) = &names.now {
             set(NOW, RegValue::SZ, format!("{now}\0"))?;
         }
-        Ok(())
+        // On the disk before anything is put in the folder: a journal whose folder's name a power cut
+        // took back would be lost.
+        flush_key(&self.0).map_err(|e| format!("{}: {e}", self.0))
     }
 }
 
@@ -258,19 +280,41 @@ fn texts_of(value: &RegValue) -> Vec<String> {
 
 /// This copy's turn to look the folder up and make it: two copies started at once would each make
 /// one, and the first one's would be lost from the record.
-struct Turn(Option<OwnedHandle>);
+#[derive(Debug)]
+struct Turn(OwnedHandle);
+
+/// Why this copy has no turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NoTurn {
+    /// The lock's name is taken by a program whose lock isn't trusted.
+    Taken,
+    /// Another copy still has it when the wait is over.
+    Late,
+    /// Windows gives none.
+    Failed,
+}
+
+impl std::fmt::Display for NoTurn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            NoTurn::Taken => "another program has taken the name of the lock for it",
+            NoTurn::Late => "another copy is still at it",
+            NoTurn::Failed => "the lock for it can't be had",
+        })
+    }
+}
 
 /// How long another copy is waited for: what it does takes milliseconds.
 const TURN: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Turn {
-    /// Waited for, `limit` at most, behind the lock `name`, which only administrators can open. Any program may have
-    /// taken the name for a lock of its own, to keep this one waiting: one whose owner isn't trusted
-    /// (`more`: tests' own account) isn't waited for. Without the lock the work is done all the same: what
-    /// may come of it is an empty folder nobody uses, not a start without settings.
-    fn wait(name: &str, more: &[String], limit: std::time::Duration) -> Turn {
+    /// Waited for, `limit` at most, behind the lock `name`, which only administrators can open. Any
+    /// program may have taken the name for a lock of its own, to keep this one waiting: one whose owner
+    /// isn't trusted (`more`: tests' own account) isn't waited for. Without a turn no folder is made
+    /// ([`take_in`]).
+    fn wait(name: &str, more: &[String], limit: std::time::Duration) -> Result<Turn, NoTurn> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle};
-        use windows_sys::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
+        use windows_sys::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT};
         use windows_sys::Win32::Security::Authorization::SE_KERNEL_OBJECT;
         use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
         use windows_sys::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
@@ -280,7 +324,7 @@ impl Turn {
             [own, ..] => format!("O:{own}D:P(A;;GA;;;{own})"),
         };
         let Ok(sd) = super::Descriptor::of(&rule) else {
-            return Turn(None);
+            return Err(NoTurn::Failed);
         };
         let attributes = SECURITY_ATTRIBUTES {
             nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -291,18 +335,19 @@ impl Turn {
         // SAFETY: the attributes, their descriptor and the NUL-terminated name outlive the call.
         let h = unsafe { CreateMutexW(&attributes, 0, name.as_ptr()) };
         if h.is_null() {
-            return Turn(None);
+            return Err(NoTurn::Failed);
         }
         // SAFETY: a handle just opened, owned once.
         let h = unsafe { OwnedHandle::from_raw_handle(h) };
         let owner = super::owner_of_a(SE_KERNEL_OBJECT, &h);
         if !owner.is_some_and(|o| super::ADMIN_OWNERS.contains(&o.as_str()) || more.contains(&o)) {
-            return Turn(None);
+            return Err(NoTurn::Taken);
         }
         // SAFETY: an open lock's handle.
         match unsafe { WaitForSingleObject(h.as_raw_handle(), limit.as_millis() as u32) } {
-            WAIT_OBJECT_0 | WAIT_ABANDONED => Turn(Some(h)),
-            _ => Turn(None),
+            WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Turn(h)),
+            WAIT_TIMEOUT => Err(NoTurn::Late),
+            _ => Err(NoTurn::Failed),
         }
     }
 }
@@ -310,10 +355,8 @@ impl Turn {
 impl Drop for Turn {
     fn drop(&mut self) {
         use std::os::windows::io::AsRawHandle;
-        if let Some(h) = &self.0 {
-            // SAFETY: the lock this thread waited for and has.
-            unsafe { windows_sys::Win32::System::Threading::ReleaseMutex(h.as_raw_handle()) };
-        }
+        // SAFETY: the lock this thread waited for and has.
+        unsafe { windows_sys::Win32::System::Threading::ReleaseMutex(self.0.as_raw_handle()) };
     }
 }
 

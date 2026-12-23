@@ -6,7 +6,7 @@ use std::time::Duration;
 use super::*;
 use crate::fake::Op;
 use crate::journal::Found;
-use crate::{Action, Outcome, Refusal, RegValue, Status, UndoError, UndoOptions};
+use crate::{Action, BatchKind, Outcome, Refusal, RegValue, Status, UndoError, UndoOptions};
 
 const DAY: Duration = Duration::from_secs(24 * 3600);
 
@@ -44,7 +44,9 @@ fn purge_deletes_only_settled_items_older_than_the_cutoff() {
     env.fake.advance(DAY);
 
     // Keep two days: only the old batch goes.
-    let report = engine.purge(env.fake.now() - 2 * DAY).expect("purge");
+    let report = engine
+        .purge(BatchKind::Other, env.fake.now() - 2 * DAY)
+        .expect("purge");
     assert_eq!(report.purged, vec![(old, 1), (old, 2)]);
     assert_eq!(report.bytes, 1000);
     assert!(report.kept.is_empty() && report.failed.is_empty());
@@ -75,30 +77,38 @@ fn purge_deletes_only_settled_items_older_than_the_cutoff() {
     );
 }
 
+/// A crash cut the emptying of a file, and it was written since: whether it was emptied can't be
+/// told, so its copy stays.
 #[test]
 fn purge_keeps_what_an_undo_may_still_need() {
     let env = Env::new();
-    env.fake.put_file(&p(r"D:\Junk\a.tmp"), 1);
+    let log = p(r"D:\Junk\a.log");
+    env.fake.put_file(&log, 5);
     let engine = env.open();
-    let preview = engine.preview("Test", vec![Change::remove(p(r"D:\Junk\a.tmp"))]);
-    // Moved, then the process dies; before the next start something puts a new a.tmp back.
-    env.fake.crash_after(1);
+    let preview = engine.preview(
+        "Test",
+        vec![Change::Truncate {
+            path: log.clone(),
+            root: None,
+        }],
+    );
+    // The restore point, the copy, then the emptying: the process dies right after it.
+    env.fake.crash_after(2);
     run_crashing(engine, &preview);
-    env.fake.put_file(&p(r"D:\Junk\a.tmp"), 2);
+    env.fake.touch(&log, 2);
     let (mut engine, recovery) = env.reopen();
     assert!(
         matches!(&recovery.found[..], [(1, 1, Found::Unknown(_))]),
         "{recovery:?}"
     );
     env.fake.advance(30 * DAY);
-    let report = engine.purge(env.fake.now()).expect("purge");
+    let report = engine
+        .purge(BatchKind::Other, env.fake.now())
+        .expect("purge");
     assert!(report.purged.is_empty());
     assert_eq!(report.kept, vec![(1, 1)]);
     let held = engine.holding_dir().join("b1").join("1");
-    assert!(
-        exists(&env, &held),
-        "the moved file is still there to put back"
-    );
+    assert!(exists(&env, &held), "the copy is still there to put back");
     assert!(!env.fake.ops().contains(&Op::DeleteTree));
 }
 
@@ -112,7 +122,7 @@ fn a_purge_cut_by_a_crash_is_finished_and_never_undone() {
     env.fake.advance(DAY);
     env.fake.crash_before(Op::DeleteTree);
     let cutoff = env.fake.now();
-    let r = catch_unwind(AssertUnwindSafe(|| engine.purge(cutoff)));
+    let r = catch_unwind(AssertUnwindSafe(|| engine.purge(BatchKind::Other, cutoff)));
     assert!(r.is_err());
     drop(engine);
     let (mut engine, recovery) = env.reopen();
@@ -312,7 +322,7 @@ fn folders_go_only_once_empty_and_come_back_with_their_files() {
 }
 
 /// Rewrites the journal's lines (a program that could write the data folder).
-fn forge(env: &Env, edit: impl Fn(&mut Vec<serde_json::Value>)) {
+pub(super) fn forge(env: &Env, edit: impl Fn(&mut Vec<serde_json::Value>)) {
     let path = env.dir().join(crate::journal::FILE);
     let text = std::fs::read_to_string(&path).expect("journal");
     let mut lines: Vec<serde_json::Value> = text
@@ -437,7 +447,9 @@ fn a_key_half_put_back_keeps_its_export() {
         engine.batch(1).expect("batch").steps[&1].status
     );
     env.fake.advance(DAY);
-    let purge = engine.purge(env.fake.now()).expect("purge");
+    let purge = engine
+        .purge(BatchKind::Other, env.fake.now())
+        .expect("purge");
     assert_eq!(purge.kept, vec![(1, 1)]);
     engine
         .undo_change(1, 1, UndoOptions { force: true })
@@ -491,7 +503,9 @@ fn compaction_keeps_what_can_still_be_undone() {
     );
     run(&mut engine, vec![Change::remove(p(r"D:\Junk\3.tmp"))]);
     env.fake.advance(DAY);
-    engine.purge(env.fake.now()).expect("purge");
+    engine
+        .purge(BatchKind::Other, env.fake.now())
+        .expect("purge");
     let size = |env: &Env| {
         std::fs::metadata(env.dir().join(crate::journal::FILE))
             .expect("journal")
@@ -605,7 +619,9 @@ fn a_junction_swapped_in_during_a_purge_is_never_entered() {
         f.take_away(&sub);
         f.junction(&sub, &p(r"D:\Precious"));
     });
-    let purge = engine.purge(env.fake.now() + DAY).expect("purge");
+    let purge = engine
+        .purge(BatchKind::Other, env.fake.now() + DAY)
+        .expect("purge");
     assert_eq!(purge.purged, vec![(1, 1)]);
     for f in ["a.txt", "b.txt"] {
         assert!(exists(&env, &precious.join(f)), "{f}");
@@ -627,7 +643,9 @@ fn a_purge_never_deletes_through_a_junction_on_the_held_items_way() {
     env.fake.before_op(Op::DeleteTree, 0, move |f| {
         f.junction(&batch_folder, &p(r"D:\Precious"));
     });
-    let purge = engine.purge(env.fake.now() + DAY).expect("purge");
+    let purge = engine
+        .purge(BatchKind::Other, env.fake.now() + DAY)
+        .expect("purge");
     assert!(purge.purged.is_empty(), "{purge:?}");
     assert!(exists(&env, &precious.join("1")));
 }
@@ -648,7 +666,9 @@ fn a_file_made_in_an_empty_folder_as_it_goes_stays() {
         .before_op(Op::Move, 0, move |f| f.put_file(&file, 7));
     let report = engine.run(&preview, &mut yes).expect("runs");
     assert!(report.done.is_empty(), "{report:?}");
-    engine.purge(env.fake.now() + DAY).expect("purge");
+    engine
+        .purge(BatchKind::Other, env.fake.now() + DAY)
+        .expect("purge");
     assert!(exists(&env, &made), "the new file is where it was made");
 }
 

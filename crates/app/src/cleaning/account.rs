@@ -123,14 +123,24 @@ impl Account {
 /// administrators' (the earlier ones too: what they hold is still there), the ones it uses when the
 /// data folder can't be written, and this run's log when it had to go elsewhere.
 pub(crate) fn own_folders() -> Result<OwnFolders, NotProtected> {
+    #[cfg(windows)]
+    let homes = crate::win32::admin_home::find().map_err(NotProtected)?;
+    own_folders_with(
+        #[cfg(windows)]
+        &homes,
+    )
+}
+
+/// [`own_folders`], the administrators' being `homes`.
+fn own_folders_with(
+    #[cfg(windows)] homes: &crate::win32::admin_home::Found,
+) -> Result<OwnFolders, NotProtected> {
     let program = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(Path::to_path_buf))
         .ok_or_else(|| NotProtected("the program's own folder isn't known".into()))?;
     let mut others = mcl_ipc::writable::app_places("");
     others.extend(crate::startup::log_elsewhere());
-    #[cfg(windows)]
-    let homes = crate::win32::admin_home::find().map_err(NotProtected)?;
     #[cfg(windows)]
     others.extend(homes.all().cloned());
     let own = OwnFolders::new(
@@ -880,16 +890,27 @@ mod tests {
     }
 
     /// The app hands over every folder of its own: its program's, the change engine's, the
-    /// places beside the data folder, and the data folder when it has one.
+    /// places beside the data folder, and the data folder when it has one. The administrators'
+    /// folders are made up, the one in use and an earlier one: most computers have none.
     #[test]
     fn every_own_folder_is_handed_over() {
-        let own = own_folders().unwrap();
+        #[cfg(windows)]
+        let homes = {
+            let made_up = |end: &str| std::env::temp_dir().join(format!("Mister Cleaner-{end}"));
+            crate::win32::admin_home::Found {
+                now: Some(made_up("0123456789abcdef")),
+                before: vec![made_up("fedcba9876543210")],
+            }
+        };
+        let own = own_folders_with(
+            #[cfg(windows)]
+            &homes,
+        )
+        .unwrap();
         let program = std::env::current_exe().unwrap();
         let mut wanted = vec![program.parent().unwrap().to_path_buf()];
         wanted.extend(mcl_ipc::data_dir());
         wanted.push(std::env::temp_dir().join(mcl_ipc::FOLDER));
-        #[cfg(windows)]
-        let homes = crate::win32::admin_home::find().unwrap();
         #[cfg(windows)]
         wanted.extend(homes.all().cloned());
         for folder in wanted {
