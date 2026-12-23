@@ -155,3 +155,33 @@ fn an_empty_folder_without_a_batch_goes() {
     assert_eq!(engine.orphaned(), vec![2]);
     assert!(folder(2).join("1").exists());
 }
+
+/// A finished copy whose key is gone behind zeros: the line of its removal had arrived, and was lost.
+/// In the folder of a batch whose own first line was lost too.
+#[test]
+fn zeros_that_hide_a_removed_key_are_damage() {
+    for own_line in [true, false] {
+        let env = cut_while_saving();
+        env.fake.clone().reg_delete_key(&key(1)).expect("goes");
+        let mut all = fs::read(env.dir().join(FILE)).expect("journal");
+        if !own_line {
+            let first = all.iter().position(|b| *b == b'\n').expect("a line") + 1;
+            all[first..].fill(0);
+        }
+        all.extend([0; 700]);
+        fs::write(env.dir().join(FILE), &all).expect("journal");
+        let opened = Engine::open(env.fake.clone(), env.config());
+        assert!(
+            matches!(
+                opened,
+                Err(EngineError::Journal(JournalError::Corrupt { .. }))
+            ),
+            "{own_line}"
+        );
+        drop(opened);
+        assert_eq!(fs::read(env.dir().join(FILE)).expect("journal"), all);
+        let engine = Engine::open_damaged(env.fake.clone(), env.config());
+        assert_eq!(engine.map(|(_, r)| r.damage.len()).ok(), Some(1));
+        assert!(copy(&env, "1.key.json").exists());
+    }
+}
