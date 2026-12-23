@@ -109,6 +109,7 @@ changelog says.
   - ✅ The engine, tested against a simulated Windows (the app doesn't use it yet)
   - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal
   - ✅ The checks the Windows side must keep written as its contract, and the simulated Windows made to refuse what it must refuse: links on the way back of an undo, in a purge and in a registry path; held items for administrators only; the preview's file identity pinned
+    - ✅ The simulated Windows works from any thread, so a page whose engine has a thread of its own can be tested against it
   - ✅ The Windows side: registry, files, the engine's folder and restore points done for real, proved in the Windows 10 and Windows 7 (64- and 32-bit) test machines; services, scheduled tasks and app removal say “not supported yet” until their own steps
   - ✅ The administrators' folder it will keep its journal in: a name nobody can make first, written down where only administrators can write, kept from every program without administrator rights; not used by the app yet ([#177](https://github.com/anefzaoui/mistercleaner/issues/177))
   - ✅ Restore points on a slow disk: a point is waited for up to ten minutes, a slow read of the list no longer fails it, and the list is read on any thread, whatever COM it uses; proved in the Windows 11, Windows 10 and Windows 7 test machines ([#127](https://github.com/anefzaoui/mistercleaner/issues/127))
