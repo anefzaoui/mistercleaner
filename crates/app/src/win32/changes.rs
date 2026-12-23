@@ -1085,10 +1085,14 @@ pub(super) fn values_up_to(h: &RegKeyHandle, most: usize) -> SysResult<Listing<N
             out.odd += 1;
             continue;
         };
-        let data = bytes
-            .get(offset..offset + n)
-            .ok_or_else(|| invalid("a value's data was cut short"))?
-            .to_vec();
+        // Without data the offset leads nowhere (Windows gives -1).
+        let data = match n {
+            0 => Vec::new(),
+            _ => bytes
+                .get(offset..offset + n)
+                .ok_or_else(|| invalid("a value's data was cut short"))?
+                .to_vec(),
+        };
         out.items.push(NamedValue {
             name,
             value: RegValue { kind, data },

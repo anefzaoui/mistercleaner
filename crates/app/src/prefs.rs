@@ -32,22 +32,33 @@ pub enum Kept {
     NotYet,
 }
 
-/// How long the end of the session waits for the settings, each time Windows tells of it: it gives
-/// a window about five seconds in all, and a disk that takes longer is not waited for.
-const AT_SESSION_END: Duration = Duration::from_secs(1);
+/// How long Windows' question before the session's end waits for the settings, and how long the end
+/// itself does; a disk that takes longer is not waited for. Windows gives a window five seconds for
+/// each of the two. Both together stay under five, with time left for the word to the crash monitor
+/// that follows each: a question is to be answered soon, and what it started is written meanwhile.
+#[cfg(windows)]
+const AT_THE_QUESTION: Duration = Duration::from_secs(1);
+#[cfg(windows)]
+const AT_THE_END: Duration = Duration::from_secs(3);
 
 /// The running copy's settings, for [`session_ends`].
 static LAST_CALL: Mutex<Option<LastCall>> = Mutex::new(None);
 
-/// Windows ends the session (`true`; win32.rs): what waits to be saved is saved now, since Windows
-/// ends the process without closing the window first.
-fn session_ends(ending: bool) {
+/// Windows ends the session (win32.rs): what waits to be saved is saved now, since Windows ends the
+/// process without closing the window first.
+#[cfg(windows)]
+fn session_ends(said: crate::win32::SessionEnd) {
+    use crate::win32::SessionEnd;
+    let limit = match said {
+        SessionEnd::Asked => AT_THE_QUESTION,
+        SessionEnd::Now => AT_THE_END,
+        SessionEnd::CalledOff => return,
+    };
     let last = LAST_CALL.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if ending
-        && let Some(last) = last
-        && !last.save(AT_SESSION_END)
+    if let Some(last) = last
+        && !last.save(limit)
     {
-        tracing::warn!("the last changes to the settings weren't saved before the session's end");
+        tracing::warn!("the last changes to the settings aren't saved yet ({said:?})");
     }
 }
 

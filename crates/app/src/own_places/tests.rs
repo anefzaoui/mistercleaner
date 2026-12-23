@@ -165,6 +165,42 @@ fn this_computers_places_are_told() {
     assert!(person_changes_dir().unwrap().ends_with(PERSON_CHANGES));
 }
 
+/// The copy that runs keeps its folder without a marker too: the zip of the test version has none,
+/// and someone may unpack it in Temp and clean from there.
+#[cfg(windows)]
+#[test]
+fn the_running_copy_needs_no_marker() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+    let unpacked = root.join(r"Temp\unpacked");
+    for name in COPIES.others {
+        let at = unpacked.join(name);
+        let file = if name.contains('.') {
+            at
+        } else {
+            at.join("x.txt")
+        };
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, b"x").unwrap();
+    }
+    std::fs::write(root.join(r"Temp\theirs.tmp"), b"x").unwrap();
+    let ini = "[A *]\nLangSecRef=3021\nFileKey1=%AppData%\\Temp|*|RECURSE\n";
+    let items = mcl_cleaners::winapp2::parse("t.ini", ini).items;
+    let env = mcl_cleaners::Env::new().with("AppData", root.display().to_string());
+    let listed = |program: PathBuf| {
+        let mut t = told(&root, false);
+        t.program = Ok(program);
+        let own = t.places().unwrap().own_folders().unwrap();
+        let nothing = mcl_cleaners::NoRegistry;
+        let options = Default::default();
+        let found = mcl_cleaners::analyze(&[&items[0]], &env, &nothing, &own, &options).unwrap();
+        found.items[0].targets.len()
+    };
+    assert_eq!(listed(unpacked), 1);
+    // The same files, when the program runs from elsewhere.
+    assert_eq!(listed(root.join("Program")), 1 + COPIES.others.len());
+}
+
 /// Analyze over the whole made-up computer finds the other programs' files and nothing in any of
 /// the places, by their own path, through a junction, a short name or a second name of a file, nor in a
 /// second copy's data folder.

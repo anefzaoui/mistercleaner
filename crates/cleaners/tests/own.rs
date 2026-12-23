@@ -787,6 +787,39 @@ fn a_false_marker_keeps_only_the_names_of_a_copy() {
     );
 }
 
+/// A marker that is a link: the program follows it and runs as a portable copy, so it counts. (A
+/// junction here, as a link to a file needs a right to be made; both are reparse points.)
+#[test]
+fn a_marker_that_is_a_link_counts() {
+    let f = Fixture::new();
+    unpack(&f, r"Local\Temp\MC");
+    let marker = f.at(r"Local\Temp\MC\ours.portable");
+    fs::remove_file(&marker).unwrap();
+    let elsewhere = f.at("Elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    junction(&marker, &elsewhere);
+    assert_eq!(listed(&analyze_temp(&f, ALL_OF_TEMP)), [] as [PathBuf; 0]);
+}
+
+/// Copies in one tree, one below the other and one in the other's `data`: each keeps its own.
+#[test]
+fn copies_inside_one_another_each_keep_their_own() {
+    let f = Fixture::new();
+    unpack(&f, r"Local\Temp\A");
+    unpack(&f, r"Local\Temp\A\data\B");
+    unpack(&f, r"Local\Temp\A\sub\C");
+    f.file(r"Local\Temp\A\data\B\my notes.txt", 1);
+    let beside_a = f.file(r"Local\Temp\A\my notes.txt", 1);
+    let beside_c = f.file(r"Local\Temp\A\sub\C\my notes.txt", 1);
+    let a = analyze_temp(&f, ALL_OF_TEMP);
+    assert_eq!(listed(&a), [beside_a, beside_c]);
+    let plan = a.plan(&NoRegistry).unwrap();
+    assert_eq!(plan.targets.len(), 2);
+    for kept in [r"A\data", r"A\sub\C\data"] {
+        assert!(plan.own.contains(&f.at(r"Local\Temp").join(kept)), "{kept}");
+    }
+}
+
 /// A copy that came after the list was made: what was listed of it stays.
 #[test]
 fn the_plan_leaves_out_a_copy_that_came_since() {
