@@ -631,6 +631,7 @@ The app's own files:
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
 | `win32/apps.rs` | part of `win32.rs`'s module, in a file of its own: this account's Store apps (#30), from WinRT's `PackageManager`, only read. Its factory is looked up in combase.dll at run time, so that the app still starts on Windows 7, which has no WinRT: windows-rs's own constructors would import it |
 | `win32/own.rs` | part of `win32.rs`'s module, in a file of its own: the one way the app starts its own helpers (#124), and its tests |
+| `own_places.rs` | every place Mister Cleaner keeps something of its own in, one list for Analyze and the change engine (#19) |
 | `win32/admin_home.rs` | part of `win32.rs`'s module, in a file of its own: the administrators' folder (#177), and its tests |
 
 Outside `win32.rs` (with the files in `win32/`, parts of its module) the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
@@ -982,10 +983,14 @@ so instead.
 by the definitions. `analyze` takes them as an argument of their own, `OwnFolders`, which can't be
 made without the program's folder and has no default; a folder that isn't a full path, or that
 passes through a link that can't be followed, refuses the whole analysis (`NotProtected`) rather than
-leaving it unprotected, and the page shows which folder and why. The app hands over (`account.rs` `own_folders`) its program's folder, the
-data folder, the administrators' folders (the earlier ones too), the places used when the data
-folder can't be written, and the folder of a log that had to go elsewhere. What makes the comparison
-hold:
+leaving it unprotected, and the page shows which folder and why. The app hands over one list
+(`own_places.rs`), which the change engine takes too as the paths it never touches, checked again
+right before each file goes: the program's folder; the data folder, and each place another copy of
+this account's could have one (portable, installed, started as administrator); the administrators'
+folders (the earlier ones too); the change engine's folder for the person's own changes; the places
+used when the data folder can't be written; and the folder of a log that had to go elsewhere. A place
+that can't be told is an error, never a shorter list. When the names of the administrators' folders
+can't be read, the whole `%ProgramData%` is on the list. What makes the comparison hold:
 
 - each own folder counts as it was given and by its real path. One that can't say its real path
   keeps its name under the real path of the nearest folder above it that can: it isn't there yet,
