@@ -452,7 +452,7 @@ pub struct Preview {
     kind: BatchKind,
     run: Option<u64>,
     at_once: bool,
-    sets: Vec<sets::SetOf>,
+    sets: BTreeMap<u32, sets::SetOf>,
     /// The first and last change of each run of files known as databases.
     databases: Vec<(u32, u32)>,
     /// How many changes to files didn't fit.
@@ -566,12 +566,11 @@ impl Preview {
 
     /// Whether nothing of `seq`'s set was left where it was, given the changes made.
     fn whole(&self, seq: u32, done: &[u32]) -> bool {
-        let Some(set) = self.set_of(seq) else {
+        let Some(set) = self.set_at(seq) else {
             return true;
         };
-        self.items
+        self.items[self.items_of(set.first, set.last)]
             .iter()
-            .filter(|i| self.set_of(i.seq) == Some(set))
             .all(|i| {
                 matches!(i.action, Action::Missing | Action::AlreadyDone) || done.contains(&i.seq)
             })
@@ -1321,7 +1320,7 @@ impl<S: System> Engine<S> {
             kind: BatchKind::default(),
             run: None,
             at_once: false,
-            sets: Vec::new(),
+            sets: BTreeMap::new(),
             databases: Vec::new(),
             rest,
         })

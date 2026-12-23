@@ -1013,3 +1013,27 @@ fn whatever_the_caller_got_wrong_for_one_keeps_all_of_it() {
         }
     }
 }
+
+/// Thousands of sets in one clean: each is found by its number, not by going through all of them.
+#[test]
+fn many_sets_dont_take_long() {
+    let env = Env::new();
+    env.fake.put_dir(&p(r"D:\Junk"));
+    let mut changes = Vec::new();
+    for n in 1..=9_000 {
+        env.fake.put_file(&at(&n.to_string()), 1);
+        changes.push(Change::Clean {
+            path: at(&n.to_string()),
+            root: p(r"D:\Junk"),
+        });
+    }
+    let engine = env.open();
+    let mut preview = engine.preview("Test", changes);
+    let begun = std::time::Instant::now();
+    for first in (1..=9_000).step_by(3) {
+        preview = preview.together(first, first + 2);
+    }
+    // Some milliseconds; going through all files for each set took over a hundred times as long.
+    let took = begun.elapsed();
+    assert!(took < Duration::from_secs(2), "{took:?}");
+}

@@ -46,50 +46,61 @@ impl Preview {
     /// What else belongs to it is told by [`Preview::belongs`], and what keeps its program away while
     /// it goes by [`Preview::held_by`].
     pub fn together(mut self, first: u32, last: u32) -> Preview {
-        let of_set = |i: &&mut PreviewItem| (first..=last).contains(&i.seq);
-        if self.rest > 0
-            && self.items.iter_mut().filter(of_set).count() < (last - first + 1) as usize
-        {
-            for item in self.items.iter_mut().filter(of_set) {
+        let of_set = self.items_of(first, last);
+        if self.rest > 0 && of_set.len() < (last - first + 1) as usize {
+            for item in &mut self.items[of_set.clone()] {
                 if item.action == Action::Apply {
                     item.action = Action::Refused(Refusal::NoRoom);
                     self.rest += 1;
                 }
             }
         }
-        for item in self.items.iter_mut().filter(of_set) {
+        for item in &mut self.items[of_set] {
             let file = matches!(item.change, Change::Clean { .. })
                 && item.seen.is_none_or(|s| s.kind == EntryKind::File);
             if item.action == Action::Apply && !file {
                 item.action = Action::Refused(Refusal::NotAFile);
             }
         }
-        self.sets.push(SetOf {
+        self.keep_whole(first, last);
+        let set = SetOf {
             first,
             last,
             names: Vec::new(),
             hold: None,
-        });
-        self.keep_sets_whole();
+        };
+        self.sets.insert(first, set);
         self
+    }
+
+    /// Where the items of these changes are: a list has them in the order of their numbers.
+    pub(super) fn items_of(&self, first: u32, last: u32) -> std::ops::Range<usize> {
+        let start = self.items.partition_point(|i| i.seq < first);
+        start..self.items.partition_point(|i| i.seq <= last).max(start)
     }
 
     /// Where one of a set stays, by now, all of it does.
     pub(super) fn keep_sets_whole(&mut self) {
-        for set in &self.sets {
-            let of_set = |i: &&mut PreviewItem| (set.first..=set.last).contains(&i.seq);
-            let stays = self.items.iter_mut().filter(of_set).find_map(|i| {
-                let left = i.left().or(match &i.action {
-                    Action::Refused(r) => Some(r.into()),
-                    _ => None,
-                })?;
-                Some((i.seq, left))
-            });
-            let Some((seq, left)) = stays else { continue };
-            for item in self.items.iter_mut().filter(of_set) {
-                if item.action == Action::Apply {
-                    item.action = Action::Refused(Refusal::OfSet(seq, left));
-                }
+        let sets: Vec<(u32, u32)> = self.sets.values().map(|s| (s.first, s.last)).collect();
+        for (first, last) in sets {
+            self.keep_whole(first, last);
+        }
+    }
+
+    fn keep_whole(&mut self, first: u32, last: u32) {
+        let of_set = self.items_of(first, last);
+        let items = &mut self.items[of_set];
+        let stays = items.iter().find_map(|i| {
+            let left = i.left().or(match &i.action {
+                Action::Refused(r) => Some(r.into()),
+                _ => None,
+            })?;
+            Some((i.seq, left))
+        });
+        let Some((seq, left)) = stays else { return };
+        for item in items {
+            if item.action == Action::Apply {
+                item.action = Action::Refused(Refusal::OfSet(seq, left));
             }
         }
     }
@@ -100,7 +111,7 @@ impl Preview {
     /// go, and doesn't come back, `force` or not. Kept in the journal. A database whose names weren't
     /// told stays ([`Preview::known_database`]).
     pub fn belongs(mut self, first: u32, names: Vec<Names>) -> Preview {
-        if let Some(set) = self.sets.iter_mut().find(|s| s.first == first) {
+        if let Some(set) = self.sets.get_mut(&first) {
             set.names = names;
         }
         self
@@ -115,14 +126,15 @@ impl Preview {
         first: u32,
         hold: impl Fn() -> Result<Box<dyn Any>, Left> + Send + Sync + 'static,
     ) -> Preview {
-        if let Some(set) = self.sets.iter_mut().find(|s| s.first == first) {
+        if let Some(set) = self.sets.get_mut(&first) {
             set.hold = Some(Hold(Arc::new(hold)));
         }
         self
     }
 
-    fn set_at(&self, seq: u32) -> Option<&SetOf> {
-        self.sets.iter().find(|s| (s.first..=s.last).contains(&seq))
+    pub(super) fn set_at(&self, seq: u32) -> Option<&SetOf> {
+        let (_, set) = self.sets.range(..=seq).next_back()?;
+        (seq <= set.last).then_some(set)
     }
 
     /// The first change of the set `seq` belongs to.
@@ -144,10 +156,11 @@ impl Preview {
     /// Writes into a step what its undo needs to know of its set.
     pub(super) fn tell_set(&self, seq: u32, step: &mut Step) {
         let Some(set) = self.set_at(seq) else { return };
-        let members: Vec<u32> = self
-            .to_apply()
+        // All of its files go, or none: which there are is known by now.
+        let items = self.items[self.items_of(set.first, set.last)].iter();
+        let members: Vec<u32> = items
+            .filter(|i| i.action == Action::Apply)
             .map(|i| i.seq)
-            .filter(|seq| self.set_of(*seq) == Some(set.first))
             .collect();
         if members.first() == Some(&seq) {
             step.belongs.clone_from(&set.names);
@@ -435,10 +448,12 @@ impl<S: System> Engine<S> {
 
     /// The changes of a set, in the order they went.
     fn steps_of(&self, batch: u64, set: u32) -> impl Iterator<Item = &StepView> {
+        // A set is called by its first change, and its changes follow each other.
         let steps = self.batches.get(&batch).into_iter();
         steps
-            .flat_map(|b| b.steps.values())
-            .filter(move |s| s.step.set == Some(set))
+            .flat_map(move |b| b.steps.range(set..))
+            .map(|(_, s)| s)
+            .take_while(move |s| s.step.set == Some(set))
     }
 
     /// Whether the journal has all of the set.
