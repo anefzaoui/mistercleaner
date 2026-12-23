@@ -817,3 +817,29 @@ fn a_file_that_only_looks_old_is_left() {
     let report = engine.run(&preview, &mut yes).expect("batch runs");
     assert_eq!(report.done, vec![1, 2], "{report:?}");
 }
+
+/// The cleaned folder itself was removed since: its files come back all the same, with it.
+#[test]
+fn files_come_back_when_their_folder_is_gone() {
+    let w = World::new();
+    let root = w.work().join("App").join("Cache");
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    let files = [root.join("1.tmp"), root.join("sub").join("2.tmp")];
+    for file in &files {
+        std::fs::write(file, b"content").unwrap();
+    }
+    let clean = |path: &PathBuf| Change::Clean {
+        path: path.clone(),
+        root: root.clone(),
+    };
+    let mut engine = open(&w);
+    let preview = engine.preview("Test", files.iter().map(clean).collect());
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1, 2], "{report:?}");
+    std::fs::remove_dir_all(w.work().join("App")).unwrap();
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    for file in &files {
+        assert_eq!(std::fs::read(file).unwrap(), b"content");
+    }
+}

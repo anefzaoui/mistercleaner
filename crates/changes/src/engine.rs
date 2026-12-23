@@ -1519,14 +1519,19 @@ impl<S: System> Engine<S> {
             }
         }
         if let Some(root) = root {
-            // By identity. Only when neither is there (the undo of a root's own removal) is a
-            // folder spelled as its root taken to be it: two spellings that read the same can
-            // name two folders (`\\?\D:\Cache.` and `D:\Cache`).
+            // By identity. Only when neither is there is the text asked: a folder spelled as its
+            // root is it (the undo of the root's own removal), and what is written below it is in
+            // it (the undo of a clean whose folder was removed since). Two spellings that read
+            // the same can name two folders (`\\?\D:\Cache.` and `D:\Cache`).
             let in_root = match ids.get(&self.sys, root) {
                 Ok(Some(r)) => {
                     target.is_some_and(|t| t.key() == r.key()) || above.contains(&r.key())
                 }
-                Ok(None) => target.is_none() && protect::normal(path) == protect::normal(root),
+                Ok(None) => {
+                    target.is_none()
+                        && (protect::normal(path) == protect::normal(root)
+                            || self.below_a_missing(root, path, &above, ids))
+                }
                 Err(_) => false,
             };
             if !in_root {
@@ -1543,6 +1548,25 @@ impl<S: System> Engine<S> {
             above,
             parent,
         })
+    }
+
+    /// Whether a path that isn't there lies in a root that isn't there either: it is written below it,
+    /// name for name, and the nearest folder that is there (`above`, nearest first) is above the root
+    /// too.
+    fn below_a_missing(
+        &self,
+        root: &Path,
+        path: &Path,
+        above: &[(u64, u128)],
+        ids: &mut IdCache,
+    ) -> bool {
+        let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        let mut over_root = root.ancestors().skip(1);
+        lower(path).starts_with(lower(root))
+            && above.first().is_some_and(|nearest| {
+                over_root
+                    .any(|a| matches!(ids.get(&self.sys, a), Ok(Some(id)) if id.key() == *nearest))
+            })
     }
 
     /// The checks of a preview or a batch: own folders' and exclusions' identities, read now.

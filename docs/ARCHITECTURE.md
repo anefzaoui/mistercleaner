@@ -525,7 +525,8 @@ untouched, when:
 - it is there but its file system gives no file id (FAT, exFAT, a share): nothing above could
   be checked;
 - it is on another volume than the holding area;
-- it isn't inside the root its cleaner declared (`root`, by identity);
+- it isn't inside the root its cleaner declared (`root`, by identity; when neither is there any more,
+  by the names written below it, so an undo makes a cleaned folder again that was removed since);
 - it empties a file with more than one hard link (the others would be emptied too).
 
 The file id the preview read is pinned in the change's step: a target swapped for another
