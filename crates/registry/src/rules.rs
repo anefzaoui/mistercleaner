@@ -263,13 +263,13 @@ fn application(key: &RegKey, tree: &RegTree, judge: &Judge) -> Option<Found> {
         return None;
     }
     let shown = text(value("DisplayName")?)?;
-    let uninstaller = text(value("UninstallString")?)?;
-    if !judge.starts_nothing(&uninstaller) {
+    let uninstaller = value("UninstallString")?;
+    if !judge.starts_nothing(&text(uninstaller)?) {
         return None;
     }
     let mut named: Vec<Named> = tree.values.iter().map(Named::value).collect();
     let located = value("InstallLocation").is_some_and(|v| !Named::data(v).paths.is_empty());
-    let folders = folders(&uninstaller, judge.pc);
+    let folders = folders(&Named::data(uninstaller).paths, judge.pc);
     if !located && folders.as_ref().is_none_or(Vec::is_empty) {
         return None;
     }

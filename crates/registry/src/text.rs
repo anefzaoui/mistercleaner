@@ -5,6 +5,7 @@ use mcl_changes::RegValue;
 /// The most characters a command line has; longer text names no file.
 const MOST: usize = 32_767;
 
+#[cfg(any(test, feature = "fake"))]
 /// The endings a program's file may have, for the end of its path in a line without quotes.
 const PROGRAMS: [&str; 6] = [".exe", ".com", ".bat", ".cmd", ".scr", ".msi"];
 
@@ -49,6 +50,7 @@ pub fn unquoted(s: &str) -> &str {
     inner.unwrap_or(s).trim()
 }
 
+#[cfg(any(test, feature = "fake"))]
 /// Every path the program at the start of a command line can have, as far as the text alone tells
 /// it, the shortest first: what is in quotes, or everything up to each program's ending. None when
 /// there is no telling.

@@ -5,7 +5,7 @@
 
 use mcl_changes::{NamedValue, RegValue};
 
-use crate::text::{is_clean, low, may_mean_another, program_paths, text, unquoted, within};
+use crate::text::{is_clean, low, may_mean_another, text, unquoted, within};
 use crate::{Doubt, Pc, There};
 
 /// The variables that mean the same for every account.
@@ -26,7 +26,9 @@ const FOR_ALL: [&str; 12] = [
 
 /// Folders that Windows has or may have, wherever they are, besides those named `Windows...` and
 /// `Microsoft...`.
-const OF_WINDOWS: [&str; 5] = [
+const OF_WINDOWS: [&str; 7] = [
+    "dvd maker",
+    "hyper-v",
     "internet explorer",
     "modifiablewindowsapps",
     "msbuild",
@@ -381,14 +383,14 @@ fn can_be_windows_own(path: &str) -> bool {
     })
 }
 
-/// The folders of the programs `command` can start; none when one of them is at its drive's top.
-pub(crate) fn folders(command: &str, pc: &dyn Pc) -> Option<Vec<String>> {
-    let folder = |path: &str| {
+/// The folders that `paths` are in; none when one of them is at its drive's top.
+pub(crate) fn folders(paths: &[String], pc: &dyn Pc) -> Option<Vec<String>> {
+    let folder = |path: &String| {
         let folder = crate::text::folder_of(path)?;
         // `%SystemDrive%` is a drive's top too.
         (pc.expand(folder).trim_end_matches('\\').len() > 2).then(|| folder.to_owned())
     };
-    program_paths(command).into_iter().map(folder).collect()
+    paths.iter().map(folder).collect()
 }
 
 /// The path that is all of `text`, quotes aside: none when there is more, or no telling.

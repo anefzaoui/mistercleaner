@@ -212,7 +212,12 @@ impl Pc for FakePc {
     }
 
     fn program(&self, command: &str) -> There {
-        let paths = program_paths(command);
+        let mut paths = program_paths(command);
+        let exe = format!("{command}.exe");
+        if paths.is_empty() && !command.starts_with('"') {
+            // Without a known ending all of it can be the path, and `.exe` is tried too.
+            paths = vec![command, &exe];
+        }
         let mut answers = paths.iter().map(|path| self.started(command, path));
         let sure = answers.find(|there| *there != There::Missing);
         let none = if paths.is_empty() {

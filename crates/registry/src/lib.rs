@@ -75,7 +75,8 @@ pub trait Pc {
     /// What is at a path. A folder counts as something, and so does what is kept online only.
     /// [`There::Missing`] is only what Windows surely says isn't there. Another computer, a drive
     /// that isn't plugged in, a place that can't be looked at, and text that is no whole path or
-    /// is too long are [`There::Unknown`].
+    /// is too long are [`There::Unknown`]. So is a place behind a link to another drive than the
+    /// text names: another disk may have that drive's letter today, and the text doesn't show it.
     fn at(&self, path: &str) -> There;
     /// What a command line starts, judged as [`Pc::at`] judges a path; for `rundll32` the library
     /// it is given. A line without quotes is tried with each end its program's path can have, as

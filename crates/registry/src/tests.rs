@@ -327,7 +327,6 @@ fn a_program_started_at_sign_in_that_is_gone() {
             "there",
         ),
         ("gone.exe /x", "Windows would look for it"),
-        (r"C:\Gone\a b", "no telling where the program ends"),
         ("", "empty"),
     ] {
         assert_eq!(with_value(&run, "A", RegValue::sz(command)), [], "{why}");
@@ -501,6 +500,8 @@ fn what_can_be_windows_own_isnt_ticked() {
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Common Files\System\wab32.exe",
         r"C:\Program Files\Common Files\Services\a.exe",
+        r"C:\Program Files\DVD Maker\DVDMaker.exe",
+        r"C:\Program Files\Hyper-V\a.exe",
         r"C:\ProgramData\Microsoft\Windows Defender\a.exe",
         r"C:\Users\someone\AppData\Local\Microsoft\WindowsApps\a.exe",
         r"C:\Users\someone\AppData\Local\Packages\A\a.exe",
@@ -529,6 +530,25 @@ fn the_uninstallers_folder_in_both_places() {
     let old = ("InstallLocation", RegValue::sz(r"C:\Old"));
     let data = r"C:\Program Files\Gone\data.txt";
     assert_eq!(entry(&[uninstaller(), old], &[data]), []);
+}
+
+/// The uninstaller's folder is asked for whatever the uninstaller's ending is, or without one.
+#[test]
+fn the_folder_of_an_uninstaller_with_any_ending() {
+    for uninstaller in [
+        r"C:\Apps\Tool\unins.vbs",
+        r"C:\Apps\Tool\unins",
+        r#""C:\Apps\Tool\unins" /S"#,
+        r"C:\Apps\Tool\unins.exe /S",
+    ] {
+        let values = || {
+            let old = ("InstallLocation", RegValue::sz(r"C:\Old"));
+            [("UninstallString", RegValue::sz(uninstaller)), old]
+        };
+        let tool = [r"C:\Apps\Tool\tool.exe"];
+        assert_eq!(entry(&values(), &tool), [], "{uninstaller}");
+        assert_eq!(entry(&values(), &[]).len(), 1, "{uninstaller}");
+    }
 }
 
 /// An installer keeps its uninstaller in a folder of its own, which says nothing about where the
