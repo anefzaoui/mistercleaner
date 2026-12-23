@@ -14,10 +14,12 @@ use crate::model::{
     NamedValue, PackageId, PackageInfo, PathInfo, RegKey, RegRoot, RegTree, RegValue, RegView,
     StartType, fold,
 };
+use crate::names::{Entry, Names, in_the_way};
 use crate::progress::{CancelledPoint, NoRestorePoint, RestorePointResult, RunProgress, RunStage};
 use crate::protect::{absolute, normal, within};
 use crate::system::{
-    EntryKind, ErrorKind, FileId, KeyInfo, OnDisk, RestorePoint, SysError, SysResult, System, Taken,
+    Coming, EntryKind, ErrorKind, FileId, Going, KeyInfo, OnDisk, RestorePoint, SetError, SysError,
+    SysResult, System, Taken,
 };
 
 /// The SID of the fake's current account: `HKCU` is `HKU\` this.
@@ -33,6 +35,9 @@ pub enum Op {
     ImportKey,
     FlushKey,
     Move,
+    /// The files of a set are about to be opened ([`System::take_set`], [`System::put_back_set`]): not
+    /// a change, and not in the log. From here to the end of the call no program can open one of them.
+    OpenSet,
     DeleteTree,
     DeleteFolder,
     SetService,
@@ -1033,6 +1038,76 @@ impl FakeSystem {
         Ok(())
     }
 
+    fn is_open(&self, path: &Path) -> bool {
+        let key = self.key(path);
+        let st = self.state.borrow();
+        st.files.get(&key).is_some_and(|e| e.marks.open)
+    }
+
+    /// What the real system asks of a file to clean on the handle it opens alone.
+    fn open_alone(
+        &self,
+        from: &Path,
+        seen: &OnDisk,
+        security: Option<&str>,
+        database: bool,
+    ) -> SysResult<()> {
+        verify(self, from, seen.id, false)?;
+        if self.is_open(from) {
+            return Err(SysError::new(ErrorKind::InUse, "open in another program").with_code(32));
+        }
+        let changed = |why: &str| Err(SysError::new(ErrorKind::Changed, why.to_owned()));
+        if self.look(from)? != Some(*seen) {
+            return changed("it changed since the preview");
+        }
+        if security.is_some() && self.security(from).as_deref() != security {
+            return changed("its rights changed");
+        }
+        let key = self.key(from);
+        let head = self.state.borrow().files.get(&key).map(|e| e.marks.head);
+        match head {
+            Some(Head::Database) if !database => changed("it starts like a database"),
+            Some(Head::Unreadable) if !database => {
+                let why = "its first bytes couldn't be read";
+                Err(SysError::new(ErrorKind::Other, why))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The nearest folder above `path` that is there.
+    fn nearest(&self, path: &Path) -> SysResult<FileId> {
+        path.ancestors()
+            .skip(1)
+            .find_map(|a| self.file_id(a).ok().flatten())
+            .ok_or_else(|| not_found("its folder"))
+    }
+
+    /// Nothing that belongs to a set by its name is there but its own files.
+    fn nothing_else(&self, names: &[Names], own: &[&Path]) -> Result<(), SetError> {
+        match in_the_way(names, own, |folder, below| self.entries(folder, below)) {
+            Ok(None) => Ok(()),
+            Ok(Some(found)) => Err(SetError::other(found)),
+            Err(e) => Err(SetError::at(0, e)),
+        }
+    }
+
+    /// One file of a set moved by the handle it is held with, with these rights first.
+    fn shift(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        id: FileId,
+        security: Option<&str>,
+    ) -> SysResult<()> {
+        if let Some(own) = security {
+            self.set_file_security(from, id, own)?;
+        }
+        self.check(Op::Move).map_err(|f| f.error)?;
+        let into = self.nearest(to)?;
+        self.relocate(from, to, id, into)
+    }
+
     /// Before a mutating call: an injected failure, if one is due.
     fn check(&self, op: Op) -> Result<(), Failure> {
         self.hook(op, When::Before);
@@ -1610,33 +1685,7 @@ impl System for FakeSystem {
             return Err(e);
         }
         self.check(Op::Move).map_err(|f| f.error)?;
-        verify(self, from, seen.id, false)?;
-        let key = self.key(from);
-        if self
-            .state
-            .borrow()
-            .files
-            .get(&key)
-            .is_some_and(|e| e.marks.open)
-        {
-            return Err(SysError::new(ErrorKind::InUse, "open in another program").with_code(32));
-        }
-        let changed = |why: &str| Err(SysError::new(ErrorKind::Changed, why.to_owned()));
-        if self.look(from)? != Some(*seen) {
-            return changed("it changed since the preview");
-        }
-        if security.is_some() && self.security(from).as_deref() != security {
-            return changed("its rights changed");
-        }
-        let head = self.state.borrow().files.get(&key).map(|e| e.marks.head);
-        match head {
-            Some(Head::Database) if !database => return changed("it starts like a database"),
-            Some(Head::Unreadable) if !database => {
-                let why = "its first bytes couldn't be read";
-                return Err(SysError::new(ErrorKind::Other, why));
-            }
-            _ => {}
-        }
+        self.open_alone(from, seen, security, database)?;
         let back = from
             .parent()
             .map(|p| self.file_id(p))
@@ -1660,6 +1709,126 @@ impl System for FakeSystem {
         }
         Ok(Taken::Held)
     }
+
+    fn take_set(
+        &mut self,
+        set: &[Going<'_>],
+        into: FileId,
+        names: &[Names],
+    ) -> Result<(), SetError> {
+        self.check(Op::OpenSet)
+            .map_err(|f| SetError::at(0, f.error))?;
+        for (at, g) in set.iter().enumerate() {
+            self.open_alone(g.from, g.seen, g.security, g.database)
+                .map_err(|e| SetError::at(at, e))?;
+        }
+        let own: Vec<&Path> = set.iter().map(|g| g.from).collect();
+        self.nothing_else(names, &own)?;
+        for (at, g) in set.iter().enumerate() {
+            let moved = self
+                .check(Op::Move)
+                .map_err(|f| f.error)
+                .and_then(|()| self.relocate(g.from, g.to, g.seen.id, into));
+            // How many are held, this one too when only its lock failed.
+            let held = at + usize::from(moved.is_ok());
+            let done = moved.and_then(|()| match g.lock {
+                Some(lock) => {
+                    self.set_file_security(g.to, g.seen.id, lock)?;
+                    let links = self.file_id(g.to)?.map_or(1, |id| id.links);
+                    match g.security {
+                        Some(own) if links > 1 => self.set_file_security(g.to, g.seen.id, own),
+                        _ => Ok(()),
+                    }
+                }
+                None => Ok(()),
+            });
+            if let Err(error) = done {
+                let mut failed = SetError::at(at, error);
+                for (i, g) in set[..held].iter().enumerate().rev() {
+                    if self
+                        .shift(g.to, g.from, g.seen.id, g.lock.and(g.security))
+                        .is_err()
+                    {
+                        failed.apart.insert(0, i);
+                    }
+                }
+                return Err(failed);
+            }
+        }
+        Ok(())
+    }
+
+    fn put_back_set(
+        &mut self,
+        set: &[Coming<'_>],
+        names: &[Names],
+        own: &[PathBuf],
+    ) -> Result<(), SetError> {
+        self.check(Op::OpenSet)
+            .map_err(|f| SetError::at(0, f.error))?;
+        for (at, c) in set.iter().enumerate() {
+            let failed = |e| SetError::at(at, e);
+            verify(self, c.from, c.id, false).map_err(failed)?;
+            if self.is_open(c.from) {
+                let why = "open in another program";
+                return Err(failed(SysError::new(ErrorKind::InUse, why).with_code(32)));
+            }
+            if self.path_info(c.to).map_err(failed)?.is_some() {
+                let why = "its place is taken";
+                return Err(failed(SysError::new(ErrorKind::AlreadyExists, why)));
+            }
+            let nearest = self.nearest(c.to).map_err(failed)?;
+            if !nearest.same(&c.into) {
+                let why = "its folder isn't the one checked";
+                return Err(failed(SysError::new(ErrorKind::Changed, why)));
+            }
+        }
+        let own: Vec<&Path> = own
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(set.iter().map(|c| c.to))
+            .collect();
+        self.nothing_else(names, &own)?;
+        for (at, c) in set.iter().enumerate() {
+            if let Err(error) = self.shift(c.from, c.to, c.id, c.security) {
+                let mut failed = SetError::at(at, error);
+                for (i, c) in set[..at].iter().enumerate().rev() {
+                    let again = self.shift(c.to, c.from, c.id, None).and_then(|()| {
+                        // The rights are tried again at the next start.
+                        if let Some(lock) = c.lock {
+                            let _ = self.set_file_security(c.from, c.id, lock);
+                        }
+                        Ok(())
+                    });
+                    if again.is_err() {
+                        failed.apart.insert(0, i);
+                    }
+                }
+                return Err(failed);
+            }
+        }
+        Ok(())
+    }
+
+    fn entries(&self, folder: &Path, below: bool) -> SysResult<Vec<Entry>> {
+        if let Some(e) = invalid_path(folder) {
+            return Err(e);
+        }
+        if self.link_on_path(folder)?.is_some() {
+            return Err(SysError::new(ErrorKind::Changed, "a link is on the path"));
+        }
+        let top = self.key(folder);
+        let st = self.state.borrow();
+        let inside = st.files.iter().filter_map(|(key, e)| {
+            let rest = key.strip_prefix(&top)?.strip_prefix('\\')?;
+            (below || !rest.contains('\\')).then(|| Entry {
+                path: folder.join(rest),
+                folder: e.info.dir && !e.reparse,
+            })
+        });
+        Ok(inside.collect())
+    }
+
     fn delete_empty_folder(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
         self.check(Op::DeleteFolder).map_err(|f| f.error)?;
         if !self.folder_is_empty(path, expected)? {

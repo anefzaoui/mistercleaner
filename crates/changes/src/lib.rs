@@ -108,6 +108,7 @@ pub mod fake;
 mod hives;
 pub mod journal;
 mod model;
+mod names;
 mod progress;
 mod protect;
 mod system;
@@ -128,8 +129,9 @@ pub use model::{
     PackageKind, PathInfo, RegKey, RegRoot, RegTree, RegValue, RegView, StartType, State, Undo,
     size,
 };
+pub use names::{Entry, Named, Names, in_the_way};
 pub use progress::{CancelledPoint, NoRestorePoint, RestorePointResult, RunProgress, RunStage};
 pub use system::{
-    EntryKind, ErrorKind, FileId, HELD_SECURITY, KeyInfo, OnDisk, RestorePoint, SysError,
-    SysResult, System, Taken,
+    Coming, EntryKind, ErrorKind, FileId, Going, HELD_SECURITY, KeyInfo, OnDisk, RestorePoint,
+    SetError, SysError, SysResult, System, Taken,
 };

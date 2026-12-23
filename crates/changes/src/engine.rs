@@ -22,6 +22,8 @@ use crate::system::{
     EntryKind, ErrorKind, FileId, HELD_SECURITY, OnDisk, SysError, SysResult, System, Taken,
 };
 
+mod sets;
+
 /// The holding area's folder in the engine's folder.
 pub const HOLDING: &str = "holding";
 
@@ -159,6 +161,8 @@ pub enum Refusal {
     Personal,
     /// The rest of its set doesn't fit into this batch ([`MOST_FILES`]): it waits with it.
     NoRoom,
+    /// Another file of its set stays (its change, and why): all of the set does.
+    OfSet(u32, Left),
     /// Its path couldn't be checked (the system's answer).
     Unchecked(String),
     /// A Store app Windows or other apps rely on, or that may be one.
@@ -219,6 +223,7 @@ impl From<&Refusal> for Left {
             Refusal::ReadOnly => Left::ReadOnly,
             Refusal::Cloud => Left::Cloud,
             Refusal::Needed => Left::Needed,
+            Refusal::OfSet(_, left) => *left,
             _ => Left::Refused,
         }
     }
@@ -267,6 +272,7 @@ impl fmt::Display for Refusal {
             ),
             Refusal::Cloud => f.write_str("the file is kept in the cloud"),
             Refusal::NoRoom => f.write_str("there is no room for all of its files: the next clean"),
+            Refusal::OfSet(seq, _) => write!(f, "change {seq}, which belongs to it, stays"),
             Refusal::OtherVolume => {
                 f.write_str("it is on another drive than Mister Cleaner's holding area")
             }
@@ -440,8 +446,7 @@ pub struct Preview {
     kind: BatchKind,
     run: Option<u64>,
     at_once: bool,
-    /// The first and last change of each set.
-    sets: Vec<(u32, u32)>,
+    sets: Vec<sets::SetOf>,
     /// The first and last change of each run of files known as databases.
     databases: Vec<(u32, u32)>,
     /// How many changes to files didn't fit.
@@ -488,29 +493,11 @@ impl Preview {
         self
     }
 
-    /// The same preview, its changes `first` to `last` one set: they are never split by a stop,
-    /// and none is deleted for good before all of them are held. When one of them didn't fit, all
-    /// wait for the next clean.
-    pub fn together(mut self, first: u32, last: u32) -> Preview {
-        let of_set = |i: &&mut PreviewItem| (first..=last).contains(&i.seq);
-        if self.rest > 0
-            && self.items.iter_mut().filter(of_set).count() < (last - first + 1) as usize
-        {
-            for item in self.items.iter_mut().filter(of_set) {
-                if item.action == Action::Apply {
-                    item.action = Action::Refused(Refusal::NoRoom);
-                    self.rest += 1;
-                }
-            }
-        }
-        self.sets.push((first, last));
-        self
-    }
-
     /// The same preview, the files of its changes `first` to `last` known as a database with all that
     /// belongs to it ([`Preview::together`] keeps them together). Any other file to clean that starts
     /// like a database when it is to be moved is left, also one in a set: it was none when it was
-    /// sorted, and what belongs to it may stay behind.
+    /// sorted, and what belongs to it may stay behind. One known as a database stays too, as long as
+    /// what else belongs to it isn't told ([`Preview::belongs`]).
     pub fn known_database(mut self, first: u32, last: u32) -> Preview {
         self.databases.push((first, last));
         self
@@ -520,14 +507,6 @@ impl Preview {
         self.databases
             .iter()
             .any(|(first, last)| (*first..=*last).contains(&seq))
-    }
-
-    /// The first change of the set `seq` belongs to.
-    fn set_of(&self, seq: u32) -> Option<u32> {
-        self.sets
-            .iter()
-            .find(|(first, last)| (*first..=*last).contains(&seq))
-            .map(|(first, _)| *first)
     }
 
     /// Its changes to make in chunks of [`CHUNK`], one longer where a set would be split. An app is
@@ -668,7 +647,8 @@ pub struct BatchReport {
     /// Those of `done` whose file or folder is deleted for good already ([`Preview::deleting_at_once`]).
     pub deleted: Vec<u32>,
     /// Apps Windows hadn't said it removed in time, with what is known: it may still do it
-    /// ([`Engine::settle_apps`]).
+    /// ([`Engine::settle_apps`]). And the files of a set that is in two halves, as one of them could
+    /// neither move nor go back: the next start makes it whole.
     pub unknown: Vec<(u32, String)>,
 }
 
@@ -784,6 +764,10 @@ pub enum UndoError {
     Refused(Refusal),
     /// Changed since by something else (what the system shows now); undo with `force`.
     Drifted(String),
+    /// It goes back only with all files of its set, and this is in the way: at the place of one of
+    /// them, or beside them with a name that belongs to them (a database its program made since).
+    /// Nothing was done, `force` or not.
+    InTheWay(String),
     /// Its undo is in progress or its outcome unknown until the engine opens again.
     Pending,
     /// It was made for another account, which has to undo it itself.
@@ -816,6 +800,11 @@ impl fmt::Display for UndoError {
             }
             UndoError::Refused(r) => write!(f, "not put back: {r}"),
             UndoError::Drifted(now) => write!(f, "it was changed since (now {now})"),
+            UndoError::InTheWay(what) => write!(
+                f,
+                "not put back: files that belong together go back only all at once, and this is in \
+                 the way: {what}"
+            ),
             UndoError::Pending => f.write_str("its outcome is known only after a restart"),
             UndoError::OtherAccount => f.write_str("it belongs to another account"),
             UndoError::HoldingMissing(what) => write!(f, "its saved copy is gone: {what}"),
@@ -1686,7 +1675,7 @@ impl<S: System> Engine<S> {
             let before_chunk = report.done.len();
             let mut before = Vec::new();
             let mut steps = Vec::new();
-            for item in chunk {
+            for item in &chunk {
                 let seq = item.seq;
                 let pos = (batch, seq);
                 let leaves = item.change.goes_on();
@@ -1727,13 +1716,18 @@ impl<S: System> Engine<S> {
                     }
                     Ok(_) => {}
                 }
+                if let Some(reason) = preview.not_told(seq) {
+                    before.push(self.skipped(pos, reason, left(Left::Refused), &mut report));
+                    continue;
+                }
                 match self.prepare(batch, item, preview.set_of(seq)) {
                     // Its undo couldn't be saved whole: left as it is, the batch goes on.
                     Err(Prep::Skip(why, reason)) => {
                         tracing::warn!(batch, seq, "change skipped: its undo couldn't be saved");
                         before.push(self.skipped(pos, reason, left(why), &mut report));
                     }
-                    Ok(step) => {
+                    Ok(mut step) => {
+                        preview.tell_set(seq, &mut step);
                         let time = self.now();
                         before.push(Record::Intent {
                             batch,
@@ -1749,6 +1743,7 @@ impl<S: System> Engine<S> {
                     }
                 }
             }
+            self.leave_broken_sets(batch, preview, &chunk, &mut before, &mut steps, &mut report);
             // 2. Their intents reach the disk before any of them is made.
             self.append_all(before)?;
             // 3. Made in order; their outcomes reach the disk together.
@@ -1761,7 +1756,13 @@ impl<S: System> Engine<S> {
                 .collect();
             let mut failed: Option<(u32, String)> = None;
             let mut in_set = None;
+            let mut sets = preview.sets_in(&steps);
+            let mut dealt_with_sets = HashSet::new();
             for (seq, step, seen) in steps {
+                // Gone or left with the first of its set.
+                if step.set.is_some_and(|set| dealt_with_sets.contains(&set)) {
+                    continue;
+                }
                 let pos = (batch, seq);
                 let time = self.now();
                 // Between two changes, never inside a set.
@@ -1775,6 +1776,14 @@ impl<S: System> Engine<S> {
                 if let Some((at, _)) = &failed {
                     let reason = format!("not made: the batch stopped at change {at}");
                     after.push(self.skipped(pos, reason, None, &mut report));
+                    continue;
+                }
+                if let Some((set, all)) = step.set.and_then(|s| Some((s, sets.remove(&s)?))) {
+                    dealt_with_sets.insert(set);
+                    let (records, halt) =
+                        self.take_set(batch, &all, preview, &guard, progress, &mut report);
+                    after.extend(records);
+                    failed = halt;
                     continue;
                 }
                 let _one = progress.one();
@@ -2087,6 +2096,8 @@ impl<S: System> Engine<S> {
             id: item.id,
             security: None,
             set,
+            members: None,
+            belongs: Vec::new(),
         };
         match &item.change {
             Change::SetValue { key, .. } => {
@@ -2741,6 +2752,7 @@ impl<S: System> Engine<S> {
         let mut recovery = Recovery::default();
         self.settle_doubtful(&mut recovery)?;
         self.go_on_with_sets()?;
+        let open_sets = self.settle_sets(&mut recovery)?;
         let this = &*self;
         let cut: Vec<(u64, u32, Status, Step)> = this
             .batches
@@ -2752,12 +2764,16 @@ impl<S: System> Engine<S> {
                         matches!(
                             s.status,
                             Status::Pending | Status::Undoing | Status::Purging
-                        ) && !match b.account {
-                            // Whose it was isn't known: only an account's own registry can't be
-                            // told by looking.
-                            None => s.status != Status::Purging && per_account(&s.step),
-                            Some(_) => this.foreign(b, &s.step, s.status == Status::Purging),
-                        }
+                        ) && !s
+                            .step
+                            .set
+                            .is_some_and(|set| open_sets.contains(&(b.id, set)))
+                            && !match b.account {
+                                // Whose it was isn't known: only an account's own registry can't be
+                                // told by looking.
+                                None => s.status != Status::Purging && per_account(&s.step),
+                                Some(_) => this.foreign(b, &s.step, s.status == Status::Purging),
+                            }
                     })
                     .map(|s| (b.id, s.seq, s.status.clone(), s.step.clone()))
             })
@@ -2921,13 +2937,6 @@ impl<S: System> Engine<S> {
             Status::Pending | Status::Undoing => return Err(UndoError::Pending),
         };
         let step = &view.step;
-        // Half a database, beside the one its program made since.
-        let set_gone = |s: &StepView| {
-            s.step.set == step.set && matches!(s.status, Status::Purging | Status::Purged)
-        };
-        if step.set.is_some() && self.batches[&batch].steps.values().any(set_gone) {
-            return Err(UndoError::Purged);
-        }
         let undo = step.change.undo(&step.old);
         if !undo.is_automatic() {
             return Err(UndoError::NotUndoable(undo));
@@ -3014,11 +3023,26 @@ impl<S: System> Engine<S> {
         let mut results: Vec<Option<UndoError>> = Vec::with_capacity(chunk.len());
         let mut plans = Vec::new();
         let mut intents = Vec::new();
+        // Each set is asked about once, for all its files.
+        let mut ways: HashMap<(u64, u32), Result<sets::WayBack, UndoError>> = HashMap::new();
         for (i, &(batch, seq)) in chunk.iter().enumerate() {
-            match self.undo_check(batch, seq, options, standing, &guards[&batch]) {
+            let guard = &guards[&batch];
+            let plan = match self.in_set(batch, seq) {
+                None => self.undo_check(batch, seq, options, standing, guard),
+                Some(set) => ways
+                    .entry((batch, set))
+                    .or_insert_with(|| self.way_back((batch, set), options, standing, guard))
+                    .as_ref()
+                    .map(|way| UndoPlan::Set(way.part(set, seq)))
+                    .map_err(UndoError::clone),
+            };
+            match plan {
                 Ok(plan) => {
                     let time = self.now();
-                    intents.push(Record::UndoIntent { batch, seq, time });
+                    // One of a set that lies at its place already has nothing to be undone.
+                    if !matches!(&plan, UndoPlan::Set(part) if !part.held) {
+                        intents.push(Record::UndoIntent { batch, seq, time });
+                    }
                     plans.push((i, plan));
                     results.push(None);
                 }
@@ -3032,11 +3056,45 @@ impl<S: System> Engine<S> {
         } else {
             let mut after = Vec::new();
             let mut undone = Vec::new();
+            // How each set's way back ended; with `true`, it is in two halves.
+            let mut ended: HashMap<(u64, u32), Result<(), (UndoError, bool)>> = HashMap::new();
             for (i, plan) in plans {
                 let _one = progress.one();
                 let (batch, seq) = chunk[i];
                 let mut partial = false;
                 let result = match plan {
+                    UndoPlan::Set(sets::Part { set, held, whole }) => {
+                        // All of it goes back with the first, and the others are told.
+                        let end = match (ended.get(&(batch, set)), ways.remove(&(batch, set))) {
+                            (None, Some(Ok(way))) => {
+                                let end = match self.bring_back(batch, &way, &guards[&batch]) {
+                                    Ok(()) => Ok(()),
+                                    Err(sets::NotBack::Held(e, locks)) => {
+                                        after.extend(locks);
+                                        Err((e, false))
+                                    }
+                                    Err(sets::NotBack::Apart(e)) => Err((e, true)),
+                                };
+                                ended.insert((batch, set), end.clone());
+                                end
+                            }
+                            (Some(end), _) => end.clone(),
+                            (None, _) => Err((UndoError::Pending, true)),
+                        };
+                        match end {
+                            Ok(()) => Ok(()),
+                            Err((e, false)) if held => {
+                                // Still a part of a set, which no deletion takes.
+                                partial = !whole;
+                                Err(e)
+                            }
+                            // Its undo stays open: the next start makes it whole.
+                            Err((e, _)) => {
+                                results[i] = Some(e);
+                                continue;
+                            }
+                        }
+                    }
                     UndoPlan::AlreadyBefore => Ok(()),
                     UndoPlan::Revert(step, tree, over) => {
                         let guard = &guards[&batch];
@@ -3357,6 +3415,12 @@ impl<S: System> Engine<S> {
         report: &mut UndoReport,
         progress: &RunProgress,
     ) {
+        // A set goes back whole, also when one of its files was asked for.
+        let whole = self.whole_sets(list);
+        if whole.len() != list.len() {
+            progress.count_from_0(whole.len());
+        }
+        let list = &whole[..];
         let mut standing = TargetIndex::default();
         for b in self.batches.values() {
             for s in b.steps.values() {
@@ -3375,23 +3439,36 @@ impl<S: System> Engine<S> {
             let step = engine.step(batch, seq);
             step.is_some_and(|s| s.step.change.removes_app())
         };
+        let target = |engine: &Self, (batch, seq): (u64, u32)| {
+            let step = engine.step(batch, seq);
+            step.map(|s| s.step.change.target(&engine.hives))
+        };
         for (i, &(batch, seq)) in list.iter().enumerate() {
-            let target = self
-                .step(batch, seq)
-                .map(|s| s.step.change.target(&self.hives));
-            let clash = target
-                .as_ref()
-                .is_some_and(|t| in_chunk.find(t, (0, 0)).is_some());
+            let set = |&(b, s): &(u64, u32)| Some((b, self.in_set(b, s)?));
+            let here = set(&list[i]);
+            // Inside a set nothing is split: what a chunk can't hold is asked of all of it at its first.
+            let inside = i > start && here.is_some() && here == set(&list[i - 1]);
+            let together = 1 + match here {
+                Some(_) if !inside => list[i + 1..]
+                    .iter()
+                    .take_while(|at| set(at) == here)
+                    .count(),
+                _ => 0,
+            };
+            let clash = !inside
+                && list[i..i + together].iter().any(|at| {
+                    target(self, *at).is_some_and(|t| in_chunk.find(&t, (0, 0)).is_some())
+                });
             let alone = i > start && (app(self, list[i]) || app(self, list[i - 1]));
-            if i > start && (clash || alone || i - start == CHUNK) {
+            if i > start && (clash || alone || !inside && i - start >= CHUNK) {
                 if !self.undo_or_stop(list, start..i, options, &mut standing, report, progress) {
                     return;
                 }
                 start = i;
                 in_chunk = TargetIndex::default();
             }
-            if let Some(t) = &target {
-                in_chunk.insert(t, (batch, seq));
+            if let Some(t) = target(self, (batch, seq)) {
+                in_chunk.insert(&t, (batch, seq));
             }
         }
         if start < list.len() {
@@ -4119,6 +4196,8 @@ enum UndoPlan {
     /// Write the old state back (with the key's export for a key removal); with `true`, over
     /// whatever is there.
     Revert(Box<Step>, Option<RegTree>, bool),
+    /// A file of a set, which goes back whole.
+    Set(sets::Part),
 }
 
 /// The real key the system is handed ([`Hives::real`]); a merged view has none (and was

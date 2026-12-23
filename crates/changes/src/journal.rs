@@ -46,7 +46,7 @@ use crate::system::RestorePoint;
 
 /// The journal's format; a journal of a newer format is opened by nothing older, and one of an
 /// older one (none was released) by nothing.
-pub const FORMAT: u32 = 4;
+pub const FORMAT: u32 = 5;
 /// The journal's file name in the engine's folder.
 pub const FILE: &str = "journal.jsonl";
 /// The file one engine at a time holds locked.
@@ -123,6 +123,12 @@ pub struct Step {
     /// its journal say: they go together or not at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set: Option<u32>,
+    /// How many files the set has: with fewer in the journal, lines were lost, and nothing is put back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub members: Option<u32>,
+    /// On the first of the set: what else belongs to it ([`crate::Preview::belongs`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub belongs: Vec<crate::names::Names>,
 }
 
 /// What became of a batch's restore point.
