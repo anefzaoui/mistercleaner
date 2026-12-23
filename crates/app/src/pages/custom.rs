@@ -742,8 +742,11 @@ fn cells(f: &Finding) -> Vec<String> {
     if f.skipped > 0 {
         item.push_str(&format!(" ({} skipped)", count_text(f.skipped)));
     }
-    if f.not_yet {
-        return vec![item, NOT_YET.to_string()];
+    if let Some(why) = no_numbers(f) {
+        return vec![item, why.to_string()];
+    }
+    if f.cut_short {
+        item.push_str(&format!(" ({NOT_FINISHED})"));
     }
     vec![
         item,
@@ -775,7 +778,7 @@ fn result_columns(o: Pos2, shift: f32) -> [crate::list::Column<'static>; 4] {
 fn sort_key(f: &Finding, col: usize) -> crate::list::SortKey {
     use crate::list::SortKey;
     let n = |v: u64| {
-        if f.not_yet {
+        if no_numbers(f).is_some() {
             SortKey::Missing
         } else {
             SortKey::Num(v as f64)
@@ -795,6 +798,46 @@ const NOTHING_DELETED: &str =
 
 /// What a row that needs code not written yet says in place of its numbers.
 const NOT_YET: &str = "needs its own code, not yet";
+
+/// What is said of a row Analyze wasn't through with when it stopped.
+const NOT_FINISHED: &str = "not finished";
+
+/// What a row says in place of its numbers: zeros would read as "nothing to clean".
+fn no_numbers(f: &Finding) -> Option<&'static str> {
+    if f.not_yet {
+        Some(NOT_YET)
+    } else if f.cut_short && f.files == 0 && f.registry == 0 {
+        Some(NOT_FINISHED)
+    } else {
+        None
+    }
+}
+
+/// The results' first line when one of Analyze's limits stopped it.
+const STOPPED_EARLY: &str = "Analyze stopped early: this isn't everything there is to clean.";
+
+/// Which limit that was, and what the person can do; nothing after a cancel, their own choice.
+fn stopped_text(stopped: Option<Stopped>) -> String {
+    let limits = mcl_cleaners::Limits::default();
+    let why = match stopped {
+        None | Some(Stopped::Cancelled) => return String::new(),
+        Some(Stopped::Targets) => format!(
+            "It lists {} files and folders at most",
+            count_text(limits.max_targets as u64)
+        ),
+        Some(Stopped::Entries) => format!(
+            "It looks at {} files and folders at most",
+            count_text(limits.max_entries)
+        ),
+        Some(Stopped::Time) => {
+            format!("It takes {} seconds at most", limits.max_time.as_secs())
+        }
+    };
+    format!(
+        "{why}. Items marked \"{NOT_FINISHED}\" may hold more: to see it, tick fewer items and \
+         analyze again."
+    )
+}
 
 /// What the page says of the account's folders that weren't looked at.
 fn left_out_text(folders: &[&str]) -> String {
@@ -836,15 +879,19 @@ fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListSta
         Some(Stopped::Cancelled) => {
             "Analysis cancelled: below is what it found until then.".to_string()
         }
-        Some(_) => "Analysis stopped at one of its limits: the list below is partial.".to_string(),
+        Some(_) => STOPPED_EARLY.to_string(),
     };
     panel_line(ui, o, 0, &summary, true);
     panel_line(ui, o, 1, NOTHING_DELETED, false);
-    // The folders left out, when there are any; the table starts below them.
+    // Why it stopped early and the folders left out, if so; the table starts below them.
     let width = right - 12.0 - (o.x + PANEL_TEXT_X);
-    let note = lines(&left_out_text(&report.left_out), |s| {
-        text::width(ui, s, UI) <= width
-    });
+    let note: Vec<String> = [
+        stopped_text(report.stopped),
+        left_out_text(&report.left_out),
+    ]
+    .iter()
+    .flat_map(|said| lines(said, |s| text::width(ui, s, UI) <= width))
+    .collect();
     for (n, line) in note.iter().enumerate() {
         panel_line(ui, o, 2 + n, line, false);
     }
@@ -925,7 +972,12 @@ fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListSta
     let out = list::show(ui, st, &list, |ui, row| {
         let f = &report.findings[row.id];
         let y = row.rect.top() - o.y;
-        let ink = if f.not_yet { t.panel_dim } else { t.panel_text };
+        let instead = no_numbers(f);
+        let ink = if instead.is_some() {
+            t.panel_dim
+        } else {
+            t.panel_text
+        };
         let (fg, bg) = row.colors(ink, t.content_bg);
         let (dim, _) = row.colors(t.panel_dim, t.content_bg);
         row.fill(ui, row.rect, bg);
@@ -941,12 +993,19 @@ fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListSta
         let cell = text::draw(ui, o + vec2(345.0, y + 2.0), &f.label, UI, fg, bg);
         let mut end = cell.max.x;
         // What it had to leave out (unreadable folders, links, unusable paths): its numbers may
-        // be short, and a "0 bytes" may not mean empty.
+        // be short, and a "0 bytes" may not mean empty. And whether it was looked at to the end.
+        let mut notes = Vec::new();
         if f.skipped > 0 {
+            notes.push(format!("({} skipped)", count_text(f.skipped)));
+        }
+        if f.cut_short && instead.is_none() {
+            notes.push(format!("({NOT_FINISHED})"));
+        }
+        if !notes.is_empty() {
             end = text::draw(
                 ui,
                 pos2(cell.max.x + 6.0, o.y + y + 2.0),
-                &format!("({} skipped)", count_text(f.skipped)),
+                &notes.join(" "),
                 UI,
                 dim,
                 bg,
@@ -959,12 +1018,12 @@ fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListSta
         if end > o.x + COL_SIZE - shift - 80.0 {
             cut.push((row.id, o + vec2(345.0, y + 2.0)));
         }
-        if f.not_yet {
+        if let Some(instead) = instead {
             text::draw_right(
                 ui,
                 o.x + COL_REGISTRY - shift,
                 o.y + y + 2.0,
-                NOT_YET,
+                instead,
                 UI,
                 dim,
                 bg,
@@ -1208,6 +1267,62 @@ mod tests {
         }
         assert_eq!(tops[0], RES_HEAD_Y);
         assert!(tops[0] < tops[1] && tops[1] <= tops[2], "{tops:?}");
+    }
+
+    /// A list that a limit cut short says so, why, and what to do, inside the panel; a row that
+    /// wasn't finished is marked, and never shows zeros as if there were nothing (#159). A cancel
+    /// marks the rows too, and needs no reason.
+    #[cfg(windows)]
+    #[test]
+    fn results_cut_short_say_so() {
+        let ctx = egui::Context::default();
+        for (stopped, first, why) in [
+            (Stopped::Targets, STOPPED_EARLY, "lists 300,000 files"),
+            (Stopped::Entries, STOPPED_EARLY, "looks at 500,000 files"),
+            (Stopped::Time, STOPPED_EARLY, "takes 60 seconds"),
+            (Stopped::Cancelled, "Analysis cancelled", ""),
+        ] {
+            let mut st = analyzed();
+            if let Run::Done(report) = &mut st.custom.run {
+                report.stopped = Some(stopped);
+                // The one of 9 KB was being looked at; the last one wasn't reached.
+                report.findings[0].cut_short = true;
+                report.findings[3] = Finding {
+                    label: "d - not reached".into(),
+                    cut_short: true,
+                    ..Finding::default()
+                };
+            }
+            frame(&ctx, &mut st, Vec::new());
+            let drawn = text::take_drawn();
+            let has = |s: &str| drawn.iter().any(|d| d.text.starts_with(s));
+            assert!(has(first), "{stopped:?}: {drawn:?}");
+            let top = |s: &str| drawn.iter().find(|d| d.text == s).expect("drawn").pos.y;
+            let (note, table) = (top(NOTHING_DELETED), top("Item"));
+            let said: Vec<_> = drawn
+                .iter()
+                .filter(|d| d.pos.y > note && d.pos.y < table && d.pos.x >= PANEL_TEXT_X)
+                .collect();
+            let all: Vec<&str> = said.iter().map(|d| d.text.as_str()).collect();
+            let all = all.join(" ");
+            assert_eq!(all.is_empty(), why.is_empty(), "{all}");
+            assert!(all.contains(why), "{all}");
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                for d in &said {
+                    let right = d.pos.x + text::width(ui, &d.text, d.style);
+                    assert!(right < 998.0, "{d:?} ends at {right}");
+                }
+            });
+            out.textures_delta.clear();
+            assert!(has("(not finished)") && has("9.0 KB"), "{stopped:?}");
+            // Its numbers aren't zeros, but the words.
+            let y = top("d - not reached");
+            let row: Vec<&str> = (drawn.iter())
+                .filter(|d| (d.pos.y - y).abs() < 1.0 && d.pos.x >= PANEL_TEXT_X)
+                .map(|d| d.text.as_str())
+                .collect();
+            assert_eq!(row, ["d - not reached", NOT_FINISHED]);
+        }
     }
 
     #[test]
@@ -1792,6 +1907,7 @@ mod tests {
             registry: 0,
             skipped: 0,
             not_yet,
+            cut_short: false,
         };
         let mut st = PageState::default();
         st.custom.run = Run::Done(Report {
@@ -1976,6 +2092,7 @@ mod tests {
             registry: 0,
             skipped: 0,
             not_yet: false,
+            cut_short: false,
         };
         let ctx = egui::Context::default();
         let mut st = PageState::default();
