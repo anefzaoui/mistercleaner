@@ -44,6 +44,64 @@ fn carried(found: Found, args: &str, pc: &dyn Pc) -> Found {
     found
 }
 
+/// What a command line gives for starting it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Line {
+    /// The program, every link on the way resolved, and its arguments as they stand there.
+    One(PathBuf, String),
+    /// It has no quotes, and more than one program fits: which one is meant can't be told.
+    Several,
+    /// No program to start, and why.
+    Not(Found),
+}
+
+/// The program `command` starts, to start it: `rundll32` itself, not its library, and only when
+/// no other can be meant. [`program`] says whose a line is; this is stricter.
+pub fn to_start(command: &str, pc: &dyn Pc) -> Line {
+    let Some(command) = variables(command, pc) else {
+        return Line::Not(Found::TooLong);
+    };
+    let command = command.trim();
+    let one = |p: PathBuf, args: &str| Line::One(p, args.trim_start().to_string());
+    if command.starts_with('"') {
+        return match first(command, pc) {
+            (Found::File(p), args) => one(p, args),
+            (other, _) => Line::Not(other),
+        };
+    }
+    let mut found: Option<(PathBuf, &str)> = None;
+    let mut unclear = None;
+    for cut in cuts(command) {
+        let (path, args) = command.split_at(cut);
+        match in_windows(path, pc) {
+            Found::File(p) => match &found {
+                // A second blank after the program names it again.
+                Some((is, _)) if *is == p => {}
+                Some(_) => return Line::Several,
+                None => found = Some((p, args)),
+            },
+            // It may be a program, and Windows would start that one.
+            other @ (Found::Unread | Found::Online) => unclear = Some(other),
+            _ => {}
+        }
+    }
+    match (unclear, found) {
+        (Some(why), _) => Line::Not(why),
+        (None, Some((p, args))) => one(p, args),
+        (None, None) => Line::Not(first(command, pc).0),
+    }
+}
+
+/// Where the program's path may end in a line without quotes: at each blank, and at its end.
+fn cuts(command: &str) -> impl Iterator<Item = usize> {
+    command
+        .char_indices()
+        .take(MOST_PATH)
+        .filter(|(_, c)| c.is_whitespace())
+        .map(|(i, _)| i)
+        .chain([command.len()])
+}
+
 /// The program at the start of `command`, and what follows it.
 fn first<'a>(command: &'a str, pc: &dyn Pc) -> (Found, &'a str) {
     if command.is_empty() {
@@ -55,14 +113,8 @@ fn first<'a>(command: &'a str, pc: &dyn Pc) -> (Found, &'a str) {
     }
     // Without quotes, Windows tries the text up to each blank in turn: `C:\Program Files\a.exe -x`
     // is "C:\Program", then "C:\Program Files\a.exe".
-    let cuts = command
-        .char_indices()
-        .take(MOST_PATH)
-        .filter(|(_, c)| c.is_whitespace())
-        .map(|(i, _)| i)
-        .chain([command.len()]);
     let mut nothing = Found::Missing;
-    for (n, cut) in cuts.enumerate() {
+    for (n, cut) in cuts(command).enumerate() {
         let (path, args) = command.split_at(cut);
         match in_windows(path, pc) {
             Found::Missing | Found::NoFile | Found::TooLong => {}
