@@ -7705,13 +7705,13 @@ pub(crate) mod tests {
         // The same whoever owns what an elevated account makes, itself or the Administrators:
         // that depends on what started the program (#104).
         if is_elevated() == Some(true) {
-            for owner in [user_sid().unwrap(), "S-1-5-32-544".to_owned()] {
-                set_owner_restoring(&link, &owner).unwrap();
-                assert_eq!(link_owner(&link).as_ref(), Some(&owner));
+            for given in [user_sid().unwrap(), "S-1-5-32-544".to_owned()] {
+                set_owner_restoring(&link, &given).unwrap();
+                assert_eq!(link_owner(&link).as_ref(), Some(&given));
                 assert_eq!(
                     link_kept_by_admin(&link),
                     admin_without_split_token(),
-                    "owner {owner}"
+                    "owner {given}"
                 );
             }
         } else {
@@ -7732,7 +7732,7 @@ pub(crate) mod tests {
             0
         );
         // The link, not where it points: the target is a plain folder of this account's.
-        assert_eq!(link_owner(&target), link_owner(&link));
+        assert_eq!(link_owner(&target), Some(owner));
         // Windows' own: `All Users` in the folder of accounts' folders, to ProgramData.
         let windows = std::path::PathBuf::from(std::env::var("SystemDrive").unwrap() + "\\")
             .join("Users")
