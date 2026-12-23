@@ -314,6 +314,20 @@ fn only_cleans_that_keep_files_can_be_undone() {
     assert_eq!(h.st.clean.view, View::Analyze);
 }
 
+/// Of a clean that was partly undone, only what is still kept can be deleted, and only that much
+/// is freed.
+#[test]
+fn a_partly_undone_clean_frees_only_what_it_keeps() {
+    let mut h = Harness::fresh(State::Past);
+    h.click("Past cleans");
+    h.click_text("1,120");
+    h.says("This frees about 7.0 MB.");
+    h.click("Delete for good now");
+    h.says("Delete 12 kept files for good?");
+    h.click("Delete 12 files");
+    h.says("Deleted: 12 files, about 7.0 MB freed.");
+}
+
 /// What a power cut left half put back can be put back anyway, after a question that names what
 /// is lost; any other undo that leaves files offers no such thing.
 #[test]

@@ -33,10 +33,10 @@ impl Confirm {
     pub fn of(past: &[Past], cleans: &[u64]) -> Option<Confirm> {
         let held: Vec<&Past> = past
             .iter()
-            .filter(|p| cleans.contains(&p.clean) && words::held(p) > 0)
+            .filter(|p| cleans.contains(&p.clean) && words::held(p).0 > 0)
             .collect();
-        let files = held.iter().map(|p| words::held(p)).sum();
-        let bytes = held.iter().map(|p| p.bytes).sum();
+        let files = held.iter().map(|p| words::held(p).0).sum();
+        let bytes = held.iter().map(|p| words::held(p).1).sum();
         (files > 0).then(|| Confirm {
             doing: Doing::DeleteForGood,
             cleans: held.iter().map(|p| p.clean).collect(),
@@ -165,7 +165,7 @@ pub(super) fn list(
     let bytes: u64 = past
         .iter()
         .filter(|p| picked.contains(&p.clean))
-        .map(|p| p.bytes)
+        .map(|p| words::held(p).1)
         .sum();
     let note = if picked.is_empty() {
         if past.iter().any(|p| p.state.held()) {

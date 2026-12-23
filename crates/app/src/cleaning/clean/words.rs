@@ -424,8 +424,8 @@ pub fn moment(m: Moment) -> String {
 pub fn state(s: PastState) -> String {
     match s {
         PastState::Kept(until) => format!("can be undone until {}", day(until)),
-        PastState::PartlyUndone(1) => "partly undone: 1 file is still kept".into(),
-        PastState::PartlyUndone(n) => {
+        PastState::PartlyUndone { files: 1, .. } => "partly undone: 1 file is still kept".into(),
+        PastState::PartlyUndone { files: n, .. } => {
             format!("partly undone: {} are still kept", files(n))
         }
         PastState::Undone => "undone".into(),
@@ -510,12 +510,12 @@ pub fn delete_question(n: u64) -> (String, String) {
     )
 }
 
-/// The files still kept of `past`.
-pub fn held(p: &Past) -> u64 {
+/// The files still kept of `past`, and their size: what an undo puts back and a deletion frees.
+pub fn held(p: &Past) -> (u64, u64) {
     match p.state {
-        PastState::PartlyUndone(n) => n,
-        s if s.held() => p.files,
-        _ => 0,
+        PastState::PartlyUndone { files, bytes } => (files, bytes),
+        s if s.held() => (p.files, p.bytes),
+        _ => (0, 0),
     }
 }
 
@@ -901,7 +901,10 @@ mod tests {
         m.today = true;
         assert_eq!(moment(m), "Today, 09:05");
         assert_eq!(
-            state(PastState::PartlyUndone(12)),
+            state(PastState::PartlyUndone {
+                files: 12,
+                bytes: 4096
+            }),
             "partly undone: 12 files are still kept"
         );
         assert!(PastState::Over.held() && !PastState::Undone.held());

@@ -152,7 +152,10 @@ impl Demo {
                 at(12, 20, 18, 3),
                 1_120,
                 640 << 20,
-                PastState::PartlyUndone(12),
+                PastState::PartlyUndone {
+                    files: 12,
+                    bytes: 7 << 20,
+                },
             ),
             past(3, at(12, 15, 9, 10), 88, 14 << 20, PastState::Over),
             past(
@@ -318,16 +321,22 @@ impl Cleaner for Demo {
     fn undo(&mut self, cleans: Vec<u64>) {
         let mut back = PutBack::default();
         for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
-            let held = super::words::held(p);
+            let (held, _) = super::words::held(p);
             if self.state == State::PutBack {
                 back.files += held - 12;
                 back.left = vec![(Kept::Newer, 11), (Kept::Later, 1)];
-                p.state = PastState::PartlyUndone(12);
+                p.state = PastState::PartlyUndone {
+                    files: 12,
+                    bytes: 7 << 20,
+                };
             } else if self.state == State::Cut {
                 back.files += held - 1;
                 back.left = vec![(Kept::Cut, 1)];
                 back.cut.push(p.clean);
-                p.state = PastState::PartlyUndone(1);
+                p.state = PastState::PartlyUndone {
+                    files: 1,
+                    bytes: 2 << 20,
+                };
             } else {
                 back.files += held;
                 p.state = PastState::Undone;
@@ -340,7 +349,7 @@ impl Cleaner for Demo {
     fn put_back_anyway(&mut self, cleans: Vec<u64>) {
         let mut back = PutBack::default();
         for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
-            back.files += super::words::held(p);
+            back.files += super::words::held(p).0;
             p.state = PastState::Undone;
         }
         self.orders.push(Order::Anyway(cleans));
@@ -350,8 +359,9 @@ impl Cleaner for Demo {
     fn delete_for_good(&mut self, cleans: Vec<u64>) {
         let mut gone = Deleted::default();
         for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
-            gone.files += super::words::held(p);
-            gone.bytes += p.bytes;
+            let (files, bytes) = super::words::held(p);
+            gone.files += files;
+            gone.bytes += bytes;
             p.state = PastState::Deleted;
         }
         self.orders.push(Order::Delete(cleans));

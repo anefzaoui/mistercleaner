@@ -168,8 +168,11 @@ pub struct Past {
 pub enum PastState {
     /// Its files are kept until this day.
     Kept(Day),
-    /// Undone, but so many files are still kept.
-    PartlyUndone(u64),
+    /// Undone, but some files are still kept.
+    PartlyUndone {
+        files: u64,
+        bytes: u64,
+    },
     #[default]
     Undone,
     /// Its days are over; it can be undone until it is deleted.
@@ -182,7 +185,7 @@ impl PastState {
     pub fn held(self) -> bool {
         matches!(
             self,
-            PastState::Kept(_) | PastState::PartlyUndone(_) | PastState::Over
+            PastState::Kept(_) | PastState::PartlyUndone { .. } | PastState::Over
         )
     }
 }
