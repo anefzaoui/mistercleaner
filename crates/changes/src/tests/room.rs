@@ -83,3 +83,16 @@ fn what_is_put_back_or_freed_makes_room() {
         assert_eq!(run(&mut engine, vec![clean(9)]).batch, Some(2));
     }
 }
+
+/// A set goes whole or waits whole.
+#[test]
+fn a_set_that_doesnt_fit_whole_waits_whole() {
+    let (_env, engine) = three_fit(5);
+    let preview = engine
+        .preview("Test", (1..=5).map(clean).collect())
+        .together(1, 2)
+        .together(3, 4);
+    assert_eq!(applied(&preview), vec![1, 2]);
+    assert_eq!(preview.rest(), 3);
+    assert_eq!(preview.items()[2].action, Action::Refused(Refusal::NoRoom));
+}
