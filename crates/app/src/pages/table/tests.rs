@@ -11,10 +11,13 @@ struct Made {
     cells: Vec<Vec<String>>,
     dim: Vec<usize>,
     notes: Vec<usize>,
+    /// How many cells were asked for.
+    asked: std::cell::Cell<usize>,
 }
 
 impl Rows for Made {
     fn cell(&self, id: usize, col: usize) -> String {
+        self.asked.set(self.asked.get() + 1);
         self.cells[id].get(col).cloned().unwrap_or_default()
     }
     fn key(&self, id: usize, col: usize) -> SortKey {
@@ -135,12 +138,16 @@ impl Harness {
     }
 
     fn key(&mut self, key: Key) {
+        self.key_with(key, Modifiers::default());
+    }
+
+    fn key_with(&mut self, key: Key, modifiers: Modifiers) {
         let press = |pressed| Event::Key {
             key,
             physical_key: None,
             pressed,
             repeat: false,
-            modifiers: Modifiers::default(),
+            modifiers,
         };
         self.frame(0.1, vec![press(true)]);
         self.frame(0.1, vec![press(false)]);
@@ -312,6 +319,84 @@ fn wide_columns_scroll_sideways() {
     h.click(row(0, 30.0));
     h.key(Key::ArrowRight);
     assert_eq!(h.st.x, 0.0);
+}
+
+/// Where the rows stand under headings, Left and Right go between them; with Ctrl they move the
+/// columns, so the right side is reached without a mouse. The same with Ctrl without headings.
+#[test]
+fn ctrl_and_the_side_keys_move_the_columns_of_a_table_with_headings() {
+    let wide = "a long text that takes all of its column's room and is cut there at last";
+    let col = |t| Col::new(t, 300.0);
+    let mut h = Harness::new(&[col("One"), col("Two")], &[&["Group"], &[wide, wide]]);
+    h.levels = vec![0, 1];
+    h.frame(0.1, vec![]);
+    h.click(row(1, 30.0));
+    h.key_with(Key::ArrowRight, Modifiers::COMMAND);
+    h.key_with(Key::ArrowRight, Modifiers::COMMAND);
+    assert_eq!(h.st.x, 2.0 * STEP);
+    h.key_with(Key::ArrowLeft, Modifiers::COMMAND);
+    assert_eq!(h.st.x, STEP);
+    assert!(h.st.list.sel.contains(1), "the selection stays");
+    h.key(Key::ArrowLeft);
+    assert_eq!(h.st.x, STEP, "alone it goes to the heading");
+    assert!(h.st.list.sel.contains(0));
+    h.levels.clear();
+    h.key_with(Key::ArrowLeft, Modifiers::COMMAND);
+    assert_eq!(h.st.x, 0.0);
+}
+
+/// A drag from a row's blank part selects the rows whose names it reaches, as in the app's other
+/// lists and in Explorer.
+#[test]
+fn a_drag_from_a_rows_blank_part_selects_what_it_passes() {
+    let mut h = Harness::new(
+        &[A, N],
+        &[&["a", "1"], &["b", "2"], &["c", "3"], &["d", "4"]],
+    );
+    h.frame(0.1, vec![]);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::default(),
+    };
+    let selected =
+        |h: &Harness| -> Vec<usize> { (0..4).filter(|i| h.st.list.sel.contains(*i)).collect() };
+    let (from, to) = (row(0, 380.0), row(2, 24.0));
+    h.frame(0.1, vec![Event::PointerMoved(from)]);
+    h.frame(0.1, vec![button(from, true)]);
+    h.frame(0.1, vec![Event::PointerMoved(row(1, 360.0))]);
+    assert_eq!(selected(&h), [0; 0], "beside the names");
+    h.frame(0.1, vec![Event::PointerMoved(to)]);
+    h.frame(0.1, vec![button(to, false)]);
+    assert_eq!(selected(&h), [0, 1, 2]);
+}
+
+/// Thousands of rows: a frame asks only for the cells in view; new values are read once each,
+/// however many came with the frame.
+#[test]
+fn thousands_of_rows_ask_for_no_more_cells_than_needed() {
+    const N_ROWS: usize = 5000;
+    let mut h = Harness::new(&[A, N], &[]);
+    h.rows.cells = (0..N_ROWS)
+        .map(|i| vec![format!("Program {i}"), i.to_string()])
+        .collect();
+    let asked = |h: &mut Harness| {
+        h.rows.asked.set(0);
+        h.frame(0.1, vec![]);
+        h.rows.asked.get()
+    };
+    // Eight rows in view, two cells each, their names for screen readers, some slack.
+    const VIEW: usize = 60;
+    let first = asked(&mut h);
+    assert!(first <= 2 * N_ROWS + VIEW, "{first}");
+    let quiet = asked(&mut h);
+    assert!(quiet <= VIEW, "{quiet}");
+    for _ in 0..500 {
+        h.st.changed();
+    }
+    let changed = asked(&mut h);
+    assert!(changed <= 2 * N_ROWS + VIEW, "{changed}");
 }
 
 /// The two bars take room from each other: rows that just fit don't once the lower bar is there.
