@@ -21,11 +21,11 @@ VERSION = "0.1.0-pre.1"
 README = "Mister Cleaner {version}, {bits}-bit\nBuilt from {commit}\n"
 
 
-def program(machine=0x8664, version=VERSION, rest=b"") -> bytes:
+def program(machine=0x8664, version=VERSION, rest=b"", commit=COMMIT) -> bytes:
     """A file with the parts of a Windows program that are read."""
     head = b"MZ".ljust(0x3C, b"\0") + struct.pack("<I", 0x40) + b"PE\0\0" + struct.pack("<H", machine)
     said = "ProductVersion\0".encode("utf-16-le") + b"\0\0" + (version + "\0").encode("utf-16-le")
-    return head + bytes(20) + said + rest
+    return head + bytes(20) + said + b"not recorded" + commit.encode() + rest
 
 
 class Packing(unittest.TestCase):
@@ -109,6 +109,11 @@ class Packing(unittest.TestCase):
     def test_a_program_of_another_version_stops_it(self):
         self.exe.write_bytes(program(version="0.1.0"))
         self.stops("0.1.0-pre.1")
+
+    def test_a_program_that_doesnt_know_its_commit_stops_it(self):
+        for commit in ("", COMMIT[:12], COMMIT[::-1]):
+            self.exe.write_bytes(program(commit=commit))
+            self.stops("commit")
 
     def test_a_folder_of_this_computer_stops_it(self):
         self.exe.write_bytes(program(rest=rb"D:\Work\mistercleaner\x.rs"))

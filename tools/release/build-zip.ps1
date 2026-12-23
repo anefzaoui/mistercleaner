@@ -21,7 +21,7 @@ if ((Test-Path $Out) -and (Get-ChildItem $Out -Force)) { throw "$Out isn't empty
 function Assert-Done([string]$What) { if ($LASTEXITCODE) { throw "$What failed ($LASTEXITCODE)" } }
 
 Push-Location $root
-$before = $env:CARGO_TARGET_DIR
+$before = $env:CARGO_TARGET_DIR, $env:MCL_COMMIT
 try {
   $commit = (& git rev-parse HEAD).Trim()
   Assert-Done "git"
@@ -36,6 +36,8 @@ try {
   if ($version -notmatch '^\d+\.\d+\.\d+-pre\.\d+$') { throw "$version is no test version (X.Y.Z-pre.N)" }
 
   $env:CARGO_TARGET_DIR = "$Out\build"
+  # What a crash report says it was built from.
+  $env:MCL_COMMIT = if ($Draft) { "$commit, a draft" } else { $commit }
   $more = @(if ($Draft) { "--draft" })
   $symbols = New-Item -ItemType Directory -Force "$Out\symbols"
   foreach ($a in $Arch) {
@@ -57,6 +59,6 @@ try {
   Assert-Done "the checksums"
   if ($Draft) { Write-Warning "a draft: not for people" }
 } finally {
-  $env:CARGO_TARGET_DIR = $before
+  $env:CARGO_TARGET_DIR, $env:MCL_COMMIT = $before
   Pop-Location
 }

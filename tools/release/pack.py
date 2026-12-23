@@ -6,7 +6,7 @@ licences of all that is in it; tools/release/build-zip.ps1 runs it after each bu
     python -I tools/release/pack.py --sums --out <folder>
 
 It stops, and leaves no zip, when a text is missing or empty, a list built into the program has no
-licence here, the program is of another version or kind than the zip says, a file still holds a
+licence here, the program is of another version, commit or kind than the zip says, a file still holds a
 folder or the name of this computer, or the zip read again isn't what went in.
 """
 
@@ -92,6 +92,9 @@ def pack(
         raise Stop(f"the program isn't an {arch} one")
     if (said := says_version(data)) != version:
         raise Stop(f"the program says it is version {said or '(none)'}, not {version}")
+    # Built with MCL_COMMIT: its crash reports name the commit.
+    if commit.encode() not in data:
+        raise Stop(f"the program doesn't hold its commit, {commit}")
     contents = {"mistercleaner.exe": data}
     for name, path in texts(root, lists).items():
         text = path.read_text("utf-8") if path.is_file() else ""
