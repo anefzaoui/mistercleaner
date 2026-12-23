@@ -12,6 +12,12 @@ use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORY
 /// (`win32/changes.rs`), part of this module.
 pub mod changes;
 
+/// The administrators' folder, for what no other program may change or read (#177, #19), in a file
+/// of its own.
+// Taken by nothing but its tests until the elevated copy's settings and the engine move there.
+#[cfg_attr(not(test), expect(dead_code))]
+pub mod admin_home;
+
 /// This program held for the run and started safely as its own helper (#124), in a file of its
 /// own (`win32/own.rs`).
 pub mod own;
@@ -3546,13 +3552,22 @@ const SHARE_ALL: u32 = {
     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
 };
 
-/// The owner of the entry open as `h`, as a SID.
+/// The owner of the file or folder open as `h`, as a SID.
 fn owner_of(h: &std::os::windows::io::OwnedHandle) -> Option<String> {
+    owner_of_a(
+        windows_sys::Win32::Security::Authorization::SE_FILE_OBJECT,
+        h,
+    )
+}
+
+/// The owner of the object of this `kind` open as `h`, as a SID.
+fn owner_of_a(
+    kind: windows_sys::Win32::Security::Authorization::SE_OBJECT_TYPE,
+    h: &std::os::windows::io::OwnedHandle,
+) -> Option<String> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::LocalFree;
-    use windows_sys::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, GetSecurityInfo, SE_FILE_OBJECT,
-    };
+    use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, GetSecurityInfo};
     use windows_sys::Win32::Security::OWNER_SECURITY_INFORMATION;
     let mut owner = std::ptr::null_mut();
     let mut sd = std::ptr::null_mut();
@@ -3560,7 +3575,7 @@ fn owner_of(h: &std::os::windows::io::OwnedHandle) -> Option<String> {
     let r = unsafe {
         GetSecurityInfo(
             h.as_raw_handle(),
-            SE_FILE_OBJECT,
+            kind,
             OWNER_SECURITY_INFORMATION,
             &mut owner,
             std::ptr::null_mut(),

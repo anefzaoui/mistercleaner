@@ -6,7 +6,8 @@
 
 The first reads the whole history (supply-chain.yml, weekly and by hand). The second reads each
 commit HEAD would bring to BASE (pr-files.yml, on every pull request; `--branch origin/main HEAD`
-before a push): a merge keeps every commit, so a line that a later commit takes out still lands.
+before a push), and each commit's message, as `<commit>:/message:<line>`: a merge keeps every commit,
+so a line that a later commit takes out still lands.
 
 A line in the history can't be edited, so a made-up path in an old test would fail the scan for
 ever. This runs AI Rulebook's scan-for-secrets and compares what it finds with
@@ -29,12 +30,15 @@ then another one.)
 With --branch the list is BASE's: a pull request can't accept its own finding. Its author rewrites
 the branch without the line. Where that can't be done, a maintainer adds the row, with the branch's
 commit, in a pull request of its own; once it is on main, a new run of the first one passes (a push,
-or closing and reopening it: "Re-run" keeps the old base). Rewriting the branch voids the row.
+or closing and reopening it: "Re-run" keeps the old base). Rewriting the branch voids the row. No row
+accepts a message: it is written again.
 
 A merge commit is read with --branch only: what it holds beyond what git's own merge of its parents
 gives, so the lines a person wrote while resolving a conflict. (The whole history's scan leaves
-merges out.) The attributes of the repository are not used, as they could hide a file from the
-scan. A binary file is not read, as in the toolbox's other scans.
+merges out, so it doesn't report a merge's row as one it no longer finds; it leaves messages out
+too.) The attributes of the repository are not used, as they could hide a file from the scan. A
+binary file is not read, as in the toolbox's other scans. That includes text in UTF-16, which git
+takes for binary: Windows often writes .reg, .inf and .ps1 files so. Look at such a file yourself.
 
 The output never holds the text of a line, nor the hash of one that isn't accepted.
 
@@ -53,6 +57,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -65,6 +71,10 @@ SUMMARY = re.compile(r"(?:nothing found|(\d+) finding\(s\)) \(\d+ file\(s\), (\d
 HUNK = re.compile(rb"^@@ -\S+ \+\d+(?:,(\d+))? @@", re.MULTILINE)
 
 
+# Where a commit's message is, in a finding: no file's path in git starts with "/".
+MESSAGE = "/message"
+# Characters that end a line for Python, and so for the scanner, but not for git.
+LINE_ENDS = dict.fromkeys(map(ord, "\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"), " ")
 # Git knows the tree without files by this name in every repository.
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
@@ -134,19 +144,13 @@ def git(repo: Path, *args: str, ok: tuple[int, ...] = (0,)) -> bytes:
     return done.stdout
 
 
-def scan(scanner: Path, repo: Path, revs: tuple[str, ...] = (),
-         merge: tuple[str, str] | None = None) -> tuple[list[Finding], int]:
-    """What the scanner finds, and how many added lines it read: in the commits `revs` name (all
-    without any), or in what a merge commit adds to a tree, `merge` being (tree, commit). Python
-    ends with 1 on a crash as the scanner does on a finding, so the exit code, the findings and the
-    summary's count must all agree, and the lines read must be all that git says were added."""
-    if merge:
-        source, patch = ["--diff", "..".join(merge)], ["diff", "..".join(merge)]
-    else:
-        source, patch = ["--history", *revs], ["log", "-p", "--no-merges", "--format=",
-                                               *(revs or ["--all"])]
+def run_scanner(scanner: Path, folder: Path, source: list[str],
+                place: Callable[[str], tuple[str, str]]) -> tuple[list[Finding], int]:
+    """The scanner's findings and how many lines it read; `place` tells the commit and the file from
+    the path the scanner gives. Python ends with 1 on a crash as the scanner does on a finding, so
+    the exit code, the findings and the summary's count must agree."""
     done = subprocess.run([sys.executable, "-I", str(scanner), *source, "--format", "jsonl"],
-                          cwd=repo, capture_output=True, encoding="utf-8", errors="replace",
+                          cwd=folder, capture_output=True, encoding="utf-8", errors="replace",
                           check=False, env=settings())
     if done.returncode not in (0, 1):
         raise CheckError(f"the scanner failed (exit code {done.returncode})")
@@ -154,13 +158,10 @@ def scan(scanner: Path, repo: Path, revs: tuple[str, ...] = (),
     for row in done.stdout.splitlines():
         try:
             record = json.loads(row)
-            place = record["path"]
-            commit, path = (merge[1][:12], place) if merge else place.split(":", 1)
-            # Git ends a name that holds a space with a tab, and the scanner keeps it.
-            finding = Finding(commit, path.removesuffix("\t"), record["line"], record["kind"])
+            finding = Finding(*place(record["path"]), record["line"], record["kind"])
         except (ValueError, KeyError, TypeError, AttributeError):
             raise CheckError("the scanner's output has a line that is no finding") from None
-        if not re.fullmatch(r"[0-9a-f]{12}", commit) or type(finding.line) is not int:
+        if not re.fullmatch(r"[0-9a-f]{12}", finding.commit) or type(finding.line) is not int:
             raise CheckError("the scanner's output has a finding without its place")
         findings.append(finding)
     summary = SUMMARY.match((done.stderr.splitlines() or [""])[-1])
@@ -168,7 +169,26 @@ def scan(scanner: Path, repo: Path, revs: tuple[str, ...] = (),
         raise CheckError("the scanner ended without its summary")
     if int(summary[1] or 0) != len(findings) or done.returncode != (1 if findings else 0):
         raise CheckError("the scanner's exit code, findings and summary don't agree")
-    read, name = int(summary[2]), f" of {merge[1][:12]}" if merge else ""
+    return findings, int(summary[2])
+
+
+def scan(scanner: Path, repo: Path, revs: tuple[str, ...] = (),
+         merge: tuple[str, str] | None = None) -> tuple[list[Finding], int]:
+    """What the scanner finds, and how many added lines it read: in the commits `revs` name (all
+    without any), or in what a merge commit adds to a tree, `merge` being (tree, commit). The lines
+    read must be all that git says were added."""
+    if merge:
+        source, patch = ["--diff", "..".join(merge)], ["diff", "..".join(merge)]
+    else:
+        source, patch = ["--history", *revs], ["log", "-p", "--no-merges", "--format=",
+                                               *(revs or ["--all"])]
+
+    def place(path: str) -> tuple[str, str]:
+        commit, path = (merge[1][:12], path) if merge else path.split(":", 1)
+        return commit, path.removesuffix("\t")  # git ends a name that holds a space with a tab
+
+    findings, read = run_scanner(scanner, repo, source, place)
+    name = f" of {merge[1][:12]}" if merge else ""
     added = sum(int(count or 1) for count in HUNK.findall(
         git(repo, *patch[:1], "--no-color", "--no-ext-diff", "-U0", *patch[1:])))
     if read != added:
@@ -176,6 +196,26 @@ def scan(scanner: Path, repo: Path, revs: tuple[str, ...] = (),
                          "a file whose name holds a quote, a backslash or a control character, and "
                          "stumbles over an added line that starts with \"++ \"")
     return findings, read
+
+
+def scan_messages(scanner: Path, repo: Path, own: str, commits: int) -> list[Finding]:
+    """What the messages of the commits `own` names hold, merges included: the scanner reads them
+    as files, one a commit."""
+    log = git(repo, "log", "-z", "--encoding=UTF-8", "--format=%H%n%B", own)
+    messages = [entry.partition("\n") for entry in log.decode("utf-8", "replace").split("\0") if entry]
+    if len(messages) != commits:
+        raise CheckError(f"git gave {len(messages)} message(s) of {commits} commit(s)")
+    order, lines = {}, 0
+    with tempfile.TemporaryDirectory(prefix="messages-") as folder:
+        for number, (commit, _, text) in enumerate(messages):
+            text = text.rstrip("\n").translate(LINE_ENDS) + "\n"
+            Path(folder, commit).write_text(text, encoding="utf-8", newline="\n")
+            order[commit[:12]], lines = number, lines + text.count("\n")
+        findings, read = run_scanner(scanner, Path(folder), ["."],
+                                     lambda path: (path.rsplit("/", 1)[-1][:12], MESSAGE))
+    if read != lines:
+        raise CheckError(f"the scanner read {read} of {lines} line(s) of the messages")
+    return sorted(findings, key=lambda finding: (order[finding.commit], finding.line))
 
 
 def scan_branch(scanner: Path, repo: Path, base: str, head: str) -> tuple[list[Finding], str]:
@@ -196,7 +236,13 @@ def scan_branch(scanner: Path, repo: Path, base: str, head: str) -> tuple[list[F
             before = tree.decode("utf-8", "replace").split("\n", 1)[0]
         found, more = scan(scanner, repo, merge=(before, merge))
         findings, lines = findings + found, lines + more
+    findings += scan_messages(scanner, repo, own, commits)
     return findings, f"{lines} added line(s) read, {commits} commit(s), {len(merges)} merge(s)"
+
+
+def is_merge(repo: Path, commit: str) -> bool:
+    """Whether the history holds this commit and it is a merge."""
+    return bool(git(repo, "rev-list", "--no-walk", "--merges", commit, "--", ok=(0, 128)))
 
 
 def is_accepted(repo: Path, finding: Finding, accepted: Accepted) -> bool:
@@ -229,19 +275,22 @@ def check(scanner: Path, repo: Path, list_text: str | None = None,
         read = f"{lines} added line(s) read"
     refused = 0
     for finding in findings:
-        row = accepted.get(finding)
+        row = accepted.get(finding) if finding.path != MESSAGE else None
         if row and is_accepted(repo, finding, row):
             continue
         refused += 1
         print(f"{finding}{' (its row is for another line)' if row else ''}")
     if not branch:
         for finding in sorted(accepted.keys() - set(findings)):
+            if is_merge(repo, accepted[finding].commit):
+                continue  # this scan leaves merges out
             print(f"::warning::{LIST.name}: stale row, the scan no longer finds {finding}")
     print(f"{len(findings)} finding(s): {len(findings) - refused} accepted, {refused} not ({read})")
     if refused and branch:
         print("::error::A commit of this branch adds a secret or a path into a user folder. A later "
               "commit that takes it out doesn't help: the merge keeps every commit. A secret: "
-              "revoke it now. Then rewrite the branch without the line and push it again. If it "
+              "revoke it now. Then rewrite the branch without the line (\"/message\" is the "
+              "commit's own message) and push it again. If it "
               "can't be rewritten: tools/ci/history_scan.py says what a maintainer does.")
     elif refused:
         print("::error::The history holds findings nobody accepted. A secret: revoke it now. A "
