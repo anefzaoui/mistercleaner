@@ -17,7 +17,9 @@ needed	Microsoft.SecHealthUI
 needed	Microsoft.ApplicationCompatibilityEnhancements
 needed	Microsoft.LanguageExperiencePack*
 needed	Microsoft.WinAppRuntime.*
+needed	Microsoft.WindowsAppRuntime.*
 needed	MicrosoftCorporationII.WinAppRuntime.*
+needed	MicrosoftCorporationII.WindowsAppRuntime.*
 needed	MicrosoftWindows.Client.CBS
 needed	MicrosoftWindows.Client.Core
 needed	MicrosoftWindows.Client.CoreAI
