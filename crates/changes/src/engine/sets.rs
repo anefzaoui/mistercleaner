@@ -144,11 +144,15 @@ impl Preview {
     /// Writes into a step what its undo needs to know of its set.
     pub(super) fn tell_set(&self, seq: u32, step: &mut Step) {
         let Some(set) = self.set_at(seq) else { return };
-        let mut members = self.to_apply().filter(|i| self.set_of(i.seq) == step.set);
-        if members.clone().next().is_some_and(|i| i.seq == seq) {
+        let members: Vec<u32> = self
+            .to_apply()
+            .map(|i| i.seq)
+            .filter(|seq| self.set_of(*seq) == Some(set.first))
+            .collect();
+        if members.first() == Some(&seq) {
             step.belongs.clone_from(&set.names);
         }
-        step.members = Some(members.by_ref().count() as u32);
+        step.members = Some(members.len() as u32);
     }
 
     /// The sets of a chunk that need more than what is done for a single file, by their first change.
@@ -739,7 +743,7 @@ impl<S: System> Engine<S> {
             .any(|s| s.status == Status::Undoing);
         let mut records = Vec::new();
         for m in &now {
-            let status = &self.batches[&batch].steps[&m.seq].status;
+            let status = self.batches[&batch].steps[&m.seq].status.clone();
             let found = match m.at {
                 Where::Held if undoing => Found::NotUndone,
                 Where::Held => Found::Applied,
@@ -753,9 +757,9 @@ impl<S: System> Engine<S> {
                 records.extend(self.lock_again((batch, m.seq), &m.step));
             }
             let known = match &found {
-                Found::Applied | Found::NotUndone => *status == Status::Done,
-                Found::Undone => *status == Status::Undone,
-                Found::NotApplied => *status == Status::Failed { partial: false },
+                Found::Applied | Found::NotUndone => status == Status::Done,
+                Found::Undone => status == Status::Undone,
+                Found::NotApplied => status == Status::Failed { partial: false },
                 _ => false,
             };
             if known {

@@ -2869,7 +2869,7 @@ impl<S: System> Engine<S> {
         let mut recovery = Recovery::default();
         self.settle_doubtful(&mut recovery)?;
         self.go_on_with_sets()?;
-        let open_sets = self.settle_sets(&mut recovery)?;
+        let open_sets = &self.settle_sets(&mut recovery)?;
         let this = &*self;
         let cut: Vec<(u64, u32, Status, Step)> = this
             .batches
