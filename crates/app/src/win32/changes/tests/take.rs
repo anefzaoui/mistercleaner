@@ -378,8 +378,8 @@ fn a_file_with_an_extended_attribute_isnt_called_cloud() {
     // FILE_FULL_EA_INFORMATION: no next one, no flags, a name of 4, a value of 3.
     let mut ea = [0u32; 4];
     let bytes = [0, 0, 0, 0, 0, 4, 3, 0, b'T', b'E', b'S', b'T', 0, 1, 2, 3];
-    for (word, four) in ea.iter_mut().zip(bytes.chunks_exact(4)) {
-        *word = u32::from_ne_bytes([four[0], four[1], four[2], four[3]]);
+    for (word, four) in ea.iter_mut().zip(bytes.as_chunks::<4>().0) {
+        *word = u32::from_ne_bytes(*four);
     }
     // SAFETY: a plain structure, all zeros until the call fills it.
     let mut status: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
