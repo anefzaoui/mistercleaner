@@ -200,7 +200,10 @@ connected only after that. The monitor holds the app's process open once it has 
 key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
 so it is the app whatever the clock says), so its id names no other process until the monitor
 ends; a dump is tried again only while the app's connection is open, and a report whose dump
-failed says why ("No snapshot"), with no file left of it. A crash whose own
+failed says why ("No snapshot"), with no file left of it. When that is because the `crashes` folder
+was refused, each reason has a plain sentence of its own (`place.rs` `words`, by `mcl_ipc::Cause`), and
+what Windows said, with its number, is on the "Details" line under it; a folder still refused when the
+report is written leaves both in `monitor.log` only, as the report goes in that folder too. A crash whose own
 record can't be read is dumped without it, and its report says so. A dump is written as
 `<name>.dmp.part` and gets its `.dmp` name only once it is whole (`dumpfile.rs`): until then the open
 file is marked to go when it closes (`win32.rs` `DUMP_FILE`), so Windows removes it when the disk
