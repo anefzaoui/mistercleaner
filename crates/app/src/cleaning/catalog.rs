@@ -489,7 +489,7 @@ mod tests {
             ticks.set(row, !on);
         }
         let settings = mcl_settings::Settings {
-            custom_ticks: ticks.to_save().unwrap(),
+            custom_ticks: ticks.unsaved().unwrap(),
             ..Default::default()
         };
         let n = settings.custom_ticks.len();

@@ -73,7 +73,7 @@ impl Ticks {
     }
 
     /// The list, when it changed since the last call.
-    pub fn to_save(&mut self) -> Option<Object> {
+    pub fn unsaved(&mut self) -> Option<Object> {
         std::mem::take(&mut self.changed).then(|| self.list.clone())
     }
 }
@@ -138,7 +138,7 @@ mod tests {
         ] {
             let mut ticks = Ticks::default();
             ticks.set(&row("a", was), true);
-            let list = ticks.to_save().expect("changed");
+            let list = ticks.unsaved().expect("changed");
             assert_eq!(list.len(), usize::from(was != Is::On), "{was:?}");
             let next = Ticks::saved(list.clone());
             assert_eq!(ALL.map(|is| starts(&next, is)), then, "ticked as {was:?}");
@@ -147,7 +147,7 @@ mod tests {
         }
         let mut ticks = Ticks::default();
         ticks.set(&row("a", Is::On), false);
-        let next = Ticks::saved(ticks.to_save().unwrap());
+        let next = Ticks::saved(ticks.unsaved().unwrap());
         assert_eq!(ALL.map(|is| starts(&next, is)), [false; 4], "unticked");
     }
 
@@ -156,12 +156,12 @@ mod tests {
     fn only_a_difference_is_saved() {
         for is in ALL {
             let mut ticks = Ticks::default();
-            assert_eq!(ticks.to_save(), None);
+            assert_eq!(ticks.unsaved(), None);
             for on in [true, false, true, false, is == Is::On] {
                 ticks.set(&row("a", is), on);
-                let saved = ticks.to_save().expect("changed");
+                let saved = ticks.unsaved().expect("changed");
                 assert_eq!(saved.is_empty(), on == (is == Is::On), "{is:?} {on}");
-                assert_eq!(ticks.to_save(), None, "once");
+                assert_eq!(ticks.unsaved(), None, "once");
             }
         }
         // A heading has no tick.
@@ -172,7 +172,7 @@ mod tests {
         };
         let mut ticks = Ticks::default();
         ticks.set(&heading, true);
-        assert_eq!(ticks.to_save(), None);
+        assert_eq!(ticks.unsaved(), None);
     }
 
     /// Words, types and ids that aren't ours tick nothing, untick nothing, and stay.
@@ -195,6 +195,6 @@ mod tests {
         ticks.set(&row("z", Is::Safe), true);
         let mut wanted = list;
         wanted.insert("z".into(), "safe".into());
-        assert_eq!(ticks.to_save(), Some(wanted));
+        assert_eq!(ticks.unsaved(), Some(wanted));
     }
 }

@@ -96,7 +96,7 @@ impl Custom {
 
     /// The ticks to save, once after each change of one.
     pub fn ticks_to_save(&mut self) -> Option<mcl_settings::Object> {
-        self.ticks.to_save()
+        self.ticks.unsaved()
     }
 
     /// A tab's rows and their ticks; the Applications tab has none until its applications are
