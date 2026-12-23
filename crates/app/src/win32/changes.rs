@@ -55,6 +55,7 @@ fn win_error(code: u32, what: &str) -> SysError {
         | ERROR_WRITE_PROTECT
         | ERROR_CANT_ACCESS_FILE => ErrorKind::AccessDenied,
         ERROR_SHARING_VIOLATION
+        | ERROR_OPLOCK_BREAK_IN_PROGRESS
         | ERROR_LOCK_VIOLATION
         | ERROR_USER_MAPPED_FILE
         | ERROR_SERVICE_MARKED_FOR_DELETE => ErrorKind::InUse,
@@ -1693,6 +1694,9 @@ fn copy_content(from: &OwnedHandle, to: &OwnedHandle) -> SysResult<u64> {
     target.seek(SeekFrom::Start(0)).map_err(fail)?;
     let n = std::io::copy(&mut source, &mut target).map_err(fail)?;
     target.set_len(n).map_err(fail)?;
+    // On the disk before anything counts on it: the original is emptied next, and a power cut can
+    // leave a file of the right size that holds only zeros.
+    target.sync_all().map_err(fail)?;
     Ok(n)
 }
 
@@ -1905,7 +1909,7 @@ fn delete_in(h: &OwnedHandle) -> SysResult<()> {
 
 /// Who may own and change the engine's folder, and where its checks start.
 #[derive(Clone, Debug)]
-struct Rules {
+pub(super) struct Rules {
     /// The first folder standard accounts can't change: `%ProgramData%`, asked of Windows each
     /// time when none (tests: a folder of their own).
     top: Option<PathBuf>,
@@ -1914,6 +1918,22 @@ struct Rules {
     trusted: Vec<String>,
     /// The rule (SDDL) a missing folder below `top` is made with.
     make: String,
+}
+
+impl Rules {
+    /// The folder the checks start at.
+    pub(super) fn top(&self) -> SysResult<PathBuf> {
+        match &self.top {
+            Some(top) => Ok(top.clone()),
+            None => program_data(),
+        }
+    }
+
+    /// The rule a missing folder is made with.
+    #[cfg(test)]
+    pub(super) fn make(&self) -> &str {
+        &self.make
+    }
 }
 
 impl Default for Rules {
@@ -1931,20 +1951,15 @@ impl Default for Rules {
 /// `S-1-5-32-544` is the Administrators, `S-1-5-18` the system.)
 const ADMIN_FOLDER: &str = "O:S-1-5-32-544D:P(A;OICI;FA;;;S-1-5-32-544)(A;OICI;FA;;;S-1-5-18)";
 
-/// Where Mister Cleaner keeps what is the machine's, not an account's: `%ProgramData%\Mister Cleaner`,
-/// the engine's folder in it. No item may clean there (#48). `None` when Windows doesn't say.
-pub fn home() -> Option<PathBuf> {
-    Some(program_data().ok()?.join("Mister Cleaner"))
-}
-
-/// The engine's holding area in [`home`]: what cleaning moved away, kept for an undo.
+/// The engine's holding area in the administrators' folder `home` ([`super::admin_home`]): what
+/// cleaning moved away, kept for an undo.
 pub fn holding(home: &Path) -> PathBuf {
     home.join("changes").join(mcl_changes::HOLDING)
 }
 
 /// `%ProgramData%` as Windows gives it (`SHGetFolderPathW(CSIDL_COMMON_APPDATA)`, read from the
 /// machine's settings, never from the environment, which the account's programs can set).
-fn program_data() -> SysResult<PathBuf> {
+pub(super) fn program_data() -> SysResult<PathBuf> {
     use windows_sys::Win32::UI::Shell::{CSIDL_COMMON_APPDATA, SHGetFolderPathW};
     let mut buf = [0u16; 260];
     // SAFETY: `buf` holds MAX_PATH characters, as the call needs; no window or token.
@@ -2915,22 +2930,98 @@ fn within(inner: &Parts, outer: &Parts) -> bool {
             .all(|(a, b)| same(a, b))
 }
 
+/// The folder `path` checked by `rules` as the engine's is ([`secure_walk`]): it and those above it
+/// open, held while the handles live.
+pub(super) fn secure_folder(path: &Path, rules: &Rules) -> Result<Vec<OwnedHandle>, NotSecure> {
+    secure_walk(&Parts::of(path)?, rules)
+}
+
+/// A new folder `name` in the folder `top`, made with its rule in the same call; whatever has the name
+/// already is [`ErrorKind::AlreadyExists`].
+pub(super) fn make_new(top: &Path, name: &str, rules: &Rules) -> SysResult<()> {
+    let what = "the folder couldn't be made";
+    let rule = super::Descriptor::of(&rules.make).map_err(|e| io_error(&e, what))?;
+    let top = super::open_dir(top, false).map_err(|e| io_error(&e, what))?;
+    super::open_beneath(&top, OsStr::new(name), Some(&rule))
+        .map(drop)
+        .map_err(|e| io_error(&e, what))
+}
+
+/// What was written in the key `key` put on the disk now: Windows does it by itself only some seconds
+/// later, and a power cut before that takes it back.
+pub(super) fn flush_key(key: &RegKey) -> SysResult<()> {
+    use windows_sys::Win32::System::Registry::{KEY_QUERY_VALUE, RegFlushKey};
+    let h = open_key(key, KEY_QUERY_VALUE)?.ok_or_else(|| not_found("the key"))?;
+    // SAFETY: an open key with KEY_QUERY_VALUE, as the call needs.
+    match unsafe { RegFlushKey(h.0) } {
+        0 => Ok(()),
+        r => Err(win_error(r, "the key couldn't be put on the disk")),
+    }
+}
+
+/// The accounts the rule of the folder at `path` names, sorted.
+#[cfg(test)]
+pub(super) fn sids_in_rule(path: &Path) -> Vec<String> {
+    let h = super::open_dir(path, false).unwrap();
+    let dacl = read_rule(&h).unwrap().dacl.expect("a rule");
+    let mut sids: Vec<String> = dacl.into_iter().map(|ace| ace.sid).collect();
+    sids.sort();
+    sids.dedup();
+    sids
+}
+
+/// Why [`secure_walk`] doesn't take a folder. Only the first is a judgement of the folder: the others
+/// may be over at the next start, and are no reason to give up what is in it.
+#[derive(Debug)]
+pub(super) enum NotSecure {
+    /// Looked at: another program made it or can change it, or something in it.
+    Unsafe(String),
+    /// What is above it was judged so, or it isn't in the one place it may be in.
+    Above(String),
+    /// Windows refused the look (access denied).
+    Refused(SysError),
+    /// It can't be told: in use, a drive that fails.
+    Unknown(SysError),
+}
+
+impl From<SysError> for NotSecure {
+    fn from(e: SysError) -> NotSecure {
+        match e.kind {
+            ErrorKind::AccessDenied => NotSecure::Refused(e),
+            _ => NotSecure::Unknown(e),
+        }
+    }
+}
+
+impl From<NotSecure> for SysError {
+    fn from(why: NotSecure) -> SysError {
+        match why {
+            NotSecure::Unsafe(why) | NotSecure::Above(why) => {
+                SysError::new(ErrorKind::AccessDenied, why)
+            }
+            NotSecure::Refused(e) | NotSecure::Unknown(e) => e,
+        }
+    }
+}
+
+impl std::fmt::Display for NotSecure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NotSecure::Unsafe(why) | NotSecure::Above(why) => f.write_str(why),
+            NotSecure::Refused(e) | NotSecure::Unknown(e) => e.fmt(f),
+        }
+    }
+}
+
 /// The engine's folder and the ones above it walked, checked and made as
 /// [`System::secure_dir`] says; the handles to hold.
-fn secure_walk(parts: &Parts, rules: &Rules) -> SysResult<Vec<OwnedHandle>> {
+fn secure_walk(parts: &Parts, rules: &Rules) -> Result<Vec<OwnedHandle>, NotSecure> {
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND};
-    let top = match &rules.top {
-        Some(top) => top.clone(),
-        None => program_data()?,
-    };
-    let top = Parts::of(&top)?;
+    let top = Parts::of(&rules.top()?)?;
     if top.names.is_empty() || !within(parts, &top) || parts.names.len() == top.names.len() {
-        return Err(SysError::new(
-            ErrorKind::AccessDenied,
-            "the engine's folder must be inside %ProgramData%",
-        ));
+        let why = "the engine's folder must be inside %ProgramData%";
+        return Err(NotSecure::Above(why.to_owned()));
     }
-    let denied = |why: String| SysError::new(ErrorKind::AccessDenied, why);
     let make = super::Descriptor::of(&rules.make)
         .map_err(|e| io_error(&e, "the new folder's access rule isn't valid"))?;
     let mut held = Vec::new();
@@ -2938,6 +3029,10 @@ fn secure_walk(parts: &Parts, rules: &Rules) -> SysResult<Vec<OwnedHandle>> {
     for (i, name) in parts.names.iter().enumerate() {
         let depth = i + 1;
         let where_ = parts.joined(depth);
+        let judged = match depth > top.names.len() {
+            true => NotSecure::Unsafe,
+            false => NotSecure::Above,
+        };
         let opened = super::open_beneath(&here, name, None);
         let next = match opened {
             Ok(h) => h,
@@ -2952,26 +3047,26 @@ fn secure_walk(parts: &Parts, rules: &Rules) -> SysResult<Vec<OwnedHandle>> {
                         super::open_beneath(&here, name, None)
                             .map_err(|e| io_error(&e, "the engine's folder couldn't be opened"))?
                     }
-                    Err(e) => return Err(io_error(&e, "the engine's folder couldn't be made")),
+                    Err(e) => {
+                        return Err(io_error(&e, "the engine's folder couldn't be made").into());
+                    }
                 }
             }
             Err(e) => {
-                return Err(io_error(
-                    &e,
-                    "a folder on the engine folder's way couldn't be opened",
-                ));
+                let what = "a folder on the engine folder's way couldn't be opened";
+                return Err(io_error(&e, what).into());
             }
         };
         match kind_of(&next)? {
             Kind::Folder => {}
             Kind::Link => {
-                return Err(denied(format!(
+                return Err(judged(format!(
                     "{}: a link (junction, symbolic link or mount point) on the engine folder's way",
                     where_.display()
                 )));
             }
             Kind::File => {
-                return Err(denied(format!(
+                return Err(judged(format!(
                     "{}: a file, not a folder",
                     where_.display()
                 )));
@@ -2985,7 +3080,7 @@ fn secure_walk(parts: &Parts, rules: &Rules) -> SysResult<Vec<OwnedHandle>> {
                 refusal(&rule, &rules.trusted, BELOW_TOP, true)
             };
             if let Some(why) = refused {
-                return Err(denied(format!("{}: {why}", where_.display())));
+                return Err(judged(format!("{}: {why}", where_.display())));
             }
         }
         held.push(
@@ -3003,14 +3098,13 @@ fn secure_walk(parts: &Parts, rules: &Rules) -> SysResult<Vec<OwnedHandle>> {
 /// (a protected one, or an entry of its own) owned by a trusted account and letting no one else
 /// change it. What is deeper is the engine's own (held items, which keep their rule while held,
 /// inside folders only administrators can change).
-fn check_inside(h: &OwnedHandle, parts: &Parts, rules: &Rules) -> SysResult<()> {
-    let denied = |why: String| SysError::new(ErrorKind::AccessDenied, why);
+fn check_inside(h: &OwnedHandle, parts: &Parts, rules: &Rules) -> Result<(), NotSecure> {
     for name in list(h)? {
         let where_ = parts.joined(parts.names.len()).join(&name);
         let child = open_in(h, &name, &READING_RULE)?;
         let kind = kind_of(&child)?;
         if kind == Kind::Link {
-            return Err(denied(format!(
+            return Err(NotSecure::Unsafe(format!(
                 "{}: a link (junction, symbolic link or mount point) in the engine's folder",
                 where_.display()
             )));
@@ -3022,7 +3116,7 @@ fn check_inside(h: &OwnedHandle, parts: &Parts, rules: &Rules) -> SysResult<()> 
                 .as_ref()
                 .is_none_or(|d| d.iter().any(|a| a.flags & INHERITED == 0));
         if own && let Some(why) = refusal(&rule, &rules.trusted, BELOW_TOP, kind == Kind::Folder) {
-            return Err(denied(format!("{}: {why}", where_.display())));
+            return Err(NotSecure::Unsafe(format!("{}: {why}", where_.display())));
         }
     }
     Ok(())
@@ -3753,4 +3847,4 @@ const _: () =
     assert!(HELPER_LINGER.as_secs() > RESTORE_POINT_LISTED.as_secs() + 2 * SLOW_READ.as_secs());
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

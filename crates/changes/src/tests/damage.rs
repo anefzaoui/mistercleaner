@@ -116,14 +116,13 @@ fn a_line_that_is_gone_or_there_twice_is_damage() {
     assert_eq!(damaged_line(&env), 5);
 }
 
-/// What a power cut leaves of a write: part of a line, or a file already longer but not filled.
-/// It is taken off, and saved first.
+/// What a cut write leaves: part of a line. It is taken off, and saved first.
 #[test]
 fn what_a_power_cut_leaves_at_the_end_is_saved_and_taken_off() {
     let env = three_held();
     let good = bytes(&env);
     let part = lines(&env)[3][..20].to_vec();
-    let tails = [vec![0; 700], part.clone(), [&part[..], &[0; 40]].concat()];
+    let tails = [part.clone(), part[..1].to_vec()];
     for (n, tail) in tails.iter().enumerate() {
         write(&env, &[&good[..], tail].concat());
         drop(env.open());
@@ -131,6 +130,60 @@ fn what_a_power_cut_leaves_at_the_end_is_saved_and_taken_off() {
         let saved = saved(&env);
         assert_eq!((saved.len(), &saved[n]), (n + 1, tail));
     }
+}
+
+/// A power cut can leave a file of the right size that holds only zeros, or zeros from some place
+/// to its end. Nothing tells what stood there, finished lines too, so it is damage: never an empty
+/// journal, and never one that ends there.
+#[test]
+fn zeros_are_damage_wherever_they_are() {
+    let count = lines(&three_held()).len();
+    let mut cases = Vec::new();
+    for from in 0..count {
+        // This record, with its line end and without, and all from here on.
+        cases.extend([
+            (from, 1, true),
+            (from, 1, false),
+            (from, count - from, false),
+        ]);
+    }
+    for (from, n, end) in cases {
+        let env = three_held();
+        let mut all = lines(&env);
+        for line in &mut all[from..from + n] {
+            let kept = line.len() - usize::from(end);
+            line[..kept].fill(0);
+        }
+        let damaged = all.concat();
+        write(&env, &damaged);
+        let what = format!("{n} from line {from}, line end kept: {end}");
+        assert_eq!(damaged_line(&env), from + 1, "{what}");
+        let before = env.fake.paths();
+        let engine = repaired(&env);
+        assert_eq!(env.fake.paths(), before, "{what}");
+        let aside = env.dir().join("journal.damaged-1.jsonl");
+        assert_eq!(fs::read(aside).expect("kept"), damaged, "{what}");
+        // What was held is held, whatever the lines that are left say.
+        for seq in [1, 3] {
+            if let Some(step) = engine.batch(1).and_then(|b| b.steps.get(&seq)) {
+                assert_eq!(step.status, Status::Done, "{what}, {seq}");
+            }
+        }
+    }
+    // Zeros after the last whole line: a write that never arrived, or finished lines.
+    let env = three_held();
+    let all = [&bytes(&env)[..], &[0; 700]].concat();
+    write(&env, &all);
+    assert_eq!(damaged_line(&env), count + 1);
+}
+
+/// A journal none of whose lines is whole isn't a new one.
+#[test]
+fn a_journal_without_one_whole_line_is_damage() {
+    let env = three_held();
+    let first = lines(&env)[0].clone();
+    write(&env, &first[..first.len() - 1]);
+    assert_eq!(damaged_line(&env), 1);
 }
 
 /// Whichever line is lost, the journal opens on demand: nothing is deleted or moved by that, what

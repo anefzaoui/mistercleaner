@@ -2,10 +2,11 @@
 //!
 //! Each record is written with one write and flushed to the disk (`sync_data`) before the engine
 //! goes on, so after a crash or a power cut the file holds every record whose step was taken. A
-//! line is its number in the file, a checksum and the record's JSON. What a cut write leaves at the
-//! end (part of a line without its line end, or zero bytes) is saved beside the journal and taken
+//! line is its number in the file, a checksum and the record's JSON. Part of a line at the
+//! end, without its line end, is what a cut write leaves: it is saved beside the journal and taken
 //! off when it is opened. Anything else that doesn't read, a line missing or out of its order is
-//! damage the engine didn't make, and the journal refuses to open ([`JournalError::Corrupt`])
+//! damage the engine didn't make. So are zero bytes, which a power cut can leave in the place of a
+//! line, of all from there on or of the whole file: nothing tells what stood there. Then the journal refuses to open ([`JournalError::Corrupt`])
 //! rather than guess; [`crate::Engine::open_damaged`] opens it from its good lines.
 //!
 //! **A new field.** One this version doesn't know is ignored when it is read. So a field, or a
@@ -475,7 +476,9 @@ impl Journal {
         // The old journal's handle goes first; the new file is appended to from here on.
         self.file = OpenOptions::new().append(true).open(&new)?;
         self.next = records.len() as u64 + 1;
-        fs::rename(&new, &self.path)
+        fs::rename(&new, &self.path)?;
+        // Its new name is on the disk too before anything counts on it.
+        self.file.sync_all()
     }
 
     /// Appends one record and flushes it to the disk.
@@ -570,8 +573,7 @@ fn parse_file(path: &Path) -> Result<Lines, JournalError> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Lines::default()),
         Err(e) => return Err(e.into()),
     }
-    // Every write ends with a line end: what comes after the last one was cut (part of a line,
-    // zero bytes where the file had already grown, or both).
+    // Every write ends with a line end: what comes after the last one was cut.
     let whole = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |n| n + 1);
     let mut read = Lines {
         cut: bytes[whole..].to_vec(),
@@ -611,6 +613,12 @@ fn parse_file(path: &Path) -> Result<Lines, JournalError> {
         }
         next = n + 1;
         read.records.push(record);
+    }
+    // Zeros may stand where whole lines were, and a file without one whole line isn't a new
+    // journal: neither is only a write that was cut.
+    if !read.cut.is_empty() && (read.cut.contains(&0) || whole == 0) {
+        read.bad
+            .push(bytes[..whole].iter().filter(|&&b| b == b'\n').count() + 1);
     }
     Ok(read)
 }

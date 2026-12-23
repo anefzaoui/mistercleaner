@@ -9,7 +9,7 @@
 //!
 //! The Operating System, RAM and Motherboard pages' facts are read once per visit, each on a
 //! thread of its own started the first time its page is drawn ([`Once`]): the registry and a
-//! few calls, the firmware's tables, SetupAPI's PCI devices, and WMI (activation, BitLocker,
+//! few calls, the firmware's tables, SetupAPI's PCI devices, and WMI (activation,
 //! Device Guard, TPM, updates), which can take seconds. Until they arrive the page says
 //! "reading..."; a reader that panics says the facts couldn't be read, one that takes too long
 //! says so. Leaving System Info and coming back reads them again.
@@ -170,18 +170,22 @@ impl Drop for Running {
 /// Makes the live values' reader, on the thread that uses it (its handles stay there).
 type MakeReader = fn() -> Box<dyn FnMut() -> Live>;
 
+/// Reads the drives, as deep as asked for; and whether the Storage page was opened since the last
+/// time, as what is asked once a visit is asked anew then.
+type ReadDrives = Box<dyn FnMut(Depth, bool) -> storage::Snapshot>;
+
 /// Makes the drives' reader, when a page that shows them opens.
-type MakeStorage = fn() -> Box<dyn FnMut(Depth) -> storage::Snapshot>;
+type MakeStorage = fn() -> ReadDrives;
 
 /// This PC's drives; or, in every test and for a screenshot, a made-up PC's, and then no real
 /// drive is asked anything.
-fn storage_reader() -> Box<dyn FnMut(Depth) -> storage::Snapshot> {
+fn storage_reader() -> ReadDrives {
     #[cfg(any(test, debug_assertions, feature = "dev"))]
     if cfg!(test) || super::storage_demo::asked_for() {
-        return Box::new(|_| super::storage_demo::snapshot());
+        return Box::new(|_, _| super::storage_demo::shown());
     }
     let mut r = readers::StorageReader::default();
-    Box::new(move |depth| r.sample(depth))
+    Box::new(move |depth, opened| r.sample(depth, opened))
 }
 
 /// This PC's reader.
@@ -298,8 +302,10 @@ fn sample_while_seen(
     ctx: &egui::Context,
 ) {
     let mut sample = make();
-    // Kept while System Info is on screen: a page left and opened again asks nothing twice.
+    // Kept while System Info is on screen: a page left and opened again asks nothing twice, but
+    // for what is asked once a visit.
     let mut drives = None;
+    let mut away = true;
     // The letters as last read, for the samples that ask no drive.
     let mut letters = Vec::new();
     let mut network = readers::NetworkReader::default();
@@ -314,8 +320,9 @@ fn sample_while_seen(
         }
         let showing = shared.showing();
         let mut now = sample();
+        let opened = showing == Showing::Storage && std::mem::take(&mut away);
         if let Some(depth) = showing.drives() {
-            let read = drives.get_or_insert_with(make_storage)(depth);
+            let read = drives.get_or_insert_with(make_storage)(depth, opened);
             letters = read.letters();
             now.storage = (showing == Showing::Storage).then(|| Arc::new(read));
         }
@@ -335,7 +342,9 @@ fn sample_while_seen(
             && (shared.showing() == showing || shared.showing() == Showing::Other)
         {
             std::thread::sleep(SAMPLE_EVERY / 10);
+            away |= shared.showing() != Showing::Storage;
         }
+        away |= shared.showing() != Showing::Storage;
     }
 }
 
@@ -590,7 +599,11 @@ mod readers {
     }
 
     impl StorageReader {
-        pub fn sample(&mut self, depth: Depth) -> storage::Snapshot {
+        /// `opened`: the Storage page was, since the last time.
+        pub fn sample(&mut self, depth: Depth, opened: bool) -> storage::Snapshot {
+            if opened {
+                self.reader.opened();
+            }
             self.reader.sample(self.since.elapsed(), depth)
         }
     }
@@ -866,13 +879,13 @@ pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
     let mut reader = crate::win32::LiveReader::new();
     let _ = reader.sample();
     let mut drives = readers::StorageReader::default();
-    let _ = drives.sample(Depth::Page);
+    let _ = drives.sample(Depth::Page, false);
     std::thread::sleep(SAMPLE_EVERY);
     let live = reader.sample();
     let network = readers::network();
     let (quick, slow, updates) = (readers::os(), readers::os_slow(), readers::os_updates());
     let (mem, board) = (readers::ram(), readers::board());
-    let storage = drives.sample(Depth::Page);
+    let storage = drives.sample(Depth::Page, false);
     let pages = [
         os::page(
             Got::Read(&quick),
@@ -1013,8 +1026,8 @@ mod tests {
     }
 
     /// No test here asks this PC's drives anything.
-    fn made_up_drives() -> Box<dyn FnMut(Depth) -> storage::Snapshot> {
-        Box::new(|_| crate::pages::storage_demo::snapshot())
+    fn made_up_drives() -> ReadDrives {
+        Box::new(|_, _| crate::pages::storage_demo::snapshot())
     }
 
     fn quiet() -> Box<dyn FnMut() -> Live> {
@@ -1126,8 +1139,8 @@ mod tests {
     #[test]
     fn the_network_page_asks_no_drive() {
         static DRIVES: AtomicU32 = AtomicU32::new(0);
-        fn counts() -> Box<dyn FnMut(Depth) -> storage::Snapshot> {
-            Box::new(|_| {
+        fn counts() -> ReadDrives {
+            Box::new(|_, _| {
                 DRIVES.fetch_add(1, Ordering::SeqCst);
                 crate::pages::storage_demo::snapshot()
             })
@@ -1318,8 +1331,8 @@ mod tests {
     fn the_storage_page_is_read_only_while_it_shows() {
         /// The drives don't answer while the test holds this.
         static BUSY: Mutex<()> = Mutex::new(());
-        fn late() -> Box<dyn FnMut(Depth) -> storage::Snapshot> {
-            Box::new(|_| {
+        fn late() -> ReadDrives {
+            Box::new(|_, _| {
                 drop(BUSY.lock());
                 crate::pages::storage_demo::snapshot()
             })
@@ -1359,17 +1372,17 @@ mod tests {
     #[test]
     fn a_test_never_gets_the_real_drives() {
         let made_up = crate::pages::storage_demo::snapshot();
-        assert_eq!((Sampler::default().storage)()(Depth::Page), made_up);
+        assert_eq!((Sampler::default().storage)()(Depth::Page, true), made_up);
     }
 
     /// The drives are read for the two pages that show them, as deep as each shows, and for no
     /// other page; the letters last read stay.
     #[test]
     fn only_the_pages_with_drives_ask_them() {
-        static ASKED: Mutex<Vec<Depth>> = Mutex::new(Vec::new());
-        fn counted() -> Box<dyn FnMut(Depth) -> storage::Snapshot> {
-            Box::new(|depth| {
-                ASKED.lock().unwrap().push(depth);
+        static ASKED: Mutex<Vec<(Depth, bool)>> = Mutex::new(Vec::new());
+        fn counted() -> ReadDrives {
+            Box::new(|depth, opened| {
+                ASKED.lock().unwrap().push((depth, opened));
                 crate::pages::storage_demo::snapshot()
             })
         }
@@ -1404,14 +1417,24 @@ mod tests {
         assert!(asked().is_empty(), "asked for the CPU page");
         assert!(live.volumes.is_empty());
         let (n, _) = draw("summary", n, |l| !l.volumes.is_empty());
-        assert_eq!(asked().first(), Some(&Depth::Letters));
+        assert_eq!(asked().first(), Some(&(Depth::Letters, false)));
         let (n, _) = draw("storage", n, |l| l.storage.is_some());
-        assert_eq!(asked().last(), Some(&Depth::Page));
+        let visits = || {
+            asked()
+                .iter()
+                .filter(|a| **a == (Depth::Page, true))
+                .count()
+        };
+        assert_eq!(visits(), 1);
+        let (n, _) = draw("storage", n + 1, |l| l.storage.is_some());
+        assert_eq!((visits(), asked().last()), (1, Some(&(Depth::Page, false))));
         let (n, live) = draw("cpu", n, |l| l.storage.is_none());
         assert!(!live.volumes.is_empty(), "the letters stay");
         let before = asked().len();
         draw("cpu", n + 1, |_| true);
         assert_eq!(asked().len(), before, "asked for another page");
+        draw("storage", n + 1, |l| l.storage.is_some());
+        assert_eq!(visits(), 2, "a page without drives in between");
         unseen(&st.live);
     }
 
@@ -1662,7 +1685,6 @@ mod tests {
         }));
         let slow: Slot<OsSlow> = Slot::Read(Arc::new(OsSlow {
             licenses: Ok(vec![]),
-            bitlocker: Ok(vec![]),
             device_guard: Err(WmiError::Missing),
             tpm: Err(WmiError::Missing),
             hotfixes: Ok(vec![]),
