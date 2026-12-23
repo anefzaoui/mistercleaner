@@ -581,3 +581,6 @@ fn tips(ui: &Ui, id: usize, cut: &[Cut], seen: &[(usize, Rect)], view: Rect, row
         list::note(ui, pos2(view.left() + TITLE_X, row.bottom() + 3.0), &note);
     }
 }
+
+#[cfg(test)]
+mod tests;
