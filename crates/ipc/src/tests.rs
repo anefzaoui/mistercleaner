@@ -934,6 +934,7 @@ fn a_place_another_copy_holds_for_a_moment_is_waited_for() {
             Err(Refused {
                 why: "roaming is open in another program: not used".into(),
                 busy: true,
+                cause: Cause::Busy,
             })
         } else {
             Ok(p.to_owned())
@@ -966,6 +967,7 @@ fn a_place_busy_for_longer_than_the_wait_is_passed_over() {
             Err(Refused {
                 why: format!("{} is open in another program: not used", p.display()),
                 busy: true,
+                cause: Cause::Busy,
             })
         }
     };
@@ -1020,6 +1022,7 @@ fn the_take_after_a_set_aside_waits_for_a_busy_place_too() {
             2 => Err(Refused {
                 why: "roaming is open in another program: not used".into(),
                 busy: true,
+                cause: Cause::Busy,
             }),
             _ => Ok(p.to_owned()),
         }
