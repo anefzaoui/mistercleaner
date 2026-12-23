@@ -222,7 +222,7 @@ egui = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8
 egui-winit = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
 egui_glow = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
 eframe = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
-winit = { git = "https://github.com/anefzaoui/winit.git", rev = "1743232236b0f92a95b87f016f59385e64690e71" }
+winit = { git = "https://github.com/anefzaoui/winit.git", rev = "9e77170f03902f0a0a1e32edc3897d3f4e77fb0a" }
 # Windows 7's build (docs/windows-7.md): windows-link, through which windows-rs (windows-core,
 # windows-result...) names each function's DLL, with one change that acts on Rust's win7 targets
 # only: what it links from Windows 8's combase.dll (CoTaskMemFree, CoCreateFreeThreadedMarshaler for
