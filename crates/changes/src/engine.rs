@@ -2935,6 +2935,14 @@ fn read_state<S: System>(sys: &S, hives: &Hives, change: &Change) -> SysResult<S
 
 /// Two exports compare equal whatever the order Windows listed values and subkeys in, and
 /// whatever the case of names.
+    /// Whether two ids, read at different times, are one file's.
+    pub fn same(&self, other: &FileId) -> bool {
+        // Windows 7 has the low half of a volume's number only.
+        let short = self.volume >> 32 == 0 || other.volume >> 32 == 0;
+        self.id == other.id
+            && (self.volume == other.volume || short && self.volume as u32 == other.volume as u32)
+    }
+
 fn trees_equal(a: &RegTree, b: &RegTree) -> bool {
     fn norm(t: &RegTree) -> String {
         let mut values: Vec<String> = t
@@ -3017,7 +3025,7 @@ pub(crate) fn ms(t: SystemTime) -> u64 {
 }
 
 /// FNV-1a 64, as hex: a check that a key export is the one written.
-fn digest(bytes: &[u8]) -> String {
+pub(crate) fn digest(bytes: &[u8]) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in bytes {
         h ^= u64::from(*b);
