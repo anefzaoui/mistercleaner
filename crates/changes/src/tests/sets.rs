@@ -2,7 +2,7 @@
 //! back or none, wherever the program is cut and whatever the browser made meanwhile.
 
 use super::*;
-use crate::fake::Op;
+use crate::fake::{Head, Op};
 use crate::journal::FILE;
 use crate::{
     Action, BatchKind, CHUNK, ErrorKind, Found, HOLDING, Left, Named, Names, Outcome, Refusal,
@@ -888,6 +888,128 @@ fn a_set_with_a_line_lost_doesnt_come_back_in_part() {
             }
             assert_eq!(undo.failed.len(), 2, "{lost}");
             assert_eq!(stand(&env), ALL_HELD, "{lost}");
+        }
+    }
+}
+
+/// Every reason for which one file stays, whichever file it is and whenever it shows: before the
+/// preview, at the second look before the first change is made, or when the set is opened. All of the set
+/// stays, each file with a reason, and the others go.
+#[test]
+fn whatever_keeps_one_keeps_all_of_it() {
+    type Do = fn(&FakeSystem, &Path);
+    // The last: whether the opened file tells it too, or only the looks before.
+    let reasons: [(&str, Do, bool); 14] = [
+        ("too recent", |f, p| f.stir(p), true),
+        ("in use", |f, p| f.open_elsewhere(p), true),
+        ("written", |f, p| f.touch(p, 99), true),
+        ("read-only", |f, p| f.set_read_only(p), true),
+        ("in the cloud", |f, p| f.keep_in_cloud(p), true),
+        ("a database", |f, p| f.starts(p, Head::Database), true),
+        ("unreadable", |f, p| f.starts(p, Head::Unreadable), true),
+        ("gone", |f, p| drop(f.take_away(p)), true),
+        (
+            "another file",
+            |f, p| {
+                f.take_away(p);
+                f.put_file(p, 9);
+                f.stir(p);
+            },
+            true,
+        ),
+        (
+            "a folder",
+            |f, p| {
+                f.take_away(p);
+                f.put_dir(p);
+            },
+            true,
+        ),
+        (
+            "a link",
+            |f, p| {
+                f.take_away(p);
+                f.junction(p, &at("elsewhere"));
+            },
+            true,
+        ),
+        (
+            "on another drive",
+            |f, p| f.set_volume(p, FakeSystem::drive('X')),
+            false,
+        ),
+        ("without an identity", |f, p| f.without_ids(p), false),
+        ("not to be resolved", |f, p| f.unresolved(p), false),
+    ];
+    for (what, act, at_the_open) in reasons {
+        for name in DB {
+            for when in ["preview", "second look", "open"] {
+                if when == "open" && !at_the_open {
+                    continue;
+                }
+                let what = format!("{what}, {name}, {when}");
+                let (env, changes) = world();
+                env.fake.put_dir(&at("elsewhere"));
+                env.fake.advance(Duration::from_secs(60));
+                let limit = env.fake.now();
+                env.fake.advance(Duration::from_secs(60));
+                let mut engine = env.open();
+                let path = at(name);
+                if when == "preview" {
+                    act(&env.fake, &path);
+                }
+                // The limit last, as a caller may.
+                let preview = preview(&engine, changes).settled_before(1, 5, limit);
+                match when {
+                    "second look" => act(&env.fake, &path),
+                    "open" => env.fake.before_op(Op::OpenSet, 0, move |f| act(f, &path)),
+                    _ => {}
+                }
+                let report = engine.run(&preview, &mut yes).expect("batch runs");
+                assert_eq!(report.outcome, Outcome::Complete, "{what}");
+                assert_eq!(report.done, vec![1, 5], "{what}");
+                assert_eq!(stand(&env).1, [false; 3], "{what}");
+                let told = |seq: u32| {
+                    let item = &preview.items()[seq as usize - 1];
+                    item.left().is_some() || report.left.iter().any(|l| l.0 == seq)
+                };
+                assert!((FIRST..=LAST).all(told), "{what}: {:?}", report.left);
+            }
+        }
+    }
+}
+
+/// The reasons that lie in what was asked for, not in the file: excluded, outside its item's folder, a path
+/// that is never followed, and one that an earlier change has already.
+#[test]
+fn whatever_the_caller_got_wrong_for_one_keeps_all_of_it() {
+    let clean_of = |path: PathBuf, root: PathBuf| Change::Clean { path, root };
+    for n in 1..=3 {
+        for what in ["excluded", "outside", "dots", "relative", "twice"] {
+            let (env, mut changes) = world();
+            env.fake.put_dir(&p(r"D:\Other"));
+            let path = at(DB[n - 1]);
+            let mut exclusions = crate::Exclusions::default();
+            match what {
+                "excluded" => exclusions.paths.push(path),
+                "outside" => changes[n] = clean_of(path, p(r"D:\Other")),
+                "dots" => {
+                    changes[n] = clean_of(p(r"D:\Junk\.").join(DB[n - 1]), p(r"D:\Junk"));
+                }
+                "relative" => changes[n] = clean_of(p(DB[n - 1]), p(r"D:\Junk")),
+                // The first change has it: that one goes by itself only when it isn't in the set.
+                _ => changes[n] = changes[0].clone(),
+            }
+            let mut engine = env.open();
+            let preview = engine
+                .preview_excluding("Test", changes, exclusions)
+                .together(FIRST, LAST);
+            for item in &preview.items()[1..4] {
+                assert!(matches!(item.action, Action::Refused(_)), "{what} {n}");
+            }
+            let report = engine.run(&preview, &mut yes).expect("batch runs");
+            assert_eq!(report.done, vec![1, 5], "{what} {n}");
+            assert_eq!(stand(&env), ALL_HERE, "{what} {n}");
         }
     }
 }
