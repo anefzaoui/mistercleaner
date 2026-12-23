@@ -8432,7 +8432,7 @@ pub(crate) mod tests {
 
     /// Whether this Windows has oplocks on folders (8 and later); before, only files have them. A
     /// test that leaves one out for it says so in the log.
-    fn folders_have_oplocks() -> bool {
+    pub(crate) fn folders_have_oplocks() -> bool {
         use std::io::Write;
         let numbers = windows_numbers().expect("Windows' version");
         let have = numbers >= (6, 2);

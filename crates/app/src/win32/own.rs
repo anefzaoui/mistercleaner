@@ -85,7 +85,14 @@ fn held() -> Result<&'static Held, String> {
     }
     let exe =
         std::env::current_exe().map_err(|e| format!("the program's path isn't known ({e})"))?;
-    let held = hold(&exe).map_err(|e| format!("the program's file can't be held ({e})"))?;
+    // Opening it, or its folder, can wait for a program that holds a lock on it (#184), here and at
+    // each helper's start.
+    let held = super::limit::within("this program's own file", || hold(&exe)).map_err(|e| {
+        match super::limit::is_cut(&e) {
+            true => "another program holds the program's file and doesn't let go".to_owned(),
+            false => format!("the program's file can't be held ({e})"),
+        }
+    })?;
     if !runs_from(&held.file) {
         return Err("the program's file isn't the one that runs any more".to_owned());
     }

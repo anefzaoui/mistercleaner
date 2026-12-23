@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use super::super::tests::{Scratch, scratch};
+use super::super::tests::{ALL, Oplock, READING, Scratch, folders_have_oplocks, scratch};
 use super::*;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -262,6 +262,42 @@ fn a_file_busy_at_the_start_is_held_later() {
     assert_eq!(app.helper(), good());
     let moved = app.folder().join("moved.exe");
     assert!(std::fs::rename(&app.exe, &moved).is_err(), "not held");
+}
+
+/// A program that holds a lock on the running program's file, or its folder, and never answers keeps
+/// no start waiting (#184). A copy that isn't elevated then starts its helpers as any program would;
+/// an elevated one starts none and says why. The copy has run once before: Windows doesn't get a program
+/// it has never seen as far as its first line while its file is held.
+#[test]
+fn a_program_file_held_for_ever_keeps_no_start_waiting() {
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+    for folder in [false, true] {
+        if folder && !folders_have_oplocks() {
+            continue;
+        }
+        let (dir, exe) = App::copied();
+        let once = one_test(&exe, "win32::own::tests::stand_in_helper").output();
+        assert!(once.unwrap().status.success());
+        let held = if folder { exe.parent().unwrap() } else { &exe };
+        let oplock = Oplock::on(held, READING | DELETE, ALL, 1 | 2);
+        // The app outlives the lock: emptying its folder would wait for the lock too.
+        let (up, line, _app) =
+            oplock.held_while(if folder { "the folder" } else { "the file" }, || {
+                let began = std::time::Instant::now();
+                let mut app = App::start_in(dir, &exe, &exe);
+                let up = began.elapsed().as_secs();
+                let line = app.helper();
+                (up, line, app)
+            });
+        // It did wait, and not until the lock was let go (`held_while`).
+        assert!(up >= 4, "folder {folder}: up after {up} s");
+        if is_elevated() == Some(false) {
+            assert_eq!(line, good(), "folder {folder}");
+        } else {
+            let why = "refused: another program holds the program's file and doesn't let go";
+            assert!(line.contains("none, but") && line.contains(why), "{line}");
+        }
+    }
 }
 
 #[test]
