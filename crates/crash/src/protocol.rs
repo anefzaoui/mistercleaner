@@ -39,7 +39,9 @@ pub struct Session {
     pub os_version: String,
     pub arch: String,
     pub language: String,
-    pub dark: bool,
+    /// The theme; None when the monitor describes an app that never said it.
+    #[serde(default)]
+    pub dark: Option<bool>,
     pub pid: u32,
     /// The program's path (shown with the home folder as ~).
     pub exe: String,
