@@ -5,6 +5,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::hives::Hives;
@@ -13,8 +14,8 @@ use crate::journal::{
     StepView, fold, unseen,
 };
 use crate::model::{
-    BatchKind, Change, Exclusions, PackageInfo, PathInfo, Pos, RegKey, RegRoot, RegTree, State,
-    TargetIndex, Undo, path_text, size,
+    BatchKind, Change, Exclusions, PackageId, PackageInfo, PathInfo, Pos, RegKey, RegRoot, RegTree,
+    State, TargetIndex, Undo, path_text, size,
 };
 use crate::progress::{CancelledPoint, NoRestorePoint, RunProgress};
 use crate::protect::{self, Protected};
@@ -287,7 +288,7 @@ impl fmt::Display for Refusal {
             ),
             Refusal::Unchecked(e) => write!(f, "it couldn't be checked ({e})"),
             Refusal::Needed => {
-                f.write_str("Windows or other apps may rely on it, or it is a Linux system")
+                f.write_str("Windows or other apps may rely on it, or it holds a system of its own, such as Linux")
             }
             Refusal::OneAccounts => f.write_str(
                 "a Store app is removed by the account it belongs to, not for the whole computer",
@@ -855,8 +856,9 @@ enum Seen {
     Neither(String),
 }
 
-/// When an app that is still there won't be removed any more by a request Windows never answered.
-const SETTLED: Duration = Duration::from_secs(60 * 60);
+/// When an app that is still there won't be removed any more by a request Windows never answered:
+/// several times what Windows gets to answer, which is much more than a removal takes.
+const SETTLED: Duration = Duration::from_secs(10 * 60);
 
 /// How an app's removal ended.
 enum AppEnd {
@@ -1101,7 +1103,7 @@ impl<S: System> Engine<S> {
         exclusions: Exclusions,
     ) -> Preview {
         let guard = self.guard(&exclusions);
-        let mut ids = IdCache::default();
+        let mut ids = self.look_at_apps(changes.iter());
         let mut items: Vec<PreviewItem> = Vec::new();
         let (mut room, mut rest) = (self.room(), 0);
         let mut targets = TargetIndex::default();
@@ -1159,7 +1161,7 @@ impl<S: System> Engine<S> {
             {
                 item.action = Action::Refused(Refusal::Overlaps(earlier));
             } else {
-                match read_state(&self.sys, &self.hives, &item.change) {
+                match self.state_of(&item.change, &ids) {
                     Err(e) => item.action = Action::Unreadable(e.to_string()),
                     Ok(old) => {
                         item.action = if !old.exists()
@@ -1225,6 +1227,36 @@ impl<S: System> Engine<S> {
         }
     }
 
+    /// The Store apps `changes` remove, read together.
+    fn look_at_apps<'a>(&self, changes: impl Iterator<Item = &'a Change>) -> IdCache {
+        let mut wanted = Vec::new();
+        // The computer's own side refuses them unread.
+        if self.places.is_some() {
+            wanted.extend(changes.filter_map(|c| match c {
+                Change::RemovePackage { package } if c.removes_app() => Some(package.clone()),
+                _ => None,
+            }));
+        }
+        let read = match wanted.is_empty() {
+            true => Vec::new(),
+            false => self.sys.packages(&wanted),
+        };
+        IdCache {
+            apps: Rc::new(wanted.into_iter().zip(read).collect()),
+            ..IdCache::default()
+        }
+    }
+
+    /// A change's target now; an app as it was read with the others.
+    fn state_of(&self, change: &Change, ids: &IdCache) -> SysResult<State> {
+        match change {
+            Change::RemovePackage { package } => {
+                Ok(State::Package(ids.package(&self.sys, package)?))
+            }
+            _ => read_state(&self.sys, &self.hives, change),
+        }
+    }
+
     /// Why a change may not be made, whatever the system's state: Mister Cleaner's own files and
     /// keys, the exclusions, and for a path, a link anywhere on it, a declared root it isn't in,
     /// a file with other hard links to empty; for a path that passes, the identities it read.
@@ -1264,7 +1296,7 @@ impl<S: System> Engine<S> {
                     if self.places.is_none() {
                         return Err(Refusal::OneAccounts);
                     }
-                    match self.sys.package(package) {
+                    match ids.package(&self.sys, package) {
                         Ok(Some(info)) if info.needed => return Err(Refusal::Needed),
                         Ok(_) => {}
                         Err(e) => return Err(Refusal::Unchecked(e.to_string())),
@@ -1614,6 +1646,9 @@ impl<S: System> Engine<S> {
         }
 
         let guard = self.guard(&preview.exclusions);
+        // Read once for all of them; each is read again right before it goes (`remove_app`).
+        let going = preview.items.iter().filter(|i| i.action == Action::Apply);
+        let apps = self.look_at_apps(going.map(|i| &i.change));
         let mut halted: Option<(u32, String)> = None;
         let mut stopped = false;
         for chunk in preview.chunks() {
@@ -1633,7 +1668,7 @@ impl<S: System> Engine<S> {
                 let pos = (batch, seq);
                 let leaves = item.change.goes_on();
                 let left = |why: Left| leaves.then_some(why);
-                let now = match read_state(&self.sys, &self.hives, &item.change) {
+                let now = match self.state_of(&item.change, &apps) {
                     Ok(s) => s,
                     Err(e) if leaves => {
                         let reason = format!("it couldn't be read ({e}): left as it is");
@@ -1656,7 +1691,7 @@ impl<S: System> Engine<S> {
                 }
                 // Its place checked before anything is read there for its undo (its security,
                 // its export), and again right before it is made.
-                match self.check(&item.change, &guard, &mut IdCache::default()) {
+                match self.check(&item.change, &guard, &mut apps.only_apps()) {
                     Err(r) => {
                         let reason = format!("{r}: left untouched");
                         before.push(self.skipped(pos, reason, left((&r).into()), &mut report));
@@ -1722,8 +1757,9 @@ impl<S: System> Engine<S> {
                 let left = |why: Left| step.change.goes_on().then_some(why);
                 // Right before it, with nothing remembered from the changes before it: a folder
                 // swapped for a junction, a target moved out of its root or a hard link made
-                // since (by another program, during this very chunk) leaves it untouched.
-                let checked = match self.check(&step.change, &guard, &mut IdCache::default()) {
+                // since (by another program, during this very chunk) leaves it untouched. (An app is
+                // read anew by its own removal.)
+                let checked = match self.check(&step.change, &guard, &mut apps.only_apps()) {
                     // The very file or folder the preview saw, not one that looks like it.
                     Ok(checked) if !same_file(step.id, checked.target) => {
                         tracing::warn!(batch, seq, "change target replaced since the preview");
@@ -2334,6 +2370,10 @@ impl<S: System> Engine<S> {
             return AppEnd::Left(Left::Refused, "not an app: left as it is".to_owned());
         };
         match read_state(&self.sys, &self.hives, &step.change) {
+            Ok(State::Package(Some(info))) if info.needed => {
+                let reason = format!("{}: left untouched", Refusal::Needed);
+                return AppEnd::Left(Left::Needed, reason);
+            }
             Ok(now) if now == step.old => {}
             Ok(now) => {
                 let there = now.exists() || self.app_there(&step.old) != Ok(false);
@@ -2497,7 +2537,8 @@ impl<S: System> Engine<S> {
 
     /// Looks again at the apps whose removal Windows hadn't answered in time, and writes down what
     /// became of each: gone, or still there. One that can't be read stays unknown, and so does one
-    /// that is there less than an hour after it was asked for: Windows may still remove it.
+    /// that is there less than ten minutes after it was asked for, or was found so after a crash:
+    /// Windows may still remove it.
     pub fn settle_apps(&mut self) -> Result<Vec<(u64, u32, Found)>, EngineError> {
         let now = self.now();
         let this = &*self;
@@ -2509,7 +2550,8 @@ impl<S: System> Engine<S> {
             // Whether this account has it says nothing of another's.
             .filter(|(b, s)| !this.foreign(b, &s.step, false))
             .map(|(b, s)| {
-                let over = u128::from(now.saturating_sub(s.time)) >= SETTLED.as_millis();
+                // Either way: a clock set back mustn't make it wait for years.
+                let over = u128::from(now.abs_diff(s.time)) >= SETTLED.as_millis();
                 ((b.id, s.seq), over, s.step.clone())
             })
             .collect();
@@ -3664,18 +3706,37 @@ struct Personal {
     unknown: Option<String>,
 }
 
-/// File ids read during one preview or one chunk, by path.
+/// What was read during one preview or one chunk: file ids by path, and Store apps.
 #[derive(Default)]
-struct IdCache(HashMap<PathBuf, Option<FileId>>);
+struct IdCache {
+    files: HashMap<PathBuf, Option<FileId>>,
+    apps: Rc<Vec<(PackageId, SysResult<Option<PackageInfo>>)>>,
+}
 
 impl IdCache {
     fn get<S: System>(&mut self, sys: &S, path: &Path) -> SysResult<Option<FileId>> {
-        if let Some(id) = self.0.get(path) {
+        if let Some(id) = self.files.get(path) {
             return Ok(*id);
         }
         let id = sys.file_id(path)?;
-        self.0.insert(path.to_owned(), id);
+        self.files.insert(path.to_owned(), id);
         Ok(id)
+    }
+
+    /// The same apps, and no files.
+    fn only_apps(&self) -> IdCache {
+        IdCache {
+            apps: self.apps.clone(),
+            ..IdCache::default()
+        }
+    }
+
+    /// An app as it was read with the others, or now.
+    fn package<S: System>(&self, sys: &S, id: &PackageId) -> SysResult<Option<PackageInfo>> {
+        match self.apps.iter().find(|(p, _)| p == id) {
+            Some((_, read)) => read.clone(),
+            None => sys.package(id),
+        }
     }
 }
 

@@ -629,3 +629,75 @@ fn a_crash_is_settled_by_whether_the_app_is_there() {
     env.fake.advance(HOURS);
     assert_eq!(theirs(&env).1.found, [(1, 1, Found::NotApplied)]);
 }
+
+/// Reading the apps takes Windows a second or two: once for a whole preview, and in a run once at its
+/// start, then each app right before it goes and after.
+#[test]
+fn the_apps_are_read_once_for_a_preview_and_again_before_each_goes() {
+    let env = Env::new();
+    let changes: Vec<Change> = (0..5)
+        .map(|n| app(&env, &format!("App{n}"), Back::Store).1)
+        .collect();
+    let (mut engine, _) = theirs(&env);
+    env.fake.app_reads();
+    let preview = engine.preview("Apps", changes);
+    assert_eq!(env.fake.app_reads(), (0, 1));
+    let report = engine.run(&preview, &mut yes).expect("runs");
+    assert_eq!(report.done, [1, 2, 3, 4, 5]);
+    assert_eq!(env.fake.app_reads(), (2 * 5, 1));
+}
+
+/// What was read at the start of a run isn't what counts: an app others came to need meanwhile stays,
+/// and so does one that changed.
+#[test]
+fn an_app_that_changes_while_the_ones_before_it_go_stays() {
+    for needed in [true, false] {
+        let env = Env::new();
+        let (_, first) = app(&env, "One", Back::Store);
+        let (two, second) = app(&env, "Two", Back::Store);
+        let (mut engine, _) = theirs(&env);
+        let preview = engine.preview("Apps", vec![first, second]);
+        let (id, mut now) = (two.clone(), info("Two", Back::Store));
+        match needed {
+            true => now.needed = true,
+            false => now.version = "1.0 changed".to_owned(),
+        }
+        env.fake
+            .before_op(Op::RemovePackage, 0, move |f| f.put_package(&id, now));
+        let report = engine.run(&preview, &mut yes).expect("runs");
+        assert_eq!(report.done, [1]);
+        let why = match needed {
+            true => Left::Needed,
+            false => Left::Changed,
+        };
+        assert_eq!(report.left, [(2, why)]);
+        assert!(env.fake.has_package(&two));
+    }
+}
+
+/// An app that is still there after a crash is "not removed" ten minutes after the next start saw it,
+/// also when the clock was set back meanwhile; never unknown for good, and never "removed".
+#[test]
+fn an_app_that_is_still_there_is_settled_after_ten_minutes() {
+    use std::time::Duration;
+    let minutes = |n: u64| Duration::from_secs(60 * n);
+    for back in [false, true] {
+        let env = Env::new();
+        let (one, first) = app(&env, "One", Back::Here);
+        let (mut engine, _) = theirs(&env);
+        let late = SysError::new(ErrorKind::NoAnswer, "no answer yet");
+        env.fake.fail(Op::RemovePackage, 0, late);
+        run(&mut engine, vec![first]);
+        drop(engine);
+        env.fake.advance(minutes(9));
+        assert!(theirs(&env).1.found.is_empty());
+        match back {
+            false => env.fake.advance(minutes(2)),
+            true => env.fake.set_back(minutes(60 * 24)),
+        }
+        let (engine, recovery) = theirs(&env);
+        assert_eq!(recovery.found, [(1, 1, Found::NotApplied)]);
+        assert_eq!(status(&engine, 1), Status::Failed { partial: false });
+        assert!(env.fake.has_package(&one));
+    }
+}

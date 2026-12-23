@@ -121,6 +121,8 @@ struct FakeState {
     kept_apps: BTreeMap<String, (String, PackageInfo)>,
     /// Looking for an app by its family fails.
     apps_hidden: bool,
+    /// How often the apps were read for one app, and for several at once.
+    app_reads: std::cell::Cell<(usize, usize)>,
     restore_points: Vec<String>,
     /// What became of a restore point cancelled while it was asked for.
     cancelled_point: CancelledPoint,
@@ -646,6 +648,12 @@ impl FakeSystem {
         self.state.borrow_mut().packages.remove(&package_id(id));
     }
 
+    /// How often the apps were read, for one app and for several at once, since the last time this was
+    /// asked.
+    pub fn app_reads(&self) -> (usize, usize) {
+        self.state.borrow().app_reads.take()
+    }
+
     /// Whether looking for an app by its family fails.
     pub fn hide_apps(&self, hidden: bool) {
         self.state.borrow_mut().apps_hidden = hidden;
@@ -776,6 +784,11 @@ impl FakeSystem {
     /// Moves the clock.
     pub fn advance(&self, by: Duration) {
         self.state.borrow_mut().now_ms += by.as_millis() as u64;
+    }
+
+    /// Somebody sets the clock back.
+    pub fn set_back(&self, by: Duration) {
+        self.state.borrow_mut().now_ms -= by.as_millis() as u64;
     }
 
     /// The `n`-th next call of `op` (from 0) fails with `error`, and only that one.
@@ -1678,12 +1691,18 @@ impl System for FakeSystem {
     }
 
     fn package(&self, package: &PackageId) -> SysResult<Option<PackageInfo>> {
-        Ok(self
-            .state
-            .borrow()
-            .packages
-            .get(&package_id(package))
-            .cloned())
+        let st = self.state.borrow();
+        let (one, all) = st.app_reads.get();
+        st.app_reads.set((one + 1, all));
+        Ok(st.packages.get(&package_id(package)).cloned())
+    }
+
+    fn packages(&self, packages: &[PackageId]) -> Vec<SysResult<Option<PackageInfo>>> {
+        let st = self.state.borrow();
+        let (one, all) = st.app_reads.get();
+        st.app_reads.set((one, all + 1));
+        let of = |p| Ok(st.packages.get(&package_id(p)).cloned());
+        packages.iter().map(of).collect()
     }
 
     fn remove_package(&mut self, package: &PackageId) -> SysResult<()> {

@@ -562,6 +562,12 @@ pub trait System {
     /// from its Uninstall key.
     fn package(&self, package: &PackageId) -> SysResult<Option<PackageInfo>>;
 
+    /// What [`System::package`] says of each of `packages`, in their order. A system that has to read
+    /// all apps to say something of one reads them once for all of these.
+    fn packages(&self, packages: &[PackageId]) -> Vec<SysResult<Option<PackageInfo>>> {
+        packages.iter().map(|p| self.package(p)).collect()
+    }
+
     /// Removes an app: a Store app for this account (`RemovePackageAsync`), a provisioned one
     /// (`DISM`'s remove-provisioned), or a desktop program by its `QuietUninstallString` only (an
     /// uninstaller that needs a person is [`ErrorKind::Unsupported`]), waiting for it to finish.
