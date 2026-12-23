@@ -347,3 +347,12 @@ fn both_sides_of_a_run_share_its_number() {
     drop(engine);
     assert_eq!(theirs(&env).batch(1).expect("batch").run, Some(RUN));
 }
+
+/// The folder of the held files is checked and held as the engine's own is: one that leads
+/// elsewhere, or that others can write, and nothing is opened.
+#[test]
+fn a_holding_folder_others_can_write_isnt_used() {
+    let env = Env::new();
+    env.fake.make_insecure(&env.dir().join(crate::HOLDING));
+    assert!(matches!(open(&env), Err(EngineError::Insecure(_))));
+}
