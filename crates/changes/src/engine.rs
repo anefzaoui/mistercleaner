@@ -1775,6 +1775,7 @@ impl<S: System> Engine<S> {
             let before_chunk = report.done.len();
             let mut before = Vec::new();
             let mut steps = Vec::new();
+            let first = chunk[0].seq;
             for item in chunk {
                 let seq = item.seq;
                 let pos = (batch, seq);
@@ -1851,7 +1852,7 @@ impl<S: System> Engine<S> {
                         let _ = fs::remove_file(copy);
                     }
                 }
-                let at = steps.first().map_or(chunk[0].seq, |(seq, ..)| *seq);
+                let at = steps.first().map_or(first, |(seq, ..)| *seq);
                 halted = Some((at, e.to_string()));
                 break;
             }
