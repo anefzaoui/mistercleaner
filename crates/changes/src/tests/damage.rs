@@ -4,9 +4,11 @@
 use super::holding::forge;
 use super::*;
 use crate::journal::{FILE, JournalError};
-use crate::{EngineError, ErrorKind, FileId, RegValue, Status, UndoError, UndoOptions};
+use crate::{BatchKind, EngineError, ErrorKind, FileId, RegValue, Status, UndoError, UndoOptions};
 use std::fs;
+use std::time::Duration;
 
+const DAY: Duration = Duration::from_secs(24 * 3600);
 const A: &str = r"D:\Junk\a.tmp";
 const B: &str = r"D:\Junk\b.tmp";
 const C: &str = r"D:\Junk\c.tmp";
@@ -640,7 +642,17 @@ fn damage_is_told_at_every_start_until_it_was_seen() {
     assert_eq!(told.damage[0].kept, "journal.damaged-1.jsonl");
     assert!(env.dir().join(&told.damage[0].kept).exists());
     // Dropping old batches from the journal doesn't drop it.
-    engine.compact().expect("compact");
+    for _ in 0..2 {
+        let batch = run(&mut engine, vec![Change::remove(p(B))]).batch;
+        let undo = engine.undo_batch(batch.expect("a batch"), UndoOptions::default());
+        assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    }
+    // A purge takes the undone batch's empty folder, and what is still held.
+    env.fake.advance(DAY);
+    engine
+        .purge(BatchKind::Other, env.fake.now())
+        .expect("purge");
+    assert!(engine.compact().expect("compact") > 0);
     drop(engine);
     let (mut engine, told) = env.reopen();
     assert_eq!(told.damage.len(), 1);
