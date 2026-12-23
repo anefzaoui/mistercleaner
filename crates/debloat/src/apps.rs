@@ -50,6 +50,24 @@ pub struct Package {
     pub folder: Option<PathBuf>,
 }
 
+/// What Windows gave: its packages, and how many more it has that couldn't be read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Found {
+    pub packages: Vec<Package>,
+    pub unread: usize,
+    /// Whose they are and who is signed in to this desktop, when they aren't the same.
+    pub account: Option<(String, String)>,
+}
+
+impl From<Vec<Package>> for Found {
+    fn from(packages: Vec<Package>) -> Found {
+        Found {
+            packages,
+            ..Found::default()
+        }
+    }
+}
+
 /// Why there is no list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoList {
@@ -190,6 +208,9 @@ pub enum Size {
     #[default]
     Measuring,
     Bytes(u64),
+    /// Only the app's entry in Windows is in its folder, of so many bytes: the program itself is
+    /// installed elsewhere (Microsoft Edge's).
+    Entry(u64),
     /// Its folder couldn't be read, or measuring took too long.
     Unknown,
 }
@@ -257,13 +278,22 @@ pub struct Apps {
     pub apps: Vec<App>,
     /// Libraries and language parts: counted, not listed.
     pub parts: usize,
+    /// Packages Windows has but couldn't be read: said, or the list would seem whole.
+    pub unread: usize,
+    /// Whose they are and who is signed in to this desktop, when they aren't the same.
+    pub account: Option<(String, String)>,
 }
 
 impl Apps {
-    /// `packages` sorted into their groups; in a group by name, whatever its letter case.
-    pub fn new(packages: Vec<Package>) -> Apps {
-        let mut out = Apps::default();
-        for package in packages {
+    /// The packages sorted into their groups; in a group by name, whatever its letter case.
+    pub fn new(found: impl Into<Found>) -> Apps {
+        let found = found.into();
+        let mut out = Apps {
+            unread: found.unread,
+            account: found.account,
+            ..Apps::default()
+        };
+        for package in found.packages {
             match group(&package) {
                 Some(group) => out.apps.push(App { package, group }),
                 None => out.parts += 1,
@@ -285,7 +315,7 @@ impl Apps {
 pub struct Total {
     pub apps: usize,
     pub bytes: u64,
-    /// Apps whose size is still being measured, and those it isn't known of.
+    /// Apps whose size is still being measured, and those it isn't (wholly) known of.
     pub measuring: usize,
     pub unknown: usize,
 }
@@ -296,6 +326,10 @@ impl Total {
         match size {
             Size::Bytes(n) => self.bytes = self.bytes.saturating_add(n),
             Size::Measuring => self.measuring += 1,
+            Size::Entry(n) => {
+                self.bytes = self.bytes.saturating_add(n);
+                self.unknown += 1;
+            }
             Size::Unknown => self.unknown += 1,
         }
     }
