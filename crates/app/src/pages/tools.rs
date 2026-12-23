@@ -9,6 +9,9 @@ use crate::list::{self, BarShow, Geometry, List, ListState};
 use crate::nav::Page;
 use crate::widgets::{self as w};
 
+// Uninstall's button is drawn off, and starts nothing.
+const _: () = assert!(!crate::abilities::UNINSTALL, "no button uninstalls yet");
+
 pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
     heading(ui, r, pg.label, "");
     let cols: &[(&str, f32)] = match pg.id {
@@ -98,12 +101,6 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
         "restore" => "Remove",
         "wiper" => "Wipe",
         _ => "Run",
-    };
-    const {
-        assert!(
-            !crate::abilities::UNINSTALL,
-            "this button starts nothing yet"
-        )
     };
     w::button(
         ui,

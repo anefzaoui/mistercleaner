@@ -20,6 +20,12 @@ use crate::tools::demo;
 use crate::tools::reading::{News, Reading, Stands, THREADS};
 use crate::tools::startup::{Details, Entry, Listed};
 
+// Enable, Disable and Delete are drawn off, and start nothing.
+const _: () = assert!(
+    !crate::abilities::SWITCH_STARTUP,
+    "no button switches an entry yet"
+);
+
 const COLS: [Col; 5] = [
     Col::new("Enabled", 60.0),
     Col::new("Key", 120.0),
@@ -477,12 +483,6 @@ pub fn startup(ui: &mut Ui, r: Rect, st: &mut State) {
     }
 
     // The buttons, all off, and why.
-    const {
-        assert!(
-            !crate::abilities::SWITCH_STARTUP,
-            "these buttons start nothing yet"
-        )
-    };
     let x = p.right(879.0);
     for (name, y) in [("Enable", 103.0), ("Disable", 141.0), ("Delete", 179.0)] {
         off(
