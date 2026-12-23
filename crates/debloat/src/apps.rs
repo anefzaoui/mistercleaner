@@ -38,6 +38,18 @@ pub enum Part {
     Library,
     /// A language's or a display scale's part of an app (a resource package).
     Resource,
+    /// Something added to an app, installed beside it (an optional package).
+    Addition,
+}
+
+/// Whether other packages of the account are additions to this one ([`Part::Addition`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Additions {
+    None,
+    Some,
+    /// Windows didn't say.
+    #[default]
+    Unread,
 }
 
 /// One package as Windows describes it.
@@ -57,6 +69,7 @@ pub struct Package {
     pub installed: Option<(i64, String)>,
     pub signed: Signed,
     pub part: Part,
+    pub additions: Additions,
     pub place: Place,
     /// Where it is installed: for its size, never shown.
     pub folder: Option<PathBuf>,
@@ -188,12 +201,15 @@ fn parse(table: &'static str) -> Result<Vec<Rule>, String> {
                 return Err(line.to_owned());
             }
             let microsoft = ["microsoft", "msteams"].iter().any(|m| text.starts_with(m));
+            let group = Group::from_id(group).ok_or(line)?;
             Ok(Rule {
-                group: Group::from_id(group).ok_or(line)?,
+                group,
                 text,
                 open_start: name.starts_with('*'),
                 open_end: name.ends_with('*'),
                 by: match by {
+                    // Kept whoever made it: an id we don't know makes nothing removable.
+                    _ if group == Group::Needed => Vec::new(),
                     Some(by) => vec![by],
                     None if microsoft && !name.starts_with('*') => MICROSOFT.to_vec(),
                     None => Vec::new(),
@@ -213,10 +229,11 @@ const MICROSOFT: [&str; 2] = ["8wekyb3d8bbwe", "cw5n1h2txyewy"];
 
 /// The group `p` is shown in; none for a library or a resource part, which the page only counts.
 pub fn group(p: &Package) -> Option<Group> {
-    if p.part != Part::App {
+    if matches!(p.part, Part::Library | Part::Resource) {
         return None;
     }
-    if p.signed == Signed::System || p.place == Place::Windows {
+    // An app's addition isn't an app to choose; what removing it does isn't known.
+    if p.part == Part::Addition || p.signed == Signed::System || p.place == Place::Windows {
         return Some(Group::Needed);
     }
     let name = p.name.to_ascii_lowercase();
@@ -269,6 +286,9 @@ pub enum Keep {
     Needed,
     /// Who signed it, or where it is, couldn't be read: it may be a part of Windows.
     Unread,
+    /// It has additions, or whether it has any couldn't be read: what becomes of them when it goes
+    /// isn't known.
+    Additions,
 }
 
 impl Keep {
@@ -277,6 +297,9 @@ impl Keep {
             Keep::Needed => "Windows or other apps rely on it.",
             Keep::Unread => {
                 "Windows didn't say enough about it: it may be a part of Windows, so it stays."
+            }
+            Keep::Additions => {
+                "Other packages may add to it, and what becomes of them isn't known."
             }
         }
     }
@@ -292,6 +315,9 @@ impl App {
         }
         if p.signed == Signed::Unread || p.place == Place::Unread {
             return Err(Keep::Unread);
+        }
+        if p.additions != Additions::None {
+            return Err(Keep::Additions);
         }
         Ok(())
     }
@@ -499,6 +525,7 @@ mod tests {
             publisher_id: by.into(),
             signed: Signed::Other,
             place: Place::Elsewhere,
+            additions: Additions::None,
             ..package(name)
         }
     }
@@ -506,12 +533,11 @@ mod tests {
     const STORE: &str = "8wekyb3d8bbwe";
     const WINDOWS: &str = "cw5n1h2txyewy";
 
-    /// Anybody can name a package `Microsoft.WindowsStore`; only Microsoft's has its publisher id.
+    /// Anybody can name a package `Microsoft.WindowsCalculator`; only Microsoft's has its
+    /// publisher id.
     #[test]
     fn microsofts_names_count_only_from_microsoft() {
         for (name, want) in [
-            ("Microsoft.WindowsStore", Group::Needed),
-            ("MicrosoftWindows.Client.CBS", Group::Needed),
             ("Microsoft.WindowsCalculator", Group::Windows),
             ("Microsoft.BingWeather", Group::Microsoft),
             ("MSTeams", Group::Microsoft),
@@ -535,6 +561,43 @@ mod tests {
         // The names of other makers' apps stand as they are.
         let candy = whole("king.com.CandyCrushSaga", "abc");
         assert_eq!(group(&candy), Some(Group::Games));
+    }
+
+    /// An id we don't know never makes something removable: a needed name is kept whoever made it.
+    #[test]
+    fn a_needed_name_stays_whatever_its_publisher() {
+        for name in [
+            "Microsoft.WindowsStore",
+            "MicrosoftWindows.Client.CBS",
+            "Microsoft.WindowsAppRuntime.Singleton",
+            // Games, sign-ins and widgets of other apps stop working without these.
+            "Microsoft.GamingServices",
+            "Microsoft.XboxIdentityProvider",
+            "Microsoft.Xbox.TCUI",
+            "Microsoft.WidgetsPlatformRuntime",
+        ] {
+            for id in [STORE, WINDOWS, "kzf8qxf38zg5c", "abc", ""] {
+                let p = whole(name, id);
+                assert_eq!(group(&p), Some(Group::Needed), "{name} by {id:?}");
+            }
+        }
+    }
+
+    /// What Windows does with an app's additions when it goes isn't known.
+    #[test]
+    fn an_app_with_additions_and_an_addition_stay() {
+        let may = |p: Package| {
+            let group = group(&p).expect("shown");
+            App { package: p, group }.removable()
+        };
+        for additions in [Additions::Some, Additions::Unread] {
+            let mut p = whole("Somebody.TheirApp", "abc");
+            p.additions = additions;
+            assert_eq!(may(p), Err(Keep::Additions), "{additions:?}");
+        }
+        let mut p = whole("Somebody.TheirApp.More", "abc");
+        p.part = Part::Addition;
+        assert_eq!(may(p), Err(Keep::Needed));
     }
 
     /// The conditions of the review of #212: what can't be read isn't offered, whatever its name.

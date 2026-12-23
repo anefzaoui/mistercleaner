@@ -7,14 +7,15 @@
 //! For the same reason nothing here may use windows-rs's own constructors
 //! (`PackageManager::new`), which import it.
 
+use std::collections::HashSet;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 
-use mcl_debloat::apps::{Found, NoList, Package, Part, Place, Signed};
+use mcl_debloat::apps::{Additions, Found, NoList, Package, Part, Place, Signed};
 use mcl_sysinfo::os::{OsSystem, filetime_unix};
 use windows::ApplicationModel::{Package as WinPackage, PackageSignatureKind};
-use windows::Management::Deployment::PackageManager;
+use windows::Management::Deployment::{PackageManager, PackageTypes};
 use windows::Win32::Foundation::{E_FAIL, E_NOINTERFACE, E_NOTIMPL};
 use windows::Win32::System::WinRT::IActivationFactory;
 use windows::core::{Error, GUID, HRESULT, HSTRING, Interface, Result, RuntimeName, h};
@@ -79,6 +80,59 @@ fn no_way(version: (u32, u32, u32)) -> NoList {
     }
 }
 
+/// The apps this account has additions to (optional packages), by family name in lower case.
+#[derive(Debug, Default, PartialEq)]
+struct Added {
+    apps: HashSet<String>,
+    /// An addition doesn't say what it adds to: it may be any app.
+    loose: bool,
+}
+
+impl Added {
+    /// One more addition, which needs the packages of these families.
+    fn add(&mut self, needs: Vec<String>) {
+        self.loose |= needs.is_empty();
+        self.apps.extend(needs.iter().map(|f| f.to_lowercase()));
+    }
+
+    /// What `added` says of the app `family`; none: it couldn't be read.
+    fn of(added: Option<&Added>, family: &str) -> Additions {
+        match added {
+            Some(a) if a.apps.contains(&family.to_lowercase()) => Additions::Some,
+            Some(a) if !a.loose => Additions::None,
+            _ => Additions::Unread,
+        }
+    }
+}
+
+/// The additions Windows has for this account. Its usual list may leave them out, so they are
+/// asked for by their kind (known from Windows 10 1703).
+fn added(manager: &PackageManager) -> Result<Added> {
+    let mut out = Added::default();
+    let found =
+        manager.FindPackagesByUserSecurityIdWithPackageTypes(h!(""), PackageTypes::Optional);
+    let found = match found {
+        Ok(found) => found,
+        Err(e) if e.code().is_ok() => return Ok(out),
+        Err(e) => return Err(e),
+    };
+    let packages = found.First()?;
+    while packages.HasCurrent()? {
+        let mut needs = Vec::new();
+        let all = packages.Current()?.Dependencies()?;
+        for n in 0..all.Size()? {
+            let p = all.GetAt(n)?;
+            // A library isn't what it adds to.
+            if !p.IsFramework()? {
+                needs.push(p.Id()?.FamilyName()?.to_string());
+            }
+        }
+        out.add(needs);
+        packages.MoveNext()?;
+    }
+    Ok(out)
+}
+
 /// The packages installed for the account this program runs as, or, for tests, only those of
 /// `family`. No administrator rights are needed for one's own account.
 fn list(family: Option<&HSTRING>) -> std::result::Result<Found, NoList> {
@@ -99,6 +153,11 @@ fn list(family: Option<&HSTRING>) -> std::result::Result<Found, NoList> {
             Err(e) if e.code().is_ok() => return Ok(()),
             Err(e) => return Err(e),
         };
+        let added = added(&manager)
+            .inspect_err(|e| {
+                tracing::warn!("Debloat: no list of additions ({:#010x})", e.code().0);
+            })
+            .ok();
         let packages = found.First()?;
         for n in 0.. {
             if !packages.HasCurrent()? {
@@ -108,7 +167,7 @@ fn list(family: Option<&HSTRING>) -> std::result::Result<Found, NoList> {
             if n == MAX {
                 return Err(Error::new(E_FAIL, "more packages than an account can have"));
             }
-            match read(&packages.Current()?, windows.as_deref()) {
+            match read(&packages.Current()?, windows.as_deref(), added.as_ref()) {
                 Ok(p) => out.packages.push(p),
                 // Nothing to show of it; the page says how many there are.
                 Err(e) => {
@@ -136,7 +195,7 @@ pub fn packages() -> std::result::Result<Found, NoList> {
 /// systems lack the rest
 /// (display names before Windows 8.1, dates before 10, signatures before 10 1607), and a damaged
 /// package fails some.
-fn read(p: &WinPackage, windows: Option<&Path>) -> Result<Package> {
+fn read(p: &WinPackage, windows: Option<&Path>, added: Option<&Added>) -> Result<Package> {
     let id = p.Id()?;
     let version = id.Version()?;
     let full_name = id.FullName()?.to_string();
@@ -146,10 +205,17 @@ fn read(p: &WinPackage, windows: Option<&Path>) -> Result<Package> {
         Err(e) if e.code() == E_NOINTERFACE => false,
         said => said?,
     };
+    // Windows older than 10 1607 has no such question, nor additions.
+    let addition = match p.IsOptional() {
+        Err(e) if e.code() == E_NOINTERFACE => false,
+        said => said?,
+    };
     let part = if p.IsFramework()? {
         Part::Library
     } else if resource {
         Part::Resource
+    } else if addition {
+        Part::Addition
     } else {
         Part::App
     };
@@ -178,6 +244,7 @@ fn read(p: &WinPackage, windows: Option<&Path>) -> Result<Package> {
             Err(_) => Signed::Unread,
         },
         part,
+        additions: Added::of(added, &id.FamilyName()?.to_string()),
         place: place(folder.as_deref(), windows),
         folder,
         full_name,
@@ -210,6 +277,21 @@ mod tests {
         } else {
             assert_eq!(got, Err(NoList::NoStore));
         }
+    }
+
+    #[test]
+    fn an_app_is_said_to_have_no_additions_only_when_that_is_known() {
+        let of = |a: &Added, f: &str| Added::of(Some(a), f);
+        let mut a = Added::default();
+        assert_eq!(of(&a, "Some.App_abc"), Additions::None);
+        a.add(vec!["Some.App_ABC".into()]);
+        assert_eq!(of(&a, "some.app_abc"), Additions::Some);
+        assert_eq!(of(&a, "Other.App_abc"), Additions::None);
+        // One that names nothing may add to any of them.
+        a.add(Vec::new());
+        assert_eq!(of(&a, "Some.App_abc"), Additions::Some);
+        assert_eq!(of(&a, "Other.App_abc"), Additions::Unread);
+        assert_eq!(Added::of(None, "Some.App_abc"), Additions::Unread);
     }
 
     /// Only a Windows older than 8 is said to have no Store apps.

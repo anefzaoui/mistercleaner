@@ -6,7 +6,7 @@
 #
 # Anybody can give a package any name, so a name that begins with "Microsoft" or "MSTeams" counts only
 # from one of Microsoft's two publisher ids. After another tab a line may name the publisher id its
-# app must have.
+# app must have. A `needed` name counts whoever made it: an id we don't know makes nothing removable.
 #
 # `needed`: parts other apps or Windows itself rely on; they are shown and never offered for removal.
 #
@@ -28,6 +28,10 @@ needed	MicrosoftWindows.Client.CBS
 needed	MicrosoftWindows.Client.Core
 needed	MicrosoftWindows.Client.CoreAI
 needed	MicrosoftWindows.Client.FileExp
+needed	Microsoft.GamingServices
+needed	Microsoft.XboxIdentityProvider
+needed	Microsoft.Xbox.TCUI
+needed	Microsoft.WidgetsPlatformRuntime
 windows	Clipchamp.Clipchamp	yxz26nhyzhsrt
 windows	Microsoft.3DBuilder
 windows	Microsoft.549981C3F5F10
@@ -53,7 +57,6 @@ windows	Microsoft.RemoteDesktop
 windows	Microsoft.ScreenSketch
 windows	Microsoft.StartExperiencesApp
 windows	Microsoft.Todos
-windows	Microsoft.WidgetsPlatformRuntime
 windows	Microsoft.Windows.AIHub
 windows	Microsoft.Windows.DevHome
 windows	Microsoft.Windows.Photos
