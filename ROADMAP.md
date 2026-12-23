@@ -163,6 +163,7 @@ Phase E, the classic cleaner's features done properly:
 - 🔄 Custom Clean: definitions from BleachBit and Winapp2, Analyze, Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
   - 🔄 Definitions from BleachBit and Winapp2, and Analyze (crate; Run Cleaner next)
     - ✅ Analyze asks the file system about each folder once instead of again for every rule (on an empty profile, 4,000 questions instead of 142,000), with the same results ([#151](https://github.com/anefzaoui/mistercleaner/issues/151))
+    - ✅ Analyze's limits fit a large profile: a folder's entries count once, however many items look there, and 300,000 things can be listed instead of 200,000, in no more memory; when it does stop early, the page says so and why, marks the rows it didn't finish, and the plan for Run Cleaner carries it ([#159](https://github.com/anefzaoui/mistercleaner/issues/159))
     - ✅ The test of the vendored files reads the checkout it is run in, also when two checkouts share one build folder, and names the file it can't read ([#119](https://github.com/anefzaoui/mistercleaner/issues/119))
   - ✅ The page: its items from the definitions, the installed applications found and listed, and a read-only Analyze with its progress, cancel and results (Run Cleaner stays off)
   - ✅ Custom Clean takes the shared folders from Windows itself, and the account's own only inside its profile; one that is elsewhere is left out, and the results say so
