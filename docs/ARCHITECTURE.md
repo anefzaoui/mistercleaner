@@ -398,6 +398,11 @@ Windows 7 has only the low half of a drive's number, so after an upgrade that ha
 A start never begins a deletion; it finishes the ones that were written down, each only for the
 file with the id that was held. Batches without an end are ended as interrupted.
 
+**What a cut leaves before a line is written.** A batch's folder is made just before its first line, and keys are
+saved just before the lines about them. The next start removes such an empty folder, and such a copy when its batch was cut,
+its number is behind every line of the batch, and the key is there just as the copy has it (each copy says which
+key it is). Any other stays and is listed by `Engine::stray_items`. Nothing of this is done after a repair of the journal.
+
 **A file to clean that can't go** (`Clean`, `RemoveEmptyFolder`) is left where it is with why
 (`Left`: in use, excluded, on another drive, changed, gone, denied, not empty, refused), and the
 batch goes on. Only a holding area that takes nothing more (the drive is full, the name is taken)
