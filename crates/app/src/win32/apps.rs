@@ -1,6 +1,6 @@
-//! The Store apps (AppX, MSIX) Windows has for this account, for Debloat > Apps (#30). Only
-//! reads: of Windows' package manager (`Windows.Management.Deployment.PackageManager`) nothing
-//! here calls more than its list.
+//! The Store apps (AppX, MSIX) Windows has for this account, for Debloat > Apps (#30). This file
+//! only reads: of Windows' package manager (`Windows.Management.Deployment.PackageManager`) nothing
+//! here calls more than its list. What changes something is in `removal`, for the change engine.
 //!
 //! Windows 7 has no Store and no WinRT: `RoGetActivationFactory` is looked up in combase.dll
 //! (Windows 8's) when the list is asked for, never imported, or the app wouldn't start there.
@@ -11,7 +11,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 
-use mcl_debloat::apps::{Found, NoList, Package, Part, Signed};
+use mcl_debloat::apps::{Found, NoList, Package, Part, Place, Signed};
 use mcl_sysinfo::os::{OsSystem, filetime_unix};
 use windows::ApplicationModel::{Package as WinPackage, PackageSignatureKind};
 use windows::Management::Deployment::PackageManager;
@@ -20,6 +20,8 @@ use windows::Win32::System::WinRT::IActivationFactory;
 use windows::core::{Error, GUID, HRESULT, HSTRING, Interface, Result, RuntimeName, h};
 
 use super::{OsWin, icon, system_dir, wide, with_com};
+
+pub mod removal;
 
 /// `RoGetActivationFactory` (roapi.h): a WinRT class's factory by the class's name.
 type GetFactory = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
@@ -171,20 +173,27 @@ fn read(p: &WinPackage, windows: Option<&Path>) -> Result<Package> {
         installed,
         signed: match p.SignatureKind() {
             Ok(PackageSignatureKind::System) => Signed::System,
-            _ => Signed::Other,
+            Ok(_) => Signed::Other,
+            // Before Windows 10 1607 there is no such question.
+            Err(_) => Signed::Unread,
         },
         part,
-        in_windows: is_under(folder.as_deref(), windows),
+        place: place(folder.as_deref(), windows),
         folder,
         full_name,
     })
 }
 
 /// Whether `folder` is inside `windows` (Windows' own folder, canonical), both as the file system
-/// itself names them: letter case, short names and links make no difference.
-fn is_under(folder: Option<&Path>, windows: Option<&Path>) -> bool {
+/// itself names them: letter case, short names and links make no difference. One that can't be
+/// read is never said to be elsewhere.
+fn place(folder: Option<&Path>, windows: Option<&Path>) -> Place {
     let folder: Option<PathBuf> = folder.and_then(|f| std::fs::canonicalize(f).ok());
-    matches!((folder, windows), (Some(f), Some(w)) if f.starts_with(w))
+    match (folder, windows) {
+        (Some(f), Some(w)) if f.starts_with(w) => Place::Windows,
+        (Some(_), Some(_)) => Place::Elsewhere,
+        _ => Place::Unread,
+    }
 }
 
 #[cfg(test)]
@@ -217,12 +226,15 @@ mod tests {
         let windows = system_dir().unwrap();
         let real = std::fs::canonicalize(&windows).unwrap();
         let shout = PathBuf::from(windows.join("System32").to_string_lossy().to_uppercase());
-        assert!(is_under(Some(&windows.join("System32")), Some(&real)));
-        assert!(is_under(Some(&shout), Some(&real)));
+        let at = |folder: Option<&Path>| place(folder, Some(&real));
+        assert_eq!(at(Some(&windows.join("System32"))), Place::Windows);
+        assert_eq!(at(Some(&shout)), Place::Windows);
         let temp = tempfile::tempdir().unwrap();
-        assert!(!is_under(Some(temp.path()), Some(&real)));
-        assert!(!is_under(None, Some(&real)));
-        assert!(!is_under(Some(&windows), None));
+        assert_eq!(at(Some(temp.path())), Place::Elsewhere);
+        // What can't be read may be Windows' own.
+        assert_eq!(at(None), Place::Unread);
+        assert_eq!(at(Some(&temp.path().join("gone"))), Place::Unread);
+        assert_eq!(place(Some(&windows), None), Place::Unread);
     }
 
     /// In a test machine only (its own apps are printed): the real list, one line per package, to
@@ -240,7 +252,7 @@ mod tests {
         println!("UNREAD\t{}", list.unread);
         for p in &list.packages {
             println!(
-                "PACKAGE\t{}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{}\t{}\t{:?}",
+                "PACKAGE\t{}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{}\t{:?}",
                 p.full_name,
                 p.display_name,
                 p.publisher,
@@ -248,7 +260,7 @@ mod tests {
                 p.installed,
                 p.signed,
                 p.part,
-                p.in_windows,
+                p.place,
                 p.folder.is_some(),
                 mcl_debloat::apps::group(p),
             );

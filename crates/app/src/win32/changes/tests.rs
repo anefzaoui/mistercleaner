@@ -1780,6 +1780,12 @@ impl System for Probe {
     fn remove_package(&mut self, package: &PackageId) -> SysResult<()> {
         self.sys.remove_package(package)
     }
+    fn has_app(&self, family: &str) -> SysResult<bool> {
+        self.sys.has_app(family)
+    }
+    fn register_app(&mut self, family: &str) -> SysResult<()> {
+        self.sys.register_app(family)
+    }
     fn create_restore_point(
         &mut self,
         description: &str,

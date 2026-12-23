@@ -1,0 +1,302 @@
+//! One Store app of this account for the change engine (`mcl_changes::System`): read, removed, and
+//! given back from the files Windows keeps. No administrator rights are used.
+//!
+//! No test on a person's own PC calls [`remove`] or [`register`]: they run in a test machine.
+
+use std::time::{Duration, Instant};
+
+use mcl_changes::{Back, ErrorKind, PackageInfo, SysError, SysResult};
+use mcl_debloat::apps::{App, Package, group};
+use windows::Management::Deployment::{DeploymentOptions, PackageManager};
+use windows::core::{Error, HRESULT, HSTRING, Result, h};
+
+use super::{get_factory, manager, read, system_dir, with_com};
+
+/// How long Windows gets to remove an app or give it back: a big one takes a minute on a slow disk.
+/// After it the outcome isn't known yet, and Windows goes on (the request can't be cancelled).
+const LIMIT: Duration = Duration::from_secs(180);
+const STEP: Duration = Duration::from_millis(100);
+
+/// `f` with the package manager; what it finds is put in the caller's variables, as nothing of
+/// COM's may leave (`with_com`).
+fn ask(f: impl FnOnce(&PackageManager) -> Result<()>) -> SysResult<()> {
+    let Some(get_factory) = get_factory() else {
+        return Err(SysError::new(
+            ErrorKind::Unsupported,
+            "this Windows has no Store apps",
+        ));
+    };
+    let mut failed = None;
+    let started = with_com(|| {
+        if let Err(e) = manager(get_factory).and_then(|m| f(&m)) {
+            failed = Some(e.code());
+        }
+        Ok(())
+    });
+    match (started, failed) {
+        (Err(e), _) => Err(SysError::new(ErrorKind::Other, e.to_string())),
+        (Ok(()), Some(code)) => Err(error(code)),
+        (Ok(()), None) => Ok(()),
+    }
+}
+
+/// What Windows' answer means, in words a person can use. Its own text isn't kept: it names
+/// folders and packages.
+fn error(code: HRESULT) -> SysError {
+    use ErrorKind::*;
+    let n = code.0 as u32;
+    let (kind, what) = match n {
+        // ERROR_INSTALL_PACKAGE_NOT_FOUND, ERROR_NOT_FOUND, ERROR_FILE_NOT_FOUND
+        0x8007_3CF1 | 0x8007_0490 | 0x8007_0002 => (NotFound, "Windows no longer has it"),
+        // ERROR_PACKAGES_IN_USE
+        0x8007_3D02 => (InUse, "it is open"),
+        0x8007_0005 => (AccessDenied, "Windows refused"),
+        // ERROR_INSTALL_POLICY_FAILURE, ERROR_DEPLOYMENT_BLOCKED_BY_POLICY
+        0x8007_3CFF | 0x8007_3D01 => (AccessDenied, "a rule of this PC's owner forbids it"),
+        // ERROR_REMOVE_FAILED: also what an app that belongs to Windows answers.
+        0x8007_3CFA => (Other, "Windows couldn't remove it"),
+        // E_NOINTERFACE
+        0x8000_4002 => (Unsupported, "this Windows can't do that"),
+        _ => (Other, "Windows gave an error"),
+    };
+    SysError::new(kind, format!("{what} ({n:#010x})")).with_code(i64::from(n))
+}
+
+/// What the engine keeps of an app: its way back, and whether it has to stay. The page asks
+/// [`App::removable`] too, so both refuse the same ones.
+fn info(p: Package, kept: bool, from_store: bool) -> PackageInfo {
+    let family = format!("{}_{}", p.name, p.publisher_id);
+    let app = group(&p).map(|group| App { package: p, group });
+    let needed = app.as_ref().is_none_or(|a| a.removable().is_err());
+    let back = match (kept, from_store) {
+        (true, _) => Back::Here,
+        (false, true) => Back::Store,
+        (false, false) => Back::Nowhere,
+    };
+    PackageInfo {
+        name: app
+            .as_ref()
+            .map(|a| a.name().to_owned())
+            .unwrap_or_default(),
+        publisher: (app.as_ref().and_then(App::publisher).unwrap_or_default()).to_owned(),
+        version: app.as_ref().map(App::version).unwrap_or_default(),
+        family: Some(family),
+        back,
+        needed,
+    }
+}
+
+/// Whether Windows says it keeps `family`'s files for new accounts. It tells only administrators,
+/// and only from Windows 10 2004: no answer is a no, so nothing is promised on a guess.
+fn kept_here(m: &PackageManager, family: &HSTRING) -> bool {
+    let Ok(all) = m.FindProvisionedPackages() else {
+        return false;
+    };
+    let count = all.Size().unwrap_or(0);
+    (0..count).any(|n| {
+        let own = all.GetAt(n).and_then(|p| p.Id()?.FamilyName());
+        own.is_ok_and(|f| f == *family)
+    })
+}
+
+/// The app with this full name, if this account has it.
+pub fn installed(full_name: &str) -> SysResult<Option<PackageInfo>> {
+    use windows::ApplicationModel::PackageSignatureKind;
+    let windows = system_dir().and_then(|d| std::fs::canonicalize(d).ok());
+    let mut found = None;
+    ask(|m| {
+        let name = HSTRING::from(full_name);
+        // An empty security id means the current account.
+        let package = match m.FindPackageByUserSecurityIdPackageFullName(h!(""), &name) {
+            Ok(p) => p,
+            // Nothing, without a failure: it isn't installed.
+            Err(e) if e.code().is_ok() => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let from_store = package.SignatureKind() == Ok(PackageSignatureKind::Store);
+        let kept = kept_here(m, &package.Id()?.FamilyName()?);
+        found = Some(info(read(&package, windows.as_deref())?, kept, from_store));
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+/// Whether this account has any version of the app.
+pub fn has(family: &str) -> SysResult<bool> {
+    let mut any = false;
+    ask(|m| {
+        let family = HSTRING::from(family);
+        let found = match m.FindPackagesByUserSecurityIdPackageFamilyName(h!(""), &family) {
+            Ok(found) => found,
+            Err(e) if e.code().is_ok() => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        any = found.First()?.HasCurrent()?;
+        Ok(())
+    })?;
+    Ok(any)
+}
+
+/// How Windows' work stands: its `AsyncStatus`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ended {
+    Well,
+    Badly,
+    /// Not within the limit.
+    NotYet,
+}
+
+/// Asks `status` until Windows' work has ended or `limit` is over.
+fn wait(limit: Duration, mut status: impl FnMut() -> Result<i32>) -> Result<Ended> {
+    let end = Instant::now() + limit;
+    loop {
+        match status()? {
+            0 if Instant::now() >= end => return Ok(Ended::NotYet),
+            0 => std::thread::sleep(STEP.min(limit)),
+            1 => return Ok(Ended::Well),
+            // Cancelled or failed.
+            _ => return Ok(Ended::Badly),
+        }
+    }
+}
+
+/// Starts a deployment and waits for it.
+macro_rules! deploy {
+    ($start:expr) => {{
+        let mut ended = Ended::NotYet;
+        ask(|m| {
+            let work = $start(m)?;
+            ended = wait(LIMIT, || work.Status().map(|s| s.0))?;
+            if ended == Ended::Badly {
+                let code = work.ErrorCode()?;
+                return Err(Error::from_hresult(if code.is_err() {
+                    code
+                } else {
+                    windows::Win32::Foundation::E_FAIL
+                }));
+            }
+            Ok(())
+        })?;
+        match ended {
+            Ended::NotYet => Err(SysError::new(
+                ErrorKind::NoAnswer,
+                "Windows hasn't said yet whether it is done",
+            )),
+            _ => Ok(()),
+        }
+    }};
+}
+
+/// Removes the app with this full name for this account, and its data with it. Windows closes it
+/// first if it is open.
+pub fn remove(full_name: &str) -> SysResult<()> {
+    let name = HSTRING::from(full_name);
+    deploy!(|m: &PackageManager| m.RemovePackageAsync(&name))
+}
+
+/// Gives this account the app back from the files Windows keeps (from Windows 10 1703).
+pub fn register(family: &str) -> SysResult<()> {
+    let name = HSTRING::from(family);
+    deploy!(
+        |m: &PackageManager| m.RegisterPackageByFamilyNameAndOptionalPackagesAsync(
+            &name,
+            None,
+            DeploymentOptions::None,
+            None,
+            None,
+        )
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcl_debloat::apps::{Place, Signed};
+
+    fn package() -> Package {
+        Package {
+            name: "Vendor.App".into(),
+            publisher_id: "abcdefghjkmnp".into(),
+            display_name: Some("Some App".into()),
+            publisher: Some("Vendor".into()),
+            version: [1, 2, 3, 0],
+            signed: Signed::Other,
+            place: Place::Elsewhere,
+            ..Package::default()
+        }
+    }
+
+    #[test]
+    fn only_what_windows_said_is_promised() {
+        for (kept, store, back) in [
+            (true, true, Back::Here),
+            (true, false, Back::Here),
+            (false, true, Back::Store),
+            (false, false, Back::Nowhere),
+        ] {
+            let i = info(package(), kept, store);
+            assert_eq!((i.back, i.needed), (back, false));
+        }
+        let i = info(package(), false, true);
+        assert_eq!(i.name, "Some App");
+        assert_eq!(i.version, "1.2.3.0");
+        assert_eq!(i.family.as_deref(), Some("Vendor.App_abcdefghjkmnp"));
+    }
+
+    #[test]
+    fn what_may_be_a_part_of_windows_stays() {
+        use mcl_debloat::apps::Part;
+        let with = |f: fn(&mut Package)| {
+            let mut p = package();
+            f(&mut p);
+            info(p, true, true).needed
+        };
+        assert!(with(|p| p.signed = Signed::Unread));
+        assert!(with(|p| p.signed = Signed::System));
+        assert!(with(|p| p.place = Place::Unread));
+        assert!(with(|p| p.place = Place::Windows));
+        assert!(with(|p| p.part = Part::Library));
+    }
+
+    #[test]
+    fn windows_answers_are_told_apart() {
+        for (code, kind) in [
+            (0x8007_3CF1u32, ErrorKind::NotFound),
+            (0x8007_3D02, ErrorKind::InUse),
+            (0x8007_0005, ErrorKind::AccessDenied),
+            (0x8007_3CFA, ErrorKind::Other),
+            (0x8000_4002, ErrorKind::Unsupported),
+            (0x8000_4005, ErrorKind::Other),
+        ] {
+            let e = error(HRESULT(code as i32));
+            assert_eq!(e.kind, kind, "{code:#x}");
+            assert_eq!(e.code, Some(i64::from(code)));
+        }
+    }
+
+    #[test]
+    fn the_wait_ends_with_windows_or_with_its_limit() {
+        let mut asked = 0;
+        let soon = wait(Duration::from_secs(60), || {
+            asked += 1;
+            Ok(i32::from(asked > 2))
+        });
+        assert_eq!((soon.unwrap(), asked), (Ended::Well, 3));
+        assert_eq!(wait(LIMIT, || Ok(3)).unwrap(), Ended::Badly);
+        assert_eq!(wait(LIMIT, || Ok(2)).unwrap(), Ended::Badly);
+        assert_eq!(wait(Duration::ZERO, || Ok(0)).unwrap(), Ended::NotYet);
+    }
+
+    /// Reads only, of names nothing has.
+    #[test]
+    fn an_app_nobody_has_isnt_there() {
+        if get_factory().is_none() {
+            let e = has("No.Such.Package_0000000000000").unwrap_err();
+            assert_eq!(e.kind, ErrorKind::Unsupported);
+            return;
+        }
+        assert_eq!(has("No.Such.Package_0000000000000"), Ok(false));
+        let full = "No.Such.Package_1.0.0.0_x64__0000000000000";
+        assert_eq!(installed(full), Ok(None));
+    }
+}
