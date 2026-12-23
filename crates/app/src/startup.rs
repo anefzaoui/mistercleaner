@@ -496,6 +496,10 @@ mod tests {
             panic!("another copy runs in a folder of this test's own");
         };
         let Begun { data, sweep, .. } = begin(instance.alone());
+        #[cfg(windows)]
+        if mcl_ipc::in_elevated_place() {
+            println!("the person's options: {:?}", persons_settings());
+        }
         let mut prefs = options(&instance);
         let (report, crashed) = crate::crash_report(&instance, data.as_deref());
         println!("@@THEME:{:?}", prefs.theme());
