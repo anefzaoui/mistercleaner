@@ -2368,6 +2368,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-registry"
+version = "0.1.0"
+dependencies = [
+ "mcl-changes",
+]
+
+[[package]]
 name = "mcl-settings"
 version = "0.1.0"
 dependencies = [
