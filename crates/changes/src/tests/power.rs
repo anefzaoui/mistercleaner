@@ -310,6 +310,7 @@ fn a_move_no_line_was_written_after_is_taken_back() {
         let env = Env::new();
         let file = p(r"D:\Junk\a.tmp");
         env.fake.put_file(&file, 5);
+        env.fake.registry_written();
         let engine = env.open();
         let preview = engine.preview("Test", vec![Change::remove(file.clone())]);
         env.fake.crash_after(1);
