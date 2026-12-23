@@ -525,12 +525,17 @@ fn a_cancelled_point_is_still_finished_then_removed() {
         s.spawn(|| {
             // Once the app has read that Windows is asked.
             let started = Instant::now();
-            while progress.stage() != RunStage::Making {
-                assert!(started.elapsed() < HANGS, "{:?}", progress.stage());
+            while progress.stage() != RunStage::Making
+                && pc.all_ended().is_none()
+                && started.elapsed() < HANGS
+            {
                 std::thread::sleep(ms(5));
             }
+            let stage = progress.stage();
+            // In every case, or the others would wait for it.
             progress.cancel();
             pc.go_on();
+            assert_eq!(stage, RunStage::Making);
         });
         pc.asked(&play, &WAITS, &progress, &|| Ok(pc.list()))
     });
