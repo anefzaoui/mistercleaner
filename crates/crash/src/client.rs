@@ -246,8 +246,6 @@ impl Reporter {
                     // First of all, as Windows may end the app at any moment now.
                     if kept.ending {
                         Self::send_json(&client, kind::ENDING, &true);
-                        // In before the system ends the process.
-                        let _ = client.ping();
                     }
                     if let Some(s) = &kept.session {
                         Self::send_json(&client, kind::SESSION, s);
@@ -256,7 +254,13 @@ impl Reporter {
                         Self::send_json(&client, kind::STATE, s);
                     }
                     let _ = self.client.set(client);
+                    let ending = kept.ending;
                     drop(kept);
+                    // In before the system ends the process. Not under the lock: a monitor that
+                    // hangs now would hold back what Windows says next as well.
+                    if ending && let Some(client) = self.client.get() {
+                        let _ = client.ping();
+                    }
                     tracing::info!(
                         "crash monitor {} listening, {} ms after start",
                         self.monitor_pid().unwrap_or_default(),
