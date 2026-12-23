@@ -21,6 +21,7 @@ pub mod ram;
 pub mod select;
 pub mod smbios;
 pub mod storage;
+mod storage_bitlocker;
 pub mod storage_decode;
 mod storage_guard;
 pub mod storage_page;
