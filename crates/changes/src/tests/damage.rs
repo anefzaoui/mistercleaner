@@ -179,3 +179,29 @@ fn a_damaged_journal_opens_from_its_good_lines() {
         assert_eq!(env.fake.paths(), after);
     }
 }
+
+/// A deletion that had begun is finished by a usual start, but not from a damaged journal: not
+/// then, and not at the next start either.
+#[test]
+fn a_damaged_journal_deletes_nothing() {
+    let env = three_held();
+    forge(&env, |lines| {
+        let mut purge = lines.last().cloned().expect("a line");
+        purge["t"] = "purge_intent".into();
+        purge["seq"] = 1.into();
+        lines.push(purge);
+    });
+    let mut all = lines(&env);
+    // The restore point's line, or whichever comes third: not one of file 1.
+    spoil(&mut all[2]);
+    write(&env, &all.concat());
+    let before = env.fake.paths();
+    drop(repaired(&env));
+    assert_eq!(env.fake.paths(), before);
+    let mut engine = env.open();
+    assert_eq!(env.fake.paths(), before);
+    engine
+        .undo_change(1, 1, UndoOptions::default())
+        .expect("undo");
+    assert!(exists(&env, &p(A)));
+}
