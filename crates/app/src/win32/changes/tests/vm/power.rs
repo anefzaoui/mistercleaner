@@ -15,13 +15,15 @@
 //! <test binary> --exact win32::changes::tests::vm::power::vm_nothing_is_lost_after_the_power_went --include-ignored --nocapture
 //! ```
 
+use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use mcl_changes::{
-    Change, Config, Engine, EngineError, HOLDING, JournalError, RegKey, RegRoot, RegTree, RegValue,
-    Side, Status, SysError, System, UndoError, UndoOptions,
+    BatchKind, BatchView, Change, Config, End, Engine, EngineError, HOLDING, JournalError,
+    NamedValue, RegKey, RegRoot, RegTree, RegValue, Side, Status, SysError, System, UndoError,
+    UndoOptions,
 };
 
 use super::super::super::Win32System;
@@ -385,8 +387,77 @@ fn vm_nothing_is_lost_after_the_power_went() {
     let before = std::fs::read_to_string(folder("MCL_CUT_LOG").join("before.txt")).unwrap();
     assert_eq!(described(&now), before);
     assert_eq!(all_keys(), keys);
-    assert_eq!(engine.stray_items(), vec![]);
+    // What no line of the journal tells of: only what a cut between two steps can leave.
+    let now_keys = all_keys();
+    let mut copies: BTreeMap<u64, usize> = BTreeMap::new();
+    for (batch, item) in engine.stray_items() {
+        let name = item.file_name().unwrap_or_default().to_string_lossy();
+        let bytes = std::fs::read(&item).unwrap();
+        let view = engine.batch(batch).expect("a batch the journal knows");
+        let last = last_known(view);
+        explained(&name, &bytes, view.end.as_ref(), last, &keys, &now_keys)
+            .unwrap_or_else(|why| panic!("left over: {name} of batch {batch}: {why}"));
+        *copies.entry(batch).or_default() += 1;
+    }
+    println!("saved copies of keys that no line tells of, by batch: {copies:?}");
+    // A batch's folder is made just before its first line, so a cut can leave it empty. Something in
+    // one that no batch owns means that lines were lost.
+    let unowned: Vec<u64> = engine
+        .orphaned()
+        .into_iter()
+        .filter(|b| !contents_below(&holding.join(format!("b{b}"))).is_empty())
+        .collect();
+    assert!(unowned.is_empty(), "held for no batch: {unowned:?}");
     println!("all {} files are as they were", now.len());
+}
+
+/// The highest number the journal knows of a batch's changes.
+fn last_known(batch: &BatchView) -> u32 {
+    let made = batch.steps.keys().next_back().copied().unwrap_or(0);
+    let skipped = batch.skipped.iter().map(|(seq, _)| *seq).max().unwrap_or(0);
+    made.max(skipped)
+}
+
+/// Whether a cut explains this file in the folder of a batch, which none of its lines tells of. Keys
+/// are saved first, then the journal gets their lines, and only then is any removed: a cut before the
+/// lines leaves copies numbered behind the last line, of a batch that was cut, and every key is as it
+/// was. Anything else is a fault, such as the line of a removal that got lost.
+fn explained(
+    name: &str,
+    bytes: &[u8],
+    end: Option<&End>,
+    last: u32,
+    before: &[Option<RegTree>],
+    now: &[Option<RegTree>],
+) -> Result<(), &'static str> {
+    if end != Some(&End::Interrupted) {
+        return Err("its batch wasn't cut");
+    }
+    // The last one may still have the name it has while it is written.
+    let (seq, whole) = match (
+        name.strip_suffix(".key.json"),
+        name.strip_suffix(".key.tmp"),
+    ) {
+        (Some(seq), _) => (seq, true),
+        (_, Some(seq)) => (seq, false),
+        _ => return Err("not the saved copy of a key"),
+    };
+    let seq: u32 = seq.parse().map_err(|_| "not a change's number")?;
+    if seq <= last {
+        return Err("the journal knows later changes: its line was lost");
+    }
+    // Change 1 is the first key.
+    let at = (seq as usize).checked_sub(1).filter(|i| *i < KEYS);
+    let key = at.and_then(|i| before.get(i)?.as_ref());
+    let key = key.ok_or("no key has this number")?;
+    if at.and_then(|i| now.get(i)?.as_ref()) != Some(key) {
+        return Err("its key isn't as it was");
+    }
+    let saved = serde_json::from_slice(bytes).ok().map(sorted);
+    if whole && saved.as_ref() != Some(key) {
+        return Err("not a whole copy of its key");
+    }
+    Ok(())
 }
 
 /// Whether what a change emptied or removed is held whole, told from the loop's own numbers.
