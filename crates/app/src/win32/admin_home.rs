@@ -1,6 +1,6 @@
 //! The administrators' folder: where an elevated copy keeps what no program without administrator
-//! rights may change or read, the change engine's journal (`changes`) and each account's settings, logs and crash
-//! reports (`<SID>`) (#177, #19).
+//! rights may change or read: the change engine's journal (`changes`) and each account's settings, logs
+//! and crash reports (`<SID>`) (#177, #19).
 //!
 //! `%ProgramData%\Mister Cleaner-<16 random hex digits>`. Every account may add a folder to
 //! `%ProgramData%`, so one with a fixed name could be made first by any program, and would then be
@@ -28,7 +28,7 @@
 //!   more.
 
 use super::changes::{
-    NotSecure, Rules, Win32System, flush_key, make_new, program_data, secure_folder,
+    NotSecure, Rules, Win32System, flush_key, make_new, program_data, secure_folder, secure_top,
 };
 use mcl_changes::{ErrorKind, RegKey, RegRoot, RegValue, System};
 use std::os::windows::io::OwnedHandle;
@@ -150,14 +150,16 @@ fn take_in(
         let why = refused.map_or("none is written down".to_owned(), |(_, why)| why);
         return Err(format!("{why}, and none is made now: {no_turn}"));
     }
-    let (new, dir) = make(&top, rules, name)?;
+    // Judged first, and held: a link in its place would have the folder made where it leads.
+    let above = secure_top(rules).map_err(|e| e.to_string())?;
+    let above = above.last().ok_or("%ProgramData% isn't a folder")?;
+    let new = make(above, rules, name)?;
+    let dir = top.join(&new);
     // Removed again when it can't be used: empty, and just made here.
     let given_up = |why: String| {
         let _ = std::fs::remove_dir(&dir);
         why
     };
-    // Refused too: what is above it is at fault (`%ProgramData%` itself), and a new folder at each
-    // start wouldn't help.
     let held =
         secure_folder(&dir, rules).map_err(|e| given_up(format!("{}: {e}", dir.display())))?;
     if let Some(old) = names.now.replace(new)
@@ -176,20 +178,17 @@ fn take_in(
     })
 }
 
-/// A new folder in `top`: its name and path. A name that is taken is passed for another, whatever has
-/// it.
+/// A new folder in the folder open as `top`: its name. A name that is taken is passed for another,
+/// whatever has it.
 fn make(
-    top: &Path,
+    top: &OwnedHandle,
     rules: &Rules,
     name: &mut dyn FnMut() -> String,
-) -> Result<(String, PathBuf), String> {
+) -> Result<String, String> {
     for _ in 0..8 {
         let name = name();
         match make_new(top, &name, rules) {
-            Ok(()) => {
-                let dir = top.join(&name);
-                return Ok((name, dir));
-            }
+            Ok(()) => return Ok(name),
             Err(e) if e.kind == ErrorKind::AlreadyExists => {}
             Err(e) => return Err(format!("the administrators' folder can't be made: {e}")),
         }
