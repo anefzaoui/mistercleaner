@@ -10,9 +10,9 @@
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex};
 
-use mcl_sysinfo::os::OsSystem;
+use mcl_sysinfo::os::{self, OsSystem};
 use mcl_sysinfo::storage::{
-    Activity, Ask, DiskDevice, Space, StorageProbe, VolumeDevice, VolumeInfo,
+    Activity, Answered, Ask, Asking, DiskDevice, Space, StorageProbe, VolumeDevice, VolumeInfo, Why,
 };
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation as setup;
 use windows_sys::Win32::Foundation::{
@@ -456,6 +456,14 @@ impl StorageProbe for StorageWin {
         let b = h.control(FSCTL_IS_VOLUME_DIRTY, &[], 4)?;
         // VOLUME_IS_DIRTY.
         Ok(b.first().is_some_and(|f| f & 1 != 0))
+    }
+
+    fn bitlocker(&self, asking: Asking) -> Result<Answered, Why> {
+        let (namespace, query) = os::BITLOCKER;
+        super::wmi::connected(namespace, query, |ask| {
+            asking(&|| ask().map(|rows| os::encryption(&rows)))
+        })
+        .unwrap_or_else(|e| Ok(Err(e)))
     }
 
     fn windows_root(&self) -> Option<String> {

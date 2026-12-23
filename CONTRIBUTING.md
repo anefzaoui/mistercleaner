@@ -64,13 +64,13 @@ What CI checks on every pull request:
 A failing check says what to fix. A false alarm is worth an issue: the check gets better, and
 nobody works around it.
 
-Secrets and paths into user folders are looked for in each commit and its message, as a merge keeps
-them all: a line that a later commit of the same pull request took out is still found. (Text in
-UTF-16 isn't read: git takes it for binary.) Rewrite the branch without it (`git rebase -i`) and
-push again; a real secret is revoked first. In tests and comments, write such a path with a name
-that stands for anyone (`user`, `name`, `someone`). Once a week the `Supply chain` run reads the
-files of the whole history the same way. A made-up path that can't be taken out any more can be
-accepted by a maintainer, line by line, with its reason; a secret never:
+Secrets and paths into user folders are looked for in each commit, its message and its author's
+name, as a merge keeps them all: a line that a later commit of the same pull request took out is
+still found. (Text in UTF-16 isn't read: git takes it for binary.) Rewrite the branch without it
+(`git rebase -i`) and push again; a real secret is revoked first. In tests and comments, write such
+a path with a name that stands for anyone (`user`, `name`, `someone`). Once a week the `Supply
+chain` run reads the files of the whole history the same way. A made-up path that can't be taken out
+any more can be accepted by a maintainer, line by line, with its reason; a secret never:
 [tools/ci/history_scan.py](tools/ci/history_scan.py) says how.
 
 ### Changelog entries

@@ -2502,6 +2502,23 @@ mod wmi {
         })
     }
 
+    /// Connects, then runs `f`, which may ask `query` with what it is given: for one that needs a
+    /// last look right before it. An error: the connection didn't come about.
+    pub fn connected<T: Send + 'static>(
+        namespace: &str,
+        query: &'static str,
+        f: impl FnOnce(&dyn Fn() -> Result<Vec<WmiRow>, WmiError>) -> T + Send + 'static,
+    ) -> Result<T, WmiError> {
+        if refused(query) {
+            return Err(WmiError::Denied);
+        }
+        let namespace = namespace.to_owned();
+        on_com(&|| false, move || {
+            let services = connect(&namespace)?;
+            Ok(f(&|| rows(&services, query, Cut::Kept)))
+        })
+    }
+
     /// What becomes of an answer WMI cuts short: an object whose properties can't all be read,
     /// more objects than are taken.
     #[derive(Clone, Copy, PartialEq, Eq)]
