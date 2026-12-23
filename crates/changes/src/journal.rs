@@ -509,7 +509,7 @@ impl Journal {
         }
         records.push(Record::Damaged {
             time,
-            lines: read.bad.len(),
+            lines: read.bad.len().max(1),
             kept: kept
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
