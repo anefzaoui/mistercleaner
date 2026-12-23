@@ -167,3 +167,34 @@ fn a_removed_key_is_gone_from_the_disk_before_it_says_so() {
     assert!(env.fake.key_exists(&app().child("Sub")));
 }
 
+/// A key that isn't removed after all needs no saved copy, and no purge would find it.
+#[test]
+fn a_key_left_as_it_is_leaves_no_saved_copy() {
+    let env = with_key();
+    let other = hkcu(r"Software\Cut2");
+    env.fake.put_value(&other, "v", RegValue::dword(1));
+    let mut engine = env.open();
+    let preview = engine.preview(
+        "Test",
+        vec![
+            Change::DeleteKey { key: other },
+            Change::DeleteKey { key: app() },
+        ],
+    );
+    // Another program writes in the second one after both copies were saved.
+    let key = app();
+    env.fake.after_op(Op::DeleteKey, 0, move |fake| {
+        fake.put_value(&key, "top", RegValue::dword(9));
+    });
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!((report.done.len(), report.skipped.len()), (1, 1));
+    assert!(env.fake.key_exists(&app()));
+    let saved = |seq: u32| env.dir().join(format!(r"holding\b1\{seq}.key.json"));
+    assert!(saved(1).exists());
+    assert!(!saved(2).exists(), "its copy is still held");
+    env.fake.advance(Duration::from_secs(60));
+    engine
+        .purge(BatchKind::Other, env.fake.now())
+        .expect("purge");
+    assert_eq!(engine.stray_items(), vec![]);
+}
