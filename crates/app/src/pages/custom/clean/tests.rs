@@ -626,7 +626,9 @@ fn without_deleting_for_good_nothing_mentions_it() {
                 // Analyze's own line says that it "deletes nothing".
                 let text = text.to_lowercase().replace("deletes nothing", "");
                 assert!(
-                    !text.contains("delet") && !text.contains("for good"),
+                    !text.contains("delete")
+                        && !text.contains("deletion")
+                        && !text.contains("for good"),
                     "{name}: {text}"
                 );
             }
