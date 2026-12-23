@@ -31,6 +31,24 @@ so an item that names one has its icon between its check box and its name:
 - A click on the name or the icon selects the row; only the check box ticks it
   ([#112](https://github.com/anefzaoui/mistercleaner/issues/112), below).
 
+## Deliberate difference: what starts ticked, and what an item loses
+
+The reference starts with history, cookies, the Recycle Bin and others ticked. Mister Cleaner
+ticks only what comes back by itself
+([#149](https://github.com/anefzaoui/mistercleaner/issues/149)): on the Windows tab, Microsoft
+Edge's Internet Cache, Thumbnail Cache, Temporary Files and DNS Cache; on the
+Applications tab, Firefox's and Google Chrome's Internet Cache. Rows, order and layout stay the
+reference's; an unticked row has its lighter text.
+
+Resting the pointer on an item that loses something shows one sentence saying what goes, in the
+tip a cut name has, 2 px under the row and in line with the item's name; so does moving the focus
+onto it with the keys. A safe item can have one too, for what is good to know: Temporary Files
+leaves the files of the last day. Screen readers read it as the row's description. The tip is
+ours; at rest the page draws nothing for it.
+
+Ticking several rows at once (a heading's icon, Space on a selection, Check all in group) ticks
+them all, also those that lose something, as the shared list does everywhere (below).
+
 ## Checking it against the reference
 
 `tools/dev/compare.py` compares a shot of the page with the reference screen. The difference

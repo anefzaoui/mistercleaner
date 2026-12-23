@@ -17,6 +17,14 @@ pub struct Section {
     pub title: String,
     /// A category whose icon the heading shows (Summary's blocks), by its id.
     pub icon: Option<String>,
+    /// The heading's own item (a network adapter), by its [`icon`] key: drawn in place of
+    /// [`Section::icon`].
+    pub item_icon: Option<String>,
+    /// Folded until the user opens it.
+    pub closed: bool,
+    /// What the view remembers its folding by, when sections come and go while the page is
+    /// open; else its place on the page.
+    pub key: Option<String>,
     pub items: Vec<Item>,
 }
 
@@ -51,6 +59,9 @@ pub struct Row {
     /// What a private value reads when hidden, when not just "[hidden]": a list's count ("3
     /// [hidden]"), which says how many without naming any.
     pub masked_as: Option<String>,
+    /// Values over the last minute, oldest first, to show as a small graph beside the value:
+    /// each a share of the highest (0 to 1).
+    pub trend: Vec<f32>,
 }
 
 /// Keys for an item's own icon, read from Windows at run time: a device by its instance id
@@ -217,6 +228,11 @@ impl Row {
         self
     }
 
+    pub fn trend(mut self, shares: Vec<f32>) -> Row {
+        self.trend = shares;
+        self
+    }
+
     pub fn icon(mut self, key: impl Into<String>) -> Row {
         self.icon = Some(key.into());
         self
@@ -343,6 +359,38 @@ impl Table {
             .flatten()
     }
 
+    /// Whether column `c` shows numbers: any of its cells has one to sort by.
+    pub fn is_numeric(&self, c: usize) -> bool {
+        (0..self.keys.len()).any(|r| self.sort_key(r, c).is_some())
+    }
+
+    /// The table with its rows as `order` gives them (each row's place in `rows`, every row
+    /// once), each with its icon, its private cells and its numbers.
+    pub fn reordered(&self, order: &[usize]) -> Table {
+        let row = |r: usize| self.rows.get(r).cloned().unwrap_or_default();
+        Table {
+            columns: self.columns.clone(),
+            rows: order.iter().map(|&r| row(r)).collect(),
+            private: order
+                .iter()
+                .enumerate()
+                .flat_map(|(place, &r)| {
+                    let cells = self.private.iter().filter(move |(own, _)| *own == r);
+                    cells.map(move |&(_, c)| (place, c))
+                })
+                .collect(),
+            icons: order
+                .iter()
+                .map(|&r| self.icons.get(r).cloned().flatten())
+                .collect(),
+            source: self.source.clone(),
+            keys: order
+                .iter()
+                .map(|&r| self.keys.get(r).cloned().unwrap_or_default())
+                .collect(),
+        }
+    }
+
     /// Names who gave the table's facts, for the reason a missing cell gives.
     pub fn source(mut self, source: impl Into<String>) -> Table {
         self.source = Some(source.into());
@@ -378,6 +426,24 @@ impl Section {
             title: title.into(),
             ..Section::default()
         }
+    }
+
+    /// Folded until the user opens it.
+    pub fn closed(mut self) -> Section {
+        self.closed = true;
+        self
+    }
+
+    /// Remembered by `key`, wherever it is on the page.
+    pub fn key(mut self, key: impl Into<String>) -> Section {
+        self.key = Some(key.into());
+        self
+    }
+
+    /// The heading's own item's icon.
+    pub fn item_icon(mut self, key: impl Into<String>) -> Section {
+        self.item_icon = Some(key.into());
+        self
     }
 
     pub fn row(mut self, row: Row) -> Section {

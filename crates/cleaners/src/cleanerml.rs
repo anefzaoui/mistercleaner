@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 
+use crate::kinds::ItemKind;
 use crate::model::{EntryKind, FileRule, FolderPolicy, Item, RegexFilter, Rule, WindowsRange};
 use crate::pattern::Dialect;
 use crate::registry::RegKey;
@@ -79,6 +80,19 @@ pub fn parse(source: Source, file: &'static str, text: &str) -> Result<Parsed, S
         }
     }
 
+    // A name without an ending is another system's (`skype`): Windows' programs have one.
+    let mut close_first: Vec<String> = Vec::new();
+    for running in root.children().filter(|c| c.has_tag_name("running")) {
+        let name = running.text().map(str::trim).unwrap_or_default();
+        if running.attribute("type") == Some("exe")
+            && for_windows(running)
+            && name.contains('.')
+            && !close_first.iter().any(|n| n.eq_ignore_ascii_case(name))
+        {
+            close_first.push(name.to_string());
+        }
+    }
+
     for option in root.children().filter(|c| c.has_tag_name("option")) {
         let Some(option_id) = option.attribute("id") else {
             continue;
@@ -100,6 +114,7 @@ pub fn parse(source: Source, file: &'static str, text: &str) -> Result<Parsed, S
         if rules.is_empty() {
             continue;
         }
+        let warning = child_text(option, "warning");
         out.items.push(Item {
             id: format!("{}/{cleaner_id}/{option_id}", source.id()),
             source,
@@ -107,11 +122,16 @@ pub fn parse(source: Source, file: &'static str, text: &str) -> Result<Parsed, S
             application: application.clone(),
             name: child_text(option, "label").unwrap_or_else(|| option_id.to_string()),
             description: child_text(option, "description"),
-            warning: child_text(option, "warning"),
+            kind: ItemKind::from_warning(&warning),
+            unread: true,
+            warning,
+            min_age: None,
+            close_first: close_first.clone(),
             default_on: false,
             windows: WindowsRange::default(),
             detect: Vec::new(),
             rules,
+            lines: Vec::new(),
             excludes: Vec::new(),
         });
     }
@@ -163,12 +183,18 @@ fn action_rules(
         "truncate" => true,
         // Everything else edits inside a file (or a database), keeping the rest of it.
         _ => {
+            let details: Vec<String> = action
+                .attributes()
+                .filter(|a| !matches!(a.name(), "command" | "path" | "search" | "os"))
+                .map(|a| format!("{}={}", a.name(), a.value()))
+                .collect();
             return Some(
                 paths
                     .into_iter()
                     .map(|path| Rule::InFile {
                         command: command.to_string(),
                         path,
+                        details: details.join(" "),
                     })
                     .collect(),
             );
@@ -316,6 +342,31 @@ mod tests {
             panic!("a file rule")
         };
         assert_eq!(r.folder, "%UserProfile%");
+    }
+
+    /// The programs to close first: those of Windows, once each, for every item of the cleaner.
+    #[test]
+    fn reads_the_programs_to_close_first() {
+        let text = SAMPLE.replace(
+            r#"<var name="profile">"#,
+            r#"<running type="exe" os="windows" same_user="true">demo.exe</running>
+  <running type="exe" os="windows">Demo.exe</running>
+  <running type="exe" same_user="true">demo helper.exe</running>
+  <running type="exe" same_user="true">demo</running>
+  <running type="exe" os="linux">demo-bin.exe</running>
+  <running type="pathname">~/.demo/*/lock</running>
+  <var name="profile">"#,
+        );
+        let p = parse(Source::BleachBit, "bleachbit/demo.xml", &text).unwrap();
+        assert_eq!(p.items.len(), 3);
+        for item in &p.items {
+            assert_eq!(
+                item.close_first,
+                ["demo.exe", "demo helper.exe"],
+                "{}",
+                item.id
+            );
+        }
     }
 
     #[test]

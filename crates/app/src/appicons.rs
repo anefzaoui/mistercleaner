@@ -206,6 +206,12 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
          Manager shows for that kind",
     ),
     (
+        "System Info's network connections Windows lists no device for",
+        "the network adapters' class icon: the loopback interface and dial-up connections are \
+         made by Windows itself, with no device to take an icon from; the class's is the one \
+         Device Manager shows for that kind",
+    ),
+    (
         "System Info's antivirus without a program file",
         "the shell's shield: Security Center names each product's program, but an old or \
          broken product may name none, or a file that isn't there, leaving no icon to read",
@@ -860,21 +866,26 @@ pub fn extension_icon(root: &Root, px: u32) -> Option<PathBuf> {
 
 // ---- Pixels: decoded, fitted to the size asked. ----
 
+fn image_reader(bytes: &[u8]) -> Option<image::ImageReader<std::io::Cursor<&[u8]>>> {
+    image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()
+}
+
+/// The image's size, from its header alone; none for one with too many pixels to read.
+fn small_enough(bytes: &[u8]) -> Option<(u32, u32)> {
+    let (w, h) = image_reader(bytes)?.into_dimensions().ok()?;
+    let fits = |side: u32| (1..=MAX_SIDE).contains(&side);
+    (fits(w) && fits(h)).then_some((w, h))
+}
+
 /// A PNG file's pixels, read from under `root`: only a file of at most [`MAX_IMAGE_FILE`] bytes
 /// and [`MAX_SIDE`] pixels a side, its size read from its header before anything is decoded, and
 /// the decoder held to that size too.
 fn png_file(root: &Root, path: &Path) -> Option<Pixels> {
     let bytes = root.read(path, MAX_IMAGE_FILE)?;
-    let reader = || {
-        image::ImageReader::new(std::io::Cursor::new(&bytes))
-            .with_guessed_format()
-            .ok()
-    };
-    let (w, h) = reader()?.into_dimensions().ok()?;
-    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
-        return None;
-    }
-    let mut r = reader()?;
+    small_enough(&bytes)?;
+    let mut r = image_reader(&bytes)?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);

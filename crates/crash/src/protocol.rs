@@ -152,6 +152,10 @@ pub struct Notes {
     /// Windows is ending the session: the app leaving now is no unexplained exit.
     #[serde(default)]
     pub ending: bool,
+    /// Why the dump this report was to have couldn't be written (the monitor's own note, for that
+    /// report only; the app never says it).
+    #[serde(default)]
+    pub no_dump: Option<String>,
 }
 
 impl Notes {
@@ -165,9 +169,15 @@ impl Notes {
                 *old = new;
             }
         }
+        /// [`keep`] for what may not have been said yet: a `null` body says nothing either.
+        fn keep_some<T: serde::de::DeserializeOwned>(old: &mut Option<T>, body: &[u8]) {
+            if let Ok(new) = serde_json::from_slice::<T>(body) {
+                *old = Some(new);
+            }
+        }
         match kind {
-            kind::SESSION => keep(&mut self.session, body),
-            kind::PANIC => keep(&mut self.panic, body),
+            kind::SESSION => keep_some(&mut self.session, body),
+            kind::PANIC => keep_some(&mut self.panic, body),
             kind::FREEZE => {
                 self.freeze = serde_json::from_slice(body).ok();
                 self.recovered = false;
@@ -175,7 +185,7 @@ impl Notes {
             }
             kind::RECOVERED => self.recovered = true,
             kind::CLEAN => self.clean = true,
-            kind::STATE => keep(&mut self.state, body),
+            kind::STATE => keep_some(&mut self.state, body),
             kind::LOG => keep(&mut self.log, body),
             kind::ENDING => keep(&mut self.ending, body),
             _ => {}
@@ -254,5 +264,24 @@ mod tests {
         n.take(kind::STATE, b"[1, 2]");
         n.take(kind::LOG, b"{");
         assert_eq!(n, before, "a broken body changed the notes");
+    }
+
+    /// A `null` body is a broken one: it takes away neither the session, nor the state, nor the
+    /// panic told before it.
+    #[test]
+    fn a_null_body_clears_nothing() {
+        let mut n = Notes::default();
+        let session = serde_json::to_vec(&Session::default()).unwrap();
+        n.take(kind::SESSION, &session);
+        n.take(
+            kind::STATE,
+            &serde_json::to_vec(&AppState::default()).unwrap(),
+        );
+        n.take(kind::PANIC, &serde_json::to_vec(&Panic::default()).unwrap());
+        let before = n.clone();
+        for k in [kind::SESSION, kind::STATE, kind::PANIC] {
+            n.take(k, b"null");
+        }
+        assert_eq!(n, before);
     }
 }

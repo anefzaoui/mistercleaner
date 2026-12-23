@@ -23,10 +23,12 @@ struct Fake {
     /// Files' versions, by lower-case path.
     files: HashMap<String, String>,
     updates: Option<Result<os_more::UpdateTimes, WmiError>>,
+    /// How many times Windows Update was asked.
+    updates_asked: std::cell::Cell<u32>,
     /// Whether the firewall's service runs.
     firewall_service: Option<bool>,
-    /// The power manager's hibernation: possible, and on.
-    hibernation: Option<(bool, bool)>,
+    /// The power manager's hibernation.
+    hibernation: Option<os_more::Hibernation>,
     /// The session's keyboard layouts, when not the usual two.
     keyboards: Option<Vec<String>>,
     keys: HashMap<String, Vec<String>>,
@@ -177,13 +179,14 @@ impl OsSystem for Fake {
         Some("Balanced".into())
     }
     fn update_times(&self) -> Result<os_more::UpdateTimes, WmiError> {
+        self.updates_asked.set(self.updates_asked.get() + 1);
         self.updates.unwrap_or(Ok(os_more::UpdateTimes::default()))
     }
     fn service_running(&self, name: &str) -> Option<bool> {
         assert_eq!(name, "mpssvc", "only the firewall's service is asked about");
         self.firewall_service
     }
-    fn hibernation(&self) -> Option<(bool, bool)> {
+    fn hibernation(&self) -> Option<os_more::Hibernation> {
         self.hibernation
     }
     fn wmi(&self, namespace: &str, query: &str) -> Result<Vec<WmiRow>, WmiError> {
@@ -634,6 +637,19 @@ fn no_query_asks_for_win32_product() {
             .iter()
             .all(|q| !q.to_ascii_lowercase().contains("win32_product"))
     );
+}
+
+/// Windows Update's times are a read of their own, which can take long: neither the quick facts
+/// nor the slow ones wait for it.
+#[test]
+fn only_the_updates_reader_asks_windows_update() {
+    for f in [win11(), win7()] {
+        let facts = os::read(&f);
+        let _ = os::read_slow(&f, facts.build());
+        assert_eq!(f.updates_asked.get(), 0, "build {}", facts.build());
+        let _ = os_more::read_updates(&f);
+        assert_eq!(f.updates_asked.get(), 1);
+    }
 }
 
 /// A Windows 7 SP1 PC: no Secure Boot, Fast Startup, Device Guard, DMA protection or Smart App
@@ -1422,9 +1438,10 @@ fn a_stopped_firewall_service_is_not_shown_as_on() {
 /// Hibernation as the power manager has it; the registry only when it can't say.
 #[test]
 fn hibernation_is_what_the_power_manager_says() {
-    let at = |h: Option<(bool, bool)>, reg: Option<u32>| {
+    // As the power manager answers: hibernation possible, its file there, the file's type.
+    let at = |h: Option<(bool, bool, u8)>, reg: Option<u32>| {
         let mut f = win11();
-        f.hibernation = h;
+        f.hibernation = h.map(|(s4, file, kind)| os_more::Hibernation::of(s4, file, kind));
         if let Some(d) = reg {
             f.d(
                 r"SYSTEM\CurrentControlSet\Control\Power",
@@ -1435,11 +1452,20 @@ fn hibernation_is_what_the_power_manager_says() {
         value(&page_of(&f), "Power and recovery", "Hibernation")
     };
     assert_eq!(
-        at(Some((false, false)), Some(1)),
+        at(Some((false, false, 0)), Some(1)),
         "not available on this PC"
     );
-    assert_eq!(at(Some((true, false)), Some(1)), "off");
-    assert_eq!(at(Some((true, true)), None), "on");
+    assert_eq!(at(Some((true, false, 2)), Some(1)), "off");
+    assert_eq!(at(Some((true, true, 2)), None), "on");
+    // Before Windows 10 the type is a spare byte, 0.
+    assert_eq!(at(Some((true, true, 0)), None), "on");
+    // A reduced file holds what Fast Startup saves, never a hibernation (#121), whatever the
+    // registry's setting and the "possible" beside it say.
+    let reduced = "off; only Fast Startup's reduced file is there";
+    assert_eq!(at(Some((true, true, 1)), Some(1)), reduced);
+    assert_eq!(at(Some((false, true, 1)), Some(1)), reduced);
+    // A type without its file: nothing is there.
+    assert_eq!(at(Some((true, false, 1)), Some(1)), "off");
     assert_eq!(at(None, Some(0)), "off");
     assert_eq!(at(None, None), "on (Windows' default; not set)");
 }
@@ -1505,4 +1531,25 @@ fn android_is_found_by_its_family_or_its_package() {
         value(&page_of(&f), "Runtimes", "Windows Subsystem for Android"),
         "version 2407.40000.4.0"
     );
+}
+
+/// The installed updates sort by their day.
+#[test]
+fn installed_updates_have_their_day_to_sort_by() {
+    let p = page_of(&win11());
+    let t = p
+        .sections
+        .iter()
+        .find(|s| s.title == "Updates")
+        .and_then(|s| {
+            s.items.iter().find_map(|i| match i {
+                Item::Table(t) => Some(t.clone()),
+                _ => None,
+            })
+        })
+        .expect("the updates' table");
+    for (r, row) in t.rows.iter().enumerate() {
+        assert_eq!(t.sort_key(r, 2), os::hotfix_day(&row[2]), "{row:?}");
+    }
+    assert!((0..t.rows.len()).any(|r| t.sort_key(r, 2).is_some()));
 }

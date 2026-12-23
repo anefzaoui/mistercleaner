@@ -2,7 +2,9 @@
 //! `MCL_DATA_DIR`), so a test copy shows them in a screenshot without a mouse or keyboard:
 //!
 //! - `MCL_LIST=<name>`: the list they apply to (`tree`, `results`, `registry`,
-//!   `registry-issues`, `tools`);
+//!   `registry-issues`, `tools`), or a System Info table (`sysinfo-` and its section's title in
+//!   lower case with dashes, as `sysinfo-pci-devices`; `-2` after it for the section's second
+//!   table), which takes `MCL_LIST_SORT` and `MCL_LIST_HEADER` only;
 //! - `MCL_LIST_SELECT=3,5-7`: those rows selected (by their place in the list's own order), the
 //!   first one focused;
 //! - `MCL_LIST_HOVER=<row>`: that row drawn as under the pointer;
@@ -117,7 +119,10 @@ pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
     }
     st.dev_hover = switch("MCL_LIST_HOVER").and_then(|v| v.parse().ok());
     match switch("MCL_LIST_KEYS").as_deref() {
-        Some("marks") => super::show_focus_marks(ui.ctx()),
+        Some("marks") => {
+            super::show_focus_marks(ui.ctx());
+            st.tip_by_keys = true;
+        }
         Some("off") => ui.memory_mut(|m| m.surrender_focus(id)),
         _ => {}
     }

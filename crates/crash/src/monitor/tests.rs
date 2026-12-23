@@ -1,6 +1,17 @@
 use super::*;
 use std::time::Instant;
 
+/// What stands for Windows' calls on a dump's file, which only the app has: nothing is marked, and the
+/// `.dmp` name is a link to the staged file.
+const FILES: ByHandle = ByHandle {
+    going: |_, _| Ok(()),
+    rename: |_, to| {
+        let mut staged = to.as_os_str().to_owned();
+        staged.push(".part");
+        std::fs::hard_link(staged, to)
+    },
+};
+
 /// The app's connection, once the monitor listens on `port`.
 fn connect(port: u16, key: &Key) -> loopback::Client {
     let limit = Instant::now() + Duration::from_secs(10);
@@ -24,7 +35,7 @@ fn a_connection_gone_before_it_said_anything_is_not_the_app_leaving() {
     let (tx, rx) = std::sync::mpsc::channel();
     let (told, port) = std::sync::mpsc::channel();
     let served = std::thread::spawn(move || {
-        serve(key, &data, std::process::id(), tx, move |p| {
+        serve(key, &data, std::process::id(), None, FILES, tx, move |p| {
             told.send(p).map_err(std::io::Error::other)
         })
     });
@@ -94,11 +105,17 @@ fn reports(data: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// [`watch`]'s `hold` that gives `held`, or can't hold the app.
+fn holding(held: Option<OwnedHandle>) -> impl FnOnce(u32) -> std::io::Result<OwnedHandle> {
+    move |_| held.ok_or_else(|| std::io::Error::other("not held, by the test"))
+}
+
 /// A watch started as the app starts its monitor: its key over the pipe, its port read back
 /// from what the monitor says. Returns the watch, the app's end of the pipe (drop it: the app is
 /// gone), and the app's connection.
 fn watching(
     m: &MonitorArgs,
+    held: Option<OwnedHandle>,
     grace: Duration,
 ) -> (
     std::thread::JoinHandle<Outcome>,
@@ -114,7 +131,7 @@ fn watching(
     let (said, out) = std::sync::mpsc::channel();
     let watch = {
         let m = m.clone();
-        std::thread::spawn(move || watch_with(&m, pipe, Out(said), grace))
+        std::thread::spawn(move || watch_with(&m, holding(held), FILES, pipe, Out(said), grace))
     };
     let line = out.recv_timeout(Duration::from_secs(10)).unwrap();
     let port = loopback::read_port_line(&mut line.as_slice()).unwrap();
@@ -130,7 +147,7 @@ fn an_unexplained_exit_becomes_a_report_and_a_clean_one_does_not() {
         let dir = tempfile::tempdir().unwrap();
         let m = args(dir.path());
         // The app's process stays (its pipe open) all along: only its connection tells.
-        let (watch, _app_end, app) = watching(&m, Duration::from_secs(60));
+        let (watch, _app_end, app) = watching(&m, None, Duration::from_secs(60));
         let session = crate::protocol::Session {
             version: "0.1.0".into(),
             ..Default::default()
@@ -177,7 +194,7 @@ fn a_session_ending_is_no_unexplained_exit() {
     for (said, reported) in [(&[true][..], false), (&[true, false][..], true)] {
         let dir = tempfile::tempdir().unwrap();
         let m = args(dir.path());
-        let (watch, _app_end, app) = watching(&m, Duration::from_secs(60));
+        let (watch, _app_end, app) = watching(&m, None, Duration::from_secs(60));
         let session = crate::protocol::Session {
             version: "0.1.0".into(),
             ..Default::default()
@@ -229,7 +246,7 @@ fn a_freeze_the_app_lives_through_is_followed_by_what_comes_after() {
         parent: child.id(),
         ..args(dir.path())
     };
-    let (watch, _app_end, app) = watching(&m, Duration::from_secs(60));
+    let (watch, _app_end, app) = watching(&m, child.held(), Duration::from_secs(60));
     let session = crate::protocol::Session {
         version: "0.1.0".into(),
         ..Default::default()
@@ -271,6 +288,160 @@ fn a_freeze_the_app_lives_through_is_followed_by_what_comes_after() {
     assert!(matches!(next("leaving"), Event::Gone { clean: false, .. }));
 }
 
+/// An app that couldn't be held open is never dumped: the report is made without its dump, and the
+/// app still gets its answer.
+#[test]
+fn an_app_that_isnt_held_is_reported_without_a_dump() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = crate::test_child::Idle::start();
+    let m = MonitorArgs {
+        parent: child.id(),
+        ..args(dir.path())
+    };
+    let (watch, _app_end, app) = watching(&m, None, Duration::from_secs(60));
+    dump(&app, child.id());
+    let outcome = watch.join().unwrap();
+    let Outcome::Dump {
+        dump: None,
+        kind,
+        notes,
+        ..
+    } = outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    assert!(reports(&m.data).is_empty(), "a dump's file was made");
+    let made = report::make(None, kind, *notes, &m.data, &[]);
+    assert!(
+        made.text
+            .contains("\nNo snapshot: the app's process isn't held open\n"),
+        "{}",
+        made.text
+    );
+}
+
+/// A dump that fails leaves no file behind, and its report says why; a later report of the same
+/// run, whose dump was written, doesn't.
+#[test]
+fn a_failed_dump_leaves_no_file_and_its_report_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = crate::test_child::Idle::start();
+    let m = MonitorArgs {
+        parent: child.id(),
+        ..args(dir.path())
+    };
+    let (watch, _app_end, app) = watching(&m, child.held(), Duration::from_secs(60));
+    app.request_dump(&crash_handler::CrashContext {
+        // The first page is never anyone's memory.
+        exception_pointers: std::ptr::without_provenance(0x10),
+        process_id: child.id(),
+        thread_id: 0,
+        exception_code: 0,
+    })
+    .unwrap();
+    let outcome = watch.join().unwrap();
+    let Outcome::Dump {
+        dump: None,
+        kind,
+        notes,
+        events,
+    } = outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    let left = reports(&m.data);
+    assert!(left.is_empty(), "a failed dump's file stays: {left:?}");
+    let made = report::make(None, kind, *notes, &m.data, &[]);
+    assert!(made.text.contains("\nNo snapshot: "), "{}", made.text);
+    assert!(made.text.contains("can't be read"), "{}", made.text);
+    dump(&app, child.id());
+    match events.recv_timeout(Duration::from_secs(30)) {
+        Ok(Event::Dump { notes, .. }) => assert_eq!(notes.no_dump, None),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// With no file to write a dump in (its folder gone), the report is still asked for, and says so.
+#[test]
+fn a_dump_without_a_file_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = crate::test_child::Idle::start();
+    let (key, pid, held) = (loopback::new_key().unwrap(), child.id(), child.held());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (told, port) = std::sync::mpsc::channel();
+    // A file where the crashes folder should be.
+    std::fs::write(crashes_dir(dir.path()), b"").unwrap();
+    let data = dir.path().to_path_buf();
+    let served = std::thread::spawn(move || {
+        serve(key, &data, pid, held, FILES, tx, move |p| {
+            told.send(p).map_err(std::io::Error::other)
+        })
+    });
+    let app = connect(port.recv_timeout(Duration::from_secs(10)).unwrap(), &key);
+    dump(&app, pid);
+    match rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(Event::DumpFailed { notes, .. }) => {
+            let why = notes.no_dump.unwrap();
+            assert!(why.starts_with("no file for the dump: "), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+    app.send_message(crate::protocol::kind::CLEAN, b"null")
+        .unwrap();
+    drop(app);
+    served.join().unwrap().unwrap();
+}
+
+/// The app is held once its key is read, when nothing is left in its pipe: what `hold` asks of the
+/// pipe is then an answer.
+#[test]
+fn the_app_is_held_after_its_key_is_read() {
+    use std::sync::Arc;
+    struct Line(std::io::Cursor<Vec<u8>>, Arc<AtomicBool>);
+    impl Read for Line {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.read(buf)?;
+            let all = self.0.position() == self.0.get_ref().len() as u64;
+            self.1.store(all, Ordering::Release);
+            Ok(n)
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let m = args(dir.path());
+    let read = Arc::new(AtomicBool::new(false));
+    let line = loopback::key_line(&loopback::new_key().unwrap()).into_bytes();
+    let pipe = Line(std::io::Cursor::new(line), read.clone());
+    let (said, _out) = std::sync::mpsc::channel();
+    let (held, when) = std::sync::mpsc::channel();
+    let hold = move |_| {
+        held.send(read.load(Ordering::Acquire)).unwrap();
+        Err(std::io::Error::other("not held, by the test"))
+    };
+    watch_with(&m, hold, FILES, pipe, Out(said), Duration::ZERO);
+    assert_eq!(when.try_recv(), Ok(true), "held before the key was read");
+}
+
+/// With no folder to write in, the monitor doesn't start watching: the app learns there are no
+/// reports.
+#[test]
+fn a_monitor_without_its_folder_says_so_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = args(dir.path());
+    std::fs::create_dir_all(&m.data).unwrap();
+    std::fs::write(crashes_dir(&m.data), b"a file in its place").unwrap();
+    let (said, out) = std::sync::mpsc::channel();
+    let outcome = watch_with(
+        &m,
+        holding(None),
+        FILES,
+        std::io::empty(),
+        Out(said),
+        Duration::ZERO,
+    );
+    assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
+    assert!(out.try_recv().is_err(), "a port was said");
+}
+
 /// An app that went before it gave its key (its pipe closed at once): the monitor leaves, with
 /// no report and nothing listening.
 #[test]
@@ -278,7 +449,14 @@ fn an_app_gone_before_its_key_ends_the_watch_without_a_report() {
     let dir = tempfile::tempdir().unwrap();
     let m = args(dir.path());
     let (said, out) = std::sync::mpsc::channel();
-    let outcome = watch_with(&m, std::io::empty(), Out(said), Duration::from_millis(50));
+    let outcome = watch_with(
+        &m,
+        holding(None),
+        FILES,
+        std::io::empty(),
+        Out(said),
+        Duration::from_millis(50),
+    );
     assert!(matches!(outcome, Outcome::Closed));
     assert!(out.try_recv().is_err(), "a port was said with no app");
     assert!(reports(&m.data).is_empty());
@@ -290,7 +468,7 @@ fn an_app_gone_before_its_key_ends_the_watch_without_a_report() {
 fn an_app_gone_before_it_connected_ends_the_watch_without_a_report() {
     let dir = tempfile::tempdir().unwrap();
     let m = args(dir.path());
-    let (watch, app_end, app) = watching(&m, Duration::from_millis(50));
+    let (watch, app_end, app) = watching(&m, None, Duration::from_millis(50));
     // Connected, never said a word, and gone with its process.
     drop(app);
     drop(app_end);

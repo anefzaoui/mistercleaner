@@ -1,0 +1,380 @@
+# What each option of BleachBit's cleaners is, sorted by reading what it deletes.
+# How to read and change this file: src/kinds.rs.
+
+[bleachbit/adobe_reader]
+cache = safe
+
+[bleachbit/amule]
+logs = safe
+temp = loses: Downloads that aren't finished go: this is where aMule keeps their parts.
+known_files = loses: aMule forgets which files it downloaded, shared or cancelled.
+known_clients = not offered: the person's list of friends.
+backup = loses: aMule's spare copy of its list of users goes: it can't repair a damaged list.
+
+[bleachbit/android_studio]
+gradle_cache = safe: The next build downloads the libraries it needs again.
+ide_cache = not offered: without these the editor drops its local history, the way back to earlier versions of a file.
+logs = safe
+
+[bleachbit/brave]
+cache = safe
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+crash_reports = safe
+form_history = loses: What you typed in web forms goes, and so do the names, addresses and cards saved to fill them in.
+history = loses: The list of pages you visited goes, and the address bar stops suggesting them.
+search_engines = loses: The search engines you added or changed go.
+session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+statistics = safe
+sync = loses: The browser is signed out of its account, and changes not synced yet are lost.
+passwords = loses: The passwords saved in the browser go and cannot be brought back.
+vacuum = safe
+site_preferences = loses: The permissions and settings you chose for each website go.
+
+[bleachbit/chromium]
+cache = safe
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+crash_reports = safe
+form_history = loses: What you typed in web forms goes, and so do the names, addresses and cards saved to fill them in.
+history = loses: The list of pages you visited goes, and the address bar stops suggesting them.
+search_engines = loses: The search engines you added or changed go.
+session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+statistics = safe
+sync = loses: The browser is signed out of its account, and changes not synced yet are lost.
+passwords = loses: The passwords saved in the browser go and cannot be brought back.
+vacuum = safe
+site_preferences = loses: The permissions and settings you chose for each website go.
+
+[bleachbit/claude]
+backup = loses: Claude Code's spare copies of its settings go: damaged settings can't be put back.
+cache = loses: The plugins and plugin lists you added go until Claude Code downloads them again.
+file_history = not offered: the earlier versions of files Claude Code edited, the way back to them.
+logs = safe
+memory = not offered: the notes about the person and their projects, which they may have written themselves.
+session = loses: Your past conversations go: they can't be continued or read again.
+shell_snapshots = safe
+tmp = safe
+
+[bleachbit/discord]
+cache = loses: Besides the cache, the GIFs you marked as favorites may go.
+cookies = loses: The cookies of Discord's window go, and so do its settings, such as the zoom.
+history = loses: What Discord's window keeps for this session goes, such as where you were in it.
+vacuum = safe
+
+[bleachbit/docker]
+cache = loses: Besides the cache, what Docker Desktop's window remembers of its last use goes.
+logs = safe
+session = loses: Your conversations with Docker's AI assistant go.
+
+[bleachbit/filezilla]
+mru = loses: The list of servers you connected to quickly goes, with their addresses and user names.
+
+[bleachbit/firefox]
+backup = not offered: the browser's own copies of the bookmarks, the only way back for bookmarks deleted by mistake.
+cache = safe
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+crash_reports = safe
+forms = loses: What you typed in web forms and in the search box is no longer suggested.
+passwords = loses: The passwords saved in the browser go and cannot be brought back.
+session = loses: The tabs open when the browser closed can't be brought back, nor tab groups you saved and closed.
+site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+site_preferences = loses: The permissions and settings you chose for each website go.
+url_history = loses: The list of pages you visited and of files you downloaded goes.
+vacuum = safe
+
+[bleachbit/flash]
+cache = loses: Besides the cache, the licences of protected videos go and must be fetched again.
+cookies = not offered: the person's saved games on Flash websites.
+
+[bleachbit/gimp]
+tmp = safe
+
+[bleachbit/google_chrome]
+ai = safe
+cache = safe
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+crash_reports = safe
+form_history = loses: What you typed in web forms goes, and so do the names, addresses and cards saved to fill them in.
+history = loses: The list of pages you visited goes, and the address bar stops suggesting them.
+search_engines = loses: The search engines you added or changed go.
+session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+statistics = safe
+sync = loses: The browser is signed out of its account, and changes not synced yet are lost.
+passwords = loses: The passwords saved in the browser go and cannot be brought back.
+vacuum = safe
+site_preferences = loses: The permissions and settings you chose for each website go.
+
+[bleachbit/google_earth]
+temporary_files = safe
+
+[bleachbit/gpodder]
+downloaded_podcasts = loses: The podcast episodes you downloaded go.
+logs = safe
+vacuum = safe
+
+[bleachbit/helium]
+cache = safe
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+crash_reports = safe
+form_history = loses: What you typed in web forms goes, and so do the names, addresses and cards saved to fill them in.
+history = loses: The list of pages you visited goes, and the address bar stops suggesting them.
+search_engines = loses: The search engines you added or changed go.
+session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+statistics = safe
+sync = loses: The browser is signed out of its account, and changes not synced yet are lost.
+passwords = loses: The passwords saved in the browser go and cannot be brought back.
+vacuum = safe
+site_preferences = loses: The permissions and settings you chose for each website go.
+
+[bleachbit/hexchat]
+logs = loses: Your saved conversations go.
+
+[bleachbit/hippo_opensim_viewer]
+cache = safe
+logs = safe
+
+[bleachbit/internet_explorer]
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+forms = loses: What you typed in web forms goes, and so do passwords saved for websites.
+history = loses: The list of pages you visited and typed goes, and tabs left open can't be brought back.
+cache = loses: Besides the cache, cookies and what websites saved go: you may be signed out of them.
+downloads = loses: The list of files you downloaded goes, and the folder last used for them.
+logs = safe
+
+[bleachbit/java]
+cache = loses: Programs Java Web Start keeps for use offline go, and so does what they saved on this PC.
+
+[bleachbit/libreoffice]
+history = loses: LibreOffice forgets the files you opened last.
+
+[bleachbit/librewolf]
+backup = not offered: the browser's own copies of the bookmarks, the only way back for bookmarks deleted by mistake.
+cache = safe
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+crash_reports = safe
+forms = loses: What you typed in web forms and in the search box is no longer suggested.
+passwords = loses: The passwords saved in the browser go and cannot be brought back.
+session = loses: The tabs open when the browser closed can't be brought back, nor tab groups you saved and closed.
+site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+site_preferences = loses: The permissions and settings you chose for each website go.
+url_history = loses: The list of pages you visited and of files you downloaded goes.
+vacuum = safe
+
+[bleachbit/midnightcommander]
+history = loses: The commands, folders and searches you typed go, and your place in files you viewed.
+
+[bleachbit/microsoft_edge]
+cache = safe
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+crash_reports = safe
+form_history = loses: What you typed in web forms goes, and so do the names, addresses and cards saved to fill them in.
+history = loses: The list of pages you visited goes, and the address bar stops suggesting them.
+search_engines = loses: The search engines you added or changed go.
+session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+statistics = safe
+sync = loses: The browser is signed out of its account, and changes not synced yet are lost.
+passwords = loses: The passwords saved in the browser go and cannot be brought back.
+vacuum = safe
+site_preferences = loses: The permissions and settings you chose for each website go.
+
+[bleachbit/microsoft_office]
+debug_logs = safe
+mru = loses: Office forgets the files you opened last, and some old versions their data sources and options.
+
+[bleachbit/miro]
+cache = safe
+logs = safe
+
+[bleachbit/openoffice]
+cache = safe
+recent_documents = loses: OpenOffice forgets the files you opened last.
+
+[bleachbit/opera]
+cache = loses: Besides the cache, Opera's spare copy of its settings goes: damaged settings can't be repaired.
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+crash_reports = safe
+form_history = loses: What you typed in web forms goes, and so do the names, addresses and cards saved to fill them in.
+history = loses: The list of pages you visited goes, and the address bar stops suggesting them.
+session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+statistics = safe
+passwords = loses: The passwords saved in the browser go and cannot be brought back.
+vacuum = safe
+site_preferences = loses: The permissions and settings you chose for each website go.
+
+[bleachbit/paint]
+mru = loses: Paint forgets the files you opened last.
+
+[bleachbit/palemoon]
+backup = not offered: the browser's own copies of the bookmarks, the only way back for bookmarks deleted by mistake.
+cache = safe
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+crash_reports = safe
+forms = loses: What you typed in web forms and in the search box is no longer suggested.
+passwords = loses: The passwords saved in the browser go and cannot be brought back.
+session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+site_preferences = loses: The permissions and settings you chose for each website go.
+url_history = loses: The list of pages you visited and of files you downloaded goes.
+vacuum = safe
+
+[bleachbit/pidgin]
+cache = loses: The pictures of your contacts go, and so do those you chose for yourself.
+logs = loses: Your saved conversations go.
+
+[bleachbit/python]
+history = loses: The commands you typed in Python go.
+
+[bleachbit/realplayer]
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+history = loses: RealPlayer forgets what you played last.
+logs = safe
+
+[bleachbit/safari_windows]
+cache = safe
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+history = loses: The list of pages you visited goes, and the last tabs can't be brought back.
+vacuum = safe
+
+[bleachbit/secondlife_viewer]
+Cache = safe
+Logs = safe
+
+[bleachbit/silverlight]
+cookies = loses: What Silverlight sites and programs saved on this PC goes.
+temp = safe
+
+[bleachbit/skype]
+chat_logs = loses: Your saved conversations go.
+installers = loses: Skype can't be repaired or updated until its installer is downloaded again.
+
+[bleachbit/slack]
+cache = safe
+cookies = loses: You are signed out of Slack, and its window settings go.
+history = loses: Slack forgets your workspaces, drafts and settings on this PC, and you may have to sign in again.
+vacuum = safe
+
+[bleachbit/smartftp]
+mru = loses: The list of servers and folders you used last goes.
+cache = safe
+log = loses: SmartFTP's record of its connections and transfers goes.
+
+[bleachbit/thunderbird]
+cache = safe
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+crash_reports = safe
+index = loses: The columns and sorting you chose for each mail folder go; the mail itself stays.
+sessionjson = loses: The tabs and folders open when Thunderbird closed can no longer be brought back.
+passwords = loses: The passwords of your mail accounts go: you must type them again.
+vacuum = safe
+
+[bleachbit/tortoisesvn]
+history = loses: The addresses, messages and folders you typed in TortoiseSVN go.
+
+[bleachbit/vim]
+history = loses: Your commands, searches, marks and registers in Vim go.
+
+[bleachbit/vivaldi]
+cache = safe
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+crash_reports = safe
+form_history = loses: What you typed in web forms goes, and so do the names, addresses and cards saved to fill them in.
+history = loses: The list of pages you visited goes, and the address bar stops suggesting them.
+session = loses: The sessions you saved go, and the tabs open when the browser closed can't be brought back.
+site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+statistics = safe
+sync = loses: The browser is signed out of its account, and changes not synced yet are lost.
+passwords = loses: The passwords saved in the browser go and cannot be brought back.
+vacuum = safe
+
+[bleachbit/vlc]
+mru = loses: VLC forgets the files you played last and where you stopped in them.
+memory_dump = safe
+
+[bleachbit/vscode]
+backup = not offered: the editor's history of the files you edited, the way back to earlier versions.
+cache = safe
+crash_reports = safe
+logs = safe
+
+[bleachbit/vuze]
+backup = loses: Vuze's spare copies of its settings and download list go: damaged ones can't be repaired.
+cache = safe
+logs = safe
+stats = loses: Vuze's record of how much you downloaded and shared goes.
+temp = safe
+
+[bleachbit/warzone2100]
+logs = safe
+
+[bleachbit/waterfox]
+backup = not offered: the browser's own copies of the bookmarks, the only way back for bookmarks deleted by mistake.
+cache = safe
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+crash_reports = safe
+forms = loses: What you typed in web forms and in the search box is no longer suggested.
+passwords = loses: The passwords saved in the browser go and cannot be brought back.
+session = loses: The tabs open when the browser closed can't be brought back, nor tab groups you saved and closed.
+site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+site_preferences = loses: The permissions and settings you chose for each website go.
+url_history = loses: The list of pages you visited and of files you downloaded goes.
+vacuum = safe
+
+[bleachbit/winamp]
+mru = not offered: the playlist the person put together, which may be saved nowhere else.
+
+[bleachbit/windows_defender]
+history = loses: The list of what Microsoft Defender found and did goes.
+temp = safe
+quarantine = not offered: files Microsoft Defender locked away: one caught by mistake could never be restored.
+backup = not offered: Microsoft Defender's last working virus definitions, its way back from a bad update.
+logs = loses: The record of what Microsoft Defender found and did goes.
+
+[bleachbit/windows_explorer]
+mru = loses: Windows forgets the programs, folders and files you used last in its dialogs and Start menu.
+recent_documents = loses: The list of recent files goes, and so does what you pinned to Quick Access and jump lists.
+run = loses: The commands you typed in the Run window go.
+search_history = loses: What you searched for in Windows Explorer is no longer suggested.
+shellbags = loses: The view, size and place you chose for each folder's window go, and desktop icons move.
+thumbnails = safe
+
+[bleachbit/windows_media_player]
+mru = loses: Windows Media Player forgets the files, addresses and folders you opened last.
+cache = loses: Music and videos converted for your devices have to be converted again.
+
+[bleachbit/winrar]
+history = loses: WinRAR forgets the archives, folders and searches you used last.
+temp = safe
+
+[bleachbit/winzip]
+mru = loses: WinZip forgets the archives you opened last.
+
+[bleachbit/wordpad]
+mru = loses: WordPad forgets the files you opened last.
+
+[bleachbit/yahoo_messenger]
+cache = safe
+chat_logs = loses: Your saved conversations go.
+logs = loses: Yahoo Messenger's logs go; they may hold conversations.
+
+[bleachbit/zen]
+backup = not offered: the browser's own copies of the bookmarks, the only way back for bookmarks deleted by mistake.
+cache = safe
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+crash_reports = safe
+forms = loses: What you typed in web forms and in the search box is no longer suggested.
+passwords = loses: The passwords saved in the browser go and cannot be brought back.
+session = loses: Open tabs, windows, saved tab groups and Zen's workspaces can no longer be brought back.
+site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+site_preferences = loses: The permissions and settings you chose for each website go.
+url_history = loses: The list of pages you visited and of files you downloaded goes.
+vacuum = safe
+
+[bleachbit/zoom]
+cache = safe
+logs = safe
+recordings = not offered: the meetings the person recorded.

@@ -7,9 +7,37 @@ use std::time::Duration;
 
 use mcl_cleaners::sources::Source;
 use mcl_cleaners::{
-    Env, Item, Limits, MemoryRegistry, NoRegistry, Options, Progress, RegKey, Stopped, Target,
-    analyze, cleanerml, detect_all, detected, detected_paths, real_path, winapp2,
+    Analysis, Env, HardLinks, Item, Limits, Links, MemoryRegistry, NoRegistry, Options, OwnFolders,
+    Progress, RegKey, RegistryView, Rule, Stopped, Target, ValueText, cleanerml, detect_all,
+    detected, detected_paths, real_path, winapp2,
 };
+
+/// No file here has a second name (tests/own.rs has the ones that do).
+struct OneName;
+
+impl HardLinks for OneName {
+    fn of(&self, _: &Path) -> Links {
+        Links::One
+    }
+}
+
+/// Analyze with `own` as Mister Cleaner's own folder.
+fn analyze_beside(
+    own: &Path,
+    items: &[&Item],
+    env: &Env,
+    registry: &dyn RegistryView,
+    options: &Options,
+) -> Analysis {
+    let own = OwnFolders::new(own, None, [], std::sync::Arc::new(OneName)).unwrap();
+    mcl_cleaners::analyze(items, env, registry, &own, options).unwrap()
+}
+
+/// Analyze with Mister Cleaner's own folder somewhere no item here looks.
+fn analyze(items: &[&Item], env: &Env, registry: &dyn RegistryView, options: &Options) -> Analysis {
+    let elsewhere = std::env::temp_dir().join("Mister Cleaner tests, not made");
+    analyze_beside(&elsewhere, items, env, registry, options)
+}
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -148,7 +176,7 @@ fn finds_exactly_the_fixture_files_and_sizes() {
         ]
     );
     // The hand-over: files first, folders deepest first, then the registry.
-    let plan = a.plan();
+    let plan = a.plan(&reg).unwrap().targets;
     assert_eq!(plan.len(), 9);
     assert!(matches!(plan[4], Target::File { .. }));
     assert_eq!(
@@ -335,11 +363,9 @@ fn never_touches_protected_folders() {
     let f = Fixture::new();
     app_tree(&f);
     let item = winapp2_item(APP);
-    let options = Options {
-        protected: vec![f.root.join(r"Local\App\Cache\sub")],
-        ..Options::default()
-    };
-    let a = analyze(&[&item], &f.env, &NoRegistry, &options);
+    let options = Options::default();
+    let own = f.root.join(r"Local\App\Cache\sub");
+    let a = analyze_beside(&own, &[&item], &f.env, &NoRegistry, &options);
     let report = &a.items[0];
     assert!(
         !report.targets.iter().any(|t| matches!(t,
@@ -351,11 +377,8 @@ fn never_touches_protected_folders() {
     assert_eq!(report.skipped.protected, 2);
     assert_eq!(report.bytes, 25);
     // A protected folder that is the item's own folder: nothing in it.
-    let options = Options {
-        protected: vec![f.root.join("Local")],
-        ..Options::default()
-    };
-    let a = analyze(&[&item], &f.env, &NoRegistry, &options);
+    let own = f.root.join("Local");
+    let a = analyze_beside(&own, &[&item], &f.env, &NoRegistry, &options);
     assert!(a.items[0].targets.is_empty());
 }
 
@@ -582,7 +605,7 @@ fn each_file_counts_once_across_items() {
     assert_eq!(a.items[1].bytes, 0);
     assert_eq!(a.items[1].files, 1);
     assert_eq!(a.bytes(), 10);
-    assert_eq!(a.plan().len(), 1);
+    assert_eq!(a.plan(&NoRegistry).unwrap().targets.len(), 1);
 }
 
 #[test]
@@ -650,13 +673,31 @@ fn every_vendored_item_on_an_empty_profile() {
     let items: Vec<&Item> = defs.items.iter().collect();
     let a = analyze(&items, &env, &NoRegistry, &Options::default());
     assert_eq!(a.stopped, None);
-    assert_eq!(a.plan().len(), 0);
+    assert_eq!(a.plan(&NoRegistry).unwrap().targets.len(), 0);
+    // What it costs, counted instead of timed. The definitions' thousands of file rules start from
+    // the same few folders and mostly name a program that isn't there. Asking about each place
+    // once is far less than one question for each rule; walking down from the drive again for
+    // each rule is several.
+    let rules = items
+        .iter()
+        .flat_map(|i| &i.rules)
+        .filter(|r| matches!(r, Rule::Files(_)))
+        .count() as u64;
+    println!("{} questions, {rules} file rules", a.disk_questions);
+    assert!(
+        a.disk_questions < rules,
+        "{} questions to the file system for {rules} file rules",
+        a.disk_questions
+    );
     let unresolved: usize = a.items.iter().map(|i| i.unresolved.len()).sum();
     assert_eq!(unresolved, 3, "the three upstream typos only");
 
     // With every registry key and value present, the whole-key deletes Analyze refuses.
     struct Everything;
-    impl mcl_cleaners::RegistryView for Everything {
+    impl RegistryView for Everything {
+        fn value_text(&self, _: &RegKey, _: &str) -> ValueText {
+            ValueText::NoText
+        }
         fn key_exists(&self, _: &RegKey) -> bool {
             true
         }
@@ -701,7 +742,7 @@ fn a_registry_exclusion_inside_a_key_keeps_the_key() {
         reg.add_key(&RegKey::parse(&format!(r"{shell}\{k}")).unwrap());
     }
     let a = analyze(&[item], &f.env, &reg, &Options::default());
-    let plan = a.plan();
+    let plan = a.plan(&reg).unwrap().targets;
     let keys: Vec<String> = plan
         .iter()
         .filter_map(|t| match t {
@@ -716,6 +757,68 @@ fn a_registry_exclusion_inside_a_key_keeps_the_key() {
             && u.contains("AllFolders")),
         "{:?}",
         a.items[0].unresolved
+    );
+}
+
+/// What an item excludes stays whichever of its rules reaches it, and so does every folder around
+/// it: a folder removed whole isn't listed when something in it stays, even something the rule's
+/// own names don't mean.
+#[test]
+fn a_folder_around_something_excluded_is_not_listed() {
+    let f = Fixture::new();
+    let item = winapp2_item(
+        "[A *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\A|*.log;*.png|REMOVESELF\nFileKey2=%LocalAppData%\\A\\Saved|*|RECURSE\nExcludeKey1=PATH|%LocalAppData%\\A\\Saved\\Shots\\|*.png;*.save\n",
+    );
+    let log = f.file(r"Local\A\a.log", 1);
+    let deep = f.file(r"Local\A\Saved\Shots\Day\b.log", 2);
+    let other = f.file(r"Local\A\Other\c.log", 3);
+    f.file(r"Local\A\Saved\Shots\Day\mine.png", 4);
+    f.file(r"Local\A\Saved\Shots\More\mine.save", 5);
+    let a = analyze(&[&item], &f.env, &NoRegistry, &Options::default());
+    let plan = a.plan(&NoRegistry).unwrap().targets;
+    let mut expected = vec![(log, 1), (deep, 2), (other, 3)];
+    expected.sort();
+    assert_eq!(files(&plan), expected);
+    assert_eq!(folders(&plan), [f.root.join(r"Local\A\Other")]);
+}
+
+/// A place to leave alone that can't be found is no licence to list the rest.
+#[test]
+fn an_exclusion_that_cannot_be_placed_lists_nothing() {
+    let f = Fixture::new();
+    f.file(r"Local\A\a.log", 1);
+    let text = "[A *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\A|*.log\n";
+    let list = |text: &str| {
+        let mut a = analyze(
+            &[&winapp2_item(text)],
+            &f.env,
+            &NoRegistry,
+            &Options::default(),
+        );
+        a.items.remove(0)
+    };
+    assert_eq!(list(text).files, 1);
+    let r = list(&format!("{text}ExcludeKey1=PATH|%ProgramData%\\A\\|*.*\n"));
+    assert!(r.targets.is_empty(), "{:?}", r.targets);
+    assert_eq!(r.unresolved.len(), 1);
+}
+
+/// A value to leave alone: not deleted by its own name, nor with its key.
+#[test]
+fn a_registry_value_excluded_keeps_its_key() {
+    let f = Fixture::new();
+    let item = winapp2_item(
+        "[A *]\nLangSecRef=3021\nRegKey1=HKCU\\Software\\A\\Lists\nRegKey2=HKCU\\Software\\A\\Lists|Best\nRegKey3=HKCU\\Software\\A\\Recent\nExcludeKey1=REG|HKCU\\Software\\A\\Lists|Best\n",
+    );
+    let mut reg = MemoryRegistry::default();
+    reg.add_value(&RegKey::parse(r"HKCU\Software\A\Lists").unwrap(), "Best");
+    reg.add_key(&RegKey::parse(r"HKCU\Software\A\Recent").unwrap());
+    let a = analyze(&[&item], &f.env, &reg, &Options::default());
+    assert_eq!(
+        a.items[0].targets,
+        [Target::RegistryKey {
+            key: RegKey::parse(r"HKCU\Software\A\Recent").unwrap()
+        }]
     );
 }
 
@@ -791,15 +894,8 @@ fn protected_folders_hold_under_every_spelling() {
         ))
     };
     let listed = |item: &Item, protected: PathBuf| {
-        let a = analyze(
-            &[item],
-            &f.env,
-            &NoRegistry,
-            &Options {
-                protected: vec![protected],
-                ..Options::default()
-            },
-        );
+        let options = Options::default();
+        let a = analyze_beside(&protected, &[item], &f.env, &NoRegistry, &options);
         (a.items[0].targets.len(), a.items[0].unresolved.clone())
     };
 
@@ -882,4 +978,162 @@ fn detection_across_items_shares_one_budget() {
         ..Limits::default()
     };
     assert_eq!(detect_all(&items, &f.env, &NoRegistry, &none), [None; 3]);
+}
+
+/// A folder many items name is asked about once: more items naming one that isn't there ask
+/// nothing more, and each one naming a folder that is there asks only what reading it needs.
+#[test]
+fn a_folder_many_items_name_is_asked_about_once() {
+    let f = Fixture::new();
+    f.dir(r"Local\Vendor\There");
+    let questions = |folder: &str, n: usize| {
+        let item = winapp2_item(&format!(
+            "[One *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\Vendor\\{folder}|*\n"
+        ));
+        let items = vec![&item; n];
+        analyze(&items, &f.env, &NoRegistry, &Options::default()).disk_questions
+    };
+    assert_eq!(questions("Missing", 50), questions("Missing", 1));
+    // For each: is it still the same folder (what it is, its real path), and its listing.
+    assert!(
+        questions("There", 50) <= questions("There", 1) + 49 * 3,
+        "one item: {}, fifty: {}",
+        questions("There", 1),
+        questions("There", 50)
+    );
+}
+
+/// What Analyze remembers from one item to the next changes no item's findings: a list of items
+/// finds for each what the item finds alone, links, protected folders and wildcards included.
+#[cfg(windows)]
+#[test]
+fn items_together_find_what_each_finds_alone() {
+    let f = Fixture::new();
+    app_tree(&f);
+    f.file(r"Local\Own\backup.bin", 7);
+    f.file(r"Outside\secret.bin", 9);
+    junction(&f.root.join(r"Local\Via"), &f.root.join("Outside"));
+    junction(
+        &f.root.join(r"Local\App\Logs\link"),
+        &f.root.join("Outside"),
+    );
+    let keys = [
+        r"%LocalAppData%\App\Cache|*|REMOVESELF",
+        r"%LocalAppData%\app\logs|*|RECURSE",
+        r"%LocalAppData%\A*\Logs|*.log",
+        r"%LocalAppData%\*|*|RECURSE",
+        r"%LocalAppData%\Via|*|RECURSE",
+        r"%LocalAppData%\Via\Deeper|*",
+        r"%LocalAppData%\Own|*",
+        r"%LocalAppData%\Own\Deeper|*",
+        r"%LocalAppData%\Missing\Deeper|*",
+        r"%LocalAppData%\App|*",
+    ];
+    let one: Vec<Item> = keys
+        .iter()
+        .map(|k| winapp2_item(&format!("[Key *]\nLangSecRef=3021\nFileKey1={k}\n")))
+        .collect();
+    // Twice over, so every item also runs with everything remembered.
+    let items: Vec<&Item> = one.iter().chain(&one).collect();
+    let options = Options::default();
+    let own = f.root.join(r"Local\Own");
+    let together = analyze_beside(&own, &items, &f.env, &NoRegistry, &options);
+    for (n, (item, report)) in items.iter().zip(&together.items).enumerate() {
+        let alone = analyze_beside(&own, &[item], &f.env, &NoRegistry, &options);
+        let key = keys[n % keys.len()];
+        assert_eq!(report.targets, alone.items[0].targets, "{n}: {key}");
+        assert_eq!(report.skipped, alone.items[0].skipped, "{n}: {key}");
+    }
+    assert!(together.files() > 0);
+}
+
+/// A registry that runs `change` once, when Analyze first asks it something: a change to the
+/// folders at a known moment between two items.
+#[cfg(windows)]
+struct Meanwhile<F: Fn()> {
+    change: F,
+    done: std::cell::Cell<bool>,
+}
+
+#[cfg(windows)]
+impl<F: Fn()> RegistryView for Meanwhile<F> {
+    fn value_text(&self, _: &RegKey, _: &str) -> ValueText {
+        ValueText::NoText
+    }
+    fn key_exists(&self, _: &RegKey) -> bool {
+        if !self.done.replace(true) {
+            (self.change)();
+        }
+        false
+    }
+    fn value_exists(&self, key: &RegKey, _: &str) -> bool {
+        self.key_exists(key)
+    }
+}
+
+/// Analyzes `key`, lets `change` happen, then analyzes `key` again in the same run.
+#[cfg(windows)]
+fn around(f: &Fixture, key: &str, change: impl Fn()) -> Analysis {
+    let files = winapp2_item(&format!("[Key *]\nLangSecRef=3021\nFileKey1={key}\n"));
+    let between = winapp2_item("[Reg *]\nLangSecRef=3021\nRegKey1=HKCU\\Software\\Vendor\\App\n");
+    let registry = Meanwhile {
+        change,
+        done: std::cell::Cell::new(false),
+    };
+    let a = analyze(
+        &[&files, &between, &files],
+        &f.env,
+        &registry,
+        &Options::default(),
+    );
+    assert!(registry.done.get());
+    a
+}
+
+/// A folder swapped for a junction after an earlier item went through it: nothing behind the
+/// junction is listed, whether it is the item's folder or one above it.
+#[cfg(windows)]
+#[test]
+fn a_folder_swapped_for_a_junction_between_two_items_is_not_followed() {
+    for (key, swapped) in [
+        (r"%LocalAppData%\Vendor\App|*|RECURSE", r"Local\Vendor\App"),
+        (r"%LocalAppData%\Vendor\App|*|RECURSE", r"Local\Vendor"),
+        (r"%LocalAppData%\Vendor\*|*|RECURSE", r"Local\Vendor"),
+    ] {
+        let f = Fixture::new();
+        f.file(r"Local\Vendor\App\own.log", 5);
+        f.file(r"Outside\secret.bin", 9);
+        f.file(r"Outside\App\secret.bin", 9);
+        let link = f.root.join(swapped);
+        let a = around(&f, key, || {
+            fs::rename(&link, f.root.join("Moved")).unwrap();
+            junction(&link, &f.root.join("Outside"));
+        });
+        assert_eq!(a.items[0].files, 1, "{key}, {swapped}: before");
+        assert_eq!(a.items[2].targets, [], "{key}, {swapped}: after");
+        assert_eq!(a.items[2].skipped.reparse_points, 1, "{key}, {swapped}");
+    }
+}
+
+/// Files that come and go between two items: a folder is listed afresh for each item, so the
+/// later one sees them as they are; a folder that is gone gives nothing.
+#[cfg(windows)]
+#[test]
+fn a_later_item_sees_the_files_as_they_are_then() {
+    let f = Fixture::new();
+    let old = f.file(r"Local\App\old.log", 5);
+    let new = f.root.join(r"Local\App\new.log");
+    let key = r"%LocalAppData%\App|*";
+    let a = around(&f, key, || {
+        fs::remove_file(&old).unwrap();
+        fs::write(&new, b"xx").unwrap();
+    });
+    assert_eq!(files(&a.items[0].targets), [(old.clone(), 5)]);
+    assert_eq!(files(&a.items[2].targets), [(new, 2)]);
+
+    let a = around(&f, key, || {
+        fs::remove_dir_all(old.parent().unwrap()).unwrap()
+    });
+    assert_eq!(a.items[0].files, 1);
+    assert_eq!(a.items[2].targets, []);
 }

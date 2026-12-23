@@ -687,13 +687,44 @@ fn a_file_in_a_reports_place_is_left_alone() {
     assert_ne!(made.path, planted);
     assert_eq!(std::fs::read_to_string(&made.path).unwrap(), made.text);
     // A dump's file is new too, never one already there.
-    std::fs::write(dir.join("2026-11-01_04-12-10-freeze.dmp"), b"planted").unwrap();
-    let (_, path) = new_file(&dir, "2026-11-01_04-12-10-freeze", "dmp").unwrap();
-    assert_eq!(
-        std::fs::read(dir.join("2026-11-01_04-12-10-freeze.dmp")).unwrap(),
-        b"planted"
-    );
-    assert_ne!(path, dir.join("2026-11-01_04-12-10-freeze.dmp"));
+    let name = "2026-11-01_04-12-10-freeze";
+    let taken = dir.join(format!("{name}.dmp.part"));
+    std::fs::write(&taken, b"planted").unwrap();
+    let (_file, path) = crate::dumpfile::stage(&dir, name, NO_FILES).unwrap();
+    assert_eq!(std::fs::read(&taken).unwrap(), b"planted");
+    assert_ne!(path, taken);
+}
+
+/// Where a staged file can't be linked (a disk without hard links), the report is written straight
+/// in its place, whole, under a name nothing has.
+#[test]
+fn a_report_that_cant_be_linked_is_written_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("x.txt"), "another").unwrap();
+    let path = write_in_place(dir.path(), "x", "the report").unwrap();
+    assert_eq!(path, dir.path().join("x-2.txt"));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "the report");
+    // A file that isn't there can't be linked either: the same way out.
+    let missing = dir.path().join("missing.part");
+    let path = link_in_place(&missing, dir.path(), "y", "the report").unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "the report");
+    assert_eq!(names(dir.path()), ["x-2.txt", "x.txt", "y.txt"]);
+}
+
+/// Joining a thread is a wait; joining two paths is ordinary code.
+#[test]
+fn joining_a_path_is_no_wait() {
+    let named = |f: &str| is_wait(&frame(f), Some("mistercleaner.exe"));
+    for wait in [
+        "std::thread::JoinHandle<T>::join",
+        "std::thread::join_handle::JoinHandle<()>::join",
+        "std::sys::thread::windows::Thread::join",
+    ] {
+        assert!(named(wait), "{wait}");
+    }
+    for code in ["std::path::Path::join", "std::path::Path::_join"] {
+        assert!(!named(code), "{code}");
+    }
 }
 
 /// `mklink /J link target`, with no window (a junction needs no rights of its own).
@@ -724,12 +755,20 @@ fn a_junction_on_the_way_is_refused() {
     std::fs::create_dir_all(&data).unwrap();
     junction(&crashes_dir(&data), &elsewhere);
     make(None, Kind::Exit, exit_notes(), &data, &[]);
-    assert!(new_file(&crashes_dir(&data), "x-crash", "dmp").is_err());
+    assert!(crate::dumpfile::stage(&crashes_dir(&data), "x-crash", NO_FILES).is_err());
     assert!(names(&elsewhere).is_empty(), "{:?}", names(&elsewhere));
     // On the way: the data folder is one.
     let linked = root.path().join("linked");
     junction(&linked, &elsewhere);
     make(None, Kind::Exit, exit_notes(), &linked.join("data"), &[]);
-    assert!(new_file(&crashes_dir(&linked.join("data")), "x-crash", "dmp").is_err());
+    assert!(
+        crate::dumpfile::stage(&crashes_dir(&linked.join("data")), "x-crash", NO_FILES).is_err()
+    );
     assert!(names(&elsewhere).is_empty(), "{:?}", names(&elsewhere));
 }
+
+/// Windows' calls for a dump's file, which only the app has: here they fail.
+const NO_FILES: crate::dumpfile::ByHandle = crate::dumpfile::ByHandle {
+    going: |_, _| Err(std::io::Error::other("not marked, by the test")),
+    rename: |_, _| Err(std::io::Error::other("not renamed, by the test")),
+};

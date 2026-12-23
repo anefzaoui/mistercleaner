@@ -2,7 +2,10 @@ use super::*;
 use crate::loopback::{Handler, LoopAction};
 use std::io::Read;
 use std::net::{Ipv4Addr, TcpListener};
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// A long-lived program in the monitor's place, so a test can end it (a real one exits only
 /// with the app).
@@ -10,6 +13,7 @@ fn slow_program() -> std::process::Child {
     std::process::Command::new("ping.exe")
         .args(["-n", "30", "127.0.0.1"])
         .stdout(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .expect("the stand-in monitor starts")
 }
@@ -55,12 +59,18 @@ fn serve_for(reporter: &Reporter) -> Received {
         Box::new(Record(Arc::clone(&seen))),
     );
     std::thread::spawn(move || {
-        let _ = loopback::serve(key, std::process::id(), handler, move |p| {
+        let _ = loopback::serve(key, std::process::id(), None, handler, move |p| {
             let _ = port.set(p);
             Ok(())
         });
     });
     seen
+}
+
+/// How long this thread has been made to wait between tries, in whole milliseconds (a sleep may end a
+/// few microseconds early by the clock the deadline is read from).
+fn asked() -> Duration {
+    Duration::from_millis(ASKED.get().as_millis() as u64)
 }
 
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
@@ -106,21 +116,36 @@ fn a_slow_start_is_not_a_refusal() {
     assert_eq!(refusals_after(SAME_REFUSALS - 1, &Some(refused), &None), 0);
 }
 
-/// A monitor that exits at once (it couldn't listen): `start` answers within its first try on
-/// the window thread, and nothing ever connects.
+/// A monitor that exits at once (it couldn't listen) is given up at the first look that finds it
+/// gone, without a wait, and nothing ever connects. Told by the waits asked for, as in the tests below,
+/// not by a clock: on a busy computer Windows alone can take seconds to start a program, or to go on
+/// after a short sleep.
 #[test]
 fn a_monitor_that_exits_before_listening_is_not_waited_for() {
+    // A system program that starts and exits at once, gone before the first look.
+    let mut gone = std::process::Command::new("whoami.exe")
+        .stdout(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .expect("the monitor program starts");
+    gone.wait().unwrap();
+    let reporter = reporter(Some(gone));
+    let mut tries = Tries::new();
+    let not_there_yet = reporter.connect_until(tries.started + CONNECT_FOR, &mut tries);
+    assert!(!not_there_yet, "a gone monitor is taken for a slow one");
+    assert!(reporter.off(), "a gone monitor isn't given up");
+    assert_eq!(asked(), Duration::ZERO, "a gone monitor was waited for");
+
+    // The same from the start: the program knows none of the monitor's arguments, and says no port.
     let dir = tempfile::tempdir().unwrap();
-    // A system program that starts and exits at once; the monitor's arguments mean nothing to
-    // it, and it says no port.
-    let started = Instant::now();
     let reporter =
         Reporter::start(Path::new("whoami.exe"), dir.path()).expect("the monitor program starts");
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "waited {:?} to start the monitor",
-        started.elapsed()
-    );
+    let held = asked();
+    assert!(held <= FIRST_TRY, "the window thread was held {held:?}");
+    // However long it takes to run (`None`: it has been given up already).
+    if let Some(child) = reporter.lock_monitor().as_mut() {
+        child.wait().unwrap();
+    }
     wait_until("a gone monitor is kept being waited for", || reporter.off());
     assert!(!reporter.connected());
 }
@@ -172,22 +197,27 @@ fn what_is_sent_before_the_connection_is_kept_for_it() {
     assert_eq!(count(kind::CLEAN), 1);
 }
 
-/// A monitor that never says its port is ended when the time is up, and nothing is left behind.
+/// A monitor that never says its port is ended when the time is up, not waited for past it, and
+/// nothing is left behind.
 #[test]
 fn a_monitor_that_never_answers_is_ended_when_the_time_is_up() {
+    const TIME: Duration = Duration::from_millis(300);
     let reporter = reporter(Some(slow_program()));
-    let started = Instant::now();
-    Reporter::connect_in_background(
-        &reporter,
-        started + Duration::from_millis(300),
-        Tries::new(),
-    );
-    wait_until("the give-up is not remembered", || reporter.off());
+    let mut tries = Tries::new();
+    let deadline = tries.started + TIME;
     assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "waited {:?} past the deadline",
-        started.elapsed()
+        reporter.connect_until(deadline, &mut tries),
+        "the try didn't end because its time was up"
     );
+    assert!(Instant::now() >= deadline, "the try ended early");
+    let waited = asked();
+    assert!(
+        waited <= TIME,
+        "asked to wait {waited:?}, past the deadline"
+    );
+    // The time is up already: the connector thread gives the monitor up.
+    Reporter::connect_in_background(&reporter, deadline, tries);
+    wait_until("the give-up is not remembered", || reporter.off());
     assert!(!reporter.connected());
     assert!(
         reporter.monitor_pid().is_none(),
@@ -206,11 +236,9 @@ fn a_monitor_slower_than_the_first_try_is_still_connected_to() {
     let started = Instant::now();
     Reporter::connect(&reporter);
     // The window thread is held for its first try only, then goes on.
-    let held = started.elapsed();
-    assert!(
-        held >= FIRST_TRY && held < FIRST_TRY + Duration::from_millis(1500),
-        "the window thread was held {held:?}"
-    );
+    assert!(started.elapsed() >= FIRST_TRY, "the first try ended early");
+    let held = asked();
+    assert!(held <= FIRST_TRY, "the window thread was held {held:?}");
     assert!(!reporter.connected());
     assert!(!reporter.off(), "the first try's end gave the monitor up");
     assert!(
@@ -298,4 +326,46 @@ fn a_listener_that_is_not_the_monitor_is_told_nothing() {
         heard.join().unwrap().is_empty(),
         "the app said more to a listener that didn't prove itself"
     );
+}
+
+/// A monitor that ends while the app runs is noticed, by its standard output closing: crash reports
+/// are off from then on, and the log says so. After a normal close, or while Windows ends the session,
+/// its end is expected.
+#[test]
+fn a_monitor_that_ends_while_the_app_runs_is_noticed() {
+    for expected in [None, Some("closed"), Some("session ending")] {
+        let reporter = reporter(None);
+        let (out, said) = std::io::pipe().unwrap();
+        Reporter::listen_for_port(&reporter, out);
+        let (key, mut port) = (reporter.key, said.try_clone().unwrap());
+        std::thread::spawn(move || {
+            let handler = Box::new(Record(Received::default()));
+            let _ = loopback::serve(key, std::process::id(), None, handler, move |p| {
+                std::io::Write::write_all(&mut port, loopback::port_line(p).as_bytes())
+            });
+        });
+        let mut tries = Tries::new();
+        assert!(!reporter.connect_until(tries.started + CONNECT_FOR, &mut tries));
+        assert!(reporter.connected());
+        assert!(!reporter.off(), "a monitor that runs is taken for gone");
+        // Asked directly: no wait could show that nothing comes later.
+        match expected {
+            Some("closed") => reporter.clean(),
+            Some(_) => reporter.ending(true),
+            None => {}
+        }
+        if let Some(why) = expected {
+            reporter.monitor_ended();
+            assert!(!reporter.off(), "{why}: taken for a failure");
+        }
+        let app = Arc::downgrade(&reporter);
+        // The monitor's process ends: Windows closes its standard output.
+        drop(said);
+        if expected.is_none() {
+            wait_until("a monitor gone isn't noticed", || reporter.off());
+        }
+        // The thread that waits for it doesn't keep the app's side alive.
+        drop(reporter);
+        wait_until("the app's side is kept alive", || app.upgrade().is_none());
+    }
 }

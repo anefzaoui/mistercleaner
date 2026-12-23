@@ -973,6 +973,44 @@ fn a_tree_is_told_as_a_tree_with_levels_and_places_among_siblings() {
     );
 }
 
+/// The rows' places on the screen, at display scales other than 100 % too: as a reader works them
+/// out, each node's bounds through the transforms of the nodes above it, in physical pixels.
+#[test]
+fn a_rows_place_for_screen_readers_is_where_it_is_drawn_at_every_scale() {
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let mut h = Harness::new(3);
+        h.ctx.enable_accesskit();
+        h.ctx.set_zoom_factor(scale);
+        // Two frames: the scale applies from the one after it was set.
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert_eq!(h.ctx.pixels_per_point(), scale);
+        let all = nodes(&h);
+        for v in h.painted.clone() {
+            let row = access::row_id(Harness::id(), v.id).accesskit_id();
+            let mut place = all[&row].bounds().expect("where it is");
+            let mut at = Some(row);
+            while let Some(id) = at {
+                if let Some(t) = all[&id].transform() {
+                    place = t.transform_rect_bbox(place);
+                }
+                at = all
+                    .iter()
+                    .find(|(_, n)| n.children().contains(&id))
+                    .map(|(up, _)| *up);
+            }
+            let r = v.rect * scale;
+            let drawn = [r.min.x, r.min.y, r.max.x, r.max.y].map(f64::from);
+            assert_eq!(
+                [place.x0, place.y0, place.x1, place.y1],
+                drawn,
+                "row {} at {scale}",
+                v.id
+            );
+        }
+    }
+}
+
 // ---- the selection box -------------------------------------------------------------------------
 
 impl Harness {
@@ -1151,6 +1189,90 @@ fn a_box_dragged_past_the_bottom_scrolls_and_keeps_selecting() {
     assert_eq!(h.selected(), [0, 1, 2]);
 }
 
+/// Let go past the bottom at any moment of the scroll, the box has selected no row whose content
+/// it never reached: neither the one just scrolled in nor those further down.
+#[test]
+fn a_box_let_go_while_it_scrolls_selects_no_row_it_never_reached() {
+    for held in 0..8 {
+        let mut h = Harness::new(40);
+        h.ends = Some(60.0);
+        h.frame(vec![]);
+        // Beside the names all the way down.
+        let below = pos2(100.0, TOP + 10.0 * ROW_H + 40.0);
+        h.press(at_row(2, 0, 120.0), PointerButton::Primary, Modifiers::NONE);
+        h.frame(vec![Event::PointerMoved(below)]);
+        for _ in 0..held {
+            h.frame(vec![]);
+        }
+        h.release(below, PointerButton::Primary, Modifiers::NONE);
+        assert_eq!(h.selected(), [0; 0], "let go after {held} frames");
+    }
+}
+
+/// A box from the third of 100 rows, held on the sixth row in view while `jump` scrolls the list
+/// to `scroll`: the rows jumped over are inside it though never drawn, and stay selected once it
+/// is let go.
+fn keeps_rows_jumped_over(jump: impl Fn(&mut Harness), scroll: usize) {
+    let mut h = Harness::new(100);
+    h.ends = Some(60.0);
+    h.frame(vec![]);
+    h.press(at_row(2, 0, 120.0), PointerButton::Primary, Modifiers::NONE);
+    // Over the names.
+    let held = at_row(5, 0, 40.0);
+    h.frame(vec![Event::PointerMoved(held)]);
+    jump(&mut h);
+    h.frame(vec![]);
+    assert_eq!(h.st.scroll, scroll);
+    let inside: Vec<usize> = (2..=scroll + 5).collect();
+    assert_eq!(h.selected(), inside, "held");
+    h.release(held, PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(h.selected(), inside, "let go");
+}
+
+#[test]
+fn a_box_let_go_keeps_the_rows_end_jumped_over() {
+    keeps_rows_jumped_over(
+        |h| {
+            h.key(Key::End);
+        },
+        90,
+    );
+}
+
+#[test]
+fn a_box_let_go_keeps_the_rows_a_long_wheel_turn_jumped_over() {
+    let turn = Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Page,
+        delta: vec2(0.0, -3.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: Modifiers::NONE,
+    };
+    keeps_rows_jumped_over(
+        |h| {
+            h.frame(vec![turn.clone()]);
+        },
+        30,
+    );
+}
+
+/// The rows can go while a box is dragged (Analyze started again): nothing is left to select.
+#[test]
+fn a_list_emptied_under_a_box_takes_the_drag_without_harm() {
+    let mut h = Harness::new(5);
+    h.frame(vec![]);
+    let from = at_row(8, 0, 60.0);
+    h.press(from, PointerButton::Primary, Modifiers::NONE);
+    h.frame(vec![Event::PointerMoved(at_row(3, 0, 60.0))]);
+    assert_eq!(h.selected(), [3, 4]);
+    h.rows.clear();
+    // Up past the top, from below: the box spans every row there was.
+    let above = pos2(60.0, 4.0);
+    h.frame(vec![Event::PointerMoved(above)]);
+    h.release(above, PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(h.st.scroll, 0);
+}
+
 // ---- tips and Ctrl+A ---------------------------------------------------------------------------
 
 #[test]
@@ -1168,6 +1290,29 @@ fn the_pointer_resting_on_a_row_asks_for_its_tip() {
     let out = h.press(at_row(3, 0, 80.0), PointerButton::Primary, Modifiers::NONE);
     assert_eq!(out.tip, None);
     h.release(at_row(3, 0, 80.0), PointerButton::Primary, Modifiers::NONE);
+    h.frame(vec![Event::PointerMoved(at_row(8, 0, 80.0))]);
+    assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, None);
+}
+
+/// Whoever uses the keys gets the same tip: the focused row's, until the pointer moves again.
+#[test]
+fn the_keys_ask_for_the_focused_rows_tip() {
+    let mut h = Harness::new(5);
+    h.frame(vec![]);
+    // The pointer stays over row 1, where it clicked.
+    h.click(at_row(1, 0, 80.0));
+    assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, Some(1));
+    assert_eq!(h.key(Key::ArrowDown).tip, None, "not at once");
+    assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, Some(2));
+    // The next row: its own wait.
+    assert_eq!(h.key(Key::ArrowDown).tip, None);
+    assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, Some(3));
+    // The pointer again.
+    h.frame(vec![Event::PointerMoved(at_row(0, 0, 80.0))]);
+    assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, Some(0));
+    // The keys in another control: no row of this list.
+    h.key(Key::ArrowDown);
+    h.key(Key::Tab);
     h.frame(vec![Event::PointerMoved(at_row(8, 0, 80.0))]);
     assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, None);
 }
@@ -1218,6 +1363,7 @@ struct Head {
     st: ListState,
     time: f64,
     cells: Vec<super::header::Cell>,
+    update: Option<egui::accesskit::TreeUpdate>,
 }
 
 impl Head {
@@ -1227,6 +1373,7 @@ impl Head {
             st: ListState::default(),
             time: 0.0,
             cells: Vec::new(),
+            update: None,
         }
     }
 
@@ -1244,6 +1391,7 @@ impl Head {
         let mut out = self.ctx.run_ui(input, |ui| {
             let cols: Vec<Column> = (0..3)
                 .map(|i| Column {
+                    title: ["Name", "Size", "Box"][i],
                     rect: Rect::from_min_size(pos2(60.0 * i as f32, 0.0), vec2(59.0, 20.0)),
                     sortable: i < 2,
                 })
@@ -1252,6 +1400,7 @@ impl Head {
         });
         out.textures_delta.clear();
         self.cells = cells;
+        self.update = out.platform_output.accesskit_update.take();
     }
 
     fn button(&mut self, p: Pos2, pressed: bool) {
@@ -1327,6 +1476,57 @@ fn a_header_is_lit_under_the_pointer_and_darker_while_held() {
     // A column that doesn't sort doesn't light.
     h.frame(vec![Event::PointerMoved(pos2(150.0, 10.0))]);
     assert_eq!(h.cells[2].look, Look::Rest);
+}
+
+/// A screen reader finds each header that sorts by its title, with its sort; it is no keyboard
+/// stop, and the reader's click sorts by it.
+#[test]
+fn screen_readers_get_each_headers_title_and_sort() {
+    use egui::accesskit::{Action, Role, SortDirection};
+    let mut h = Head::new();
+    h.ctx.enable_accesskit();
+    h.frame(vec![]);
+    let id = |i| super::header::header_id(Id::unique("test header"), i);
+    let node = |h: &Head, i: usize| {
+        let u = h.update.as_ref().expect("AccessKit is on");
+        let at = id(i).accesskit_id();
+        u.nodes
+            .iter()
+            .find(|(n, _)| *n == at)
+            .map(|(_, n)| n.clone())
+    };
+    let size = node(&h, 1).expect("the header's node");
+    assert_eq!(size.role(), Role::ColumnHeader);
+    assert_eq!(size.label(), Some("Size"));
+    assert_eq!((size.sort_direction(), size.description()), (None, None));
+    assert!(size.supports_action(Action::Click) && !size.supports_action(Action::Focus));
+    assert!(node(&h, 2).is_none(), "a column that doesn't sort");
+    for (dir, words) in [
+        (SortDirection::Ascending, "sorted ascending"),
+        (SortDirection::Descending, "sorted descending"),
+    ] {
+        h.frame(vec![ask(id(1), Action::Click)]);
+        let size = node(&h, 1).unwrap();
+        assert_eq!(size.sort_direction(), Some(dir));
+        assert_eq!(size.description(), Some(words));
+        assert_eq!(node(&h, 0).unwrap().sort_direction(), None);
+    }
+    h.frame(vec![ask(id(1), Action::Click)]);
+    assert_eq!(node(&h, 1).unwrap().sort_direction(), None);
+}
+
+/// New values under the same rows: the sort stays, worked out again from them.
+#[test]
+fn new_values_are_sorted_again_when_told() {
+    let mut st = ListState {
+        sort: Some((0, true)),
+        ..ListState::default()
+    };
+    assert_eq!(st.sorted(&[0, 1], |id, _| SortKey::Num(id as f64)), [0, 1]);
+    let turned = |id: usize, _| SortKey::Num(-(id as f64));
+    st.values_changed();
+    assert_eq!(st.sorted(&[0, 1], turned), [1, 0]);
+    assert_eq!(st.sort, Some((0, true)));
 }
 
 #[test]

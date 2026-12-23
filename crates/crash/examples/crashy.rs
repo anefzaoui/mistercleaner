@@ -11,7 +11,9 @@
 //! both run in the console of whoever started them (never a console of their own).
 //!
 //! Test code, and the only `unsafe` in this crate, allowed function by function where nothing
-//! else can do it: attaching the crash handler (crash-handler's `make_crash_event` is an unsafe
+//! else can do it: opening the app's process for the monitor (`OpenProcess`), marking and renaming a
+//! dump's file by its handle (`SetFileInformationByHandle`), attaching the crash
+//! handler (crash-handler's `make_crash_event` is an unsafe
 //! fn: its closure runs inside a crash), crashing for real (a write through a null pointer: the
 //! crash the reports are about), and keeping Windows' error boxes off (`SetErrorMode`: no window
 //! on anyone's screen). Mister Cleaner's own code keeps those calls in the app's win32.rs.
@@ -29,15 +31,22 @@ fn main() {
 
 #[cfg(windows)]
 mod windows {
+    use std::fs::File;
+    use std::os::windows::ffi::OsStrExt;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use mcl_crash::client::Reporter;
     use mcl_crash::crash_handler::{CrashEventResult, CrashHandler, make_crash_event};
+    use mcl_crash::dumpfile::ByHandle;
     use mcl_crash::logs;
     use mcl_crash::monitor::{self, Outcome};
     use mcl_crash::protocol::{Freeze, Panic, Session};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_DISPOSITION_INFO, FILE_RENAME_INFO, FileDispositionInfo, FileRenameInfo,
+        SetFileInformationByHandle,
+    };
 
     pub fn main() {
         quiet_errors();
@@ -192,6 +201,68 @@ mod windows {
         .unwrap()
     }
 
+    /// The app's process held open for its monitor, as the app's win32.rs does (which also checks
+    /// that it is older than the monitor). No safe call opens a process.
+    #[allow(unsafe_code)]
+    fn hold(pid: u32) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+        };
+        // SAFETY: opens a process by its id; the handle is owned right after.
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid);
+            if h.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(OwnedHandle::from_raw_handle(h))
+        }
+    }
+
+    /// What the monitor does with a dump's file by its handle, as the app's win32.rs does.
+    #[allow(unsafe_code)]
+    const FILES: ByHandle = ByHandle {
+        going: |file, going| {
+            let info = FILE_DISPOSITION_INFO { DeleteFile: going };
+            // SAFETY: the class's structure, read during the call.
+            unsafe {
+                set(
+                    file,
+                    FileDispositionInfo,
+                    &raw const info,
+                    size_of_val(&info),
+                )
+            }
+        },
+        rename: |file, to| {
+            let to: Vec<u16> = to.as_os_str().encode_wide().collect();
+            let names_at = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+            let size = names_at + (to.len() + 1) * 2;
+            let mut buf = vec![0u64; size.div_ceil(8)];
+            let info = buf.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+            // SAFETY: `buf` is zeroed (nothing replaced, no root folder), aligned, and holds the
+            // structure with the path in place of its one-character array.
+            unsafe {
+                (*info).FileNameLength = (to.len() * 2) as u32;
+                let name = buf.as_mut_ptr().cast::<u8>().add(names_at).cast::<u16>();
+                std::ptr::copy_nonoverlapping(to.as_ptr(), name, to.len());
+                set(file, FileRenameInfo, buf.as_ptr(), size)
+            }
+        },
+    };
+
+    /// `SetFileInformationByHandle`. SAFETY: `info` points to `size` bytes of what `class` takes.
+    #[allow(unsafe_code)]
+    unsafe fn set<T>(file: &File, class: i32, info: *const T, size: usize) -> std::io::Result<()> {
+        let h = std::os::windows::io::AsRawHandle::as_raw_handle(file);
+        // SAFETY: an open handle; `info` is the caller's word.
+        let ok = unsafe { SetFileInformationByHandle(h, class, info.cast(), size as u32) };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     /// What crashy logs as: the app's own target, which the log keeps at its default filter.
     const APP: &str = "mistercleaner";
 
@@ -208,8 +279,8 @@ mod windows {
         {
             std::thread::sleep(Duration::from_millis(ms));
         }
-        logs::init(&m.data, logs::MONITOR);
-        match monitor::watch(&m) {
+        logs::init_monitor(&m.data);
+        match monitor::watch(&m, hold, FILES) {
             Outcome::Dump {
                 dump, kind, notes, ..
             } => {

@@ -6,6 +6,7 @@
 //! (a registry key), `DetectFile`/`DetectFileN` (a path), `DetectOS=min|max`, `SpecialDetect`,
 //! `LangSecRef` (the heading by number) or `Section` (a heading by name), `Warning`, `Default`.
 
+use crate::kinds::ItemKind;
 use crate::model::{
     Detect, Exclude, FileRule, FolderPolicy, Item, RegexFilter, Rule, WinVer, WindowsRange,
 };
@@ -76,7 +77,8 @@ fn base(key: &str) -> &str {
 }
 
 fn masks(text: &str) -> Vec<String> {
-    text.split(';')
+    let masks: Vec<String> = text
+        .split(';')
         .map(str::trim)
         .filter(|m| !m.is_empty())
         .map(|m| {
@@ -86,8 +88,12 @@ fn masks(text: &str) -> Vec<String> {
                 m.to_string()
             }
         })
-        .filter(|m| m != "*")
-        .collect()
+        .collect();
+    // Every name, whatever else is listed beside it.
+    if masks.iter().any(|m| m == "*") {
+        return Vec::new();
+    }
+    masks
 }
 
 fn to_item(file: &'static str, e: &Entry, problems: &mut Vec<String>) -> Option<Item> {
@@ -98,11 +104,16 @@ fn to_item(file: &'static str, e: &Entry, problems: &mut Vec<String>) -> Option<
         application: String::new(),
         name: e.name.clone(),
         description: None,
+        kind: ItemKind::Safe,
+        unread: true,
         warning: None,
+        min_age: None,
+        close_first: Vec::new(),
         default_on: false,
         windows: WindowsRange::default(),
         detect: Vec::new(),
         rules: Vec::new(),
+        lines: Vec::new(),
         excludes: Vec::new(),
     };
     let mut lang = None;
@@ -138,6 +149,7 @@ fn to_item(file: &'static str, e: &Entry, problems: &mut Vec<String>) -> Option<
                     truncate: false,
                     dialect: Dialect::Winapp2,
                 }));
+                item.lines.push(format!("{k}={v}"));
             }
             "regkey" => {
                 let (key, value) = match v.split_once('|') {
@@ -145,7 +157,10 @@ fn to_item(file: &'static str, e: &Entry, problems: &mut Vec<String>) -> Option<
                     None => (v.as_str(), None),
                 };
                 match RegKey::parse(key) {
-                    Some(key) => item.rules.push(Rule::Registry { key, value }),
+                    Some(key) => {
+                        item.rules.push(Rule::Registry { key, value });
+                        item.lines.push(format!("{k}={v}"));
+                    }
                     None => bad(k, v),
                 }
             }
@@ -174,6 +189,7 @@ fn to_item(file: &'static str, e: &Entry, problems: &mut Vec<String>) -> Option<
             _ => {}
         }
     }
+    item.kind = ItemKind::from_warning(&item.warning);
     item.application = section.unwrap_or_else(|| lang.unwrap_or("Applications").to_string());
     (!item.rules.is_empty()).then_some(item)
 }
@@ -250,6 +266,9 @@ LangSecRef=3021\r\n";
         assert!(!demo.windows.contains(WinVer(6, 1)));
         assert!(demo.windows.contains(WinVer(10, 0)));
         assert_eq!(demo.rules.len(), 5);
+        assert_eq!(demo.lines.len(), 5);
+        assert_eq!(demo.lines[2], r"FileKey3=%AppData%\Demo|state.bin");
+        assert_eq!(demo.lines[4], r"RegKey2=HKCU\Software\Demo|LastFolder");
         let Rule::Files(r) = &demo.rules[0] else {
             panic!("a file rule")
         };

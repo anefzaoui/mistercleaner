@@ -11,10 +11,9 @@ makes its Windows 7 build. That build runs on every Windows from 7 SP1 to 11, 64
   Microsoft's Visual C++ runtime nor the Universal C Runtime update.
 - **A graphics driver with OpenGL 2.0 or later.** Mister Cleaner draws its window with OpenGL
   (Windows 7 has no Direct3D 12). Windows' own OpenGL 1.1, which a PC without its graphics
-  driver or a virtual machine without 3D support gets, can't draw it: today Mister Cleaner then
-  ends without a window, and only its log says why
-  ([#99](https://github.com/anefzaoui/mistercleaner/issues/99) brings a message, then software
-  drawing).
+  driver or a virtual machine without 3D support gets, can't draw it: Mister Cleaner then says so
+  in a plain Windows message, with what to do, and ends (drawing without the driver comes later:
+  [#99](https://github.com/anefzaoui/mistercleaner/issues/99)).
 
 ## For developers
 
@@ -56,6 +55,13 @@ faster. Less unused code is dropped then, so they import more than a full releas
 holds those imports too. To see what CI sees, build with `CARGO_PROFILE_RELEASE_LTO=off` and
 `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`.
 
+CI checks the debug programs and the tests' programs too (`check --deep` on the target's `debug`
+folder: every program below it). They import more than the release programs: developer
+switches such as `--dump-icons` are only in debug builds, and a release build drops their code with
+its imports. They run in the Windows 7 test machines, so Windows 7 must have those functions as
+well. The check fails when it finds no test program there, so a cargo that puts them elsewhere
+can't pass by leaving them unread.
+
 A function only newer Windows has is never imported: it is looked up when it is needed
 (`GetProcAddress`), with Windows 7's way beside it, as `win32.rs` does for packaged apps.
 
@@ -71,3 +77,9 @@ one target, so the fork's crate is compiled into every build (where it does what
 does), and CI's `windows-link` job checks that each pinned commit holds the published crate with
 that one change and nothing else (`tools/ci/check_windows_link.py`). An unpatched windows-link
 shows as a `combase.dll` import in the import check.
+
+The fork's branches that hold the pinned commits, `mdm-win7` (0.2.1) and `mdm-win7-0.101`
+(0.101.0), must never be rewritten or deleted. `Cargo.toml` names the commits, not the branches,
+but GitHub may remove a commit no branch holds any more, and then neither this project nor Mister
+Download Manager builds, their old versions included. A new version of the crate gets a new commit
+on top, or a branch of its own.

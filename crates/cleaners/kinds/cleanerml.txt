@@ -1,0 +1,76 @@
+# What each option of BleachBit's community cleaners is, sorted by reading what it deletes.
+# How to read and change this file: src/kinds.rs.
+
+[cleanerml/7zip]
+history = loses: 7-Zip forgets the archives and folders you used last.
+
+[cleanerml/akelpad]
+recent = loses: AkelPad forgets the files you opened last.
+search = loses: What you searched for in AkelPad is no longer suggested.
+lastdir = loses: AkelPad forgets the folder you used last.
+
+[cleanerml/dirmaster]
+dirmru = loses: DirMaster forgets the folders you searched for disk images.
+filemru = loses: DirMaster forgets the disk images you opened last.
+
+[cleanerml/fbcim]
+user_cache = safe
+
+[cleanerml/goldwave]
+mru = loses: GoldWave forgets the files you opened last.
+
+[cleanerml/handbrake]
+logs = safe
+queues = loses: Videos waiting to be converted leave HandBrake's queue; you must add them again.
+
+[cleanerml/heroes_of_the_storm]
+cache = loses: Besides the cache, the cookies of the game's own browser go: it may ask you to sign in.
+logs = safe
+replays = not offered: replays of the person's matches.
+screenshots = not offered: screenshots the person took.
+
+[cleanerml/infrarecorder]
+logs = safe
+
+[cleanerml/kchmviewer]
+mru = loses: KchmViewer forgets the files you opened last.
+lastdir = loses: KchmViewer forgets the folder you used last.
+profile = not offered: the bookmarks the person set.
+
+[cleanerml/midori]
+cache = loses: Besides the cache, what websites saved on this PC goes.
+cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+history = loses: The list of pages you visited goes, and the address bar stops suggesting them.
+tabtrash = loses: Tabs you closed can no longer be opened again.
+
+[cleanerml/paintnet]
+lastdir = loses: Paint.NET forgets the folder you used last.
+mru = loses: Paint.NET forgets the files you opened last.
+lockdir = not offered: everything Paint.NET keeps in its local folder; nobody has said what that is.
+
+[cleanerml/pokerth]
+logs = loses: The records of the games you played go.
+
+[cleanerml/simutrans]
+save = not offered: the person's saved games.
+screenshot = not offered: screenshots the person took.
+maps = not offered: the height maps the person made or added.
+
+[cleanerml/stuffit]
+temp = safe
+applog = safe
+servlog = safe
+recent = loses: StuffIt forgets the files you opened last.
+
+[cleanerml/teracopy]
+lastdir = loses: TeraCopy forgets the folder you copied to last.
+log = loses: The record of the files you copied goes.
+last = loses: The list of files in your last copy goes: an unfinished copy can't be continued.
+
+[cleanerml/textsrch]
+lastdir = not offered: the searches the person saved.
+startupdir = loses: The folder you chose for TextSrch to start in goes.
+
+[cleanerml/virtualdub]
+mru = loses: VirtualDub forgets the files you opened last.
+filespec = loses: VirtualDub forgets the folder you last used for each kind of file.

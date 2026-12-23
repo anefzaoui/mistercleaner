@@ -414,7 +414,18 @@ fn filter(var: Option<&str>) -> tracing_subscriber::EnvFilter {
 /// `MCL_LOG=debug`). Returns false when the folder can't be written (MCL runs on without a
 /// log) or a log was already started in this process.
 pub fn init(data: &Path, name: &'static str) -> bool {
-    let Ok(writer) = Rolling::new(dir(data), name) else {
+    init_in(dir(data), name)
+}
+
+/// [`init`] for the crash monitor: its log's folder is taken first as the data folder is, and held
+/// until the monitor ends (`place.rs`). False when it can't be: the monitor runs on without a log.
+pub fn init_monitor(data: &Path) -> bool {
+    crate::place::made(&dir(data)).is_ok_and(|dir| init_in(dir, MONITOR))
+}
+
+/// [`init`] in the log folder `dir`.
+fn init_in(dir: PathBuf, name: &'static str) -> bool {
+    let Ok(writer) = Rolling::new(dir, name) else {
         return false;
     };
     let _ = LOG.set(writer.clone());
@@ -430,12 +441,21 @@ pub fn init(data: &Path, name: &'static str) -> bool {
 }
 
 /// The last `n` lines of the log (across the roll-over: the end of `mcl.1.log` when `mcl.log`
-/// is short).
+/// is short). Its folder is the one the monitor holds, and a link in a log's place isn't followed:
+/// the lines go into a report.
 pub fn tail(data: &Path, n: usize) -> Vec<String> {
-    let dir = dir(data);
+    let dir = match crate::place::taken(&dir(data)) {
+        Ok(dir) => dir,
+        Err(e) => {
+            tracing::warn!("crash report: the log isn't read: {e}");
+            return Vec::new();
+        }
+    };
     let mut lines: Vec<String> = Vec::new();
     for path in [current(&dir, APP), rolled(&dir, APP, 1)] {
-        let Ok(text) = fs::read(&path) else { continue };
+        let Ok(text) = crate::place::read(&path) else {
+            continue;
+        };
         let text = String::from_utf8_lossy(&text);
         let mut these: Vec<String> = text.lines().map(str::to_owned).collect();
         these.append(&mut lines);

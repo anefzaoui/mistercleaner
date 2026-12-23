@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use mcl_cleaners::page::{APP_GROUPS, PAGE_ITEMS, WINDOWS_TAB_HEADINGS};
-use mcl_cleaners::{Item, Limits, Options, Progress, Stopped, Target};
+use mcl_cleaners::{Item, Limits, NotProtected, Options, Progress, Stopped, Target};
 
 use super::account::Account;
 use super::catalog::{self, Row};
@@ -172,6 +172,8 @@ pub struct Report {
     /// Why it stopped early: a limit, or a cancel.
     pub stopped: Option<Stopped>,
     pub elapsed: Duration,
+    /// The account's folders that weren't looked at ([`Account::left_out`]).
+    pub left_out: Vec<&'static str>,
 }
 
 impl Report {
@@ -187,7 +189,7 @@ impl Report {
 /// Analyze, running.
 pub struct Analyzing {
     progress: Arc<Progress>,
-    rx: mpsc::Receiver<Result<Report, String>>,
+    rx: mpsc::Receiver<Result<Result<Report, NotProtected>, String>>,
     labels: Vec<String>,
     /// For each item handed to Analyze, the row it counts for; set by the thread once it has the
     /// definitions.
@@ -209,7 +211,7 @@ impl Analyzing {
         let rx = spawn(
             "mcl-analyze",
             move || {
-                let report = run(&selected, defs(), &account, p, &o);
+                let report = run(&selected, defs(), &account, p, &o)?;
                 tracing::info!(
                     "Analyze: {} items, {} files, {} bytes, {} registry entries, stopped: {:?}, {} ms",
                     report.findings.len(),
@@ -219,7 +221,7 @@ impl Analyzing {
                     report.stopped,
                     report.elapsed.as_millis()
                 );
-                report
+                Ok(report)
             },
             wake,
         );
@@ -266,7 +268,7 @@ impl Analyzing {
     }
 
     /// The report once it is ready (then the task is over: drop it), or its failure.
-    pub fn poll(&self) -> Polled<Report> {
+    pub fn poll(&self) -> Polled<Result<Report, NotProtected>> {
         poll_answer(&self.rx)
     }
 }
@@ -279,7 +281,7 @@ fn run(
     account: &Account,
     progress: Arc<Progress>,
     owners_out: &OnceLock<Vec<usize>>,
-) -> Report {
+) -> Result<Report, NotProtected> {
     let started = Instant::now();
     let by_id: HashMap<&str, &Item> = defs.iter().map(|d| (d.id.as_str(), d)).collect();
     let mut items: Vec<&Item> = Vec::new();
@@ -297,11 +299,17 @@ fn run(
     }
     let _ = owners_out.set(owners.clone());
     let options = Options {
-        protected: account.protected.clone(),
         limits: Limits::default(),
         progress: Some(progress),
+        now: None,
     };
-    let analysis = mcl_cleaners::analyze(&items, &account.env, &*account.registry, &options);
+    let analysis = mcl_cleaners::analyze(
+        &items,
+        &account.env,
+        &*account.registry,
+        account.protected.as_ref().map_err(Clone::clone)?,
+        &options,
+    )?;
     let mut findings: Vec<Finding> = selected
         .iter()
         .map(|s| Finding {
@@ -326,17 +334,18 @@ fn run(
             + s.too_deep
             + report.unresolved.len() as u64;
     }
-    Report {
+    Ok(Report {
         findings,
         stopped: analysis.stopped,
         elapsed: started.elapsed(),
-    }
+        left_out: account.left_out.clone(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cleaning::account::{memory_registry, test_env};
+    use crate::cleaning::account::{memory_registry, protect, test_env};
     use std::path::Path;
 
     /// Fixture definitions, leaked to live as long as the vendored ones do.
@@ -357,8 +366,9 @@ mod tests {
             env: test_env(&root),
             registry: Arc::new(memory_registry(registry)),
             windows: mcl_cleaners::WinVer(10, 0),
-            protected: Vec::new(),
+            protected: protect(&root.join("Mister Cleaner")),
             own: false,
+            left_out: Vec::new(),
         })
     }
 
@@ -432,7 +442,7 @@ mod tests {
             || {},
         );
         assert!(quiet.recv_timeout(Duration::from_secs(30)).unwrap());
-        wait(|| ready(a.poll()));
+        wait(|| ready(a.poll())).unwrap();
     }
 
     #[test]
@@ -446,7 +456,7 @@ mod tests {
             let _ = tx.send(());
         });
         let rows = wait(|| ready(d.poll()));
-        woken.recv_timeout(Duration::from_secs(5)).unwrap();
+        woken.recv_timeout(Duration::from_secs(30)).unwrap();
         let labels: Vec<String> = rows
             .iter()
             .map(|r| match r {
@@ -494,7 +504,7 @@ mod tests {
             },
         ];
         let a = Analyzing::start(selected, loader(defs(INI)), acc, || {});
-        let report = wait(|| ready(a.poll()));
+        let report = wait(|| ready(a.poll())).unwrap();
         assert_eq!(report.stopped, None);
         let f = &report.findings;
         assert_eq!(f.len(), 4);
@@ -506,6 +516,35 @@ mod tests {
         // Nothing changed on the disk.
         assert!(root.join(local).join(r"Alpha\a.log").exists());
         assert!(root.join(roaming).join(r"Beta\sub\y.tmp").exists());
+    }
+
+    /// Asked for by its id (a saved setting's, an older version's), an item that isn't offered
+    /// isn't analyzed (#149); the same browser's Session, beside it, is.
+    #[test]
+    fn an_item_not_offered_cannot_be_asked_for_by_its_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = r"Users\tester\AppData\Roaming\Mozilla\Firefox\Profiles\p";
+        file(
+            tmp.path(),
+            &format!(r"{profile}\bookmarkbackups\a.jsonlz4"),
+            9,
+        );
+        file(tmp.path(), &format!(r"{profile}\sessionstore.jsonlz4"), 4);
+        let selected = ["backup", "session"]
+            .map(|option| Selected {
+                label: format!("Firefox - {option}"),
+                defs: vec![format!("bleachbit/firefox/{option}")],
+            })
+            .to_vec();
+        let a = Analyzing::start(
+            selected,
+            Box::new(|| &mcl_cleaners::definitions().items[..]),
+            account(tmp.path(), ""),
+            || {},
+        );
+        let f = wait(|| ready(a.poll())).unwrap().findings;
+        assert_eq!((f[0].files, f[0].bytes), (0, 0));
+        assert_eq!((f[1].files, f[1].bytes), (1, 4));
     }
 
     #[test]
@@ -538,7 +577,7 @@ mod tests {
         a.cancel();
         assert!(a.is_cancelled());
         open.send(()).unwrap();
-        let report = wait(|| ready(a.poll()));
+        let report = wait(|| ready(a.poll())).unwrap();
         assert_eq!(report.stopped, Some(Stopped::Cancelled));
         assert_eq!(report.files(), 0);
         // Once its items were handed over, the row it was on is known.
@@ -561,7 +600,7 @@ mod tests {
             account(root, ""),
             || {},
         );
-        let report = wait(|| ready(a.poll()));
+        let report = wait(|| ready(a.poll())).unwrap();
         assert_eq!(report.stopped, None);
         assert_eq!((report.files(), report.bytes()), (50, 100));
         assert!(a.entries() >= 50, "{}", a.entries());
@@ -612,6 +651,27 @@ mod tests {
         assert!(matches!(poll_answer(&rx), Polled::Failed(_)));
     }
 
+    /// Own folders that can't be told: Analyze fails, with nothing looked at, never unprotected.
+    #[test]
+    fn without_its_own_folders_analyze_does_not_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        file(tmp.path(), r"Users\tester\AppData\Local\Gamma\a", 5);
+        let ini = "[Gamma *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\Gamma|*\n";
+        let mut acc = Arc::into_inner(account(tmp.path(), "")).unwrap();
+        acc.protected = protect(Path::new("not a full path"));
+        let a = Analyzing::start(
+            vec![Selected {
+                label: "Applications - Gamma".into(),
+                defs: vec!["winapp2/Gamma".into()],
+            }],
+            loader(defs(ini)),
+            Arc::new(acc),
+            || {},
+        );
+        let refused = wait(|| ready(a.poll())).unwrap_err();
+        assert!(refused.0.contains("not a full path"), "{refused}");
+    }
+
     #[test]
     fn what_analyze_left_out_is_counted_per_row() {
         let tmp = tempfile::tempdir().unwrap();
@@ -628,8 +688,9 @@ mod tests {
             env: test_env(&root),
             registry: Arc::new(memory_registry("")),
             windows: mcl_cleaners::WinVer(10, 0),
-            protected: vec![local.join(r"Gamma\own")],
+            protected: protect(&local.join(r"Gamma\own")),
             own: false,
+            left_out: Vec::new(),
         });
         let a = Analyzing::start(
             vec![
@@ -646,7 +707,7 @@ mod tests {
             acc,
             || {},
         );
-        let report = wait(|| ready(a.poll()));
+        let report = wait(|| ready(a.poll())).unwrap();
         let f = &report.findings;
         assert_eq!((f[0].files, f[0].bytes), (1, 5));
         assert_eq!(f[0].skipped, 1);

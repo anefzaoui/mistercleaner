@@ -15,8 +15,10 @@ publish = false
 mcl-ipc = { path = "crates/ipc" }
 # The version and its forms (Windows' four numbers, the tag, ordering).
 mcl-version = { path = "crates/version" }
-# The log (and later the crash reports).
-mcl-crash = { path = "crates/crash" }
+mcl-update = { path = "crates/update" }
+# The log and the crash reports. Without its default feature, a symbol reader of several MB: the
+# app has it only when asked (its `native-symbols` feature).
+mcl-crash = { path = "crates/crash", default-features = false }
 # The settings on disk (settings.json: backups, migrations, written on a thread of its own).
 mcl-settings = { path = "crates/settings" }
 # System Info's facts: what each category shows, its readers and its plain-text copy (#77).
@@ -59,6 +61,8 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Diagnostics_Debug",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
+    # Whether the app still has its end of the crash monitor's pipe open (win32.rs `hold_app`, #106).
+    "Win32_System_Pipes",
     # Programs', Windows items' and devices' own icons (win32.rs `icon`, #87): the shell's icons
     # and images, COM for the shell's image factory, SetupAPI's class and device icons, and
     # GetProcAddress for what Windows 7 lacks (packaged apps).
@@ -85,6 +89,11 @@ windows-sys = { version = "0.61.2", features = [
     "Wdk_Graphics_Direct3D",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
+    # System Info's Network page (#77): socket addresses, Wi-Fi's structures (its functions are
+    # looked up at run time, win32/network.rs) and the proxies as they are set.
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Networking_WinSock",
+    "Win32_Networking_WinHttp",
     "Win32_System_Power",
     # System Info's Operating System, RAM and Motherboard pages (#77): the true version, the
     # firmware's kind, locales and keyboard layouts, the time zone, the user's name, memory and
@@ -99,6 +108,8 @@ windows-sys = { version = "0.61.2", features = [
     # The firewall's service state on the Operating System page (#77): the service manager, in
     # advapi32 as on Windows 7.
     "Win32_System_Services",
+    # Whether anybody can see a message box (win32/message.rs, #99).
+    "Win32_System_StationsAndDesktops",
 ] }
 raw-window-handle = "0.6"
 # COM, for one job: opening a web address or a folder as the desktop's own user from the
@@ -115,6 +126,9 @@ windows = { version = "0.62.2", default-features = false, features = [
     "Win32_System_Wmi",
     # Windows Update's last check and install, from its own COM object (win32.rs `wmi`, #77).
     "Win32_System_UpdateAgent",
+    # The networks Windows is connected to, and whether each is public or private
+    # (win32/network.rs, #77).
+    "Win32_Networking_NetworkListManager",
 ] }
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
 tracing = "0.1.44"

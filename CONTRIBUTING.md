@@ -63,13 +63,21 @@ What CI checks on every pull request:
 | Check | What it looks at |
 |---|---|
 | `description` | `Verified:` and `Not verified:` lines; allowed issue words only ([config](.github/pr-description.json)) |
-| `files` | merge-conflict markers, secret-shaped strings, paths into a user folder, invisible characters, changelog fragments' form, AI rules files in step with AGENTS.md |
+| `files` | merge-conflict markers, secret-shaped strings and paths into a user folder (in each commit too), invisible characters, changelog fragments' form, AI rules files in step with AGENTS.md |
 | `ci-ok` | the project's own setup, build, lint and test, for the areas the change touches; the tests of the CI scripts and of the guard |
 | `docs` | spelling and links between the repository's files, when Markdown changes |
 | `codeql` | static analysis for security mistakes |
 
 A failing check says what to fix. A false alarm is worth an issue: the check gets better, and
 nobody works around it.
+
+Secrets and paths into user folders are looked for in each commit, as a merge keeps them all: a line
+that a later commit of the same pull request took out is still found. Rewrite the branch without
+it (`git rebase -i`) and push again; a real secret is revoked first. In tests and comments, write
+such a path with a name that stands for anyone (`user`, `name`, `someone`). Once a week the `Supply
+chain` run reads the whole history the same way. A made-up path that can't be taken out any more can
+be accepted by a maintainer, line by line, with its reason; a secret never:
+[tools/ci/history_scan.py](tools/ci/history_scan.py) says how.
 
 ### Changelog entries
 

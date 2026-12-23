@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use crate::analyze::{Analysis, Frame, Thread};
 use crate::logs::Homes;
+use crate::place;
 use crate::protocol::{Kind, Notes};
 
 /// Frames of a thread shown in full; other threads show this many.
@@ -56,6 +57,8 @@ pub fn text(input: &Input, homes: &Homes) -> String {
     let _ = writeln!(s, "Signature: {}", signature(kind, input));
     if let Some(d) = &input.dump {
         let _ = writeln!(s, "Dump: {d}");
+    } else if let Some(why) = &input.notes.no_dump {
+        let _ = writeln!(s, "No snapshot: {why}");
     }
     // What draws, at the top: a freeze or a crash inside a graphics driver is read from it, and
     // the end of a long report is what a size limit cuts.
@@ -349,10 +352,10 @@ pub fn stem(kind: Kind) -> String {
 }
 
 /// How many files of the same name (`<name>-2`, `<name>-3`…) a new one may step over.
-const SAME_NAME: u32 = 100;
+pub(crate) const SAME_NAME: u32 = 100;
 
 /// `<name>.<ext>`, or `<name>-<n>.<ext>` past the first.
-fn numbered(name: &str, n: u32, ext: &str) -> String {
+pub(crate) fn numbered(name: &str, n: u32, ext: &str) -> String {
     if n <= 1 {
         format!("{name}.{ext}")
     } else {
@@ -360,18 +363,22 @@ fn numbered(name: &str, n: u32, ext: &str) -> String {
     }
 }
 
-/// A new file in `dir`, open for writing: `<name>.<ext>`, or `<name>-2.<ext>`… when that is
-/// taken. The monitor may run elevated, and the crashes folder is the user's: so the folder is
-/// made with no junction, symbolic link or other reparse point at it or on the way to it
-/// ([`no_links_on_the_way`]), and the file is always a new one, never one already there (nor
-/// what a link put there leads to). Its access rules are those of the folder, the account's own
-/// data folder, as for `ipc.json` (craft-atomic's private mode, which it is written with, gives a
-/// new file its folder's rules on Windows too).
-pub fn new_file(dir: &Path, name: &str, ext: &str) -> std::io::Result<(std::fs::File, PathBuf)> {
-    folder(dir)?;
+/// A new file in `dir` (a folder [`place::made`] gave), opened with `options`: `<name>.<ext>`, or
+/// `<name>-2.<ext>`... when that is taken. The monitor may run elevated: so the file is always a new
+/// one, never one already there (nor what a link put there leads to). Its access rules are those its
+/// folder passes on.
+fn new_file_with(
+    dir: &Path,
+    name: &str,
+    ext: &str,
+    options: &mut std::fs::OpenOptions,
+) -> std::io::Result<(std::fs::File, PathBuf)> {
+    // It fails if anything is there, a link included (Windows: the link itself is what is looked
+    // at, never what it leads to: `create_new` opens it so).
+    options.create_new(true);
     for n in 1..=SAME_NAME {
         let path = dir.join(numbered(name, n, ext));
-        match create_new(&path) {
+        match options.open(&path) {
             Ok(file) => return Ok((file, path)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
@@ -383,84 +390,81 @@ pub fn new_file(dir: &Path, name: &str, ext: &str) -> std::io::Result<(std::fs::
     ))
 }
 
-/// Open `path` as a new file: it fails if anything is there, a link included (Windows: the
-/// link itself is what is looked at, never what it leads to).
-fn create_new(path: &Path) -> std::io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    options.open(path)
-}
-
-/// Make `dir` and the folders above it, none of them a junction or a link.
-fn folder(dir: &Path) -> std::io::Result<()> {
-    let dir = std::path::absolute(dir)?;
-    no_links_on_the_way(&dir)?;
-    std::fs::create_dir_all(&dir)?;
-    no_links_on_the_way(&dir)
-}
-
-/// Refuse `path` when it, or any folder on the way to it, is a junction, a symbolic link, a
-/// mount point or any other reparse point: each is looked at by what it is (its attributes),
-/// never by how its path is spelt. (What isn't there yet is checked once it is made.)
-fn no_links_on_the_way(path: &Path) -> std::io::Result<()> {
-    for p in path.ancestors() {
-        if std::fs::symlink_metadata(p).is_ok_and(|m| is_link(&m)) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                format!(
-                    "{} is a junction or a link: crash files aren't written through one",
-                    p.display()
-                ),
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn is_link(m: &std::fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    m.file_type().is_symlink()
-}
-
 /// Write `text` as a new `<name>.txt` (or `<name>-2.txt`…) in `dir`: staged whole in a new file
 /// beside it, then linked in place under a name nothing has (a hard link never replaces a
 /// file), so a reader never sees half of it.
 fn write_new_text(dir: &Path, name: &str, text: &str) -> std::io::Result<PathBuf> {
-    use std::io::Write;
-    let (mut part, staged) = new_file(dir, &format!("{name}.txt"), "part")?;
-    let written = part
-        .write_all(text.as_bytes())
-        .and_then(|()| part.sync_all());
+    let dir = place::made(dir)?;
+    let (part, staged) = staging(&dir, name)?;
+    let placed = written(&part, text).and_then(|()| link_in_place(&staged, &dir, name, text));
+    // Windows takes the staged name away with its handle; elsewhere it is removed here.
     drop(part);
-    let placed = written.and_then(|()| place(&staged, dir, name));
+    #[cfg(not(windows))]
     let _ = std::fs::remove_file(&staged);
     placed
 }
 
-/// Give `staged` the first free name of `<name>.txt`, `<name>-2.txt`… in `dir`.
-fn place(staged: &Path, dir: &Path, name: &str) -> std::io::Result<PathBuf> {
+/// `text` written whole to `file`, and on the disk.
+fn written(mut file: &std::fs::File, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
+}
+
+/// The new file a report is staged in. On Windows its name is removed by the handle it is written
+/// through, when that closes, however the monitor ends: never by its path, which is looked up
+/// again. (Its other name, [`link_in_place`]'s, stays.)
+fn staging(dir: &Path, name: &str) -> std::io::Result<(std::fs::File, PathBuf)> {
+    let mut options = stage_options();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        options.custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
+    }
+    staged(dir, &format!("{name}.txt"), &mut options)
+}
+
+/// How a staged file is opened: for writing, and on Windows with the right to remove and rename it
+/// by its handle, which no other program gets meanwhile (nor another monitor's
+/// [`crate::dumpfile::sweep`]).
+pub(crate) fn stage_options() -> std::fs::OpenOptions {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const GENERIC_WRITE: u32 = 0x4000_0000;
+        const DELETE: u32 = 0x0001_0000;
+        const SHARE_READ_WRITE: u32 = 0x1 | 0x2;
+        options
+            .access_mode(GENERIC_WRITE | DELETE)
+            .share_mode(SHARE_READ_WRITE);
+    }
+    options
+}
+
+/// A new file for what is to be `name` once it is whole: `<name>.part`
+/// ([`crate::dumpfile::sweep`] knows these names).
+pub(crate) fn staged(
+    dir: &Path,
+    name: &str,
+    options: &mut std::fs::OpenOptions,
+) -> std::io::Result<(std::fs::File, PathBuf)> {
+    new_file_with(dir, name, "part", options)
+}
+
+/// Give `staged`, which holds `text`, the first free name of `<name>.txt`, `<name>-2.txt`… in
+/// `dir`.
+fn link_in_place(staged: &Path, dir: &Path, name: &str, text: &str) -> std::io::Result<PathBuf> {
     for n in 1..=SAME_NAME {
         let path = dir.join(numbered(name, n, "txt"));
         match std::fs::hard_link(staged, &path) {
             Ok(()) => return Ok(path),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            // A disk without hard links (FAT): moved instead, onto a name nothing has.
+            // A disk without hard links (FAT).
             Err(_) if std::fs::symlink_metadata(&path).is_err() => {
-                std::fs::rename(staged, &path)?;
-                return Ok(path);
+                return write_in_place(dir, name, text);
             }
             Err(e) => return Err(e),
         }
@@ -471,10 +475,33 @@ fn place(staged: &Path, dir: &Path, name: &str) -> std::io::Result<PathBuf> {
     ))
 }
 
+/// Write `text` straight into its new `<name>.txt` (or `<name>-2.txt`…) in `dir`, where a staged
+/// file can't be linked: no one can read it before it is whole (Windows: it isn't shared for
+/// reading meanwhile), and one that couldn't be written whole is removed.
+fn write_in_place(dir: &Path, name: &str, text: &str) -> std::io::Result<PathBuf> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_DELETE: u32 = 0x4;
+        options.share_mode(FILE_SHARE_DELETE);
+    }
+    let (file, path) = new_file_with(dir, name, "txt", &mut options)?;
+    match written(&file, text) {
+        Ok(()) => Ok(path),
+        Err(e) => {
+            // The file is still open: its name is still its own.
+            let _ = std::fs::remove_file(&path);
+            Err(e)
+        }
+    }
+}
+
 /// Read `dump` (none for an exit nothing caught), write the report beside it in `data`'s crashes
 /// folder, and return it. `symbols`: Breakpad symbol stores to try (a release's). The text is
-/// written whole, then put in place: a reader never sees half of it. It never replaces a file,
-/// and never goes through a junction or a link ([`new_file`]).
+/// written whole, then put in place: a reader never sees half of it. It never replaces a file, and
+/// its folder is the one the monitor holds ([`place::made`]).
 pub fn make(
     dump: Option<&Path>,
     kind: Kind,
@@ -752,7 +779,6 @@ fn is_wait(frame: &Frame, main: Option<&str>) -> bool {
         "_slow",
         "recv",
         "futex",
-        "join",
         "accept",
     ];
     /// The system's waits, sleeps and blocking I/O, by a part of their name.
@@ -780,7 +806,9 @@ fn is_wait(frame: &Frame, main: Option<&str>) -> bool {
     };
     let name = trim_function(name);
     if name.starts_with("std::") || name.starts_with("parking_lot") {
-        return RUST_WAITS.iter().any(|w| name.contains(w));
+        // A thread's `join` is a wait; a path's is not.
+        let joins = name.contains("::thread") && name.contains("join");
+        return joins || RUST_WAITS.iter().any(|w| name.contains(w));
     }
     let system = frame
         .module

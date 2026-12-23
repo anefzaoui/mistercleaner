@@ -279,6 +279,20 @@ class TheFolders(unittest.TestCase):
             with self.assertRaises(ValueError):
                 imports.programs([d])
 
+    def test_deep_is_the_folders_below_too_each_file_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "build", "t", "out").mkdir(parents=True)
+            Path(d, "empty").mkdir()
+            Path(d, "app.exe").write_bytes(b"")
+            os.link(Path(d, "app.exe"), Path(d, "build", "t", "out", "app.exe"))
+            Path(d, "build", "t", "out", "tests-1.exe").write_bytes(b"")
+            Path(d, "build", "t", "out", "tests-1.pdb").write_bytes(b"")
+            got = [Path(p).relative_to(d).as_posix() for p in imports.programs([d], deep=True)]
+            self.assertEqual(got, ["app.exe", "build/t/out/tests-1.exe"])
+            self.assertEqual(imports.programs([d]), [os.path.join(d, "app.exe")])
+            with self.assertRaises(ValueError):
+                imports.programs([os.path.join(d, "empty")], deep=True)
+
     def test_a_file_is_itself(self):
         self.assertEqual(imports.programs(["x.exe"]), ["x.exe"])
 
@@ -295,6 +309,47 @@ class TheCommand(unittest.TestCase):
         self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
         self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
         self.assertIn("bad.exe: api-ms-win-core-synch-l1-2-0.dll!WaitOnAddress", failed.stdout)
+
+    def test_an_import_only_a_debug_build_has_fails_the_deep_check(self):
+        # What CI missed (#107): a release program without an import only the debug one has.
+        with tempfile.TemporaryDirectory() as d:
+            for build, names in (("release", ["CreateFileW"]), ("debug", ["CreateFileW", "NoRow"])):
+                out = Path(d, build, "build", "app", "out")
+                out.mkdir(parents=True)
+                Path(out, "app.exe").write_bytes(program([("kernel32.dll", names)]))
+                Path(out, "app-0123456789abcdef.exe").write_bytes(
+                    program([("kernel32.dll", ["CreateFileW"])]))
+            run = lambda *a: subprocess.run(  # noqa: E731
+                [sys.executable, "-I", imports.__file__, "check", *a], capture_output=True, text=True)
+            release = run("--deep", os.path.join(d, "release"))
+            debug = run("--deep", os.path.join(d, "debug"))
+            nothing = run("--deep")
+        self.assertEqual(release.returncode, 0, release.stdout + release.stderr)
+        self.assertEqual(debug.returncode, 1, debug.stdout + debug.stderr)
+        self.assertIn("app.exe: kernel32.dll!NoRow: not in tools/ci/win7-imports.tsv", debug.stdout)
+        self.assertEqual(nothing.returncode, 2, nothing.stdout + nothing.stderr)
+
+    def test_deep_without_a_test_program_fails(self):
+        # What CI couldn't see (#107): a cargo that puts the tests' programs somewhere else.
+        good = program([("kernel32.dll", ["CreateFileW"])])
+        run = lambda *a: subprocess.run(  # noqa: E731
+            [sys.executable, "-I", imports.__file__, "check", *a], capture_output=True, text=True)
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d, "build", "mcl-app", "fd6a21ec54c2814c", "out")
+            out.mkdir(parents=True)
+            Path(d, "mistercleaner.exe").write_bytes(good)
+            app_only, flat = run("--deep", d), run(d)
+            # Neither a build script nor a library is a test, though cargo gives them the suffix.
+            Path(out, "build_script_build-81adb25dd4d0942a.exe").write_bytes(good)
+            Path(out, "macros-81adb25dd4d0942a.dll").write_bytes(good)
+            still_none = run("--deep", d)
+            Path(out, "mcl_app-c3a8ef15fc5ca218.exe").write_bytes(good)
+            with_a_test = run("--deep", d)
+        for got in (app_only, still_none):
+            self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
+            self.assertIn("no test program", got.stdout)
+        self.assertEqual(flat.returncode, 0, flat.stdout + flat.stderr)
+        self.assertEqual(with_a_test.returncode, 0, with_a_test.stdout + with_a_test.stderr)
 
     def test_no_command_is_usage(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:

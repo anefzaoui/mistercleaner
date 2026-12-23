@@ -205,8 +205,8 @@ pub trait OsSystem {
     fn update_times(&self) -> Result<crate::os_more::UpdateTimes, WmiError>;
     /// Whether the service `name` is running (the service manager); none when it can't say.
     fn service_running(&self, name: &str) -> Option<bool>;
-    /// Hibernation as the power manager has it: possible on this PC, and on (its file there).
-    fn hibernation(&self) -> Option<(bool, bool)>;
+    /// Hibernation as the power manager has it.
+    fn hibernation(&self) -> Option<crate::os_more::Hibernation>;
     /// A WMI query in `namespace` (`root\cimv2`), with a time limit.
     fn wmi(&self, namespace: &str, query: &str) -> Result<Vec<WmiRow>, WmiError>;
     /// A WMI method that only reads (Win32_Tpm's `IsReady`), on the object at `path`.
@@ -528,6 +528,17 @@ pub fn hotfix_date(s: &str) -> String {
         return format!("{y:04}-{m:02}-{d:02}");
     }
     t.to_string()
+}
+
+/// The day a hotfix's date (as [`hotfix_date`] writes it) names, as a number to sort by; none
+/// for a date Windows gave in a form of its own.
+pub fn hotfix_day(date: &str) -> Option<f64> {
+    let ymd: Vec<u32> = date
+        .split('-')
+        .map(|p| p.parse().ok())
+        .collect::<Option<_>>()?;
+    let [y, m, d] = ymd[..] else { return None };
+    Some(f64::from(y) * 10_000.0 + f64::from(m) * 100.0 + f64::from(d))
 }
 
 /// Whether a time server is one of Windows' own (time.windows.com, as Windows sets it): the
@@ -1859,7 +1870,12 @@ fn updates(
                         ],
                         rows,
                     )
-                    .source("Windows"),
+                    .source("Windows")
+                    .column_keys(
+                        2,
+                        list.iter()
+                            .map(|h| h.installed.as_deref().and_then(hotfix_day)),
+                    ),
                 );
             }
         }

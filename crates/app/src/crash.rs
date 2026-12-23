@@ -75,10 +75,10 @@ pub fn start(data: &Path, dark: bool) -> bool {
         tracing::warn!("crash reports are off: their folder can't be made ({e})");
         return false;
     }
-    let exe = match std::env::current_exe() {
+    let exe = match crate::win32::own::to_start() {
         Ok(exe) => exe,
-        Err(e) => {
-            tracing::warn!("crash reports are off: the program's path isn't known ({e})");
+        Err(why) => {
+            tracing::warn!("crash reports are off for this run: {why}");
             return false;
         }
     };
@@ -158,8 +158,8 @@ fn panic_of(info: &std::panic::PanicHookInfo<'_>) -> Panic {
     }
 }
 
-/// The panic hook: a panic Mister Cleaner catches itself (caught.rs) goes to `caught`, logged
-/// only; any other to `record` ([`report_panic`]: the monitor writes its dump). Then the panic
+/// The panic hook: a panic Mister Cleaner catches itself (caught.rs), or tells the person about
+/// (nowindow.rs: the graphics driver's, before the window is up), goes to `caught`, logged only; any other to `record` ([`report_panic`]: the monitor writes its dump). Then the panic
 /// goes on: on the window thread it ends Mister Cleaner, on another it ends that thread. Rust's
 /// own hook isn't called: it writes to a console Mister Cleaner doesn't have, and with
 /// `RUST_BACKTRACE` set it would resolve a backtrace (see [`panic_of`]). While the hook runs on
@@ -168,7 +168,7 @@ fn hook(record: fn(Panic), caught: fn(Panic)) -> Hook {
     Box::new(move |info| {
         let _paused = HookRuns::enter();
         let p = panic_of(info);
-        if crate::caught::catching() {
+        if crate::caught::catching() || crate::nowindow::says(&p.message) {
             caught(p);
         } else {
             record(p);
@@ -406,6 +406,7 @@ pub fn clean_exit() {
 fn ending(ending: bool) {
     if let Some(r) = REPORTER.get() {
         if ending {
+            // Twice: when Windows asks, and when it does.
             tracing::info!("Windows is ending the session");
         } else {
             tracing::info!("the session goes on");
@@ -544,7 +545,9 @@ pub fn monitor_main(args: &[String]) -> std::process::ExitCode {
     let Some(m) = mcl_crash::MonitorArgs::parse(args) else {
         return std::process::ExitCode::from(MONITOR_BAD_ARGS);
     };
-    mcl_crash::logs::init(&m.data, mcl_crash::logs::MONITOR);
+    // Its folders follow the data folder's rule, as in the app.
+    crate::startup::harden();
+    mcl_crash::logs::init_monitor(&m.data);
     tracing::info!(
         "crash monitor (process {}) for {}",
         std::process::id(),
@@ -555,7 +558,7 @@ pub fn monitor_main(args: &[String]) -> std::process::ExitCode {
         let made = mcl_crash::report::make(dump, kind, notes, &m.data, &symbols);
         tracing::warn!("{} report: {}", kind.word(), made.path.display());
     };
-    match mcl_crash::monitor::watch(&m) {
+    match mcl_crash::monitor::watch(&m, crate::win32::hold_app, crate::win32::DUMP_FILE) {
         mcl_crash::monitor::Outcome::Dump {
             dump,
             kind,
@@ -579,7 +582,8 @@ pub fn monitor_main(args: &[String]) -> std::process::ExitCode {
 pub const MONITOR_BAD_ARGS: u8 = 2;
 
 /// The release's symbols, when they were fetched into the data folder: reports name the stacks'
-/// functions from them. (A build from source names them from its own debug info.)
+/// functions from them. (A build from source names them from its own debug info, its .pdb, only
+/// when built with the `native-symbols` feature; without either, reports give modules and offsets.)
 fn symbol_stores(data: &Path) -> Vec<std::path::PathBuf> {
     let version = mcl_version::VERSION;
     if mcl_crash::symbols::have(data, version) {
@@ -810,7 +814,7 @@ mod tests {
     /// run). Ended when dropped. Its output stays open, so that the child can still write it.
     struct Idle {
         child: std::process::Child,
-        _out: std::io::BufReader<std::process::ChildStdout>,
+        _out: Option<std::io::BufReader<std::process::ChildStdout>>,
     }
 
     impl Idle {
@@ -825,18 +829,54 @@ mod tests {
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
                 .expect("the idle child");
-            // Not dumped before it says it runs: a process Windows is still starting has no full
-            // list of modules yet, and a dump of it can fail. Most likely what a run under load
-            // once met: "the command length is incorrect" (ERROR_BAD_LENGTH) from the dump.
-            let mut out = std::io::BufReader::new(child.stdout.take().expect("piped"));
+            let out = std::io::BufReader::new(child.stdout.take().expect("piped"));
+            // Held from here on, so that a panic below ends the child too.
+            let mut idle = Idle { child, _out: None };
+            // Not dumped before it says it runs: a process Windows is still starting loads its
+            // DLLs, and a dump fails when a DLL is loaded or unloaded while it is written
+            // (ERROR_BAD_LENGTH, "the command length is incorrect": #100).
+            idle._out = Some(until_ready(out, Duration::from_secs(60)).expect("the idle child"));
+            idle
+        }
+    }
+
+    /// Reads `out` up to [`IDLE_READY`]'s line and hands it back, or says why it can't: a child
+    /// that hangs before it says so fails its test after `limit`, not the whole run at its end.
+    fn until_ready<R: std::io::BufRead + Send + 'static>(
+        mut out: R,
+        limit: Duration,
+    ) -> Result<R, String> {
+        let read = move || {
             let mut line = String::new();
             while line.trim_end() != IDLE_READY {
                 line.clear();
-                let read = std::io::BufRead::read_line(&mut out, &mut line).expect("its output");
-                assert!(read > 0, "the idle child ended before it said it runs");
+                match out.read_line(&mut line) {
+                    Ok(0) => return Err("ended before it said it runs".to_string()),
+                    Ok(_) => {}
+                    Err(e) => return Err(format!("its output can't be read: {e}")),
+                }
             }
-            Idle { child, _out: out }
-        }
+            Ok(out)
+        };
+        let (told, ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || told.send(read()));
+        ready
+            .recv_timeout(limit)
+            .unwrap_or_else(|_| Err(format!("didn't say it runs within {limit:?}")))
+    }
+
+    #[test]
+    fn a_child_that_never_says_it_runs_is_not_waited_for() {
+        let limit = Duration::from_millis(50);
+        // Its output open and silent, as a hung child's.
+        let (silent, _held) = std::io::pipe().unwrap();
+        let hung = until_ready(std::io::BufReader::new(silent), limit);
+        assert!(hung.unwrap_err().contains("within 50ms"));
+        let ended = until_ready(&b"running 1 test\n"[..], Duration::from_secs(60));
+        assert!(ended.unwrap_err().contains("ended before"));
+        let text = format!("running 1 test\n{IDLE_READY}\nrest").leak();
+        let rest = until_ready(text.as_bytes(), Duration::from_secs(60));
+        assert_eq!(rest.unwrap(), b"rest");
     }
 
     impl Drop for Idle {
@@ -894,12 +934,21 @@ mod tests {
         let (events, heard) = std::sync::mpsc::channel();
         let (told, port) = std::sync::mpsc::channel();
         let data = dir.path().to_path_buf();
+        let held = std::os::windows::io::AsHandle::as_handle(&child.child)
+            .try_clone_to_owned()
+            .ok();
         let served = std::thread::spawn(move || {
-            mcl_crash::monitor::serve(key, &data, pid, events, move |p| {
-                told.send(p).map_err(std::io::Error::other)
-            })
+            mcl_crash::monitor::serve(
+                key,
+                &data,
+                pid,
+                held,
+                crate::win32::DUMP_FILE,
+                events,
+                move |p| told.send(p).map_err(std::io::Error::other),
+            )
         });
-        let port = port.recv_timeout(Duration::from_secs(10)).unwrap();
+        let port = port.recv_timeout(Duration::from_secs(30)).unwrap();
         let client = loopback::Client::connect(port, &key).unwrap();
         let session = serde_json::to_vec(&Session::default()).unwrap();
         client.send_message(kind::SESSION, session).unwrap();

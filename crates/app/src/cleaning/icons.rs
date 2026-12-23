@@ -597,8 +597,11 @@ mod tests {
             env: test_env(Path::new(r"C:\profile")),
             registry: Arc::new(memory_registry("")),
             windows: mcl_cleaners::WinVer(10, 0),
-            protected: Vec::new(),
+            protected: crate::cleaning::account::protect(
+                &std::env::temp_dir().join("Mister Cleaner tests, not made"),
+            ),
             own: false,
+            left_out: Vec::new(),
         };
         let group = |name: &str, kind| Row::Group {
             name: name.into(),
@@ -614,6 +617,9 @@ mod tests {
                     group: "Adobe".into(),
                     label: "Adobe".into(),
                     default_on: false,
+                    loses: None,
+                    note: None,
+                    unread: false,
                     defs: vec!["winapp2/adobe".into()],
                     icon: None,
                 },
@@ -879,8 +885,11 @@ mod tests {
             env: test_env(&root),
             registry: Arc::new(memory_registry("")),
             windows: mcl_cleaners::WinVer(10, 0),
-            protected: Vec::new(),
+            protected: crate::cleaning::account::protect(
+                &std::env::temp_dir().join("Mister Cleaner tests, not made"),
+            ),
             own: false,
+            left_out: Vec::new(),
         };
         let seven = root.join(r"Program Files\7-Zip");
         std::fs::create_dir_all(&seven).unwrap();
@@ -901,6 +910,9 @@ mod tests {
                 group: "Firefox".into(),
                 label: "Cookies".into(),
                 default_on: true,
+                loses: None,
+                note: None,
+                unread: false,
                 defs: vec!["bleachbit/firefox/cookies".into()],
                 icon: None,
             },
@@ -913,6 +925,9 @@ mod tests {
                 group: "Brave Browser".into(),
                 label: "Brave Cache".into(),
                 default_on: false,
+                loses: None,
+                note: None,
+                unread: false,
                 defs: vec![defs[1].id.clone()],
                 icon: None,
             },
@@ -925,6 +940,9 @@ mod tests {
                 group: "Utilities".into(),
                 label: "7-Zip".into(),
                 default_on: true,
+                loses: None,
+                note: None,
+                unread: false,
                 defs: vec![defs[0].id.clone()],
                 icon: None,
             },

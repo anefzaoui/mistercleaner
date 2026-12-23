@@ -14,11 +14,16 @@ must have the DLL too.
     python tools/ci/win7_imports.py check <program or folder>...   fails on an import Windows 7
                                                                     lacks, or one the list
                                                                     doesn't know yet
+    python tools/ci/win7_imports.py check --deep <folder>...       the same, for the programs in
+                                                                    the folders below as well
     python tools/ci/win7_imports.py docs <sdk-api checkout> <program or folder>...
         the list's rows for these programs' imports, filled from a checkout of
         github.com/MicrosoftDocs/sdk-api (its "Minimum supported client"), to review and add
 
-A folder stands for every `.exe` and `.dll` directly in it (a build's `target/<target>/release`).
+A folder stands for every `.exe` and `.dll` directly in it (a build's `target/<target>/release`),
+or, with `--deep`, anywhere below it (`target/<target>/debug`: where cargo puts the tests' programs
+there changes with its version). `--deep` fails when it finds no test program: the tests' programs
+were not checked then.
 
 Ported from Mister Download Manager's tools/win7/imports.py (the same owner's), so the two
 projects check their Windows 7 builds alike. Standard library only.
@@ -180,22 +185,43 @@ def file_problems(data):
     return problems
 
 
-def programs(paths):
+def programs(paths, deep=False):
     """The files to check: each path, a folder standing for every `.exe` and `.dll` directly in
-    it, sorted. A folder with none of them is an error, so a build that put its programs elsewhere
+    it (`deep`: or in a folder below it, a file with several names, as cargo's hard links, once),
+    sorted. A folder with none of them is an error, so a build that put its programs elsewhere
     can't pass by checking nothing."""
     out = []
     for path in paths:
         if os.path.isdir(path):
-            found = sorted(os.path.join(path, n) for n in os.listdir(path)
-                           if n.lower().endswith((".exe", ".dll"))
-                           and os.path.isfile(os.path.join(path, n)))
+            found = []
+            for folder, below, names in os.walk(path):
+                found += sorted(os.path.join(folder, n) for n in names
+                                if n.lower().endswith((".exe", ".dll")))
+                if not deep:
+                    break
+                below.sort()
+            if deep:
+                first = {}
+                for f in found:
+                    about = os.stat(f)
+                    first.setdefault((about.st_dev, about.st_ino), f)
+                found = list(first.values())
             if not found:
                 raise ValueError(f"{path}: no .exe or .dll in this folder")
             out += found
         else:
             out.append(path)
     return out
+
+
+# The name cargo gives a test's program: the crate's or the test's, and a hash of 16 hex digits. A
+# build script's program can have one too; it is no test, and runs only on the building machine.
+TEST_PROGRAM = re.compile(r"(?!build_script_).+-[0-9a-f]{16}\.exe", re.I)
+
+
+def has_test_program(paths):
+    """Whether one of these files is a program cargo made of tests."""
+    return any(TEST_PROGRAM.fullmatch(os.path.basename(p)) for p in paths)
 
 
 def check(paths, known):
@@ -338,7 +364,17 @@ def main(argv):
                 print(f"{dll}!{fn}" + ("\tdelay-loaded" if delayed else ""))
         return 0
     if command == "check":
-        paths = programs(argv[2:])
+        deep = argv[2] == "--deep"
+        paths = programs(argv[3 if deep else 2:], deep)
+        if not paths:
+            print((__doc__ or "").strip())
+            return 2
+        if deep and not has_test_program(paths):
+            print("--deep found no test program (named <crate>-<16 hex digits>.exe) in: "
+                  f"{', '.join(argv[3:])}. Build the tests first (--all-targets); if they are "
+                  "built, cargo puts or names them another way now: check the right folder, or "
+                  "change TEST_PROGRAM in tools/ci/win7_imports.py.")
+            return 1
         problems = check(paths, load_list())
         for path, name, why in problems:
             print(f"{os.path.basename(path)}: {name}: {why}")

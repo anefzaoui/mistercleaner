@@ -2290,14 +2290,19 @@ dependencies = [
  "mcl-cleaners",
  "mcl-crash",
  "mcl-ipc",
+ "mcl-settings",
  "mcl-sysinfo",
+ "mcl-update",
  "mcl-version",
  "raw-window-handle",
  "serde_json",
  "tempfile",
+ "tokio",
  "tracing",
+ "tracing-subscriber",
  "windows",
  "windows-sys 0.61.2",
+ "winit",
 ]
 
 [[package]]
@@ -2329,6 +2334,7 @@ dependencies = [
  "chrono",
  "crash-handler",
  "getrandom 0.3.4",
+ "mcl-ipc",
  "minidump",
  "minidump-processor",
  "minidump-unwind",
@@ -2365,6 +2371,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

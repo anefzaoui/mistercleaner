@@ -3,13 +3,16 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use super::*;
 use crate::file::{backup_path, generation_path};
+
+mod carry;
+mod newer;
 
 /// Writes only when told to ([`Store::flush`], or the store going).
 const PATIENT: Timing = Timing {
@@ -36,6 +39,15 @@ fn section_in(p: &Path) -> Option<String> {
 
 fn n(k: u32) -> Option<String> {
     Some(format!("section {k}"))
+}
+
+/// `written` has every key of `expected`, with its value. A key added to the settings later is
+/// written too, and is none of the caller's business.
+#[track_caller]
+fn assert_holds(written: &serde_json::Value, expected: &serde_json::Value) {
+    for (key, value) in expected.as_object().unwrap() {
+        assert_eq!(written.get(key), Some(value), "{key} in {written}");
+    }
 }
 
 fn names_in(dir: &Path) -> Vec<String> {
@@ -92,6 +104,8 @@ fn a_first_start_has_the_defaults_and_writes_nothing_until_a_change() {
             set_aside: Vec::new(),
             read_only: false,
             first_start: true,
+            marked_read_only: false,
+            renamed: None,
         }
     );
     drop(s);
@@ -539,25 +553,35 @@ fn unknown_keys_survive_a_save() {
     assert!(s.flush(None));
     drop(s);
     let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
-    assert_eq!(
-        written,
-        serde_json::json!({
+    assert_holds(
+        &written,
+        &serde_json::json!({
             "version": 1,
             "language": "de",
             "check_updates_at_start": false,
-            "last_section": null,
             "a_newer_setting": { "nested": [true, null, 1.5], "name": "x" },
             "another": "kept"
-        })
+        }),
     );
 }
 
 // ---- Crashes mid-write ----
 
-/// The real file system, but a step of the write can fail or never return.
+/// The real file system, but a step of the write can fail, never return or be held.
+#[derive(Default)]
 struct Faulty {
     fail_sync: bool,
+    /// Where a failing flush leaves a folder.
+    in_the_way: Option<PathBuf>,
     die_at_rename: bool,
+    hold_after_rename: Option<Hold>,
+}
+
+/// Says when the new file is in place, then holds the writer until it is told to go on (or the
+/// test is over).
+struct Hold {
+    in_place: mpsc::Sender<()>,
+    go_on: Mutex<mpsc::Receiver<()>>,
 }
 
 impl craft_atomic::AtomicFs for Faulty {
@@ -569,6 +593,10 @@ impl craft_atomic::AtomicFs for Faulty {
         craft_atomic::RealFs.create_new(path, permissions)
     }
     fn sync(&self, file: &std::fs::File) -> io::Result<()> {
+        if let Some(p) = &self.in_the_way {
+            std::fs::create_dir(p)?;
+            std::fs::write(p.join("x"), b"x")?;
+        }
         if self.fail_sync {
             return Err(io::Error::other("the disk went away"));
         }
@@ -579,7 +607,12 @@ impl craft_atomic::AtomicFs for Faulty {
             // The process ends here: nothing after this line runs, no clean-up either.
             panic!("killed before the rename");
         }
-        craft_atomic::RealFs.rename(from, to)
+        craft_atomic::RealFs.rename(from, to)?;
+        if let Some(hold) = &self.hold_after_rename {
+            let _ = hold.in_place.send(());
+            let _ = hold.go_on.lock().unwrap().recv();
+        }
+        Ok(())
     }
     fn hard_link(&self, from: &Path, to: &Path) -> io::Result<()> {
         craft_atomic::RealFs.hard_link(from, to)
@@ -607,7 +640,7 @@ fn a_write_that_fails_midway_keeps_the_last_good_file() {
     let good = std::fs::read(&p).unwrap();
     let faulty = Faulty {
         fail_sync: true,
-        die_at_rename: false,
+        ..Faulty::default()
     };
     let mut s: Store<Settings> = Store::open_on(dir.path(), PATIENT, Box::new(faulty));
     s.edit(|s| s.last_section = n(2)).unwrap();
@@ -640,8 +673,8 @@ fn a_process_killed_mid_write_leaves_the_last_good_file() {
         Some(good.clone()),
         false,
         Box::new(Faulty {
-            fail_sync: false,
             die_at_rename: true,
+            ..Faulty::default()
         }),
     );
     let new = file::encode(&Settings {
@@ -702,12 +735,44 @@ fn changes_settle_before_they_are_written() {
     }
     // Written by itself once quiet, without a flush: the last change, in far fewer writes than
     // changes (one, unless a busy computer held this thread for a whole second between two).
+    // The saver says when it is done: the file shows the change before the write is counted.
     let deadline = Instant::now() + Duration::from_secs(60);
-    while section_in(&p) != n(19) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    assert!(s.saver.wait_until_idle(deadline), "never written");
     assert_eq!(section_in(&p), n(19));
     assert!((1..20).contains(&s.writes()), "{}", s.writes());
+}
+
+/// The file shows a change before the write is counted and its outcome known: the saver doesn't
+/// hold its lock while it writes. So the file can't tell that the saver is done (#123).
+#[test]
+fn a_write_is_counted_after_its_file_is_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join(Settings::FILE);
+    let (in_place, placed) = mpsc::channel();
+    let (let_go, go_on) = mpsc::channel();
+    let held = Faulty {
+        hold_after_rename: Some(Hold {
+            in_place,
+            go_on: Mutex::new(go_on),
+        }),
+        ..Faulty::default()
+    };
+    let at_once = Timing {
+        settle: Duration::ZERO,
+        longest: Duration::ZERO,
+    };
+    let mut s: Store<Settings> = Store::open_on(dir.path(), at_once, Box::new(held));
+    s.edit(|s| s.last_section = n(1)).unwrap();
+    placed.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert_eq!(section_in(&p), n(1), "in place");
+    assert_eq!(s.writes(), 0, "not counted yet");
+    assert_eq!(s.outcome(), None);
+    assert!(!s.saver.wait_until_idle(Instant::now()), "still writing");
+    let_go.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    assert!(s.saver.wait_until_idle(deadline), "never done");
+    assert_eq!(s.writes(), 1);
+    assert_eq!(s.outcome(), Some(Ok(())));
 }
 
 /// Changes that never stop for `settle` are still written, `longest` after the first.

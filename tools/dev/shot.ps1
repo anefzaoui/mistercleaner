@@ -7,10 +7,12 @@
 # the copy would use the installed copy's.
 # Each run gets a data folder of its own (never shared with another run or copy) and puts back
 # every environment variable it sets. -KeepLog keeps the copy's log beside the shot (<Out>.log).
+# -Seed <folder> copies what is in that folder into the copy's data folder before it starts (a
+# settings.json to start with, for example).
 # -Size WxH opens the window at that client size at 100 % (MCL_SIZE: debug and `dev` builds), such as
 # the reference screen's 1008x669 or a larger window, to check how the pages fill it.
 param([Parameter(Mandatory)][string]$Section, [Parameter(Mandatory)][string]$Out,
-  [int]$WaitMs = 2500, [switch]$Release, [switch]$KeepLog, [string]$Size = "")
+  [int]$WaitMs = 2500, [switch]$Release, [switch]$KeepLog, [string]$Size = "", [string]$Seed = "")
 $ErrorActionPreference = "Stop"
 # The window, frame and all, has to stay on the test monitor (1920x1080 at 100 %): a larger one
 # would reach onto the monitors next to it, where people work. Checked before anything is set up.
@@ -20,6 +22,8 @@ if ($Size) {
   if ($wh.Count -ne 2 -or $wh[0] * $z -gt 1880 -or $wh[1] * $z -gt 1000) {
     throw "-Size $Size at zoom $z doesn't fit the test monitor (at most 1880x1000 pixels)"
   }
+  # Below the reference screen a page's content is cut off, and the app ignores such a size.
+  if ($wh[0] -lt 1008 -or $wh[1] -lt 669) { throw "-Size $Size is smaller than the reference screen (1008x669)" }
 }
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $PSScriptRoot "env.ps1")
@@ -52,6 +56,7 @@ public static class MclShot {
 }
 $data = Join-Path ([IO.Path]::GetTempPath()) ("mcl-shot-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory $data | Out-Null
+if ($Seed) { Copy-Item -Path (Join-Path $Seed "*") -Destination $data -Recurse }
 # The variables this run sets, and what they were before it, to put back at the end.
 $saved = @{}
 foreach ($name in "MCL_DATA_DIR", "MCL_POS", "MCL_NO_FOREGROUND", "MCL_SIZE") {
@@ -62,7 +67,8 @@ $env:MCL_DATA_DIR = $data
 # never brought forward by a second launch.
 $env:MCL_POS = "-1900,-1060"
 $env:MCL_NO_FOREGROUND = "1"
-if ($Size) { $env:MCL_SIZE = $Size }
+# Without -Size the default size, whatever the caller had set (an empty value removes it).
+$env:MCL_SIZE = $Size
 $p = $null
 try {
   $p = Start-Process -FilePath $exe -ArgumentList "--section", $Section -PassThru
@@ -80,6 +86,12 @@ try {
   if ($p -and -not $p.HasExited) { $p.CloseMainWindow() | Out-Null; if (-not $p.WaitForExit(3000)) { Stop-Process -Id $p.Id } }
   $log = Join-Path $data "logs\mcl.log"
   if ($KeepLog -and (Test-Path $log)) { Copy-Item -LiteralPath $log -Destination "$Out.log" }
-  Remove-Item -LiteralPath $data -Recurse -Force
+  # The copy's crash monitor keeps the crashes and logs folders open until it ends, just after the
+  # copy: wait for it (10 s at most), then remove the data folder. Still held then: that's an error.
+  for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath $data); $i++) {
+    Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $data) { Start-Sleep -Milliseconds 250 }
+  }
+  if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data -Recurse -Force }
   foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], "Process") }
 }

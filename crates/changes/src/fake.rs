@@ -15,6 +15,7 @@ use crate::model::{
     NamedValue, PackageId, PackageInfo, PathInfo, RegKey, RegRoot, RegTree, RegValue, RegView,
     StartType, fold,
 };
+use crate::progress::{CancelledPoint, NoRestorePoint, RestorePointResult, RunProgress, RunStage};
 use crate::protect::{absolute, normal, within};
 use crate::system::{ErrorKind, FileId, KeyInfo, RestorePoint, SysError, SysResult, System};
 
@@ -31,6 +32,7 @@ pub enum Op {
     ImportKey,
     Move,
     DeleteTree,
+    DeleteFolder,
     SetService,
     SetTask,
     RemovePackage,
@@ -99,6 +101,8 @@ struct FakeState {
     tasks: BTreeMap<String, bool>,
     packages: BTreeMap<String, PackageInfo>,
     restore_points: Vec<String>,
+    /// What became of a restore point cancelled while it was asked for.
+    cancelled_point: CancelledPoint,
     /// Folders other accounts could write (normal form): [`System::secure_dir`] refuses them.
     insecure: Vec<String>,
     /// Folders [`System::secure_dir`] holds open (normal form): no one can take them away or
@@ -109,6 +113,10 @@ struct FakeState {
     /// Folders (normal form) on a file system without stable file ids (FAT, exFAT, a share).
     no_ids: Vec<String>,
     now_ms: u64,
+    /// The account Mister Cleaner runs as, when it isn't [`SID`].
+    account: Option<String>,
+    /// What [`System::raised`] says.
+    raised: bool,
     /// 32-bit Windows: the registry has one view ([`FakeSystem::one_registry_view`]).
     one_view: bool,
     failures: Vec<Failure>,
@@ -308,6 +316,19 @@ impl FakeSystem {
     }
 
     // ---- Setting the scene ----
+
+    /// Another account starts Mister Cleaner from now on: its registry is `HKU\\<sid>`. (The
+    /// scene's own `HKCU` stays [`SID`]'s.)
+    pub fn run_as(&self, sid: &str) {
+        self.ensure_key(&RegKey::new(RegRoot::Users, &format!(r"{sid}\Software")));
+        self.state.borrow_mut().account = Some(sid.to_owned());
+    }
+
+    /// Mister Cleaner has more rights than the account's other programs from now on
+    /// ([`System::raised`]).
+    pub fn raise(&self) {
+        self.state.borrow_mut().raised = true;
+    }
 
     /// 32-bit Windows: the registry has one view, a 32-bit view's key is the native one.
     pub fn one_registry_view(&self) {
@@ -731,6 +752,12 @@ impl FakeSystem {
         self.state.borrow().packages.contains_key(&package_id(id))
     }
 
+    /// What the next restore point cancelled while it is asked for is said to have become
+    /// (from the start: not asked for).
+    pub fn cancelled_point(&self, point: CancelledPoint) {
+        self.state.borrow_mut().cancelled_point = point;
+    }
+
     pub fn restore_points(&self) -> Vec<String> {
         self.state.borrow().restore_points.clone()
     }
@@ -882,7 +909,8 @@ impl System for FakeSystem {
     }
 
     fn user_sid(&self) -> SysResult<String> {
-        Ok(SID.to_owned())
+        let account = self.state.borrow().account.clone();
+        Ok(account.unwrap_or_else(|| SID.to_owned()))
     }
 
     fn two_registry_views(&self) -> SysResult<bool> {
@@ -1028,6 +1056,15 @@ impl System for FakeSystem {
         put(self, key, tree)?;
         self.did(Op::ImportKey);
         Ok(())
+    }
+
+    fn raised(&self) -> SysResult<bool> {
+        Ok(self.state.borrow().raised)
+    }
+
+    fn own_dir(&mut self, path: &Path) -> SysResult<()> {
+        // What is refused is the same here: a link on the way, other accounts that can write it.
+        self.secure_dir(path)
     }
 
     fn secure_dir(&mut self, path: &Path) -> SysResult<()> {
@@ -1295,6 +1332,21 @@ impl System for FakeSystem {
         Ok(())
     }
 
+    fn delete_empty_folder(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+        self.check(Op::DeleteFolder).map_err(|f| f.error)?;
+        if !self.folder_is_empty(path, expected)? {
+            return Err(SysError::new(ErrorKind::AlreadyExists, "not empty").with_code(145));
+        }
+        let key = self.key(path);
+        self.state.borrow_mut().files.remove(&key);
+        self.did(Op::DeleteFolder);
+        Ok(())
+    }
+
+    fn has_held_security(&self, path: &Path, expected: FileId) -> SysResult<bool> {
+        Ok(self.file_security(path, expected)? == crate::system::HELD_SECURITY)
+    }
+
     fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
         if let Some(e) = invalid_path(path) {
             return Err(e);
@@ -1386,8 +1438,18 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint> {
+    fn create_restore_point(
+        &mut self,
+        description: &str,
+        progress: &RunProgress,
+    ) -> RestorePointResult {
+        progress.at(RunStage::Asking);
         self.check(Op::RestorePoint).map_err(|f| f.error)?;
+        if progress.is_cancelled() {
+            return Err(NoRestorePoint::Cancelled(
+                self.state.borrow().cancelled_point,
+            ));
+        }
         let sequence = {
             let mut st = self.state.borrow_mut();
             st.restore_points.push(description.to_owned());

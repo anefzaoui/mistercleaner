@@ -1,4 +1,5 @@
 use super::*;
+use std::os::windows::io::AsHandle;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::sync::Mutex;
@@ -67,18 +68,18 @@ struct Monitor {
 /// A monitor watching this test's process as the app's: it hears its messages, and refuses its
 /// dumps (never of the monitor's own process).
 fn monitor(dir: &Path) -> Monitor {
-    monitor_of(dir, std::process::id())
+    monitor_of(dir, std::process::id(), None)
 }
 
-/// A monitor watching the app `app`, another process, whose dumps it writes.
-fn monitor_of(dir: &Path, app: u32) -> Monitor {
+/// A monitor watching the app `app`, another process held as `held`, whose dumps it writes.
+fn monitor_of(dir: &Path, app: u32, held: Option<OwnedHandle>) -> Monitor {
     let heard = Arc::new(Mutex::new(Heard::default()));
     let key = new_key().unwrap();
     let (told, port) = mpsc::channel();
     let served = {
         let handler = Box::new(Record(heard.clone(), dir.to_path_buf()));
         std::thread::spawn(move || {
-            serve(key, app, handler, move |p| {
+            serve(key, app, held, handler, move |p| {
                 told.send(p).map_err(io::Error::other)
             })
         })
@@ -371,7 +372,11 @@ fn a_dump_of_the_app_is_written() {
         .spawn()
         .expect("the app's process starts");
     let app_id = app.id();
-    let m = monitor_of(dir.path(), app_id);
+    let m = monitor_of(
+        dir.path(),
+        app_id,
+        app.as_handle().try_clone_to_owned().ok(),
+    );
     let mut told = app.stdin.take().unwrap();
     told.write_all((key_line(&m.key) + &port_line(m.port)).as_bytes())
         .unwrap();
@@ -420,7 +425,7 @@ fn dumped_process(dump: &Path) -> Option<u32> {
 fn the_connection_lives_on_after_a_dump() {
     let dir = tempfile::tempdir().unwrap();
     let child = crate::test_child::Idle::start();
-    let m = monitor_of(dir.path(), child.id());
+    let m = monitor_of(dir.path(), child.id(), child.held());
     let app = m.client();
     app.request_dump(&context(child.id())).unwrap();
     app.send_message(7, b"after the first dump").unwrap();
@@ -516,6 +521,81 @@ fn too_many_silent_connections_are_closed_at_once() {
     m.ended();
 }
 
+/// The hello has one time limit, not one for each piece of it: a connection that sends a byte
+/// now and then is closed when the limit is up, and its place is free for the app.
+#[test]
+fn a_hello_sent_a_byte_at_a_time_is_closed_at_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = monitor(dir.path());
+    let slow = TcpStream::connect((Ipv4Addr::LOCALHOST, m.port)).unwrap();
+    slow.set_read_timeout(Some(HELLO_WITHIN / 6)).unwrap();
+    let started = Instant::now();
+    // The first bytes are right, so only the time can close it.
+    let mut hello = MAGIC.iter().copied().chain(std::iter::repeat(0));
+    let closed = loop {
+        let _ = (&slow).write_all(&[hello.next().unwrap()]);
+        match (&slow).read(&mut [0u8; 1]) {
+            Err(e) if [io::ErrorKind::WouldBlock, io::ErrorKind::TimedOut].contains(&e.kind()) => {}
+            _ => break started.elapsed(),
+        }
+        if started.elapsed() > HELLO_WITHIN * 3 {
+            break started.elapsed();
+        }
+    };
+    assert!(closed < HELLO_WITHIN * 2, "held its place for {closed:?}");
+    let app = m.client();
+    app.ping().unwrap();
+    drop((slow, app));
+    m.ended();
+}
+
+/// The app's side has the same one limit: a listener that answers a byte now and then doesn't keep
+/// the app waiting past it.
+#[test]
+fn an_answer_sent_a_byte_at_a_time_is_given_up_at_the_limit() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let slow = std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        s.read_exact(&mut [0u8; MAGIC.len() + KEY]).unwrap();
+        let limit = Instant::now() + HELLO_WITHIN * 3;
+        // Until the app has gone (its end closed: the send fails), or long past its limit.
+        while Instant::now() < limit && s.write_all(&[0]).is_ok() {
+            std::thread::sleep(HELLO_WITHIN / 6);
+        }
+    });
+    let started = Instant::now();
+    let e = Client::connect(port, &new_key().unwrap())
+        .err()
+        .expect("connected to a listener that never answered");
+    let waited = started.elapsed();
+    assert!(waited < HELLO_WITHIN * 2, "waited {waited:?}: {e}");
+    assert!(
+        [io::ErrorKind::WouldBlock, io::ErrorKind::TimedOut].contains(&e.kind()),
+        "{e:?}"
+    );
+    slow.join().unwrap();
+}
+
+/// A dump whose exception can't be read in the app's memory fails the same way every time: it is
+/// said at once, not after more tries.
+#[test]
+fn a_dump_with_an_unreadable_exception_isnt_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = crate::test_child::Idle::start();
+    let m = monitor_of(dir.path(), child.id(), child.held());
+    let app = m.client();
+    let mut context = context(child.id());
+    // The first page is never anyone's memory.
+    context.exception_pointers = std::ptr::without_provenance(0x10);
+    app.request_dump(&context).unwrap();
+    let failed = m.heard.lock().unwrap().failed.clone();
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(!failed[0].contains("tries"), "{failed:?}");
+    drop(app);
+    m.ended();
+}
+
 /// A message larger than the app ever sends closes its connection before anything is allocated
 /// for it; the app's side refuses to send one.
 #[test]
@@ -548,14 +628,18 @@ fn a_dump_the_app_changed_under_is_tried_again() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("dump.dmp");
     let mut calls = 0;
-    let file = tried(File::create(&path).unwrap(), |f| {
-        calls += 1;
-        if calls == 1 {
-            f.write_all(b"the first try's half dump")?;
-            return Err(io::Error::from_raw_os_error(DUMP_BAD_LENGTH));
-        }
-        f.write_all(b"the dump")
-    })
+    let file = tried(
+        File::create(&path).unwrap(),
+        |f| {
+            calls += 1;
+            if calls == 1 {
+                f.write_all(b"the first try's half dump")?;
+                return Err(io::Error::from_raw_os_error(DUMP_BAD_LENGTH));
+            }
+            f.write_all(b"the dump")
+        },
+        |_| None,
+    )
     .unwrap();
     drop(file);
     assert_eq!(calls, 2);
@@ -568,13 +652,98 @@ fn a_dump_the_app_changed_under_is_tried_again() {
 fn a_dump_that_keeps_failing_is_given_up() {
     let dir = tempfile::tempdir().unwrap();
     let mut calls = 0;
-    let e = tried(File::create(dir.path().join("dump.dmp")).unwrap(), |_| {
-        calls += 1;
-        Err(io::Error::from_raw_os_error(DUMP_BAD_LENGTH))
-    })
+    let e = tried(
+        File::create(dir.path().join("dump.dmp")).unwrap(),
+        |_| {
+            calls += 1;
+            Err(io::Error::from_raw_os_error(DUMP_BAD_LENGTH))
+        },
+        |_| None,
+    )
     .unwrap_err();
     assert_eq!(calls, DUMP_TRIES);
-    assert!(e.ends_with(&format!("(after {DUMP_TRIES} tries)")), "{e}");
+    // The code, not Windows' words for it, which are in the computer's language.
+    assert_eq!(
+        e,
+        format!("Windows error 0x80070018 (after {DUMP_TRIES} tries)")
+    );
+}
+
+/// What a report says of an error: Windows' code for it, never its words, which are in the computer's
+/// language; the reasons written here are said as they are.
+#[test]
+fn a_windows_error_is_told_by_its_code() {
+    let told = |code| super::told(&io::Error::from_raw_os_error(code));
+    assert_eq!(told(5), "Windows error 5");
+    assert_eq!(told(DUMP_BAD_LENGTH), "Windows error 0x80070018");
+    assert_eq!(super::told(&io::Error::other("our words")), "our words");
+}
+
+/// A dump is tried again only while the app's connection is open: an app that left meanwhile (the
+/// person ended it) is not dumped again.
+#[test]
+fn a_dump_isnt_tried_again_once_the_app_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let app = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    assert!(open(&stream), "a silent app is still there");
+    (&app).write_all(b"x").unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    stream.peek(&mut [0u8; 1]).unwrap();
+    assert!(open(&stream), "an app that said more is still there");
+    (&stream).read_exact(&mut [0u8; 1]).unwrap();
+    let mut app = Some(app);
+    let mut calls = 0;
+    let e = tried(
+        File::create(dir.path().join("dump.dmp")).unwrap(),
+        |_| {
+            calls += 1;
+            if calls == 2 {
+                drop(app.take());
+                // Its end has arrived once a read says so.
+                assert_eq!(stream.peek(&mut [0u8; 1]).unwrap(), 0);
+            }
+            Err(io::Error::from_raw_os_error(DUMP_BAD_LENGTH))
+        },
+        |_| (!open(&stream)).then_some("the app is gone"),
+    )
+    .unwrap_err();
+    assert_eq!(calls, 2);
+    assert!(e.ends_with("(the app is gone)"), "{e}");
+}
+
+/// The dump itself ([`write_dump`]) asks whether the app is still connected before another try: one
+/// that fails for a reason worth another (here its exception can't be read, every time) is given up
+/// because the app is gone, once it is.
+#[test]
+fn the_dump_is_given_up_once_the_app_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = crate::test_child::Idle::start();
+    let held = child.held().unwrap();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let app = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    let request = DumpRequest {
+        // The first page is never anyone's memory.
+        exception_pointers: 0x10,
+        process_id: child.id(),
+        thread_id: 0,
+        exception_code: 0,
+    };
+    let why = |name: &str| {
+        let file = File::create(dir.path().join(name)).unwrap();
+        write_dump(&request, &held, &stream, file).expect_err("a dump was written")
+    };
+    let connected = why("connected.dmp");
+    assert!(!connected.contains("the app is gone"), "{connected}");
+    drop(app);
+    // Its end has arrived once a read says so.
+    assert_eq!(stream.peek(&mut [0u8; 1]).unwrap(), 0);
+    let gone = why("gone.dmp");
+    assert!(gone.ends_with("(the app is gone)"), "{gone}");
 }
 
 /// Any other failure (the app's process can't be opened, the disk is full) is the dump's at once:
@@ -583,11 +752,15 @@ fn a_dump_that_keeps_failing_is_given_up() {
 fn a_dump_that_failed_for_another_reason_isnt_tried_again() {
     let dir = tempfile::tempdir().unwrap();
     let mut calls = 0;
-    let e = tried(File::create(dir.path().join("dump.dmp")).unwrap(), |_| {
-        calls += 1;
-        // ERROR_ACCESS_DENIED.
-        Err(io::Error::from_raw_os_error(5))
-    })
+    let e = tried(
+        File::create(dir.path().join("dump.dmp")).unwrap(),
+        |_| {
+            calls += 1;
+            // ERROR_ACCESS_DENIED.
+            Err(io::Error::from_raw_os_error(5))
+        },
+        |_| None,
+    )
     .unwrap_err();
     assert_eq!(calls, 1);
     assert!(!e.contains("tries"), "{e}");

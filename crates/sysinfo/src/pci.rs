@@ -149,6 +149,31 @@ pub fn link_text(d: &Device) -> Option<String> {
     }
 }
 
+/// What a device's link carries now, in GB/s each way (after the encoding's share), for sorting;
+/// none when it isn't PCI Express or Windows doesn't say.
+pub fn link_rate(d: &Device) -> Option<f64> {
+    let (speed, width) = d.link?;
+    let lane = match speed {
+        1 => 0.25,
+        2 => 0.5,
+        3 => 0.985,
+        4 => 1.969,
+        5 => 3.938,
+        6 => 7.563,
+        7 => 15.125,
+        _ => return None,
+    };
+    Some(lane * f64::from(width.min(64)))
+}
+
+/// A place on the PCI buses (segment, bus, device, function) as one number, for sorting.
+pub fn location_key(seg: u32, bus: u32, dev: u32, func: u32) -> f64 {
+    f64::from(seg) * 2f64.powi(24)
+        + f64::from(bus) * 256.0
+        + f64::from(dev.min(31)) * 8.0
+        + f64::from(func.min(7))
+}
+
 /// The PCI-SIG's name of a class code (base class and subclass; the interface where it tells
 /// something people know, such as a USB controller's version).
 pub fn class_name(base: u8, sub: u8, prog: Option<u8>) -> &'static str {

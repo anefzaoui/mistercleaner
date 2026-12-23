@@ -10,6 +10,7 @@
 //! - `loopback`: the two over 127.0.0.1, each proving itself with a key only they hold.
 //! - `protocol`: what the app tells its monitor.
 //! - `analyze`: a dump made readable (stacks with function, file and line).
+//! - `dumpfile`: a dump's file, never under its `.dmp` name before it is whole.
 //! - `report`: the report's text, the problem's signature and a freeze's verdict.
 //! - `symbols`: where a release's symbols are kept, and its symbols zip unpacked there.
 //! - `logs`: the log Mister Cleaner keeps in release builds too, and its last lines.
@@ -23,11 +24,13 @@ pub mod analyze;
 // and reports (mcl-symbolicate) works anywhere.
 #[cfg(windows)]
 pub mod client;
+pub mod dumpfile;
 pub mod logs;
 #[cfg(windows)]
 pub mod loopback;
 #[cfg(windows)]
 pub mod monitor;
+mod place;
 pub mod protocol;
 pub mod report;
 pub mod symbols;
@@ -68,6 +71,8 @@ impl MonitorArgs {
 /// lock then deadlocks the whole run.
 #[cfg(all(test, windows))]
 pub(crate) mod test_child {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::windows::io::{AsHandle, OwnedHandle};
     use std::os::windows::process::CommandExt;
     use std::process::{Child, Command, Stdio};
     use std::time::Duration;
@@ -75,22 +80,53 @@ pub(crate) mod test_child {
     /// The child, ended when dropped.
     pub(crate) struct Idle(Child);
 
+    /// What the child writes once it runs.
+    const READY: &str = "idle child runs";
+
     impl Idle {
+        /// The child, once it says it runs. Before that it stands for no app: Windows makes a
+        /// process first and sets it up later, on the process's own thread, and until its list of
+        /// modules is there no dump of it can be written, however often it is tried (on a busy
+        /// computer that lasted longer than ten tries, #100). An app that asks for its dump runs.
         pub(crate) fn start() -> Idle {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             let child = Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "tests::idle_child", "--ignored", "-q"])
                 .stdin(Stdio::piped())
-                .stdout(Stdio::null())
+                .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
                 .expect("the idle child");
-            Idle(child)
+            // Held from here on: a child that never says it runs is ended too.
+            let mut idle = Idle(child);
+            let mut out = BufReader::new(idle.0.stdout.take().expect("piped"));
+            let (told, ready) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                while line.trim_end() != READY {
+                    line.clear();
+                    if !matches!(out.read_line(&mut line), Ok(n) if n > 0) {
+                        return;
+                    }
+                }
+                let _ = told.send(out);
+            });
+            let out = ready
+                .recv_timeout(Duration::from_secs(60))
+                .expect("the idle child never said it runs");
+            // Its output stays open, so that it can still write to it.
+            idle.0.stdout = Some(out.into_inner());
+            idle
         }
 
         pub(crate) fn id(&self) -> u32 {
             self.0.id()
+        }
+
+        /// Its process, held as the monitor holds the app's.
+        pub(crate) fn held(&self) -> Option<OwnedHandle> {
+            self.0.as_handle().try_clone_to_owned().ok()
         }
     }
 
@@ -102,8 +138,12 @@ pub(crate) mod test_child {
         }
     }
 
-    /// The child's side: wait until its standard input closes, a minute at most.
+    /// The child's side: say it runs, then wait until its standard input closes, a minute at most.
     pub(crate) fn idle() {
+        // Straight to the output: the test harness keeps what `println!` writes.
+        let mut out = std::io::stdout();
+        let _ = out.write_all(format!("{READY}\n").as_bytes());
+        let _ = out.flush();
         let (done, wait) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut buf = [0u8; 16];

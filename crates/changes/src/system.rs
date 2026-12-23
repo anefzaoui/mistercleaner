@@ -20,9 +20,11 @@
 //!    return) in [`SysError::code`], and a [`SysError::kind`] the engine decides by. Their
 //!    [`SysError::detail`] may name the target for the person reading the result; the engine
 //!    never logs it.
-//! 5. **No elevation of its own.** Mister Cleaner always runs as administrator; an
-//!    implementation never starts another process to get more rights (no `TrustedInstaller`, no
-//!    taking ownership): access denied is an answer, [`ErrorKind::AccessDenied`].
+//! 5. **No elevation of its own.** The engine works with the rights its process has. Mister
+//!    Cleaner starts with the person's own; the changes that need an administrator are made by an
+//!    engine in a process started for them ([`crate::Side`]). An implementation never gets itself
+//!    more rights (no `TrustedInstaller`, no taking ownership): access denied is an answer,
+//!    [`ErrorKind::AccessDenied`].
 //! 6. **Links are never followed to the target of a change.** Every path a mutating method
 //!    acts on is opened without following a link (`FILE_FLAG_OPEN_REPARSE_POINT`). Every
 //!    registry key, read or written, is opened one part at a time from its hive, each part
@@ -80,6 +82,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::model::{PackageId, PackageInfo, PathInfo, RegKey, RegTree, RegValue, StartType};
+use crate::progress::{RestorePointResult, RunProgress};
 
 /// What kind of failure, as the engine decides by it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -279,8 +282,8 @@ pub trait System {
 
     /// Makes sure the engine's own folder (the journal and the holding area) can be written only
     /// by administrators, and stays where it is, before the engine reads anything in it.
-    /// Mister Cleaner runs elevated and acts on what the journal says (an undo moves files, a
-    /// purge deletes them), so a folder a standard program could write, or swap, would let it
+    /// This engine's process runs elevated and acts on what the journal says (an undo moves files,
+    /// a purge deletes them), so a folder a standard program could write, or swap, would let it
     /// steer those. An implementation:
     ///
     /// 1. Walks from the volume's root to `path`, opening each folder relative to the one above
@@ -306,6 +309,16 @@ pub trait System {
     ///    by path in the folder (the journal, the key exports, the batch folders) reach only
     ///    what it made.
     fn secure_dir(&mut self, path: &Path) -> SysResult<()>;
+
+    /// The same for the folder of the person's own engine ([`crate::Side::Person`]), which their
+    /// other programs can write as they can everything of theirs: made where it is missing, no
+    /// link on its way, owned by the account, not writable by other people, and held open.
+    fn own_dir(&mut self, path: &Path) -> SysResult<()>;
+
+    /// Whether this process has more rights than the account's other programs: started as
+    /// administrator by an account that also has programs that aren't. When that can't be told,
+    /// `true`.
+    fn raised(&self) -> SysResult<bool>;
 
     /// The file or folder at this exact path (not following a final link); `Ok(None)` when
     /// missing.
@@ -366,6 +379,10 @@ pub trait System {
     /// identity and goes by handle, and an undo moves only the top item back.
     fn set_file_security(&mut self, path: &Path, expected: FileId, sddl: &str) -> SysResult<()>;
 
+    /// Whether a file's or folder's security descriptor is [`HELD_SECURITY`], however the system
+    /// spells it when it is read. Checked as [`System::file_security`] does.
+    fn has_held_security(&self, path: &Path, expected: FileId) -> SysResult<bool>;
+
     /// Moves the file or folder at `from` (with everything in it) to `to`, which must not exist,
     /// creating the folders between `to` and the folder `into` names. Both ends must be the
     /// ones the engine checked:
@@ -418,6 +435,12 @@ pub trait System {
     ///
     /// May stop partway (an item in use); the next purge goes on.
     fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()>;
+
+    /// Deletes a held folder for good, itself and nothing in it: [`ErrorKind::AlreadyExists`],
+    /// nothing deleted, when something is in it. The deletion says so, not a look before it (a
+    /// program with the folder open can make a file in it at any moment). Opened and checked as
+    /// [`System::delete_tree`] does.
+    fn delete_empty_folder(&mut self, path: &Path, expected: FileId) -> SysResult<()>;
 
     /// Copies a file's content, attributes and times to `to`, which must not exist (folders
     /// above it are created): the copy a truncation keeps. `from` is opened by handle and
@@ -482,7 +505,9 @@ pub trait System {
     /// services System Restore calls back (`CoInitializeSecurity`, one setting for a whole
     /// process; without it Windows 10 numbers a point it never makes), so the app asks a helper
     /// copy of itself (`--restore-point`, no window). System Restore off is
-    /// [`ErrorKind::Disabled`].
+    /// [`ErrorKind::Disabled`]. The app never ends a helper that has asked Windows, and the helper
+    /// stays for its point even when the caller's process is gone: Windows would drop the point
+    /// otherwise, and may have deleted the oldest one for it.
     ///
     /// An implementation never reports a point it didn't make: a point counts only when System
     /// Restore lists it, new, with its description. Windows 8 and later make at most one restore
@@ -491,8 +516,25 @@ pub trait System {
     /// says otherwise): Windows answers a second request that day with the number of a point
     /// already listed, reported as skipped, [`ErrorKind::Other`] with "restore point skipped:
     /// Windows allows one a day". A new number that System Restore still hasn't listed after
-    /// a few minutes is [`ErrorKind::Other`] with "Windows didn't list the restore point in
-    /// time". Either way the caller decides. What the person is told: the restore point is an
-    /// extra; the engine's journal and its exact undo are the way back either way.
-    fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint>;
+    /// ten minutes is [`ErrorKind::Other`] with "Windows didn't list the restore point in time"
+    /// and the number. [`ErrorKind::InUse`] says that Windows wasn't asked, as an earlier point may
+    /// not be finished yet, and nothing else. The call blocks all that time on a slow disk: at the
+    /// very most, with everything as slow as it is waited for, about fifty minutes. Either way the caller
+    /// decides. What the person is told: the restore point is an extra; the engine's journal and
+    /// its exact undo are the way back either way.
+    ///
+    /// It says how far it is in `progress` ([`Asking`](crate::RunStage::Asking),
+    /// [`Making`](crate::RunStage::Making), [`Listing`](crate::RunStage::Listing)) and looks there for a Cancel at every step, returning within about
+    /// a second of one with what is known of the point ([`CancelledPoint`](crate::CancelledPoint)). A point Windows is
+    /// already making is never cut: the helper, which nobody waits for, lets Windows finish it,
+    /// then tries to remove it (`SRRemoveRestorePoint`). Only the point this call
+    /// made is ever removed: its number was listed neither before the call nor right before Windows
+    /// was asked (within Windows' daily limit the number it answers is an older point's), and it is
+    /// listed with this description. It stays when Windows deleted an older point to make room for
+    /// it: a Cancel never leaves fewer ways back than there were.
+    fn create_restore_point(
+        &mut self,
+        description: &str,
+        progress: &RunProgress,
+    ) -> RestorePointResult;
 }

@@ -3,7 +3,9 @@
 //! and lets people take the facts away: a copy button on each row (on hover), on each section
 //! and for the page; a mouse selection across rows and sections; Ctrl+A and Ctrl+C; a context
 //! menu (copy the value, the row, the section, the page; select all); hover explanations of
-//! technical terms; and a switch that hides identifying details from copies.
+//! technical terms; and a switch that hides identifying details from copies. A table sorts by a
+//! click on a column's header (#111, facts/sorting.rs); the page is then laid out, selected and
+//! copied in the order shown.
 //!
 //! Text is egui's (the app's Segoe UI at 12 px, as its buttons and headings), so it can be
 //! measured to the character for selection, and it stays sharp at every display scale. The
@@ -20,11 +22,15 @@ use egui::{
     Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use mcl_sysinfo::copy::{self, Piece};
+use mcl_sysinfo::order::{Orders, Picked};
 use mcl_sysinfo::select::{Caret, Selection};
 use mcl_sysinfo::{ChipState, Item, Page};
 
+use crate::list;
 use crate::theme;
 use crate::widgets::{self as w, bold, font};
+
+mod sorting;
 
 const PAD: f32 = 16.0;
 /// The page's title band, above the scrolled sections.
@@ -45,6 +51,9 @@ const ICON_ROOM: f32 = 22.0;
 const BAR_W: f32 = 120.0;
 const BAR_H: f32 = 8.0;
 const BAR_ROOM: f32 = BAR_W + 16.0;
+/// A small graph's height (it is as wide as a bar), and how many values fill it.
+const TREND_H: f32 = 16.0;
+const TREND_N: usize = 60;
 /// What a table cell without a fact shows.
 const DASH: &str = "\u{2014}";
 
@@ -54,8 +63,11 @@ pub struct View {
     /// How many pieces of text the page had last frame.
     pieces: usize,
     scroll: f32,
-    folded: HashSet<(String, usize)>,
-    sel: Option<Selection>,
+    /// Sections folded or opened by the user, against how they start ([`fold_key`]).
+    folded: HashSet<(String, String)>,
+    /// The selected text; it stays on its rows when a table is sorted another way.
+    sel: Option<Picked>,
+    sorts: sorting::Sorts,
     dragging: bool,
     menu: Option<Menu>,
     /// "Copied" and when it was said (seconds of egui's clock).
@@ -74,6 +86,7 @@ impl Default for View {
             scroll: 0.0,
             folded: HashSet::new(),
             sel: None,
+            sorts: sorting::Sorts::default(),
             dragging: false,
             menu: None,
             flash: None,
@@ -84,11 +97,12 @@ impl Default for View {
     }
 }
 
-/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied,mask,gap` and
+/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied,mask,gap,open` and
 /// `MCL_FACTS_SCROLL=<points>` in debug builds or with the `dev` feature): a test copy is never
 /// given real mouse or keyboard input, so these show what a click, a drag, a hover or the wheel
 /// would. `mask` draws every identifying value as a copy with the switch on has it, for shots
-/// that are published.
+/// that are published; `storage` gives the Storage page a made-up PC's drives
+/// (pages/storage_demo.rs).
 #[derive(Default, Clone)]
 struct Demo {
     scroll: Option<f32>,
@@ -98,6 +112,8 @@ struct Demo {
     hint: bool,
     copied: bool,
     mask: bool,
+    /// Every section open, those that start folded too.
+    open: bool,
     /// A table row's first cell without a fact, hovered: its reason shows.
     gap: bool,
     applied: HashSet<String>,
@@ -120,6 +136,7 @@ impl Demo {
             hint: has("hint"),
             copied: has("copied"),
             mask: has("mask"),
+            open: has("open"),
             gap: has("gap"),
             applied: HashSet::new(),
         }
@@ -129,9 +146,10 @@ impl Demo {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Target {
     /// A row, chip list or table row: the piece under the pointer (if any), its item, and the
-    /// table row.
+    /// table row, both by their place in the page's own order: the row may move while the menu
+    /// is open.
     Item {
-        piece: Option<usize>,
+        piece: Option<Piece>,
         s: usize,
         i: usize,
         row: Option<usize>,
@@ -176,11 +194,11 @@ enum HotKind {
         /// Its cells without a fact, with the reason each gives on hover.
         gaps: Vec<(Rect, String)>,
     },
-    /// A table's column heading: its own hit area (one per column: the hot's rect), by its
-    /// table (item `i`).
-    Column {
+    /// A table (item `i`), before its rows: its headers' cells, and its first title's piece.
+    Table {
         i: usize,
-        hint: Option<String>,
+        cells: Vec<Rect>,
+        titles: usize,
     },
 }
 
@@ -202,6 +220,8 @@ enum Paint {
     HintMark(Pos2),
     /// A share of a whole (a disk's used space, memory in use, a load), after a value.
     Bar(Rect, f32),
+    /// The last minute's values, after a value: each a share of the highest.
+    Trend(Rect, Vec<f32>),
 }
 
 struct Layout {
@@ -221,8 +241,22 @@ fn piece_index(page: &Page) -> HashMap<Piece, usize> {
         .collect()
 }
 
-/// Lays the page out for a scrolled area `width` wide.
-fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> Layout {
+/// What a section's folding is remembered by: its own key, which stays with it when sections
+/// come and go, else its place on the page.
+fn fold_key(page: &Page, s: usize) -> (String, String) {
+    let key = page.sections[s].key.clone();
+    (page.id.clone(), key.unwrap_or_else(|| format!("#{s}")))
+}
+
+/// Lays the page out for a scrolled area `width` wide; `sorted` gives the column a table (its
+/// section and item) is sorted by.
+fn layout(
+    ui: &Ui,
+    page: &Page,
+    width: f32,
+    folded: &dyn Fn(usize) -> bool,
+    sorted: &dyn Fn(usize, usize) -> Option<usize>,
+) -> Layout {
     let t = theme::get();
     let idx = piece_index(page);
     let p = ui.painter();
@@ -258,11 +292,14 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
         l.paints
             .push(Paint::Arrow(pos2(x0 + 14.0, y + CARD_HEAD / 2.0), open));
         let mut tx = x0 + 26.0;
-        if let Some(icon) = &sec.icon {
-            l.paints.push(Paint::Icon(
-                Rect::from_min_size(pos2(tx, y + 7.0), vec2(16.0, 16.0)),
-                icon.clone(),
-            ));
+        let at = Rect::from_min_size(pos2(tx, y + 7.0), vec2(16.0, 16.0));
+        let icon = match (&sec.item_icon, &sec.icon) {
+            (Some(key), _) => Some(Paint::ItemIcon(at, key.clone())),
+            (None, Some(id)) => Some(Paint::Icon(at, id.clone())),
+            (None, None) => None,
+        };
+        if let Some(icon) = icon {
+            l.paints.push(icon);
             tx += 22.0;
         }
         let g = p.layout_no_wrap(sec.title.clone(), bold(TEXT_PX), t.text);
@@ -299,7 +336,8 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                         // A listed item's own icon goes before its value.
                         let ix = if r.icon.is_some() { ICON_ROOM } else { 0.0 };
                         // A share's bar follows its value.
-                        let bx = if r.bar.is_some() { BAR_ROOM } else { 0.0 };
+                        let share = r.bar.is_some() || !r.trend.is_empty();
+                        let bx = if share { BAR_ROOM } else { 0.0 };
                         let vg = p.layout(
                             r.value.clone(),
                             font(TEXT_PX),
@@ -326,6 +364,18 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                                     vec2(16.0, 16.0),
                                 ),
                                 key.clone(),
+                            ));
+                        }
+                        if !r.trend.is_empty() {
+                            l.paints.push(Paint::Trend(
+                                Rect::from_min_size(
+                                    pos2(
+                                        (vx + ix + vg.size().x + 12.0).round(),
+                                        (y + (ROW_H - TREND_H) / 2.0).round(),
+                                    ),
+                                    vec2(BAR_W, TREND_H),
+                                ),
+                                r.trend.clone(),
                             ));
                         }
                         if let Some(share) = r.bar {
@@ -498,6 +548,7 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                                 ));
                             }
                         }
+                        let sorted_by = sorted(s, i);
                         // Places a row's text; `whole` gives a stand-in's piece its own length.
                         let mut place = |row: usize,
                                          gs: &[Arc<Galley>],
@@ -513,6 +564,13 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                                 } else {
                                     cx + 10.0
                                 };
+                                // The sorted title leaves room for its chevron.
+                                let gx = if row == 0 && sorted_by == Some(c) {
+                                    let end = (cx + widths[c]).min(right);
+                                    gx.min(end - list::CHEVRON_ROOM - g.size().x)
+                                } else {
+                                    gx
+                                };
                                 l.runs.push(Run {
                                     piece: idx[&Piece::Cell(s, i, row, c)],
                                     pos: pos2(gx.round(), (top + (h - g.size().y) / 2.0).round()),
@@ -524,17 +582,26 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                         };
                         place(0, &heads, &|_| None, y, 24.0);
                         let mut cx = tx;
-                        for (c, col) in tb.columns.iter().enumerate() {
-                            l.hots.push(Hot {
-                                s,
-                                rect: Rect::from_min_size(pos2(cx, y), vec2(widths[c], 24.0)),
-                                kind: HotKind::Column {
-                                    i,
-                                    hint: col.hint.clone(),
-                                },
-                            });
-                            cx += widths[c];
-                        }
+                        let heads_at = widths.iter().map(|w| {
+                            // A table wider than its card ends at its frame.
+                            let end = (cx + w).min(right);
+                            let cell =
+                                Rect::from_min_max(pos2(cx.min(right), y), pos2(end, y + 24.0));
+                            cx += w;
+                            cell
+                        });
+                        l.hots.push(Hot {
+                            s,
+                            kind: HotKind::Table {
+                                i,
+                                cells: heads_at.collect(),
+                                titles: idx[&Piece::Cell(s, i, 0, 0)],
+                            },
+                            rect: Rect::from_min_max(
+                                hrow.min,
+                                pos2(right, hrow.max.y + tb.rows.len() as f32 * ROW_H),
+                            ),
+                        });
                         y += 24.0;
                         for (r, gs) in cells.iter().enumerate() {
                             let row = &tb.rows[r];
@@ -588,12 +655,12 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
             let start = l.paints[bars.clone()]
                 .iter()
                 .filter_map(|p| match p {
-                    Paint::Bar(rc, _) => Some(rc.min.x),
+                    Paint::Bar(rc, _) | Paint::Trend(rc, _) => Some(rc.min.x),
                     _ => None,
                 })
                 .fold(f32::MIN, f32::max);
             for p in &mut l.paints[bars] {
-                if let Paint::Bar(rc, _) = p
+                if let Paint::Bar(rc, _) | Paint::Trend(rc, _) = p
                     && start + BAR_W <= x1 - ROW_BUTTON
                 {
                     *rc = Rect::from_min_size(pos2(start, rc.min.y), rc.size());
@@ -724,6 +791,15 @@ pub fn show(
     item_icon: &dyn Fn(&str) -> Option<crate::appicons::Known>,
 ) -> Option<Asked> {
     let t = theme::get();
+    // The tables' rows as their headers sort them: from here on the page is the one shown.
+    let orders = v.sorts.orders(page);
+    let sorted;
+    let page = if orders.is_empty() {
+        page
+    } else {
+        sorted = orders.shown(page);
+        &sorted
+    };
     let masked;
     let page = if v.demo.mask {
         masked = copy::masked(page);
@@ -825,13 +901,20 @@ pub fn show(
         pos2(r.min.x, r.min.y + HEAD_H),
         pos2(r.max.x - SB_W, r.max.y),
     );
-    let folded_now: HashSet<usize> = v
-        .folded
-        .iter()
-        .filter(|(id, _)| *id == page.id)
-        .map(|(_, s)| *s)
+    // Turned from how it starts by the user.
+    let folded_now: HashSet<usize> = (0..page.sections.len())
+        .filter(|&s| {
+            let closed = page.sections[s].closed && !v.demo.open;
+            v.folded.contains(&fold_key(page, s)) != closed
+        })
         .collect();
-    let l = layout(ui, page, view.width(), &|s| folded_now.contains(&s));
+    let l = layout(
+        ui,
+        page,
+        view.width(),
+        &|s| folded_now.contains(&s),
+        &|s, i| v.sorts.column(s, i),
+    );
     let max_scroll = (l.height - view.height()).max(0.0);
     if let Some(at) = v.demo.scroll
         && v.demo
@@ -868,12 +951,9 @@ pub fn show(
     {
         let shift = ui.input(|i| i.modifiers.shift);
         if let Some(c) = hit(&l, content(start)) {
-            v.sel = Some(match v.sel {
-                Some(s) if shift => Selection {
-                    anchor: s.anchor,
-                    focus: c,
-                },
-                _ => Selection::at(c),
+            v.sel = Some(match v.sel.take() {
+                Some(s) if shift => extended(&s, page, &orders, c),
+                _ => Picked::new(Selection::at(c), &orders),
             });
             v.dragging = true;
         }
@@ -881,7 +961,7 @@ pub fn show(
     if v.dragging {
         if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
             if let (Some(sel), Some(c)) = (v.sel.as_mut(), hit(&l, content(p))) {
-                sel.focus = c;
+                *sel = extended(sel, page, &orders, c);
             }
             // Past the top or bottom: scroll along.
             let step = if p.y < view.min.y {
@@ -901,7 +981,8 @@ pub fn show(
         }
     }
     // A click anywhere in the sections (on a row too, which takes the click) lets go of the
-    // selection, or with Shift extends it; a double click selects the piece under it.
+    // selection, or with Shift extends it; a double click selects the piece under it. Not on a
+    // table's headers: those sort, and the selection stays on its rows.
     let (clicked, double) = ui.input(|i| {
         (
             i.pointer.button_clicked(egui::PointerButton::Primary),
@@ -909,21 +990,25 @@ pub fn show(
                 .button_double_clicked(egui::PointerButton::Primary),
         )
     });
-    if (clicked || double) && over_view && !v.dragging {
+    let on_header = pointer.is_some_and(|p| {
+        l.hots.iter().any(|h| match &h.kind {
+            HotKind::Table { cells, .. } => cells.iter().any(|c| c.contains(content(p))),
+            _ => false,
+        })
+    });
+    if (clicked || double) && over_view && !v.dragging && !on_header {
         let shift = ui.input(|i| i.modifiers.shift);
         let at = pointer.and_then(|p| hit(&l, content(p)));
-        v.sel = match (v.sel, at) {
+        v.sel = match (v.sel.take(), at) {
             (_, Some(c)) if double => {
                 let len = pieces[c.piece].1.chars().count();
-                Some(Selection {
+                let whole = Selection {
                     anchor: Caret::new(c.piece, 0),
                     focus: Caret::new(c.piece, len),
-                })
+                };
+                Some(Picked::new(whole, &orders))
             }
-            (Some(s), Some(c)) if shift => Some(Selection {
-                anchor: s.anchor,
-                focus: c,
-            }),
+            (Some(s), Some(c)) if shift => Some(extended(&s, page, &orders, c)),
             _ => None,
         };
     }
@@ -931,13 +1016,14 @@ pub fn show(
     // Keys: Ctrl+A selects the page, Ctrl+C copies the selection, Escape lets go.
     let texts: Vec<&str> = pieces.iter().map(|(_, s)| s.as_str()).collect();
     if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
-        v.sel = Some(Selection::all(&texts));
+        v.sel = Some(Picked::new(Selection::all(&texts), &orders));
     }
     if ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Copy)))
-        && let Some(sel) = v.sel
-        && !sel.is_empty()
+        && let Some(picked) = &v.sel
+        && !picked.sel.is_empty()
     {
-        copy_to(sel.text(page, v.hide_private), "the selection", v);
+        let text = picked.text(page, &orders, v.hide_private);
+        copy_to(text, "the selection", v);
     }
     if ui.input(|i| i.key_pressed(Key::Escape)) {
         if v.menu.is_some() {
@@ -965,19 +1051,72 @@ pub fn show(
         None
     };
     let mut context: Option<Target> = None;
+    // The piece under the pointer, as the page's own (a menu's target).
+    let under = || {
+        let n = pointer.and_then(|p| piece_at(&l, content(p)))?;
+        Some(orders.own(pieces[n].0))
+    };
+    // Each table in view: the Ui its headers and rows are in, and its headers.
+    let mut tables: Vec<(Ui, Vec<list::Cell>)> = Vec::new();
+    // The titles on a lit or sorted header, by their pieces.
+    let mut lit: HashSet<usize> = HashSet::new();
     for (n, h) in l.hots.iter().enumerate() {
         let rect = Rect::from_min_max(to_screen(h.rect.min), to_screen(h.rect.max));
         if !rect.intersects(view) {
             continue;
         }
-        let id = ui.scope_id().with(("facts-hot", n));
-        let resp = ui.interact(rect.intersect(view), id, Sense::click());
+        let table = |i: usize| match &page.sections[h.s].items[i] {
+            Item::Table(t) => Some(t),
+            _ => None,
+        };
+        if let HotKind::Table { i, cells, titles } = &h.kind {
+            let Some(tb) = table(*i) else { continue };
+            let id = ui
+                .scope_id()
+                .with(("facts-table", page.id.as_str(), h.s, *i));
+            let name = &page.sections[h.s].title;
+            let mut inside = sorting::table_ui(ui, id, rect, name, tb);
+            inside.set_clip_rect(view.intersect(ui.clip_rect()));
+            let at: Vec<Rect> = cells.iter().map(|c| c.translate(o.to_vec2())).collect();
+            let cells = v.sorts.headers(&mut inside, id, (h.s, *i), tb, &at);
+            for (c, cell) in cells.iter().enumerate() {
+                if cell.lit() {
+                    lit.insert(titles + c);
+                }
+                if cell.look != list::Look::Rest
+                    && let Some(hint) = &tb.columns[c].hint
+                {
+                    hint_shown = Some((cell.rect.left_bottom() + vec2(0.0, 4.0), hint.clone()));
+                }
+                // The headings are the table's first row: its menu copies them, or the table.
+                if cell.menu {
+                    context = Some(Target::Item {
+                        piece: under(),
+                        s: h.s,
+                        i: *i,
+                        row: Some(0),
+                    });
+                }
+            }
+            tables.push((inside, cells));
+            continue;
+        }
+        // A table's row is known by its place in the table's own order, inside its table.
+        let (host, id) = match &h.kind {
+            HotKind::TableRow { i, r, .. } => (
+                tables.last().map_or(&*ui, |(inside, _)| inside),
+                ui.scope_id()
+                    .with(("facts-row", h.s, *i, orders.own_row(h.s, *i, *r))),
+            ),
+            _ => (&*ui, ui.scope_id().with(("facts-hot", n))),
+        };
+        let resp = host.interact(rect.intersect(view), id, Sense::click());
         let forced = demo_hover == Some(n);
         let hovered = (resp.hovered() && !v.dragging) || forced;
         match &h.kind {
             HotKind::Header => {
                 if resp.clicked() {
-                    let key = (page.id.clone(), h.s);
+                    let key = fold_key(page, h.s);
                     if !v.folded.remove(&key) {
                         v.folded.insert(key);
                     }
@@ -1038,7 +1177,7 @@ pub fn show(
                 }
                 if resp.secondary_clicked() || lr.secondary_clicked() {
                     context = Some(Target::Item {
-                        piece: pointer.and_then(|p| piece_at(&l, content(p))),
+                        piece: under(),
                         s: h.s,
                         i: *i,
                         row: None,
@@ -1053,7 +1192,7 @@ pub fn show(
                 }
                 if resp.secondary_clicked() {
                     context = Some(Target::Item {
-                        piece: pointer.and_then(|p| piece_at(&l, content(p))),
+                        piece: under(),
                         s: h.s,
                         i: *i,
                         row: None,
@@ -1061,6 +1200,9 @@ pub fn show(
                 }
             }
             HotKind::TableRow { i, r, gaps } => {
+                if let Some(tb) = table(*i) {
+                    sorting::describe_row(ui, id, tb, r - 1);
+                }
                 if hovered {
                     hovered_row = Some((n, rect.intersect(view)));
                     // A cell without a fact says why.
@@ -1075,29 +1217,15 @@ pub fn show(
                 }
                 if resp.secondary_clicked() {
                     context = Some(Target::Item {
-                        piece: pointer.and_then(|p| piece_at(&l, content(p))),
+                        piece: under(),
                         s: h.s,
                         i: *i,
-                        row: Some(*r),
+                        row: Some(orders.own_row(h.s, *i, *r)),
                     });
                 }
             }
-            HotKind::Column { i, hint } => {
-                if let Some(hint) = hint
-                    && resp.hovered()
-                {
-                    hint_shown = Some((rect.left_bottom() + vec2(0.0, 4.0), hint.clone()));
-                }
-                // The headings are the table's first row: its menu copies them, or the table.
-                if resp.secondary_clicked() {
-                    context = Some(Target::Item {
-                        piece: pointer.and_then(|p| piece_at(&l, content(p))),
-                        s: h.s,
-                        i: *i,
-                        row: Some(0),
-                    });
-                }
-            }
+            // Handled above, before its rows.
+            HotKind::Table { .. } => {}
         }
     }
     if vp.secondary_clicked() && context.is_none() {
@@ -1131,10 +1259,11 @@ pub fn show(
             let s = l.hots[n].s;
             let start = piece_index(page)[&Piece::Label(s, i)];
             let end = (start + 7).min(pieces.len() - 1);
-            v.sel = Some(Selection {
+            let part = Selection {
                 anchor: Caret::new(start, 2),
                 focus: Caret::new(end, pieces[end].1.chars().count() / 2),
-            });
+            };
+            v.sel = Some(Picked::new(part, &orders));
             if v.demo.menu
                 && let Some(h) = l.hots.get(n + 2)
                 && let HotKind::Row { i: mi, .. } = h.kind
@@ -1162,6 +1291,9 @@ pub fn show(
     }
     if let Some((_, rect)) = hovered_row {
         painter.rect_filled(rect, 0.0, t.left_bg);
+    }
+    for (inside, cells) in &tables {
+        list::paint_header(inside, cells);
     }
     for pnt in &l.paints {
         match pnt {
@@ -1212,6 +1344,27 @@ pub fn show(
                 }
             }
             Paint::HintMark(c) => hint_mark(&painter, to_screen(*c), t.text_dim),
+            Paint::Trend(rc, values) => {
+                // The last value at the right edge; a minute fills the width.
+                let rc = snap(rc.translate(o.to_vec2()));
+                painter.rect_filled(rc, CornerRadius::same(2), t.track);
+                let step = rc.width() / TREND_N as f32;
+                for (n, v) in values.iter().rev().take(TREND_N).enumerate() {
+                    let x = rc.max.x - n as f32 * step;
+                    let h = rc.height() * v.clamp(0.0, 1.0);
+                    painter.rect_filled(
+                        Rect::from_min_max(pos2(x - step, rc.max.y - h), pos2(x, rc.max.y)),
+                        CornerRadius::ZERO,
+                        t.accent,
+                    );
+                }
+                painter.rect_stroke(
+                    rc,
+                    CornerRadius::same(2),
+                    Stroke::new(1.0, t.border),
+                    StrokeKind::Inside,
+                );
+            }
             Paint::Bar(rc, share) => {
                 // The track in the app's scroll-bar colour, outlined so it shows on white; the
                 // used part in the accent.
@@ -1235,10 +1388,14 @@ pub fn show(
         }
     }
     // The selection, under its text.
-    if let Some(sel) = v.sel {
+    if let Some(picked) = &v.sel {
+        let places = picked.places(page, &orders);
         for run in &l.runs {
             let shown = run.galley.text().chars().count();
-            if let Some(range) = sel.range(run.piece, run.whole.unwrap_or(shown)) {
+            if let Some(range) = picked
+                .sel
+                .range(places[run.piece], run.whole.unwrap_or(shown))
+            {
                 // A stand-in is selected whole, however little of its piece is.
                 let range = match run.whole {
                     Some(_) if range.start < range.end => 0..shown,
@@ -1259,7 +1416,11 @@ pub fn show(
         if at.y > view.max.y || at.y + run.galley.size().y < view.min.y {
             continue;
         }
-        painter.galley(at, run.galley.clone(), t.text);
+        if lit.contains(&run.piece) {
+            painter.galley_with_override_text_color(at, run.galley.clone(), t.panel_text);
+        } else {
+            painter.galley(at, run.galley.clone(), t.text);
+        }
     }
     if let Some((rect, hov)) = row_button {
         copy_button(ui, rect, None, hov);
@@ -1307,13 +1468,20 @@ pub fn show(
         tooltip(ui, at, &text);
     }
     if let Some(menu) = v.menu.take() {
-        let (open, copied) = context_menu(ui, page, &texts, menu, v, frame);
+        let (open, copied) = context_menu(ui, page, &orders, &texts, menu, v, frame);
         v.menu = open;
         if let Some((text, what)) = copied {
             copy_to(text, what, v);
         }
     }
     asked
+}
+
+/// `picked` with its end moved to `to`, on the page as shown in `orders`.
+fn extended(picked: &Picked, page: &Page, orders: &Orders, to: Caret) -> Picked {
+    let mut out = picked.rebased(page, orders);
+    out.sel.focus = to;
+    out
 }
 
 /// The piece of text right under `p`, if any.
@@ -1331,11 +1499,12 @@ fn piece_at(l: &Layout, p: Pos2) -> Option<usize> {
 /// What a menu item copied: the text, and what it was ("the row").
 type Copied = Option<(String, &'static str)>;
 
-/// The context menu at `menu.pos`: returns it again while it stays open, and what an item
-/// copied.
+/// The context menu at `menu.pos`, on `page` as shown in `orders`: returns it again while it stays
+/// open, and what an item copied.
 fn context_menu(
     ui: &Ui,
     page: &Page,
+    orders: &Orders,
     texts: &[&str],
     menu: Menu,
     v: &mut View,
@@ -1343,7 +1512,7 @@ fn context_menu(
 ) -> (Option<Menu>, Copied) {
     let t = theme::get();
     let hide = v.hide_private;
-    let has_sel = v.sel.is_some_and(|s| !s.is_empty());
+    let has_sel = v.sel.as_ref().is_some_and(|p| !p.sel.is_empty());
     let pieces = copy::pieces(page);
     // (label, enabled, what it does)
     enum Do {
@@ -1361,9 +1530,12 @@ fn context_menu(
     let (value, row, section) = match menu.target {
         Target::Item { piece, s, i, row } => {
             // The value: the piece under the pointer, else the row's value.
+            let place = |p: Piece| pieces.iter().position(|(q, _)| *q == p);
             let value = piece
-                .filter(|&n| !matches!(pieces[n].0, Piece::Label(..)))
+                .filter(|p| !matches!(p, Piece::Label(..)))
+                .and_then(|p| place(orders.shown_piece(p)))
                 .or_else(|| pieces.iter().position(|(p, _)| *p == Piece::Value(s, i)));
+            let row = row.map(|r| orders.shown_row(s, i, r));
             (value, Some((s, i, row)), Some(s))
         }
         Target::Section(s) => (None, None, Some(s)),
@@ -1438,7 +1610,10 @@ fn context_menu(
                     && resp.clicked()
                 {
                     result = Some(match act {
-                        Do::CopySel => v.sel.map(|s| (s.text(page, hide), "the selection")),
+                        Do::CopySel => v
+                            .sel
+                            .as_ref()
+                            .map(|p| (p.text(page, orders, hide), "the selection")),
                         Do::Value(n) => {
                             Some((copy::piece_text(page, pieces[*n].0, hide), "the value"))
                         }
@@ -1451,7 +1626,7 @@ fn context_menu(
                         Do::Section(s) => Some((copy::section_text(page, *s, hide), "the section")),
                         Do::Page => Some((copy::page_text(page, hide), "the page")),
                         Do::SelectAll => {
-                            v.sel = Some(Selection::all(texts));
+                            v.sel = Some(Picked::new(Selection::all(texts), orders));
                             None
                         }
                     });
@@ -1587,6 +1762,11 @@ fn tooltip(ui: &Ui, at: Pos2, text: &str) {
 }
 
 #[cfg(test)]
+mod size_tests;
+#[cfg(test)]
+mod sort_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use mcl_sysinfo::Column;
@@ -1633,5 +1813,112 @@ mod tests {
         assert_eq!(piece_place(1, Some(12)), 12);
         assert_eq!(piece_place(5, None), 5);
         assert_eq!(piece_place(0, Some(0)), 0);
+    }
+
+    fn sections(keys: &[&str]) -> Page {
+        Page {
+            id: "network".into(),
+            title: "Network".into(),
+            sections: keys
+                .iter()
+                .map(|k| {
+                    let s = mcl_sysinfo::Section::new(*k)
+                        .key(*k)
+                        .row(mcl_sysinfo::Row::new("Label", format!("row of {k}")));
+                    if *k == "others" { s.closed() } else { s }
+                })
+                .collect(),
+        }
+    }
+
+    /// Draws `page` for one frame, with a click at `click`; what it drew, by place.
+    fn frame(ctx: &egui::Context, v: &mut View, page: &Page, click: Option<Pos2>) -> Vec<String> {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let run = |v: &mut View, events: Vec<Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(area),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                show(ui, area, page, v, &|_| None, &|_| None);
+            });
+            // No painter here: nothing uploads the font's texture.
+            out.textures_delta.clear();
+            let mut texts = Vec::new();
+            for s in out.shapes {
+                if let egui::Shape::Text(t) = s.shape {
+                    texts.push(t.galley.text().to_string());
+                }
+            }
+            texts
+        };
+        if let Some(pos) = click {
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            run(v, vec![Event::PointerMoved(pos)]);
+            run(v, vec![button(true)]);
+            run(v, vec![button(false)]);
+        }
+        run(v, Vec::new())
+    }
+
+    /// A section that starts folded opens with a click, and stays as the user left it when
+    /// another section (an adapter that connects) comes before it.
+    #[test]
+    fn a_folded_section_opens_and_is_remembered_by_its_key() {
+        let ctx = egui::Context::default();
+        let mut v = View {
+            demo: Demo::default(),
+            ..View::default()
+        };
+        let has = |t: &[String], what: &str| t.iter().any(|x| x == what);
+        let two = sections(&["pc", "others"]);
+        let t = frame(&ctx, &mut v, &two, None);
+        assert!(has(&t, "row of pc") && !has(&t, "row of others"), "{t:?}");
+        // The second heading: under the title band, the first card and the gap.
+        let first = CARD_HEAD + 4.0 + ROW_H + 6.0 + CARD_GAP;
+        let at = pos2(200.0, HEAD_H + first + CARD_HEAD / 2.0);
+        let t = frame(&ctx, &mut v, &two, Some(at));
+        assert!(has(&t, "row of others"), "{t:?}");
+        let t = frame(&ctx, &mut v, &sections(&["pc", "new", "others"]), None);
+        assert!(has(&t, "row of new") && has(&t, "row of others"), "{t:?}");
+        // Folding an open one is remembered the same way.
+        let at = pos2(200.0, HEAD_H + CARD_HEAD / 2.0);
+        let t = frame(&ctx, &mut v, &two, Some(at));
+        assert!(!has(&t, "row of pc") && has(&t, "row of others"), "{t:?}");
+    }
+
+    /// A row's graph takes the room of a bar and starts where the section's bars do.
+    #[test]
+    fn graphs_and_bars_line_up() {
+        let ctx = egui::Context::default();
+        let page = Page {
+            sections: vec![
+                mcl_sysinfo::Section::new("S")
+                    .row(mcl_sysinfo::Row::new("A", "short").bar(0.5))
+                    .row(mcl_sysinfo::Row::new("B", "a longer value").trend(vec![0.5, 1.0])),
+            ],
+            ..Page::default()
+        };
+        let mut at = Vec::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let l = layout(ui, &page, 800.0, &|_| false, &|_, _| None);
+            at = l
+                .paints
+                .iter()
+                .filter_map(|p| match p {
+                    Paint::Bar(rc, _) | Paint::Trend(rc, _) => Some((rc.min.x, rc.width())),
+                    _ => None,
+                })
+                .collect();
+        });
+        out.textures_delta.clear();
+        assert_eq!(at.len(), 2);
+        assert_eq!(at[0], at[1]);
     }
 }

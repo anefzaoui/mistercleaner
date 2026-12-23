@@ -4,16 +4,20 @@
 //! finds the lock taken and hands its command line over on 127.0.0.1; `/exit` ends the first,
 //! and the lock is free again.
 
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Which part a started copy plays (none: the test run itself).
 const ROLE: &str = "MCL_IPC_TEST_ROLE";
 /// A second launch's command line, its arguments separated by `|`.
 const ARGS: &str = "MCL_IPC_TEST_ARGS";
+/// Set: a second launch has no time limit of its own, so only the app's end or its answer ends it.
+const NO_LIMIT: &str = "MCL_IPC_TEST_NO_LIMIT";
 
 /// The part a started copy plays; nothing in the test run itself.
 #[test]
@@ -21,13 +25,17 @@ fn child() {
     let Ok(role) = std::env::var(ROLE) else {
         return;
     };
+    // Its first words: a failure then tells a copy that never got going from one that stopped later.
+    println!("@@STARTED:{role}");
     match role.as_str() {
         "first" => first(),
         "second" => second(),
+        "ends-first" => ends_first(),
         "lock" => {
             let how = match mcl_ipc::instance_lock() {
                 Ok(_) => "true",
                 Err(mcl_ipc::LockError::Held) => "held",
+                Err(mcl_ipc::LockError::Denied(_)) => "denied",
                 Err(mcl_ipc::LockError::Failed(_)) => "failed",
             };
             println!("@@LOCK:{how}");
@@ -43,7 +51,7 @@ fn child() {
             println!("@@PLACES:{}", mcl_ipc::writable::app_places("tools").len());
         }
         "send" => {
-            let started = std::time::Instant::now();
+            let started = Instant::now();
             let cmd = mcl_ipc::Command {
                 show: Some("custom".into()),
                 ..Default::default()
@@ -81,7 +89,29 @@ fn first() {
     }
 }
 
-/// A second launch: finds the lock taken, hands its command line over, ends.
+/// A running app that quits on a command before its answer is out: holds the lock, listens, reads
+/// one request, and ends with the connection still open and no answer written. The real one can
+/// end like this on `/exit`, since the command reaches the app before the answer is sent.
+fn ends_first() {
+    let _lock = mcl_ipc::instance_lock().expect("the first instance takes the lock");
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let ipc = serde_json::json!({
+        "port": listener.local_addr().unwrap().port(),
+        "token": mcl_ipc::random_token(),
+        "pid": std::process::id(),
+    });
+    let path = mcl_ipc::endpoint_path().expect("a data folder");
+    std::fs::write(path, ipc.to_string()).unwrap();
+    println!("@@READY:{}", std::process::id());
+    let (conn, _) = listener.accept().unwrap();
+    let mut line = String::new();
+    BufReader::new(&conn).read_line(&mut line).unwrap();
+    let asked: serde_json::Value = serde_json::from_str(&line).unwrap();
+    println!("@@GOT:exit={}", asked["exit"]);
+}
+
+/// A second launch: finds the lock taken, hands its command line over (or, for `/exit`, sees
+/// that the app has ended), ends.
 fn second() {
     assert_eq!(
         mcl_ipc::instance_lock().unwrap_err(),
@@ -95,23 +125,67 @@ fn second() {
         .map(String::from)
         .collect();
     let cmd = mcl_ipc::parse_args(&args).expect("a command for the running app");
-    let taken = mcl_ipc::Handover::new(cmd)
-        .send_waiting(Duration::from_secs(10))
-        .expect("handed over");
-    println!("@@PID:{}", taken.pid.unwrap_or(0));
-    println!("@@SENT:");
+    let exit = cmd.exit;
+    let running = || matches!(mcl_ipc::instance_lock(), Err(mcl_ipc::LockError::Held));
+    let limit = match std::env::var_os(NO_LIMIT) {
+        Some(_) => Duration::MAX,
+        None => Duration::from_secs(10),
+    };
+    match mcl_ipc::Handover::new(cmd).send_while(limit, || !exit || running()) {
+        Ok(taken) => {
+            println!("@@PID:{}", taken.pid.unwrap_or(0));
+            println!("@@SENT:taken");
+        }
+        // `/exit` only, as the app's own launch does (`instance.rs`, `settle`): the app is given
+        // the command before the launch gets its answer, so it may have quit already. No app
+        // holds the lock then, and there is nothing left to ask.
+        Err(_) if exit && !running() => println!("@@SENT:ended"),
+        Err(why) => panic!("not handed over: {why}"),
+    }
 }
 
 /// A started copy, ended (by its own process id) if the test stops before it does.
 struct Copy {
     child: Child,
     lines: Receiver<String>,
+    heard: Arc<Heard>,
+}
+
+/// What a started copy has said so far, for a failure's message.
+struct Heard {
+    /// The part it plays, with its command line if it has one, and its process id.
+    name: String,
+    started: Instant,
+    /// Each line with how long after the start it came.
+    lines: Mutex<Vec<(Duration, String)>>,
+}
+
+thread_local! {
+    /// The copies this test (each runs on its own thread) has started and not dropped yet.
+    static STARTED: RefCell<Vec<Arc<Heard>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Every copy of this test that is still held, and all it has said.
+fn all_said() -> String {
+    STARTED.with_borrow(|all| {
+        all.iter()
+            .map(|h| {
+                let lines = h.lines.lock().unwrap();
+                format!(
+                    "\n  {}, started {:.1?} ago, said: {lines:.1?}",
+                    h.name,
+                    h.started.elapsed()
+                )
+            })
+            .collect()
+    })
 }
 
 impl Drop for Copy {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        STARTED.with_borrow_mut(|all| all.retain(|h| !Arc::ptr_eq(h, &self.heard)));
     }
 }
 
@@ -131,24 +205,43 @@ impl Copy {
         for (k, v) in env {
             cmd.env(k, v);
         }
+        let started = Instant::now();
         let mut child = cmd.spawn().expect("started");
+        let args = env.iter().find(|(k, _)| *k == ARGS).map_or("", |(_, v)| v);
+        let heard = Arc::new(Heard {
+            name: format!("{role:?} {args} (process {})", child.id()),
+            started,
+            lines: Mutex::default(),
+        });
+        STARTED.with_borrow_mut(|all| all.push(heard.clone()));
+        let hears = heard.clone();
         let out = child.stdout.take().unwrap();
         let (tx, lines) = channel();
         std::thread::spawn(move || {
             for line in BufReader::new(out).lines().map_while(Result::ok) {
+                let at = hears.started.elapsed();
+                // Its own words only, not the test harness's around them.
+                if let Some(i) = line.find("@@") {
+                    hears.lines.lock().unwrap().push((at, line[i..].to_owned()));
+                }
                 if tx.send(line).is_err() {
                     break;
                 }
             }
         });
-        Copy { child, lines }
+        Copy {
+            child,
+            lines,
+            heard,
+        }
     }
 
     /// The rest of the first line starting with `mark`, within `wait`.
+    #[track_caller]
     fn said(&self, mark: &str, wait: Duration) -> String {
-        let until = std::time::Instant::now() + wait;
+        let asked = Instant::now();
         loop {
-            let left = until.saturating_duration_since(std::time::Instant::now());
+            let left = wait.saturating_sub(asked.elapsed());
             match self.lines.recv_timeout(left) {
                 // The test harness may have written its own words before ours on the line.
                 Ok(line) => {
@@ -156,19 +249,35 @@ impl Copy {
                         return rest.trim().to_owned();
                     }
                 }
-                Err(e) => panic!("no {mark:?} line: {e}"),
+                Err(e) => panic!(
+                    "no {mark:?} line from {} in {:.1?}: {}{}",
+                    self.heard.name,
+                    asked.elapsed(),
+                    match e {
+                        RecvTimeoutError::Timeout => "its output is still open",
+                        RecvTimeoutError::Disconnected => "its output has closed",
+                    },
+                    all_said()
+                ),
             }
         }
     }
 
     /// Its exit, within `wait`: whether it ended well.
+    #[track_caller]
     fn ended_well(&mut self, wait: Duration) -> bool {
-        let until = std::time::Instant::now() + wait;
+        let asked = Instant::now();
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {
                 return status.success();
             }
-            assert!(std::time::Instant::now() < until, "still running");
+            assert!(
+                asked.elapsed() < wait,
+                "{} is still running after {:.1?}{}",
+                self.heard.name,
+                asked.elapsed(),
+                all_said()
+            );
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -203,7 +312,7 @@ fn a_second_launch_hands_show_over_and_exit_ends_the_first() {
         pid,
         "the app that took it is known by its process"
     );
-    second.said("SENT", WAIT);
+    assert_eq!(second.said("SENT", WAIT), "taken");
     assert!(second.ended_well(WAIT), "the second launch ends");
     assert_eq!(first.said("GOT", WAIT), "show=registry exit=false");
 
@@ -214,12 +323,13 @@ fn a_second_launch_hands_show_over_and_exit_ends_the_first() {
         &[(ARGS, "--section|tools/startup")],
         Some(&data),
     );
-    third.said("SENT", WAIT);
+    assert_eq!(third.said("SENT", WAIT), "taken");
     assert!(third.ended_well(WAIT));
     assert_eq!(first.said("GOT", WAIT), "show=tools/startup exit=false");
 
     // `/exit`: the first ends, and the lock is free for the next start.
     let mut exit = Copy::start(&me(), "second", &[(ARGS, "/exit")], Some(&data));
+    // "taken", or "ended" when the first was quicker to end than to answer: right either way.
     exit.said("SENT", WAIT);
     assert!(exit.ended_well(WAIT));
     assert_eq!(first.said("GOT", WAIT), "show=- exit=true");
@@ -227,6 +337,23 @@ fn a_second_launch_hands_show_over_and_exit_ends_the_first() {
     assert!(first.ended_well(WAIT), "the first instance ends");
     let next = Copy::start(&me(), "lock", &[], Some(&data));
     assert_eq!(next.said("LOCK", WAIT), "true");
+}
+
+/// The app quits on `/exit` before its answer reaches the launch that asked (#98): the launch
+/// sees that no app is there any more and ends, instead of asking a closed port until it gives up.
+/// The launch has no time limit here, so that it ends at all shows that it saw the app's end.
+#[test]
+fn an_exit_whose_answer_never_comes_ends_with_the_app() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let mut first = Copy::start(&me(), "ends-first", &[], Some(&data));
+    first.said("READY", WAIT);
+    let env = [(ARGS, "/exit"), (NO_LIMIT, "1")];
+    let mut exit = Copy::start(&me(), "second", &env, Some(&data));
+    assert_eq!(exit.said("SENT", WAIT), "ended");
+    assert!(exit.ended_well(WAIT), "the launch ends");
+    assert_eq!(first.said("GOT", WAIT), "exit=true");
+    assert!(first.ended_well(WAIT), "the app ended by itself");
 }
 
 /// Another data folder is another instance: its own lock, its own channel.
@@ -322,11 +449,21 @@ fn a_junction_as_the_data_folder_is_refused() {
 #[cfg(windows)]
 struct DenyWrite(PathBuf);
 
+/// Windows' tool for access rules, with no console window.
+#[cfg(windows)]
+fn icacls() -> Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut icacls = Command::new("icacls");
+    icacls.creation_flags(CREATE_NO_WINDOW);
+    icacls
+}
+
 #[cfg(windows)]
 impl DenyWrite {
     /// Everyone (S-1-1-0) may not add files to `dir`.
     fn on(dir: &Path) -> DenyWrite {
-        let ok = Command::new("icacls")
+        let ok = icacls()
             .arg(dir)
             .args(["/deny", "*S-1-1-0:(W)"])
             .stdout(Stdio::null())
@@ -346,12 +483,30 @@ impl DenyWrite {
 #[cfg(windows)]
 impl Drop for DenyWrite {
     fn drop(&mut self) {
-        let _ = Command::new("icacls")
+        let _ = icacls()
             .arg(&self.0)
             .args(["/remove:d", "*S-1-1-0"])
             .stdout(Stdio::null())
             .status();
     }
+}
+
+/// A data folder this account may only read, as an elevated copy leaves it to the others (#177): no
+/// lock, and why is told apart from a folder nobody can take one in. Nothing is left in it.
+#[cfg(windows)]
+#[test]
+fn a_folder_that_may_only_be_read_denies_the_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    {
+        let _deny = DenyWrite::on(&data);
+        let copy = Copy::start(&me(), "lock", &[], Some(&data));
+        assert_eq!(copy.said("LOCK", WAIT), "denied");
+    }
+    assert_eq!(std::fs::read_dir(&data).unwrap().count(), 0);
+    let copy = Copy::start(&me(), "lock", &[], Some(&data));
+    assert_eq!(copy.said("LOCK", WAIT), "true");
 }
 
 /// A first instance that crashes (killed, no `/exit`): the system frees its lock, so the next

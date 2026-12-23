@@ -33,6 +33,8 @@ pub struct Instance {
     lock: Option<std::fs::File>,
     /// Why there is no lock, for the log (it starts after this).
     alone: Option<String>,
+    /// There is none because this copy may not write in the data folder.
+    denied: bool,
     /// This launch's own command (`/show <section>` or `--section`: where the window opens).
     cmd: Option<mcl_ipc::Command>,
 }
@@ -72,12 +74,14 @@ pub fn claim() -> Claim {
             Claim::Runs(Instance {
                 lock: Some(lock),
                 alone: None,
+                denied: false,
                 cmd,
             })
         }
         Settled::Alone(why) => Claim::Runs(Instance {
             lock: None,
-            alone: Some(why),
+            alone: Some(why.to_string()),
+            denied: matches!(why, mcl_ipc::LockError::Denied(_)),
             cmd,
         }),
     }
@@ -93,8 +97,8 @@ enum Settled<L> {
     GaveUp(String),
     /// This launch holds the lock: it is the running copy.
     Runs(L),
-    /// There is no lock to take (in words, why): this launch runs on its own.
-    Alone(String),
+    /// There is no lock to take (why): this launch runs on its own.
+    Alone(mcl_ipc::LockError),
 }
 
 /// Hand the command over (`send`) or take the lock (`lock`), whichever comes first, trying again
@@ -105,8 +109,9 @@ enum Settled<L> {
 ///   running copy, unless it is an `/exit`, which ends (nothing to close);
 /// - the lock held: a copy is starting (its channel not open yet) or ending (it answers `gone`
 ///   while it lets go of the lock): tried again;
-/// - no lock to take (no data folder, the lock file can't be made): no other copy can hold it
-///   either, so this one runs on its own at once, never waiting for one that isn't there;
+/// - no lock to take: this launch runs on its own at once. With no data folder, or a lock file
+///   nobody can make, no other copy can hold it either; in a folder this copy may not write in,
+///   one that may can hold it unseen, so this copy saves nothing;
 /// - still held when `wait` has passed: the copy that holds it doesn't take commands (hung, or
 ///   not Mister Cleaner's channel): this launch gives up, saying why.
 fn settle<L>(
@@ -124,9 +129,9 @@ fn settle<L>(
         match lock() {
             Ok(_) if exit => return Settled::Ends,
             Ok(lock) => return Settled::Runs(lock),
-            Err(mcl_ipc::LockError::Failed(_)) if exit => return Settled::Ends,
-            Err(mcl_ipc::LockError::Failed(why)) => return Settled::Alone(why),
             Err(mcl_ipc::LockError::Held) => {}
+            Err(_) if exit => return Settled::Ends,
+            Err(why) => return Settled::Alone(why),
         }
         if start.elapsed() >= wait {
             return Settled::GaveUp(format!(
@@ -143,6 +148,11 @@ impl Instance {
     /// Why this copy runs without single instance, if it does (for the log).
     pub fn alone(&self) -> Option<&str> {
         self.alone.as_deref()
+    }
+
+    /// Whether that is because this copy may not write in the data folder.
+    pub fn denied(&self) -> bool {
+        self.denied
     }
 
     /// The section this launch asked for (`/show <section>`, `--section <section>`), if known.
@@ -195,16 +205,38 @@ impl Inbox {
         self.rx.try_recv().ok()
     }
 
+    /// The next command handed over, waited for up to `wait` (all of it when there is no channel
+    /// to hear from): for the message shown when there is no window (nowindow.rs).
+    pub fn wait(&self, wait: Duration) -> Option<mcl_ipc::Command> {
+        use std::sync::mpsc::RecvTimeoutError;
+        match self.rx.recv_timeout(wait) {
+            Ok(inc) => Some(inc.cmd),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => {
+                std::thread::sleep(wait);
+                None
+            }
+        }
+    }
+
+    /// An inbox with no channel behind it, and the end commands are put in by.
+    #[cfg(test)]
+    pub fn fake() -> (std::sync::mpsc::Sender<mcl_ipc::Incoming>, Inbox) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (gate, ctx) = (None, Arc::default());
+        (tx, Inbox { rx, gate, ctx })
+    }
+
     /// No more commands from now on: the window is closing. Once this returns, the commands
     /// already handed over are all in the inbox.
-    fn close(&self) {
+    pub fn close(&self) {
         if let Some(gate) = &self.gate {
             gate.close();
         }
     }
 
     /// Commands again: the window stays open after all.
-    fn open(&self) {
+    pub fn open(&self) {
         if let Some(gate) = &self.gate {
             gate.open();
         }
@@ -214,7 +246,7 @@ impl Inbox {
 /// Whether the window may take the foreground for a second launch: always, except in a test
 /// copy run with `MCL_NO_FOREGROUND=1` (read in debug builds and with the `dev` feature only),
 /// whose hand-overs must not take the focus from the person at the computer.
-fn foreground_allowed() -> bool {
+pub fn foreground_allowed() -> bool {
     let test_switch = cfg!(any(debug_assertions, feature = "dev"))
         && std::env::var_os("MCL_NO_FOREGROUND").is_some_and(|v| v == "1");
     !test_switch
@@ -223,7 +255,7 @@ fn foreground_allowed() -> bool {
 /// How long the window keeps trying to come forward for a second launch: the launch passes its
 /// right to the foreground on once its command was taken, which may be just after the window
 /// first tries.
-const FORWARD_TRIES: Duration = Duration::from_secs(1);
+pub const FORWARD_TRIES: Duration = Duration::from_secs(1);
 
 /// The main window with the commands second launches hand over: drained at each frame, before
 /// the window is drawn. Everything else is the window's own ([`crate::app::App`]).
@@ -270,8 +302,7 @@ impl Shell {
     /// One command; whether it wants the window (anything but `/exit`).
     fn take(&mut self, cmd: mcl_ipc::Command, ctx: &egui::Context) -> bool {
         if cmd.exit {
-            // Nothing of the window's needs saving yet; the settings store saves here once it
-            // exists (#5).
+            // The settings are saved as the window closes (App::on_exit), before the lock goes.
             tracing::info!("a second launch asked to exit: closing");
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return false;
@@ -382,27 +413,62 @@ mod tests {
     use mcl_ipc::{LockError, SendError};
     use std::cell::Cell;
 
-    const WAIT: Duration = Duration::from_secs(2);
+    /// Longer than any of these tries takes on a busy machine.
+    const WAIT: Duration = Duration::from_secs(60);
 
     fn not_running() -> Result<(), SendError> {
         Err(SendError::NotRunning("refused".into()))
+    }
+
+    /// A copy that runs without the lock may not be the only one: it opens no settings, shows the
+    /// defaults, and says that nothing is kept.
+    #[test]
+    fn a_copy_without_the_lock_opens_no_settings() {
+        let alone = Instance {
+            lock: None,
+            alone: Some("x can't be opened".into()),
+            denied: false,
+            cmd: None,
+        };
+        let mut prefs = crate::prefs::Prefs::open(&alone);
+        assert_eq!(prefs.kept(), crate::prefs::Kept::No);
+        assert_eq!((prefs.theme(), prefs.section(false)), (None, None));
+        assert!(prefs.bar.waiting()[0].text.contains("aren't kept"));
     }
 
     /// No lock to take (a file where the data folder should be): this launch runs on its own at
     /// once, saying why, and never waits for a copy that isn't there. `/exit` just ends.
     #[test]
     fn no_lock_to_take_runs_alone_at_once() {
-        let started = Instant::now();
-        let failed = || Err::<(), _>(LockError::Failed("x can't be opened".into()));
+        let tries = Cell::new(0);
+        let failed = || {
+            tries.set(tries.get() + 1);
+            Err::<(), _>(LockError::Failed("x can't be opened".into()))
+        };
         match settle(false, not_running, failed, WAIT) {
-            Settled::Alone(why) => assert_eq!(why, "x can't be opened"),
+            Settled::Alone(why) => assert_eq!(why.to_string(), "x can't be opened"),
             other => panic!("{other:?}"),
         }
+        assert_eq!(tries.get(), 1, "at once: it never tried again");
         assert!(matches!(
             settle(true, not_running, failed, WAIT),
             Settled::Ends
         ));
-        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_eq!(tries.get(), 2);
+        let denied = || {
+            tries.set(tries.get() + 1);
+            Err::<(), _>(LockError::Denied("not yours".into()))
+        };
+        assert!(matches!(
+            settle(false, not_running, denied, WAIT),
+            Settled::Alone(LockError::Denied(_))
+        ));
+        assert_eq!(tries.get(), 3, "at once: it never tried again");
+        assert!(matches!(
+            settle(true, not_running, denied, WAIT),
+            Settled::Ends
+        ));
+        assert_eq!(tries.get(), 4);
     }
 
     /// The lock free: this launch is the running copy; `/exit` finds nothing to close.
@@ -456,6 +522,31 @@ mod tests {
             Settled::Runs("lock")
         ));
         assert_eq!(tries.get(), 5);
+    }
+
+    /// `/exit` to a copy that quits before its answer is out (#98): no answer while it still
+    /// holds the lock, then nothing at its port. The launch ends once the lock is free, and
+    /// doesn't report the command as not taken.
+    #[test]
+    fn an_exit_whose_answer_is_lost_ends_once_the_copy_has() {
+        let tries = Cell::new(0);
+        let send = || {
+            tries.set(tries.get() + 1);
+            if tries.get() == 1 {
+                Err(SendError::Refused("no answer".into()))
+            } else {
+                not_running()
+            }
+        };
+        let lock = || {
+            if tries.get() < 3 {
+                Err(LockError::Held)
+            } else {
+                Ok("lock")
+            }
+        };
+        assert!(matches!(settle(true, send, lock, WAIT), Settled::Ends));
+        assert_eq!(tries.get(), 3);
     }
 
     /// A copy that holds the lock and never answers: this launch gives up after the wait, and

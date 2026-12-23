@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use mcl_changes::{
-    Action, Change, Config, Engine, Outcome, RegKey, RegRoot, RegTree, SysError, System,
-    UndoOptions,
+    Action, BatchKind, Change, Config, Engine, Outcome, RegKey, RegRoot, RegTree, Side, SysError,
+    System, UndoOptions,
 };
 
 use super::super::super::tests::{Scratch, junction, scratch};
@@ -61,6 +61,7 @@ impl World {
 
     pub(super) fn config(&self) -> Config {
         Config {
+            side: Side::Windows,
             dir: self.data().join("Mister Cleaner").join("changes"),
             protected_paths: vec![self.data()],
             protected_keys: Vec::new(),
@@ -200,7 +201,10 @@ fn a_batch_is_made_undone_exactly_and_purged() {
     let report = engine.run(&preview, &mut yes).expect("batch runs");
     assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
     let purged = engine
-        .purge(SystemTime::now() + Duration::from_secs(3600))
+        .purge(
+            BatchKind::Other,
+            SystemTime::now() + Duration::from_secs(3600),
+        )
         .expect("purge runs");
     assert!(purged.failed.is_empty(), "{:?}", purged.failed);
     assert!(!purged.purged.is_empty());

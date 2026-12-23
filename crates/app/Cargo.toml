@@ -16,6 +16,10 @@ path = "src/main.rs"
 # A release build that still reads the test switches (MCL_DATA_DIR, MCL_NO_FOREGROUND), for a
 # release-built test copy; debug builds always read them.
 dev = ["mcl-ipc/dev"]
+# Crash reports of a build from source name its functions from its own debug info (its .pdb): for
+# `cargo run -p mcl-app --features native-symbols`. Never in a release (a symbol reader of several
+# MB): its reports are named with its .sym files.
+native-symbols = ["mcl-crash/native-symbols"]
 
 [dependencies]
 eframe.workspace = true
@@ -28,7 +32,12 @@ mcl-cleaners.workspace = true
 # The change engine's System, implemented for Windows in win32/changes.rs (#18).
 mcl-changes.workspace = true
 mcl-ipc.workspace = true
+# The settings, kept between runs (prefs.rs, #16).
+mcl-settings.workspace = true
 mcl-version.workspace = true
+# The bottom bar's update check (#125), run by tokio on a thread of its own.
+mcl-update.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
 # System Info's pages: their facts, readers and copies.
 mcl-sysinfo.workspace = true
 # Browser extensions' manifest.json, for their icons (appicons.rs).
@@ -50,6 +59,12 @@ mcl-version = { workspace = true, features = ["winres"] }
 # The crash tests speak to the real monitor as the app does.
 serde_json.workspace = true
 tempfile.workspace = true
+# The test machines' restore point tests print the engine's own log: how long each step took.
+tracing-subscriber.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+# The event loop on a test's own thread (win32/message.rs), the version eframe brings.
+winit = { version = "0.30.13", default-features = false }
 
 [lints]
 workspace = true

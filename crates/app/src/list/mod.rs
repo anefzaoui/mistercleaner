@@ -39,8 +39,9 @@ mod scrollbar;
 mod selection;
 mod sort;
 
+pub use access::describe;
 pub use dev::dev;
-pub use header::{Column, Look, header};
+pub use header::{CHEVRON_ROOM, Cell, Column, Look, bounds, header, header_cells, paint_header};
 pub use menu::Command;
 pub use selection::{Pick, Selection};
 pub use sort::Key as SortKey;
@@ -143,6 +144,8 @@ pub struct ListState {
     marquee_rest: f32,
     /// The row under the pointer, and since when (seconds): its tip shows after a rest.
     tip: Option<(usize, f64)>,
+    /// The keys were used after the pointer last moved: the tip is the focused row's.
+    tip_by_keys: bool,
     /// Development switches: the tip of the row drawn as under the pointer shows.
     dev_tip: bool,
     /// Development switches: a selection box held with the pointer here (window points).
@@ -210,6 +213,7 @@ impl ListState {
             marquee: None,
             marquee_rest: 0.0,
             tip: None,
+            tip_by_keys: false,
             dev_tip: false,
             dev_box: None,
             dev_rows: (0.0, 1.0),
@@ -242,6 +246,12 @@ impl ListState {
             order: order.clone(),
         });
         order
+    }
+
+    /// The rows' values changed under the same ids (a live refresh): the sort, kept, is worked
+    /// out again from the new ones.
+    pub fn values_changed(&mut self) {
+        self.sorted = None;
     }
 
     /// A list state for the same list shown again with new rows: its sort kept, the rest new.
@@ -592,10 +602,11 @@ pub fn show(
         None => true,
         Some(i) => ends
             .iter()
-            .find(|(id, _)| *id == list.rows[i])
+            .rfind(|(id, _)| *id == list.rows[i])
             .is_some_and(|(_, end)| o.x > *end),
     };
     if !eaten
+        // An empty list has nothing to select: no box shows on it.
         && n > 0
         && st.menu.is_none()
         && resp.drag_started()
@@ -620,9 +631,14 @@ pub fn show(
     if let Some(m) = &mut st.marquee {
         m.ends.extend(ends.iter().copied());
         if let Some(p) = st.dev_box.or_else(|| ui.input(|i| i.pointer.latest_pos())) {
+            // Let go: the box ends on the rows as last shown, without a scroll that would bring
+            // in a row whose content isn't known yet.
+            let let_go = st.dev_box.is_none() && !ui.input(|i| i.pointer.primary_down());
             let dt = ui.input(|i| i.stable_dt).min(0.1);
             let max_scroll = n.saturating_sub(page);
-            if p.y < g.rows.top() {
+            if let_go {
+                st.marquee_rest = 0.0;
+            } else if p.y < g.rows.top() {
                 st.marquee_rest -= 30.0 * dt;
             } else if p.y > g.rows.bottom() {
                 st.marquee_rest += 30.0 * dt;
@@ -638,15 +654,23 @@ pub fn show(
             let now = st.scroll as f32 + (p.y - g.rows.top()) / g.row_h;
             let (a, b) = (m.row.min(now), m.row.max(now));
             // Of the rows it spans, those whose own content it reaches from its left edge (as
-            // in Explorer, a box beside the names selects none); a row not yet seen is whole.
+            // in Explorer, a box beside the names selects none). A row never shown counts as
+            // whole: one just scrolled in until the next frame knows, one jumped over for good.
             let left = m.x.min(p.x);
+            // The rows can go while the box is dragged (a list filled anew): `n` again.
             let touched: Vec<usize> = if n == 0 || b < 0.0 || a >= n as f32 {
                 Vec::new()
             } else {
-                let (lo, hi) = (a.max(0.0) as usize, (b as usize).min(n - 1));
-                list.rows[lo..=hi]
-                    .iter()
-                    .copied()
+                let (mut lo, mut hi) = (a.max(0.0) as usize, (b as usize).min(n - 1));
+                // Let go past the view: the box ends at the last row in view on that side.
+                if let_go && now < m.row {
+                    lo = lo.max(st.scroll);
+                } else if let_go {
+                    let in_view = (g.rows.height() / g.row_h).ceil() as usize;
+                    hi = hi.min((st.scroll + in_view).saturating_sub(1));
+                }
+                (lo..=hi)
+                    .map(|i| list.rows[i])
                     .filter(|id| m.ends.get(id).is_none_or(|end| left <= *end))
                     .collect()
             };
@@ -718,10 +742,25 @@ pub fn show(
         .dev_hover
         .or_else(|| hover_pos.and_then(|p| row_at(p, st.scroll)))
         .filter(|_| st.menu.is_none());
-    // The pointer resting on a row: after a while, its whole text if the page cut it.
+    // The pointer resting on a row, or the keys' focus on it, whichever was used last: after a
+    // while, its whole text if the page cut it, and what else it has to say.
     let now = ui.input(|i| i.time);
-    let under = hover_pos
-        .and_then(|p| row_at(p, st.scroll))
+    let caret_shown = keys_used && has_keys;
+    let focus_idx = st.sel.focus_in(list.rows);
+    let (moved, keyed) = ui.input(|i| {
+        let any = |f: fn(&Event) -> bool| i.events.iter().any(f);
+        (
+            any(|e| matches!(e, Event::PointerMoved(_))),
+            any(|e| matches!(e, Event::Key { pressed: true, .. })),
+        )
+    });
+    st.tip_by_keys = (st.tip_by_keys || keyed) && !moved;
+    let under = if st.tip_by_keys && caret_shown {
+        focus_idx
+    } else {
+        hover_pos.and_then(|p| row_at(p, st.scroll))
+    };
+    let under = under
         .filter(|_| st.menu.is_none() && st.marquee.is_none())
         .map(|i| list.rows[i]);
     let pressed = ui.input(|i| i.pointer.any_down());
@@ -743,8 +782,6 @@ pub fn show(
     if st.dev_tip {
         out.tip = hovered.and_then(|i| list.rows.get(i).copied());
     }
-    let caret_shown = keys_used && has_keys;
-    let focus_idx = st.sel.focus_in(list.rows);
     let clip = ui.clip_rect();
     ui.set_clip_rect(
         Rect::from_min_max(
@@ -765,6 +802,9 @@ pub fn show(
             hovered: hovered == Some(idx),
             caret: caret_shown && focus_idx == Some(idx),
         };
+        // Shown, and all its own unless the page says where its content ends (the last told
+        // counts).
+        view.ends_at(ui, f32::INFINITY);
         paint(ui, &view);
     }
     if let Some(r) = marquee_rect {
@@ -872,6 +912,16 @@ fn remember(ctx: &egui::Context, id: Id) {
 /// first letter at `at`, in `style`), as Windows shows a list's cut names: drawn above
 /// everything, not taking the pointer, kept inside the window.
 pub fn tip(ui: &Ui, at: Pos2, text: &str, style: crate::text::Style) {
+    tip_as(ui, "mcl-list-tip", at, text, style);
+}
+
+/// What a row has to say besides its name (Custom Clean: what cleaning it loses), in a tip like
+/// [`tip`]'s, under the row: its first letter at `at`. Both can show at once.
+pub fn note(ui: &Ui, at: Pos2, text: &str) {
+    tip_as(ui, "mcl-list-note", at, text, crate::text::UI);
+}
+
+fn tip_as(ui: &Ui, id: &'static str, at: Pos2, text: &str, style: crate::text::Style) {
     let t = theme::get();
     let w = crate::text::width(ui, text, style);
     let screen = ui.ctx().content_rect();
@@ -881,7 +931,7 @@ pub fn tip(ui: &Ui, at: Pos2, text: &str, style: crate::text::Style) {
         at.y - 2.0,
     );
     let r = Rect::from_min_size(min, size);
-    egui::Area::new(Id::unique("mcl-list-tip"))
+    egui::Area::new(Id::unique(id))
         .order(Order::Tooltip)
         .fixed_pos(min)
         .interactable(false)
@@ -1144,7 +1194,6 @@ fn wheel_lines() -> Option<f32> {
     }
 }
 
-/// A focus mark around `r`: a dotted rectangle, every other pixel of its edge.
 /// A 1 px edge inside `r`, on whole pixels.
 fn edge(ui: &Ui, r: Rect, c: Color32) {
     let mut mesh = egui::Mesh::default();
@@ -1160,6 +1209,7 @@ fn edge(ui: &Ui, r: Rect, c: Color32) {
     ui.painter().add(egui::Shape::mesh(mesh));
 }
 
+/// A focus mark around `r`: a dotted rectangle, every other pixel of its edge.
 pub fn focus_mark(ui: &Ui, r: Rect, c: Color32) {
     let mut mesh = egui::Mesh::default();
     let mut dot =

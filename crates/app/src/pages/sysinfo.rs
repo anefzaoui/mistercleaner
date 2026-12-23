@@ -14,6 +14,12 @@
 //! "reading..."; a reader that panics says the facts couldn't be read, one that takes too long
 //! says so. Leaving System Info and coming back reads them again.
 //!
+//! The Storage page's facts (drives, their health and partitions, volumes) and the Summary
+//! page's drive letters come with the live values, each only while its page is the one on screen
+//! ([`Showing`]), and both from one reader, which asks each drive on a thread of its own
+//! (mcl-sysinfo's storage.rs): one that hangs holds nothing back, and one that failed is left
+//! alone by both pages. No other page asks a drive or volume anything here.
+//!
 //! Each item's values (a drive's free space, memory in use, the cores' clocks and loads, an
 //! adapter's load and memory, a connection's rates) are read again about once a second by a
 //! thread of their own, only while System Info is on screen, and the pages are built again from
@@ -33,9 +39,13 @@ use mcl_sysinfo::Page;
 use mcl_sysinfo::board::{self, BoardFacts};
 use mcl_sysinfo::cpu::{self, CpuFacts};
 use mcl_sysinfo::live::Live;
+use mcl_sysinfo::network::Snapshot;
+use mcl_sysinfo::network_page;
 use mcl_sysinfo::os::{self, OsFacts, OsSlow, WmiError};
 use mcl_sysinfo::os_more::UpdateTimes;
 use mcl_sysinfo::ram::{self, RamFacts};
+use mcl_sysinfo::storage::{self, Depth};
+use mcl_sysinfo::storage_page;
 use mcl_sysinfo::summary::{self, Basics, Cpu, Got};
 
 use super::PageState;
@@ -62,10 +72,12 @@ pub struct State {
     os_slow: Once<OsSlow>,
     /// Windows Update's times, on their own: its COM object can take long, and the rest of
     /// the slow facts don't wait for it.
-    os_updates: Once<Result<UpdateTimes, WmiError>>,
+    os_updates: Once<Result<UpdateTimes, WmiError>, 1>,
     ram: Once<RamFacts>,
     board: Once<BoardFacts>,
-    once_in_pages: [u8; 5],
+    /// The Network page's first read, shown until the live samples bring newer ones.
+    network: Once<Snapshot>,
+    once_in_pages: [Mark; 6],
     drawn: Option<Instant>,
     pub view: facts::View,
 }
@@ -90,6 +102,48 @@ struct LiveShared {
     running: AtomicBool,
     /// How many times the reader panicked.
     failures: AtomicU32,
+    /// The page on screen, which says what else is sampled.
+    showing: Mutex<Showing>,
+}
+
+/// What is sampled beside the values every page may show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Showing {
+    /// Nothing: no drive is asked anything.
+    #[default]
+    Other,
+    /// The Summary page: the drive letters and their space.
+    Letters,
+    /// The Storage page: its facts.
+    Storage,
+    /// The Network page: its facts, and no drive.
+    Network,
+}
+
+impl Showing {
+    fn page(id: &str) -> Showing {
+        match id {
+            "summary" => Showing::Letters,
+            "storage" => Showing::Storage,
+            "network" => Showing::Network,
+            _ => Showing::Other,
+        }
+    }
+
+    /// How deep the drives are read for it.
+    fn drives(self) -> Option<Depth> {
+        match self {
+            Showing::Other | Showing::Network => None,
+            Showing::Letters => Some(Depth::Letters),
+            Showing::Storage => Some(Depth::Page),
+        }
+    }
+}
+
+impl LiveShared {
+    fn showing(&self) -> Showing {
+        *self.showing.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 impl Default for LiveShared {
@@ -99,6 +153,7 @@ impl Default for LiveShared {
             seen: Mutex::new(Instant::now()),
             running: AtomicBool::new(false),
             failures: AtomicU32::new(0),
+            showing: Mutex::default(),
         }
     }
 }
@@ -114,6 +169,20 @@ impl Drop for Running {
 
 /// Makes the live values' reader, on the thread that uses it (its handles stay there).
 type MakeReader = fn() -> Box<dyn FnMut() -> Live>;
+
+/// Makes the drives' reader, when a page that shows them opens.
+type MakeStorage = fn() -> Box<dyn FnMut(Depth) -> storage::Snapshot>;
+
+/// This PC's drives; or, in every test and for a screenshot, a made-up PC's, and then no real
+/// drive is asked anything.
+fn storage_reader() -> Box<dyn FnMut(Depth) -> storage::Snapshot> {
+    #[cfg(any(test, debug_assertions, feature = "dev"))]
+    if cfg!(test) || super::storage_demo::asked_for() {
+        return Box::new(|_| super::storage_demo::snapshot());
+    }
+    let mut r = readers::StorageReader::default();
+    Box::new(move |depth| r.sample(depth))
+}
 
 /// This PC's reader.
 fn live_reader() -> Box<dyn FnMut() -> Live> {
@@ -133,6 +202,7 @@ fn live_reader() -> Box<dyn FnMut() -> Live> {
 struct Sampler {
     shared: Arc<LiveShared>,
     make: MakeReader,
+    storage: MakeStorage,
 }
 
 impl Default for Sampler {
@@ -140,6 +210,7 @@ impl Default for Sampler {
         Sampler {
             shared: Arc::default(),
             make: live_reader,
+            storage: storage_reader,
         }
     }
 }
@@ -147,7 +218,12 @@ impl Default for Sampler {
 impl Sampler {
     /// System Info is on screen: keeps the thread going (starts it if it stopped).
     fn seen(&self, ctx: &egui::Context) {
-        *self.shared.seen.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        {
+            // Never earlier than it is: a test puts it ahead, so that no pause of the machine's
+            // ends the thread it waits for.
+            let mut seen = self.shared.seen.lock().unwrap_or_else(|e| e.into_inner());
+            *seen = (*seen).max(Instant::now());
+        }
         // Drawn again within a second even when nothing else asks, so a thread that stopped
         // just before is started again.
         ctx.request_repaint_after(SAMPLE_EVERY);
@@ -157,7 +233,7 @@ impl Sampler {
             return;
         }
         let running = Running(self.shared.clone());
-        let make = self.make;
+        let (make, make_storage) = (self.make, self.storage);
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
             .name("sysinfo-live".into())
@@ -168,7 +244,8 @@ impl Sampler {
                 let shared = running.0.clone();
                 // Caught as the crash reports know (caught.rs): logged, no report; `running`
                 // goes back to false either way, so the next frame starts a new reader.
-                let ended = crate::caught::catch(|| sample_while_seen(&shared, make, &ctx));
+                let ended =
+                    crate::caught::catch(|| sample_while_seen(&shared, make, make_storage, &ctx));
                 if let Err(payload) = ended {
                     let n = shared.failures.fetch_add(1, Ordering::AcqRel) + 1;
                     tracing::error!(
@@ -195,6 +272,14 @@ impl Sampler {
         }
     }
 
+    /// Drops the network's facts from the latest sample, as a new sample without them.
+    fn forget_network(&self) {
+        let mut l = self.shared.latest.lock().unwrap_or_else(|e| e.into_inner());
+        if l.1.as_mut().is_some_and(|l| l.network.take().is_some()) {
+            l.0 += 1;
+        }
+    }
+
     /// The latest sample and its number.
     fn latest(&self) -> (u64, Option<Live>) {
         self.shared
@@ -206,8 +291,18 @@ impl Sampler {
 }
 
 /// Samples about once a second, until System Info hasn't been drawn for [`STOP_AFTER`].
-fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context) {
+fn sample_while_seen(
+    shared: &LiveShared,
+    make: MakeReader,
+    make_storage: MakeStorage,
+    ctx: &egui::Context,
+) {
     let mut sample = make();
+    // Kept while System Info is on screen: a page left and opened again asks nothing twice.
+    let mut drives = None;
+    // The letters as last read, for the samples that ask no drive.
+    let mut letters = Vec::new();
+    let mut network = readers::NetworkReader::default();
     loop {
         let idle = shared
             .seen
@@ -217,14 +312,30 @@ fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context)
         if idle > STOP_AFTER {
             return;
         }
-        let now = sample();
+        let showing = shared.showing();
+        let mut now = sample();
+        if let Some(depth) = showing.drives() {
+            let read = drives.get_or_insert_with(make_storage)(depth);
+            letters = read.letters();
+            now.storage = (showing == Showing::Storage).then(|| Arc::new(read));
+        }
+        now.volumes.clone_from(&letters);
+        if showing == Showing::Network {
+            now.network = Some(Arc::new(network.sample()));
+        }
         {
             let mut l = shared.latest.lock().unwrap_or_else(|e| e.into_inner());
             l.0 += 1;
             l.1 = Some(now);
         }
         ctx.request_repaint();
-        std::thread::sleep(SAMPLE_EVERY);
+        // Until the next sample, or another page with drives opens (it shouldn't wait a second).
+        let next = Instant::now() + SAMPLE_EVERY;
+        while Instant::now() < next
+            && (shared.showing() == showing || shared.showing() == Showing::Other)
+        {
+            std::thread::sleep(SAMPLE_EVERY / 10);
+        }
     }
 }
 
@@ -269,39 +380,85 @@ impl<T> Slot<T> {
         }
     }
 
-    /// The state a page shows, as a number: the pages are built again when it changes.
-    fn stamp(&self, limit: Duration) -> u8 {
-        match self.got(limit) {
-            Got::Reading => 1,
-            Got::TimedOut => 2,
-            Got::Read(_) => 3,
-            Got::Failed => 4,
+    /// What a page shows of it: the pages are built again when it changes.
+    fn stamp(&self, limit: Duration) -> Mark
+    where
+        T: Send + Sync + 'static,
+    {
+        match (self, self.got(limit)) {
+            (Slot::Read(f), _) => Mark::Read(f.clone()),
+            (_, Got::TimedOut) => Mark::TimedOut,
+            (_, Got::Failed) => Mark::Failed,
+            _ => Mark::Reading,
+        }
+    }
+}
+
+/// What the pages were built from: a state, or the very answer. The answer is kept, so that a
+/// newer one is never at its address and always counts as another.
+#[derive(Clone, Default)]
+enum Mark {
+    /// No page was built yet.
+    #[default]
+    None,
+    Reading,
+    TimedOut,
+    Failed,
+    Read(Arc<dyn std::any::Any + Send + Sync>),
+}
+
+impl PartialEq for Mark {
+    fn eq(&self, other: &Mark) -> bool {
+        match (self, other) {
+            (Mark::Read(a), Mark::Read(b)) => Arc::ptr_eq(a, b),
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
     }
 }
 
 /// Facts read once per visit to System Info, on a thread of their own, the first time a page
 /// that shows them is drawn. Nothing runs before that, or after the facts arrive.
-struct Once<T> {
+///
+/// At most `MOST` threads read at a time: one stuck in Windows for good stays, and without a
+/// limit each visit would leave another one behind. One, for a call with no time limit of its
+/// own; two elsewhere, so a read that hung is read anew.
+struct Once<T, const MOST: u32 = 2> {
     slot: Arc<Mutex<Slot<T>>>,
+    /// Its threads. Locked after `slot`, never before it.
+    reads: Arc<Mutex<Reads>>,
 }
 
-impl<T> Default for Once<T> {
+/// The threads of a [`Once`].
+#[derive(Default)]
+struct Reads {
+    /// How many are reading now.
+    running: u32,
+    /// The number of the one started last.
+    newest: u64,
+}
+
+impl<T, const MOST: u32> Default for Once<T, MOST> {
     fn default() -> Self {
         Once {
             slot: Arc::new(Mutex::new(Slot::Idle)),
+            reads: Arc::default(),
         }
     }
 }
 
-impl<T: Send + Sync + 'static> Once<T> {
+impl<T: Send + Sync + 'static, const MOST: u32> Once<T, MOST> {
+    /// How many threads read now, stuck ones included.
+    fn running(&self) -> u32 {
+        self.reads.lock().unwrap_or_else(|e| e.into_inner()).running
+    }
+
     /// What has been read so far.
     fn now(&self) -> Slot<T> {
         self.slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Starts reading `name` (for the log and the thread's name) with `read`, unless this visit
-    /// already did. A panic is caught as the crash reports know (caught.rs): logged, no report,
+    /// already did, or `MOST` threads still read. A panic is caught as the crash reports know (caught.rs): logged, no report,
     /// and the page says the facts couldn't be read.
     fn start(
         &self,
@@ -309,15 +466,18 @@ impl<T: Send + Sync + 'static> Once<T> {
         name: &'static str,
         read: impl FnOnce() -> T + Send + 'static,
     ) {
-        let started = Instant::now();
-        {
+        let number = {
             let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
-            if !matches!(*s, Slot::Idle) {
+            let mut reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
+            if !matches!(*s, Slot::Idle) || reads.running >= MOST {
                 return;
             }
-            *s = Slot::Reading(started);
-        }
-        let slot = self.slot.clone();
+            *s = Slot::Reading(Instant::now());
+            reads.running += 1;
+            reads.newest += 1;
+            reads.newest
+        };
+        let (slot, reads) = (self.slot.clone(), self.reads.clone());
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("sysinfo-{}", name.replace(' ', "-")))
@@ -335,30 +495,42 @@ impl<T: Send + Sync + 'static> Once<T> {
                         Slot::Failed
                     }
                 };
-                // Only into the read it was started for: a read given up on (see `forget`)
-                // that answers late is dropped.
                 let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
-                if matches!(*s, Slot::Reading(t) if t == started) {
+                let mut r = reads.lock().unwrap_or_else(|e| e.into_inner());
+                r.running -= 1;
+                // The newest read's facts always count. Those of one given up on (see `forget`)
+                // that was only slow count until the newest has its own; its failure never does.
+                let newest = number == r.newest;
+                let counts = match (&got, &*s) {
+                    (Slot::Read(_), Slot::Reading(_) | Slot::Failed) => true,
+                    (Slot::Read(_), _) => newest,
+                    (_, Slot::Reading(_)) => newest,
+                    _ => false,
+                };
+                if counts {
                     *s = got;
                 }
-                drop(s);
+                drop((s, r));
                 ctx.request_repaint();
             });
         if let Err(e) = spawned {
             tracing::warn!("System Info couldn't start reading the {name}: {e}");
-            *self.slot.lock().unwrap_or_else(|e| e.into_inner()) = Slot::Failed;
+            let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            self.reads.lock().unwrap_or_else(|e| e.into_inner()).running -= 1;
+            *s = Slot::Failed;
         }
     }
 
     /// A new visit: facts read on the last one are read again when asked for. A read still
-    /// running carries on, unless it has gone past `limit`: then it is given up on (its thread
-    /// may still be stuck in Windows; its answer, if it comes, is dropped) and read anew, so
+    /// running carries on, unless it has gone past `limit`: then it is read anew beside it, so
     /// one call that hangs can't keep the page saying "didn't answer in time" until restart.
+    /// With `MOST` threads reading already, no other is started before one of them ends, and
+    /// the page goes on saying so until an answer comes.
     fn forget(&self, limit: Duration) {
         let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         let done = match *s {
             Slot::Read(_) | Slot::Failed => true,
-            Slot::Reading(since) => since.elapsed() > limit,
+            Slot::Reading(since) => since.elapsed() > limit && self.running() < MOST,
             Slot::Idle => false,
         };
         if done {
@@ -393,6 +565,60 @@ mod readers {
     pub fn board() -> BoardFacts {
         board::read(&crate::win32::BoardWin)
     }
+
+    static DISTRUST: std::sync::OnceLock<mcl_sysinfo::storage::Distrust> =
+        std::sync::OnceLock::new();
+
+    /// The drives' reader, which keeps what was read and the time.
+    pub struct StorageReader {
+        reader: mcl_sysinfo::storage::Reader<crate::win32::storage::StorageWin>,
+        since: Instant,
+    }
+
+    impl Default for StorageReader {
+        fn default() -> Self {
+            StorageReader {
+                reader: mcl_sysinfo::storage::Reader::new(
+                    crate::win32::storage::StorageWin::default(),
+                    // The program's one record: a drive that failed, or still owes an answer,
+                    // stays unasked on every visit.
+                    DISTRUST.get_or_init(Default::default).clone(),
+                ),
+                since: Instant::now(),
+            }
+        }
+    }
+
+    impl StorageReader {
+        pub fn sample(&mut self, depth: Depth) -> storage::Snapshot {
+            self.reader.sample(self.since.elapsed(), depth)
+        }
+    }
+
+    pub fn network() -> Snapshot {
+        NetworkReader::default().sample()
+    }
+
+    /// The Network page's reader, which keeps what the rates and the last minute need.
+    pub struct NetworkReader {
+        reader: mcl_sysinfo::network::Reader<crate::win32::network::NetWin>,
+        since: Instant,
+    }
+
+    impl Default for NetworkReader {
+        fn default() -> Self {
+            NetworkReader {
+                reader: mcl_sysinfo::network::Reader::new(Default::default()),
+                since: Instant::now(),
+            }
+        }
+    }
+
+    impl NetworkReader {
+        pub fn sample(&mut self) -> Snapshot {
+            self.reader.sample(self.since.elapsed())
+        }
+    }
 }
 
 /// Mister Cleaner reads Windows only: elsewhere the pages say the facts couldn't be read.
@@ -418,6 +644,28 @@ mod readers {
 
     pub fn board() -> BoardFacts {
         panic!("System Info reads Windows only")
+    }
+
+    #[derive(Default)]
+    pub struct StorageReader;
+
+    impl StorageReader {
+        pub fn sample(&mut self, _: Depth) -> storage::Snapshot {
+            panic!("System Info reads Windows only")
+        }
+    }
+
+    pub fn network() -> Snapshot {
+        panic!("System Info reads Windows only")
+    }
+
+    #[derive(Default)]
+    pub struct NetworkReader;
+
+    impl NetworkReader {
+        pub fn sample(&mut self) -> Snapshot {
+            network()
+        }
     }
 }
 
@@ -488,10 +736,14 @@ impl State {
 
     /// Category `id`'s page, from what has been read so far.
     fn page(&mut self, ctx: &egui::Context, id: &str) -> Arc<Page> {
-        self.start(ctx);
-        self.live.seen(ctx);
+        let network = id == "network";
+        // What the other pages show, which the Network page doesn't.
+        if !network {
+            self.start(ctx);
+        }
         // A new visit (System Info wasn't drawn for a while): its one-time facts are read again.
-        if self.drawn.is_some_and(|t| t.elapsed() > STOP_AFTER) {
+        let new_visit = self.drawn.is_some_and(|t| t.elapsed() > STOP_AFTER);
+        if new_visit {
             self.os.forget(READ_LIMIT);
             self.os_slow.forget(WMI_LIMIT);
             self.os_updates.forget(UPDATES_LIMIT);
@@ -499,6 +751,22 @@ impl State {
             self.board.forget(READ_LIMIT);
         }
         self.drawn = Some(Instant::now());
+        let was = std::mem::replace(
+            &mut *self
+                .live
+                .shared
+                .showing
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+            Showing::page(id),
+        );
+        // Coming to the Network page: what an earlier look at it left isn't true any more.
+        if network && (new_visit || was != Showing::Network) {
+            self.network.forget(READ_LIMIT);
+            self.live.forget_network();
+        }
+        // After the page is known, so a thread started now already reads for it.
+        self.live.seen(ctx);
         match id {
             "os" => {
                 self.os.start(ctx, "operating system", readers::os);
@@ -509,14 +777,16 @@ impl State {
             }
             "ram" => self.ram.start(ctx, "memory", readers::ram),
             "motherboard" => self.board.start(ctx, "motherboard", readers::board),
+            "network" => self.network.start(ctx, "network", readers::network),
             _ => {}
         }
-        let (os_now, slow_now, updates_now, ram_now, board_now) = (
+        let (os_now, slow_now, updates_now, ram_now, board_now, network_now) = (
             self.os.now(),
             self.os_slow.now(),
             self.os_updates.now(),
             self.ram.now(),
             self.board.now(),
+            self.network.now(),
         );
         let stamps = [
             os_now.stamp(READ_LIMIT),
@@ -524,6 +794,7 @@ impl State {
             updates_now.stamp(UPDATES_LIMIT),
             ram_now.stamp(READ_LIMIT),
             board_now.stamp(READ_LIMIT),
+            network_now.stamp(READ_LIMIT),
         ];
         if stamps != self.once_in_pages {
             self.pages.clear();
@@ -565,6 +836,8 @@ impl State {
                     ),
                     "ram" => ram::page(ram_now.got(READ_LIMIT), live.as_ref()),
                     "motherboard" => board::page_of(board_now.got(READ_LIMIT)),
+                    "storage" => storage_page::page(storage_of(live.as_ref())),
+                    "network" => network_page::page(network_now.got(READ_LIMIT), live.as_ref()),
                     other => summary::interim_page(other, &basics, cpu, live.as_ref()),
                 })
             })
@@ -572,20 +845,34 @@ impl State {
     }
 }
 
-/// `--dump-sysinfo <folder>` (debug and `dev` builds): reads the Operating System, RAM and
-/// Motherboard facts as their pages do, with two live samples a second apart, and writes each
-/// page as "Copy page" gives it, identifying details hidden (`os.txt`, `ram.txt`,
-/// `motherboard.txt`). For checking the readers on a Windows with no screen to look at.
+/// The Storage page's facts in the live sample: the samples before the page opened have none.
+fn storage_of(live: Option<&Live>) -> Got<'_, storage::Snapshot> {
+    match live {
+        Some(l) if l.failed => Got::Failed,
+        Some(l) => l.storage.as_deref().map_or(Got::Reading, Got::Read),
+        None => Got::Reading,
+    }
+}
+
+/// `--dump-sysinfo <folder>` (debug and `dev` builds): reads the Operating System, RAM,
+/// Motherboard, Storage and Network facts as their pages do, with two live samples a second
+/// apart, and writes each page as "Copy page" gives it, identifying details hidden (`os.txt`,
+/// `ram.txt`, `motherboard.txt`, `storage.txt`, `network.txt`). For checking the readers on a
+/// Windows with no screen to look at.
 #[cfg(windows)]
 pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     crate::win32::quiet_thread_errors();
     let mut reader = crate::win32::LiveReader::new();
     let _ = reader.sample();
+    let mut drives = readers::StorageReader::default();
+    let _ = drives.sample(Depth::Page);
     std::thread::sleep(SAMPLE_EVERY);
     let live = reader.sample();
+    let network = readers::network();
     let (quick, slow, updates) = (readers::os(), readers::os_slow(), readers::os_updates());
     let (mem, board) = (readers::ram(), readers::board());
+    let storage = drives.sample(Depth::Page);
     let pages = [
         os::page(
             Got::Read(&quick),
@@ -595,6 +882,8 @@ pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
         ),
         ram::page(Got::Read(&mem), Some(&live)),
         board::page(&board),
+        storage_page::page(Got::Read(&storage)),
+        network_page::page(Got::Read(&network), None),
     ];
     for p in pages {
         let text = mcl_sysinfo::copy::page_text(&p, true);
@@ -654,19 +943,45 @@ fn item_known(key: &str) -> Option<Known> {
     Some(k)
 }
 
+/// For the window's tests (app/settings_tests.rs): a state whose live values come from `make`
+/// and whose drives come from `storage`, with nothing read from this PC first.
+#[cfg(test)]
+pub fn read_by(make: MakeReader, storage: MakeStorage) -> State {
+    State {
+        live: Sampler {
+            shared: Arc::default(),
+            make,
+            storage,
+        },
+        basics: Some(Basics::default()),
+        cpu_started: true,
+        ..State::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::AtomicBool;
 
     use super::*;
 
-    /// Waits up to 10 s for `ok`.
+    /// How long a test waits for what has to come: only a hang takes this long, however busy the
+    /// machine is.
+    const HANG: Duration = Duration::from_secs(60);
+
+    /// Waits for `ok`.
     fn wait(what: &str, ok: impl Fn() -> bool) {
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + HANG;
         while !ok() {
             assert!(Instant::now() < end, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// As if System Info was drawn on and on, so that the live thread doesn't end while a test
+    /// waits for it. Said before the first draw, which starts the thread; no draw takes it back.
+    fn stays_seen(s: &Sampler) {
+        *s.shared.seen.lock().unwrap() = Instant::now() + HANG * 10;
     }
 
     /// Ends a sampler's thread: System Info is no longer drawn.
@@ -697,8 +1012,36 @@ mod tests {
         })
     }
 
+    /// No test here asks this PC's drives anything.
+    fn made_up_drives() -> Box<dyn FnMut(Depth) -> storage::Snapshot> {
+        Box::new(|_| crate::pages::storage_demo::snapshot())
+    }
+
     fn quiet() -> Box<dyn FnMut() -> Live> {
         Box::new(Live::default)
+    }
+
+    /// Each draw says that System Info is on screen now, which keeps the live values going, and
+    /// never takes back a later moment. After its last failure `seen` starts no thread.
+    #[test]
+    fn a_draw_says_that_the_page_is_on_screen_now() {
+        let s = Sampler {
+            shared: Arc::default(),
+            make: quiet,
+            storage: made_up_drives,
+        };
+        s.shared.failures.store(MAX_FAILURES, Ordering::SeqCst);
+        let ctx = egui::Context::default();
+        let set = |t: Instant| *s.shared.seen.lock().unwrap() = t;
+        let now = Instant::now();
+        set(now.checked_sub(STOP_AFTER).expect("an old enough clock"));
+        s.seen(&ctx);
+        assert!(*s.shared.seen.lock().unwrap() >= now, "still in the past");
+        let later = now + HANG;
+        set(later);
+        s.seen(&ctx);
+        assert_eq!(*s.shared.seen.lock().unwrap(), later);
+        assert!(!s.shared.running.load(Ordering::SeqCst), "a thread began");
     }
 
     /// A live reader that panics is caught (so the crash reports log it and report nothing),
@@ -708,8 +1051,10 @@ mod tests {
         let s = Sampler {
             shared: Arc::default(),
             make: panics_once,
+            storage: made_up_drives,
         };
         let ctx = egui::Context::default();
+        stays_seen(&s);
         s.seen(&ctx);
         wait("the failure", || {
             s.shared.failures.load(Ordering::SeqCst) == 1
@@ -726,6 +1071,142 @@ mod tests {
         unseen(&s);
     }
 
+    /// System Info with nothing of its own read yet and quiet live values.
+    #[cfg(windows)]
+    fn quiet_state() -> State {
+        State {
+            basics: Some(Basics::default()),
+            cpu_started: true,
+            live: Sampler {
+                shared: Arc::default(),
+                make: quiet,
+                storage: made_up_drives,
+            },
+            ..State::default()
+        }
+    }
+
+    /// Draws page `id` until a new live sample does or doesn't carry the network's facts.
+    #[cfg(windows)]
+    fn draw_until_sampled(st: &mut State, ctx: &egui::Context, id: &str, network: bool) {
+        let end = Instant::now() + HANG;
+        let from = st.live.latest().0;
+        stays_seen(&st.live);
+        loop {
+            st.page(ctx, id);
+            let (n, l) = st.live.latest();
+            // The one under way when the page changed may still be the last page's.
+            if n > from + 1 && l.is_some_and(|l| l.network.is_some() == network) {
+                return;
+            }
+            assert!(
+                Instant::now() < end,
+                "{id}: no sample with network = {network}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The network's facts are sampled while its page is drawn, and only then.
+    #[cfg(windows)]
+    #[test]
+    fn the_network_is_sampled_only_while_its_page_shows() {
+        let ctx = egui::Context::default();
+        let mut st = quiet_state();
+        draw_until_sampled(&mut st, &ctx, "summary", false);
+        draw_until_sampled(&mut st, &ctx, "network", true);
+        draw_until_sampled(&mut st, &ctx, "ram", false);
+        unseen(&st.live);
+    }
+
+    /// The Network page opens no drive, not even as the first page seen: one that is failing or
+    /// asleep is left alone. Nor does it start what only the other pages show. The Summary's
+    /// drives are read as before, and stay in the samples made meanwhile.
+    #[cfg(windows)]
+    #[test]
+    fn the_network_page_asks_no_drive() {
+        static DRIVES: AtomicU32 = AtomicU32::new(0);
+        fn counts() -> Box<dyn FnMut(Depth) -> storage::Snapshot> {
+            Box::new(|_| {
+                DRIVES.fetch_add(1, Ordering::SeqCst);
+                crate::pages::storage_demo::snapshot()
+            })
+        }
+        let ctx = egui::Context::default();
+        let mut st = State {
+            live: Sampler {
+                shared: Arc::default(),
+                make: quiet,
+                storage: counts,
+            },
+            ..State::default()
+        };
+        draw_until_sampled(&mut st, &ctx, "network", true);
+        assert_eq!(DRIVES.load(Ordering::SeqCst), 0, "drives asked");
+        assert!(st.basics.is_none() && !st.cpu_started);
+
+        st.basics = Some(Basics::default());
+        st.cpu_started = true;
+        draw_until_sampled(&mut st, &ctx, "summary", false);
+        assert!(DRIVES.load(Ordering::SeqCst) > 0);
+        draw_until_sampled(&mut st, &ctx, "network", true);
+        let asked = DRIVES.load(Ordering::SeqCst);
+        draw_until_sampled(&mut st, &ctx, "network", true);
+        assert_eq!(DRIVES.load(Ordering::SeqCst), asked, "drives asked again");
+        let kept = st.live.latest().1.expect("a sample").volumes;
+        assert!(!kept.is_empty(), "the Summary's drives are gone");
+        unseen(&st.live);
+    }
+
+    /// Coming back to the Network page, from another page or another section, never shows what
+    /// was read before as if it were now.
+    #[cfg(windows)]
+    #[test]
+    fn the_network_page_never_shows_an_earlier_visit() {
+        // Read once, up here: between two draws a slow read would make the second a new visit.
+        let old = {
+            let mut s = readers::network();
+            Arc::make_mut(&mut s.slow).host_name = Some("an-earlier-visit".into());
+            Arc::new(s)
+        };
+        let ctx = egui::Context::default();
+        let shows_old = |st: &mut State| {
+            let p = st.page(&ctx, "network");
+            mcl_sysinfo::copy::page_text(&p, false).contains("an-earlier-visit")
+        };
+        // As they were left: the first read and the last sample.
+        let leave = |st: &mut State| {
+            *st.network.slot.lock().unwrap() = Slot::Read(old.clone());
+            let live = Live {
+                network: Some(old.clone()),
+                ..Live::default()
+            };
+            let mut l = st.live.shared.latest.lock().unwrap();
+            *l = (l.0 + 1, Some(live));
+        };
+        let mut st = quiet_state();
+        // No live thread: only what `leave` put there is.
+        st.live
+            .shared
+            .failures
+            .store(MAX_FAILURES, Ordering::SeqCst);
+
+        st.page(&ctx, "network");
+        st.page(&ctx, "summary");
+        leave(&mut st);
+        assert!(!shows_old(&mut st), "from another page");
+        assert!(!shows_old(&mut st), "from another page, the next frame");
+
+        leave(&mut st);
+        st.drawn = Instant::now().checked_sub(STOP_AFTER * 2);
+        assert!(!shows_old(&mut st), "from another section");
+
+        // Staying on the page, the newest sample is what shows.
+        leave(&mut st);
+        st.drawn = Some(Instant::now());
+        assert!(shows_old(&mut st), "a new sample while the page shows");
+    }
+
     /// After [`MAX_FAILURES`] panics the reader isn't started again.
     #[test]
     fn a_live_reader_that_always_panics_is_given_up() {
@@ -735,8 +1216,10 @@ mod tests {
         let s = Sampler {
             shared: Arc::default(),
             make: always,
+            storage: made_up_drives,
         };
         let ctx = egui::Context::default();
+        stays_seen(&s);
         for n in 1..=MAX_FAILURES {
             s.seen(&ctx);
             wait("a failure", || {
@@ -784,6 +1267,7 @@ mod tests {
             live: Sampler {
                 shared: Arc::default(),
                 make: quiet,
+                storage: made_up_drives,
             },
             ..State::default()
         };
@@ -828,6 +1312,109 @@ mod tests {
         assert!(text.contains(&want), "{want:?} not in:\n{text}");
     }
 
+    /// The Storage page is read while it is drawn, and only then; its first facts don't wait for
+    /// the next second's sample.
+    #[test]
+    fn the_storage_page_is_read_only_while_it_shows() {
+        /// The drives don't answer while the test holds this.
+        static BUSY: Mutex<()> = Mutex::new(());
+        fn late() -> Box<dyn FnMut(Depth) -> storage::Snapshot> {
+            Box::new(|_| {
+                drop(BUSY.lock());
+                crate::pages::storage_demo::snapshot()
+            })
+        }
+        let mut st = State {
+            basics: Some(Basics::default()),
+            cpu_started: true,
+            live: Sampler {
+                shared: Arc::default(),
+                make: quiet,
+                storage: late,
+            },
+            ..State::default()
+        };
+        let ctx = egui::Context::default();
+        stays_seen(&st.live);
+        let busy = BUSY.lock().unwrap();
+        let first = mcl_sysinfo::copy::page_text(&st.page(&ctx, "storage"), false);
+        drop(busy);
+        assert!(first.contains("Drives: reading..."), "{first}");
+        wait("the drives", || {
+            st.live.latest().1.is_some_and(|l| l.storage.is_some())
+        });
+        st.page(&ctx, "summary");
+        wait("a sample without them", || {
+            st.live.latest().1.is_some_and(|l| l.storage.is_none())
+        });
+        unseen(&st.live);
+        let failed = Live {
+            failed: true,
+            ..Live::default()
+        };
+        assert!(matches!(storage_of(Some(&failed)), Got::Failed));
+    }
+
+    /// A test that forgets to bring its own drives gets made-up ones, never this PC's.
+    #[test]
+    fn a_test_never_gets_the_real_drives() {
+        let made_up = crate::pages::storage_demo::snapshot();
+        assert_eq!((Sampler::default().storage)()(Depth::Page), made_up);
+    }
+
+    /// The drives are read for the two pages that show them, as deep as each shows, and for no
+    /// other page; the letters last read stay.
+    #[test]
+    fn only_the_pages_with_drives_ask_them() {
+        static ASKED: Mutex<Vec<Depth>> = Mutex::new(Vec::new());
+        fn counted() -> Box<dyn FnMut(Depth) -> storage::Snapshot> {
+            Box::new(|depth| {
+                ASKED.lock().unwrap().push(depth);
+                crate::pages::storage_demo::snapshot()
+            })
+        }
+        let mut st = State {
+            basics: Some(Basics::default()),
+            cpu_started: true,
+            live: Sampler {
+                shared: Arc::default(),
+                make: quiet,
+                storage: counted,
+            },
+            ..State::default()
+        };
+        let ctx = egui::Context::default();
+        // Draws page `id` again and again, as a window does (the live thread ends once System
+        // Info isn't drawn), until a sample after number `from` is as wanted.
+        stays_seen(&st.live);
+        let mut draw = |id: &str, from: u64, ok: fn(&Live) -> bool| {
+            let end = Instant::now() + HANG;
+            loop {
+                st.page(&ctx, id);
+                let (n, l) = st.live.latest();
+                if let Some(l) = l.filter(|l| n > from && ok(l)) {
+                    return (n, l);
+                }
+                assert!(Instant::now() < end, "no such sample for {id}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let asked = || ASKED.lock().unwrap().clone();
+        let (n, live) = draw("cpu", 1, |_| true);
+        assert!(asked().is_empty(), "asked for the CPU page");
+        assert!(live.volumes.is_empty());
+        let (n, _) = draw("summary", n, |l| !l.volumes.is_empty());
+        assert_eq!(asked().first(), Some(&Depth::Letters));
+        let (n, _) = draw("storage", n, |l| l.storage.is_some());
+        assert_eq!(asked().last(), Some(&Depth::Page));
+        let (n, live) = draw("cpu", n, |l| l.storage.is_none());
+        assert!(!live.volumes.is_empty(), "the letters stay");
+        let before = asked().len();
+        draw("cpu", n + 1, |_| true);
+        assert_eq!(asked().len(), before, "asked for another page");
+        unseen(&st.live);
+    }
+
     /// Facts are read once a visit: asking again doesn't read again; a new visit does; a read
     /// still running is never started twice.
     #[test]
@@ -839,11 +1426,12 @@ mod tests {
         }
         let once: Once<RamFacts> = Once::default();
         let ctx = egui::Context::default();
+        // `start` counts a read before it returns, so nothing has to be waited for.
+        let started = || once.reads.lock().unwrap().newest;
         once.start(&ctx, "memory", read);
         wait("the facts", || matches!(once.now(), Slot::Read(_)));
         once.start(&ctx, "memory", read);
-        std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(READS.load(Ordering::SeqCst), 1);
+        assert_eq!((started(), READS.load(Ordering::SeqCst)), (1, 1));
         once.forget(READ_LIMIT);
         once.start(&ctx, "memory", read);
         wait("the second visit's facts", || {
@@ -854,8 +1442,7 @@ mod tests {
         once.forget(READ_LIMIT);
         assert!(matches!(once.now(), Slot::Reading(_)));
         once.start(&ctx, "memory", read);
-        std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(READS.load(Ordering::SeqCst), 2);
+        assert_eq!((started(), READS.load(Ordering::SeqCst)), (2, 2));
     }
 
     /// A read stuck past its limit is given up on at the next visit and read anew; the stuck
@@ -879,8 +1466,121 @@ mod tests {
         once.start(&ctx, "fresh", || 2);
         wait("the fresh read", || matches!(once.now(), Slot::Read(_)));
         release.send(()).expect("the stuck read waits");
-        std::thread::sleep(Duration::from_millis(100));
+        wait("the stuck read's end", || once.running() == 0);
         assert!(matches!(once.now(), Slot::Read(f) if *f == 2));
+    }
+
+    /// A read slow but still working isn't lost when the user comes back after its limit: its
+    /// answer shows as soon as it is there, though a new read was started meanwhile (#121).
+    #[test]
+    fn a_late_answer_shows_until_the_new_read_has_one() {
+        let once: Once<u32> = Once::default();
+        let ctx = egui::Context::default();
+        let (slow, on_slow) = std::sync::mpsc::channel::<()>();
+        let (fresh, on_fresh) = std::sync::mpsc::channel::<()>();
+        once.start(&ctx, "slow", move || {
+            let _ = on_slow.recv();
+            1
+        });
+        past_the_limit(&once);
+        once.forget(READ_LIMIT);
+        once.start(&ctx, "fresh", move || {
+            let _ = on_fresh.recv();
+            2
+        });
+        slow.send(()).expect("the slow read waits");
+        wait(
+            "the slow read's answer",
+            || matches!(once.now(), Slot::Read(f) if *f == 1),
+        );
+        fresh.send(()).expect("the fresh read waits");
+        wait(
+            "the fresh read's answer",
+            || matches!(once.now(), Slot::Read(f) if *f == 2),
+        );
+    }
+
+    /// A read given up on that fails late says nothing: the new one is still under way.
+    #[test]
+    fn a_late_failure_doesnt_end_the_new_read() {
+        let once: Once<u32> = Once::default();
+        let ctx = egui::Context::default();
+        let (slow, on_slow) = std::sync::mpsc::channel::<()>();
+        let (fresh, on_fresh) = std::sync::mpsc::channel::<()>();
+        once.start(&ctx, "slow", move || {
+            let _ = on_slow.recv();
+            panic!("sysinfo test: the slow reader fails on purpose")
+        });
+        past_the_limit(&once);
+        once.forget(READ_LIMIT);
+        once.start(&ctx, "fresh", move || {
+            let _ = on_fresh.recv();
+            2
+        });
+        slow.send(()).expect("the slow read waits");
+        wait("the slow read's end", || once.running() == 1);
+        assert!(matches!(once.now(), Slot::Reading(_)));
+        fresh.send(()).expect("the fresh read waits");
+        wait(
+            "the fresh read's answer",
+            || matches!(once.now(), Slot::Read(f) if *f == 2),
+        );
+    }
+
+    /// Windows Update hanging for good keeps one thread, however often the user comes back; the
+    /// other reads two. A read that ends makes room for a new one (#121).
+    #[test]
+    fn a_read_that_hangs_keeps_a_fixed_number_of_threads() {
+        fn visits<const MOST: u32>() {
+            let once: Once<u32, MOST> = Once::default();
+            let ctx = egui::Context::default();
+            let (release, stuck) = std::sync::mpsc::channel::<()>();
+            let stuck = Arc::new(Mutex::new(stuck));
+            let started = Arc::new(AtomicU32::new(0));
+            for _ in 0..5 {
+                let (on_stuck, count) = (stuck.clone(), started.clone());
+                once.start(&ctx, "stuck", move || {
+                    let n = count.fetch_add(1, Ordering::SeqCst) + 1;
+                    let _ = on_stuck.lock().unwrap().recv();
+                    n
+                });
+                // The visit's thread, if there is one, is in its read.
+                wait("the read", || {
+                    started.load(Ordering::SeqCst) == once.running()
+                });
+                past_the_limit(&once);
+                assert!(matches!(once.now().got(READ_LIMIT), Got::TimedOut));
+                once.forget(READ_LIMIT);
+            }
+            assert_eq!(started.load(Ordering::SeqCst), MOST);
+            assert_eq!(once.running(), MOST);
+            // They answer after all: shown, and the next visit reads anew.
+            for _ in 0..MOST {
+                release.send(()).expect("a stuck read waits");
+            }
+            wait("their end", || once.running() == 0);
+            assert!(matches!(once.now(), Slot::Read(_)));
+            once.forget(READ_LIMIT);
+            once.start(&ctx, "fresh", || 9);
+            wait(
+                "the fresh read",
+                || matches!(once.now(), Slot::Read(f) if *f == 9),
+            );
+        }
+        visits::<1>();
+        visits::<2>();
+        // Windows Update's call has no time limit of its own: its read is the one kept to one.
+        let _: &Once<Result<UpdateTimes, WmiError>, 1> = &State::default().os_updates;
+    }
+
+    /// Moves the start of the read under way back past the limit, as if it had gone on so long.
+    fn past_the_limit<T, const MOST: u32>(once: &Once<T, MOST>) {
+        let old = Instant::now()
+            .checked_sub(READ_LIMIT * 2)
+            .expect("an old enough clock");
+        let mut s = once.slot.lock().unwrap();
+        assert!(matches!(*s, Slot::Reading(_)));
+        *s = Slot::Reading(old);
     }
 
     /// A read that goes on past its limit shows as taken too long, and the pages are built
@@ -894,7 +1594,7 @@ mod tests {
             .expect("an old enough clock");
         let late: Slot<RamFacts> = Slot::Reading(old);
         assert!(matches!(late.got(READ_LIMIT), Got::TimedOut));
-        assert_ne!(fresh.stamp(READ_LIMIT), late.stamp(READ_LIMIT));
+        assert!(fresh.stamp(READ_LIMIT) != late.stamp(READ_LIMIT));
         // WMI's limit is longer: the same read is still under way for it.
         assert!(matches!(late.got(WMI_LIMIT), Got::Reading));
         let text = mcl_sysinfo::copy::page_text(&ram::page(late.got(READ_LIMIT), None), false);
@@ -902,6 +1602,32 @@ mod tests {
         assert!(text.contains(&want), "{want:?} not in:\n{text}");
         let idle: Slot<RamFacts> = Slot::Idle;
         assert!(matches!(idle.got(READ_LIMIT), Got::Reading));
+    }
+
+    /// A newer answer is shown though the one before it was an answer too, and no live value
+    /// comes to build the page again (their reader was given up on).
+    #[test]
+    fn a_newer_answer_is_shown_without_live_values() {
+        let named = |name: &str| {
+            Slot::Read(Arc::new(OsFacts {
+                product_name: Some(name.into()),
+                ..OsFacts::default()
+            }))
+        };
+        let mut st = quiet_state();
+        st.live
+            .shared
+            .failures
+            .store(MAX_FAILURES, Ordering::SeqCst);
+        // Being read already, so that nothing of this PC is.
+        *st.os_slow.slot.lock().unwrap() = Slot::Reading(Instant::now());
+        *st.os_updates.slot.lock().unwrap() = Slot::Reading(Instant::now());
+        let ctx = egui::Context::default();
+        for name in ["First answer", "Newer answer"] {
+            *st.os.slot.lock().unwrap() = named(name);
+            let text = mcl_sysinfo::copy::page_text(&st.page(&ctx, "os"), false);
+            assert!(text.contains(name), "{name:?} not in:\n{text}");
+        }
     }
 
     /// Before WMI answers, the Operating System page says so on its slow parts and shows the

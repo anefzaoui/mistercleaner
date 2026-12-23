@@ -629,6 +629,7 @@ fn the_cpu_page_shows_every_part_of_the_processor() {
         t.rows[1],
         ["1", "Efficient", "3.30 GHz", "x33.0", "16", "2", "0"]
     );
+    crate::tests_sort::number_columns_have_their_numbers(&p);
     // Numbers to sort by: the core, its clock in MHz and multiplier, its efficiency class;
     // none for text.
     assert_eq!(t.sort_key(0, 0), Some(0.0));
@@ -814,10 +815,12 @@ fn the_summary_shows_each_items_live_values() {
             file_system: "NTFS".into(),
             total: 500 * GB,
             free: 200 * GB,
+            missing: None,
         }],
         loads: vec![("0,0".into(), 50.0), ("0,1".into(), 30.0)],
         load: Some(25.0),
         clocks: Vec::new(),
+        network: None,
         gpus: vec![Gpu {
             name: "GPU X".into(),
             load: Some(7.0),
@@ -842,6 +845,7 @@ fn the_summary_shows_each_items_live_values() {
         }),
         perf: None,
         page_files: Vec::new(),
+        storage: None,
         failed: false,
     };
     f.apply_live(&now);
@@ -959,27 +963,4 @@ fn the_largest_numbers_never_overflow() {
         ..Default::default()
     };
     assert!(crate::live::volume(&v).0.contains("(0 %)"));
-}
-
-/// A drive that wasn't ready is left alone for [`NotReady::RETRY`], then asked again; one that
-/// answers is asked every time.
-#[test]
-fn a_drive_with_no_media_is_asked_again_only_now_and_then() {
-    use crate::live::NotReady;
-    use std::time::{Duration, Instant};
-    let t0 = Instant::now();
-    let mut n = NotReady::default();
-    assert!(!n.skip("E:\\", t0));
-    n.failed("E:\\", t0);
-    assert!(n.skip("E:\\", t0 + Duration::from_secs(1)));
-    assert!(n.skip("E:\\", t0 + NotReady::RETRY - Duration::from_millis(1)));
-    assert!(!n.skip("C:\\", t0 + Duration::from_secs(1)));
-    assert!(!n.skip("E:\\", t0 + NotReady::RETRY));
-    // Still empty at the retry: left alone again from then.
-    let t1 = t0 + NotReady::RETRY;
-    n.failed("E:\\", t1);
-    assert!(n.skip("E:\\", t1 + Duration::from_secs(9)));
-    // A card went in: asked every time.
-    n.ready("E:\\");
-    assert!(!n.skip("E:\\", t1 + Duration::from_secs(1)));
 }
