@@ -25,7 +25,7 @@ runs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: anefzaoui/ai-rulebook
-        ref: b1261fdb0528dad5617b2ca33d9443d4ff9d99af # main on 2026-12-21 (v4)
+        ref: 5aec0f52f4472a8e7b6b577f385e91ebcac3e21b # main on 2026-12-23
         github-server-url: https://github.com
         path: .rulebook-toolbox
         sparse-checkout: toolbox

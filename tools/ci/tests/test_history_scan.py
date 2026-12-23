@@ -161,6 +161,23 @@ class HistoryScan(unittest.TestCase):
         self.assertIn(f"::warning::history-accepted.tsv: stale row, the scan no longer finds "
                       f"{self.first[:12]}:a.rs:3", said)
 
+    def test_a_merges_row_is_not_reported_as_stale(self):
+        # This scan leaves merges out; the row is for the check of the pull request that brought it.
+        self.git("switch", "-q", "-c", "side")
+        self.commit(["side"])
+        self.git("switch", "-q", "-")
+        self.git("merge", "-q", "--no-ff", "--no-edit", "side")
+        merge = self.git("rev-parse", "HEAD")
+        self.says((self.first, 2, KIND))
+        code, said = self.check(self.row(self.first) + self.row(merge))
+        self.assertEqual((code, "::" in said), (0, False), said)
+
+    def test_a_row_for_a_commit_that_is_not_there_is_reported(self):
+        self.says((self.first, 2, KIND))
+        code, said = self.check(self.row(self.first) + self.row("0123456789" * 4))
+        self.assertEqual(code, 0)
+        self.assertIn("stale row, the scan no longer finds 012345678901:a.rs:2", said)
+
     # A check that could not be done never passes.
 
     def test_the_scanner_failing_is_an_error(self):
