@@ -9,7 +9,8 @@ use egui::{Context, Event, PointerButton, Pos2, RawInput, Vec2};
 use super::super::custom;
 use super::*;
 use crate::cleaning::clean::demo::{Demo, Order, State};
-use crate::cleaning::clean::{Can, Failed, PastState};
+use crate::cleaning::clean::{Can, Failed, Held, PastState, PutBack};
+use crate::cleaning::state::Tab;
 use crate::pages::PageState;
 use crate::text::Seen;
 
@@ -71,16 +72,20 @@ impl Harness {
         h
     }
 
-    /// The page before anything was pressed.
+    /// The page before anything was pressed, with deleting for good.
     fn fresh(state: State) -> Harness {
+        Harness::that(state, true)
+    }
+
+    fn that(state: State, deletes: bool) -> Harness {
         let ctx = Context::default();
         ctx.enable_accesskit();
-        let demo = Rc::new(RefCell::new(Demo::new(state)));
+        let demo = Rc::new(RefCell::new(Demo::new(state, deletes)));
         let mut st = PageState {
             custom_started: true,
             ..PageState::default()
         };
-        st.clean = Clean::with(Box::new(Shared(Rc::clone(&demo))));
+        st.clean = Clean::with(Box::new(Shared(Rc::clone(&demo))), deletes);
         let mut h = Harness {
             ctx,
             st,
@@ -337,7 +342,7 @@ fn deleting_for_good_asks_every_time() {
     let mut h = Harness::fresh(State::Past);
     h.click("Past cleans");
     h.click_text("212");
-    let (title, button) = words::delete_question(212, 1);
+    let (title, button) = words::delete_question(files(212, 0), 1);
     assert!(title.contains("212"), "{title}");
     for _ in 0..2 {
         h.click("Delete for good now");
@@ -417,7 +422,7 @@ fn what_was_cut_off_can_be_put_back_anyway() {
     h.press(Key::Enter);
     let anyway = Order::Anyway(vec![1]);
     assert!(!h.orders().contains(&anyway), "Enter alone does nothing");
-    h.click(&words::anyway_question(1).1);
+    h.click(PUT_BACK_ONE);
     assert!(h.orders().contains(&anyway));
     assert!(h.button("Put back anyway").is_none());
     // The eleven with a newer file in their place weren't named, and stay.
@@ -437,8 +442,118 @@ fn many_files_that_were_cut_off_can_all_be_read() {
     h.click("and 2 more");
     assert_eq!(names(&h), 7);
     assert!(h.button("and 2 more").is_none());
-    h.click(&words::anyway_question(7).1);
+    h.click("Put 7 files back");
     assert!(h.orders().contains(&Order::Anyway((1..=7).collect())));
+}
+
+/// The button of the question about one file.
+const PUT_BACK_ONE: &str = "Put 1 file back";
+
+fn files(files: u64, bytes: u64) -> Held {
+    Held {
+        files,
+        bytes,
+        registry: 0,
+    }
+}
+
+/// A clean of registry entries only is a clean like any other: counted, undone and deleted as such,
+/// and never told as one of no files.
+#[test]
+fn a_clean_of_registry_entries_is_counted() {
+    let mut h = Harness::at(State::PastRegistry);
+    h.says("Registry");
+    h.says("Deleting takes the backup of 18 registry entries.");
+    let named = |h: &Harness, what: &str| {
+        h.nodes
+            .iter()
+            .any(|n| n.label().is_some_and(|l| l.contains(what)))
+    };
+    assert!(named(&h, "18 registry entries"), "a reader has the number");
+    assert!(named(&h, "212 files and 7 registry entries"));
+    h.click("Delete for good now");
+    h.says("Delete the backup of 18 registry entries for good?");
+    h.press(Key::Escape);
+    h.menu("18", "Show files");
+    h.says("Last search");
+    assert!(!h.said().contains("0 bytes"), "a key has no size");
+    h.press(Key::Backspace);
+    h.click("Undo");
+    h.says("Undone: 18 registry entries are back where they were.");
+    h.click_text("212");
+    h.click("Delete for good now");
+    h.says("The backup of 7 registry entries goes too.");
+    h.click("Delete 212 files");
+    h.says("Deleted: 212 files and the backup of 7 registry entries, about 96 MB freed.");
+}
+
+/// What was changed is never dropped without a word: an answer nobody waits for makes the list new.
+#[test]
+fn a_change_nobody_waited_for_makes_the_list_new() {
+    let mut h = Harness::at(State::Past);
+    let lists = |h: &Harness| h.orders().iter().filter(|o| **o == Order::Past).count();
+    let before = lists(&h);
+    h.demo
+        .borrow_mut()
+        .waiting
+        .push((99, News::PutBack(PutBack::default())));
+    h.answer(0);
+    assert_eq!(lists(&h), before + 1);
+}
+
+/// What a deletion for good had to leave is said with its number and why, and can still be undone.
+#[test]
+fn a_deletion_that_left_files_says_both_numbers() {
+    let mut h = Harness::at(State::DeletePartly);
+    h.says("Deleted: 210 files");
+    h.says("2 are still kept, and can be undone:");
+    h.says("2: a program has it open.");
+    h.says("partly deleted: 2 files are still kept");
+    h.click_text("212");
+    h.click("Undo");
+    h.says("Undone: 2 files are back where they were.");
+}
+
+/// Without deleting for good, as builds are until it has been through its power cuts: in no state
+/// does the page, its menu or a screen reader's text mention it, and an order for it does nothing.
+/// What is kept is said to take its room.
+#[test]
+fn without_deleting_for_good_nothing_mentions_it() {
+    for (name, state) in State::ALL {
+        let mut h = Harness::that(state, false);
+        h.st.clean.show_state(state);
+        h.settle();
+        let quiet = |h: &Harness| {
+            let read = h
+                .nodes
+                .iter()
+                .flat_map(|n| [n.label(), n.value(), n.description()]);
+            let all = read
+                .flatten()
+                .chain(h.drawn.iter().map(|d| d.text.as_str()));
+            for text in all {
+                let text = text.to_lowercase();
+                assert!(
+                    !text.contains("delet") && !text.contains("for good"),
+                    "{name}: {text}"
+                );
+            }
+        };
+        quiet(&h);
+        if state == State::Past {
+            h.says("Select a clean to undo it.");
+            h.click_text("212");
+            h.says("The 212 kept files still take about 96 MB.");
+            assert!(h.button("Undo").is_some());
+            h.press_on("212", PointerButton::Secondary, Modifiers::NONE, 1);
+            h.says("Show files");
+            quiet(&h);
+            h.press(Key::Escape);
+        }
+        h.st.clean.act(Act::AskDelete(vec![5]));
+        let asked = h.st.clean.confirm.as_ref().map(|c| &c.doing);
+        assert!(!matches!(asked, Some(Doing::DeleteForGood(_))), "{name}");
+    }
 }
 
 /// Enter and a double-click on a clean show its files.
@@ -568,10 +683,7 @@ fn a_question_follows_the_list() {
         demo.waiting.push((order, News::Past(past)));
     };
     h.demo.borrow_mut().late = true;
-    let partly = PastState::PartlyUndone {
-        files: 12,
-        bytes: 4096,
-    };
+    let partly = PastState::PartlyUndone(files(12, 4096));
     list(&mut h, partly);
     h.answer(0);
     h.says("Delete 12 kept files for good?");
@@ -609,7 +721,7 @@ fn a_list_that_cannot_be_read_keeps_what_was_done() {
         h.click_text("212");
         h.click(press);
         if press != "Undo" {
-            h.click(&words::delete_question(212, 1).1);
+            h.click(&words::delete_question(files(212, 0), 1).1);
         }
         h.says(done);
         h.says("The list of cleans couldn't be read.");
@@ -817,8 +929,8 @@ fn an_answer_closes_the_box_at_once() {
             assert!(boxed(&h), "{state:?}");
             let yes = match state {
                 State::Question => "Clean 412 files".into(),
-                State::Cut => words::anyway_question(1).1,
-                _ => words::delete_question(212, 1).1,
+                State::Cut => PUT_BACK_ONE.into(),
+                _ => words::delete_question(files(212, 0), 1).1,
             };
             let name = if cancel { "Cancel" } else { &yes };
             let b = h
@@ -955,8 +1067,8 @@ fn a_result_waits_for_the_list() {
 #[test]
 fn a_result_asks_before_it_is_deleted() {
     let mut h = Harness::at(State::Result);
-    let files = h.st.clean.last.as_ref().expect("a clean").all.files;
-    let (title, button) = words::delete_question(files, 1);
+    let all = h.st.clean.last.as_ref().expect("a clean").all.files;
+    let (title, button) = words::delete_question(files(all, 0), 1);
     h.click("Delete for good now");
     h.says(&title);
     h.press(Key::Enter);
@@ -977,8 +1089,73 @@ fn an_items_files_that_cannot_be_read_keep_the_result() {
     h.answer(0);
     h.says("couldn't be read");
     assert!(!h.said().contains("Nothing was changed") && !h.st.clean.waits());
+    // The result is under it: the list of cleans hasn't taken its place.
+    assert_eq!(h.st.clean.view, View::Done);
     h.click("Back");
     h.says("Kept, so you can undo.");
+}
+
+/// The panel's own "Look again" and "Try again" are about what is ticked then, not about what was
+/// ticked before: a box can be unticked in between.
+#[test]
+fn looking_again_takes_the_ticks_as_they_are() {
+    for (state, again) in [
+        (State::OnlyBackground, "Look again"),
+        (State::Failed, "Try again"),
+    ] {
+        let mut h = Harness::fresh(state);
+        h.click("Run Cleaner");
+        let looked = |h: &Harness| h.demo.borrow().looked.last().expect("a look").clone();
+        let before = looked(&h);
+        let ticked = h.st.custom.rows(Tab::Windows).1.iter().position(|on| *on);
+        let row = ticked.expect("a ticked box");
+        h.st.custom.set(Tab::Windows, &[row], false);
+        h.click(again);
+        assert_eq!(looked(&h), before[1..], "{again}");
+    }
+}
+
+/// A clean of registry entries only: counted in the result, in the list and by its undo, and never
+/// told as one of no files.
+#[test]
+fn a_registry_clean_is_told_as_one() {
+    let mut h = Harness::at(State::Registry);
+    h.click("Clean 18 entries");
+    h.says("Cleaned: 18 registry entries, in");
+    h.says("A small backup is kept, so you can undo.");
+    h.click("Past cleans");
+    h.click_text("Today, 10:42");
+    h.says("Deleting takes the backup of 18 registry entries.");
+    h.click("Back");
+    h.click("Undo");
+    h.says("Undone: 18 registry entries are back where they were.");
+}
+
+/// A new Analyze ends the last result: Back from Past cleans doesn't bring it up again.
+#[test]
+fn a_new_analyze_ends_the_last_result() {
+    let mut h = Harness::at(State::Result);
+    h.click("Analyze");
+    h.st.clean.act(Act::Past);
+    h.settle();
+    h.says("Past cleans");
+    h.st.clean.act(Act::Back);
+    h.settle();
+    assert_eq!(h.st.clean.view, View::Analyze);
+}
+
+/// What is off while something is under way says why.
+#[test]
+fn what_is_off_says_why() {
+    for (state, why) in [
+        (State::Checking, "Off while it checks."),
+        (State::Cleaning, "Off while it cleans."),
+        (State::PuttingBack, "Off while files are put back."),
+    ] {
+        let h = Harness::at(state);
+        assert!(h.off("Run Cleaner"), "{state:?}");
+        h.says(why);
+    }
 }
 
 /// What failed says so and can be tried again.

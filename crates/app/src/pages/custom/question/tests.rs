@@ -87,14 +87,14 @@ impl Harness {
         ctx.enable_accesskit();
         let looks = std::rc::Rc::default();
         let cleaner = Counting {
-            demo: Demo::new(state),
+            demo: Demo::new(state, true),
             looks: std::rc::Rc::clone(&looks),
         };
         let mut st = PageState {
             custom_started: true,
             ..PageState::default()
         };
-        st.clean = Clean::with(Box::new(cleaner));
+        st.clean = Clean::with(Box::new(cleaner), true);
         st.clean.look(Vec::new());
         let mut h = Harness {
             ctx,
@@ -380,6 +380,52 @@ fn a_remembered_delete_is_nothing_where_it_cannot_be_done() {
     let looked = Looked::default();
     let q = Question::new(1, looked, Can { delete_now: false }, How::DeleteNow);
     assert_eq!(q.how, How::Keep);
+}
+
+/// "Delete them now" keeps nothing: chosen, the title, the button and every line say so, of the
+/// registry entries too. The other answer keeps a backup and says that.
+#[test]
+fn deleting_now_promises_no_backup() {
+    let mut h = Harness::new(State::DeleteNow);
+    let flat = |h: &Harness| h.said().replace('\n', " ");
+    assert!(flat(&h).contains("18 registry entries. A small backup is kept, so you can undo"));
+    h.click_on(DELETE);
+    assert!(
+        flat(&h).contains("18 registry entries too; no backup stays."),
+        "{}",
+        h.said()
+    );
+    assert!(!flat(&h).contains("A small backup"), "{}", h.said());
+    assert!(flat(&h).contains("Delete 412 files, about 2.1 GB?"));
+    assert_eq!(h.node("Delete 412 files").role(), Role::Button);
+    h.click_on(KEEP);
+    assert_eq!(h.node("Clean 412 files").role(), Role::Button);
+}
+
+/// What is lost is named whole, never counted: on the screen and to a reader.
+#[test]
+fn every_loss_has_its_name() {
+    for state in [State::Question, State::DeleteNow, State::Long] {
+        let h = Harness::new(state);
+        let q = h.st.clean.question.as_ref().expect("the question");
+        let all = q.looked.loses.join(", ");
+        assert!(h.said().replace('\n', " ").contains(&all), "{state:?}");
+        assert!(q.description().contains(&all), "{state:?}");
+    }
+}
+
+/// Each answer's words have a node of their own: a description alone reaches no reader on
+/// Windows 7 and 8.1.
+#[test]
+fn an_answers_words_have_their_own_node() {
+    let h = Harness::new(State::DeleteNow);
+    for part in [
+        "The space is freed only when",
+        "The space is freed at once.",
+    ] {
+        let mut labels = h.nodes.iter().filter_map(|(_, n)| n.label());
+        assert!(labels.any(|l| l.starts_with(part)), "{part:?} has no node");
+    }
 }
 
 /// Look again only looks: one order more, the box stays, and its numbers are the new ones.

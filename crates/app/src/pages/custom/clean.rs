@@ -10,8 +10,11 @@ use egui::{Id, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 
 use super::past::{self, Confirm, Doing, Listed};
 use super::{PANEL_TEXT_X, RES_BOTTOM, ROW_H, button, button_off, lines, progress_bar, question};
+#[cfg(debug_assertions)]
+use crate::cleaning::clean::DELETING_FOR_GOOD;
 use crate::cleaning::clean::{
-    Cleaned, Cleaner, CutFile, End, Failed, File, How, Looked, News, Of, Past, Progress, words,
+    Cleaned, Cleaner, CutFile, End, Failed, File, Held, How, Looked, News, Of, Past, Progress,
+    words,
 };
 use crate::cleaning::task::Selected;
 use crate::list::{Command, Output, SortKey};
@@ -95,6 +98,8 @@ struct Files {
 pub struct Clean {
     /// Who cleans; none in a build people get, where Run Cleaner stays off.
     pub(super) cleaner: Option<Box<dyn Cleaner>>,
+    /// It deletes for good too.
+    deletes: bool,
     pub(super) question: Option<question::Question>,
     /// The answer chosen beforehand in the next question.
     remembered: How,
@@ -120,9 +125,11 @@ pub struct Clean {
 }
 
 impl Clean {
-    pub(super) fn with(cleaner: Box<dyn Cleaner>) -> Clean {
+    /// `deletes`: it can delete for good too ([`DELETING_FOR_GOOD`]).
+    pub(super) fn with(cleaner: Box<dyn Cleaner>, deletes: bool) -> Clean {
         let mut clean = Clean {
             cleaner: Some(cleaner),
+            deletes,
             ..Clean::default()
         };
         clean.ask_past();
@@ -155,7 +162,9 @@ impl Clean {
     pub(super) fn start() -> Clean {
         #[cfg(debug_assertions)]
         if let Some(state) = crate::cleaning::clean::demo::State::asked_for() {
-            let mut clean = Clean::with(Box::new(crate::cleaning::clean::demo::Demo::new(state)));
+            use crate::cleaning::clean::demo::{Demo, State};
+            let deletes = DELETING_FOR_GOOD || State::deletes();
+            let mut clean = Clean::with(Box::new(Demo::new(state, deletes)), deletes);
             clean.show_state(state);
             return clean;
         }
@@ -170,7 +179,9 @@ impl Clean {
         match state {
             S::Past
             | S::Selected
+            | S::PastRegistry
             | S::DeleteKept
+            | S::DeletePartly
             | S::PuttingBack
             | S::PutBack
             | S::Cut
@@ -184,8 +195,15 @@ impl Clean {
                 };
                 match state {
                     S::Past => {}
-                    S::Selected => self.past_table.list.sel.set(newest as usize),
+                    S::Selected | S::PastRegistry => {
+                        self.past_table.list.sel.set(newest as usize);
+                    }
                     S::DeleteKept => self.act(Act::AskDelete(vec![newest])),
+                    S::DeletePartly => {
+                        if self.deletes {
+                            self.delete(vec![newest]);
+                        }
+                    }
                     _ => self.act(Act::Undo(vec![newest])),
                 }
             }
@@ -288,7 +306,7 @@ impl Clean {
                     self.after(said, b.cut);
                 }
                 News::Deleted(d) if order == self.work => {
-                    self.after(vec![words::deleted(&d)], Vec::new());
+                    self.after(words::deleted(&d), Vec::new());
                 }
                 News::Failed(why) if order == self.work => {
                     // Nothing was changed: the list is still true, and it can be tried again.
@@ -342,6 +360,11 @@ impl Clean {
                         said: words::files_unread(&why),
                         cut: Vec::new(),
                     };
+                }
+                News::Cleaned(_) | News::PutBack(_) | News::Deleted(_) => {
+                    // Something was changed all the same: the list tells it.
+                    tracing::warn!("cleaning: an answer to order {order}, which nobody waits for");
+                    self.ask_past();
                 }
                 _ => tracing::debug!("cleaning: a late answer to order {order} is dropped"),
             }
@@ -435,7 +458,9 @@ impl Clean {
                 self.work = self.order(|c, n| c.undo(n, cleans));
             }
             Act::AskAnyway(files) if free => self.confirm = Some(Confirm::anyway(files)),
-            Act::AskDelete(cleans) if free => self.confirm = Confirm::delete(&self.past, &cleans),
+            Act::AskDelete(cleans) if free && self.deletes => {
+                self.confirm = Confirm::delete(&self.past, &cleans);
+            }
             Act::Undo(_) | Act::AskAnyway(_) | Act::AskDelete(_) => {}
             Act::Files(of, title) => {
                 let order = self.order(|c, n| c.ask_files(n, of));
@@ -451,6 +476,12 @@ impl Clean {
         }
     }
 
+    /// The person said yes to it.
+    fn delete(&mut self, cleans: Vec<u64>) {
+        self.view = View::Deleting;
+        self.work = self.order(|c, n| c.delete_for_good(n, cleans));
+    }
+
     /// Asks the question, if there is one, over the whole window. `items`: what it is about.
     pub(super) fn ask(&mut self, ui: &Ui, items: impl FnOnce() -> Vec<Selected>) {
         if let Some(c) = &mut self.confirm {
@@ -462,10 +493,7 @@ impl Clean {
             if let Some(c) = asked.filter(|_| yes) {
                 self.files = None;
                 match c.doing {
-                    Doing::DeleteForGood(cleans) => {
-                        self.view = View::Deleting;
-                        self.work = self.order(|c, n| c.delete_for_good(n, cleans));
-                    }
+                    Doing::DeleteForGood(cleans) => self.delete(cleans),
                     Doing::PutBackAnyway(files) => {
                         self.view = View::PuttingBack;
                         self.work = self.order(|c, n| c.put_back_anyway(n, files));
@@ -553,9 +581,15 @@ impl Clean {
                     Some(c) => result(ui, p, c, &listed, &mut self.result_table),
                     None => None,
                 },
-                View::Past { said, cut } => {
-                    past::list(ui, p, said, cut, &listed, &mut self.past_table)
-                }
+                View::Past { said, cut } => past::list(
+                    ui,
+                    p,
+                    said,
+                    cut,
+                    &listed,
+                    self.deletes,
+                    &mut self.past_table,
+                ),
             }
         };
         if let Some(act) = act.or(back.then_some(Act::Back)) {
@@ -891,9 +925,11 @@ fn result(
         let note = match listed {
             Listed::Unread(why) => Some(words::list_unread(why)),
             Listed::Old(_) => Some(past::READING.into()),
-            Listed::True(_) if c.all.files > 0 => {
-                Some(words::deleting_frees(c.all.files, c.all.bytes))
-            }
+            Listed::True(_) if c.all.files > 0 => Some(words::deleting_frees(Held {
+                files: c.all.files,
+                bytes: c.all.bytes,
+                registry: c.all.registry,
+            })),
             Listed::True(_) => None,
         };
         if let Some(note) = note {
@@ -942,6 +978,7 @@ impl Rows for FileRows<'_> {
         let f = &self.0[id];
         match col {
             0 => self.parts(id).1.into(),
+            1 if f.registry => String::new(),
             1 => super::size_text(f.bytes),
             2 => words::fate(f.fate).into(),
             _ => self.parts(id).0.into(),
@@ -950,6 +987,7 @@ impl Rows for FileRows<'_> {
 
     fn key(&self, id: usize, col: usize) -> SortKey {
         match col {
+            1 if self.0[id].registry => SortKey::Missing,
             1 => SortKey::Num(self.0[id].bytes as f64),
             _ => SortKey::text(&self.cell(id, col)),
         }
@@ -957,6 +995,9 @@ impl Rows for FileRows<'_> {
 
     fn name(&self, id: usize) -> String {
         let c = |col| self.cell(id, col);
+        if self.0[id].registry {
+            return format!("{}, {}, in {}", c(0), c(2), c(3));
+        }
         format!("{}, {}, {}, in {}", c(0), c(1), c(2), c(3))
     }
 }

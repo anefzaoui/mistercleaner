@@ -9,6 +9,12 @@ pub mod words;
 
 use super::task::Selected;
 
+/// Deleting for good: "Delete for good now" for a clean that is kept. Off until a deletion has been
+/// through its own power cuts in the test machines (#19). Off, the page doesn't mention it: a clean
+/// is kept, and can be undone. The page takes this once ([`crate::pages::custom::Clean`]), so its
+/// tests have both.
+pub const DELETING_FOR_GOOD: bool = false;
+
 /// What the page orders. Each order returns at once; the answer comes as [`News`], with the number
 /// the order had. One order that changes something at a time: the page gives the next one when the
 /// last has been answered.
@@ -165,28 +171,56 @@ pub struct Past {
     pub at: Moment,
     pub files: u64,
     pub bytes: u64,
+    /// Registry keys and values.
+    pub registry: u64,
     pub state: PastState,
+}
+
+/// Files and registry entries of a clean, together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    pub files: u64,
+    pub bytes: u64,
+    /// Registry entries: a backup of them is kept.
+    pub registry: u64,
+}
+
+impl Held {
+    pub fn any(self) -> bool {
+        self.files + self.registry > 0
+    }
+
+    pub fn and(self, more: Held) -> Held {
+        Held {
+            files: self.files + more.files,
+            bytes: self.bytes + more.bytes,
+            registry: self.registry + more.registry,
+        }
+    }
 }
 
 /// What can still be done with an earlier clean.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PastState {
-    /// Its files are kept.
+    /// Its files are kept, and the backup of its registry entries.
     Kept,
-    /// Undone, but some files are still kept.
-    PartlyUndone {
-        files: u64,
-        bytes: u64,
-    },
+    /// Undone, but this is still kept.
+    PartlyUndone(Held),
     #[default]
     Undone,
+    /// A deletion for good left this: it is still kept, and can be undone.
+    PartlyDeleted(Held),
+    /// For good, the backup of its registry entries too.
     Deleted,
 }
 
 impl PastState {
-    /// Its files are still there: they can be put back or deleted.
+    /// Something of it is still there: it can be put back or deleted.
     pub fn held(self) -> bool {
-        matches!(self, PastState::Kept | PastState::PartlyUndone { .. })
+        matches!(
+            self,
+            PastState::Kept | PastState::PartlyUndone(_) | PastState::PartlyDeleted(_)
+        )
     }
 }
 
@@ -206,8 +240,11 @@ pub struct Moment {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PutBack {
     pub files: u64,
+    pub registry: u64,
     /// The files that stay kept, and why.
     pub left: Vec<(Kept, u64)>,
+    /// The registry entries that do.
+    pub left_registry: Vec<(Kept, u64)>,
     /// The files that [`Kept::Cut`] counts.
     pub cut: Vec<CutFile>,
 }
@@ -219,9 +256,11 @@ pub struct CutFile {
     /// The cleaner's own number for it, and for what was in its place when this was told.
     pub id: u64,
     pub path: String,
+    /// It is a registry key.
+    pub registry: bool,
 }
 
-/// Why a file wasn't put back.
+/// Why a file or a registry entry wasn't put back.
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "the engine's side tells the others (#19)")
@@ -246,18 +285,37 @@ pub enum Kept {
 }
 
 /// What a deletion for good did.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Deleted {
     pub files: u64,
     pub bytes: u64,
-    /// Files that couldn't be deleted: they are still kept.
-    pub failed: u64,
+    /// Registry entries whose backup is gone.
+    pub registry: u64,
+    /// What wasn't, files and backups together, and why: it is still kept.
+    pub left: Vec<(NotDeleted, u64)>,
 }
 
-/// A file of an item or of an earlier clean.
+/// Why something kept wasn't deleted for good.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the engine's side tells the others (#19)")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotDeleted {
+    InUse,
+    Denied,
+    /// Windows couldn't say that it is gone for good: trying again may help.
+    Unknown,
+    /// What became of it in a crash isn't known: an undo may still need it.
+    Unsettled,
+}
+
+/// A file of an item or of an earlier clean, or a registry key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct File {
     pub path: String,
+    /// It is a registry key: it has no size.
+    pub registry: bool,
     pub bytes: u64,
     pub fate: Fate,
 }
