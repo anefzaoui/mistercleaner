@@ -7,7 +7,7 @@ use egui::{Id, Rect, Sense, Ui, pos2, vec2};
 
 use super::clean::{self, Act, Shown, number, say};
 use super::lines;
-use crate::cleaning::clean::{CutFile, Failed, Past, words};
+use crate::cleaning::clean::{CutFile, Failed, Held, Past, words};
 use crate::list::{Command, SortKey};
 use crate::metrics::Place;
 use crate::pages::dialog::{self, Dialog, LINE, Plain, Pressed, UNDER, paragraph};
@@ -58,19 +58,18 @@ impl Confirm {
         }
     }
 
-    /// For these of the earlier cleans; none if they keep no file.
+    /// For these of the earlier cleans; none if they keep nothing.
     pub fn delete(past: &[Past], cleans: &[u64]) -> Option<Confirm> {
         let held: Vec<&Past> = past
             .iter()
-            .filter(|p| cleans.contains(&p.clean) && words::held(p).0 > 0)
+            .filter(|p| cleans.contains(&p.clean) && words::held(p).any())
             .collect();
-        let files: u64 = held.iter().map(|p| words::held(p).0).sum();
-        let bytes = held.iter().map(|p| words::held(p).1).sum();
-        (files > 0).then(|| {
+        let all = sum(held.iter().copied());
+        all.any().then(|| {
             Confirm::new(
                 Doing::DeleteForGood(held.iter().map(|p| p.clean).collect()),
-                words::delete_question(files, held.len()),
-                vec![words::frees(bytes), words::NO_WAY_BACK.into()],
+                words::delete_question(all, held.len()),
+                words::deleting_says(all),
             )
         })
     }
@@ -78,10 +77,7 @@ impl Confirm {
     /// For the files that an earlier undo was cut off in.
     pub fn anyway(files: Vec<CutFile>) -> Confirm {
         let names = files.iter().map(|f| f.path.clone()).collect();
-        let (ask, says) = (
-            words::anyway_question(files.len() as u64),
-            words::anyway(&files),
-        );
+        let (ask, says) = (words::anyway_question(&files), words::anyway(&files));
         Confirm {
             names,
             ..Confirm::new(Doing::PutBackAnyway(files), ask, says)
@@ -102,7 +98,7 @@ impl Confirm {
             Doing::PutBackAnyway(files) => {
                 let held = |f: &CutFile| {
                     past.iter()
-                        .any(|p| p.clean == f.clean && words::held(p).0 > 0)
+                        .any(|p| p.clean == f.clean && words::held(p).any())
                 };
                 files.iter().all(held).then_some(self)
             }
@@ -220,10 +216,11 @@ pub(super) fn confirm(ui: &Ui, c: &mut Confirm) -> Option<bool> {
     pressed.map(|p| p == Pressed::Do)
 }
 
-const COLS: [Col; 4] = [
+const COLS: [Col; 5] = [
     Col::new("Date", 170.0),
     number("Files"),
     number("Size"),
+    number("Registry"),
     Col {
         fill: true,
         ..Col::new("State", 400.0)
@@ -248,6 +245,7 @@ impl Rows for PastRows<'_> {
             0 => words::moment(p.at),
             1 => super::count_text(p.files),
             2 => super::size_text(p.bytes),
+            3 => super::count_text(p.registry),
             _ => words::state(p.state),
         }
     }
@@ -265,19 +263,32 @@ impl Rows for PastRows<'_> {
             }
             1 => SortKey::Num(p.files as f64),
             2 => SortKey::Num(p.bytes as f64),
+            3 => SortKey::Num(p.registry as f64),
             _ => SortKey::text(&words::state(p.state)),
         }
     }
 
     fn name(&self, id: usize) -> String {
+        let Some(p) = self.get(id) else {
+            return String::new();
+        };
         let c = |col| self.cell(id, col);
-        format!("{}, {} files, {}, {}", c(0), c(1), c(2), c(3))
+        let all = words::amount(p.files, p.registry);
+        if p.files == 0 {
+            return format!("{}, {all}, {}", c(0), c(4));
+        }
+        format!("{}, {all}, {}, {}", c(0), c(2), c(4))
     }
 
     /// Nothing can be done with it any more.
     fn dim(&self, id: usize) -> bool {
         self.get(id).is_none_or(|p| !p.state.held())
     }
+}
+
+/// What these still keep, together.
+fn sum<'a>(past: impl Iterator<Item = &'a Past>) -> Held {
+    past.map(words::held).fold(Held::default(), Held::and)
 }
 
 /// What is known of the earlier cleans. Only a true list takes orders.
@@ -308,7 +319,7 @@ pub(super) fn list(
     for line in said.iter().skip(1) {
         n = say(ui, p, n, line, false);
     }
-    // Only cleans that still keep files can be undone or deleted.
+    // Only cleans that still keep something can be undone or deleted.
     let held = |ids: &[usize]| -> Vec<u64> {
         let of = |id: &usize| past.iter().find(|p| p.clean as usize == *id);
         let held = ids.iter().filter_map(of).filter(|p| p.state.held());
@@ -316,21 +327,17 @@ pub(super) fn list(
     };
     let ids: Vec<usize> = past.iter().map(|p| p.clean as usize).collect();
     let picked = held(&st.list.sel.ids_in(&ids));
-    let kept = |of: &dyn Fn(&&Past) -> bool| {
-        let all = past.iter().filter(of).map(words::held);
-        all.fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
-    };
-    let (files, bytes) = kept(&|p| picked.contains(&p.clean));
+    let kept = sum(past.iter().filter(|p| picked.contains(&p.clean)));
     let note = if let Listed::Unread(why) = listed {
         words::list_unread(why)
     } else if !fresh {
         "Reading the list of cleans...".into()
-    } else if files > 0 {
-        words::deleting_frees(files, bytes)
-    } else if kept(&|_| true).0 > 0 {
+    } else if kept.any() {
+        words::deleting_frees(kept)
+    } else if sum(past.iter()).any() {
         "Select a clean to undo it or to delete its files for good.".into()
     } else {
-        "No clean has files that can be put back or deleted.".into()
+        "No clean has anything that can be put back or deleted.".into()
     };
     n = say(ui, p, n, &note, false);
     let some = |act: Act| (!picked.is_empty()).then_some(act);

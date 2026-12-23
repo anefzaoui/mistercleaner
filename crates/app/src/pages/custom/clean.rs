@@ -128,7 +128,7 @@ impl Clean {
         };
         match state {
             S::Past => {}
-            S::Selected => self.past_table.list.sel.set(newest as usize),
+            S::Selected | S::PastRegistry => self.past_table.list.sel.set(newest as usize),
             S::Files => self.act(Act::Files(newest, words::moment(self.past[0].at))),
             S::DeleteKept => self.act(Act::AskDelete(vec![newest])),
             S::PuttingBack
@@ -206,6 +206,13 @@ impl Clean {
                         said: words::files_unread(&why),
                         cut: Vec::new(),
                     };
+                }
+                News::PutBack(_) | News::Deleted(_) => {
+                    // Something was changed all the same: the list tells it.
+                    tracing::warn!(
+                        "past cleans: an answer to order {order}, which nobody waits for"
+                    );
+                    self.ask_past();
                 }
                 _ => tracing::debug!("past cleans: a late answer to order {order} is dropped"),
             }
@@ -539,6 +546,7 @@ impl Rows for FileRows<'_> {
         let f = &self.0[id];
         match col {
             0 => self.parts(id).1.into(),
+            1 if f.registry => String::new(),
             1 => super::size_text(f.bytes),
             2 => words::fate(f.fate).into(),
             _ => self.parts(id).0.into(),
@@ -547,6 +555,7 @@ impl Rows for FileRows<'_> {
 
     fn key(&self, id: usize, col: usize) -> SortKey {
         match col {
+            1 if self.0[id].registry => SortKey::Missing,
             1 => SortKey::Num(self.0[id].bytes as f64),
             _ => SortKey::text(&self.cell(id, col)),
         }
@@ -554,6 +563,9 @@ impl Rows for FileRows<'_> {
 
     fn name(&self, id: usize) -> String {
         let c = |col| self.cell(id, col);
+        if self.0[id].registry {
+            return format!("{}, {}, in {}", c(0), c(2), c(3));
+        }
         format!("{}, {}, {}, in {}", c(0), c(1), c(2), c(3))
     }
 }

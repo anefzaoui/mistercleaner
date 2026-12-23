@@ -9,7 +9,7 @@ use egui::{Context, Event, PointerButton, Pos2, RawInput, Vec2};
 use super::super::custom;
 use super::*;
 use crate::cleaning::clean::demo::{Demo, Order, State};
-use crate::cleaning::clean::{Failed, PastState};
+use crate::cleaning::clean::{Failed, Held, PastState, PutBack};
 use crate::pages::PageState;
 use crate::text::Seen;
 
@@ -261,7 +261,7 @@ fn deleting_for_good_asks_every_time() {
     let mut h = Harness::fresh(State::Past);
     h.click("Past cleans");
     h.click_text("212");
-    let (title, button) = words::delete_question(212, 1);
+    let (title, button) = words::delete_question(files(212, 0), 1);
     assert!(title.contains("212"), "{title}");
     for _ in 0..2 {
         h.click("Delete for good now");
@@ -341,7 +341,7 @@ fn what_was_cut_off_can_be_put_back_anyway() {
     h.press(Key::Enter);
     let anyway = Order::Anyway(vec![1]);
     assert!(!h.orders().contains(&anyway), "Enter alone does nothing");
-    h.click(&words::anyway_question(1).1);
+    h.click(PUT_BACK_ONE);
     assert!(h.orders().contains(&anyway));
     assert!(h.button("Put back anyway").is_none());
     // The eleven with a newer file in their place weren't named, and stay.
@@ -361,8 +361,63 @@ fn many_files_that_were_cut_off_can_all_be_read() {
     h.click("and 2 more");
     assert_eq!(names(&h), 7);
     assert!(h.button("and 2 more").is_none());
-    h.click(&words::anyway_question(7).1);
+    h.click("Put 7 files back");
     assert!(h.orders().contains(&Order::Anyway((1..=7).collect())));
+}
+
+/// The button of the question about one file.
+const PUT_BACK_ONE: &str = "Put 1 file back";
+
+fn files(files: u64, bytes: u64) -> Held {
+    Held {
+        files,
+        bytes,
+        registry: 0,
+    }
+}
+
+/// A clean of registry entries only is a clean like any other: counted, undone and deleted as such,
+/// and never told as one of no files.
+#[test]
+fn a_clean_of_registry_entries_is_counted() {
+    let mut h = Harness::at(State::PastRegistry);
+    h.says("Registry");
+    h.says("Deleting takes the backup of 18 registry entries.");
+    let named = |h: &Harness, what: &str| {
+        h.nodes
+            .iter()
+            .any(|n| n.label().is_some_and(|l| l.contains(what)))
+    };
+    assert!(named(&h, "18 registry entries"), "a reader has the number");
+    assert!(named(&h, "212 files and 7 registry entries"));
+    h.click("Delete for good now");
+    h.says("Delete the backup of 18 registry entries for good?");
+    h.press(Key::Escape);
+    h.menu("18", "Show files");
+    h.says("Last search");
+    assert!(!h.said().contains("0 bytes"), "a key has no size");
+    h.press(Key::Backspace);
+    h.click("Undo");
+    h.says("Undone: 18 registry entries are back where they were.");
+    h.click_text("212");
+    h.click("Delete for good now");
+    h.says("The backup of 7 registry entries goes too.");
+    h.click("Delete 212 files");
+    h.says("Deleted: 212 files and the backup of 7 registry entries, about 96 MB freed.");
+}
+
+/// What was changed is never dropped without a word: an answer nobody waits for makes the list new.
+#[test]
+fn a_change_nobody_waited_for_makes_the_list_new() {
+    let mut h = Harness::at(State::Past);
+    let lists = |h: &Harness| h.orders().iter().filter(|o| **o == Order::Past).count();
+    let before = lists(&h);
+    h.demo
+        .borrow_mut()
+        .waiting
+        .push((99, News::PutBack(PutBack::default())));
+    h.answer(0);
+    assert_eq!(lists(&h), before + 1);
 }
 
 /// Enter and a double-click on a clean show its files.
@@ -492,10 +547,7 @@ fn a_question_follows_the_list() {
         demo.waiting.push((order, News::Past(past)));
     };
     h.demo.borrow_mut().late = true;
-    let partly = PastState::PartlyUndone {
-        files: 12,
-        bytes: 4096,
-    };
+    let partly = PastState::PartlyUndone(files(12, 4096));
     list(&mut h, partly);
     h.answer(0);
     h.says("Delete 12 kept files for good?");
@@ -533,7 +585,7 @@ fn a_list_that_cannot_be_read_keeps_what_was_done() {
         h.click_text("212");
         h.click(press);
         if press != "Undo" {
-            h.click(&words::delete_question(212, 1).1);
+            h.click(&words::delete_question(files(212, 0), 1).1);
         }
         h.says(done);
         h.says("The list of cleans couldn't be read.");
@@ -663,8 +715,8 @@ fn an_answer_closes_the_box_at_once() {
             }
             assert!(boxed(&h), "{state:?}");
             let yes = match state {
-                State::Cut => words::anyway_question(1).1,
-                _ => words::delete_question(212, 1).1,
+                State::Cut => PUT_BACK_ONE.into(),
+                _ => words::delete_question(files(212, 0), 1).1,
             };
             let name = if cancel { "Cancel" } else { &yes };
             let b = h
