@@ -358,6 +358,71 @@ mod tests {
         }
     }
 
+    /// In a test machine: which packages don't say what they need (one is enough to make every app
+    /// stay), what they need that isn't a library, and how long the look at an app takes, for 20 of
+    /// them. Only questions.
+    #[test]
+    #[ignore = "lists the machine's own apps: run in a test machine"]
+    fn vm_how_long_and_what_cant_be_read() {
+        use std::time::Instant;
+        use windows::Management::Deployment::PackageTypes;
+        let (mut all, mut unread, mut names) = (0, 0, Vec::new());
+        let asked = ask(|m| {
+            for kind in [PackageTypes::Main, PackageTypes::Optional] {
+                let packages = match m.FindPackagesByUserSecurityIdWithPackageTypes(h!(""), kind) {
+                    Ok(found) => found.First()?,
+                    Err(e) if e.code().is_ok() => continue,
+                    Err(e) => return Err(e),
+                };
+                while packages.HasCurrent()? {
+                    let package = packages.Current()?;
+                    let name = package.Id()?.FullName()?.to_string();
+                    let needs = || -> Result<Vec<String>> {
+                        let (list, mut out) = (package.Dependencies()?, Vec::new());
+                        for n in 0..list.Size()? {
+                            let p = list.GetAt(n)?;
+                            if !p.IsFramework()? && !p.IsResourcePackage()? {
+                                out.push(p.Id()?.FullName()?.to_string());
+                            }
+                        }
+                        Ok(out)
+                    };
+                    all += 1;
+                    match needs() {
+                        Ok(needs) if needs.is_empty() => {}
+                        Ok(needs) => println!("NEEDS\t{name}\t{needs:?}"),
+                        Err(e) => {
+                            unread += 1;
+                            println!("UNREAD\t{name}\t{:#010x}", e.code().0);
+                        }
+                    }
+                    if kind == PackageTypes::Main {
+                        names.push(name);
+                    }
+                    packages.MoveNext()?;
+                }
+            }
+            Ok(())
+        });
+        println!("PACKAGES\t{all}\tunread {unread}\t{asked:?}");
+        // The made-up app that another made-up one runs on is looked at too.
+        names.sort_by_key(|n| !n.starts_with("MclMadeUp."));
+        let began = Instant::now();
+        for name in names.iter().take(20) {
+            let one = Instant::now();
+            let needed = installed(name).map(|i| i.map(|i| i.needed));
+            println!(
+                "LOOK\t{} ms\t{name}\tneeded {needed:?}",
+                one.elapsed().as_millis()
+            );
+        }
+        println!(
+            "LOOKS\t{} in {} ms",
+            names.len().min(20),
+            began.elapsed().as_millis()
+        );
+    }
+
     /// Reads only, of names nothing has.
     #[test]
     fn an_app_nobody_has_isnt_there() {
