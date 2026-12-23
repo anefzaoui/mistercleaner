@@ -82,7 +82,7 @@ pub fn off(ui: &mut Ui, r: Rect, buttons: &[(&str, f32)], why: &str) {
         let ty = r.top() + 10.0;
         let (ink, bg) = (c.action_off_text, c.action_off_bg);
         text::draw_centered(ui, r.center().x, ty, name, UI_BOLD, ink, bg);
-        let id = ui.id().with(("tools-off", name));
+        let id = Id::unique(("tools-off", name));
         ui.interact(r, id, Sense::hover())
             .widget_info(|| WidgetInfo::labeled(accesskit::Role::Button, false, name));
         ui.ctx()

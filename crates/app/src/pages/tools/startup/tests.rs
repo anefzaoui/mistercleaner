@@ -3,7 +3,7 @@
 use super::*;
 use crate::text::take_drawn;
 use crate::tools::startup::Place as From;
-use egui::{Context, Key, RawInput};
+use egui::{Context, Key, RawInput, pos2};
 
 fn area(w: f32, h: f32) -> Rect {
     Rect::from_min_max(pos2(106.0, 60.0), pos2(w, h - 42.0))

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use egui::{Id, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
+use egui::{Id, Rect, Sense, Ui, WidgetInfo, accesskit, vec2};
 
 use super::parts::{self, Due};
 use crate::appicons::Known;
