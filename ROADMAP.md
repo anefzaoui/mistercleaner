@@ -167,6 +167,10 @@ Phase E, the classic cleaner's features done properly:
   - ✅ The Windows tab as a list that only reads: the Run keys and the Startup folders, on or off by Windows' own record, each program's icon, publisher and command, in the table the next program lists share
   - 📋 The Scheduled Tasks, Context Menu and Windows Services tabs
   - 📋 Switching an entry on or off and deleting it, through the change engine with an exact undo; saving the list to a file
+    - 🔄 For what is everyone's on the PC, one job with administrator rights, asked for with Windows' own prompt; Mister Cleaner itself stays without them ([#217](https://github.com/anefzaoui/mistercleaner/issues/217))
+      - ✅ The fixed list of jobs and how one is asked for, the helper that takes nothing else, and its start; no version does a job yet
+      - 📋 The entries it reads itself
+      - 📋 The first job, with its undo, and the page that offers it
 - 📋 Browser Plugins ([#23](https://github.com/anefzaoui/mistercleaner/issues/23))
 - 📋 Software Updater (winget) ([#24](https://github.com/anefzaoui/mistercleaner/issues/24))
 - 📋 System Restore ([#25](https://github.com/anefzaoui/mistercleaner/issues/25))
