@@ -264,8 +264,8 @@ panics; its log says why, as its standard error goes nowhere).
 
 ## The change engine (`crates/changes`)
 
-Every change Mister Cleaner makes to the system goes through `Engine`, so each one is previewed,
-journalled with its old value, and can be undone (#18).
+Every change Mister Cleaner makes to the system goes through `Engine`, so each one is previewed
+and journalled with its old value, and can be undone where the table below names an undo (#18).
 
 **Changes** (`Change`), each with its target, the state the engine reads before and after
 (`State`), and its undo (`Change::undo`):
@@ -416,13 +416,29 @@ that hasn't ended keeps its item. Once a purge's intent is written, the change c
 more. An item's place is worked out from its batch and number, never read from the journal's text,
 so an edited journal can't point a purge or an undo elsewhere. Each batch makes its `b<batch>`
 folder when it starts and takes the next number while one is there, so a lost journal never starts
-again over items still held. Only what is on the holding area's volume is taken: a move there is a
+again over items still held.
+
+A file to clean (`Change::Clean`) goes as the preview saw it, or stays. The preview keeps all the file
+system says of it (`System::look`: its id, names, size, three times and the time of any change) and refuses
+one that is read-only or kept in the cloud, before anything else opens it. `System::take_file` then does
+everything through one handle: the file is opened alone, so one that any program has open stays, and
+without waiting for a program that holds a lock on it; it is compared whole with what the preview saw,
+its rights with the ones the journal has; its extra streams are opened alone too, and kept open while it
+moves (a program can have only one of those open); it is moved, locked, and its names are counted again.
+A file whose streams can't be listed or opened stays. A program can also close a file and keep it mapped
+in its memory: one that can write there keeps the file where it is, one that only reads doesn't (it goes
+on reading what it had). A program that opens its file anew for each write, and has it closed at that
+moment, isn't seen; nor is one that has a stream open only for its attributes. A folder
+to clean and what a tweak removes are still moved in three steps, each checked against the file id.
+
+Only what is on the holding area's volume is taken: a move there is a
 rename, which keeps rights, streams, attributes and hard links and can't fill another drive (a
 holding folder per volume is for later). A held item is for administrators only while it is held
 (`HELD_SECURITY`): its own security descriptor is kept in its step and put back before it moves
 back. One that can't be locked down goes back where it was; if that fails too it stays held, the
 journal says it isn't locked, and each start tries again. An undo that can't move it back locks it
-again. A file with other names (hard links) isn't locked: they share its rights. An empty folder is
+again. A file with other names (hard links) isn't locked: they share its rights; one that got another
+name while it was locked gets its own back, at the next start if the PC stopped in between. An empty folder is
 listed on its own handle before it moves and again once it is held: a file made in it on the way
 sends it back. `Engine::orphaned` lists the batch folders a set-aside journal left, and
 `Engine::purge_orphaned` deletes one when a person says so. A purge deletes by handle, checked
@@ -513,7 +529,11 @@ directory) without following a link, so a junction swapped in anywhere on the wa
 rather than entered; every change is then made through the handle that was checked against the
 engine's file id (id, volume, final path, hard links): a move is a rename by handle into a
 destination reached the same way, a purge lists and deletes by handle, deepest first, links as
-links. Registry keys are opened one part at a time from their hive with `REG_OPTION_OPEN_LINK`,
+links. A file to clean is opened with no sharing at all, for deletion, reading and writing (neither is
+done; asking for it finds a running program and a loaded library too), in
+`crates/app/src/win32/changes/take.rs`; there too is what tells a file kept in the cloud: its marks, its
+folder's own list (opening some of them would fetch them) and Windows' word on synced folders, asked
+first: without its sync program running, such a folder isn't even listed. Registry keys are opened one part at a time from their hive with `REG_OPTION_OPEN_LINK`,
 each part checked not to be a link key; values are read and written raw (`NtQueryValueKey`,
 `NtSetValueKey`: the `Reg*` calls change a string without its NUL), keys removed by handle
 deepest first. A security descriptor is set on the item alone (`SetKernelObjectSecurity`, an
