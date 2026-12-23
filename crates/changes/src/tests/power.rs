@@ -64,3 +64,19 @@ fn undo_dying(engine: Engine<FakeSystem>) {
     assert!(died.is_err(), "it was to die");
 }
 
+#[test]
+fn what_is_undone_is_still_undone_after_a_power_cut() {
+    for change in kinds() {
+        let env = with_key();
+        let before = env.fake.snapshot();
+        let mut engine = made(&env, &change);
+        engine
+            .undo_change(1, 1, UndoOptions::default())
+            .expect("undone");
+        drop(engine);
+        env.fake.power_cut();
+        assert_eq!(status(&env.open()), Status::Undone);
+        assert_eq!(env.fake.snapshot(), before, "{change:?}");
+    }
+}
+
