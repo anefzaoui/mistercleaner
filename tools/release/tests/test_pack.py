@@ -6,12 +6,14 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import struct
 import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pack
@@ -95,6 +97,37 @@ class Packing(unittest.TestCase):
             # Windows 7's Notepad shows a file without \r as one line.
             first = f"Mister Cleaner {VERSION}, 64-bit\r\nBuilt from {COMMIT}\r\n"
             self.assertTrue(readme.startswith(first), readme)
+
+    def test_nothing_but_the_programs_own_files_goes_in(self):
+        real = pack.texts
+        extra = self.lists / "extra"
+        extra.write_text("some text\n")
+        for name in ("mistercleaner.pdb", "licences/MISTERCLEANER.PDB", "mcl-symbolicate.exe",
+                     "mcl_symbolicate.txt", "licences/mcl-symbolicate.txt", "NOTES.txt", "data/x.txt",
+                     "portable.txt", "licences/helper.exe", "licences/more/x.txt", "../README.txt"):
+            with mock.patch.object(pack, "texts", lambda *a, name=name: real(*a) | {name: extra}):
+                self.stops(name)
+        self.pack()
+
+    def test_symbols_under_another_name_stop_it(self):
+        (self.root / "LICENSE").write_bytes(b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0")
+        self.stops("LICENSE.txt", "symbols")
+
+    def test_another_program_of_ours_stops_it(self):
+        self.exe = self.exe.rename(self.exe.with_name("mcl-symbolicate.exe"))
+        self.stops("mcl-symbolicate.exe")
+
+    def test_analyze_knows_a_copy_by_the_names_the_zip_has(self):
+        """Analyze leaves a second copy of Mister Cleaner alone when its folder holds only these."""
+        places = (pack.ROOT / "crates/app/src/own_places.rs").read_text("utf-8")
+        known = re.findall(r'"([^"]+)"', places.split("others: &[")[1].split("]")[0])
+        # `data` is what a portable copy makes itself; no zip brings one.
+        self.assertEqual(sorted(known), sorted(pack.NAMES | {"data"}))
+        self.assertNotIn("data", pack.NAMES)
+        # And they are the names of a zip made of the real list of texts.
+        with zipfile.ZipFile(self.pack()) as z:
+            inside = {name.split("/")[1] for name in z.namelist()}
+        self.assertEqual(inside, pack.NAMES)
 
     def test_text_that_isnt_plain_ascii_is_marked_for_notepad(self):
         (self.root / "LICENSE").write_text("Größe\n", encoding="utf-8")

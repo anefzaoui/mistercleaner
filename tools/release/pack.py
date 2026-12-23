@@ -7,8 +7,9 @@ licences of all that is in it; tools/release/build-zip.ps1 runs it after each bu
 
 It stops, and leaves no zip, when a text is missing or empty, a list built into the program has no
 licence here, the read-me and the app disagree on whether it cleans or on which pages there are, the
-program is a draft or of another version, commit or kind than the zip says, a file still holds a
-folder or the name of this computer, or the zip read again isn't what went in.
+program is a draft or of another version, commit or kind than the zip says, a file is none of those a
+zip has (the program's symbols, our own tools), a file still holds a folder or the name of this
+computer, or the zip read again isn't what went in.
 """
 
 from __future__ import annotations
@@ -41,6 +42,20 @@ LISTS = {
 NO_CLEANING = "Nothing is cleaned yet."
 RUN_IS_OFF = ("crates/app/src/pages/custom.rs", "\"Run Cleaner isn't available yet.\"")
 
+
+PROGRAM = "mistercleaner.exe"
+
+# All that lies in the zip's folder. Analyze knows a second copy of Mister Cleaner by these names
+# and leaves it alone: they are the list `others` in crates/app/src/own_places.rs, and `data`, which
+# a portable copy makes itself, is there too. Change both together; a test compares them.
+NAMES = frozenset({
+    PROGRAM, "README.txt", "LICENSE.txt", "ATTRIBUTION.txt", "THIRD-PARTY.txt", "licences",
+})
+# What the folder `licences` may hold, whatever its name.
+LICENCE_FILE = re.compile(r"licences/[A-Za-z0-9-]+\.(?:txt|html)")
+# Kept here to read people's crash reports with: the symbols, and the tool that reads them.
+OURS = re.compile(r"\.pdb$|mcl[-_]symbolicate", re.IGNORECASE)
+SYMBOLS = b"Microsoft C/C++ MSF "
 
 # What MCL_COMMIT ends with in a program built with build-zip.ps1's -Draft.
 DRAFT = ", a draft"
@@ -112,6 +127,14 @@ def says_version(exe: bytes) -> str:
     return value.split("\0", 1)[0]
 
 
+def check_name(name: str) -> None:
+    """Stops at a file, by its name in the zip's folder, that people don't get."""
+    if OURS.search(name):
+        raise Stop(f"{name} is for reading crash reports here, and never in a zip")
+    if name not in NAMES - {"licences"} and not LICENCE_FILE.fullmatch(name):
+        raise Stop(f"{name} is no file a zip has (NAMES in pack.py)")
+
+
 def texts(root: Path, lists: Path) -> dict[str, Path]:
     """Every text of the zip: its name there and where it comes from."""
     files = {
@@ -136,6 +159,8 @@ def pack(
     """The zip for `arch`, in `out`. `ours`: what no file may hold (this computer's, if not given).
     A `draft` may have a read-me that isn't finished, and says so."""
     ours = private_paths.of_this_computer() if ours is None else ours
+    if exe.name.lower() != PROGRAM:
+        raise Stop(f"{exe.name} isn't {PROGRAM}")
     data = exe.read_bytes()
     if kind(data) != MACHINE[arch]:
         raise Stop(f"the program isn't an {arch} one")
@@ -146,8 +171,9 @@ def pack(
         raise Stop(f"the program doesn't hold its commit, {commit}")
     if not draft and (commit + DRAFT).encode() in data:
         raise Stop("the program was built as a draft")
-    contents = {"mistercleaner.exe": data}
+    contents = {PROGRAM: data}
     for name, path in texts(root, lists).items():
+        check_name(name)
         text = path.read_text("utf-8") if path.is_file() else ""
         if not text.strip():
             raise Stop(f"{path.name} is missing or empty ({name} of the zip)")
@@ -166,6 +192,8 @@ def pack(
         contents[name] = for_notepad(text)
     known = private_paths.known_in(root / DATA)
     for name, content in contents.items():
+        if SYMBOLS in content[:64]:
+            raise Stop(f"{name} holds a program's symbols")
         if hits := private_paths.found(content, ours, known):
             raise Stop(f"{name} holds {hits[0][0]} ({len(hits)} places, first at byte {hits[0][1]})")
 
