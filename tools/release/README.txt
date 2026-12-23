@@ -20,8 +20,13 @@ made; that is all it shows, it doesn't replace a signature. Leave your antivirus
 protection switched on, also if they block it: tell us instead.
 
 WHAT WORKS, AND WHAT DOESN'T YET
-Nothing is cleaned yet. This version only looks: it deletes no file of yours, fixes nothing in the
-registry and changes no Windows setting. It keeps its own settings, log and crash reports.
+This version only looks at your PC. It keeps its own settings, log and crash reports.
+* Nothing is cleaned yet: Run Cleaner is grey.
+* Nothing in the registry is fixed yet.
+* What starts with Windows can't be switched off yet.
+* No program is uninstalled yet.
+* Store apps can't be removed yet.
+* Nothing is deleted for good yet.
 
 What works:
 - Options: Settings. The theme: light, dark, or as Windows has it.
@@ -30,12 +35,11 @@ version: a newer one of these comes only from where you got this one.
 
 What only reads and shows:
 - Custom Clean. Tick items and choose Analyze: it lists the files each item would remove, and their
-  sizes. Run Cleaner is grey.
-- Tools: Startup. The programs that start with Windows. Its other three tabs are empty, and it can't
-  switch anything off yet.
+  sizes.
+- Tools: Startup. The programs that start with Windows. Its other three tabs are empty.
 - System Info: Summary, Operating System, CPU, RAM, Motherboard, Storage, Network. What is in this PC.
 - System Info: Graphics, Optical Drives, Audio, Peripherals. Few facts so far, or none.
-- Debloat: Apps. Your Store apps, with their sizes. It can't remove them yet.
+- Debloat: Apps. Your Store apps, with their sizes.
 
 What is empty, or only drawn: its buttons do nothing.
 - Health Check.

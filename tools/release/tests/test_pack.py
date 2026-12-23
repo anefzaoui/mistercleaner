@@ -22,6 +22,7 @@ COMMIT = "0123456789abcdef0123456789abcdef01234567"
 VERSION = "0.1.0-pre.1"
 README = """Mister Cleaner {version}, {bits}-bit
 Built from {commit}
+""" + "\n".join([pack.ONLY_LOOKS, *pack.NOT_YET.values()]) + """
 - Registry.
 - Tools: Startup,
   Wiper. Text.
@@ -50,6 +51,10 @@ def program(machine=0x8664, version=VERSION, rest=b"", commit=COMMIT) -> bytes:
     return head + bytes(20) + said + b"not recorded" + commit.encode() + rest
 
 
+def abilities(on=()) -> str:
+    return "".join(f"/// An act.\npub const {a}: bool = {str(a in on).lower()};\n" for a in pack.NOT_YET)
+
+
 class Packing(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -60,6 +65,7 @@ class Packing(unittest.TestCase):
             "repo/ATTRIBUTION.md": "| What | Author |\n",
             "repo/tools/release/README.txt": README,
             f"repo/{pack.NAV}": NAV,
+            f"repo/{pack.ABILITIES}": abilities(),
             "repo/crates/cleaners/data/bleachbit/COPYING": "GPL of BleachBit\n",
             "repo/crates/cleaners/data/cleanerml/COPYING": "GPL of CleanerML\n",
             "repo/crates/cleaners/data/winapp2/License.md": "CC BY-SA\n",
@@ -182,16 +188,36 @@ class Packing(unittest.TestCase):
             readme = z.read("MisterCleaner-0.1.0-pre.1-x64/README.txt").decode()
         self.assertTrue(readme.startswith("A DRAFT"))
 
-    def test_a_read_me_that_is_wrong_about_cleaning_stops_it(self):
-        page = self.root / pack.RUN_IS_OFF[0]
-        page.parent.mkdir(parents=True, exist_ok=True)
-        page.write_text(f"button_off(\n    {pack.RUN_IS_OFF[1]},\n")
-        self.stops("disagree")
-        readme = self.root / "tools/release/README.txt"
-        readme.write_text(README + pack.NO_CLEANING + "\n")
-        self.pack().unlink()
-        page.write_text("button(\n")
-        self.stops("disagree")
+    def test_a_read_me_that_is_wrong_about_what_the_app_does_stops_it(self):
+        source, readme = self.root / pack.ABILITIES, self.root / "tools/release/README.txt"
+        for act, sentence in pack.NOT_YET.items():
+            # The app does it, and the read-me says it doesn't.
+            source.write_text(abilities([act]))
+            self.stops(act)
+            # The read-me is told so, but has no way back in it, or still says "only looks".
+            told = README.replace(sentence, "")
+            readme.write_text(told.replace(pack.ONLY_LOOKS, ""))
+            self.stops("undo")
+            readme.write_text(told + pack.UNDO)
+            self.stops("only looks")
+            readme.write_text(told.replace(pack.ONLY_LOOKS, "") + pack.UNDO)
+            self.pack().unlink()
+            # The app doesn't do it, and the read-me leaves that out.
+            source.write_text(abilities())
+            self.stops(act)
+            readme.write_text(README)
+        self.pack()
+
+    def test_an_act_that_is_new_or_gone_stops_it(self):
+        source = self.root / pack.ABILITIES
+        source.write_text(abilities() + "pub const FORMAT_A_DRIVE: bool = false;\n")
+        self.stops("FORMAT_A_DRIVE")
+        source.write_text(abilities().replace("pub const CLEAN:", "pub const CLEANS:"))
+        self.stops("CLEAN")
+
+    def test_the_real_read_me_and_the_real_app_agree_on_what_it_does(self):
+        readme = (pack.ROOT / "tools/release/README.txt").read_text("utf-8")
+        pack.check_acts(readme, (pack.ROOT / pack.ABILITIES).read_text("utf-8"))
 
     def test_a_read_me_that_leaves_out_or_invents_a_page_stops_it(self):
         nav, readme = self.root / pack.NAV, self.root / "tools/release/README.txt"

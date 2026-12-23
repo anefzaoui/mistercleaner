@@ -6,7 +6,7 @@ licences of all that is in it; tools/release/build-zip.ps1 runs it after each bu
     python -I tools/release/pack.py --sums --out <folder>
 
 It stops, and leaves no zip, when a text is missing or empty, a list built into the program has no
-licence here, the read-me and the app disagree on whether it cleans or on which pages there are, the
+licence here, the read-me and the app disagree on what it can do or on which pages there are, the
 program is a draft or of another version, commit or kind than the zip says, a file is none of those a
 zip has (the program's symbols, our own tools), a file still holds a folder or the name of this
 computer, or the zip read again isn't what went in.
@@ -38,9 +38,20 @@ LISTS = {
 }
 
 
-# The read-me says the first exactly as long as the app's page says the second.
-NO_CLEANING = "Nothing is cleaned yet."
-RUN_IS_OFF = ("crates/app/src/pages/custom.rs", "\"Run Cleaner isn't available yet.\"")
+# What the app can do to a PC: a constant for each act, which its pages obey. The read-me has the
+# sentence of each that is false, and no other of these sentences.
+ABILITIES = "crates/app/src/abilities.rs"
+NOT_YET = {
+    "CLEAN": "Nothing is cleaned yet",
+    "FIX_REGISTRY": "Nothing in the registry is fixed yet",
+    "SWITCH_STARTUP": "What starts with Windows can't be switched off yet",
+    "UNINSTALL": "No program is uninstalled yet",
+    "REMOVE_APPS": "Store apps can't be removed yet",
+    "DELETE_FOR_GOOD": "Nothing is deleted for good yet",
+}
+# As long as all are false; and what the read-me has to have once one isn't.
+ONLY_LOOKS = "This version only looks at your PC."
+UNDO = "\nHOW TO UNDO\n"
 
 
 PROGRAM = "mistercleaner.exe"
@@ -100,6 +111,24 @@ def check_pages(readme: str, nav: str) -> None:
     if wrong:
         said = "; ".join(": ".join(filter(None, p)) for p in wrong)
         raise Stop(f"README.txt doesn't name each page of the app once: {said}")
+
+
+def check_acts(readme: str, abilities: str) -> None:
+    """Stops when the read-me and the app disagree on what the app can do."""
+    can = {
+        name: value == "true"
+        for name, value in re.findall(r"^pub const (\w+): bool = (true|false);", abilities, re.MULTILINE)
+    }
+    if odd := sorted(can.keys() ^ NOT_YET.keys()):
+        raise Stop(f"{', '.join(odd)}: not both in {ABILITIES} and in pack.py's NOT_YET")
+    text = " ".join(readme.split())
+    for act, sentence in NOT_YET.items():
+        if can[act] == (sentence in text):
+            raise Stop(f"README.txt and the app disagree on {act} ({'on' if can[act] else 'off'} in the app)")
+    if any(can.values()) == (ONLY_LOOKS in text):
+        raise Stop("README.txt and the app disagree on whether it only looks")
+    if any(can.values()) and UNDO not in readme:
+        raise Stop("README.txt doesn't say how to undo what the app does (a part HOW TO UNDO)")
 
 
 def for_notepad(text: str) -> bytes:
@@ -178,10 +207,7 @@ def pack(
         if not text.strip():
             raise Stop(f"{path.name} is missing or empty ({name} of the zip)")
         if name == "README.txt":
-            page = root / RUN_IS_OFF[0]
-            off = page.is_file() and RUN_IS_OFF[1] in page.read_text("utf-8")
-            if off != (NO_CLEANING in text):
-                raise Stop(f"README.txt and {page.name} disagree on whether it cleans")
+            check_acts(text, (root / ABILITIES).read_text("utf-8"))
             check_pages(text, (root / NAV).read_text("utf-8"))
             for place, value in (("version", version), ("commit", commit), ("bits", BITS[arch])):
                 text = text.replace("{" + place + "}", value)
