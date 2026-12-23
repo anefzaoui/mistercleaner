@@ -581,6 +581,9 @@ fn vm_fat_exfat_and_network_paths_have_no_stable_id() {
         assert_eq!(sys.file_id(&f).unwrap(), None, "{fs}");
         assert_eq!(sys.file_id(&disk.root.join("d")).unwrap(), None, "{fs}");
         assert!(sys.path_info(&f).unwrap().is_some(), "{fs}");
+        // No streams there: an empty list, not an error.
+        let open = std::os::windows::io::OwnedHandle::from(std::fs::File::open(&f).unwrap());
+        assert!(super::super::take::extra_streams(&open).unwrap().is_empty());
     }
     // The same file through a share of this machine.
     let drive = system_drive();
