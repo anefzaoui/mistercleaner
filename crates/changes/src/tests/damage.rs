@@ -417,3 +417,39 @@ fn a_changed_format_digit_is_damage() {
         }
     }
 }
+
+/// A newer format's journal is left alone, also when the line that names the format is lost: its
+/// other lines are never read as this format's.
+#[test]
+fn a_newer_formats_lines_are_never_read_as_ours() {
+    for lost in [false, true] {
+        let env = three_held();
+        let mut all = Vec::new();
+        for line in lines(&env) {
+            let text = String::from_utf8(line).expect("text");
+            let mut parts = text.trim_end().splitn(3, ' ');
+            let (n, _, json) = (parts.next(), parts.next(), parts.next());
+            let (n, json) = (n.expect("number"), json.expect("record"));
+            let json = json.replace("\"format\":3", "\"format\":4");
+            let sum = crate::engine::digest(format!("4 {n} {json}").as_bytes());
+            all.push(format!("{n} {sum} {json}\n").into_bytes());
+        }
+        if lost {
+            spoil(&mut all[0]);
+        }
+        let all = all.concat();
+        write(&env, &all);
+        for damaged in [false, true] {
+            let opened = match damaged {
+                false => Engine::open(env.fake.clone(), env.config()),
+                true => Engine::open_damaged(env.fake.clone(), env.config()),
+            };
+            match opened {
+                Err(EngineError::Journal(JournalError::NewerFormat(4))) => {}
+                Err(e) => panic!("header lost: {lost}: {e}"),
+                Ok(_) => panic!("header lost: {lost}: opened a newer journal"),
+            }
+            assert_eq!(bytes(&env), all, "header lost: {lost}");
+        }
+    }
+}
