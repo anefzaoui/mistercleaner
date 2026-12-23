@@ -38,6 +38,10 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   lower case with dashes>` (`sysinfo-cores`, `sysinfo-modules`; `sysinfo-pci-devices-2` is that section's second
   table), then `MCL_LIST_SORT=<column>[,desc]` and `MCL_LIST_HEADER=<column>,hot|pressed`, the
   columns counted from 0 as the table first shows them (the cores' Load comes a second later).
+- Tools > Startup (`-Section tools/startup`): `MCL_TOOLS_DEMO=1` lists made-up programs instead of what
+  starts on this PC (use it for every shot; a copy on a test profile does so by itself); `none`,
+  `reading`, `late`, `failed`, `unread`, `tasks`, `menu` and `services` show its other states. Its list's
+  name for `MCL_LIST` is `startup`.
 - Build with `. tools/dev/env.ps1` first (it applies this machine's `tools/dev/local.ps1`).
 - Test copies are **debug builds**, started through `tools/dev/shot.ps1`. A plain release
   hands its launch to a copy of Mister Cleaner that is already running, whatever
@@ -60,6 +64,12 @@ cargo clippy --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+The end-to-end crash tests (`crates/crash/tests/e2e.rs`) run `examples/crashy.exe`. `cargo test -p
+mcl-crash` and `--workspace` build it; `cargo test -p mcl-crash --test e2e` doesn't, nor does adding
+`--example crashy` (that builds another program). To run them alone, or to see one fail with its fix
+taken out, run `cargo build -p mcl-crash --example crashy` first, each time the code changed: else the
+old program is tested.
+
 A change to Windows calls (`win32.rs`), a dependency or the build's settings is also built for
 Windows 7 ([docs/windows-7.md](../../../docs/windows-7.md)): its x86 check compiles 32-bit, where
 a reference into a struct only 32-bit Windows packs is an error, and the import check fails on a
@@ -72,6 +82,12 @@ tools/win7/cargo.ps1 -Arch x86 check --locked --workspace --all-targets
 tools/win7/cargo.ps1 -Arch x64 build --locked --release -p mcl-app
 python -I tools/ci/win7_imports.py check <target folder>/x86_64-win7-windows-msvc/release
 ```
+
+A change to the guard on Claude Code sessions ([.claude/hooks](../../hooks/README.md)) is run as a
+plain script, never by turning it on in a session where others work:
+`python -I -m unittest discover -s .claude/hooks/tests`, and one command judged with
+`python -I .claude/hooks/guard.py --command "<command>"` (add `--powershell` for PowerShell). It only
+reads the command; nothing runs.
 
 A test that fails now and then is a bug: never rerun it until it passes. Find why, or delete it
 and say why.

@@ -207,11 +207,17 @@ The monitor's standard error is always the null device: it never inherits the ap
 no open handle (in a windowed program started from a command prompt on Windows 7), and then the
 monitor wouldn't start.
 An app gone without its clean mark leaves a report too (kind `exit`, no dump), unless Windows
-was ending the session. The monitor holds the app's process open once it has read the
+was ending the session. That holds for one that ended right after it connected, before the monitor
+read a word from it (what it sent can be lost with it): the monitor makes that report once the
+app's process has been gone for 8 s, with the versions it knows itself and the log as it is then. A
+Mister Cleaner started again within those seconds isn't offered that report yet, and its own lines
+can be in it. Windows ending the session is told to the monitor first of all, also when it is
+connected only after that. The monitor holds the app's process open once it has read the
 key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
 so it is the app whatever the clock says), so its id names no other process until the monitor
 ends; a dump is tried again only while the app's connection is open, and a report whose dump
-failed says why ("No snapshot"), with no file left of it. A dump is written as
+failed says why ("No snapshot"), with no file left of it. A crash whose own
+record can't be read is dumped without it, and its report says so. A dump is written as
 `<name>.dmp.part` and gets its `.dmp` name only once it is whole (`dumpfile.rs`): until then the open
 file is marked to go when it closes (`win32.rs` `DUMP_FILE`), so Windows removes it when the disk
 fills up half way or the monitor is ended, and it is renamed by its handle, never over another file
@@ -256,7 +262,9 @@ characters (the shell's documented limit for URLs is 2083), each field cut short
 at a line, asking for the `.txt` to be attached. Nothing is sent by itself. Debug and `dev` builds
 read `MCL_CRASH_TEST=crash|panic|freeze|spin|spin-crash` (the window crashes, panics, deadlocks,
 runs for 12 s, or runs for 12 s and crashes 4 s later, once the monitor is connected, with Windows'
-error boxes off) and `MCL_CRASH_TEST=report` (the report window from a made-up report).
+error boxes off), `MCL_CRASH_TEST=report` (the report window from a made-up report) and
+`MCL_CRASH_TEST=monitor-panic` (the monitor itself panics; its log says why, as its standard error
+goes nowhere).
 
 ## The change engine (`crates/changes`)
 
@@ -412,7 +420,17 @@ that hasn't ended keeps its item. Once a purge's intent is written, the change c
 more. An item's place is worked out from its batch and number, never read from the journal's text,
 so an edited journal can't point a purge or an undo elsewhere. Each batch makes its `b<batch>`
 folder when it starts and takes the next number while one is there, so a lost journal never starts
-again over items still held. Only what is on the holding area's volume is taken: a move there is a
+again over items still held.
+
+A file to clean (`Change::Clean`) goes as the preview saw it, or stays. The preview keeps all the file
+system says of it (`System::look`: its id, names, size, three times and the time of any change) and refuses
+one that is read-only or kept in the cloud, before anything else opens it. `System::take_file` then does
+everything through one handle: the file is opened alone, so one that any program has open stays, and
+without waiting for a program that holds a lock on it; it is compared whole with what the preview saw,
+its rights with the ones the journal has; it is moved, locked, and its names are counted again. A folder
+to clean and what a tweak removes are still moved in three steps, each checked against the file id.
+
+Only what is on the holding area's volume is taken: a move there is a
 rename, which keeps rights, streams, attributes and hard links and can't fill another drive (a
 holding folder per volume is for later). A held item is for administrators only while it is held
 (`HELD_SECURITY`): its own security descriptor is kept in its step and put back before it moves
@@ -509,7 +527,11 @@ directory) without following a link, so a junction swapped in anywhere on the wa
 rather than entered; every change is then made through the handle that was checked against the
 engine's file id (id, volume, final path, hard links): a move is a rename by handle into a
 destination reached the same way, a purge lists and deletes by handle, deepest first, links as
-links. Registry keys are opened one part at a time from their hive with `REG_OPTION_OPEN_LINK`,
+links. A file to clean is opened with no sharing at all, for deletion, reading and writing (neither is
+done; asking for it finds a running program and a loaded library too), in
+`crates/app/src/win32/changes/take.rs`; there too is what tells a file kept in the cloud: its marks, its
+folder's own list (opening some of them would fetch them) and Windows' word on synced folders, asked
+first: without its sync program running, such a folder isn't even listed. Registry keys are opened one part at a time from their hive with `REG_OPTION_OPEN_LINK`,
 each part checked not to be a link key; values are read and written raw (`NtQueryValueKey`,
 `NtSetValueKey`: the `Reg*` calls change a string without its NUL), keys removed by handle
 deepest first. A security descriptor is set on the item alone (`SetKernelObjectSecurity`, an

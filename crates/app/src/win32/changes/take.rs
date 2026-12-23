@@ -262,6 +262,22 @@ fn change_time(h: &OwnedHandle) -> SysResult<u64> {
     Ok(info.ChangeTime as u64)
 }
 
+/// What is said of an entry that isn't looked at because it is in the cloud: never taken.
+const IN_THE_CLOUD: OnDisk = OnDisk {
+    id: FileId {
+        volume: 0,
+        id: 0,
+        links: 1,
+    },
+    kind: EntryKind::File,
+    size: 0,
+    created: 0,
+    modified: 0,
+    changed: 0,
+    read_only: false,
+    cloud: true,
+};
+
 /// All that is known of the entry open as `h`, which must be at its place by its real path.
 fn facts(h: &OwnedHandle, parts: &Parts) -> SysResult<OnDisk> {
     use windows_sys::Win32::Storage::FileSystem::{
@@ -297,6 +313,23 @@ fn facts(h: &OwnedHandle, parts: &Parts) -> SysResult<OnDisk> {
     })
 }
 
+/// Whether a folder on the way to the entry is kept in the cloud: it carries a mark of its own,
+/// which looks like a link's.
+fn below_the_cloud(parts: &Parts) -> SysResult<bool> {
+    let mut here = open_root(&parts.root)?;
+    for name in &parts.names[..parts.names.len().saturating_sub(1)] {
+        here = open_in(&here, name, &STEP)?;
+        let (marks, tag) = attributes(&here)?;
+        if cloud(marks, tag) {
+            return Ok(true);
+        }
+        if super::super::entry_kind(&here).ok() != Some(Kind::Folder) {
+            return Ok(false);
+        }
+    }
+    Ok(false)
+}
+
 /// [`System::look`].
 pub(super) fn look(path: &Path) -> SysResult<Option<OnDisk>> {
     let _exposed = Exposed::now();
@@ -310,23 +343,30 @@ pub(super) fn look(path: &Path) -> SysResult<Option<OnDisk>> {
     };
     let folder = match through(&parts, parts.names.len() - 1) {
         Ok(h) => h,
+        // Not entered: what is below is in the cloud, whatever it is.
+        Err(e) if e.kind == ErrorKind::Changed && below_the_cloud(&parts)? => {
+            return Ok(Some(IN_THE_CLOUD));
+        }
         Err(e) => return missing(e),
     };
+    // Asked first: without its sync program running, Windows doesn't even list a synced folder.
+    if in_sync_root(&folder)? {
+        return Ok(Some(IN_THE_CLOUD));
+    }
     match recalled_on_open(&folder, name) {
         Ok(None) => {}
         Ok(marked) => return Ok(marked),
         Err(e) => return missing(e),
     }
-    let mut seen = match open_in(&folder, name, &STEP) {
-        Ok(h) => facts(&h, &parts)?,
-        Err(e) => return missing(e),
-    };
-    seen.cloud |= in_sync_root(&folder)?;
-    Ok(Some(seen))
+    match open_in(&folder, name, &STEP) {
+        Ok(h) => facts(&h, &parts).map(Some),
+        Err(e) => missing(e),
+    }
 }
 
 /// [`System::take_file`]. From the open to the end of the function nobody else can open the file:
-/// everything that can be made ready is made before.
+/// the folders and the lock are made ready before. (Its real path is compared while it is open:
+/// that is what the comparison is about.)
 pub(super) fn take_file(
     from: &Path,
     to: &Path,
@@ -348,11 +388,27 @@ pub(super) fn take_file(
     if seen.kind != EntryKind::File || seen.read_only || seen.cloud {
         return Err(changed("not a file to clean"));
     }
+    let lock = lock.map(descriptor_to_set).transpose()?;
     let home = through(&from, from.names.len() - 1)?;
+    // The same answer as at the preview: a folder can become a synced one, its files unchanged.
+    if in_sync_root(&home)? {
+        return Err(changed("its folder is synced now"));
+    }
     let (folder, made) = destination(&to, Some(into))?;
     let taken = (|| {
         let how = if lock.is_some() { ALONE_TO_LOCK } else { ALONE };
-        let h = open_in(&home, name, &how)?;
+        let h = match open_in(&home, name, &how) {
+            Ok(h) => h,
+            // A file made read-only since the preview can't be opened to be written: it changed,
+            // which says more than Windows' refusal.
+            Err(e) if e.kind == ErrorKind::AccessDenied => {
+                return Err(match look(&from.verbatim()) {
+                    Ok(Some(now)) if now != *seen => changed("it changed since the preview"),
+                    _ => e,
+                });
+            }
+            Err(e) => return Err(e),
+        };
         if facts(&h, &from)? != *seen {
             return Err(changed("it changed since the preview"));
         }
@@ -362,10 +418,10 @@ pub(super) fn take_file(
             return Err(changed("its security changed"));
         }
         rename_into(&h, &folder, new_name)?;
-        let Some(lock) = lock else {
+        let Some(lock) = &lock else {
             return Ok(Taken::Held);
         };
-        if let Err(e) = set_file_sddl(&h, lock) {
+        if let Err(e) = set_descriptor(&h, lock) {
             return match rename_into(&h, &home, name) {
                 Ok(()) => Err(e),
                 // Its place was taken meanwhile: held, open to those it was open to before.

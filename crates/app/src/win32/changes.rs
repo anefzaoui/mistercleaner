@@ -1667,9 +1667,13 @@ fn file_sddl(h: &OwnedHandle) -> SysResult<String> {
 /// `SetSecurityInfo`. An owner Windows refuses (the system, TrustedInstaller, another account) is
 /// given back with the right to restore ([`restoring`]).
 fn set_file_sddl(h: &OwnedHandle, sddl: &str) -> SysResult<()> {
+    set_descriptor(h, &descriptor_to_set(sddl)?)
+}
+
+/// [`set_file_sddl`] with the descriptor already read from its text.
+fn set_descriptor(h: &OwnedHandle, sd: &super::Descriptor) -> SysResult<()> {
     use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::Security::SetKernelObjectSecurity;
-    let sd = descriptor_to_set(sddl)?;
     let set = || {
         // SAFETY: an open handle; `sd` lives until the end.
         let ok = unsafe { SetKernelObjectSecurity(h.as_raw_handle(), WHOLE_SD, sd.0) } != 0;

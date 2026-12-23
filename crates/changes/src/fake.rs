@@ -128,6 +128,8 @@ struct FakeState {
     volumes: Vec<(String, u64)>,
     /// Folders (normal form) on a file system without stable file ids (FAT, exFAT, a share).
     no_ids: Vec<String>,
+    /// Paths (normal form) whose real path can't be told.
+    unresolved: Vec<String>,
     now_ms: u64,
     /// The account Mister Cleaner runs as, when it isn't [`SID`].
     account: Option<String>,
@@ -692,6 +694,11 @@ impl FakeSystem {
         u64::from(letter.to_ascii_lowercase() as u8)
     }
 
+    /// Where `path` really is can't be told ([`System::canonical_path`] fails).
+    pub fn unresolved(&self, path: &Path) {
+        self.state.borrow_mut().unresolved.push(normal(path));
+    }
+
     /// What is at and under `folder` has no stable file id ([`System::file_id`] says none).
     pub fn without_ids(&self, folder: &Path) {
         self.state.borrow_mut().no_ids.push(normal(folder));
@@ -1249,7 +1256,18 @@ impl System for FakeSystem {
     }
 
     fn canonical_path(&self, path: &Path) -> SysResult<PathBuf> {
-        let real = self.key(path);
+        if self.state.borrow().unresolved.contains(&normal(path)) {
+            return Err(SysError::new(ErrorKind::AccessDenied, "no real path"));
+        }
+        let mut real = self.key(path);
+        // A link at the path itself is followed too, unlike everywhere else.
+        while let Some(target) = {
+            let st = self.state.borrow();
+            let at = st.aliases.iter().find(|(a, _, link)| *link && *a == real);
+            at.map(|(_, target, _)| resolve(&st, Path::new(target)))
+        } {
+            real = target;
+        }
         if self.state.borrow().files.contains_key(&real) || real != normal(path) {
             Ok(PathBuf::from(real))
         } else {

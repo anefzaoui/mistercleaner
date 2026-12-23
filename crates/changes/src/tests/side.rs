@@ -285,6 +285,72 @@ fn documents_and_the_like_are_left_alone() {
     }
 }
 
+/// What holds one of these folders would take it along: the folder above Documents or Startup, by
+/// any name of it, also where Documents really is once it was moved behind a link.
+#[test]
+fn a_folder_that_holds_documents_is_left_alone_too() {
+    let env = Env::new();
+    let home = p(HOME);
+    let engine = with_personal_folders(&env);
+    let moved = home.join(r"OneDrive\Papers");
+    env.fake.put_dir(&home.join("OneDrive"));
+    env.fake.put_dir(&moved);
+    env.fake
+        .put_file(&home.join(r"OneDrive\Papers\letter.txt"), 5);
+    assert!(env.fake.junction(&home.join("Documents"), &moved));
+    env.fake
+        .short_name(&home.join("ONEDRI~1"), &home.join("OneDrive"));
+    env.fake
+        .put_dir(&home.join(r"AppData\Roaming\Microsoft\Windows\Start Menu"));
+    env.fake.put_dir(&home.join(STARTUP));
+    env.fake.put_dir(&home.join("Other"));
+    let holders = [
+        "OneDrive",
+        "ONEDRI~1",
+        r"OneDrive\Papers",
+        r"AppData\Roaming\Microsoft\Windows\Start Menu",
+        r"AppData\Roaming",
+    ];
+    for name in holders {
+        for change in [
+            Change::remove(home.join(name)),
+            Change::Clean {
+                path: home.join(name),
+                root: home.clone(),
+            },
+        ] {
+            let preview = engine.preview("Test", vec![change]);
+            let action = &preview.items()[0].action;
+            assert_eq!(*action, Action::Refused(Refusal::Personal), "{name}");
+        }
+    }
+    // Beside them, and a file next to Documents, as ever.
+    env.fake.put_file(&home.join(r"OneDrive\cache.tmp"), 5);
+    for name in ["Other", r"OneDrive\cache.tmp"] {
+        let preview = engine.preview("Test", vec![Change::remove(home.join(name))]);
+        assert_eq!(preview.items()[0].action, Action::Apply, "{name}");
+    }
+}
+
+/// Where Documents really is can't be told: what holds it can't be either, so nothing goes.
+#[test]
+fn nothing_goes_while_documents_cant_be_found() {
+    let env = Env::new();
+    let home = p(HOME);
+    let engine = with_personal_folders(&env);
+    let papers = home.join(r"OneDrive\Papers");
+    env.fake.put_dir(&home.join("OneDrive"));
+    env.fake.put_dir(&papers);
+    assert!(env.fake.junction(&home.join("Documents"), &papers));
+    env.fake.unresolved(&home.join("Documents"));
+    let preview = engine.preview("Test", vec![Change::remove(home.join("OneDrive"))]);
+    let action = &preview.items()[0].action;
+    assert!(
+        matches!(action, Action::Refused(Refusal::Unchecked(_))),
+        "{action:?}"
+    );
+}
+
 /// A program of the account that can't write to Documents (Windows' controlled folder access)
 /// can't have an undo do it by naming it in the journal; nor have it make the Startup folder where
 /// there is none.

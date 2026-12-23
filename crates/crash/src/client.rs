@@ -243,6 +243,12 @@ impl Reporter {
                         // monitor like a fresh app that is about to die.
                         return false;
                     }
+                    // First of all, as Windows may end the app at any moment now.
+                    if kept.ending {
+                        Self::send_json(&client, kind::ENDING, &true);
+                        // In before the system ends the process.
+                        let _ = client.ping();
+                    }
                     if let Some(s) = &kept.session {
                         Self::send_json(&client, kind::SESSION, s);
                     }
