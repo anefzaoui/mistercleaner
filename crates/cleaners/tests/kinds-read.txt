@@ -468,7 +468,7 @@ da13a37901eb0d1a winapp2/Arc Security & Threat Detection
 9151954476a73f16 winapp2/Arc Web Browsing History
 fb666c62bbd7e931 winapp2/Arc Web Browsing Session
 72946c1e6ecea1c4 winapp2/Arc Web Storage
-70e8e84be9ab4e68 winapp2/Arduino LLC Arduino IDE
+af3e6bf14dc18d3f winapp2/Arduino LLC Arduino IDE
 a981b39ef4fefdee winapp2/Ares
 6691595de81e9cea winapp2/Argus Monitor
 889685f9eb5f29c4 winapp2/ArtisBrowser Telemetry
@@ -562,7 +562,7 @@ fa196f39a8fb3c73 winapp2/Basilisk Telemetry
 dc9cef8baa3e8fa1 winapp2/Batman: Arkham City
 5439bba850d879f2 winapp2/Batman: Arkham Origins
 2b7aee82461dca23 winapp2/Battle.net
-3ee83395bbc62b4b winapp2/Be My Eyes
+cfdf807c09e509f9 winapp2/Be My Eyes
 e9dd03f186ba1730 winapp2/BeamNG.drive
 2447ffbd7ec8f762 winapp2/BiglyBT
 8cb02a6fd72e3416 winapp2/BioShock Infinite
@@ -1400,7 +1400,7 @@ bf41ede69c013484 winapp2/Microsoft PC Manager
 441981f4b4c0cfe8 winapp2/Microsoft People
 ed652f149cd8f92d winapp2/Microsoft Phone Link
 83d867b91b6472c9 winapp2/Microsoft PlayReady
-736c5ae4f5f7479a winapp2/Microsoft Power Automate
+2f688b17dfe9f27b winapp2/Microsoft Power Automate
 e8c06c837b7d461f winapp2/Microsoft PowerToys
 cd0f7df2aff34ff4 winapp2/Microsoft PowerToys Advanced Paste
 2b1f75fba77ea486 winapp2/Microsoft PowerToys Always On Top
@@ -2161,7 +2161,7 @@ c7d0aab55c1a8fb7 winapp2/Windows Device Manager
 eb962ac4a6588863 winapp2/Windows Error Reporting
 af81b45625b0085a winapp2/Windows Event Logs
 92d037870289ff1b winapp2/Windows Event Viewer
-57e27d9b6892c235 winapp2/Windows Feedback Hub
+7076eb45eb27e59a winapp2/Windows Feedback Hub
 13544cfe7d989a18 winapp2/Windows File Manager
 1968d5bb15efc0d0 winapp2/Windows Font Cache
 e0390ea6ffd57923 winapp2/Windows Game Statistics
@@ -2194,7 +2194,7 @@ aff3ee4ca22bbf90 winapp2/Windows Registry Editor
 ffee8cdd933702f8 winapp2/Windows Scan
 58f0bc3a559bdc3d winapp2/Windows Search
 a70e035f1b5a9561 winapp2/Windows Settings
-c9902adddb386b21 winapp2/Windows Shell
+3700193531743e94 winapp2/Windows Shell
 2f710488267a87f2 winapp2/Windows Shell - Folder/Dialog Box View Settings
 908cc0a5d667ebd7 winapp2/Windows Shell - Theme Colors History
 0382ba00529b10db winapp2/Windows Signature Verification

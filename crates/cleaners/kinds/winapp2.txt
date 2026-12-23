@@ -35,7 +35,9 @@ Microsoft Visual Studio = safe
 Spotify = loses: With Spotify from Microsoft Store, songs you downloaded for listening offline go.
 Universal Windows Platform = loses: Cookies, site data and tabs of Internet Explorer and store apps go.
 Venis IX = loses: Venis IX forgets the files you opened last.
-Windows Shell = loses: The programs you chose to open each kind of file with go, and so do cached icons.
+Windows Shell = loses: The programs you chose to open files with, and cached icons, go. Snips you haven't saved stay.
+  without FileKey12=%LocalAppData%\Packages\Microsoft.Windows.ShellExperienceHost_cw5n1h2txyewy\TempState|*|REMOVESELF
+  without FileKey19=%LocalAppData%\Packages\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\TempState|*|REMOVESELF
 Windows Subsystems = loses: Windows' record of how much each program used the network and the processor goes.
 
 # Read one by one: not to be offered, and no word or folder in them says so.
@@ -265,7 +267,8 @@ Apowersoft GitMind = loses: You are signed out of the web pages inside this prog
 Ashampoo Action Click = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
 Ashampoo App = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
 Ashampoo Money = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
-Be My Eyes = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Be My Eyes = loses: You are signed out of its web pages, and what they saved here goes. What it hasn't saved yet stays.
+  without FileKey69=%LocalAppData%\Packages\BeMyEyes.BeMyEyes_7yeb8xxw19svt\TempState|*|REMOVESELF
 Flexibits Fantastical = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
 GoldKey Acellus = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
 Grammarly = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
@@ -983,7 +986,8 @@ Yandex Bookmark Backups = not offered: the copy of the bookmarks from before the
 
 # Apps PC makers put on their machines: the web pages inside them, caches and logs.
 [winapp2]
-Arduino LLC Arduino IDE = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Arduino LLC Arduino IDE = loses: You may be signed out of its web pages, and what they saved here goes. What it hasn't saved yet stays.
+  without FileKey6=%LocalAppData%\Packages\ArduinoLLC.ArduinoIDE_mdqgnx93n4wtt\TempState|*|REMOVESELF
 ASUS Dial & Control Panel = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
 ASUS Expert Site Manager = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
 ASUS ExpertWidget = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
@@ -1960,7 +1964,8 @@ Microsoft People = loses: You may be signed out of the web pages inside this app
   without FileKey2=%LocalAppData%\Packages\Microsoft.People_8wekyb3d8bbwe\LocalCache|*|RECURSE
 Microsoft Phone Link = loses: You may be signed out of the web pages inside this app. What it keeps offline stays.
   without FileKey2=%LocalAppData%\Packages\Microsoft.YourPhone_8wekyb3d8bbwe\LocalCache|*|RECURSE
-Microsoft Power Automate = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft Power Automate = loses: You may be signed out of its web pages, and what they saved here goes. What it hasn't saved yet stays.
+  without FileKey5=%LocalAppData%\Packages\Microsoft.PowerAutomateDesktop_8wekyb3d8bbwe\TempState|*|REMOVESELF
 Microsoft Print 3D = loses: You may be signed out of the web pages inside this app. What it keeps offline or hasn't saved yet stays.
   without FileKey2=%LocalAppData%\Packages\Microsoft.Print3D_8wekyb3d8bbwe\LocalCache|*|RECURSE
   without FileKey6=%LocalAppData%\Packages\Microsoft.Print3D_8wekyb3d8bbwe\TempState|*|REMOVESELF
@@ -2007,8 +2012,9 @@ Windows Camera = loses: You may be signed out of web pages in this app; your sea
 Windows Clock = loses: You may be signed out of the web pages inside this app. Your alarms and timers stay.
   without FileKey2=%LocalAppData%\Packages\Microsoft.WindowsAlarms_8wekyb3d8bbwe\LocalCache|*|RECURSE
   without FileKey3=%LocalAppData%\Packages\Microsoft.WindowsAlarms_8wekyb3d8bbwe\LocalState|*|RECURSE
-Windows Feedback Hub = loses: You may be signed out of the web pages inside this app. What it keeps offline stays.
+Windows Feedback Hub = loses: You may be signed out of the web pages inside this app. What it keeps offline or hasn't saved yet stays.
   without FileKey2=%LocalAppData%\Packages\Microsoft.WindowsFeedbackHub_8wekyb3d8bbwe\LocalCache|*|RECURSE
+  without FileKey7=%LocalAppData%\Packages\Microsoft.WindowsFeedbackHub_8wekyb3d8bbwe\TempState|*|REMOVESELF
 Windows Get Help = loses: You may be signed out of the web pages inside this app. What it keeps offline stays.
   without FileKey2=%LocalAppData%\Packages\Microsoft.GetHelp_8wekyb3d8bbwe\LocalCache|*|RECURSE
   without FileKey8=%LocalAppData%\Packages\Windows.ContactSupport_8wekyb3d8bbwe\LocalCache|*|RECURSE
