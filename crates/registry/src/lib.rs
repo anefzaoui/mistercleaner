@@ -3,7 +3,9 @@
 //!
 //! - An entry is listed only when Windows says that what it names isn't there ([`There::Missing`]).
 //!   "It couldn't be looked at" is never "missing".
-//! - It is [proven](Finding::proven), and so ticked at first, only without a [`Doubt`].
+//! - It is [proven](Finding::proven), and so ticked at first, only when everything in it was
+//!   understood and is surely gone; otherwise it has a [`Doubt`]. One place decides that
+//!   (`proof.rs`).
 //! - A finding holds the entry exactly as it was read. [`again`] reads and judges it once more,
 //!   for right before a fix.
 //!
@@ -11,6 +13,7 @@
 
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
+mod proof;
 mod rules;
 mod text;
 
@@ -69,9 +72,15 @@ pub trait Pc {
     /// The key with all that is under it; none when it isn't there, `Err` when a part of it
     /// can't be read.
     fn tree(&self, key: &RegKey) -> Result<Option<RegTree>, Unread>;
-    /// What is at a path. A folder counts as something.
+    /// What is at a path. A folder counts as something, and so does what is kept online only.
+    /// [`There::Missing`] is only what Windows surely says isn't there. Another computer, a drive
+    /// that isn't plugged in, a place that can't be looked at, and text that is no whole path or
+    /// is too long are [`There::Unknown`].
     fn at(&self, path: &str) -> There;
-    /// What a command line starts; for `rundll32` the library it is given.
+    /// What a command line starts, judged as [`Pc::at`] judges a path; for `rundll32` the library
+    /// it is given. A line without quotes is tried with each end its program's path can have, as
+    /// Windows does. A bare name that isn't found is [`There::Unknown`], never missing: Windows
+    /// may look for it in more folders than are known here.
     fn program(&self, command: &str) -> There;
 }
 
@@ -97,19 +106,49 @@ impl Check {
     ];
 }
 
-/// Why an entry whose file is missing isn't proven to be left behind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Why an entry isn't proven to be left behind, so it isn't ticked by itself. Of several the first
+/// here is the one that is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Doubt {
-    /// Of a kind that is never ticked by itself: it does no harm.
+    /// Of a kind that is never ticked by itself.
     Harmless,
-    /// It names a folder of Windows' own.
-    Windows,
-    /// It names another drive than Windows': today that may be another disk.
-    OtherDrive,
-    /// Its path may stand for another folder than it seems to.
+    /// A path may stand for another folder than it seems to, or end in another place.
     OddPath,
+    /// It names a place that can be Windows' own.
+    Windows,
+    /// It names another drive than Windows'.
+    OtherDrive,
     /// A part of the entry leads somewhere, or may.
     InUse,
+    /// Only the uninstaller is known, not where the program was.
+    NoFolder,
+    /// It holds something whose meaning isn't sure.
+    NotUnderstood,
+}
+
+impl Doubt {
+    pub const ALL: [Doubt; 7] = [
+        Doubt::Harmless,
+        Doubt::OddPath,
+        Doubt::Windows,
+        Doubt::OtherDrive,
+        Doubt::InUse,
+        Doubt::NoFolder,
+        Doubt::NotUnderstood,
+    ];
+
+    /// The reason in words, for the person.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Doubt::Harmless => "it does no harm.",
+            Doubt::OddPath => "its path may mean another place.",
+            Doubt::Windows => "it names a place that can be Windows' own.",
+            Doubt::OtherDrive => "another disk may have that drive letter today.",
+            Doubt::InUse => "a part of it may still be used.",
+            Doubt::NoFolder => "it doesn't say where the program was.",
+            Doubt::NotUnderstood => "it holds something Mister Cleaner doesn't understand.",
+        }
+    }
 }
 
 /// What a fix would take out, exactly as it was read.
