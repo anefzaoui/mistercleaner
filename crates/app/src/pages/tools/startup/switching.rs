@@ -158,6 +158,8 @@ pub struct Switching {
     said: Option<String>,
     /// The list is older than what was seen since.
     old: bool,
+    /// An order failed under way: what stands is looked up again.
+    unsure: bool,
 }
 
 impl Default for Switching {
@@ -231,6 +233,7 @@ impl Switching {
             undo: None,
             said: None,
             old: false,
+            unsure: false,
         }
     }
 
@@ -269,7 +272,8 @@ impl Switching {
     /// What there is to say: what came of the last order, or what is waited for.
     pub fn said(&self) -> Option<&str> {
         match &self.step {
-            Step::Waiting(Want::Look, _) => None,
+            // Not asked by the person: what was said before still holds.
+            Step::Waiting(Want::Look, _) => self.said.as_deref(),
             Step::Waiting(..) => Some(BUSY),
             Step::Running(true, _) => Some("Switching on…"),
             Step::Running(false, _) => Some("Switching off…"),
@@ -383,9 +387,15 @@ impl Switching {
                 ctx.request_repaint_after(AGAIN);
             }
             // What can be undone isn't asked by the person: nothing is said of it.
-            Err(_) if matches!(want, Want::Look) => self.end(None),
+            Err(_) if matches!(want, Want::Look) => self.looked_up(),
             Err(r) => self.end(Some(refused(r))),
         }
+    }
+
+    /// What can be undone is known, or can't be: what was said before stays.
+    fn looked_up(&mut self) {
+        let said = self.said.take();
+        self.end(said);
     }
 
     /// The order is done with, and the session with it.
@@ -411,12 +421,17 @@ impl Switching {
         while let Some(news) = self.session.as_mut().and_then(Session::look) {
             self.news(news);
         }
+        if self.idle() && std::mem::take(&mut self.unsure) {
+            self.start(ctx, Want::Look);
+        }
         std::mem::take(&mut self.old)
     }
 
     fn news(&mut self, news: News) {
         let step = std::mem::replace(&mut self.step, Step::Idle);
-        self.old |= matches!(step, Step::Running(..) | Step::Undoing(_));
+        let at_work = matches!(step, Step::Running(..) | Step::Undoing(_));
+        self.old |= at_work;
+        self.unsure |= at_work && matches!(news, News::Failed(_) | News::Ended);
         match (news, step) {
             (News::Opened(recovery, batches), Step::Opening(want)) => {
                 self.undo = last(&batches);
@@ -445,7 +460,7 @@ impl Switching {
                 self.undo = last(&batches);
                 self.end(Some(undone(&all, &names)));
             }
-            (News::Failed(_), Step::Opening(Want::Look)) => self.end(None),
+            (News::Failed(_), Step::Opening(Want::Look)) => self.looked_up(),
             (News::Failed(f), _) => self.end(Some(failed(f))),
             (News::Ended, Step::Idle) => self.session = None,
             (News::Ended, _) => self.end(Some("Mister Cleaner couldn't finish this.".into())),
@@ -460,7 +475,7 @@ impl Switching {
             return;
         };
         let (changes, next) = match want {
-            Want::Look => return self.end(None),
+            Want::Look => return self.looked_up(),
             Want::Switch(w) => (w.changes(), Step::Looking(w)),
             Want::Undo(id) => {
                 let batch = batches.iter().find(|b| b.id == id);

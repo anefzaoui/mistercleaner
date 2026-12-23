@@ -341,7 +341,7 @@ impl Session {
             if let Err(panic) = done {
                 tracing::error!("own changes: a panic: {}", crate::caught::text(&*panic));
                 say(News::Failed(Failure::Other(
-                    "Mister Cleaner failed here. What was changed is in the journal.".into(),
+                    "Mister Cleaner failed in the middle of this.".into(),
                 )));
             }
             // The place is free before the page hears that the session ended.

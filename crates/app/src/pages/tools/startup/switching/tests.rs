@@ -269,7 +269,7 @@ fn it_waits_for_another_page_and_goes_on() {
     p.switching.answer(false);
 }
 
-/// Stopped in the middle of a switch: the next time the page opens it says so, and what was done
+/// Stopped in the middle of a switch: the page looks up what stands and says so, and what was done
 /// can be undone.
 #[test]
 fn a_switch_that_was_cut_is_said_and_can_be_undone() {
@@ -279,13 +279,8 @@ fn a_switch_that_was_cut_is_said_and_can_be_undone() {
     p.system.crash_after(0);
     p.switching.answer(true);
     p.until(Switching::idle);
-    assert_eq!(
-        p.switching.said(),
-        Some("Mister Cleaner couldn't finish this.")
-    );
-    p.switching.look(&p.ctx);
-    p.until(Switching::idle);
     assert_eq!(p.switching.said(), Some(CUT));
+    assert_eq!(p.switching.undoable(), Some("switch off 2 entries"));
     assert_eq!(
         (p.first_byte("Chat"), p.first_byte("Notes")),
         (Some(3), None)
