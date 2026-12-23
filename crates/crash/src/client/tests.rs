@@ -197,6 +197,26 @@ fn what_is_sent_before_the_connection_is_kept_for_it() {
     assert_eq!(count(kind::CLEAN), 1);
 }
 
+/// Windows ending the session before the monitor is connected is told to it once it is, before
+/// anything else: the app may be ended at any moment then, and that is no unexplained exit.
+#[test]
+fn windows_ending_the_session_before_the_connection_is_told_first() {
+    let reporter = reporter(None);
+    reporter.session(&Session::default());
+    reporter.ending(true);
+    assert!(!reporter.connected());
+    let seen = serve_for(&reporter);
+    let mut tries = Tries::new();
+    assert!(!reporter.connect_until(tries.started + CONNECT_FOR, &mut tries));
+    assert!(reporter.connected());
+    // Its answer comes after everything sent before it was read.
+    reporter.client.get().unwrap().ping().unwrap();
+    let seen = seen.lock().unwrap();
+    let kinds: Vec<u32> = seen.iter().map(|(k, _)| *k).collect();
+    assert_eq!(kinds, [kind::ENDING, kind::SESSION]);
+    assert_eq!(seen[0].1, b"true");
+}
+
 /// A monitor that never says its port is ended when the time is up, not waited for past it, and
 /// nothing is left behind.
 #[test]

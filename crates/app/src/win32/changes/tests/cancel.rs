@@ -1,6 +1,6 @@
 //! Cancelling a restore point, with Windows played by the test (for real: `vm.rs`).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -8,13 +8,142 @@ use mcl_changes::{CancelledPoint, NoRestorePoint, RunProgress, RunStage};
 use mcl_sysinfo::os::WmiError;
 
 use super::super::cancel::{
-    DONE, LAST_WORD, Looks, Older, Orders, Told, await_answer, cancel_line, finish, make, told,
-    turn,
+    Clock, DONE, LAST_WORD, Looks, Older, Orders, Told, await_answer, cancel_line, finish, make,
+    told, turn, wait_out,
 };
-use super::super::{Helper, Point, asked_error, listed_before, listed_in_time, points_of};
+use super::super::{
+    GIVEN_UP, Helper, LOOK, PAUSE, Point, SETTLED, SETTLED_STEP, SLOW_READ, asked_error,
+    listed_before, listed_in_time, points_of,
+};
 
 const TEXT: &str = "Mister Cleaner: Test";
 const LONG: Duration = Duration::from_secs(3600);
+/// The answer for a cancelled point that stays.
+const LEFT: Helper = Helper::Left {
+    sequence: 8,
+    status: 0,
+};
+
+const fn ms(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+const fn secs(n: u64) -> Duration {
+    Duration::from_secs(n)
+}
+
+/// A clock the test sets: it goes on in the pauses, and by what the test says a look takes, never
+/// by how busy the computer is.
+struct Hand {
+    began: Instant,
+    gone: Cell<Duration>,
+    /// Of that, the time in which Windows could work.
+    worked: Cell<Duration>,
+    pause: Duration,
+    pauses: Cell<usize>,
+    /// From when to when a disk hangs, by [`Hand::gone`]: Windows can't work.
+    hangs: Cell<Option<(Duration, Duration)>>,
+    /// The helper's own end is near.
+    over: Cell<bool>,
+    /// The pause, counted from 1, in which the PC sleeps, and for how long.
+    sleeps: Cell<Option<(usize, Duration)>>,
+}
+
+impl Hand {
+    fn new(pause: Duration) -> Hand {
+        Hand {
+            began: Instant::now(),
+            gone: Cell::default(),
+            worked: Cell::default(),
+            pause,
+            pauses: Cell::new(0),
+            hangs: Cell::new(None),
+            over: Cell::new(false),
+            sleeps: Cell::new(None),
+        }
+    }
+
+    fn pass(&self, time: Duration) {
+        let (now, then) = (self.gone.get(), self.gone.get() + time);
+        let hung = self.hangs.get().map_or(Duration::ZERO, |(from, to)| {
+            to.min(then).saturating_sub(from.max(now))
+        });
+        self.worked.set(self.worked.get() + time - hung);
+        self.stand(time);
+    }
+
+    fn hung(&self) -> bool {
+        let now = self.gone.get();
+        self.hangs
+            .get()
+            .is_some_and(|(from, to)| (from..to).contains(&now))
+    }
+
+    /// The clock goes on, and Windows doesn't.
+    fn stand(&self, time: Duration) {
+        self.gone.set(self.gone.get() + time);
+    }
+}
+
+impl Clock for Hand {
+    fn now(&self) -> Instant {
+        self.began + self.gone.get()
+    }
+
+    fn pause(&self) {
+        self.pauses.set(self.pauses.get() + 1);
+        self.pass(self.pause);
+        if let Some((_, time)) = self.sleeps.get().filter(|(at, _)| *at == self.pauses.get()) {
+            self.stand(time);
+        }
+    }
+
+    fn over(&self) -> bool {
+        self.over.get()
+    }
+}
+
+/// A cancelled point, listed from the first look on, with the app's own times: `others` gives the
+/// other points of each look. The answer, and the numbers removed.
+fn settle(clock: &Hand, mut others: impl FnMut() -> Vec<Point>) -> (Helper, Vec<u32>) {
+    let list = || {
+        let mut points = others();
+        points.push((8, TEXT.to_owned()));
+        Ok(points)
+    };
+    found(clock, true, list)
+}
+
+/// What becomes of a point, `cancelled` or not, with the app's own times and what each look gives
+/// (`list`). The answer, and the numbers removed.
+fn found(
+    clock: &Hand,
+    cancelled: bool,
+    list: impl FnMut() -> Result<Vec<Point>, WmiError>,
+) -> (Helper, Vec<u32>) {
+    let mut removed = Vec::new();
+    let answer = finish(
+        8,
+        TEXT,
+        &Older {
+            before: cancelled.then(|| vec![6, 7]),
+            seen: Some(vec![6, 7]),
+        },
+        list,
+        |n| {
+            removed.push(n);
+            0
+        },
+        Looks {
+            wait: GIVEN_UP,
+            settle: SETTLED,
+            step: SETTLED_STEP,
+            look: LOOK,
+        },
+        clock,
+    );
+    (answer, removed)
+}
 
 fn older() -> Vec<Point> {
     vec![(6, "Windows Update".to_owned()), (7, "Setup".to_owned())]
@@ -136,9 +265,11 @@ fn removal_seen(
         },
         Looks {
             wait,
-            settle: Duration::from_millis(15),
+            settle: ms(15),
+            step: LONG,
+            look: LONG,
         },
-        || std::thread::sleep(Duration::from_millis(1)),
+        &Hand::new(ms(1)),
     );
     (answer, removed)
 }
@@ -263,8 +394,10 @@ fn a_point_that_is_not_to_be_removed_is_stayed_for() {
             Looks {
                 wait: LONG,
                 settle: LONG,
+                step: LONG,
+                look: LONG,
             },
-            || {},
+            &Hand::new(ms(1)),
         );
         assert_eq!((got, looks), (says, 3));
     }
@@ -292,8 +425,10 @@ fn a_point_nobody_cancelled_stays_with_every_older_one_there() {
         Looks {
             wait: LONG,
             settle: Duration::ZERO,
+            step: LONG,
+            look: LONG,
         },
-        || {},
+        &Hand::new(ms(1)),
     );
     assert_eq!((got, looks), (Helper::Listed(8), 1));
 }
@@ -332,59 +467,260 @@ fn a_cancelled_point_that_cost_an_older_one_stays() {
 /// them is slow; else an older point deleted meanwhile is missed.
 #[test]
 fn a_slow_look_does_not_use_up_the_settling_time() {
-    let settle = Duration::from_millis(300);
-    // The look `slow` takes longer than the settling time. Each one begun that time after the first
-    // one's end shows `later`, however many there are: that depends on the machine. Also given: how
-    // long after the first one's end the last one began.
-    let run = |slow: usize, later: &[Point]| {
-        let own = (8, TEXT.to_owned());
+    let slow = SETTLED + secs(10);
+    // The look `at` is slow. Each one begun the settling time after the first one's end shows
+    // `later`. Also given: how long after the first one's end the last one began.
+    let run = |at: usize, later: &[Point]| {
+        let clock = Hand::new(PAUSE);
         let mut looks = 0;
         let mut first_ended: Option<Instant> = None;
         let mut last_began = Duration::ZERO;
-        let mut removed = Vec::new();
-        let answer = finish(
-            8,
-            TEXT,
-            &Older {
-                before: Some(vec![6, 7]),
-                seen: Some(vec![6, 7]),
-            },
-            || {
-                looks += 1;
-                last_began = first_ended.map_or(Duration::ZERO, |ended| ended.elapsed());
-                if looks == slow {
-                    std::thread::sleep(settle + Duration::from_millis(100));
-                }
-                let mut points = match last_began >= settle {
-                    true => later.to_vec(),
-                    false => older(),
-                };
-                points.push(own.clone());
-                first_ended.get_or_insert_with(Instant::now);
-                Ok(points)
-            },
-            |n| {
-                removed.push(n);
-                0
-            },
-            Looks { wait: LONG, settle },
-            || std::thread::sleep(Duration::from_millis(5)),
-        );
+        let (answer, removed) = settle(&clock, || {
+            looks += 1;
+            last_began = first_ended.map_or(Duration::ZERO, |ended| clock.now() - ended);
+            clock.pass(if looks == at { slow } else { ms(100) });
+            first_ended.get_or_insert_with(|| clock.now());
+            match last_began >= SETTLED {
+                true => later.to_vec(),
+                false => older(),
+            }
+        });
         (answer, removed, last_began)
     };
-    let left = Helper::Left {
-        sequence: 8,
-        status: 0,
-    };
-    for slow in [1, 2] {
+    for at in [1, 2, 3] {
         // The oldest is gone at the first look that counts: ours stays.
-        let (answer, removed, _) = run(slow, &older()[1..]);
-        assert_eq!((answer, removed), (left, Vec::new()), "look {slow} slow");
+        let (answer, removed, _) = run(at, &older()[1..]);
+        assert_eq!((answer, removed), (LEFT, Vec::new()), "look {at} slow");
         // All still there at it: removed then, not before.
-        let (answer, removed, began) = run(slow, &older());
+        let (answer, removed, began) = run(at, &older());
         assert_eq!((answer, removed), (Helper::Removed(8), vec![8]));
-        assert!(began >= settle, "look {slow} slow: {began:?}");
+        assert!(began >= SETTLED, "look {at} slow: {began:?}");
     }
+}
+
+/// Time in which Windows can't work isn't time the older points have lasted, though the clock
+/// counts it: the PC asleep between two looks, or a disk that hangs during one. The older point
+/// Windows deletes after that is seen all the same, and ours stays.
+#[test]
+fn a_standstill_does_not_use_up_the_settling_time() {
+    // Windows deletes the oldest point after this much work of its own, the longest seen in the test
+    // machines; none: it deletes none. Look `at`, or the pause after it, stands still for `still`.
+    let run = |at: usize, asleep: bool, still: Duration, deletes: Option<Duration>| {
+        let clock = Hand::new(PAUSE);
+        if asleep {
+            clock.sleeps.set(Some((at, still)));
+        }
+        let mut looks = 0;
+        settle(&clock, || {
+            looks += 1;
+            let points = match deletes {
+                Some(after) if clock.worked.get() >= after => older()[1..].to_vec(),
+                _ => older(),
+            };
+            clock.pass(ms(100));
+            if looks == at && !asleep {
+                clock.stand(still);
+            }
+            points
+        })
+    };
+    let hour = secs(3600);
+    let mut wrong = Vec::new();
+    for (asleep, still) in [
+        (true, hour),
+        (false, secs(40)),
+        (true, secs(29)),
+        (false, secs(29)),
+    ] {
+        for at in 1..=5 {
+            let got = run(at, asleep, still, Some(secs(6)));
+            if got != (LEFT, Vec::new()) {
+                wrong.push(format!("asleep {asleep}, {still:?} at look {at}: {got:?}"));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "the older one's place is lost: {wrong:#?}"
+    );
+    // Windows deletes none: ours is removed as ever, a standstill or not.
+    for at in [1, 5, usize::MAX] {
+        assert_eq!(
+            run(at, false, secs(40), None),
+            (Helper::Removed(8), vec![8])
+        );
+    }
+}
+
+/// Without a standstill the settling time is what it says: ours is removed at the first look begun
+/// that long after the first one, not later.
+#[test]
+fn the_settling_time_is_no_longer_than_it_says() {
+    let clock = Hand::new(PAUSE);
+    let began = clock.now();
+    let mut last = began;
+    let got = settle(&clock, || {
+        last = clock.now();
+        older()
+    });
+    assert_eq!(got, (Helper::Removed(8), vec![8]));
+    assert_eq!(last - began, SETTLED);
+}
+
+/// Reads that fail while the disk hangs say nothing of the older points, so they add nothing to the
+/// time those have lasted, whether they fail at once or at their limit.
+#[test]
+fn reads_that_fail_do_not_use_up_the_settling_time() {
+    let mut wrong = Vec::new();
+    for (hang, fails) in [
+        (secs(40), Duration::ZERO),
+        (secs(40), secs(5)),
+        (secs(3600), secs(1)),
+        (3 * SLOW_READ, SLOW_READ),
+    ] {
+        for at in 2..=5 {
+            let clock = Hand::new(PAUSE);
+            let mut looks = 0;
+            let got = found(&clock, true, || {
+                looks += 1;
+                if looks == at {
+                    clock
+                        .hangs
+                        .set(Some((clock.gone.get(), clock.gone.get() + hang)));
+                }
+                if clock.hung() {
+                    clock.pass(fails);
+                    return Err(WmiError::TimedOut);
+                }
+                // Windows deletes the oldest after six seconds of its own work.
+                let mut points = match clock.worked.get() >= secs(6) {
+                    true => older()[1..].to_vec(),
+                    false => older(),
+                };
+                points.push((8, TEXT.to_owned()));
+                clock.pass(ms(100));
+                Ok(points)
+            });
+            if got != (LEFT, Vec::new()) {
+                wrong.push(format!(
+                    "{hang:?} from look {at}, {fails:?} a read: {got:?}"
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "the older one's place is lost: {wrong:#?}"
+    );
+}
+
+/// A PC that sleeps before the point is listed, however long, doesn't use up the helper's time: it
+/// stays until Windows is done, else Windows drops the point, which may have cost an older one. The
+/// same whether it was cancelled or the app is gone.
+#[test]
+fn a_sleep_before_the_point_is_listed_does_not_end_the_wait() {
+    let mut wrong = Vec::new();
+    for sleep in [600, 1190, 1300, 3600, 8 * 3600].map(secs) {
+        for at in [1, 5] {
+            for cancelled in [true, false] {
+                let clock = Hand::new(PAUSE);
+                clock.sleeps.set(Some((at, sleep)));
+                let got = found(&clock, cancelled, || {
+                    let mut points = older();
+                    if clock.worked.get() >= secs(20) {
+                        points.push((8, TEXT.to_owned()));
+                    }
+                    clock.pass(ms(100));
+                    Ok(points)
+                });
+                let want = match cancelled {
+                    true => (Helper::Removed(8), vec![8]),
+                    false => (Helper::Listed(8), Vec::new()),
+                };
+                if got != want {
+                    wrong.push(format!("{sleep:?} at pause {at}, {cancelled}: {got:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "given up: {wrong:#?}");
+}
+
+/// The wait still ends when every read is as slow as one may be, the point never listed, or listed
+/// once and never read again: it is left to Windows, and nothing is removed. One that is listed is
+/// removed after some slow looks.
+#[test]
+fn a_list_that_is_always_slow_does_not_keep_the_helper_for_ever() {
+    let run = |slow: Duration, shows: bool, fails: bool| {
+        let clock = Hand::new(PAUSE);
+        let began = clock.now();
+        let mut looks = 0;
+        let got = found(&clock, true, || {
+            looks += 1;
+            clock.pass(slow);
+            if fails && looks > 1 {
+                return Err(WmiError::TimedOut);
+            }
+            let mut points = older();
+            if shows {
+                points.push((8, TEXT.to_owned()));
+            }
+            Ok(points)
+        });
+        (got, clock.now() - began)
+    };
+    for slow in [secs(1), secs(60), SLOW_READ] {
+        for (shows, fails) in [(false, false), (true, true)] {
+            let (got, took) = run(slow, shows, fails);
+            assert_eq!(got, (LEFT, Vec::new()), "{slow:?} a look");
+            assert!(
+                took <= GIVEN_UP + SETTLED + LOOK,
+                "{slow:?} a look: {took:?}"
+            );
+        }
+        let (got, _) = run(slow, true, false);
+        assert_eq!(got, (Helper::Removed(8), vec![8]), "{slow:?} a look");
+    }
+}
+
+/// The helper's end is near: it looks no more, removes nothing and says so.
+#[test]
+fn a_helper_whose_end_is_near_says_its_last_word() {
+    let mut looks = 0;
+    let clock = Hand::new(PAUSE);
+    let got = finish(
+        8,
+        TEXT,
+        &Older {
+            before: Some(vec![6, 7]),
+            seen: Some(vec![6, 7]),
+        },
+        || {
+            looks += 1;
+            clock.over.set(looks == 3);
+            Ok(older())
+        },
+        |n| panic!("removed {n}"),
+        Looks {
+            wait: LONG,
+            settle: SETTLED,
+            step: SETTLED_STEP,
+            look: LOOK,
+        },
+        &clock,
+    );
+    assert_eq!((got, looks), (LEFT, 3));
+}
+
+/// The helper's own end is waited for in short steps: where a wait counts the time the PC sleeps
+/// (up to Windows 7), a sleep counts for one of them.
+#[test]
+fn a_sleep_counts_for_one_step_of_the_helpers_own_time() {
+    let mut steps = Vec::new();
+    wait_out(GIVEN_UP + ms(300), |step| steps.push(step));
+    assert_eq!(steps.iter().sum::<Duration>(), GIVEN_UP + ms(300));
+    assert!(steps.iter().all(|step| *step <= secs(5)), "{steps:?}");
+    wait_out(Duration::ZERO, |step| panic!("{step:?}"));
 }
 
 /// One point that can't be read makes the whole list an error: left out, it would pass for new.
@@ -620,7 +956,7 @@ fn a_cancel_ends_the_looks_at_the_list() {
 fn the_apps_word_is_kept_and_an_app_that_is_gone_gives_up() {
     let read = |input: &'static [u8]| {
         let (then, ran) = channel();
-        let orders = Orders::read(input, move || then.send(()).unwrap());
+        let orders = Orders::read(input, move |_| then.send(()).unwrap());
         ran.recv().unwrap();
         orders
     };
@@ -632,7 +968,7 @@ fn the_apps_word_is_kept_and_an_app_that_is_gone_gives_up() {
     assert_eq!(orders.wait(LONG), Some(Told::LetGo));
     // Nothing said yet: the point is wanted, and no end is set.
     let (input, open) = std::io::pipe().unwrap();
-    let orders = Orders::read(input, || panic!("nothing was said"));
+    let orders = Orders::read(input, |_| panic!("nothing was said"));
     assert!(!orders.given_up());
     std::mem::forget(open);
 }

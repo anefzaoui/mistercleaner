@@ -15,6 +15,15 @@ makes its Windows 7 build. That build runs on every Windows from 7 SP1 to 11, 64
   in a plain Windows message, with what to do, and ends (drawing without the driver comes later:
   [#99](https://github.com/anefzaoui/mistercleaner/issues/99)).
 
+## Crash and freeze reports on Windows 7
+
+They are made as on newer Windows, but can say less:
+
+- **Threads have no names**, only numbers: Windows keeps a thread's name from Windows 10 on.
+- **A frozen window's report may leave out the function that was waiting** and name the one that
+  called it, in its list and in its signature (seen on 64-bit Windows 7). The line "When it
+  stopped answering, the window was at" still says what the window was doing.
+
 ## For developers
 
 The Windows 7 targets are `x86_64-win7-windows-msvc` and `i686-win7-windows-msvc`

@@ -327,13 +327,12 @@ pub(super) fn forge(env: &Env, edit: impl Fn(&mut Vec<serde_json::Value>)) {
     let text = std::fs::read_to_string(&path).expect("journal");
     let mut lines: Vec<serde_json::Value> = text
         .lines()
-        .map(|l| serde_json::from_str(l).expect("line"))
+        .map(|l| serde_json::from_str(&l[l.find('{').expect("a record")..]).expect("line"))
         .collect();
     edit(&mut lines);
     let mut out = String::new();
-    for l in &lines {
-        out.push_str(&l.to_string());
-        out.push('\n');
+    for (n, l) in (1..).zip(&lines) {
+        out.push_str(&crate::journal::line(n, &l.to_string()));
     }
     std::fs::write(&path, out).expect("journal written");
 }
