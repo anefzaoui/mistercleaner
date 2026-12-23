@@ -4,12 +4,18 @@
 //! - [`catalog`]: the rows of the Windows and Applications tabs;
 //! - [`icons`]: what each row's program or Windows item is, for its own icon (#87);
 //! - [`account`]: the folders, registry and Windows version Detect and Analyze look at;
+//! - [`clean`]: the earlier cleans, as the page orders and is told of them (#19);
 //! - [`task`]: finding the installed applications, and Analyze, each on a thread of its own;
 //! - [`ticks`]: the ticks the person set, kept between runs;
 //! - [`state`]: the page's state across frames (ticks, the applications found, Analyze).
 
 pub mod account;
 pub mod catalog;
+#[cfg_attr(
+    not(any(test, debug_assertions)),
+    allow(dead_code, reason = "no release build has a cleaner yet (#19)")
+)]
+pub mod clean;
 pub mod icons;
 pub mod state;
 pub mod task;
