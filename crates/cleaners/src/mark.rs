@@ -53,12 +53,13 @@ pub struct Agreed<'a> {
     pub definitions: Vec<Result<&'a Item, &'a str>>,
 }
 
-/// The mark of an item that does nothing yet: a tick it gets is for nothing it may do later.
+/// The mark of an item that does nothing yet: a tick it got says nothing about what it may delete
+/// later.
 pub const NOTHING: &str = "nothing";
 
 /// The mark: 16 characters, or [`NOTHING`].
 pub fn mark(agreed: &Agreed) -> String {
-    if agreed.definitions.is_empty() && agreed.own_code.is_none() {
+    if !crate::page::built(&agreed.definitions, agreed.own_code) {
         return NOTHING.to_owned();
     }
     let hash = Sha256::digest(whole(agreed));

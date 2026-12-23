@@ -154,12 +154,20 @@ pub fn sorted(p: &PageItem) -> Sorted {
 /// The page's items whose job Mister Cleaner's own code does, by id, each with a word for what that
 /// code deletes. None does yet. **An item is added here in the same change that makes it do
 /// something, and its word changes whenever it deletes more**: a saved tick counts only for what
-/// it was given to ([`crate::mark`]), so one set while the item did nothing doesn't count then.
+/// it was given to ([`crate::mark`]), so one set while the item did nothing counts then only when
+/// the item is a safe one.
 pub const OWN_CODE: &[(&str, &str)] = &[];
 
 /// The word of [`OWN_CODE`] for the item `id`; none while no code of ours does its job.
 pub fn own_code(id: &str) -> Option<&'static str> {
     OWN_CODE.iter().find(|(own, _)| *own == id).map(|(_, w)| *w)
+}
+
+/// Whether an item is built: `definitions` do its job, or code of ours does (`own_code`, its word
+/// in [`OWN_CODE`]). **The one place that says so**: an item that isn't can't be ticked, and the
+/// page says that it isn't built yet.
+pub fn built<T>(definitions: &[T], own_code: Option<&str>) -> bool {
+    !definitions.is_empty() || own_code.is_some()
 }
 
 /// A Winapp2 entry that does the same job as one of the page's items, without being one of its
@@ -195,7 +203,7 @@ pub fn repeated(
         .iter()
         .filter(move |r| {
             page.iter()
-                .any(|p| p.id == r.item && (!p.definitions.is_empty() || own_code(p.id).is_some()))
+                .any(|p| p.id == r.item && built(p.definitions, own_code(p.id)))
         })
         .map(|r| r.entry)
 }
