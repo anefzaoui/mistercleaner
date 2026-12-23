@@ -1,9 +1,12 @@
-//! What Mister Cleaner can change on a PC, one constant for each act. All are `false`: no code does
-//! any of them for people yet.
+//! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
+//! `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as Browser
+//! Plugins and System Restore; their acts aren't here yet.)
 //!
 //! A page whose button for an act does nothing yet checks at build time that the act's constant is
 //! `false`. So a constant can't be set alone, in front of a button that does nothing: the change
 //! that makes an act work replaces that check by the button that starts it, and sets the constant.
+//! The rule from then on: the code that starts an act asks its constant too, when it runs, and not
+//! only the page that draws the button. An act can also be started by a key, a menu or a command.
 
 /// Custom Clean's Run Cleaner.
 pub const CLEAN: bool = false;
@@ -19,11 +22,10 @@ pub const UNINSTALL: bool = false;
 
 /// Removing Store apps (Debloat > Apps). No page has a button for it.
 pub const REMOVE_APPS: bool = false;
-const _: () = assert!(!REMOVE_APPS, "no code removes an app yet");
+const _: () = assert!(!REMOVE_APPS, "nothing in the app starts it yet");
 
-/// Deleting something for good, with no way back. No page has a button for it.
+/// Deleting something for good, with no way back: Tools > Drive Wiper's "Wipe".
 pub const DELETE_FOR_GOOD: bool = false;
-const _: () = assert!(!DELETE_FOR_GOOD, "no code deletes for good yet");
 
 #[cfg(all(test, windows))]
 mod tests {
@@ -88,6 +90,7 @@ mod tests {
             ("custom", "Run Cleaner", CLEAN),
             ("registry", "Fix selected Issues...", FIX_REGISTRY),
             ("tools/uninstall", "Uninstall", UNINSTALL),
+            ("tools/wiper", "Wipe", DELETE_FOR_GOOD),
         ] {
             assert!(there || !takes_a_click(id, label), "{id}: {label:?}");
         }
