@@ -163,7 +163,7 @@ licence is adapted, and it is credited.
   - ✅ the version, the data folder, a single instance, and `/show` and `/exit` handed to the running copy ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
   - ✅ the log: rotated, written on its own thread, every account's folder name hidden ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
   - ✅ wired into the app: a second launch brings the running window forward; the data folder refuses links, gets its own access rule and is held in place while the app runs ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
-  - 🔄 a crash watcher: after a crash or a freeze, the next start offers the report to read, copy or open as a GitHub issue; nothing is sent by itself ([#15](https://github.com/anefzaoui/mistercleaner/issues/15)). Its last follow-ups come next ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
+  - ✅ a crash watcher: after a crash or a freeze, the next start offers the report to read, copy or open as a GitHub issue; nothing is sent by itself ([#15](https://github.com/anefzaoui/mistercleaner/issues/15)).
   - 🔄 settings: the theme and the last section are kept, with backups, and the window says when they can't be; each other option comes with the feature it changes ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
   - 🔄 a signed update check and download: the check runs from the bottom bar's link, and the verified download is built; the window and applying the update come next ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
 - 📋 Translations: every visible text through one catalogue ([#45](https://github.com/anefzaoui/mistercleaner/issues/45)).
