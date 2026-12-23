@@ -5,8 +5,9 @@ use serde_json::Value;
 
 use crate::Object;
 
-/// The most a settings file taken over may hold, in bytes: many times what one has.
-pub const MOST: u64 = 64 * 1024;
+/// The most a settings file taken over may hold, in bytes: several times what one has with every box
+/// of Custom Clean set otherwise than it starts (a test of the app holds that).
+pub const MOST: u64 = 1024 * 1024;
 
 /// The keys taken over. **A new setting is not added here unless its worst value does no harm**:
 /// never one that decides what is cleaned, kept, scheduled, downloaded or sent.
@@ -14,6 +15,10 @@ const TAKEN: [&str; 3] = ["theme", "language", "last_section"];
 
 /// Whether to look for updates at start: told when it was off, never taken over.
 const UPDATES: &str = "check_updates_at_start";
+
+/// Custom Clean's ticks: never taken over, as they decide what is cleaned. Told only when there are
+/// some; every file has the key.
+const TICKS: &str = "custom_ticks";
 
 /// What [`old`] found in such a file: words for the app to check against the ones it knows, and what
 /// the person is told isn't taken over.
@@ -39,8 +44,9 @@ pub fn old(bytes: &[u8]) -> Option<Old> {
     let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let object: Object = serde_json::from_slice(json).ok()?;
     let mut others = object
-        .keys()
-        .any(|k| k != "version" && k != UPDATES && !TAKEN.contains(&k.as_str()));
+        .iter()
+        .filter(|(k, v)| *k != TICKS || v.as_object().is_none_or(|t| !t.is_empty()))
+        .any(|(k, _)| k != "version" && k != UPDATES && !TAKEN.contains(&k.as_str()));
     let mut take = |key: &str| match object.get(key) {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) if is_word(s) => Some(s.clone()),
