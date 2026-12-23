@@ -489,17 +489,16 @@ fn compaction_keeps_what_can_still_be_undone() {
     env.fake.put_file(&p(r"D:\Junk\3.tmp"), 1);
     let key = hkcu(r"Software\App");
     let mut engine = env.open();
-    // 1: undone. 2: stands. 3: purged, but the newest.
+    // 1: undone. 2: stands, as its kind isn't purged. 3: purged, but the newest.
     run(&mut engine, vec![Change::remove(p(r"D:\Junk\1.tmp"))]);
     engine.undo_batch(1, UndoOptions::default());
-    run(
-        &mut engine,
-        vec![Change::SetValue {
-            key: key.clone(),
-            name: "v".to_owned(),
-            value: RegValue::dword(1),
-        }],
-    );
+    let set = Change::SetValue {
+        key: key.clone(),
+        name: "v".to_owned(),
+        value: RegValue::dword(1),
+    };
+    let preview = engine.preview("Test", vec![set]).made_by(BatchKind::Tweak);
+    engine.run(&preview, &mut yes).expect("batch runs");
     run(&mut engine, vec![Change::remove(p(r"D:\Junk\3.tmp"))]);
     env.fake.advance(DAY);
     engine

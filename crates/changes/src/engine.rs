@@ -3258,8 +3258,18 @@ impl<S: System> Engine<S> {
         let mut kept_sets: HashSet<(u64, u32)> = HashSet::new();
         for batch in &batch_ids {
             let b = &self.batches[batch];
-            for s in b.steps.values().filter(|s| s.step.holding.is_some()) {
-                if self.foreign(b, &s.step, true) {
+            for s in b.steps.values() {
+                let held = s.step.holding.is_some();
+                let over = matches!(
+                    s.status,
+                    Status::Undone | Status::Failed { partial: false } | Status::Purged
+                );
+                let other = !held && !of_value(&s.step.change);
+                if other && over {
+                    continue;
+                }
+                // Another account's registry can't be put on the disk from here (see below).
+                if other || self.foreign(b, &s.step, held) {
                     unsettled.push(b.id);
                     report.kept.push((b.id, s.seq));
                     continue;
@@ -3887,6 +3897,11 @@ pub(crate) fn ms(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH)
         .unwrap_or(Duration::ZERO)
         .as_millis() as u64
+}
+
+/// A change of one registry value: what its undo needs is in its line of the journal.
+fn of_value(change: &Change) -> bool {
+    matches!(change, Change::SetValue { .. } | Change::DeleteValue { .. })
 }
 
 /// Whether it changed an account's own registry (`HKCU`) or apps, which are others for each
