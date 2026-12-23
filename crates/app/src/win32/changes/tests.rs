@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use mcl_changes::{
-    ErrorKind, FileId, HELD_SECURITY, KeyInfo, PackageId, PackageKind, RegKey, RegRoot, RegTree,
-    RegValue, StartType, SysError, SysResult, System,
+    ErrorKind, FileId, HELD_SECURITY, KeyInfo, OnDisk, PackageId, PackageKind, RegKey, RegRoot,
+    RegTree, RegValue, StartType, SysError, SysResult, System, Taken,
 };
 
 use super::super::tests::{junction, scratch};
@@ -18,6 +18,7 @@ mod cancel;
 mod engine;
 mod helper;
 mod start;
+mod take;
 mod vm;
 
 // ---- Helpers ----
@@ -1701,6 +1702,25 @@ impl System for Probe {
             _ => sddl,
         };
         self.sys.set_file_security(path, expected, sddl)
+    }
+    fn look(&self, path: &Path) -> SysResult<Option<OnDisk>> {
+        self.sys.look(path)
+    }
+    fn take_file(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        seen: &OnDisk,
+        security: Option<&str>,
+        into: FileId,
+        lock: Option<&str>,
+    ) -> SysResult<Taken> {
+        self.before("take_file", from);
+        let lock = match &self.held_as {
+            Some(own) if lock == Some(HELD_SECURITY) => Some(own.as_str()),
+            _ => lock,
+        };
+        self.sys.take_file(from, to, seen, security, into, lock)
     }
     fn move_path(
         &mut self,
