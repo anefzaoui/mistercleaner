@@ -103,7 +103,7 @@ copy and one started as administrator can run side by side, each with its own fo
 channel. The first start leaves a note in the bar, until it is closed, that says where the folder is
 and names the three options followed: the account's it runs as, which isn't that of the person at the
 screen when another account's password started it. It also says that Custom Clean's ticks aren't
-followed.
+followed. It names crash reports among what is kept there only in a run that makes them.
 The crash report's window gives that path to copy instead of opening the folder, which the desktop
 can't open. An account's SID in a log line shows as `<account>` (`mcl-crash`' `scrub.rs`).
 
@@ -213,7 +213,11 @@ fills up half way or the monitor is ended, and it is renamed by its handle, neve
 (no hard link needed: FAT too). What a power cut leaves, a dump's or a report's `.part`, the next
 monitor removes when it starts: exactly those names, and nothing else. When the monitor ends while
 the app still runs, its standard output closes, and `mcl.log` says that crash reports are off from
-then on. The
+then on. When a start makes none (the `crashes` folder can't be made, `win32/own.rs` starts no helper, the
+monitor doesn't start), `crash::start` gives the reason and the bar says it (`startup.rs`
+`tell_crash_reports`, #222). Closing it writes what it said to `crash-note.txt` in the data folder: the
+same isn't said again, another reason is, and so is the same one after a run that had crash
+reports. The
 `crashes` and `logs` folders follow the data folder's own rule (`place.rs`, through
 `mcl_ipc::take_dir`): reached through held handles, passed through a link only when an
 administrator keeps it, and held until the monitor ends.

@@ -281,7 +281,8 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
     // Crash reports: the monitor beside this copy, and the report a crash left last time.
     #[cfg(windows)]
     if let Some(data) = &data {
-        crash::start(data, choice.dark(app::system_dark()));
+        let started = crash::start(data, choice.dark(app::system_dark()));
+        startup::tell_crash_reports(&mut prefs.bar, data, &started, !instance.denied());
     }
     // Taken by the window once it is made; still here for the message when it isn't.
     let inbox = Rc::new(RefCell::new(Some(instance.serve())));
