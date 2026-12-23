@@ -586,13 +586,17 @@ slow disk, may drop them all (event 25).
 
 **One job with administrator rights** (`adminjob.rs`, `win32/adminjob.rs`, #217) is for an app that has
 none: a helper run of the app itself (`mistercleaner --admin-job <job> ...`), started through Windows'
-prompt, which does one job of a fixed list and ends. No version has such a job yet: the helper refuses
-each one, and changes nothing. What it is built on:
+prompt, which does one job of a fixed list and ends. No version changes anything with it yet: the helper
+refuses each such job. Debug and `dev` builds have one that only counts the entries that fit, and a
+switch that asks for it through the real prompt, for a test machine
+(`--ask-admin-job <how many> [<made up>]`); a plain release has neither. What it is built on:
 
 - It can't know who started it: any program of the account can, with any words. So the words name only
   a job of the list and, for each entry meant, a fingerprint (a hash of its place, its name, what it
-  starts and its on/off record), never a name, a path or a value. The helper is to read the entries
-  itself and take those that fit; one that changed since the person saw it doesn't.
+  starts and its on/off record), never a name, a path or a value. The helper reads the entries
+  itself, in the computer's own places only, and takes those that fit; one that changed since the
+  person saw it doesn't. An entry that can't be told whole from every other (its name is no valid text,
+  it can't be read, or is too long) has no fingerprint, so no job can be asked for it.
 - Words that aren't exactly a job (one unknown, missing, doubled or too many, a line cut on its way)
   are refused whole. With the switch as its first word the program is never the app.
 - Its first act is the rule of the restore point helper, given to itself: only administrators and the
@@ -634,7 +638,7 @@ The app's own files:
 |---|---|
 | `main.rs` | the program: calls `lib.rs`'s `main`, nothing else |
 | `lib.rs` | start: the command line picks the role (the app, `--measure`, `--dump-icons`, the `--crash-monitor`, the `--admin-job`); the app's options (`--section`, `--theme`, `MCL_POS`, `MCL_THEME`, and in debug builds `MCL_ZOOM` for high-DPI shots), fonts, window, icon |
-| `adminjob.rs` | one job with administrator rights (#217): the fixed list, its words on the command line and back, the entries' fingerprints, the exit codes |
+| `adminjob.rs` | one job with administrator rights (#217): the fixed list, its words on the command line and back, the entries' fingerprints, the exit codes; `adminjob/entries.rs`: which of the entries on the PC a job means |
 | `startup.rs` | the folders' access rule, the link check and the hold, the log's start (its first lines: version, Windows, elevation, the data folder; the temporary folder when there is none) and its end |
 | `instance.rs` | one running copy: a second launch's hand-over, and the commands the window takes at each frame |
 | `nowindow.rs` | the window that can't be made: how it ended, the message's words, and the wait while it is open (the box itself is `win32/message.rs`) |
