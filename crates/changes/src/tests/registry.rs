@@ -187,7 +187,6 @@ fn two_values(env: &Env) -> (Engine<FakeSystem>, Preview) {
 /// Another program writes the second value when the batch is under way: what it wrote is in no
 /// undo, so it stays.
 #[test]
-#[ignore = "the engine doesn't look again right before it (#20)"]
 fn a_value_written_while_its_batch_runs_stays() {
     let env = Env::new();
     let (mut engine, fix) = two_values(&env);
@@ -205,7 +204,6 @@ fn a_value_written_while_its_batch_runs_stays() {
 /// Another program takes the second value out itself: it isn't the batch's, so its undo doesn't
 /// bring it back, and the batch isn't stopped by it.
 #[test]
-#[ignore = "the engine doesn't look again right before it (#20)"]
 fn a_value_that_goes_while_its_batch_runs_isnt_put_back() {
     let env = Env::new();
     let (mut engine, fix) = two_values(&env);
@@ -225,7 +223,6 @@ fn a_value_that_goes_while_its_batch_runs_isnt_put_back() {
 /// Another program writes the first value while the undo is at the second: it is never written
 /// over.
 #[test]
-#[ignore = "the engine doesn't look again right before it (#20)"]
 fn a_value_written_while_an_undo_runs_is_never_written_over() {
     let env = Env::new();
     let (mut engine, fix) = two_values(&env);

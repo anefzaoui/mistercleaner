@@ -493,6 +493,20 @@ fn verify(
     by_handle(h)
 }
 
+/// What the engine compares of a file or folder, from what its handle said.
+fn path_info_of(
+    info: &windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION,
+) -> PathInfo {
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
+    let dir = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+    let size = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
+    PathInfo {
+        dir,
+        size: if dir { 0 } else { size },
+        modified: time(info.ftLastWriteTime) as u64,
+    }
+}
+
 // ---- The right to restore: an owner put back as it was ----
 
 /// `f` run with the right to restore (`SeRestorePrivilege`, which administrators have, turned
@@ -2980,6 +2994,13 @@ const WRITING_DATA: Relative<'static> = Relative {
     ..LISTING
 };
 
+/// The same, with no other program able to write meanwhile: in use when one has it open for that.
+const WRITING_ALONE: Relative<'static> = Relative {
+    share: windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ
+        | windows_sys::Win32::Storage::FileSystem::FILE_SHARE_DELETE,
+    ..WRITING_DATA
+};
+
 /// How a copy is made: a new file (never one that is there), written by this handle alone, with
 /// the security its folder passes on; held to be deleted again if the copy fails.
 const NEW_FILE: Relative<'static> = Relative {
@@ -3390,7 +3411,7 @@ impl System for Win32System {
         delete_key_tree(&h, view_flag(key.view))
     }
 
-    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree, must_make: bool) -> SysResult<()> {
         let sd = tree
             .security
             .as_deref()
@@ -3403,6 +3424,10 @@ impl System for Win32System {
             sd: sd.as_ref(),
         };
         let (h, made) = create_key(key, IMPORT_RIGHTS, &new)?;
+        if must_make && !made {
+            let why = "a key was made there since";
+            return Err(SysError::new(ErrorKind::AlreadyExists, why));
+        }
         let reopen = |access: u32| open_key(key, access)?.ok_or_else(|| changed("the key is gone"));
         import_tree(&h, made, tree, view_flag(key.view), &reopen)
     }
@@ -3455,19 +3480,11 @@ impl System for Win32System {
     }
 
     fn path_info(&self, path: &Path) -> SysResult<Option<PathInfo>> {
-        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
         let parts = Parts::of(path)?;
         let Some(h) = open_present(&parts, false)? else {
             return Ok(None);
         };
-        let info = by_handle(&h)?;
-        let dir = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
-        let size = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
-        Ok(Some(PathInfo {
-            dir,
-            size: if dir { 0 } else { size },
-            modified: time(info.ftLastWriteTime) as u64,
-        }))
+        Ok(Some(path_info_of(&by_handle(&h)?)))
     }
 
     fn canonical_path(&self, path: &Path) -> SysResult<PathBuf> {
@@ -3653,11 +3670,18 @@ impl System for Win32System {
         Ok(())
     }
 
-    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+    fn truncate_file(&mut self, path: &Path, expected: FileId, copied: &PathInfo) -> SysResult<()> {
         let parts = Parts::of(path)?;
-        let h = reach_file(&parts, &WRITING_DATA)?;
-        verify(&h, &parts, expected, true)?;
+        let h = match reach_file(&parts, &WRITING_ALONE) {
+            // A log its program has open: emptied under it.
+            Err(e) if e.kind == ErrorKind::InUse => reach_file(&parts, &WRITING_DATA)?,
+            h => h?,
+        };
+        let info = verify(&h, &parts, expected, true)?;
         plain_file(&h)?;
+        if path_info_of(&info) != *copied {
+            return Err(changed("written since its copy was made"));
+        }
         let file = std::fs::File::from(
             h.try_clone()
                 .map_err(|e| io_error(&e, "its handle couldn't be copied"))?,
@@ -3666,14 +3690,23 @@ impl System for Win32System {
             .map_err(|e| io_error(&e, "it couldn't be emptied"))
     }
 
-    fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
+    fn write_back(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        empty: bool,
+    ) -> SysResult<()> {
         let (from, to) = (Parts::of(from)?, Parts::of(to)?);
         let copy = reach_file(&from, &READING_DATA)?;
         plain_file(&copy)?;
         let kept = by_handle(&copy)?;
-        let h = reach_file(&to, &WRITING_DATA)?;
-        verify(&h, &to, expected, true)?;
+        let h = reach_file(&to, &WRITING_ALONE)?;
+        let now = verify(&h, &to, expected, true)?;
         plain_file(&h)?;
+        if empty && path_info_of(&now).size != 0 {
+            return Err(changed("written since it was emptied"));
+        }
         copy_content(&copy, &h)?;
         set_basic(
             &h,

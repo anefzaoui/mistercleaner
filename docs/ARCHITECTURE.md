@@ -439,13 +439,32 @@ fails partway is recorded as partly undone: its holding item is kept, and the ne
 
 **The holding area** (`<dir>\holding\b<batch>\<n>`, and `<n>.key.json` exports) is emptied only by
 `Engine::purge(kind, before)`, for batches of one kind (`BatchKind`: what frees the space of a
-clean never ends a tweak's undo) older than a time whose changes are all settled, and by a batch
-that deletes at once; a change cut by a crash, of unknown outcome, partly undone, or of a batch
+clean never ends a tweak's undo) older than a time whose changes are all settled, by
+`Engine::purge_batch` for one batch the person names, and by a batch that deletes at once; a change cut by a crash, of unknown outcome, partly undone, or of a batch
 that hasn't ended keeps its item. Once a purge's intent is written, the change can't be undone any
 more. An item's place is worked out from its batch and number, never read from the journal's text,
 so an edited journal can't point a purge or an undo elsewhere. Each batch makes its `b<batch>`
 folder when it starts and takes the next number while one is there, so a lost journal never starts
 again over items still held.
+
+**Deleted for good** goes for registry values too. What a value held is only in the journal, so a
+purge marks it like a held file, and ends with a rewrite of the journal without that batch
+(`Engine::compact`). First the removal itself is put on the disk: Windows writes its registry some
+seconds late, and a power cut would bring back what nothing knows of any more. A removal that can't
+be written stays, with its undo. What "for good" doesn't reach:
+
+- the copies kept of a damaged journal (`journal.damaged-*`, `journal.cut-*`): they hold the old data
+  of values until the person deletes them;
+- a batch of which something is left (a held file another program has open, a change that isn't
+  settled): the journal keeps all its lines until the rest is purged, and the report says so
+  (`PurgeReport::still_told`). After a purge that a crash cut and the next start finished, the
+  caller rewrites the journal (`Recovery::found` has `Purged`);
+- the disk itself: a deleted file's content stays on it until Windows writes something there.
+
+Changes with nothing to delete (a service, a task, an app) are reported as kept, never passed over.
+The files of one set go whole or not at all: their lines reach the disk in one write, one of them
+that isn't settled keeps all, and when a cut leaves only the first lines, the next start deletes the
+rest too.
 
 A file to clean (`Change::Clean`) goes as the preview saw it, or stays. The preview keeps all the file
 system says of it (`System::look`: its id, names, size, three times and the time of any change) and refuses
@@ -510,6 +529,17 @@ file id, volume and final path on that handle with what the engine checked, and 
 by handle), copies, empties or writes back through it. A swap between the check and the call is
 `ErrorKind::Changed`: nothing done, the change skipped. Within a batch, two changes overlap when
 their paths do or their file ids do (a short 8.3 name and the long one are one place).
+
+**Written by another program meanwhile.** A chunk is checked together and made one after another, and
+so is its undo, so each place is looked at again right before it is written. A registry value, a
+service or a task that isn't what the undo would bring back is left (`Left::Changed`, `Left::Gone`)
+and the batch goes on. A file to empty must have the size and write time its copy was made at, read
+from the handle that empties it. An undo that finds something new in its place leaves it
+(`UndoError::Drifted`; only `force` writes over it), and three calls refuse by themselves at the very
+last moment: a file is never moved onto another, a key has to be newly made, and an emptied file must
+still be empty on a handle that lets no one else write. Two gaps stay, since Windows has no call
+for them: a registry value written between that last look and the write, and a line that a program adds
+to its own open log between the look and the emptying.
 
 **Registry keys** are compared in one spelling (`hives.rs`): `HKCU` as `HKU\<SID>` (the SID from
 `System::user_sid`), `HKCU\Software\Classes` as `HKU\<SID>_Classes`, the 32-bit view as

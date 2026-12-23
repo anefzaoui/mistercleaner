@@ -312,7 +312,10 @@ pub trait System {
     /// descriptor too, where it differs; its class and volatility can't change. After an import of
     /// an export into a key that is missing, the key is exactly the export; after a retry of one
     /// that stopped partway, too, but for those two.
-    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()>;
+    ///
+    /// With `new` the key has to be made: when one is there (`RegCreateKeyExW` says whether it made
+    /// it), it is [`ErrorKind::AlreadyExists`] and nothing is written in it.
+    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree, new: bool) -> SysResult<()>;
 
     /// Puts on the disk what was written at `key` or removed there (`RegFlushKey`, which writes the
     /// hive the key is in; where the key is gone, on the nearest one above it). Windows does it by
@@ -530,13 +533,29 @@ pub trait System {
     /// opened and checked against `expected` as [`System::move_path`] says, its link count read
     /// from the same handle: more than one is [`ErrorKind::Changed`] (emptying it would empty
     /// the others). The file, its identity, rights and attributes stay.
-    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()>;
+    ///
+    /// Its size and last write time, read from the same handle, must be `copied`'s, else it is
+    /// [`ErrorKind::Changed`]: what was written since its copy is in no copy. No other program can
+    /// write it meanwhile, but for one that has it open for writing already (a program's own log):
+    /// what that one writes between this look and the emptying is lost.
+    fn truncate_file(&mut self, path: &Path, expected: FileId, copied: &PathInfo) -> SysResult<()>;
 
     /// Writes a copy's content back into the file at `to` (the same file: identity, rights and
     /// links stay), then sets its length and last write time to the copy's: the undo of a
     /// truncation. `to` is opened and checked against `expected` as [`System::move_path`]
     /// says, its link count too, and written through that handle.
-    fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()>;
+    ///
+    /// With `empty` it must still be empty, else it is [`ErrorKind::Changed`] and nothing is written.
+    /// The handle lets no other program write; a file that one has open for writing is
+    /// [`ErrorKind::InUse`], and so is one of which another program locked a part: then some of the
+    /// content may be written already. [`ErrorKind::Changed`] is said only before the first write.
+    fn write_back(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        empty: bool,
+    ) -> SysResult<()>;
 
     // ---- Services ----
 
