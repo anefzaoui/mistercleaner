@@ -27,6 +27,7 @@ mod leftovers;
 mod outcomes;
 mod power;
 mod progress;
+mod registry;
 mod room;
 mod side;
 mod take;
