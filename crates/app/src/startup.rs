@@ -231,6 +231,14 @@ fn elevated_note(data: &std::path::Path) -> String {
     )
 }
 
+/// What a copy started as administrator keeps in its own folder, as its note is saved: without the
+/// crash reports, since a later run may make none. In a run that makes them the bar says the second
+/// ([`tell_crash_reports`]).
+#[cfg(windows)]
+const KEPT: &str = "keeps its options and log in";
+#[cfg(windows)]
+const KEPT_WITH_REPORTS: &str = "keeps its options, log and crash reports in";
+
 /// [`elevated_note`]'s text: `left`, the folder that isn't used any more; and whether this is a
 /// `portable` copy.
 #[cfg(windows)]
@@ -243,8 +251,9 @@ fn note_text(data: &std::path::Path, left: Option<&std::path::Path>, portable: b
             left.display()
         );
     }
-    text += "Mister Cleaner runs as administrator. It then keeps its options, log and crash reports in a \
-             folder only administrators can open";
+    text += "Mister Cleaner runs as administrator. It then ";
+    text += KEPT;
+    text += " a folder only administrators can open";
     if portable {
         text += ", not beside this portable copy";
     }
@@ -288,6 +297,74 @@ pub fn note_shown() {
 fn remove_note(data: &std::path::Path) {
     if let Err(e) = std::fs::remove_file(data.join(NOTE)) {
         tracing::warn!("the data folder's note stays, and is shown again ({e})");
+    }
+}
+
+/// The notice about crash reports the person closed last, in the data folder: it isn't shown again
+/// while it would say the same.
+#[cfg(windows)]
+const CRASH_NOTE: &str = "crash-note.txt";
+
+/// The bar about crash reports, once it is known whether this run makes any (`started`; else why
+/// not): the note of a start as administrator promises them only then, and a run without them says
+/// so, with the reason, until the person closes it. `closable`: this copy may write in its data
+/// folder `data`, so that closing it is kept.
+#[cfg(windows)]
+pub fn tell_crash_reports(
+    bar: &mut crate::notice::Bar,
+    data: &std::path::Path,
+    started: &Result<(), String>,
+    closable: bool,
+) {
+    use crate::notice::{About, Notice};
+    let closed = data.join(CRASH_NOTE);
+    let why = match started {
+        Ok(()) => {
+            bar.reword(About::DataFolder, KEPT, KEPT_WITH_REPORTS);
+            // On again: the next time they are off is said, whatever the reason.
+            if closable
+                && let Err(e) = std::fs::remove_file(&closed)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!("the closed notice about crash reports stays ({e})");
+            }
+            return;
+        }
+        Err(why) => why,
+    };
+    let text = format!(
+        "Crash reports are off in this run: {why}. If Mister Cleaner crashes now, there will be no \
+         report of it."
+    );
+    if closable && std::fs::read_to_string(&closed).ok().as_deref() != Some(&*text) {
+        bar.put(Notice {
+            about: About::CrashReports,
+            text,
+            hint: None,
+            act: None,
+        });
+    }
+}
+
+/// The person closed the notice `text` about crash reports: kept, off the window's thread.
+#[cfg(windows)]
+pub fn crash_note_shown(text: String) {
+    let Some(data) = mcl_ipc::data_dir() else {
+        return;
+    };
+    let kept = std::thread::Builder::new()
+        .name("crash note shown".into())
+        .spawn(move || keep_crash_note(&data, &text));
+    if let Err(e) = kept {
+        tracing::warn!("the notice about crash reports is shown again: no thread ({e})");
+    }
+}
+
+/// [`crash_note_shown`] in the data folder `data`.
+#[cfg(windows)]
+fn keep_crash_note(data: &std::path::Path, text: &str) {
+    if let Err(e) = mcl_ipc::private_write(&data.join(CRASH_NOTE), text.as_bytes()) {
+        tracing::warn!("the notice about crash reports is shown again ({e})");
     }
 }
 
@@ -961,5 +1038,61 @@ mod tests {
         }
         remove_note(tmp.path());
         assert_eq!(note_in(tmp.path()), None);
+    }
+
+    /// The bar says that crash reports are kept only in a run that makes them. In one that doesn't,
+    /// it says so and why, until it is closed; then again only for another reason, or once they
+    /// were on in between.
+    #[cfg(windows)]
+    #[test]
+    fn the_bar_promises_crash_reports_only_in_a_run_that_makes_them() {
+        use crate::notice::{About, Bar, Notice};
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path();
+        let start = |started: &Result<(), String>, closable: bool| {
+            let mut bar = Bar::default();
+            bar.put(Notice {
+                about: About::DataFolder,
+                text: note_text(data, None, true),
+                hint: None,
+                act: None,
+            });
+            tell_crash_reports(&mut bar, data, started, closable);
+            let text = |about| bar.close(about);
+            [About::DataFolder, About::CrashReports].map(text)
+        };
+        let on = Ok(());
+        let off = Err("the first reason: do this".to_owned());
+        let other = Err("another reason".to_owned());
+        let promised = "keeps its options, log and crash reports in a folder";
+
+        let [folder, told] = start(&on, true);
+        assert!(folder.unwrap().contains(promised));
+        assert_eq!(told, None);
+
+        let [folder, told] = start(&off, true);
+        let folder = folder.unwrap();
+        assert!(!folder.contains("crash reports"), "{folder}");
+        assert!(
+            folder.contains("keeps its options and log in a folder"),
+            "{folder}"
+        );
+        let told = told.expect("says that they are off");
+        assert!(told.contains("Crash reports are off"), "{told}");
+        assert!(told.contains("the first reason: do this"), "{told}");
+        assert_eq!(start(&off, true)[1].as_ref(), Some(&told), "until closed");
+
+        keep_crash_note(data, &told);
+        assert_eq!(start(&off, true)[1], None, "closed, the same reason");
+        let told = start(&other, true)[1].clone().expect("another reason");
+        assert!(told.contains("another reason"), "{told}");
+        keep_crash_note(data, &told);
+        assert_eq!(start(&on, true)[1], None);
+        assert!(start(&other, true)[1].is_some(), "they were on in between");
+        assert_eq!(
+            start(&other, false)[1],
+            None,
+            "where closing it couldn't be kept"
+        );
     }
 }
