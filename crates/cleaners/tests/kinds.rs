@@ -807,11 +807,72 @@ fn what_recorders_and_editors_have_not_saved_stays() {
             Rule::Files(f) => f.folder.contains("TempState") && !f.folder.contains("InputApp"),
             _ => false,
         });
-        if empties || !item.loses().is_some_and(|s| s.contains("stay")) {
+        // A Store app's ordinary temporary folder is `AC\Temp`: it stays as `TempState` does.
+        let ordinary = item.rules.iter().any(|r| match r {
+            Rule::Files(f) if f.folder.ends_with(r"\AC") && !f.folder.contains("InputApp") => {
+                let temp = Exclude::Tree {
+                    folder: format!(r"{}\Temp", f.folder),
+                    names: Vec::new(),
+                };
+                !item.excludes.contains(&temp)
+            }
+            _ => false,
+        });
+        let said =
+            |s: &str| s.contains("stay") && ["temporary", "saved"].iter().any(|w| s.contains(w));
+        if empties || ordinary || !item.loses().is_some_and(said) {
             bad.push(id);
         }
     }
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// Chromium keeps one set of session files for both. Firefox and those made from it write
+/// `sessionstore` in the profile when they close, and keep the copies for a crash in
+/// `sessionstore-backups`: an item that leaves those alone takes nothing a crash needs.
+#[test]
+fn a_crash_is_named_where_the_tabs_it_needs_go_and_only_there() {
+    let defs = definitions();
+    let mut wrong = Vec::new();
+    for item in &defs.items {
+        let Some(loses) = item.loses() else { continue };
+        // Tabs the person closed (Midori's list of them) have nothing to do with a crash.
+        let tabs = loses.contains("tabs") && !loses.contains("you closed");
+        let open = tabs
+            && ["brought back", "closed or crashed"]
+                .iter()
+                .any(|w| loses.contains(w));
+        if !open {
+            continue;
+        }
+        let thunderbird = item.id.to_lowercase().contains("thunderbird");
+        let goes = item.rules.iter().any(|r| {
+            // BleachBit writes its paths with `/`, and the text of a rule doubles every `\`.
+            let rule = format!("{r:?}").to_lowercase().replace(r"\\", "/");
+            rule.contains("sessionstore-backups")
+                || rule.contains("/sessions")
+                || rule.contains("last session")
+                || (thunderbird && rule.contains("session"))
+        });
+        if goes != loses.contains("crash") {
+            wrong.push((&item.id, loses));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Two groups that differ only by a mark or a space would be one program shown twice.
+#[test]
+fn no_program_is_shown_as_two_groups() {
+    let defs = definitions();
+    let mut groups: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    for item in &defs.items {
+        let plain = item.application.to_lowercase();
+        let plain = plain.chars().filter(|c| c.is_alphanumeric()).collect();
+        groups.entry(plain).or_default().insert(&item.application);
+    }
+    groups.retain(|_, names| names.len() > 1);
+    assert!(groups.is_empty(), "{groups:#?}");
 }
 
 /// Run Cleaner has to refuse what nobody has read: every item says whether it was.
