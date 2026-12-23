@@ -398,7 +398,7 @@ fn wherever_it_is_damaged_every_held_file_is_shown() {
 /// journal is a damaged one, not an old or a newer one that nothing could open.
 #[test]
 fn a_changed_format_digit_is_damage() {
-    for digit in [b'2', b'7'] {
+    for digit in *b"27" {
         let env = three_held();
         let mut all = bytes(&env);
         let at = all
