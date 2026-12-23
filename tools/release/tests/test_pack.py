@@ -23,22 +23,42 @@ VERSION = "0.1.0-pre.1"
 README = """Mister Cleaner {version}, {bits}-bit
 Built from {commit}
 """ + "\n".join([pack.ONLY_LOOKS, *pack.NOT_YET.values()]) + """
-- Registry.
+
+What works:
+- Options.
+
+What only reads and shows:
+- Custom Clean.
 - Tools: Startup,
-  Wiper. Text.
+  Uninstall. Text.
+- Debloat: Apps.
+
+What is empty, or only drawn: its buttons do nothing.
+- Registry.
+- Tools: Wiper.
+
+KNOWN LIMITS
 """
 NAV = '''
     pub fn id(self) { match self { Section::Registry => "registry", } }
     pub fn label(self) -> &'static str {
         match self {
+            Section::Custom => "Custom Clean",
             Section::Registry => "Registry",
             Section::Tools => "Tools",
+            Section::Debloat => "Debloat",
+            Section::Options => "Options",
         }
     }
             Section::Tools => TOOLS,
+            Section::Debloat => DEBLOAT,
             _ => &[],
+pub const DEBLOAT: &[Page] = &[
+    p("apps", "Apps"),
+];
 pub const TOOLS: &[Page] = &[
     p("startup", "Startup"),
+    p("uninstall", "Uninstall"),
     p("wiper", "Wiper"),
 ];
 '''
@@ -55,6 +75,19 @@ def abilities(on=()) -> str:
     return "".join(f"/// An act.\npub const {a}: bool = {str(a in on).lower()};\n" for a in pack.NOT_YET)
 
 
+def works(readme: str, page: str) -> str:
+    """The read-me with this page under "What works:" and not where it was."""
+    was = {
+        "Custom Clean": "- Custom Clean.\n",
+        "Registry": "- Registry.\n",
+        "Tools: Startup": "Startup,\n  ",
+        "Tools: Uninstall": ",\n  Uninstall",
+        "Debloat: Apps": "- Debloat: Apps.\n",
+    }[page]
+    assert readme.count(was) == 1, page
+    return readme.replace(was, "").replace("What works:\n", f"What works:\n- {page}.\n")
+
+
 class Packing(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -66,6 +99,7 @@ class Packing(unittest.TestCase):
             "repo/tools/release/README.txt": README,
             f"repo/{pack.NAV}": NAV,
             f"repo/{pack.ABILITIES}": abilities(),
+            f"repo/{pack.THIS_COPY}": f"version {VERSION}\n",
             "repo/crates/cleaners/data/bleachbit/COPYING": "GPL of BleachBit\n",
             "repo/crates/cleaners/data/cleanerml/COPYING": "GPL of CleanerML\n",
             "repo/crates/cleaners/data/winapp2/License.md": "CC BY-SA\n",
@@ -195,14 +229,25 @@ class Packing(unittest.TestCase):
             source.write_text(abilities([act]))
             self.stops(act)
             # The read-me is told so, but has no way back in it, or still says "only looks".
+            page = ": ".join(filter(None, pack.PAGE_OF[act] or ()))
             told = README.replace(sentence, "")
+            if page:
+                # Its page is still listed as one that only shows, or is empty.
+                readme.write_text(told.replace(pack.ONLY_LOOKS, "") + pack.UNDO)
+                self.stops(page)
+                told = works(told, page)
             readme.write_text(told.replace(pack.ONLY_LOOKS, ""))
             self.stops("undo")
             readme.write_text(told + pack.UNDO)
             self.stops("only looks")
             readme.write_text(told.replace(pack.ONLY_LOOKS, "") + pack.UNDO)
             self.pack().unlink()
-            # The app doesn't do it, and the read-me leaves that out.
+            # The app doesn't do it, and the read-me leaves that out, or lists its page as one that works.
+            if page:
+                source.write_text(abilities())
+                readme.write_text(works(README, page))
+                self.stops(page)
+                readme.write_text(told)
             source.write_text(abilities())
             self.stops(act)
             readme.write_text(README)
@@ -218,6 +263,53 @@ class Packing(unittest.TestCase):
     def test_the_real_read_me_and_the_real_app_agree_on_what_it_does(self):
         readme = (pack.ROOT / "tools/release/README.txt").read_text("utf-8")
         pack.check_acts(readme, (pack.ROOT / pack.ABILITIES).read_text("utf-8"))
+
+    def test_the_page_of_each_act_is_one_of_the_app(self):
+        self.assertEqual(pack.PAGE_OF.keys(), pack.NOT_YET.keys())
+        nav = (pack.ROOT / pack.NAV).read_text("utf-8")
+        self.assertLessEqual({p for p in pack.PAGE_OF.values() if p}, pack.pages_of(nav))
+
+    def test_a_program_with_the_test_switches_stops_it(self):
+        for switch in pack.SWITCHES:
+            self.exe.write_bytes(program(rest=switch))
+            self.stops(switch.decode())
+            with self.assertRaisesRegex(pack.Stop, switch.decode()):
+                pack.pack(self.exe, "x64", VERSION, COMMIT, self.lists, self.out, self.root, {}, True)
+        # The names the app really looks for.
+        code = "".join(
+            (pack.ROOT / "crates/app/src" / f).read_text("utf-8")
+            for f in ("cleaning/account.rs", "pages/custom.rs")
+        )
+        for switch in pack.SWITCHES:
+            self.assertRegex(code, rf'(?:var_os|dev_switch)\("{switch.decode()}"\)')
+
+    def test_texts_written_for_another_version_stop_it(self):
+        readme, copy = self.root / "tools/release/README.txt", self.root / pack.THIS_COPY
+        readme.write_text(README + "{where} {tested}\n")
+        self.stops("where")
+        copy.unlink()
+        self.stops("isn't there")
+        good = f"version {VERSION}\n\n[where]\nOn a page.\n\n[tested]\nTwo lines,\nof text.\n"
+        copy.write_text(good.replace(VERSION, "0.1.0-pre.2"))
+        self.stops("0.1.0-pre.2")
+        for wrong, why in (
+            (good.replace("[where]", "[were]"), "were"),
+            (good.replace("On a page.\n", ""), "where"),
+            (good.replace("On a page.", "On {a} page."), "{a}"),
+            (good.replace(f"version {VERSION}", ""), "version"),
+            (good.replace("[tested]", "[where]"), "where"),
+        ):
+            copy.write_text(wrong)
+            self.stops(why)
+        copy.write_text(good)
+        with zipfile.ZipFile(self.pack()) as z:
+            said = z.read(f"MisterCleaner-{VERSION}-x64/README.txt").decode()
+        self.assertTrue(said.endswith("On a page. Two lines,\r\nof text.\r\n"), said)
+
+    def test_a_draft_goes_without_the_texts_of_this_copy(self):
+        (self.root / "tools/release/README.txt").write_text(README + "{where}\n")
+        (self.root / pack.THIS_COPY).unlink()
+        pack.pack(self.exe, "x64", VERSION, COMMIT, self.lists, self.out, self.root, {}, True)
 
     def test_a_read_me_that_leaves_out_or_invents_a_page_stops_it(self):
         nav, readme = self.root / pack.NAV, self.root / "tools/release/README.txt"

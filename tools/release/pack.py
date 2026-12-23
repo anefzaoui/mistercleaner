@@ -7,7 +7,8 @@ licences of all that is in it; tools/release/build-zip.ps1 runs it after each bu
 
 It stops, and leaves no zip, when a text is missing or empty, a list built into the program has no
 licence here, the read-me and the app disagree on what it can do or on which pages there are, the
-program is a draft or of another version, commit or kind than the zip says, a file is none of those a
+read-me's texts for one copy are another version's, the program is a draft, reads the test switches or
+is of another version, commit or kind than the zip says, a file is none of those a
 zip has (the program's symbols, our own tools), a file still holds a folder or the name of this
 computer, or the zip read again isn't what went in.
 """
@@ -49,10 +50,29 @@ NOT_YET = {
     "REMOVE_APPS": "Store apps can't be removed yet",
     "DELETE_FOR_GOOD": "Nothing is deleted for good yet",
 }
+# The page each act is on: under "What works:" in the read-me exactly while the act is there.
+PAGE_OF = {
+    "CLEAN": ("Custom Clean", ""),
+    "FIX_REGISTRY": ("Registry", ""),
+    "SWITCH_STARTUP": ("Tools", "Startup"),
+    "UNINSTALL": ("Tools", "Uninstall"),
+    "REMOVE_APPS": ("Debloat", "Apps"),
+    "DELETE_FOR_GOOD": None,
+}
+WORKS = "\nWhat works:\n"
 # As long as all are false; and what the read-me has to have once one isn't.
 ONLY_LOOKS = "This version only looks at your PC."
 UNDO = "\nHOW TO UNDO\n"
 
+
+# The read-me's texts that are true of one copy only: "version X.Y.Z-pre.N", then each open place's
+# name in brackets with its text below. They name their version, so none is taken along to the next.
+THIS_COPY = "tools/release/this-copy.txt"
+PLACE = re.compile(r"\{(\w+)\}")
+
+# Names a program holds only when it reads the switches for tests (a debug build, or the feature
+# `dev`): with them it can be started on made-up data, or start work without a click.
+SWITCHES = (b"MCL_TEST_PROFILE", b"MCL_ANALYZE")
 
 PROGRAM = "mistercleaner.exe"
 
@@ -129,6 +149,42 @@ def check_acts(readme: str, abilities: str) -> None:
         raise Stop("README.txt and the app disagree on whether it only looks")
     if any(can.values()) and UNDO not in readme:
         raise Stop("README.txt doesn't say how to undo what the app does (a part HOW TO UNDO)")
+    if readme.count(WORKS) != 1:
+        raise Stop('README.txt has no list "What works:"')
+    works = pages_named(readme.split(WORKS)[1].split("\nWhat ")[0])
+    for act, page in PAGE_OF.items():
+        if page and can[act] != (page in works):
+            name = ": ".join(filter(None, page))
+            raise Stop(f'README.txt lists {name} under "What works:", or not, against {act} in the app')
+
+
+def this_copy(root: Path, version: str) -> dict[str, str]:
+    """The read-me's texts for the copy of this version, by the place each fills."""
+    path = root / THIS_COPY
+    if not path.is_file():
+        raise Stop(f"{THIS_COPY} isn't there, with the read-me's texts for {version}")
+    head, *parts = re.split(r"^\[(\w+)\]\n", path.read_text("utf-8"), flags=re.MULTILINE)
+    if head.strip() != f"version {version}":
+        raise Stop(f"{path.name} is written for {head.strip() or 'no version'}, not for version {version}")
+    names, said = parts[::2], [text.strip() for text in parts[1::2]]
+    if twice := sorted({n for n in names if names.count(n) > 1}):
+        raise Stop(f"{path.name} has {', '.join(twice)} twice")
+    for name, text in zip(names, said):
+        if not text:
+            raise Stop(f"{path.name} has no text for {name}")
+        if left := PLACE.search(text):
+            raise Stop(f"{path.name} still has {left[0]}")
+    return dict(zip(names, said))
+
+
+def fill(readme: str, known: dict[str, str], copy: dict[str, str] | None) -> str:
+    """The read-me with its places filled; those of `copy` stay open in a draft (None)."""
+    if copy is not None:
+        open_places = set(PLACE.findall(readme)) - known.keys()
+        if wrong := sorted(open_places ^ copy.keys()):
+            raise Stop(f"README.txt's places and {THIS_COPY} differ: {', '.join(wrong)}")
+        known = known | copy
+    return PLACE.sub(lambda m: known.get(m[1], m[0]), readme)
 
 
 def for_notepad(text: str) -> bytes:
@@ -200,6 +256,8 @@ def pack(
         raise Stop(f"the program doesn't hold its commit, {commit}")
     if not draft and (commit + DRAFT).encode() in data:
         raise Stop("the program was built as a draft")
+    if held := [s.decode() for s in SWITCHES if s in data]:
+        raise Stop(f"the program reads the switches for tests ({', '.join(held)})")
     contents = {PROGRAM: data}
     for name, path in texts(root, lists).items():
         check_name(name)
@@ -209,12 +267,10 @@ def pack(
         if name == "README.txt":
             check_acts(text, (root / ABILITIES).read_text("utf-8"))
             check_pages(text, (root / NAV).read_text("utf-8"))
-            for place, value in (("version", version), ("commit", commit), ("bits", BITS[arch])):
-                text = text.replace("{" + place + "}", value)
+            known = {"version": version, "commit": commit, "bits": BITS[arch]}
+            text = fill(text, known, None if draft else this_copy(root, version))
             if draft:
                 text = "A DRAFT, NOT FOR USE\n\n" + text
-            elif left := re.findall(r"\{\w*\}", text):
-                raise Stop(f"README.txt still has {', '.join(left)}")
         contents[name] = for_notepad(text)
     known = private_paths.known_in(root / DATA)
     for name, content in contents.items():
