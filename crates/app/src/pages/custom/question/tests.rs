@@ -251,6 +251,23 @@ fn the_box_says_what_goes_and_what_stays() {
     assert!(!said.contains(DELETE) && !said.contains(REMEMBER));
 }
 
+/// One file is "it", in the answers too.
+#[test]
+fn one_file_is_it() {
+    let mut h = Harness::new(State::One);
+    let said = h.said();
+    assert!(
+        said.lines().any(|l| l == "Keep it, so you can undo."),
+        "{said}"
+    );
+    assert!(!said.contains("them"), "{said}");
+    let q = h.st.clean.question.as_mut().expect("the question");
+    q.can.delete_now = true;
+    let answers: Vec<_> = q.parts().into_iter().filter_map(|p| p.answer).collect();
+    let words: Vec<_> = answers.iter().map(|(_, words)| *words).collect();
+    assert_eq!(words, ["Keep it, so you can undo.", "Delete it now."]);
+}
+
 /// A program that is open keeps its files, so nothing of it is lost: in every state the box can
 /// have, with every line opened. Closed and looked at again, its losses are named.
 #[test]

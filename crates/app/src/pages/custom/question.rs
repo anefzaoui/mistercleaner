@@ -66,6 +66,9 @@ struct Part {
 
 const KEEP: &str = "Keep them, so you can undo.";
 const DELETE: &str = "Delete them now.";
+/// The same for one file.
+const KEEP_IT: &str = "Keep it, so you can undo.";
+const DELETE_IT: &str = "Delete it now.";
 const REMEMBER: &str = "Remember my choice";
 
 impl Question {
@@ -111,6 +114,11 @@ impl Question {
         } else {
             ("They stay", "they are")
         };
+        let (keep_all, delete_all) = if l.all.files == 1 {
+            (KEEP_IT, DELETE_IT)
+        } else {
+            (KEEP, DELETE)
+        };
         let mut keep = format!("The space is freed only when {are} deleted for good.");
         if !l.loses.is_empty() {
             keep.push_str(&format!(
@@ -120,14 +128,14 @@ impl Question {
         }
         if files {
             out.push(Part {
-                answer: Some((How::Keep, KEEP)),
+                answer: Some((How::Keep, keep_all)),
                 text: keep,
                 ..Part::default()
             });
         }
         if self.choice() {
             out.push(Part {
-                answer: Some((How::DeleteNow, DELETE)),
+                answer: Some((How::DeleteNow, delete_all)),
                 text: "The space is freed at once. Mister Cleaner can't undo this. Recovery \
                        programs may still find some of it."
                     .into(),
