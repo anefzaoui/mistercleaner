@@ -141,6 +141,8 @@ pub struct Theme {
     pub group_text: Color32,
     pub item_on: Color32,
     pub item_off: Color32,
+    /// An item that isn't built yet: it can't be ticked.
+    pub item_unbuilt: Color32,
     pub box_border: Color32,
     pub box_fill: Color32,
     pub tick: Color32,
@@ -248,6 +250,7 @@ pub static LIGHT: Theme = Theme {
     group_text: rgb(0x136DEC),
     item_on: rgb(0x000000),
     item_off: rgb(0x6D6D6D),
+    item_unbuilt: rgb(0x8A8A8A),
     box_border: rgb(0xE1DFDF),
     box_fill: rgb(0xFFFFFF),
     tick: rgb(0x000000),
@@ -343,6 +346,7 @@ pub static DARK: Theme = Theme {
     group_text: rgb(0x5EA2FF),
     item_on: rgb(0xE8E8E8),
     item_off: rgb(0x9A9A9A),
+    item_unbuilt: rgb(0x7C7C7C),
     box_border: rgb(0x7A7A7A),
     box_fill: rgb(0x1E1E1E),
     tick: rgb(0xE8E8E8),
@@ -531,6 +535,7 @@ mod tests {
             ("hint", t.text_dim, t.content_bg),
             ("disabled button", t.action_off_text, t.action_off_bg),
             ("disabled flat button", t.text_dim, t.button_off_bg),
+            ("item, not built", t.item_unbuilt, t.left_bg),
             ("check box border", t.box_border, t.left_bg),
             ("tick", t.tick, t.box_fill),
             ("scroll bar arrow", t.arrow, t.track),
@@ -587,6 +592,8 @@ mod tests {
                 assert!(r >= want, "{name} {what}, hovered: {r:.3}:1 < {want:.3}:1");
             }
             for (what, fg, bg, min) in [
+                ("item, not built", t.item_unbuilt, t.left_bg, 3.0),
+                ("item, not built, hovered", t.item_unbuilt, t.row_hover, 3.0),
                 ("arrow, hovered", t.arrow, t.arrow_hot_bg, 3.0),
                 ("arrow, held", t.arrow_press, t.arrow_press_bg, 3.0),
                 ("thumb, hovered", t.thumb_hot, t.track, 2.0),
