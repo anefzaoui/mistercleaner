@@ -33,11 +33,11 @@ impl Handler for Record {
         let path = self.1.join(format!("test-{n}.dmp"));
         Ok((File::create(&path)?, path))
     }
-    fn on_minidump_created(&self, result: Result<(File, PathBuf), String>) -> LoopAction {
+    fn on_minidump_created(&self, result: Result<(File, PathBuf), NoDump>) -> LoopAction {
         let mut h = self.0.lock().unwrap();
         match result {
             Ok(_) => h.dumps += 1,
-            Err(e) => h.failed.push(e),
+            Err(e) => h.failed.push(e.to_string()),
         }
         LoopAction::Continue
     }

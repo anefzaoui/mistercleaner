@@ -158,6 +158,10 @@ pub struct Notes {
     /// report only; the app never says it).
     #[serde(default)]
     pub no_dump: Option<String>,
+    /// What the computer itself says of `no_dump`, for whoever looks into it: Windows' own words, in
+    /// its language, with their number.
+    #[serde(default)]
+    pub no_dump_details: Option<String>,
     /// The thread that asked for this report's dump, when the crash's own record couldn't be read
     /// and isn't in it: the dump doesn't say which thread it was for then (the monitor's own note,
     /// as `no_dump`).

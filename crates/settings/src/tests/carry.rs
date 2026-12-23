@@ -45,6 +45,19 @@ fn nothing_else_is_taken() {
     assert!(!format!("{got:?}").contains("C:"));
 }
 
+/// Custom Clean's ticks decide what is cleaned: never handed over, in no form.
+#[test]
+fn ticks_are_never_taken() {
+    for ticks in [
+        r#"{ "winapp2/Some App": "on:0123456789abcdef" }"#,
+        r#"{ "theme": "dark" }"#,
+        r#""dark""#,
+    ] {
+        let file = format!(r#"{{ "version": 1, "custom_ticks": {ticks} }}"#);
+        assert_eq!(old(file.as_bytes()), Some(Old::default()), "{ticks}");
+    }
+}
+
 /// A wrong type, or a text no setting has, loses that setting alone.
 #[test]
 fn a_setting_in_another_form_is_left() {

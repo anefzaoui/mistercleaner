@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use mcl_debloat::apps::{Found, NoList, Package, Part, Signed, Size};
+use mcl_debloat::apps::{Found, NoList, Package, Part, Place, Signed, Size};
 
 use super::read::{ReadList, Source};
 
@@ -69,7 +69,8 @@ const KIB: u64 = 1 << 10;
 const MIB: u64 = 1 << 20;
 
 /// Package name, name shown, publisher, the day installed, size. The package names of the first
-/// ones are real, so that each lands in its group; everything else is invented.
+/// ones are real, and Microsoft's publisher id, so that each lands in its group; everything else is
+/// invented.
 #[rustfmt::skip]
 const APPS: [(&str, &str, &str, &str, u64); 18] = [
     (EDGE, "Microsoft Edge", "Microsoft Corporation", "2026-12-01", 57 * KIB),
@@ -110,7 +111,11 @@ fn packages() -> Vec<Package> {
         Package {
             name: name.into(),
             full_name: format!("{name}_1.0.0.0_x64__madeup"),
-            publisher_id: "madeup".into(),
+            // Microsoft's names count only from Microsoft.
+            publisher_id: match name.starts_with("Microsoft.") {
+                true => "8wekyb3d8bbwe".into(),
+                false => "madeup".into(),
+            },
             display_name: Some(shown.into()),
             publisher: Some(publisher.into()),
             version: [1 + n % 11, 2400 + 37 * n, n % 4, 0],
@@ -120,6 +125,7 @@ fn packages() -> Vec<Package> {
             } else {
                 Signed::Other
             },
+            place: Place::Elsewhere,
             ..Package::default()
         }
     });

@@ -12,6 +12,9 @@ use std::time::Duration;
 
 const OTHER: &str = "S-1-5-21-1111111111-2222222222-3333333333-1002";
 
+const HOME: &str = r"D:\Users\me";
+const STARTUP: &str = r"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup";
+
 /// The account's cache folder, the one place the tests' engine may change.
 const PLACE: &str = r"D:\Users\me\AppData\Local\Temp";
 
@@ -19,10 +22,32 @@ fn open(env: &Env) -> Result<Engine<FakeSystem>, EngineError> {
     let config = Config {
         side: Side::Person {
             places: vec![p(PLACE)],
+            personal: Vec::new(),
         },
         ..env.config()
     };
     Engine::open(env.fake.clone(), config).map(|(engine, _)| engine)
+}
+
+/// The engine as the app opens it: the whole profile is the account's, some folders in it are for
+/// its own things, and one cache lies in one of those.
+fn with_personal_folders(env: &Env) -> Engine<FakeSystem> {
+    if !exists(env, &p(HOME)) {
+        env.fake.put_dir(&p(HOME));
+    }
+    let config = Config {
+        side: Side::Person {
+            places: vec![p(HOME), p(HOME).join(r"Documents\Game\Cache")],
+            personal: ["Documents", "Downloads", STARTUP]
+                .map(|f| p(HOME).join(f))
+                .to_vec(),
+        },
+        ..env.config()
+    };
+    match Engine::open(env.fake.clone(), config) {
+        Ok((engine, _)) => engine,
+        Err(e) => panic!("{e}"),
+    }
 }
 
 fn theirs(env: &Env) -> Engine<FakeSystem> {
@@ -68,6 +93,20 @@ fn a_folder_other_people_can_write_isnt_used() {
     let env = Env::new();
     env.fake.make_insecure(&env.dir());
     assert!(matches!(open(&env), Err(EngineError::Insecure(_))));
+}
+
+/// A virus scanner reads the engine's folder just then: that isn't a folder others can write, and
+/// a moment later it opens.
+#[test]
+fn a_folder_a_scanner_is_reading_is_in_use_not_unsafe() {
+    let env = Env::new();
+    drop(theirs(&env));
+    for folder in [env.dir(), env.dir().join(crate::HOLDING)] {
+        env.fake.scan_folder(&folder, true);
+        assert!(matches!(open(&env), Err(EngineError::InUse(_))));
+        env.fake.scan_folder(&folder, false);
+        drop(theirs(&env));
+    }
 }
 
 /// Held, a file keeps its rights: nothing is set, so nothing has to be given back. And no restore
@@ -147,7 +186,7 @@ fn only_what_is_the_accounts_own_is_changed() {
         },
         Change::RemovePackage {
             package: PackageId {
-                kind: PackageKind::Store,
+                kind: PackageKind::Provisioned,
                 id: "Some.App".to_owned(),
             },
         },
@@ -205,6 +244,150 @@ fn a_forged_journal_sends_an_undo_nowhere_else() {
     }
 }
 
+/// The profile is the account's, but the folders of its own things in it are left alone, unless
+/// what is cleaned lies in one of them: then only there.
+#[test]
+fn documents_and_the_like_are_left_alone() {
+    let env = Env::new();
+    let home = p(HOME);
+    let engine = with_personal_folders(&env);
+    let cases = [
+        (r"AppData\Local\App\log.txt", true),
+        (r"Documents\Game\Cache\1.tmp", true),
+        (r"Documents2\1.tmp", true),
+        (r"Documents\letter.txt", false),
+        (r"Documents\Game\save.dat", false),
+        (r"Downloads\deep\er\setup.exe", false),
+        (r"DOWNLOADS\Setup.exe", false),
+    ];
+    for folder in ["Documents", r"Documents\Game\Cache", "Downloads"] {
+        env.fake.put_dir(&home.join(folder));
+    }
+    let mut changes = Vec::new();
+    for (name, _) in cases {
+        env.fake.put_file(&home.join(name), 5);
+        changes.push(Change::remove(home.join(name)));
+    }
+    // Another spelling of Documents, and the folder itself.
+    env.fake
+        .short_name(&home.join("DOCUME~1"), &home.join("Documents"));
+    changes.push(Change::remove(home.join(r"DOCUME~1\letter2.txt")));
+    env.fake.put_file(&home.join(r"Documents\letter2.txt"), 5);
+    changes.push(Change::remove(home.join("Downloads")));
+    let preview = engine.preview("Test", changes);
+    for item in preview.items() {
+        let ours = cases.get(item.seq as usize - 1).is_some_and(|c| c.1);
+        let wanted = match ours {
+            true => Action::Apply,
+            false => Action::Refused(Refusal::Personal),
+        };
+        assert_eq!(item.action, wanted, "{}: {:?}", item.seq, item.change);
+    }
+}
+
+/// What holds one of these folders would take it along: the folder above Documents or Startup, by
+/// any name of it, also where Documents really is once it was moved behind a link.
+#[test]
+fn a_folder_that_holds_documents_is_left_alone_too() {
+    let env = Env::new();
+    let home = p(HOME);
+    let engine = with_personal_folders(&env);
+    let moved = home.join(r"OneDrive\Papers");
+    env.fake.put_dir(&home.join("OneDrive"));
+    env.fake.put_dir(&moved);
+    env.fake
+        .put_file(&home.join(r"OneDrive\Papers\letter.txt"), 5);
+    assert!(env.fake.junction(&home.join("Documents"), &moved));
+    env.fake
+        .short_name(&home.join("ONEDRI~1"), &home.join("OneDrive"));
+    env.fake
+        .put_dir(&home.join(r"AppData\Roaming\Microsoft\Windows\Start Menu"));
+    env.fake.put_dir(&home.join(STARTUP));
+    env.fake.put_dir(&home.join("Other"));
+    let holders = [
+        "OneDrive",
+        "ONEDRI~1",
+        r"OneDrive\Papers",
+        r"AppData\Roaming\Microsoft\Windows\Start Menu",
+        r"AppData\Roaming",
+    ];
+    for name in holders {
+        for change in [
+            Change::remove(home.join(name)),
+            Change::Clean {
+                path: home.join(name),
+                root: home.clone(),
+            },
+        ] {
+            let preview = engine.preview("Test", vec![change]);
+            let action = &preview.items()[0].action;
+            assert_eq!(*action, Action::Refused(Refusal::Personal), "{name}");
+        }
+    }
+    // Beside them, and a file next to Documents, as ever.
+    env.fake.put_file(&home.join(r"OneDrive\cache.tmp"), 5);
+    for name in ["Other", r"OneDrive\cache.tmp"] {
+        let preview = engine.preview("Test", vec![Change::remove(home.join(name))]);
+        assert_eq!(preview.items()[0].action, Action::Apply, "{name}");
+    }
+}
+
+/// Where Documents really is can't be told: what holds it can't be either, so nothing goes.
+#[test]
+fn nothing_goes_while_documents_cant_be_found() {
+    let env = Env::new();
+    let home = p(HOME);
+    let engine = with_personal_folders(&env);
+    let papers = home.join(r"OneDrive\Papers");
+    env.fake.put_dir(&home.join("OneDrive"));
+    env.fake.put_dir(&papers);
+    assert!(env.fake.junction(&home.join("Documents"), &papers));
+    env.fake.unresolved(&home.join("Documents"));
+    let preview = engine.preview("Test", vec![Change::remove(home.join("OneDrive"))]);
+    let action = &preview.items()[0].action;
+    assert!(
+        matches!(action, Action::Refused(Refusal::Unchecked(_))),
+        "{action:?}"
+    );
+}
+
+/// A program of the account that can't write to Documents (Windows' controlled folder access)
+/// can't have an undo do it by naming it in the journal; nor have it make the Startup folder where
+/// there is none.
+#[test]
+fn a_forged_journal_puts_nothing_in_documents_or_startup() {
+    for (folder, there) in [("Documents", true), (STARTUP, false), (STARTUP, true)] {
+        let env = Env::new();
+        let (_, one) = file(&env, "1.tmp");
+        let mut engine = with_personal_folders(&env);
+        assert_eq!(run(&mut engine, vec![one]).done, vec![1]);
+        drop(engine);
+        let folder = p(HOME).join(folder);
+        if there {
+            env.fake.put_dir(&folder);
+        }
+        let planted = folder.join("planted.cmd").to_string_lossy().into_owned();
+        forge(&env, |lines| {
+            for l in lines.iter_mut().filter(|l| l["t"] == "intent") {
+                l["step"]["change"]["path"] = planted.clone().into();
+                l["step"]["change"]["root"] = HOME.into();
+            }
+        });
+        let before = env.fake.snapshot();
+        let mut engine = with_personal_folders(&env);
+        for force in [false, true] {
+            let undo = engine.undo_batch(1, UndoOptions { force });
+            let refused = UndoError::Refused(Refusal::Personal);
+            assert_eq!(
+                undo.failed,
+                vec![(1, 1, refused)],
+                "{planted}, there: {there}"
+            );
+            assert_eq!(env.fake.snapshot(), before);
+        }
+    }
+}
+
 /// A profile copied to another account brings its journal along: shown, but neither undone nor
 /// deleted, as the files' own account isn't this one.
 #[test]
@@ -243,4 +426,13 @@ fn both_sides_of_a_run_share_its_number() {
     engine.run(&preview, &mut yes).expect("batch runs");
     drop(engine);
     assert_eq!(theirs(&env).batch(1).expect("batch").run, Some(RUN));
+}
+
+/// The folder of the held files is checked and held as the engine's own is: one that leads
+/// elsewhere, or that others can write, and nothing is opened.
+#[test]
+fn a_holding_folder_others_can_write_isnt_used() {
+    let env = Env::new();
+    env.fake.make_insecure(&env.dir().join(crate::HOLDING));
+    assert!(matches!(open(&env), Err(EngineError::Insecure(_))));
 }

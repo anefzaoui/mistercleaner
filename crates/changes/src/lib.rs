@@ -116,18 +116,20 @@ mod system;
 mod tests;
 
 pub use engine::{
-    Action, Ask, BatchReport, CHUNK, Config, Engine, EngineError, HOLDING, Left, Outcome, Preview,
-    PreviewItem, PurgeReport, Recovery, Refusal, Side, UndoError, UndoOptions, UndoReport,
+    Action, Ask, BatchReport, CHUNK, Config, Engine, EngineError, HOLDING, Left, MOST_FILES,
+    Outcome, Preview, PreviewItem, PurgeReport, Recovery, Refusal, Side, UndoError, UndoOptions,
+    UndoReport,
 };
 pub use journal::{
     BatchView, Damage, End, Found, JournalError, RestorePointRecord, Status, Step, StepView,
 };
 pub use model::{
-    BatchKind, Change, DesktopApp, Exclusions, MenuHide, NamedValue, PackageId, PackageInfo,
+    Back, BatchKind, Change, DesktopApp, Exclusions, MenuHide, NamedValue, PackageId, PackageInfo,
     PackageKind, PathInfo, RegKey, RegRoot, RegTree, RegValue, RegView, StartType, State, Undo,
     size,
 };
 pub use progress::{CancelledPoint, NoRestorePoint, RestorePointResult, RunProgress, RunStage};
 pub use system::{
-    ErrorKind, FileId, HELD_SECURITY, KeyInfo, RestorePoint, SysError, SysResult, System,
+    EntryKind, ErrorKind, FileId, HELD_SECURITY, KeyInfo, OnDisk, RestorePoint, SysError,
+    SysResult, System, Taken,
 };

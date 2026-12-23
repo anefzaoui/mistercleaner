@@ -9,10 +9,12 @@
 # every environment variable it sets. -KeepLog keeps the copy's log beside the shot (<Out>.log).
 # -Seed <folder> copies what is in that folder into the copy's data folder before it starts (a
 # settings.json to start with, for example).
+# -Data <folder> is the copy's data folder instead, made if it isn't there and left as it is: to close a
+# copy and open another on what it saved. Never one that a running copy uses.
 # -Size WxH opens the window at that client size at 100 % (MCL_SIZE: debug and `dev` builds), such as
 # the reference screen's 1008x669 or a larger window, to check how the pages fill it.
 param([Parameter(Mandatory)][string]$Section, [Parameter(Mandatory)][string]$Out,
-  [int]$WaitMs = 2500, [switch]$Release, [switch]$KeepLog, [string]$Size = "", [string]$Seed = "")
+  [int]$WaitMs = 2500, [switch]$Release, [switch]$KeepLog, [string]$Size = "", [string]$Seed = "", [string]$Data = "")
 $ErrorActionPreference = "Stop"
 # The window, frame and all, has to stay on the test monitor (1920x1080 at 100 %): a larger one
 # would reach onto the monitors next to it, where people work. Checked before anything is set up.
@@ -54,15 +56,16 @@ public static class MclShot {
 }
 "@
 }
-$data = Join-Path ([IO.Path]::GetTempPath()) ("mcl-shot-" + [guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory $data | Out-Null
-if ($Seed) { Copy-Item -Path (Join-Path $Seed "*") -Destination $data -Recurse }
+$own = -not $Data
+$folder = if ($own) { Join-Path ([IO.Path]::GetTempPath()) ("mcl-shot-" + [guid]::NewGuid().ToString("N")) } else { $Data }
+New-Item -ItemType Directory -Force $folder | Out-Null
+if ($Seed) { Copy-Item -Path (Join-Path $Seed "*") -Destination $folder -Recurse }
 # The variables this run sets, and what they were before it, to put back at the end.
 $saved = @{}
 foreach ($name in "MCL_DATA_DIR", "MCL_POS", "MCL_NO_FOREGROUND", "MCL_SIZE") {
   $saved[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
 }
-$env:MCL_DATA_DIR = $data
+$env:MCL_DATA_DIR = $folder
 # The top-left monitor (the one the maintainer set aside for test windows), never activated, and
 # never brought forward by a second launch.
 $env:MCL_POS = "-1900,-1060"
@@ -84,14 +87,14 @@ try {
   "client $($r.R - $r.L)x$($r.B - $r.T) -> $Out"
 } finally {
   if ($p -and -not $p.HasExited) { $p.CloseMainWindow() | Out-Null; if (-not $p.WaitForExit(3000)) { Stop-Process -Id $p.Id } }
-  $log = Join-Path $data "logs\mcl.log"
+  $log = Join-Path $folder "logs\mcl.log"
   if ($KeepLog -and (Test-Path $log)) { Copy-Item -LiteralPath $log -Destination "$Out.log" }
   # The copy's crash monitor keeps the crashes and logs folders open until it ends, just after the
   # copy: wait for it (10 s at most), then remove the data folder. Still held then: that's an error.
-  for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath $data); $i++) {
-    Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath $data) { Start-Sleep -Milliseconds 250 }
+  for ($i = 0; $own -and $i -lt 40 -and (Test-Path -LiteralPath $folder); $i++) {
+    Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $folder) { Start-Sleep -Milliseconds 250 }
   }
-  if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data -Recurse -Force }
+  if ($own -and (Test-Path -LiteralPath $folder)) { Remove-Item -LiteralPath $folder -Recurse -Force }
   foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], "Process") }
 }

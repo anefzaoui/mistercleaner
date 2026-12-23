@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 
-use egui::accesskit::Role;
 use egui::{Id, Rect, Ui};
 use mcl_sysinfo::order::Orders;
 use mcl_sysinfo::{Item, Page, Table};
@@ -54,6 +53,14 @@ fn sort_key(t: &Table, r: usize, c: usize) -> SortKey {
 }
 
 impl Sort {
+    /// Keeps the sorted column of `t` by its title.
+    fn keep(&mut self, t: &Table) {
+        self.by = self
+            .list
+            .sort
+            .and_then(|(c, asc)| Some((t.columns.get(c)?.title.clone(), asc)));
+    }
+
     /// The table's rows as its sort shows them.
     fn order(&mut self, t: &Table) -> Vec<usize> {
         self.list.sort = self.by.as_ref().and_then(|(title, asc)| {
@@ -130,13 +137,19 @@ impl Sorts {
         let drawn = list::header_cells(ui, id, &columns, &mut sort.list);
         list::dev(ui, &mut sort.list, &dev_name(key), id);
         if sort.list.sort != before {
-            sort.by = sort
-                .list
-                .sort
-                .and_then(|(c, asc)| Some((t.columns.get(c)?.title.clone(), asc)));
+            sort.keep(t);
             ui.ctx().request_repaint();
         }
         drawn
+    }
+
+    /// Sorts table `t` (item `i` of section `s`) by column `c`, as a click on its header does.
+    pub fn turn(&mut self, (s, i): (usize, usize), t: &Table, c: usize) {
+        let key = self.keys.get(&(s, i));
+        if let Some(sort) = key.and_then(|k| self.tables.get_mut(k)) {
+            sort.list.sort = list::cycle(sort.list.sort, c);
+            sort.keep(t);
+        }
     }
 }
 
@@ -150,17 +163,9 @@ fn dev_name(key: &Key) -> String {
     }
 }
 
-/// Tells screen readers of the table `id` at `rect`, named `label`, and gives the `Ui` its
-/// headers and rows are put in, so they are found inside it.
-pub fn table_ui(ui: &mut Ui, id: Id, rect: Rect, label: &str, t: &Table) -> Ui {
-    ui.interact(rect, id, egui::Sense::hover());
-    ui.ctx().accesskit_node_builder(id, |b| {
-        b.set_role(Role::Table);
-        b.set_label(label);
-        b.set_bounds(list::bounds(rect));
-        b.set_row_count(t.rows.len());
-        b.set_column_count(t.columns.len());
-    });
+/// The `Ui` the headers and rows of table `id` at `rect` are put in: for screen readers they are
+/// inside the table's node (facts/access.rs).
+pub fn table_ui(ui: &mut Ui, id: Id, rect: Rect) -> Ui {
     let clip = ui.clip_rect();
     let mut inside = ui.new_child(
         egui::UiBuilder::new()
@@ -169,22 +174,6 @@ pub fn table_ui(ui: &mut Ui, id: Id, rect: Rect, label: &str, t: &Table) -> Ui {
     );
     inside.set_clip_rect(clip);
     inside
-}
-
-/// Tells screen readers of a table's row `id`, shown at `place` (from 0): each cell after its
-/// column's title.
-pub fn describe_row(ui: &Ui, id: Id, t: &Table, place: usize) {
-    ui.ctx().accesskit_node_builder(id, |b| {
-        let cells: Vec<String> = t
-            .columns
-            .iter()
-            .zip(t.rows.get(place).into_iter().flatten())
-            .map(|(c, cell)| format!("{}: {cell}", c.title))
-            .collect();
-        b.set_role(Role::Row);
-        b.set_label(cells.join(", "));
-        b.set_row_index(place);
-    });
 }
 
 #[cfg(test)]

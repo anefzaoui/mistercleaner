@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use crate::MonitorArgs;
 use crate::dumpfile::{self, ByHandle};
-use crate::loopback::{self, Key, LoopAction};
+use crate::loopback::{self, Key, LoopAction, NoDump};
 use crate::protocol::{Kind, Notes, Session};
 use crate::report::{self, Made};
 
@@ -82,7 +82,7 @@ impl loopback::Handler for Handler {
         dumpfile::stage(&self.dir, &stem(kind), self.files)
     }
 
-    fn on_minidump_created(&self, result: Result<(std::fs::File, PathBuf), String>) -> LoopAction {
+    fn on_minidump_created(&self, result: Result<(std::fs::File, PathBuf), NoDump>) -> LoopAction {
         let mut notes = self.notes();
         let kind = notes.dump_kind();
         if let Ok(mut n) = self.notes.lock() {
@@ -93,7 +93,7 @@ impl loopback::Handler for Handler {
         let placed = result.and_then(|(file, staged)| {
             dumpfile::place(file, &staged, self.files).map_err(|e| {
                 tracing::warn!("crash monitor: the dump wasn't put in place: {e}");
-                format!("the dump couldn't be put in place: {}", loopback::told(&e))
+                format!("the dump couldn't be put in place: {}", loopback::told(&e)).into()
             })
         });
         match placed {
@@ -103,8 +103,14 @@ impl loopback::Handler for Handler {
             }
             Err(error) => {
                 tracing::error!("crash monitor: the dump failed: {error}");
-                notes.no_dump = Some(error.clone());
-                self.send(Event::DumpFailed { kind, notes, error });
+                let said = error.to_string();
+                notes.no_dump = Some(error.why);
+                notes.no_dump_details = error.details;
+                self.send(Event::DumpFailed {
+                    kind,
+                    notes,
+                    error: said,
+                });
             }
         }
         // A frozen app lives on (it may recover); a crashed one disconnects by itself. The lines
