@@ -208,7 +208,10 @@ monitor wouldn't start.
 An app gone without its clean mark leaves a report too (kind `exit`, no dump), unless Windows
 was ending the session. That holds for one that ended right after it connected, before the monitor
 read a word from it (what it sent can be lost with it): the monitor makes that report once the
-app's process has been gone for a few seconds. The monitor holds the app's process open once it has read the
+app's process has been gone for 8 s, with the versions it knows itself and the log as it is then. A
+Mister Cleaner started again within those seconds isn't offered that report yet, and its own lines
+can be in it. Windows ending the session is told to the monitor first of all, also when it is
+connected only after that. The monitor holds the app's process open once it has read the
 key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
 so it is the app whatever the clock says), so its id names no other process until the monitor
 ends; a dump is tried again only while the app's connection is open, and a report whose dump
