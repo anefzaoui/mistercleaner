@@ -3191,6 +3191,30 @@ pub fn local_app_data() -> Option<std::path::PathBuf> {
     path.filter(|p| p.is_absolute())
 }
 
+/// The Startup folder for everyone, from what the computer's registry says (`raw`). `%ProgramData%` in it is what
+/// Windows' list of profiles says: a variable of that name belongs to whoever started this program.
+fn common_startup(raw: &str) -> Option<std::path::PathBuf> {
+    let machine = machine_folders();
+    common_startup_in(raw, &machine.program_data?, machine.windows.as_deref()?)
+}
+
+/// `raw` with its variables' values, as [`common_startup`] says.
+fn common_startup_in(
+    raw: &str,
+    program_data: &std::path::Path,
+    windows: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    const START: &str = "%ProgramData%\\";
+    match raw.get(..START.len()) {
+        Some(s) if s.eq_ignore_ascii_case(START) => {
+            // No other variable may follow.
+            let rest = Some(&raw[START.len()..]).filter(|r| !r.contains('%'))?;
+            Some(program_data.join(rest))
+        }
+        _ => expand_system(raw, windows).ok(),
+    }
+}
+
 /// The name of the account this program runs as.
 fn user_name() -> Option<String> {
     use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;

@@ -57,6 +57,66 @@ pub struct Value {
     pub data: Data,
 }
 
+/// A registry value's data as Windows has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stored {
+    /// Its type and every byte, also after a NUL.
+    Whole { kind: u32, data: Vec<u8> },
+    /// Longer than anything a list reads.
+    TooLong,
+}
+
+impl Stored {
+    /// Windows' numbers for the types the lists know.
+    pub const TEXT: u32 = 1;
+    pub const TEXT_WITH_VARIABLES: u32 = 2;
+    pub const BINARY: u32 = 3;
+    pub const NUMBER: u32 = 4;
+
+    /// What it says, by its type. Text ends at its first NUL, as Windows reads it, or at the data's
+    /// end when a program left the NUL out.
+    pub fn says(&self) -> Data {
+        let Stored::Whole { kind, data } = self else {
+            return Data::TooLong;
+        };
+        match *kind {
+            Stored::TEXT | Stored::TEXT_WITH_VARIABLES => {
+                let units: Vec<u16> = data
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .take_while(|c| *c != 0)
+                    .collect();
+                Data::Text(String::from_utf16_lossy(&units))
+            }
+            Stored::BINARY => Data::Bytes(data.clone()),
+            Stored::NUMBER => match data.as_slice().try_into() {
+                Ok(b) => Data::Number(u32::from_le_bytes(b)),
+                Err(_) => Data::Other,
+            },
+            _ => Data::Other,
+        }
+    }
+}
+
+/// A registry value as Windows has it: its name in UTF-16, which may be no valid text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Raw {
+    pub name: Vec<u16>,
+    pub data: Stored,
+}
+
+impl From<Raw> for Value {
+    /// The value made fit to read. Two names that aren't valid text may become one.
+    fn from(raw: Raw) -> Value {
+        Value {
+            name: String::from_utf16_lossy(&raw.name),
+            data: raw.data.says(),
+        }
+    }
+}
+
 /// Whose registry, and which view of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Hive {
@@ -81,11 +141,9 @@ pub fn variables(s: &str, pc: &dyn Pc) -> Option<String> {
 }
 
 /// What the lists ask of a PC.
-pub trait Pc: System {
+pub trait Pc: System + startup::exact::Reader {
     /// The account Mister Cleaner runs as.
     fn account(&self) -> Option<String>;
-    /// Whether Windows is 64-bit, and so keeps a second view for 32-bit programs.
-    fn has_32_bit_view(&self) -> bool;
     /// Windows' version (6.1: Windows 7).
     fn windows(&self) -> (u32, u32);
     /// A key's values; `Err` when the key is there but can't be read. A key that isn't there has
@@ -95,8 +153,6 @@ pub trait Pc: System {
     fn keys(&self, hive: Hive, key: &str) -> Result<Vec<String>, String>;
     /// What is at `path`. Asked only of paths [`is_local`] allows, one part at a time.
     fn look(&self, path: &Path) -> Look;
-    /// The names of what is in a folder of this PC.
-    fn names_in(&self, dir: &Path) -> Result<Vec<String>, String>;
     /// A file's bytes, when there are at most `cap`.
     fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>>;
     /// The company a program file names in its version information.
