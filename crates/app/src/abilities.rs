@@ -1,14 +1,9 @@
-//! What this version can change on a PC, one constant for each act: `false` until the act works for
-//! people, all the way.
+//! What Mister Cleaner can change on a PC, one constant for each act. All are `false`: no code does
+//! any of them for people yet.
 //!
-//! - A page turns its button for an act on only while its constant is true, and the code that starts
-//!   the act looks at it too.
-//! - The read-me of the test version (`tools/release/README.txt`) says of each act that isn't there
-//!   yet that it isn't. `tools/release/pack.py` reads this file, and makes no zip while the two
-//!   disagree.
-//!
-//! The change that makes an act work sets its constant, takes that sentence out of the read-me and
-//! says there how to undo it.
+//! A page whose button for an act does nothing yet checks at build time that the act's constant is
+//! `false`. So a constant can't be set alone, in front of a button that does nothing: the change
+//! that makes an act work replaces that check by the button that starts it, and sets the constant.
 
 /// Custom Clean's Run Cleaner.
 pub const CLEAN: bool = false;
@@ -17,22 +12,18 @@ pub const CLEAN: bool = false;
 pub const FIX_REGISTRY: bool = false;
 
 /// Tools > Startup: Enable, Disable and Delete.
-// For the tests, until the page has buttons that can be on.
-#[cfg_attr(not(test), expect(dead_code))]
 pub const SWITCH_STARTUP: bool = false;
 
 /// Tools > Uninstall: starting a program's own uninstaller.
 pub const UNINSTALL: bool = false;
 
-/// Debloat > Apps: removing Store apps.
-// No page offers it yet.
-#[expect(dead_code)]
+/// Removing Store apps (Debloat > Apps). No page has a button for it.
 pub const REMOVE_APPS: bool = false;
+const _: () = assert!(!REMOVE_APPS, "no code removes an app yet");
 
-/// Deleting something for good: what a clean kept for an undo, or without keeping it.
-// No page offers it yet.
-#[expect(dead_code)]
+/// Deleting something for good, with no way back. No page has a button for it.
 pub const DELETE_FOR_GOOD: bool = false;
+const _: () = assert!(!DELETE_FOR_GOOD, "no code deletes for good yet");
 
 #[cfg(all(test, windows))]
 mod tests {
@@ -42,8 +33,8 @@ mod tests {
     use crate::nav::target;
     use crate::pages::{PageState, show};
 
-    /// Where `label` is on the page `id`, and whether something there takes a click.
-    fn button(id: &str, label: &str) -> (egui::Pos2, bool) {
+    /// Whether something takes a click where the page `id` draws `label` in its lower part.
+    fn takes_a_click(id: &str, label: &str) -> bool {
         let (section, page) = target(id).unwrap();
         let page = page.map_or(0, |p| {
             section.pages().iter().position(|x| x.id == p).unwrap()
@@ -75,33 +66,32 @@ mod tests {
                 _ => None,
             }));
         }
-        // The buttons are in the lower part; a list of pages may have the same word above.
+        // The list of a section's pages may have the same word, above.
         at.retain(|p| p.y > 600.0);
         let [at] = at[..] else {
             panic!("{id}: one {label:?} below the page: {at:?}");
         };
-        let takes = ctx.viewport(|v| {
+        ctx.viewport(|v| {
             v.prev_pass
                 .widgets
                 .layers()
                 .flat_map(|(_, w)| w)
                 .any(|w| w.enabled && w.sense.contains(Sense::click()) && w.rect.contains(at))
-        });
-        (at, takes)
+        })
     }
 
-    /// The real pages: an act that isn't there yet has a button that takes no click.
+    /// The real pages: the button for an act that isn't there yet takes no click. (Startup's own
+    /// test, `the_buttons_do_nothing`, clicks on its three.)
     #[test]
-    fn a_page_offers_only_what_this_version_can_do() {
-        for (id, label, can) in [
+    fn the_button_of_an_act_that_isnt_there_takes_no_click() {
+        for (id, label, there) in [
             ("custom", "Run Cleaner", CLEAN),
             ("registry", "Fix selected Issues...", FIX_REGISTRY),
             ("tools/uninstall", "Uninstall", UNINSTALL),
         ] {
-            let (at, takes) = button(id, label);
-            assert!(can || !takes, "{id}: {label:?} at {at:?} can be clicked");
+            assert!(there || !takes_a_click(id, label), "{id}: {label:?}");
         }
-        // And the test does see a button that is on.
-        assert!(button("custom", "Analyze").1);
+        // The test does see a button that is on.
+        assert!(takes_a_click("custom", "Analyze"));
     }
 }

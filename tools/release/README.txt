@@ -92,7 +92,9 @@ settings, log and crash reports, which it never deletes by itself:
 %TEMP%\MisterCleaner-<16 letters and digits>   (there can be several, or none)
 
 IF YOU STARTED IT AS ADMINISTRATOR
-It doesn't ask for that when it starts, and nothing in this version needs it. If you did it yourself
+It doesn't ask for that when it starts, and it starts and works without it. System Info: Storage shows
+two things only then: whether a volume is encrypted with BitLocker, and whether it needs a check. A
+drive may refuse other facts too; the page says so at each. If you did start it that way yourself
 ("Run as administrator"), that copy keeps its settings, log and crash reports in another place, which
 only administrators can open:
 %ProgramData%\Mister Cleaner-<16 letters and digits>

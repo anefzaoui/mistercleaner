@@ -301,15 +301,20 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
         ),
         "Scan for Issues",
     );
-    let fix = Rect::from_min_max(
-        pos2(p.right(877.0), p.bottom(582.0)),
-        pos2(p.right(998.0), p.bottom(614.0)),
+    const {
+        assert!(
+            !crate::abilities::FIX_REGISTRY,
+            "this button starts nothing yet"
+        )
+    };
+    button_off(
+        ui,
+        Rect::from_min_max(
+            pos2(p.right(877.0), p.bottom(582.0)),
+            pos2(p.right(998.0), p.bottom(614.0)),
+        ),
+        "Fix selected Issues...",
     );
-    if crate::abilities::FIX_REGISTRY {
-        button(ui, fix, "Fix selected Issues...");
-    } else {
-        button_off(ui, fix, "Fix selected Issues...");
-    }
 }
 
 /// The issues list's id (its keyboard focus is kept by it).

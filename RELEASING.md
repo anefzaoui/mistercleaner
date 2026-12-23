@@ -73,13 +73,16 @@ a few people can try it, and it differs from a release in all that makes one:
 - it gets no tag and no release on GitHub, and the update check never offers it.
 
 Its read-me (`tools/release/README.txt`) also says what works, what doesn't yet, its known limits,
-what was tested and what wasn't: it is read again beside the app for every copy, and its open
-`{places}` (what Windows shows at the first start, where the copy is given out, the faults known
-that day, what was tested) are filled for that copy; the script makes no zip while one is open. Its
-list of pages says of each whether it works, only reads or is empty: go through it in the app right
-before the zip is made. The script only checks that every page is named, and that the read-me says
-of each act in `crates/app/src/abilities.rs` whether the app can do it yet. Where a test version is
-offered, and to whom, is the maintainer's decision each time.
+what was tested and what wasn't: it is read again beside the app for every copy. What is true of one
+copy only fills its open `{places}`: what Windows shows at the first start (`warnings`), where the
+copy is given out (`where`), the faults known that day (`known`) and what was tested (`tested`).
+Those texts are in `tools/release/this-copy.txt`: a first line `version X.Y.Z-pre.N`, then each
+place's name in square brackets with its text below. The script makes no zip for people while one is
+missing, or while the file names another version. The read-me's list of pages says of each whether
+it works, only reads or is empty: go through it in the app right before the zip is made. The script
+checks that every page is named, that the read-me says of each act in `crates/app/src/abilities.rs`
+whether the app can do it yet, and that the act's page is listed as one that works exactly while it
+can. Where a test version is offered, and to whom, is the maintainer's decision each time.
 
 ## Opening the next cycle
 

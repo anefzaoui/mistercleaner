@@ -13,10 +13,24 @@ param(
   [switch]$Draft
 )
 $ErrorActionPreference = "Stop"
+$older = ""
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out).TrimEnd("\")
 if ("$Out\".StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { throw "-Out is inside the repository" }
 if ((Test-Path $Out) -and (Get-ChildItem $Out -Force)) { throw "$Out isn't empty" }
+
+# The checkout is still $Commit, with nothing changed: what is packed is what was built. A draft may
+# have changes.
+function Assert-Checkout([string]$Commit) {
+  $now = (& git rev-parse HEAD).Trim()
+  Assert-Done "git"
+  if ($now -ne $Commit) { throw "the checkout moved from $Commit to $now" }
+  if (-not $Draft) {
+    $changed = & git status --porcelain
+    Assert-Done "git status"
+    if ($changed) { throw "the checkout has changes that aren't committed" }
+  }
+}
 
 function Assert-Done([string]$What) { if ($LASTEXITCODE) { throw "$What failed ($LASTEXITCODE)" } }
 
@@ -25,12 +39,15 @@ $before = $env:CARGO_TARGET_DIR, $env:MCL_COMMIT
 try {
   $commit = (& git rev-parse HEAD).Trim()
   Assert-Done "git"
+  Assert-Checkout $commit
   if (-not $Draft) {
-    if (& git status --porcelain) { throw "the checkout has changes that aren't committed" }
     & git fetch --quiet origin main
     Assert-Done "git fetch"
     & git merge-base --is-ancestor $commit origin/main
     if ($LASTEXITCODE) { throw "$commit isn't on main" }
+    $newer = [int](& git rev-list --count "$commit..origin/main")
+    Assert-Done "git rev-list"
+    if ($newer) { $older = "$commit isn't main's newest: main has $newer more" }
   }
   $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
   if ($version -notmatch '^\d+\.\d+\.\d+-pre\.\d+$') { throw "$version is no test version (X.Y.Z-pre.N)" }
@@ -50,6 +67,8 @@ try {
     Assert-Done "the Windows 7 import check of $a"
     & python -I tools\release\third_party.py --target $target --out "$Out\build\lists-$a"
     Assert-Done "the licence texts of $a"
+    # Builds take long: somebody may have changed the checkout meanwhile.
+    Assert-Checkout $commit
     & python -I tools\release\pack.py --exe "$built\mistercleaner.exe" --arch $a --version $version `
       --commit $commit --lists "$Out\build\lists-$a" --out "$Out\zips" @more
     Assert-Done "packing $a"
@@ -58,6 +77,7 @@ try {
   & python -I tools\release\pack.py --sums --out "$Out\zips"
   Assert-Done "the checksums"
   if ($Draft) { Write-Warning "a draft: not for people" }
+  if ($older) { Write-Warning $older }
 } finally {
   $env:CARGO_TARGET_DIR, $env:MCL_COMMIT = $before
   Pop-Location

@@ -99,11 +99,17 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
         "wiper" => "Wipe",
         _ => "Run",
     };
+    const {
+        assert!(
+            !crate::abilities::UNINSTALL,
+            "this button starts nothing yet"
+        )
+    };
     w::button(
         ui,
         Rect::from_min_size(pos2(bb.max.x - 136.0, bb.min.y + 6.0), vec2(120.0, 30.0)),
         label,
         true,
-        pg.id == "uninstall" && crate::abilities::UNINSTALL,
+        false,
     );
 }
