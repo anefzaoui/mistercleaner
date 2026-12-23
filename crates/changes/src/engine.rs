@@ -943,6 +943,20 @@ impl<S: System> Engine<S> {
         self.batches.get(&id)
     }
 
+    /// How many more files a batch can take now ([`MOST_FILES`]). What was put back or freed
+    /// counts until [`Engine::compact`] took it out of the journal.
+    pub fn room(&self) -> usize {
+        self.most_files.saturating_sub(self.files(|_| true))
+    }
+
+    fn files(&self, which: impl Fn(&StepView) -> bool) -> usize {
+        self.batches
+            .values()
+            .flat_map(|b| b.steps.values())
+            .filter(|s| s.step.change.path().is_some() && which(s))
+            .count()
+    }
+
     /// The holding area's folder.
     pub fn holding_dir(&self) -> &Path {
         &self.holding
