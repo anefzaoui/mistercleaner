@@ -116,3 +116,36 @@ fn an_undo_the_next_start_settles_is_on_the_disk_before_it_says_so() {
     }
 }
 
+#[test]
+fn an_undo_that_cant_reach_the_disk_isnt_undone_and_can_be_tried_again() {
+    let no = || SysError::new(ErrorKind::Other, "the disk said no");
+    for change in kinds() {
+        let env = with_key();
+        let before = env.fake.snapshot();
+        let mut engine = made(&env, &change);
+        env.fake.fail(Op::FlushKey, 0, no());
+        let e = engine
+            .undo_change(1, 1, UndoOptions::default())
+            .expect_err("not undone");
+        assert!(matches!(e, UndoError::System(_)), "{e}");
+        assert_eq!(status(&engine), Status::Done);
+        // Again, without force, also when it is found as it was before: on the disk this time.
+        engine
+            .undo_change(1, 1, UndoOptions::default())
+            .expect("undone");
+        drop(engine);
+        env.fake.power_cut();
+        assert_eq!(status(&env.open()), Status::Undone);
+        assert_eq!(env.fake.snapshot(), before, "{change:?}");
+    }
+    // The same when the next start finds it: it stands until its undo is on the disk.
+    let env = with_key();
+    let engine = made(&env, &kinds()[0]);
+    env.fake.crash_before(Op::FlushKey);
+    undo_dying(engine);
+    env.fake.fail(Op::FlushKey, 0, no());
+    let (engine, recovery) = env.reopen();
+    assert_eq!(recovery.found, vec![(1, 1, Found::NotUndone)]);
+    assert_eq!(status(&engine), Status::Done);
+}
+
