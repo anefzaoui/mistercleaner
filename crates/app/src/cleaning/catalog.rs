@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use mcl_cleaners::mark::{Agreed, State};
 use mcl_cleaners::page::{self, PageItem, Tab};
 use mcl_cleaners::{Item, ItemKind, Source, WinVer};
 
@@ -34,6 +35,9 @@ pub enum Row {
         icon: Option<Known>,
     },
     Item {
+        /// What a saved tick knows it by ([`super::ticks`]): the page's own item's id, or its
+        /// definition's. No two rows have the same.
+        id: String,
         /// The group it shows under, for the results ("Firefox - Cookies").
         group: String,
         label: String,
@@ -105,6 +109,7 @@ pub fn page_rows(page: &[PageItem], tab: Tab, only_group: Option<&str>) -> Vec<R
             last = Some(p.group);
         }
         rows.push(Row::Item {
+            id: p.id.to_string(),
             group: p.group.to_string(),
             label: p.label.to_string(),
             default_on: p.default_on && sorted.kind == ItemKind::Safe,
@@ -208,6 +213,7 @@ pub fn app_rows(
         });
         for d in items {
             rows.push(Row::Item {
+                id: d.id.clone(),
                 group: h.to_string(),
                 label: d.name.clone(),
                 default_on: d.starts_ticked(),
@@ -222,19 +228,37 @@ pub fn app_rows(
     rows
 }
 
-/// Each row's starting tick: the item's default, never a group's.
-pub fn defaults(rows: &[Row]) -> Vec<bool> {
-    rows.iter()
-        .map(|r| {
-            matches!(
-                r,
-                Row::Item {
-                    default_on: true,
-                    ..
-                }
-            )
-        })
-        .collect()
+/// The mark a tick of `row` is saved with (`mcl_cleaners::mark`): what the page says goes with it,
+/// and what `defs` have it delete.
+pub fn mark(row: &Row, defs: &[Item]) -> String {
+    mark_with(row, defs, page::own_code)
+}
+
+fn mark_with(row: &Row, defs: &[Item], own_code: fn(&str) -> Option<&'static str>) -> String {
+    let Row::Item {
+        id,
+        loses,
+        note,
+        unread,
+        defs: jobs,
+        ..
+    } = row
+    else {
+        return String::new();
+    };
+    mcl_cleaners::mark::mark(&Agreed {
+        state: match (unread, loses) {
+            (true, _) => State::Unread,
+            (false, Some(_)) => State::Loses,
+            (false, None) => State::Safe,
+        },
+        sentence: loses.as_deref().or(note.as_deref()),
+        own_code: own_code(id),
+        definitions: jobs
+            .iter()
+            .map(|job| defs.iter().find(|d| d.id == *job).ok_or(job.as_str()))
+            .collect(),
+    })
 }
 
 #[cfg(test)]
@@ -263,6 +287,7 @@ mod tests {
 
     const PAGE: &[PageItem] = &[
         PageItem {
+            id: "mcl/firefox/cookies",
             tab: Tab::Applications,
             group: "Firefox",
             label: "Cookies",
@@ -270,6 +295,7 @@ mod tests {
             definitions: &["bleachbit/firefox/cookies"],
         },
         PageItem {
+            id: "mcl/chrome/cookies",
             tab: Tab::Applications,
             group: "Google Chrome",
             label: "Cookies",
@@ -278,6 +304,7 @@ mod tests {
         },
         // A Windows tab item naming a Winapp2 entry: the entry isn't listed again.
         PageItem {
+            id: "mcl/system/own",
             tab: Tab::Windows,
             group: "System",
             label: "Windows' own",
@@ -446,6 +473,180 @@ mod tests {
         assert!(unread_rows > 1000, "{unread_rows}");
     }
 
+    /// Every row there can be, of the vendored definitions, with `default_on` for all when told.
+    fn every_row(all_on: bool) -> Vec<Row> {
+        use mcl_cleaners::page::{APP_GROUPS, PAGE_ITEMS, WINDOWS_TAB_HEADINGS};
+        let on = |mut p: PageItem| {
+            p.default_on |= all_on;
+            p
+        };
+        let page: Vec<PageItem> = PAGE_ITEMS.iter().copied().map(on).collect();
+        let all = mcl_cleaners::definitions();
+        let mut defs: Vec<Item> = all.items.iter().chain(&all.not_offered).cloned().collect();
+        for d in &mut defs {
+            d.default_on |= all_on;
+        }
+        let found = vec![true; defs.len()];
+        let mut rows = page_rows(&page, Tab::Windows, None);
+        rows.extend(app_rows(
+            &page,
+            APP_GROUPS,
+            // Edge's own entries too, though the Applications tab doesn't list them.
+            if all_on { &[] } else { WINDOWS_TAB_HEADINGS },
+            &defs,
+            &found,
+            WinVer(10, 0),
+        ));
+        rows
+    }
+
+    /// A saved tick finds its row by its id (#19): no two rows have the same.
+    #[test]
+    fn every_row_has_an_id_of_its_own() {
+        let mut ids = HashSet::new();
+        for row in every_row(false) {
+            if let Row::Item { id, label, .. } = row {
+                assert!(ids.insert(id.clone()), "{label}: {id} twice");
+            }
+        }
+        assert!(ids.len() > 1000, "{}", ids.len());
+    }
+
+    /// Every box set otherwise than it starts, the most there can be to save (#19): the settings
+    /// still read, and with room to spare, also where a file of the person's is read with a limit.
+    #[test]
+    fn the_fullest_list_of_ticks_fits_in_the_settings() {
+        let rows = every_row(false);
+        let mut ticks = crate::cleaning::ticks::Ticks::default();
+        let mark = |_: &Row| "0123456789abcdef".to_owned();
+        let starts = ticks.starts(&rows, &mark);
+        for (row, on) in rows.iter().zip(starts) {
+            ticks.set(row, !on, &mark);
+        }
+        let settings = mcl_settings::Settings {
+            custom_ticks: ticks.unsaved().unwrap().into(),
+            ..Default::default()
+        };
+        let n = settings.ticks().unwrap().len();
+        assert!(n > 1000 && n * 4 < mcl_settings::MOST_TICKS, "{n}");
+        let bytes = serde_json::to_vec_pretty(&settings).unwrap().len() as u64;
+        assert!(bytes * 2 < mcl_settings::carry::MOST, "{bytes} bytes");
+    }
+
+    /// An item of the page that does nothing yet: a tick it got doesn't count once our own code, or
+    /// a definition, does its job.
+    #[test]
+    fn a_tick_on_what_does_nothing_yet_is_not_for_what_it_does_later() {
+        let rows = page_rows(page::PAGE_ITEMS, Tab::Windows, None);
+        let defs = &mcl_cleaners::definitions().items;
+        let nothing = rows
+            .iter()
+            .filter(|r| matches!(r, Row::Item { defs, .. } if defs.is_empty()));
+        let mut met = 0;
+        for row in nothing {
+            let today = mark(row, defs);
+            let ours = mark_with(row, defs, |_| Some("deletes them"));
+            let more = mark_with(row, defs, |_| Some("deletes them and their folder"));
+            let mut defined = row.clone();
+            if let Row::Item { defs, .. } = &mut defined {
+                defs.push("bleachbit/microsoft_edge/cache".into());
+            }
+            let all = [today, ours, more, mark(&defined, defs)];
+            assert_eq!(all.iter().collect::<HashSet<_>>().len(), 4, "{row:?}");
+            met += 1;
+        }
+        assert!(met > 10, "{met}");
+        // The list of what our own code does names items of the page, and none that a definition does.
+        for (id, word) in page::OWN_CODE {
+            let item = page::PAGE_ITEMS.iter().find(|p| p.id == *id);
+            assert!(item.is_some_and(|p| p.definitions.is_empty()), "{id}");
+            assert!(!word.is_empty(), "{id}");
+        }
+    }
+
+    /// Each definition the page names is there, so that its rules are in the mark.
+    #[test]
+    fn the_pages_definitions_are_found_for_the_mark() {
+        let defs = &mcl_cleaners::definitions().items;
+        for row in every_row(false) {
+            if let Row::Item { id, defs: jobs, .. } = row {
+                for job in jobs {
+                    let found = defs.iter().any(|d| d.id == job);
+                    assert!(found || id.starts_with("winapp2/"), "{id}: {job}");
+                }
+            }
+        }
+    }
+
+    /// The owner's decision (#19): browsing history, cookies and the Recycle Bin start unticked,
+    /// in every browser and from every source, and stay so if a definition or the page asked for
+    /// them to be ticked.
+    #[test]
+    fn history_cookies_and_the_recycle_bin_never_start_ticked() {
+        let named = |what: &[&str], s: &str| {
+            let s = s.to_ascii_lowercase();
+            what.iter().any(|w| s.contains(w))
+        };
+        const COOKIES: &[&str] = &["cookie"];
+        const HISTORY: &[&str] = &["history", "typed url"];
+        const BIN: &[&str] = &["recycle"];
+        for all_on in [false, true] {
+            let rows = every_row(all_on);
+            let starts =
+                crate::cleaning::ticks::Ticks::default().starts(&rows, &|_| unreachable!());
+            let mut browsers: BTreeMap<&str, [bool; 2]> = BTreeMap::new();
+            let mut bins = Vec::new();
+            for (row, on) in rows.iter().zip(starts) {
+                let Row::Item {
+                    id, group, label, ..
+                } = row
+                else {
+                    continue;
+                };
+                let is = [COOKIES, HISTORY].map(|w| named(w, label));
+                let bin = named(BIN, label);
+                if is[0] || is[1] || bin {
+                    assert!(!on, "{group} - {label} starts ticked");
+                }
+                if bin {
+                    bins.push(id.as_str());
+                }
+                if kind_of(group) == Kind::Browser {
+                    // Winapp2 writes one entry's section with a dot in front (`.360 Secure Browser
+                    // Web Browser`): the same browser, whose cookies are under the right name.
+                    let browser = group.strip_prefix('.').unwrap_or(group);
+                    let seen = browsers.entry(browser).or_default();
+                    seen[0] |= is[0];
+                    seen[1] |= is[1];
+                }
+            }
+            // The names above were met: in every browser, and in both sources for the bin.
+            let without: Vec<_> = browsers.iter().filter(|(_, s)| **s != [true; 2]).collect();
+            assert!(browsers.len() >= 60, "{browsers:?}");
+            assert!(without.is_empty(), "{without:?}");
+            assert_eq!(
+                bins,
+                [
+                    "mcl/system/empty-recycle-bin",
+                    "winapp2/Windows Recycle Bin"
+                ]
+            );
+        }
+        // The definitions reached only through the page's items, whatever they are called there.
+        let all = mcl_cleaners::definitions();
+        let mut met = 0;
+        for d in all.items.iter().chain(&all.not_offered) {
+            if named(COOKIES, &d.id) || named(HISTORY, &d.id) || named(BIN, &d.id) {
+                let mut d = d.clone();
+                assert!(!d.starts_ticked(), "{}", d.id);
+                d.default_on = true;
+                assert!(!d.starts_ticked(), "{}", d.id);
+                met += usize::from(d.source != Source::Winapp2);
+            }
+        }
+        assert!(met >= 40, "{met}");
+    }
+
     /// The Windows tab shows the reference screen's rows, in its order; it ticks fewer of them:
     /// only what comes back by itself (#149, docs/spec/custom-clean.md).
     #[test]
@@ -497,6 +698,7 @@ mod tests {
                 "DNS Cache +",
             ]
         );
-        assert_eq!(defaults(&rows).iter().filter(|on| **on).count(), 4);
+        let starts = crate::cleaning::ticks::Ticks::default().starts(&rows, &|_| unreachable!());
+        assert_eq!(starts.iter().filter(|on| **on).count(), 4);
     }
 }

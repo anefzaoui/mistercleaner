@@ -737,6 +737,7 @@ fn a_place_another_program_holds_for_a_moment_is_waited_for() {
             Err(Refused {
                 why: "roaming is open in another program: not used".into(),
                 busy: true,
+                cause: Cause::Busy,
             })
         } else {
             Ok(p.to_owned())
@@ -769,6 +770,7 @@ fn a_place_busy_for_longer_than_the_wait_is_passed_over() {
             Err(Refused {
                 why: format!("{} is open in another program: not used", p.display()),
                 busy: true,
+                cause: Cause::Busy,
             })
         }
     };

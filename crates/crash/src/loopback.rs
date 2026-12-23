@@ -221,13 +221,38 @@ fn read_by(stream: &mut TcpStream, buf: &mut [u8], deadline: Instant) -> io::Res
     Ok(())
 }
 
+/// Why a dump wasn't written: in plain words, and what the computer itself says of it, if that adds
+/// something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoDump {
+    pub why: String,
+    pub details: Option<String>,
+}
+
+impl From<String> for NoDump {
+    fn from(why: String) -> NoDump {
+        NoDump { why, details: None }
+    }
+}
+
+/// For the log: both.
+impl std::fmt::Display for NoDump {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)?;
+        match &self.details {
+            Some(details) => write!(f, " ({details})"),
+            None => Ok(()),
+        }
+    }
+}
+
 /// What the monitor does with what the app sends: minidumper's `ServerHandler`, the parts this
 /// connection uses.
 pub trait Handler: Send + Sync {
     /// A new file for a dump, and its path.
     fn create_minidump_file(&self) -> io::Result<(File, PathBuf)>;
     /// The dump asked for was written to the file (or failed: why).
-    fn on_minidump_created(&self, result: Result<(File, PathBuf), String>) -> LoopAction;
+    fn on_minidump_created(&self, result: Result<(File, PathBuf), NoDump>) -> LoopAction;
     /// The dump about to be told of was written without the crash's own record, which couldn't be
     /// read in the app's memory; `thread` asked for the dump.
     fn on_exception_unreadable(&self, _thread: u32) {}
@@ -606,13 +631,15 @@ fn dump(body: &[u8], shared: &Shared, stream: &TcpStream) -> LoopAction {
     }
     let handler = shared.handler.as_ref();
     let Some(app) = &shared.app else {
-        return handler.on_minidump_created(Err("the app's process isn't held open".into()));
+        return handler.on_minidump_created(Err(NoDump::from(
+            "the app's process isn't held open".to_owned(),
+        )));
     };
     let (file, path) = match handler.create_minidump_file() {
         Ok(f) => f,
         Err(e) => {
             tracing::warn!("crash monitor: no file for the dump: {e}");
-            return handler.on_minidump_created(Err(format!("no file for the dump: {}", told(&e))));
+            return handler.on_minidump_created(Err(no_file(&e)));
         }
     };
     let written = write_dump(&req, app, stream, file);
@@ -629,7 +656,7 @@ fn dump(body: &[u8], shared: &Shared, stream: &TcpStream) -> LoopAction {
     if let Ok((_, false)) = written {
         handler.on_exception_unreadable(req.thread_id);
     }
-    handler.on_minidump_created(written.map(|(file, _)| (file, path)))
+    handler.on_minidump_created(written.map(|(file, _)| (file, path)).map_err(NoDump::from))
 }
 
 /// Whether a dump failed only because the app changed while it was read: worth another try.
@@ -667,6 +694,18 @@ pub(crate) fn told(e: &io::Error) -> String {
         Some(code) => format!("Windows error {code}"),
         None => e.to_string(),
     }
+}
+
+/// Why there is no file to write a dump in, for its report: a refused folder's reason in plain
+/// words ([`crate::place::words`]), its own `why`, with Windows' words and number, in the details.
+pub(crate) fn no_file(e: &io::Error) -> NoDump {
+    if let Some(refused) = crate::place::refusal(e) {
+        return NoDump {
+            why: crate::place::words(refused.cause),
+            details: Some(refused.why.clone()),
+        };
+    }
+    format!("no file for the dump: {}", told(e)).into()
 }
 
 /// A dump, tried again while it fails for a [`transient`] reason, at most [`DUMP_TRIES`] times in
