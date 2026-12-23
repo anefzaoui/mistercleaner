@@ -23,10 +23,11 @@ link and keeps it (`trust.rs`): owned by the Administrators, the system or Trust
 owner an unelevated program can't give what it makes), giving the user's unelevated programs no
 right to change or remove it, in a folder that doesn't let them remove what it holds (a profile
 moved to another disk by a junction, Windows' own links; `win32.rs` asks Windows what those
-programs may do). Where the account has no unelevated programs (the built-in Administrator, or
-UAC turned off: every program it runs is an administrator's), what an administrator makes may be
-owned by the account itself, and such a link counts too, judged then for programs that aren't
-administrators'. A link an administrator made in the user's own folders is refused: they could
+programs may do). Where the account has no unelevated programs (UAC turned off, or the built-in
+Administrator unless Windows is set to split its programs too), a link owned by the account itself
+counts too, and every link is judged for programs that aren't administrators', whichever of the two
+owns it. That this process has only one token doesn't say so: one started by a scheduled task or
+from another computer can have one too, on an account whose other programs have fewer rights. A link an administrator made in the user's own folders is refused: they could
 move it where Mister Cleaner's folder goes.
 
 1. `MCL_DATA_DIR`, read in debug builds (tests, `cargo run`, `tools/dev/shot.ps1`) and with the
@@ -215,7 +216,8 @@ connected only after that. The monitor holds the app's process open once it has 
 key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
 so it is the app whatever the clock says), so its id names no other process until the monitor
 ends; a dump is tried again only while the app's connection is open, and a report whose dump
-failed says why ("No snapshot"), with no file left of it. A dump is written as
+failed says why ("No snapshot"), with no file left of it. A crash whose own
+record can't be read is dumped without it, and its report says so. A dump is written as
 `<name>.dmp.part` and gets its `.dmp` name only once it is whole (`dumpfile.rs`): until then the open
 file is marked to go when it closes (`win32.rs` `DUMP_FILE`), so Windows removes it when the disk
 fills up half way or the monitor is ended, and it is renamed by its handle, never over another file
@@ -345,19 +347,34 @@ or a junction, anywhere between it and `%ProgramData%`; the engine doesn't open 
 (`EngineError::Insecure`). It keeps the folder and its parents open while the engine lives, so none
 can be swapped while it works. The export hash catches damage, not forgery: the DACL does that.
 
-**The journal** (`journal.jsonl`): one JSON record per line, only appended, every write flushed
-(`sync_data`) before the engine goes on; one engine at a time holds `journal.lock`. A first line
-`{"t":"header","format":2}` (an older journal is marked so when it is opened, before anything new
-is written to it), then per batch: `batch` (id, time, title, count, what made it, the account it
+**The journal** (`journal.jsonl`): one record per line, only appended, every write flushed
+(`sync_data`) before the engine goes on; one engine at a time holds `journal.lock`. A line is its
+number in the file, a checksum of the format, the number and the record (FNV-1a, 64 bits: it catches damage, not
+forgery) and the record as JSON: `1 <checksum> {"t":"header","format":3}` first (formats 1 and 2
+were never released and aren't read), then per batch: `batch` (id, time, title, count, what made it, the account it
 was made for, the run's number, and whether its files were to be deleted at once), `restore_point`
 (made or failed, and whether the caller went on), per change an `intent` (batch, number, time, the
 change, old and new state, created keys, holding item, export hash) and its outcome (`done`,
 `failed` with `partial`, or `skipped`, for a file to clean with the reason a page counts), and
 `end` (complete, halted, stopped, cancelled, interrupted). Undo and purge are journalled the same
 way (`undo_intent` / `undone` / `undo_failed`, `purge_intent` / `purged`), and so is a held item
-that couldn't be locked down (`lock`). Times are milliseconds since 1970. A last line cut by a
-crash is dropped on opening; a damaged line with good ones after it stops the journal from opening
-rather than guessing, and `journal::set_aside` moves it aside, untouched, so a new one can start.
+that couldn't be locked down (`lock`). Times are milliseconds since 1970. A field this
+version doesn't know is ignored, so one that changes what may be undone or deleted needs a new
+format.
+
+**A damaged journal.** Part of a line at the end, without its line end, is what a cut write leaves: it is
+saved in `journal.cut-<n>.txt` and taken off when the journal is opened. Anything else that doesn't
+read, a line missing or there twice is damage, and so are zero bytes, which a power cut can leave in
+the place of a line, of all from there on or of the whole file: the journal doesn't open
+(`JournalError::Corrupt`), nothing is changed, and the person is asked. `Engine::open_damaged` then
+opens it from its good lines, with the damaged file kept as `journal.damaged-<n>.jsonl`. As a later
+line about a change may be lost, each is looked at again: a file found in the holding area by its id is
+held, whatever the lines say. Nothing is deleted by that, not even what a purge was about to delete.
+A batch whose first line was lost has no account, and what it changed goes back only when the person
+says that it is theirs (`force`), but never an account's own registry (`HKCU`). A held item whose own line was lost is listed by
+`Engine::stray_items`: where it was isn't known any more. `journal::set_aside` still moves a journal
+aside, untouched, so that a new one can start.
+
 `Engine::compact` rewrites the journal (beside it, flushed, then one rename) without the batches
 nothing is left to do for, so it grows with what can still be undone, not with history.
 
@@ -366,6 +383,7 @@ intent and no outcome: as after → applied; as before → not applied; a key pa
 (its undo imports what is missing); anything else → unknown (undo needs `force`). An undo or purge
 cut short is settled the same way. A file or folder that was moved is known by its id in the
 holding area, whatever is at its old place by then (a program makes its cache file again at once).
+Windows 7 has only the low half of a drive's number, so after an upgrade that half is compared.
 A start never begins a deletion; it finishes the ones that were written down, each only for the
 file with the id that was held. Batches without an end are ended as interrupted.
 
@@ -539,7 +557,11 @@ more than a minute to list it, and one given up on too early is a point the pers
 doesn't know of.
 
 A helper whose point isn't listed yet outlives the call, and the app when it is closed: for twenty
-minutes at most, then it ends whatever Windows does. Until it ends it runs from the program's file, which can't be
+minutes at most, then it ends whatever Windows does; one that isn't stuck ends by itself a last look
+at the list earlier (under three minutes) and says that its point is left to Windows. The time the
+PC sleeps doesn't count: the time from one look to the next counts for no more than a look can take,
+and the process's own end is waited for in steps of five seconds, as a wait goes on during a sleep up
+to Windows 7. Until it ends it runs from the program's file, which can't be
 replaced or renamed meanwhile. So an update, which has to end the app first (`win32/own.rs`), has to wait for
 the helper too, or try again later; it must not end it, as Windows would drop the point half made.
 The helper's own end isn't sooner for the same reason: the half made point may have cost the last
@@ -548,14 +570,19 @@ older one.
 Nor should another program end it: Windows may let a normal program of the same sign-in end an
 elevated process. So an elevated app starts the helper with a rule on its process and first thread
 (`win32/changes/start.rs`): only administrators and the system have any right to them, from the
-first moment. What that adds in practice isn't proven, and nothing else relies on it.
+first moment. Tried in test machines, a normal program of the same sign-in ended an elevated process
+without the rule, and was refused at every helper it tried: 28 on Windows 7 SP1, 22 on Windows 10, 20
+on Windows 11. Nothing else relies on the rule.
 
 Windows keeps restore points within a storage limit, and may delete the oldest to make room for a new
 one, before it shows or a few seconds after (System log, Volsnap event 33). So a cancelled point is
 removed only when every point the helper saw before it asked is still there beside it, and again in a
 look at the list begun thirty seconds later (a slow read isn't time gone by: its answer may date from
-its start); else it stays, in the place of the one it cost. What nothing here prevents: that
-deletion itself, and that Windows, on a slow disk, may drop them all (event 25).
+its start; nor is a standstill, the PC asleep or a disk that hangs, when Windows deletes nothing
+either: the time from one look to the next counts for ten seconds at most, and the time up to a look
+whose list couldn't be read not at all); else it stays, in the
+place of the one it cost. What nothing here prevents: that deletion itself, and that Windows, on a
+slow disk, may drop them all (event 25).
 
 Each question to
 WMI runs on a thread of its own with a limit for all of it (connecting, starting the query, its
