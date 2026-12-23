@@ -12,7 +12,8 @@
 //! few calls, the firmware's tables, SetupAPI's PCI devices, and WMI (activation,
 //! Device Guard, TPM, updates), which can take seconds. Until they arrive the page says
 //! "reading..."; a reader that panics says the facts couldn't be read, one that takes too long
-//! says so. Leaving System Info and coming back reads them again.
+//! says so. Leaving System Info and coming back reads them again, and so does a window that was
+//! minimised; the last values stay meanwhile, and the page says how old they are (#220).
 //!
 //! The Storage page's facts (drives, their health and partitions, volumes) and the Summary
 //! page's drive letters come with the live values, each only while its page is the one on screen
@@ -79,6 +80,11 @@ pub struct State {
     network: Once<Snapshot>,
     once_in_pages: [Mark; 6],
     drawn: Option<Instant>,
+    /// The window's pass System Info was last drawn in: none passed since means that the window
+    /// was minimised, not that something else was looked at.
+    pass: Option<u64>,
+    /// How old the pages say their values are.
+    note_in_pages: Option<String>,
     pub view: facts::View,
 }
 
@@ -86,6 +92,13 @@ pub struct State {
 /// thread stops.
 const SAMPLE_EVERY: Duration = Duration::from_secs(1);
 const STOP_AFTER: Duration = Duration::from_secs(2);
+
+/// How long the window may go undrawn before its one-time facts are read again. System Info is
+/// drawn every second while it shows, so a longer pause is a minimised window's.
+const PAUSED: Duration = Duration::from_secs(8);
+
+/// Live values older than this are shown with their age: a slow sample or two isn't worth it.
+const LIVE_OLD: Duration = Duration::from_secs(5);
 
 /// How many times the live values' reader may fail (a panic) before System Info stops starting
 /// it again: a reader that fails every time would otherwise fill the log, once a second.
@@ -95,6 +108,8 @@ const MAX_FAILURES: u32 = 3;
 struct LiveShared {
     /// The latest sample, and its number (0: none yet).
     latest: Mutex<(u64, Option<Live>)>,
+    /// When the oldest of its values were read. Locked after `latest`, never before it.
+    as_of: Mutex<Option<Instant>>,
     /// When System Info was last drawn.
     seen: Mutex<Instant>,
     /// A thread is reading. Put back by the thread however it ends ([`Running`]), so a reader
@@ -150,6 +165,7 @@ impl Default for LiveShared {
     fn default() -> Self {
         LiveShared {
             latest: Mutex::new((0, None)),
+            as_of: Mutex::default(),
             seen: Mutex::new(Instant::now()),
             running: AtomicBool::new(false),
             failures: AtomicU32::new(0),
@@ -284,6 +300,12 @@ impl Sampler {
         }
     }
 
+    /// When the latest sample's values were read, if that is too long ago to show them as now.
+    fn old(&self) -> Option<Instant> {
+        let at = *self.shared.as_of.lock().unwrap_or_else(|e| e.into_inner());
+        at.filter(|t| t.elapsed() > LIVE_OLD)
+    }
+
     /// The latest sample and its number.
     fn latest(&self) -> (u64, Option<Live>) {
         self.shared
@@ -309,6 +331,17 @@ fn sample_while_seen(
     // The letters as last read, for the samples that ask no drive.
     let mut letters = Vec::new();
     let mut network = readers::NetworkReader::default();
+    // What the last thread left on the page: it stays there while this one's drives still say
+    // "reading...", but not for longer than a read may take.
+    let mut before = {
+        let l = shared.latest.lock().unwrap_or_else(|e| e.into_inner());
+        let at = *shared.as_of.lock().unwrap_or_else(|e| e.into_inner());
+        l.1.clone().zip(at).filter(|(old, _)| {
+            let drives = old.storage.as_deref();
+            drives.is_none_or(|s| !still_reading(s, Depth::Page))
+        })
+    };
+    let started = Instant::now();
     loop {
         let idle = shared
             .seen
@@ -320,11 +353,27 @@ fn sample_while_seen(
         }
         let showing = shared.showing();
         let mut now = sample();
+        let mut as_of = Instant::now();
         let opened = showing == Showing::Storage && std::mem::take(&mut away);
         if let Some(depth) = showing.drives() {
             let read = drives.get_or_insert_with(make_storage)(depth, opened);
             letters = read.letters();
+            let reading = still_reading(&read, depth);
             now.storage = (showing == Showing::Storage).then(|| Arc::new(read));
+            before = before.filter(|_| reading && started.elapsed() < READ_LIMIT);
+            if let Some((old, at)) = &before {
+                match depth {
+                    Depth::Page if old.storage.is_some() => {
+                        now.storage.clone_from(&old.storage);
+                        as_of = *at;
+                    }
+                    Depth::Letters if !old.volumes.is_empty() => {
+                        letters.clone_from(&old.volumes);
+                        as_of = *at;
+                    }
+                    _ => {}
+                }
+            }
         }
         now.volumes.clone_from(&letters);
         if showing == Showing::Network {
@@ -334,6 +383,7 @@ fn sample_while_seen(
             let mut l = shared.latest.lock().unwrap_or_else(|e| e.into_inner());
             l.0 += 1;
             l.1 = Some(now);
+            *shared.as_of.lock().unwrap_or_else(|e| e.into_inner()) = Some(as_of);
         }
         ctx.request_repaint();
         // Until the next sample, or another page with drives opens (it shouldn't wait a second).
@@ -345,6 +395,18 @@ fn sample_while_seen(
             away |= shared.showing() != Showing::Storage;
         }
         away |= shared.showing() != Showing::Storage;
+    }
+}
+
+/// Something the page shows of the drives, read this deep, still says "reading...".
+fn still_reading(read: &storage::Snapshot, depth: Depth) -> bool {
+    match depth {
+        Depth::Letters => match &read.volumes {
+            Ok(all) => all.iter().any(|v| v.space == Err(storage::Why::Reading)),
+            Err(why) => *why == storage::Why::Reading,
+        },
+        Depth::Page => mcl_sysinfo::copy::page_text(&storage_page::page(Got::Read(read)), false)
+            .contains(summary::READING),
     }
 }
 
@@ -435,7 +497,12 @@ pub(super) struct Once<T, const MOST: u32 = 2> {
     slot: Arc<Mutex<Slot<T>>>,
     /// Its threads. Locked after `slot`, never before it.
     reads: Arc<Mutex<Reads>>,
+    /// The last answer and when it came, shown with its age while a new one is read. Locked
+    /// after `slot`, never before it.
+    kept: Kept<T>,
 }
+
+type Kept<T> = Arc<Mutex<Option<(Arc<T>, Instant)>>>;
 
 /// The threads of a [`Once`].
 #[derive(Default)]
@@ -451,6 +518,7 @@ impl<T, const MOST: u32> Default for Once<T, MOST> {
         Once {
             slot: Arc::new(Mutex::new(Slot::Idle)),
             reads: Arc::default(),
+            kept: Arc::default(),
         }
     }
 }
@@ -464,6 +532,18 @@ impl<T: Send + Sync + 'static, const MOST: u32> Once<T, MOST> {
     /// What has been read so far.
     pub(super) fn now(&self) -> Slot<T> {
         self.slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// What a page shows: what has been read, or the last visit's answer, and when that came,
+    /// while a new one is read. One that failed or took too long says so itself.
+    fn shown(&self, limit: Duration) -> (Slot<T>, Option<Instant>) {
+        let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if matches!(slot.got(limit), Got::Reading)
+            && let Some((f, at)) = &*self.kept.lock().unwrap_or_else(|e| e.into_inner())
+        {
+            return (Slot::Read(f.clone()), Some(*at));
+        }
+        (slot, None)
     }
 
     /// Starts reading `name` (for the log and the thread's name) with `read`, unless this visit
@@ -486,7 +566,7 @@ impl<T: Send + Sync + 'static, const MOST: u32> Once<T, MOST> {
             reads.newest += 1;
             reads.newest
         };
-        let (slot, reads) = (self.slot.clone(), self.reads.clone());
+        let (slot, reads, kept) = (self.slot.clone(), self.reads.clone(), self.kept.clone());
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("sysinfo-{}", name.replace(' ', "-")))
@@ -517,6 +597,10 @@ impl<T: Send + Sync + 'static, const MOST: u32> Once<T, MOST> {
                     _ => false,
                 };
                 if counts {
+                    *kept.lock().unwrap_or_else(|e| e.into_inner()) = match &got {
+                        Slot::Read(f) => Some((f.clone(), Instant::now())),
+                        _ => None,
+                    };
                     *s = got;
                 }
                 drop((s, r));
@@ -755,7 +839,13 @@ impl State {
             self.start(ctx);
         }
         // A new visit (System Info wasn't drawn for a while): its one-time facts are read again.
-        let new_visit = self.drawn.is_some_and(|t| t.elapsed() > STOP_AFTER);
+        // Without a pass in between nothing else was looked at: the window was minimised, or the
+        // machine was slow, which is no visit.
+        let pass = ctx.cumulative_pass_nr();
+        let paused = self.pass.is_some_and(|p| pass <= p + 1);
+        self.pass = Some(pass);
+        let away = if paused { PAUSED } else { STOP_AFTER };
+        let new_visit = self.drawn.is_some_and(|t| t.elapsed() > away);
         if new_visit {
             self.os.forget(READ_LIMIT);
             self.os_slow.forget(WMI_LIMIT);
@@ -773,8 +863,9 @@ impl State {
                 .unwrap_or_else(|e| e.into_inner()),
             Showing::page(id),
         );
-        // Coming to the Network page: what an earlier look at it left isn't true any more.
-        if network && (new_visit || was != Showing::Network) {
+        // Coming to the Network page: what an earlier look at it left isn't true any more. A
+        // window that was only minimised goes on with it, and says how old it is.
+        if network && (was != Showing::Network || new_visit && !paused) {
             self.network.forget(READ_LIMIT);
             self.live.forget_network();
         }
@@ -793,14 +884,12 @@ impl State {
             "network" => self.network.start(ctx, "network", readers::network),
             _ => {}
         }
-        let (os_now, slow_now, updates_now, ram_now, board_now, network_now) = (
-            self.os.now(),
-            self.os_slow.now(),
-            self.os_updates.now(),
-            self.ram.now(),
-            self.board.now(),
-            self.network.now(),
-        );
+        let (os_now, os_old) = self.os.shown(READ_LIMIT);
+        let (slow_now, slow_old) = self.os_slow.shown(WMI_LIMIT);
+        let (updates_now, updates_old) = self.os_updates.shown(UPDATES_LIMIT);
+        let (ram_now, ram_old) = self.ram.shown(READ_LIMIT);
+        let (board_now, board_old) = self.board.shown(READ_LIMIT);
+        let network_now = self.network.now();
         let stamps = [
             os_now.stamp(READ_LIMIT),
             slow_now.stamp(WMI_LIMIT),
@@ -823,6 +912,19 @@ impl State {
             self.pages.clear();
             self.live_in_pages = n;
         }
+        // The oldest of what this page shows.
+        let old = match id {
+            "os" => [os_old, slow_old, updates_old, self.live.old()],
+            "ram" => [ram_old, self.live.old(), None, None],
+            "motherboard" => [board_old, None, None, None],
+            _ => [self.live.old(), None, None, None],
+        };
+        let age = old.into_iter().flatten().min().map(|t| t.elapsed());
+        let note = age.and_then(|a| Page::default().from_before(a).note);
+        if note != self.note_in_pages {
+            self.pages.clear();
+            self.note_in_pages = note;
+        }
         if let (CpuRead::Read(f), Some(l)) = (&mut read, live.as_ref().filter(|l| !l.failed)) {
             f.apply_live(l);
         }
@@ -835,7 +937,7 @@ impl State {
         self.pages
             .entry(id.to_string())
             .or_insert_with(|| {
-                Arc::new(match id {
+                let page = match id {
                     "summary" => summary::page(&basics, cpu, live.as_ref()),
                     "cpu" => match cpu.facts() {
                         Some(f) => cpu::page(f),
@@ -852,6 +954,10 @@ impl State {
                     "storage" => storage_page::page(storage_of(live.as_ref())),
                     "network" => network_page::page(network_now.got(READ_LIMIT), live.as_ref()),
                     other => summary::interim_page(other, &basics, cpu, live.as_ref()),
+                };
+                Arc::new(match age {
+                    Some(a) => page.from_before(a),
+                    None => page,
                 })
             })
             .clone()
@@ -910,6 +1016,7 @@ fn waiting(id: &str, title: &str, why: &str) -> Page {
     Page {
         id: id.into(),
         title: title.into(),
+        note: None,
         sections: vec![
             mcl_sysinfo::Section::new("Overview").row(mcl_sysinfo::Row::missing("Processor", why)),
         ],
@@ -1212,12 +1319,172 @@ mod tests {
 
         leave(&mut st);
         st.drawn = Instant::now().checked_sub(STOP_AFTER * 2);
+        // The window drew something else meanwhile.
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |_| {});
+            out.textures_delta.clear();
+        }
         assert!(!shows_old(&mut st), "from another section");
 
         // Staying on the page, the newest sample is what shows.
         leave(&mut st);
         st.drawn = Some(Instant::now());
         assert!(shows_old(&mut st), "a new sample while the page shows");
+    }
+
+    /// A window that was minimised comes back to the Network page as it was, with its age.
+    #[cfg(windows)]
+    #[test]
+    fn a_minimised_window_keeps_the_network_page_and_says_how_old_it_is() {
+        let ctx = egui::Context::default();
+        let mut st = quiet_state();
+        // No live thread: only what is put there is.
+        st.live
+            .shared
+            .failures
+            .store(MAX_FAILURES, Ordering::SeqCst);
+        *st.network.slot.lock().unwrap() = Slot::Reading(Instant::now());
+        st.page(&ctx, "network");
+        let mut facts = readers::network();
+        Arc::make_mut(&mut facts.slow).host_name = Some("as-it-was".into());
+        let live = Live {
+            network: Some(Arc::new(facts)),
+            ..Live::default()
+        };
+        *st.live.shared.latest.lock().unwrap() = (1, Some(live));
+        *st.live.shared.as_of.lock().unwrap() = Some(ago(180));
+        // Minimised: no pass of the window's for three minutes.
+        st.drawn = Some(ago(180));
+        let text = mcl_sysinfo::copy::page_text(&st.page(&ctx, "network"), false);
+        assert!(text.contains("as-it-was"), "{text}");
+        assert!(text.contains("Values from 3 minutes ago."), "{text}");
+    }
+
+    fn ago(seconds: u64) -> Instant {
+        Instant::now()
+            .checked_sub(Duration::from_secs(seconds))
+            .expect("an old enough clock")
+    }
+
+    /// Coming back to a page keeps its last values, with their age, until the new ones are
+    /// there (#220). A read that fails says so, and the old values are gone.
+    #[test]
+    fn the_last_values_stay_with_their_age_until_the_new_ones_are_there() {
+        let named = |name: &str| OsFacts {
+            product_name: Some(name.into()),
+            ..OsFacts::default()
+        };
+        let ctx = egui::Context::default();
+        let mut st = quiet_state();
+        st.live
+            .shared
+            .failures
+            .store(MAX_FAILURES, Ordering::SeqCst);
+        // Being read already, so that nothing of this PC is.
+        *st.os_slow.slot.lock().unwrap() = Slot::Reading(Instant::now());
+        *st.os_updates.slot.lock().unwrap() = Slot::Reading(Instant::now());
+        let first = named("First answer");
+        st.os.start(&ctx, "first", move || first);
+        wait("the first read", || matches!(st.os.now(), Slot::Read(_)));
+        let text = |st: &mut State| mcl_sysinfo::copy::page_text(&st.page(&ctx, "os"), false);
+        let t = text(&mut st);
+        assert!(t.contains("First answer") && !t.contains("ago."), "{t}");
+
+        // Away for two hours, then the page's new read, held until the page was looked at.
+        let away = |st: &mut State, read: Box<dyn FnOnce() -> OsFacts + Send>| {
+            st.os.kept.lock().unwrap().as_mut().expect("an answer").1 = ago(7300);
+            st.os.forget(READ_LIMIT);
+            let (go, wait_for_it) = std::sync::mpsc::channel::<()>();
+            st.os.start(&ctx, "again", move || {
+                let _ = wait_for_it.recv();
+                read()
+            });
+            go
+        };
+        let newer = named("Newer answer");
+        let go = away(&mut st, Box::new(move || newer));
+        let t = text(&mut st);
+        assert!(t.contains("First answer"), "{t}");
+        assert!(
+            t.contains("Values from 2 hours ago. Reading again..."),
+            "{t}"
+        );
+        go.send(()).expect("the read waits");
+        wait("the newer read", || matches!(st.os.now(), Slot::Read(_)));
+        let t = text(&mut st);
+        assert!(t.contains("Newer answer") && !t.contains("ago."), "{t}");
+
+        let go = away(&mut st, Box::new(|| panic!("a test's reader")));
+        assert!(text(&mut st).contains("Newer answer"));
+        go.send(()).expect("the read waits");
+        wait("the failure", || matches!(st.os.now(), Slot::Failed));
+        let t = text(&mut st);
+        assert!(!t.contains("Newer answer") && !t.contains("ago."), "{t}");
+        assert!(t.contains(summary::NOT_READ), "{t}");
+    }
+
+    /// A short pause of the window's is no visit: nothing is read again. A longer one is, and so
+    /// is another page of the window's in between.
+    #[test]
+    fn a_short_pause_reads_nothing_again() {
+        let ctx = egui::Context::default();
+        let mut st = quiet_state();
+        st.live
+            .shared
+            .failures
+            .store(MAX_FAILURES, Ordering::SeqCst);
+        // Whether what was read is given up when the page shows after `seconds` undrawn.
+        let read_again = |st: &mut State, seconds| {
+            *st.os.slot.lock().unwrap() = Slot::Failed;
+            st.drawn = Some(ago(seconds));
+            st.page(&ctx, "summary");
+            matches!(st.os.now(), Slot::Idle)
+        };
+        st.page(&ctx, "summary");
+        assert!(!read_again(&mut st, 4), "a slow machine");
+        assert!(read_again(&mut st, 10), "a minimised window");
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |_| {});
+            out.textures_delta.clear();
+        }
+        assert!(read_again(&mut st, 4), "another section");
+    }
+
+    /// The Storage page's drives stay, as old as they are, while the thread started after a
+    /// minimised window still reads them.
+    #[test]
+    fn the_drives_stay_until_they_are_read_again() {
+        static READY: AtomicBool = AtomicBool::new(false);
+        fn slow() -> ReadDrives {
+            Box::new(|_, _| {
+                let mut s = crate::pages::storage_demo::snapshot();
+                if !READY.load(Ordering::SeqCst) {
+                    s.volumes = Err(storage::Why::Reading);
+                }
+                s
+            })
+        }
+        let ctx = egui::Context::default();
+        let mut st = quiet_state();
+        st.live.storage = slow;
+        let old = Live {
+            storage: Some(Arc::new(crate::pages::storage_demo::snapshot())),
+            ..Live::default()
+        };
+        *st.live.shared.latest.lock().unwrap() = (1, Some(old));
+        *st.live.shared.as_of.lock().unwrap() = Some(ago(180));
+        stays_seen(&st.live);
+        let text = |st: &mut State| mcl_sysinfo::copy::page_text(&st.page(&ctx, "storage"), false);
+        text(&mut st);
+        wait("two samples", || st.live.latest().0 > 2);
+        let t = text(&mut st);
+        assert!(!t.contains(summary::READING), "{t}");
+        assert!(t.contains("Values from 3 minutes ago."), "{t}");
+        READY.store(true, Ordering::SeqCst);
+        wait("the drives read again", || st.live.old().is_none());
+        let t = text(&mut st);
+        assert!(!t.contains("ago. Reading"), "{t}");
+        unseen(&st.live);
     }
 
     /// After [`MAX_FAILURES`] panics the reader isn't started again.
