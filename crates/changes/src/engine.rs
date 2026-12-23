@@ -121,7 +121,7 @@ pub enum Refusal {
     Overlaps(u32),
     /// An empty folder's removal names a file.
     NotAFolder,
-    /// A truncation names a folder.
+    /// A file to clean or to empty is a folder (or something else that is no file).
     NotAFile,
     /// It is, is in, or holds something the person excluded.
     Excluded,
@@ -1239,9 +1239,11 @@ impl<S: System> Engine<S> {
                         } else {
                             match seen {
                                 Err(e) => Action::Unreadable(e.to_string()),
-                                Ok(Some(s)) if s.read_only && s.kind == EntryKind::File => {
-                                    Action::Refused(Refusal::ReadOnly)
+                                // A folder in a listed file's place would go with all that is in it.
+                                Ok(Some(s)) if s.kind != EntryKind::File => {
+                                    Action::Refused(Refusal::NotAFile)
                                 }
+                                Ok(Some(s)) if s.read_only => Action::Refused(Refusal::ReadOnly),
                                 Ok(seen) => {
                                     item.seen = seen;
                                     Action::Apply
@@ -2363,11 +2365,9 @@ impl<S: System> Engine<S> {
             let seen = seen.ok_or_else(|| {
                 SysError::new(ErrorKind::Changed, "it wasn't there at the preview")
             })?;
-            if seen.kind != EntryKind::Folder {
-                return self.take(at, step, path, seen, database);
-            }
+            return self.take(at, step, path, seen, database);
         }
-        if let Change::Clean { path, .. } | Change::Remove { path, .. } = &step.change {
+        if let Change::Remove { path, .. } = &step.change {
             return self.hold(at, step, path, checked);
         }
         let made = match &step.change {

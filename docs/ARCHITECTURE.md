@@ -486,8 +486,9 @@ A file whose streams can't be listed or opened stays. A program can also close a
 in its memory: one that can write there keeps the file where it is, one that only reads doesn't (it goes
 on reading what it had). A program that opens its file anew for each write, and has it closed at that
 moment, isn't seen; nor is one that has a stream open only for its attributes, or makes a new stream between
-the list and the move. A folder
-to clean and what a tweak removes are still moved in three steps, each checked against the file id.
+the list and the move. A
+folder that took a listed file's place is refused, at the preview (`Refusal::NotAFile`) and as it is moved:
+it would go with all that is in it. What a tweak removes is still moved in three steps, each checked against the file id.
 
 Only what is on the holding area's volume is taken: a move there is a
 rename, which keeps rights, streams, attributes and hard links and can't fill another drive (a

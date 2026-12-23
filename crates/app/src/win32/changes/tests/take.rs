@@ -750,3 +750,33 @@ fn a_file_whose_start_cant_be_read_is_no_plain_one() {
         assert_eq!(kind(no_database(head)), ErrorKind::Other);
     }
 }
+
+/// A folder that took a listed file's place, by the preview or after it, stays with all that is in it.
+#[test]
+fn a_folder_in_a_files_place_is_left() {
+    for after in [false, true] {
+        let w = world(&["1.tmp"]);
+        let place = w.work().join("1.tmp");
+        let swap = || {
+            std::fs::remove_file(&place).unwrap();
+            std::fs::create_dir(&place).unwrap();
+            std::fs::write(place.join("kept.txt"), b"kept").unwrap();
+        };
+        let mut engine = open(&w);
+        if !after {
+            swap();
+        }
+        let preview = engine.preview("Test", vec![clean(&w, "1.tmp")]);
+        let want = match after {
+            false => Action::Refused(Refusal::NotAFile),
+            true => Action::Apply,
+        };
+        assert_eq!(preview.items()[0].action, want);
+        if after {
+            swap();
+        }
+        let report = engine.run(&preview, &mut yes).expect("batch runs");
+        assert!(report.done.is_empty(), "{report:?}");
+        assert_eq!(std::fs::read(place.join("kept.txt")).unwrap(), b"kept");
+    }
+}

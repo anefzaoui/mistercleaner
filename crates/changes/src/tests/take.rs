@@ -251,3 +251,39 @@ fn a_file_that_starts_like_a_database_stays_unless_it_is_known_for_one() {
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
     assert!((1..=7).all(|n| exists(&env, &file(n))));
 }
+
+/// The list says "a file": a folder in its place, by the preview or after it, would go with all that is
+/// in it. It stays, and what is in it.
+#[test]
+fn a_folder_in_a_files_place_stays_with_what_is_in_it() {
+    let swap = |f: &FakeSystem| {
+        f.take_away(&p(FILE));
+        f.put_dir(&p(FILE));
+        f.put_file(&p(FILE).join("kept.txt"), 7);
+    };
+    for (name, when) in [
+        ("before the preview", 0),
+        ("after it", 1),
+        ("last moment", 2),
+    ] {
+        let env = with_file();
+        let mut engine = env.open();
+        if when == 0 {
+            swap(&env.fake);
+        }
+        let preview = engine.preview("Clean", vec![clean()]);
+        let want = match when {
+            0 => Action::Refused(Refusal::NotAFile),
+            _ => Action::Apply,
+        };
+        assert_eq!(preview.items()[0].action, want, "{name}");
+        match when {
+            1 => swap(&env.fake),
+            2 => env.fake.before_op(Op::Move, 0, swap),
+            _ => {}
+        }
+        let report = go(&mut engine, &preview);
+        assert!(report.done.is_empty(), "{name}: {report:?}");
+        assert!(exists(&env, &p(FILE).join("kept.txt")), "{name}");
+    }
+}
