@@ -29,6 +29,15 @@ const ALONE_TO_LOCK: Relative<'static> = Relative {
     ..ALONE
 };
 
+/// How each extra stream of a file opened [`ALONE`] is opened beside it. Our own handle on the file
+/// may delete it, which this one has to share; anyone else who reads or writes the stream makes the
+/// open fail.
+const STREAM_ALONE: Relative<'static> = Relative {
+    access: FILE_READ_DATA | FILE_READ_ATTRIBUTES,
+    share: windows_sys::Win32::Storage::FileSystem::FILE_SHARE_DELETE,
+    ..ALONE
+};
+
 // ---- The cloud's marks ----
 
 /// Any mark of a file kept in the cloud: offline, recalled when opened or read, always kept on
@@ -262,6 +271,90 @@ fn change_time(h: &OwnedHandle) -> SysResult<u64> {
     Ok(info.ChangeTime as u64)
 }
 
+/// The names of the extra streams of the file open as `h` (`:name:$DATA`), its content itself left
+/// out. None on a file system without streams (FAT, exFAT); a list that can't be read is an error.
+pub(super) fn extra_streams(h: &OwnedHandle) -> SysResult<Vec<OsString>> {
+    use windows_sys::Win32::Foundation::{ERROR_HANDLE_EOF, ERROR_MORE_DATA};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_STREAM_INFO, FileStreamInfo, GetFileInformationByHandleEx,
+    };
+    /// Far more than the attributes that hold a file's streams can list.
+    const MOST: usize = 16 << 20;
+    /// FILE_NAMED_STREAMS (winnt.h).
+    const NAMED_STREAMS: u32 = 0x4_0000;
+    const NAME: usize = std::mem::offset_of!(FILE_STREAM_INFO, StreamName);
+    let mut buf = vec![0u64; 128];
+    loop {
+        let bytes = std::mem::size_of_val(&buf[..]);
+        // SAFETY: an open handle; `buf` is 8-byte aligned, zeroed, and `bytes` long.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                h.as_raw_handle(),
+                FileStreamInfo,
+                buf.as_mut_ptr().cast(),
+                bytes as u32,
+            )
+        };
+        if ok != 0 {
+            break;
+        }
+        let e = std::io::Error::last_os_error();
+        match e.raw_os_error().map(|c| c as u32) {
+            Some(ERROR_MORE_DATA) if bytes < MOST => buf = vec![0u64; buf.len() * 4],
+            Some(ERROR_HANDLE_EOF) => return Ok(Vec::new()),
+            // Asked only now: most files have a list.
+            _ if volume_of(h)?.0 & NAMED_STREAMS == 0 => return Ok(Vec::new()),
+            _ => return Err(io_error(&e, "its streams couldn't be listed")),
+        }
+    }
+    let list: Vec<u8> = buf.iter().flat_map(|n| n.to_ne_bytes()).collect();
+    let cut = || SysError::new(ErrorKind::Other, "its list of streams couldn't be read");
+    let number = |at: usize| -> SysResult<usize> {
+        let four = list.get(at..at + 4).and_then(|b| b.try_into().ok());
+        Ok(u32::from_ne_bytes(four.ok_or_else(cut)?) as usize)
+    };
+    let (mut names, mut at) = (Vec::new(), 0);
+    loop {
+        let (next, length) = (number(at)?, number(at + 4)?);
+        let name = list.get(at + NAME..at + NAME + length).ok_or_else(cut)?;
+        let wide: Vec<u16> = name
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_ne_bytes(*c))
+            .collect();
+        let name = OsString::from_wide(&wide);
+        if !name.is_empty() && name != "::$DATA" {
+            names.push(name);
+        }
+        if next == 0 {
+            return Ok(names);
+        }
+        at += next;
+    }
+}
+
+/// Every extra stream of the file `name` in `folder`, open as `h`, opened alone: a program can have
+/// only a stream open, which the open of the file itself doesn't find when that program shares
+/// deletion. Kept open until the file has moved, so none is opened in between.
+fn streams_alone(
+    h: &OwnedHandle,
+    folder: &OwnedHandle,
+    name: &OsStr,
+) -> SysResult<Vec<OwnedHandle>> {
+    extra_streams(h)?
+        .iter()
+        .map(|stream| {
+            let mut full = name.to_owned();
+            full.push(stream);
+            open_in(folder, &full, &STREAM_ALONE).map_err(|e| match e.kind {
+                ErrorKind::NotFound => changed("one of its streams is gone"),
+                _ => e,
+            })
+        })
+        .collect()
+}
+
 /// What is said of an entry that isn't looked at because it is in the cloud: never taken.
 const IN_THE_CLOUD: OnDisk = OnDisk {
     id: FileId {
@@ -417,7 +510,9 @@ pub(super) fn take_file(
         {
             return Err(changed("its security changed"));
         }
+        let streams = streams_alone(&h, &home, name)?;
         rename_into(&h, &folder, new_name)?;
+        drop(streams);
         let Some(lock) = &lock else {
             return Ok(Taken::Held);
         };
