@@ -182,7 +182,8 @@ fn to_item(file: &'static str, e: &Entry, problems: &mut Vec<String>) -> Option<
                 };
             }
             "langsecref" => lang = Some(heading(v)),
-            "section" => section = Some(v.clone()),
+            // One entry has a dot in front of its browser's name: it would be a group of its own.
+            "section" => section = Some(v.trim_start_matches('.').to_string()),
             "warning" => item.warning = Some(v.clone()),
             "default" => item.default_on = v.eq_ignore_ascii_case("true"),
             // Read by other cleaners only.

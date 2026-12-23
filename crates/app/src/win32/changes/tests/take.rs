@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use mcl_changes::{
-    Action, BatchReport, Change, Engine, ErrorKind, Left, OnDisk, Outcome, Refusal, SysError,
-    System, Taken, UndoOptions,
+    Action, BatchReport, Change, Engine, EngineError, ErrorKind, Left, OnDisk, Outcome, Refusal,
+    SysError, System, Taken, UndoOptions,
 };
 
 use super::super::super::tests::scratch;
@@ -422,56 +422,90 @@ fn a_file_is_compared_again_on_the_handle_that_moves_it() {
     assert!(!file.exists() && sys.look(&file).unwrap().is_none());
 }
 
-/// A program that holds a lock on a file (an oplock) is told that someone wants it, and Windows
-/// makes the other one wait for its answer. This one never answers: nothing waits.
+/// A program that holds a lock on a file (an oplock): it is told that someone wants the file, and
+/// Windows makes the other one wait for its answer. This one never answers.
+struct Locked {
+    file: std::fs::File,
+    wait: Box<windows_sys::Win32::System::IO::OVERLAPPED>,
+}
+
+impl Locked {
+    fn new(path: &Path) -> Locked {
+        use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, GetLastError};
+        use windows_sys::Win32::System::IO::DeviceIoControl;
+        /// FILE_FLAG_OVERLAPPED; FSCTL_REQUEST_BATCH_OPLOCK (winioctl.h).
+        const OVERLAPPED_FLAG: u32 = 0x4000_0000;
+        const BATCH_OPLOCK: u32 = 0x9_0008;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_ALL)
+            .custom_flags(OVERLAPPED_FLAG)
+            .open(path)
+            .unwrap();
+        // SAFETY: a plain structure, all zeros; it stays where it is until the request has ended.
+        let mut wait = Box::new(unsafe { std::mem::zeroed() });
+        // SAFETY: an open file of the test's own; no data either way; `wait` outlives the request.
+        let ok = unsafe {
+            DeviceIoControl(
+                file.as_raw_handle(),
+                BATCH_OPLOCK,
+                std::ptr::null(),
+                0,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut *wait,
+            )
+        };
+        // SAFETY: reads this thread's last error.
+        let code = unsafe { GetLastError() };
+        assert!(ok == 0 && code == ERROR_IO_PENDING, "no lock: {ok} {code}");
+        Locked { file, wait }
+    }
+
+    /// Lets the file go.
+    fn end(self) {
+        let Locked { file, wait } = self;
+        // SAFETY: this thread's own request on its own file; closing the file ends it for good.
+        unsafe { windows_sys::Win32::System::IO::CancelIo(file.as_raw_handle()) };
+        drop(file);
+        // Windows writes the request's end into `wait` as it cancels: given time, then kept anyway.
+        std::thread::sleep(Duration::from_millis(50));
+        std::mem::forget(wait);
+    }
+}
+
+/// Nothing waits for a program that never gives its lock up.
 #[test]
 fn a_program_that_never_gives_its_lock_up_holds_nothing_up() {
-    use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, GetLastError};
-    use windows_sys::Win32::System::IO::{CancelIo, DeviceIoControl, OVERLAPPED};
-    /// FILE_FLAG_OVERLAPPED; FSCTL_REQUEST_BATCH_OPLOCK (winioctl.h).
-    const OVERLAPPED_FLAG: u32 = 0x4000_0000;
-    const BATCH_OPLOCK: u32 = 0x9_0008;
     let w = world(&["locked.tmp", "z.tmp"]);
     let names = ["locked.tmp", "z.tmp"];
     let mut engine = open(&w);
     let preview = engine.preview("Test", names.map(|n| clean(&w, n)).to_vec());
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(SHARE_ALL)
-        .custom_flags(OVERLAPPED_FLAG)
-        .open(w.work().join("locked.tmp"))
-        .unwrap();
-    // SAFETY: a plain structure, all zeros; it stays where it is until the request has ended.
-    let mut wait: Box<OVERLAPPED> = Box::new(unsafe { std::mem::zeroed() });
-    // SAFETY: an open file of the test's own; no data either way; `wait` outlives the request.
-    let ok = unsafe {
-        DeviceIoControl(
-            file.as_raw_handle(),
-            BATCH_OPLOCK,
-            std::ptr::null(),
-            0,
-            std::ptr::null_mut(),
-            0,
-            std::ptr::null_mut(),
-            &mut *wait,
-        )
-    };
-    // SAFETY: reads this thread's last error.
-    let code = unsafe { GetLastError() };
-    assert!(ok == 0 && code == ERROR_IO_PENDING, "no lock: {ok} {code}");
+    let locked = Locked::new(&w.work().join("locked.tmp"));
     let start = Instant::now();
     let report = engine.run(&preview, &mut yes).expect("batch runs");
     let took = start.elapsed();
-    // SAFETY: this thread's own request on its own file; closing the file ends it for good.
-    unsafe { CancelIo(file.as_raw_handle()) };
-    drop(file);
-    // Windows writes the request's end into `wait` as it cancels: given time, then kept anyway.
-    std::thread::sleep(Duration::from_millis(50));
-    std::mem::forget(wait);
+    locked.end();
     assert_eq!(report.left, vec![(1, Left::InUse)], "{report:?}");
     assert_eq!(report.done, vec![2]);
     // Only a wait without an end gets there: the program never answers.
     assert!(took < Duration::from_secs(60), "{took:?}");
+}
+
+/// A virus scanner that has a file in the engine's own folder locked: the engine says that it is
+/// in use, not that others can write there, and opens once the file is let go.
+#[test]
+fn a_locked_file_in_the_engines_folder_is_in_use() {
+    let w = world(&[]);
+    drop(open(&w));
+    let file = w.config().dir.join("scanned.txt");
+    std::fs::write(&file, b"x").unwrap();
+    let locked = Locked::new(&file);
+    let refused = Engine::open(w.system(), w.config()).map(|_| ());
+    locked.end();
+    assert!(matches!(refused, Err(EngineError::InUse(_))), "{refused:?}");
+    drop(open(&w));
 }
 
 /// Marks a sync program leaves on a file, one that is only in the cloud and one that is kept on
@@ -551,4 +585,112 @@ fn a_file_with_an_extended_attribute_isnt_called_cloud() {
     drop(file);
     let mut engine = open(&w);
     assert_eq!(run(&w, &mut engine, &["ea.tmp"]).done, vec![1]);
+}
+
+/// The path as Windows takes it without a change: the only way to name some files.
+fn exact(w: &World, name: &str) -> PathBuf {
+    PathBuf::from(format!(r"\\?\{}\{name}", w.work().display()))
+}
+
+/// `a.tmp`, `a.tmp.` and `a.tmp ` side by side: an ordinary path opens the first for all three. Only
+/// the very file that was named goes, or none, and an undo gives each its own content back.
+#[test]
+fn of_names_windows_reads_as_one_only_the_right_file_goes() {
+    const NAMES: [&str; 3] = ["a.tmp", "a.tmp.", "a.tmp "];
+    let w = world(&[]);
+    for name in NAMES {
+        std::fs::write(exact(&w, name), format!("content of '{name}'")).unwrap();
+    }
+    let there = || NAMES.map(|name| std::fs::read_to_string(exact(&w, name)).ok());
+    let all = there();
+    let whole = NAMES.map(|name| Some(format!("content of '{name}'")));
+    assert_eq!(all, whole);
+    let mut engine = open(&w);
+    // Named by an ordinary path, as a list of the folder names them.
+    let preview = engine.preview("Test", NAMES[1..].iter().map(|n| clean(&w, n)).collect());
+    for item in preview.items() {
+        assert_eq!(item.action, Action::Refused(Refusal::ReadAsAnother));
+    }
+    engine.run(&preview, &mut yes).expect("nothing to run");
+    assert_eq!(there(), whole);
+    // The plain one by its ordinary path, the others by their exact ones: each alone.
+    for (i, name) in NAMES.iter().enumerate() {
+        let change = match i {
+            0 => clean(&w, name),
+            _ => Change::Clean {
+                path: exact(&w, name),
+                root: w.work(),
+            },
+        };
+        let preview = engine.preview("Test", vec![change]);
+        let report = engine.run(&preview, &mut yes).expect("batch runs");
+        assert_eq!(report.done, vec![1], "'{name}': {report:?}");
+        let mut rest = whole.clone();
+        rest[i] = None;
+        assert_eq!(there(), rest, "'{name}'");
+        let undo = engine.undo_batch(report.batch.unwrap(), UndoOptions::default());
+        assert!(undo.failed.is_empty(), "'{name}': {:?}", undo.failed);
+        assert_eq!(there(), whole, "'{name}'");
+    }
+    for name in NAMES {
+        std::fs::remove_file(exact(&w, name)).unwrap();
+    }
+}
+
+/// The same with a folder on the way: `Cache` and `Cache.` side by side, a file of one name in each.
+#[test]
+fn of_folders_windows_reads_as_one_only_the_right_ones_file_goes() {
+    let w = world(&[]);
+    let files = [r"Cache\x.tmp", r"Cache.\x.tmp"];
+    for name in files {
+        std::fs::create_dir(exact(&w, name).parent().unwrap()).unwrap();
+        std::fs::write(exact(&w, name), format!("content of {name}")).unwrap();
+    }
+    let there = || files.map(|name| std::fs::read_to_string(exact(&w, name)).ok());
+    let whole = files.map(|name| Some(format!("content of {name}")));
+    assert_eq!(there(), whole);
+    let mut engine = open(&w);
+    let preview = engine.preview("Test", vec![clean(&w, files[1])]);
+    let refused = Action::Refused(Refusal::ReadAsAnother);
+    assert_eq!(preview.items()[0].action, refused);
+    engine.run(&preview, &mut yes).expect("nothing to run");
+    assert_eq!(there(), whole);
+    for (i, path) in [w.work().join(files[0]), exact(&w, files[1])]
+        .into_iter()
+        .enumerate()
+    {
+        let root = w.work();
+        let preview = engine.preview("Test", vec![Change::Clean { path, root }]);
+        let report = engine.run(&preview, &mut yes).expect("batch runs");
+        assert_eq!(report.done, vec![1], "{report:?}");
+        let mut rest = whole.clone();
+        rest[i] = None;
+        assert_eq!(there(), rest);
+        let undo = engine.undo_batch(report.batch.unwrap(), UndoOptions::default());
+        assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+        assert_eq!(there(), whole);
+    }
+    std::fs::remove_dir_all(exact(&w, "Cache.")).unwrap();
+}
+
+/// A file with a device's name (`COM1.tmp`, `nul.txt`) is a file for the engine: it goes and comes
+/// back, and the device is never opened.
+#[test]
+fn a_file_with_a_devices_name_goes_as_a_file() {
+    const NAMES: [&str; 4] = ["COM1.tmp", "nul.txt", "aux", "com10.tmp"];
+    let w = world(&[]);
+    for name in NAMES {
+        std::fs::write(exact(&w, name), format!("content of {name}")).unwrap();
+    }
+    let mut engine = open(&w);
+    let report = run(&w, &mut engine, &NAMES);
+    assert_eq!(report.done, vec![1, 2, 3, 4], "{report:?}");
+    assert_eq!(std::fs::read_dir(w.work()).unwrap().count(), 0);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    for name in NAMES {
+        let content = std::fs::read_to_string(exact(&w, name)).unwrap();
+        assert_eq!(content, format!("content of {name}"));
+        std::fs::remove_file(exact(&w, name)).unwrap();
+    }
 }

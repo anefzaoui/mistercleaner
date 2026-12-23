@@ -4,10 +4,9 @@
 //! Clones share one state, so a test keeps a handle while the engine owns another, and the state
 //! outlives an engine dropped by a simulated crash ([`FakeSystem::crash_after`]).
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::hives::Hives;
@@ -32,12 +31,14 @@ pub enum Op {
     DeleteEmptyKey,
     DeleteKey,
     ImportKey,
+    FlushKey,
     Move,
     DeleteTree,
     DeleteFolder,
     SetService,
     SetTask,
     RemovePackage,
+    RegisterApp,
     RestorePoint,
     Copy,
     Truncate,
@@ -104,6 +105,8 @@ struct Failure {
 #[derive(Debug, Default)]
 struct FakeState {
     keys: BTreeMap<String, FakeKey>,
+    /// The keys as they are on the disk: what a power cut leaves ([`FakeSystem::power_cut`]).
+    keys_on_disk: BTreeMap<String, FakeKey>,
     /// Link keys a test made, as (link, target) ids; Windows' own are in [`links`].
     key_links: Vec<(String, String)>,
     files: BTreeMap<String, FakeEntry>,
@@ -114,11 +117,17 @@ struct FakeState {
     services: BTreeMap<String, StartType>,
     tasks: BTreeMap<String, bool>,
     packages: BTreeMap<String, PackageInfo>,
+    /// The Store apps Windows keeps the files of, by family: what is registered again.
+    kept_apps: BTreeMap<String, (String, PackageInfo)>,
+    /// Looking for an app by its family fails.
+    apps_hidden: bool,
     restore_points: Vec<String>,
     /// What became of a restore point cancelled while it was asked for.
     cancelled_point: CancelledPoint,
     /// Folders other accounts could write (normal form): [`System::secure_dir`] refuses them.
     insecure: Vec<String>,
+    /// Folders with something in them that another program has open (normal form).
+    busy: Vec<String>,
     /// Folders [`System::secure_dir`] holds open (normal form): no one can take them away or
     /// put a junction in their place.
     pinned: Vec<String>,
@@ -142,11 +151,34 @@ struct FakeState {
     log: Vec<Op>,
 }
 
+/// What clones share, from one thread to another too: a page's engine works on its own thread.
+/// Never borrowed twice at once on one thread, to read either: the second waits forever. (A lock
+/// for one at a time, so that this shows in every run and not now and then.)
+#[derive(Debug, Default)]
+struct Shared<T>(Arc<Mutex<T>>);
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Shared(self.0.clone())
+    }
+}
+
+/// A made-up crash panics on purpose: what it leaves is what the next engine finds.
+impl<T> Shared<T> {
+    fn borrow(&self) -> MutexGuard<'_, T> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn borrow_mut(&self) -> MutexGuard<'_, T> {
+        self.borrow()
+    }
+}
+
 /// The fake system. See the module's documentation.
 #[derive(Clone, Debug, Default)]
 pub struct FakeSystem {
-    state: Rc<RefCell<FakeState>>,
-    hooks: Rc<RefCell<Vec<Hook>>>,
+    state: Shared<FakeState>,
+    hooks: Arc<Mutex<Vec<Hook>>>,
 }
 
 /// Another program's step, run at a set point of the engine's work.
@@ -155,7 +187,7 @@ struct Hook {
     /// Calls of `op` still to pass first.
     after: usize,
     when: When,
-    run: Box<dyn FnOnce(&FakeSystem)>,
+    run: Box<dyn FnOnce(&FakeSystem) + Send>,
 }
 
 /// When a hook runs, for its call.
@@ -590,15 +622,59 @@ impl FakeSystem {
     }
 
     pub fn put_package(&self, id: &PackageId, info: PackageInfo) {
+        if let (crate::Back::Here, Some(family)) = (info.back, &info.family) {
+            let kept = (package_id(id), info.clone());
+            let mut st = self.state.borrow_mut();
+            st.kept_apps.insert(fold(family), kept);
+        }
         self.state
             .borrow_mut()
             .packages
             .insert(package_id(id), info);
     }
 
+    /// The Store updated an app: the old version is gone, the new one is there.
+    pub fn update_app(&self, from: &PackageId, to: &PackageId) {
+        let mut st = self.state.borrow_mut();
+        if let Some(info) = st.packages.remove(&package_id(from)) {
+            st.packages.insert(package_id(to), info);
+        }
+    }
+
+    /// Something else removed an app.
+    pub fn take_package(&self, id: &PackageId) {
+        self.state.borrow_mut().packages.remove(&package_id(id));
+    }
+
+    /// Whether looking for an app by its family fails.
+    pub fn hide_apps(&self, hidden: bool) {
+        self.state.borrow_mut().apps_hidden = hidden;
+    }
+
+    /// Windows keeps an app's files, whether or not it told the account.
+    pub fn keep_app(&self, id: &PackageId, info: PackageInfo) {
+        let family = fold(info.family.as_deref().unwrap_or_default());
+        let kept = (package_id(id), info);
+        self.state.borrow_mut().kept_apps.insert(family, kept);
+    }
+
+    /// Windows no longer keeps an app's files.
+    pub fn forget_app(&self, family: &str) {
+        self.state.borrow_mut().kept_apps.remove(&fold(family));
+    }
+
     /// A folder other accounts can write (made by a standard program, or with a loose DACL).
     pub fn make_insecure(&self, path: &Path) {
         self.state.borrow_mut().insecure.push(normal(path));
+    }
+
+    /// A virus scanner has something in the folder open, or lets it go again.
+    pub fn scan_folder(&self, path: &Path, open: bool) {
+        let mut st = self.state.borrow_mut();
+        st.busy.retain(|p| *p != normal(path));
+        if open {
+            st.busy.push(normal(path));
+        }
     }
 
     /// Where a key is for a call of [`System`]: refused when a link key is anywhere on its way,
@@ -619,8 +695,8 @@ impl FakeSystem {
 
     /// Runs `f` (another program's step) right before the `n`-th next call of `op` (from 0)
     /// takes effect: between the engine's last check and its call.
-    pub fn before_op(&self, op: Op, n: usize, f: impl FnOnce(&FakeSystem) + 'static) {
-        self.hooks.borrow_mut().push(Hook {
+    pub fn before_op(&self, op: Op, n: usize, f: impl FnOnce(&FakeSystem) + Send + 'static) {
+        self.hooks().push(Hook {
             op,
             after: n,
             when: When::Before,
@@ -629,8 +705,8 @@ impl FakeSystem {
     }
 
     /// Runs `f` right after the `n`-th next call of `op` (from 0) took effect.
-    pub fn after_op(&self, op: Op, n: usize, f: impl FnOnce(&FakeSystem) + 'static) {
-        self.hooks.borrow_mut().push(Hook {
+    pub fn after_op(&self, op: Op, n: usize, f: impl FnOnce(&FakeSystem) + Send + 'static) {
+        self.hooks().push(Hook {
             op,
             after: n,
             when: When::After,
@@ -640,8 +716,8 @@ impl FakeSystem {
 
     /// Runs `f` right after the `n`-th item (from 0) of the next tree removal is deleted: another
     /// program's step while the holding area is purged.
-    pub fn during_delete(&self, n: usize, f: impl FnOnce(&FakeSystem) + 'static) {
-        self.hooks.borrow_mut().push(Hook {
+    pub fn during_delete(&self, n: usize, f: impl FnOnce(&FakeSystem) + Send + 'static) {
+        self.hooks().push(Hook {
             op: Op::DeleteTree,
             after: n,
             when: When::During,
@@ -649,10 +725,14 @@ impl FakeSystem {
         });
     }
 
+    fn hooks(&self) -> MutexGuard<'_, Vec<Hook>> {
+        self.hooks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Runs the hook due at this call of `op`, if any.
     fn hook(&self, op: Op, when: When) {
         let due = {
-            let mut hooks = self.hooks.borrow_mut();
+            let mut hooks = self.hooks();
             let i = hooks.iter().position(|h| h.op == op && h.when == when);
             match i {
                 Some(i) if hooks[i].after == 0 => Some(hooks.remove(i)),
@@ -760,6 +840,18 @@ impl FakeSystem {
         self.state.borrow_mut().crash_after = Some(n);
     }
 
+    /// Windows wrote its registry to the disk by itself, as it does every few seconds.
+    pub fn registry_written(&self) {
+        let mut st = self.state.borrow_mut();
+        st.keys_on_disk = st.keys.clone();
+    }
+
+    /// The power went and came back: the registry is as it was last put on the disk.
+    pub fn power_cut(&self) {
+        let mut st = self.state.borrow_mut();
+        st.keys = st.keys_on_disk.clone();
+    }
+
     // ---- Looking ----
 
     /// A value, links on the way followed (as another program reads it).
@@ -783,20 +875,15 @@ impl FakeSystem {
     }
 
     pub fn file(&self, path: &Path) -> Option<PathInfo> {
-        self.state
-            .borrow()
-            .files
-            .get(&self.key(path))
-            .map(|e| e.info)
+        let key = self.key(path);
+        self.state.borrow().files.get(&key).map(|e| e.info)
     }
 
     /// A file or folder's own security descriptor.
     pub fn security(&self, path: &Path) -> Option<String> {
-        self.state
-            .borrow()
-            .files
-            .get(&self.key(path))
-            .map(|e| e.security.clone())
+        let key = self.key(path);
+        let st = self.state.borrow();
+        st.files.get(&key).map(|e| e.security.clone())
     }
 
     /// Every file and folder path, as given.
@@ -936,7 +1023,7 @@ impl FakeSystem {
     /// The hook due after the `i`-th item of a tree removal, if any.
     fn hook_during(&self, i: usize) {
         let due = {
-            let mut hooks = self.hooks.borrow_mut();
+            let mut hooks = self.hooks();
             let at = hooks
                 .iter()
                 .position(|h| h.op == Op::DeleteTree && h.when == When::During);
@@ -1180,6 +1267,13 @@ impl System for FakeSystem {
         Ok(())
     }
 
+    fn reg_flush(&mut self, _key: &RegKey) -> SysResult<()> {
+        self.check(Op::FlushKey).map_err(|f| f.error)?;
+        self.registry_written();
+        self.did(Op::FlushKey);
+        Ok(())
+    }
+
     fn raised(&self) -> SysResult<bool> {
         Ok(self.state.borrow().raised)
     }
@@ -1202,6 +1296,9 @@ impl System for FakeSystem {
         }
         // The folder and every one above it.
         let n = normal(path);
+        if self.state.borrow().busy.contains(&n) {
+            return Err(SysError::new(ErrorKind::InUse, "open in another program").with_code(32));
+        }
         if self.state.borrow().insecure.iter().any(|i| within(&n, i)) {
             return Err(SysError::new(
                 ErrorKind::AccessDenied,
@@ -1604,6 +1701,27 @@ impl System for FakeSystem {
             .remove(&package_id(package))
             .ok_or_else(|| not_found("package"))?;
         self.did(Op::RemovePackage);
+        Ok(())
+    }
+
+    fn has_app(&self, family: &str) -> SysResult<bool> {
+        let st = self.state.borrow();
+        if st.apps_hidden {
+            return Err(SysError::new(ErrorKind::Other, "no list"));
+        }
+        let same = |p: &PackageInfo| p.family.as_deref().is_some_and(|f| fold(f) == fold(family));
+        Ok(st.packages.values().any(same))
+    }
+
+    fn register_app(&mut self, family: &str) -> SysResult<()> {
+        self.check(Op::RegisterApp).map_err(|f| f.error)?;
+        {
+            let mut st = self.state.borrow_mut();
+            let kept = st.kept_apps.get(&fold(family)).cloned();
+            let (id, info) = kept.ok_or_else(|| not_found("app"))?;
+            st.packages.insert(id, info);
+        }
+        self.did(Op::RegisterApp);
         Ok(())
     }
 

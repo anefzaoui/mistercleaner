@@ -302,6 +302,7 @@ fn page(tables: Vec<Table>) -> Page {
     Page {
         id: "test".into(),
         title: "Test".into(),
+        note: None,
         sections,
     }
 }

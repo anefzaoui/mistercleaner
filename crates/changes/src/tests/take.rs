@@ -150,3 +150,60 @@ fn rights_that_cant_be_given_back_come_with_the_undo() {
         assert_eq!(env.fake.security(&name).as_deref(), Some(PLAIN_SDDL));
     }
 }
+
+/// Windows reads `1.tmp.` and `1.tmp ` as `1.tmp`: a list that names one of them so would send its
+/// twin away. It stays, and so do files in a folder named so; by its `\\?\` path the very file goes.
+#[test]
+fn a_name_windows_reads_as_another_never_sends_its_twin_away() {
+    const TWIN: &str = r"\\?\D:\Junk\1.tmp.";
+    let env = with_file();
+    env.fake.put_file(&p(TWIN), 7);
+    env.fake.put_dir(&p(r"D:\Junk\Cache"));
+    env.fake.put_file(&p(r"D:\Junk\Cache\2.tmp"), 5);
+    let mut engine = env.open();
+    let named = |path: &str| Change::Clean {
+        path: p(path),
+        root: p(r"D:\Junk"),
+    };
+    let odd = [
+        r"D:\Junk\1.tmp.",
+        r"D:\Junk\1.tmp ",
+        r"D:\Junk\Cache.\2.tmp",
+    ];
+    let preview = engine.preview("Test", odd.map(named).to_vec());
+    for item in preview.items() {
+        assert_eq!(item.action, Action::Refused(Refusal::ReadAsAnother));
+    }
+    let twin = Change::Clean {
+        path: p(TWIN),
+        root: p(r"\\?\D:\Junk"),
+    };
+    let preview = engine.preview("Test", vec![twin]);
+    assert_eq!(go(&mut engine, &preview).done, vec![1]);
+    assert!(exists(&env, &p(FILE)) && !exists(&env, &p(TWIN)));
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert!(exists(&env, &p(FILE)) && exists(&env, &p(TWIN)));
+}
+
+/// Recorded before such a path was refused, the file that went was the twin: it still comes back.
+#[test]
+fn what_was_recorded_under_such_a_name_still_goes_back() {
+    let env = with_file();
+    let mut engine = env.open();
+    let before = env.fake.snapshot();
+    let preview = engine.preview("Test", vec![clean()]);
+    assert_eq!(go(&mut engine, &preview).done, vec![1]);
+    drop(engine);
+    super::holding::forge(&env, |lines| {
+        for line in lines.iter_mut().filter(|l| l["t"] == "intent") {
+            let text = line.to_string().replace("1.tmp\"", "1.tmp.\"");
+            assert_ne!(text, line.to_string());
+            *line = serde_json::from_str(&text).expect("line");
+        }
+    });
+    let mut engine = env.open();
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(env.fake.snapshot(), before);
+}

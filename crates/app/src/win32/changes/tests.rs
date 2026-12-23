@@ -14,6 +14,8 @@ use mcl_changes::{
 use super::super::tests::{junction, scratch};
 use super::{Parts, Rules, Win32System};
 
+mod apps;
+mod browser_files;
 mod cancel;
 mod engine;
 mod helper;
@@ -412,6 +414,55 @@ fn a_key_exported_removed_and_imported_comes_back_exactly() {
     sys.reg_import_key(&made, &before).unwrap();
     let after = sys.reg_export_key(&made).unwrap().expect("imported");
     assert_eq!(after, before);
+}
+
+/// Values without data, of any type and the default one too: their key is read whole with what is
+/// beside them, and each comes back empty and of its type.
+#[test]
+fn a_key_with_empty_values_comes_back_exactly() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let made = key.0.child("made");
+    let inside = made.child("inside");
+    let kinds = [0, 1, 2, 3, 4, 7, 11, 0x1234];
+    let mut values: Vec<(String, RegValue)> = kinds
+        .map(|kind| (format!("empty {kind}"), value(kind, &[])))
+        .to_vec();
+    values.push(("full".to_owned(), value(1, &sz("text"))));
+    // The default value has no name: here it is empty, in the key inside it isn't.
+    let with = |default| [values.clone(), vec![(String::new(), default)]].concat();
+    let wanted = [
+        (&made, with(value(1, &[]))),
+        (&inside, with(value(1, &sz("default")))),
+    ];
+    for (key, values) in &wanted {
+        for (name, v) in values {
+            sys.reg_set_value(key, name, v).unwrap();
+        }
+    }
+    let of = |tree: &RegTree| {
+        let values = tree.values.iter();
+        let mut all: Vec<_> = values.map(|v| (v.name.clone(), v.value.clone())).collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all
+    };
+    let sorted = |mut all: Vec<(String, RegValue)>| {
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all
+    };
+    let before = sys.reg_export_key(&made).unwrap().expect("exported");
+    assert_eq!(of(&before), sorted(wanted[0].1.clone()));
+    assert_eq!(of(&before.subkeys[0]), sorted(wanted[1].1.clone()));
+    sys.reg_delete_key(&made).unwrap();
+    sys.reg_import_key(&made, &before).unwrap();
+    let after = sys.reg_export_key(&made).unwrap().expect("imported");
+    assert_eq!(after, before);
+    for (key, values) in &wanted {
+        for (name, v) in values {
+            let read = sys.reg_value(key, name).unwrap();
+            assert_eq!(read.as_ref(), Some(v), "{name}");
+        }
+    }
 }
 
 #[test]
@@ -1655,6 +1706,7 @@ impl System for Probe {
         self.sys.reg_key(key)
     }
     fn reg_set_value(&mut self, key: &RegKey, name: &str, value: &RegValue) -> SysResult<()> {
+        self.before("reg_set_value", Path::new(name));
         self.sys.reg_set_value(key, name, value)
     }
     fn reg_delete_value(&mut self, key: &RegKey, name: &str) -> SysResult<()> {
@@ -1667,10 +1719,16 @@ impl System for Probe {
         self.sys.reg_export_key(key)
     }
     fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
+        self.before("reg_delete_key", Path::new(&key.path));
         self.sys.reg_delete_key(key)
     }
     fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+        self.before("reg_import_key", Path::new(&key.path));
         self.sys.reg_import_key(key, tree)
+    }
+    fn reg_flush(&mut self, key: &RegKey) -> SysResult<()> {
+        self.before("reg_flush", Path::new(&key.path));
+        self.sys.reg_flush(key)
     }
     fn secure_dir(&mut self, path: &Path) -> SysResult<()> {
         self.sys.secure_dir(path)
@@ -1781,6 +1839,12 @@ impl System for Probe {
     }
     fn remove_package(&mut self, package: &PackageId) -> SysResult<()> {
         self.sys.remove_package(package)
+    }
+    fn has_app(&self, family: &str) -> SysResult<bool> {
+        self.sys.has_app(family)
+    }
+    fn register_app(&mut self, family: &str) -> SysResult<()> {
+        self.sys.register_app(family)
     }
     fn create_restore_point(
         &mut self,

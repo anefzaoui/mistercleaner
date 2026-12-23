@@ -1929,6 +1929,7 @@ pub fn page(
     Page {
         id: "os".into(),
         title: "Operating System".into(),
+        note: None,
         sections,
     }
 }

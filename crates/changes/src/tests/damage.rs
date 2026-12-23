@@ -4,9 +4,11 @@
 use super::holding::forge;
 use super::*;
 use crate::journal::{FILE, JournalError};
-use crate::{EngineError, ErrorKind, FileId, RegValue, Status, UndoError, UndoOptions};
+use crate::{BatchKind, EngineError, ErrorKind, FileId, RegValue, Status, UndoError, UndoOptions};
 use std::fs;
+use std::time::Duration;
 
+const DAY: Duration = Duration::from_secs(24 * 3600);
 const A: &str = r"D:\Junk\a.tmp";
 const B: &str = r"D:\Junk\b.tmp";
 const C: &str = r"D:\Junk\c.tmp";
@@ -132,11 +134,36 @@ fn what_a_power_cut_leaves_at_the_end_is_saved_and_taken_off() {
     }
 }
 
-/// A power cut can leave a file of the right size that holds only zeros, or zeros from some place
-/// to its end. Nothing tells what stood there, finished lines too, so it is damage: never an empty
-/// journal, and never one that ends there.
+/// A line far longer than what is read from the disk at a time: read whole, and one that was cut
+/// is still told from it.
 #[test]
-fn zeros_are_damage_wherever_they_are() {
+fn a_very_long_line_is_read_whole() {
+    let env = three_held();
+    let title = "long ".repeat(20_000);
+    let mut engine = env.open();
+    env.fake.put_file(&p(r"D:\Junk\d.tmp"), 5);
+    let preview = engine.preview(&title, vec![Change::remove(p(r"D:\Junk\d.tmp"))]);
+    engine.run(&preview, &mut yes).expect("batch runs");
+    drop(engine);
+    let batch = env
+        .open()
+        .batch(2)
+        .map(|b| (b.title.clone(), b.steps.len()));
+    assert_eq!(batch, Some((title.clone(), 1)));
+    let good = bytes(&env);
+    let long = lines(&env).into_iter().find(|l| l.len() > title.len());
+    let part = &long.expect("the long line")[..50_000];
+    write(&env, &[&good[..], part].concat());
+    drop(env.open());
+    assert_eq!(bytes(&env), good);
+    assert_eq!(saved(&env), vec![part.to_vec()]);
+}
+
+/// A power cut can leave zeros in the place of a write that never arrived, at the very end. Zeros
+/// anywhere else are damage, and so are zeros at the end where finished lines stood: something is
+/// held then that no line tells of. Never an empty journal, and never one that just ends there.
+#[test]
+fn zeros_are_damage_where_lines_were_lost() {
     let count = lines(&three_held()).len();
     let mut cases = Vec::new();
     for from in 0..count {
@@ -149,6 +176,11 @@ fn zeros_are_damage_wherever_they_are() {
     }
     for (from, n, end) in cases {
         let env = three_held();
+        // What is held is on the fake's disk only; the look for what no line tells of reads the real one.
+        for seq in ["1", "3"] {
+            let item = env.dir().join(crate::HOLDING).join("b1").join(seq);
+            fs::write(item, b"held").expect("item");
+        }
         let mut all = lines(&env);
         for line in &mut all[from..from + n] {
             let kept = line.len() - usize::from(end);
@@ -157,6 +189,16 @@ fn zeros_are_damage_wherever_they_are() {
         let damaged = all.concat();
         write(&env, &damaged);
         let what = format!("{n} from line {from}, line end kept: {end}");
+        // The first six lines tell of all that is held: the rest is outcomes, looked up again.
+        if !end && from + n == count && from >= 6 {
+            let engine = env.reopen().0;
+            for seq in [1, 3] {
+                let step = &engine.batch(1).expect("batch").steps[&seq];
+                assert_eq!(step.status, Status::Done, "{what}, {seq}");
+            }
+            assert_eq!(saved(&env).len(), 1, "{what}");
+            continue;
+        }
         assert_eq!(damaged_line(&env), from + 1, "{what}");
         let before = env.fake.paths();
         let engine = repaired(&env);
@@ -170,11 +212,6 @@ fn zeros_are_damage_wherever_they_are() {
             }
         }
     }
-    // Zeros after the last whole line: a write that never arrived, or finished lines.
-    let env = three_held();
-    let all = [&bytes(&env)[..], &[0; 700]].concat();
-    write(&env, &all);
-    assert_eq!(damaged_line(&env), count + 1);
 }
 
 /// A journal none of whose lines is whole isn't a new one.
@@ -406,7 +443,7 @@ fn a_changed_format_digit_is_damage() {
             .position(|&b| b == b'}')
             .expect("the header's end")
             - 1;
-        assert_eq!(all[at], b'3');
+        assert_eq!(all[at], b'0' + crate::journal::FORMAT as u8);
         all[at] = digit;
         write(&env, &all);
         assert_eq!(damaged_line(&env), 1);
@@ -422,6 +459,8 @@ fn a_changed_format_digit_is_damage() {
 /// other lines are never read as this format's.
 #[test]
 fn a_newer_formats_lines_are_never_read_as_ours() {
+    use crate::journal::FORMAT;
+    let newer = FORMAT + 1;
     for lost in [false, true] {
         let env = three_held();
         let mut all = Vec::new();
@@ -430,8 +469,11 @@ fn a_newer_formats_lines_are_never_read_as_ours() {
             let mut parts = text.trim_end().splitn(3, ' ');
             let (n, _, json) = (parts.next(), parts.next(), parts.next());
             let (n, json) = (n.expect("number"), json.expect("record"));
-            let json = json.replace("\"format\":3", "\"format\":4");
-            let sum = crate::engine::digest(format!("4 {n} {json}").as_bytes());
+            let json = json.replace(
+                &format!("\"format\":{FORMAT}"),
+                &format!("\"format\":{newer}"),
+            );
+            let sum = crate::engine::digest(format!("{newer} {n} {json}").as_bytes());
             all.push(format!("{n} {sum} {json}\n").into_bytes());
         }
         if lost {
@@ -445,7 +487,7 @@ fn a_newer_formats_lines_are_never_read_as_ours() {
                 true => Engine::open_damaged(env.fake.clone(), env.config()),
             };
             match opened {
-                Err(EngineError::Journal(JournalError::NewerFormat(4))) => {}
+                Err(EngineError::Journal(JournalError::NewerFormat(n))) if n == newer => {}
                 Err(e) => panic!("header lost: {lost}: {e}"),
                 Ok(_) => panic!("header lost: {lost}: opened a newer journal"),
             }
@@ -620,4 +662,69 @@ fn a_copy_that_was_about_to_be_deleted_is_told_so() {
     let step = engine.batch(1).and_then(|b| b.steps.get(&1));
     let told = Status::Unknown("it was about to be deleted".to_owned());
     assert_eq!(step.expect("the change").status, told);
+}
+
+/// The app may end right after the start that made the repair: later ones tell it again, until the
+/// person has seen it. Only what comes after that is news.
+#[test]
+fn damage_is_told_at_every_start_until_it_was_seen() {
+    let env = three_held();
+    let hurt = |env: &Env| {
+        let mut all = lines(env);
+        spoil(&mut all[1]);
+        write(env, &all.concat());
+    };
+    hurt(&env);
+    drop(repaired(&env));
+    let (mut engine, told) = env.reopen();
+    assert_eq!(told.damage.len(), 1);
+    assert_eq!(told.damage[0].lines, 1);
+    assert_eq!(told.damage[0].kept, "journal.damaged-1.jsonl");
+    assert!(env.dir().join(&told.damage[0].kept).exists());
+    // Dropping old batches from the journal doesn't drop it.
+    for _ in 0..2 {
+        let batch = run(&mut engine, vec![Change::remove(p(B))]).batch;
+        let undo = engine.undo_batch(batch.expect("a batch"), UndoOptions::default());
+        assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    }
+    // A purge takes the undone batch's empty folder, and what is still held.
+    env.fake.advance(DAY);
+    engine
+        .purge(BatchKind::Other, env.fake.now())
+        .expect("purge");
+    assert!(engine.compact().expect("compact") > 0);
+    drop(engine);
+    let (mut engine, told) = env.reopen();
+    assert_eq!(told.damage.len(), 1);
+    engine.damage_seen().expect("written");
+    drop(engine);
+    let (engine, told) = env.reopen();
+    assert_eq!(told.damage, vec![]);
+    drop(engine);
+    hurt(&env);
+    drop(repaired(&env));
+    let (_, told) = env.reopen();
+    assert_eq!(told.damage.len(), 1);
+    assert_eq!(told.damage[0].kept, "journal.damaged-2.jsonl");
+}
+
+/// A virus scanner takes a held file away: no undo of it can come first, so an earlier file of the
+/// same place isn't held back by it. One that is still held is waited for.
+#[test]
+fn a_held_file_that_is_gone_doesnt_block_an_earlier_one() {
+    let env = Env::new();
+    let mut engine = env.open();
+    for size in [1, 2] {
+        env.fake.put_file(&p(A), size);
+        run(&mut engine, vec![Change::remove(p(A))]);
+    }
+    let undo = |engine: &mut Engine<FakeSystem>, batch| {
+        engine.undo_change(batch, 1, UndoOptions::default())
+    };
+    assert!(undo(&mut engine, 1).is_err(), "the later one comes first");
+    let later = env.dir().join(crate::HOLDING).join("b2").join("1");
+    assert!(exists(&env, &later) && env.fake.take_away(&later));
+    undo(&mut engine, 1).expect("the earlier one goes back");
+    assert!(exists(&env, &p(A)));
+    assert!(undo(&mut engine, 2).is_err());
 }
