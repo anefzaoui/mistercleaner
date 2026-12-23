@@ -3085,6 +3085,54 @@ impl<S: System> Engine<S> {
             })
     }
 
+    /// Removes the copies of keys that a cut left before their lines were written: of a batch that was
+    /// cut, numbered behind everything the journal knows of it, and only when the key is there just as
+    /// the copy has it. One that was never written to its end can't bring anything back, and goes too.
+    /// Any other stays and is shown ([`Engine::stray_items`]).
+    ///
+    /// The folder of a batch is made just before its first line: one that a cut left without any goes
+    /// too, if it is really empty. Never a link.
+    fn remove_unused_copies(&mut self) {
+        // The empty folders of a journal set aside keep its numbers from being given twice.
+        let unowned = match self.journal.has_one_aside() {
+            true => Vec::new(),
+            false => self.orphaned(),
+        };
+        for batch in unowned {
+            let folder = self.holding.join(format!("b{batch}"));
+            if fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_dir()) {
+                // Windows refuses it while anything is in it.
+                let _ = fs::remove_dir(&folder);
+            }
+        }
+        for (batch, item) in self.stray_items() {
+            let Some(view) = self.batches.get(&batch) else {
+                continue;
+            };
+            let known = view.steps.keys().copied();
+            let last = known.chain(view.skipped.iter().map(|(seq, _)| *seq)).max();
+            let name = item.file_name().and_then(|n| n.to_str());
+            let Some((seq, whole)) = name.and_then(copy_number) else {
+                continue;
+            };
+            if view.end != Some(End::Interrupted) || Some(seq) <= last {
+                continue;
+            }
+            let unused = match fs::read(&item).map(|b| serde_json::from_slice::<SavedKey>(&b)) {
+                Ok(Ok(SavedKey {
+                    key: Some(key),
+                    tree,
+                })) => matches!(self.sys.reg_export_key(&key), Ok(Some(now)) if now == tree),
+                Ok(Err(_)) => !whole,
+                _ => false,
+            };
+            if unused {
+                let removed = fs::remove_file(&item).is_ok();
+                tracing::info!(batch, seq, removed, "unused copy of a key");
+            }
+        }
+    }
+
     /// Deletes an orphaned batch folder ([`Engine::orphaned`]) and everything in it, for good:
     /// through [`System::delete_tree`], with the folder's identity read right before (no step
     /// pins one). A batch the journal owns is refused ([`ErrorKind::Invalid`]): its items go by
