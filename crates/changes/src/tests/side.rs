@@ -12,6 +12,9 @@ use std::time::Duration;
 
 const OTHER: &str = "S-1-5-21-1111111111-2222222222-3333333333-1002";
 
+const HOME: &str = r"D:\Users\me";
+const STARTUP: &str = r"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup";
+
 /// The account's cache folder, the one place the tests' engine may change.
 const PLACE: &str = r"D:\Users\me\AppData\Local\Temp";
 
@@ -19,10 +22,32 @@ fn open(env: &Env) -> Result<Engine<FakeSystem>, EngineError> {
     let config = Config {
         side: Side::Person {
             places: vec![p(PLACE)],
+            personal: Vec::new(),
         },
         ..env.config()
     };
     Engine::open(env.fake.clone(), config).map(|(engine, _)| engine)
+}
+
+/// The engine as the app opens it: the whole profile is the account's, some folders in it are for
+/// its own things, and one cache lies in one of those.
+fn with_personal_folders(env: &Env) -> Engine<FakeSystem> {
+    if !exists(env, &p(HOME)) {
+        env.fake.put_dir(&p(HOME));
+    }
+    let config = Config {
+        side: Side::Person {
+            places: vec![p(HOME), p(HOME).join(r"Documents\Game\Cache")],
+            personal: ["Documents", "Downloads", STARTUP]
+                .map(|f| p(HOME).join(f))
+                .to_vec(),
+        },
+        ..env.config()
+    };
+    match Engine::open(env.fake.clone(), config) {
+        Ok((engine, _)) => engine,
+        Err(e) => panic!("{e}"),
+    }
 }
 
 fn theirs(env: &Env) -> Engine<FakeSystem> {
@@ -202,6 +227,84 @@ fn a_forged_journal_sends_an_undo_nowhere_else() {
             }
         }
         assert_eq!(env.fake.snapshot(), before);
+    }
+}
+
+/// The profile is the account's, but the folders of its own things in it are left alone, unless
+/// what is cleaned lies in one of them: then only there.
+#[test]
+fn documents_and_the_like_are_left_alone() {
+    let env = Env::new();
+    let home = p(HOME);
+    let engine = with_personal_folders(&env);
+    let cases = [
+        (r"AppData\Local\App\log.txt", true),
+        (r"Documents\Game\Cache\1.tmp", true),
+        (r"Documents2\1.tmp", true),
+        (r"Documents\letter.txt", false),
+        (r"Documents\Game\save.dat", false),
+        (r"Downloads\deep\er\setup.exe", false),
+        (r"DOWNLOADS\Setup.exe", false),
+    ];
+    for folder in ["Documents", r"Documents\Game\Cache", "Downloads"] {
+        env.fake.put_dir(&home.join(folder));
+    }
+    let mut changes = Vec::new();
+    for (name, _) in cases {
+        env.fake.put_file(&home.join(name), 5);
+        changes.push(Change::remove(home.join(name)));
+    }
+    // Another spelling of Documents, and the folder itself.
+    env.fake
+        .short_name(&home.join("DOCUME~1"), &home.join("Documents"));
+    changes.push(Change::remove(home.join(r"DOCUME~1\letter2.txt")));
+    env.fake.put_file(&home.join(r"Documents\letter2.txt"), 5);
+    changes.push(Change::remove(home.join("Downloads")));
+    let preview = engine.preview("Test", changes);
+    for item in preview.items() {
+        let ours = cases.get(item.seq as usize - 1).is_some_and(|c| c.1);
+        let wanted = match ours {
+            true => Action::Apply,
+            false => Action::Refused(Refusal::Personal),
+        };
+        assert_eq!(item.action, wanted, "{}: {:?}", item.seq, item.change);
+    }
+}
+
+/// A program of the account that can't write to Documents (Windows' controlled folder access)
+/// can't have an undo do it by naming it in the journal; nor have it make the Startup folder where
+/// there is none.
+#[test]
+fn a_forged_journal_puts_nothing_in_documents_or_startup() {
+    for (folder, there) in [("Documents", true), (STARTUP, false), (STARTUP, true)] {
+        let env = Env::new();
+        let (_, one) = file(&env, "1.tmp");
+        let mut engine = with_personal_folders(&env);
+        assert_eq!(run(&mut engine, vec![one]).done, vec![1]);
+        drop(engine);
+        let folder = p(HOME).join(folder);
+        if there {
+            env.fake.put_dir(&folder);
+        }
+        let planted = folder.join("planted.cmd").to_string_lossy().into_owned();
+        forge(&env, |lines| {
+            for l in lines.iter_mut().filter(|l| l["t"] == "intent") {
+                l["step"]["change"]["path"] = planted.clone().into();
+                l["step"]["change"]["root"] = HOME.into();
+            }
+        });
+        let before = env.fake.snapshot();
+        let mut engine = with_personal_folders(&env);
+        for force in [false, true] {
+            let undo = engine.undo_batch(1, UndoOptions { force });
+            let refused = UndoError::Refused(Refusal::Personal);
+            assert_eq!(
+                undo.failed,
+                vec![(1, 1, refused)],
+                "{planted}, there: {there}"
+            );
+            assert_eq!(env.fake.snapshot(), before);
+        }
     }
 }
 
