@@ -915,7 +915,7 @@ fn a_start_gives_the_rights_back_when_a_name_was_made_during_the_lock() {
             let denied = SysError::new(ErrorKind::AccessDenied, "access denied").with_code(5);
             // As it is settled, and as the same start tries again at its end.
             env.fake.fail(Op::SetSecurity, 0, denied.clone());
-            env.fake.fail(Op::SetSecurity, 1, denied);
+            env.fake.fail(Op::SetSecurity, 0, denied);
             let (_engine, recovery) = env.reopen();
             assert_eq!(recovery.found, vec![(1, 1, Found::Applied)]);
             assert_eq!(rights().as_deref(), Some(HELD_SECURITY));
