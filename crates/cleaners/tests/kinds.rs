@@ -445,6 +445,8 @@ fn a_persons_own_files_are_not_offered() {
         "winapp2/Microsoft Edge PDF Restore Data",
         "winapp2/Rage",
         "winapp2/Xara Photo & Graphic Designer",
+        "winapp2/CyberLink YouCam",
+        "winapp2/Mirrors Edge Catalyst Backup",
     ] {
         if defs.get(id).is_some() || !defs.not_offered.iter().any(|i| i.id == id) {
             bad.push(id);
@@ -653,7 +655,7 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/DVDx", "used last"),
         ("winapp2/InstallShield", "opened last"),
         ("winapp2/McAfee Real Protect", "past scans"),
-        ("winapp2/Mirrors Edge Catalyst Backup", "settings"),
+        ("winapp2/LG PC Suite", "past backups"),
         ("winapp2/UltraDefrag", "past defragmentations"),
         ("winapp2/X-Ways WinHex", "what you did"),
         ("winapp2/ZoneAlarm Internet", "firewall's logs"),
@@ -759,6 +761,50 @@ fn a_store_apps_web_pages_are_never_safe() {
         }
     }
     assert!(whole > 100, "{whole} items");
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// A program that records, scans, draws or edits may keep what isn't saved yet in its temporary
+/// folder: no rule for that folder is offered.
+#[test]
+fn what_recorders_and_editors_have_not_saved_stays() {
+    let defs = definitions();
+    let mut bad = Vec::new();
+    for id in [
+        "winapp2/Adobe Acrobat Reader",
+        "winapp2/Adobe Express Photos",
+        "winapp2/Adobe Fresco",
+        "winapp2/Adobe XD",
+        "winapp2/Canon PRINT",
+        "winapp2/Canon Print Assistant",
+        "winapp2/HP Smart",
+        "winapp2/Microsoft Journal",
+        "winapp2/Microsoft Paint 3D",
+        "winapp2/Microsoft Print 3D",
+        "winapp2/Microsoft Sticky Notes",
+        "winapp2/Microsoft Sway",
+        "winapp2/Samsung Air Command",
+        "winapp2/Samsung Gallery",
+        "winapp2/Samsung Notes",
+        "winapp2/Samsung PENUP",
+        "winapp2/Samsung Screen Recorder",
+        "winapp2/Samsung Studio",
+        "winapp2/Samsung Studio Plus",
+        "winapp2/ShareX",
+        "winapp2/Windows Camera",
+        "winapp2/Windows Notepad",
+        "winapp2/Windows Scan",
+        "winapp2/Windows Voice Recorder",
+    ] {
+        let item = defs.get(id).unwrap_or_else(|| panic!("{id}"));
+        let empties = item.rules.iter().any(|r| match r {
+            Rule::Files(f) => f.folder.contains("TempState"),
+            _ => false,
+        });
+        if empties || !item.loses().is_some_and(|s| s.contains("stay")) {
+            bad.push(id);
+        }
+    }
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
