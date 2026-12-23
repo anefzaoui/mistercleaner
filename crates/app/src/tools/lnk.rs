@@ -10,7 +10,14 @@ pub struct Shortcut {
     /// The file it starts, as written (it may hold `%Variables%`, or name another computer); none
     /// when it only names a thing of the shell's.
     pub target: Option<String>,
+    /// The target is written with variables (`%ProgramFiles%\...`). Without, a `%` in it is part of
+    /// the path.
+    pub variables: bool,
     pub arguments: String,
+    /// The file its own icon is in, as written (it may hold variables); none: the target's icon.
+    pub icon: Option<String>,
+    /// Which icon of that file, or of the target (negative: by its resource's number).
+    pub icon_index: i32,
     /// Windows Installer picks the program when it is started.
     pub installer: bool,
 }
@@ -24,6 +31,10 @@ const HAS_ARGUMENTS: u32 = 1 << 5;
 const HAS_ICON: u32 = 1 << 6;
 const IS_UNICODE: u32 = 1 << 7;
 const HAS_DARWIN_ID: u32 = 1 << 12;
+
+/// The blocks that hold a path written with variables: the target's and the icon's.
+const TARGET_BLOCK: usize = 0xA000_0001;
+const ICON_BLOCK: usize = 0xA000_0007;
 
 /// The start of every shortcut: the header's size and the shell link's class id.
 const START: [u8; 20] = [
@@ -70,6 +81,7 @@ pub fn parse(b: &[u8], ansi: &dyn Fn(&[u8]) -> String) -> Option<Shortcut> {
     }
     let mut out = Shortcut {
         installer: flags & HAS_DARWIN_ID != 0,
+        icon_index: i32::from_le_bytes(b.get(56..60)?.try_into().ok()?),
         ..Shortcut::default()
     };
     if flags & HAS_LINK_INFO != 0 {
@@ -91,16 +103,22 @@ pub fn parse(b: &[u8], ansi: &dyn Fn(&[u8]) -> String) -> Option<Shortcut> {
         let n = u16_at(b, at)?;
         let len = if flags & IS_UNICODE != 0 { n * 2 } else { n };
         let text = b.get(at + 2..at + 2 + len)?;
-        if flag == HAS_ARGUMENTS {
-            out.arguments = if flags & IS_UNICODE != 0 {
+        let text = || {
+            if flags & IS_UNICODE != 0 {
                 wide(text)
             } else {
                 ansi(narrow(text))
-            };
+            }
+        };
+        match flag {
+            HAS_ARGUMENTS => out.arguments = text(),
+            HAS_ICON => out.icon = Some(text()).filter(|s| !s.is_empty()),
+            _ => {}
         }
         at += 2 + len;
     }
-    // The blocks after it: one names the target with its variables, which is what is started.
+    // The blocks after it: one names the target with its variables, which is what is started, one
+    // the icon's file.
     while let (Some(size), Some(kind)) = (u32_at(b, at), u32_at(b, at + 4)) {
         if size < 8 {
             break;
@@ -108,11 +126,15 @@ pub fn parse(b: &[u8], ansi: &dyn Fn(&[u8]) -> String) -> Option<Shortcut> {
         let Some(block) = at.checked_add(size).and_then(|end| b.get(at..end)) else {
             break;
         };
-        if kind == 0xA000_0001 {
+        if kind == TARGET_BLOCK || kind == ICON_BLOCK {
             let unicode = block.get(268..788).map(wide).filter(|s| !s.is_empty());
             let plain = || block.get(8..268).map(|t| ansi(narrow(t)));
             if let Some(t) = unicode.or_else(plain).filter(|s| !s.is_empty()) {
-                out.target = Some(t);
+                if kind == TARGET_BLOCK {
+                    (out.target, out.variables) = (Some(t), true);
+                } else {
+                    out.icon = Some(t);
+                }
             }
         }
         at += size;
@@ -157,11 +179,26 @@ fn link_info(b: &[u8], ansi: &dyn Fn(&[u8]) -> String) -> Option<String> {
 /// The bytes of a shortcut, for the tests: `target` in its LinkInfo, or in a variables block.
 #[cfg(test)]
 pub fn made(target: &str, arguments: &str) -> Vec<u8> {
+    made_with(target, target.contains('%'), arguments, None)
+}
+
+/// [`made`], with where the target is written and an icon's file and index.
+#[cfg(test)]
+pub fn made_with(
+    target: &str,
+    variables: bool,
+    arguments: &str,
+    icon: Option<(&str, i32)>,
+) -> Vec<u8> {
     let u16s = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
     let mut b = START.to_vec();
-    let variables = target.contains('%');
-    let flags = IS_UNICODE | HAS_ARGUMENTS | if variables { 0 } else { HAS_LINK_INFO };
+    let mut flags = IS_UNICODE | HAS_ARGUMENTS | if variables { 0 } else { HAS_LINK_INFO };
+    if icon.is_some() {
+        flags |= HAS_ICON;
+    }
     b.extend(flags.to_le_bytes());
+    b.resize(56, 0);
+    b.extend(icon.map_or(0, |i| i.1).to_le_bytes());
     b.resize(0x4C, 0);
     if !variables {
         let mut path = u16s(target);
@@ -187,6 +224,10 @@ pub fn made(target: &str, arguments: &str) -> Vec<u8> {
     }
     b.extend((arguments.encode_utf16().count() as u16).to_le_bytes());
     b.extend(u16s(arguments));
+    if let Some((file, _)) = icon {
+        b.extend((file.encode_utf16().count() as u16).to_le_bytes());
+        b.extend(u16s(file));
+    }
     if variables {
         let mut block = Vec::new();
         block.extend(0x314u32.to_le_bytes());
@@ -220,6 +261,30 @@ mod tests {
         assert!(!s.installer);
         let s = parse(&made(r"%ProgramFiles%\a.exe", ""), &ansi).unwrap();
         assert_eq!(s.target.as_deref(), Some(r"%ProgramFiles%\a.exe"));
+        assert!(s.variables);
+        assert_eq!((s.icon, s.icon_index), (None, 0));
+    }
+
+    /// The icon Explorer shows for it, with its number; the block's path before the plain one.
+    #[test]
+    fn a_shortcuts_own_icon() {
+        let icon = Some((r"%SystemRoot%\web.dll", -107));
+        let mut b = made_with(r"C:\100%\a.exe", false, "", icon);
+        let s = parse(&b, &ansi).unwrap();
+        assert_eq!(s.target.as_deref(), Some(r"C:\100%\a.exe"));
+        assert!(!s.variables, "its % is part of the path");
+        assert_eq!(s.icon.as_deref(), Some(r"%SystemRoot%\web.dll"));
+        assert_eq!(s.icon_index, -107);
+        b.truncate(b.len() - 4);
+        b.extend(0x314u32.to_le_bytes());
+        b.extend(0xA000_0007u32.to_le_bytes());
+        let mut path = br"%windir%\b.ico".to_vec();
+        path.resize(0x314 - 8, 0);
+        b.extend(path);
+        b.extend([0; 4]);
+        let s = parse(&b, &ansi).unwrap();
+        assert_eq!(s.icon.as_deref(), Some(r"%windir%\b.ico"));
+        assert!(!s.variables);
     }
 
     /// A share's name and the rest of the path, as a shortcut to another computer has them.
@@ -254,7 +319,11 @@ mod tests {
     /// Cut anywhere, or with any one byte wrong: an answer or none, never a panic.
     #[test]
     fn a_broken_shortcut_breaks_nothing() {
-        for whole in [made(r"C:\a\b.exe", "x"), made(r"%SystemRoot%\b.exe", "x")] {
+        for whole in [
+            made(r"C:\a\b.exe", "x"),
+            made(r"%SystemRoot%\b.exe", "x"),
+            made_with(r"C:\a\b.exe", false, "x", Some((r"C:\i.ico", 1))),
+        ] {
             for end in 0..whole.len() {
                 parse(&whole[..end], &ansi);
             }

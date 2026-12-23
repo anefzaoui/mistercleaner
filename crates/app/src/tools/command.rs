@@ -3,21 +3,33 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Found, Pc, local_file};
-use crate::appicons::expand;
+use super::{Found, Pc, is_device, local_file, variables};
 
 /// The file endings a command's program may have; without one, `.exe` is meant.
 const PROGRAMS: [&str; 7] = ["exe", "com", "bat", "cmd", "scr", "msc", "lnk"];
 
-/// The most places a command line without quotes is cut at to find its program.
-const MOST_CUTS: usize = 64;
+/// How far into a command line without quotes Windows looks for the end of its program's path.
+const MOST_PATH: usize = 260;
 
 /// The file that a command line starts. For `rundll32` it is the library it is given: that is
 /// whose entry it is; `rundll32` itself only carries it.
 pub fn program(command: &str, pc: &dyn Pc) -> Found {
-    let command = expand(command, &|n| pc.env(n));
-    let command = command.trim();
-    let (found, args) = first(command, pc);
+    let Some(command) = variables(command, pc) else {
+        return Found::TooLong;
+    };
+    let (found, args) = first(command.trim(), pc);
+    carried(found, args, pc)
+}
+
+/// What a shortcut to `target` starts, its variables already in place: a `%` left in it is part
+/// of the path.
+pub fn of_shortcut(target: &str, arguments: &str, pc: &dyn Pc) -> Found {
+    let arguments = variables(arguments, pc).unwrap_or_default();
+    carried(in_windows(target, pc), &arguments, pc)
+}
+
+/// `found`, or for `rundll32` the library in its arguments.
+fn carried(found: Found, args: &str, pc: &dyn Pc) -> Found {
     if let Found::File(p) = &found
         && p.file_name()
             .is_some_and(|n| n.eq_ignore_ascii_case("rundll32.exe"))
@@ -45,19 +57,38 @@ fn first<'a>(command: &'a str, pc: &dyn Pc) -> (Found, &'a str) {
     // is "C:\Program", then "C:\Program Files\a.exe".
     let cuts = command
         .char_indices()
+        .take(MOST_PATH)
         .filter(|(_, c)| c.is_whitespace())
         .map(|(i, _)| i)
-        .take(MOST_CUTS)
         .chain([command.len()]);
     let mut nothing = Found::Missing;
     for (n, cut) in cuts.enumerate() {
         let (path, args) = command.split_at(cut);
         match in_windows(path, pc) {
-            Found::Missing | Found::NoFile => {}
+            Found::Missing | Found::NoFile | Found::TooLong => {}
+            // The program may be there, whatever the longer cuts say.
+            Found::Unread => {
+                if nothing != Found::Elsewhere {
+                    nothing = Found::Unread;
+                }
+            }
+            Found::NoSuchName => {
+                if n == 0 {
+                    nothing = Found::NoSuchName;
+                }
+            }
+            // A folder named by a part of the line says nothing of its program.
+            Found::Folder => {
+                if cut == command.len() && nothing == Found::Missing {
+                    nothing = Found::Folder;
+                }
+            }
             // The first cut tells which computer the command is on; a longer one may hold a
             // second path (`C:\gone.exe \\server\x`), which isn't the program's.
             Found::Elsewhere => {
-                let whole = path.starts_with(['\\', '/']) || path.get(1..2) == Some(":");
+                let whole = path.starts_with(['\\', '/'])
+                    || path.get(1..2) == Some(":")
+                    || is_device(path.as_ref());
                 if n == 0 && whole {
                     nothing = Found::Elsewhere;
                 }
@@ -69,7 +100,8 @@ fn first<'a>(command: &'a str, pc: &dyn Pc) -> (Found, &'a str) {
 }
 
 /// The file `path` names: a whole path, or a program's bare name, looked for where Windows looks
-/// (its App Paths entry, System32, the Windows folder). Without an ending, `.exe` is tried too.
+/// (its App Paths entry, System32, the Windows folder, the folders of `PATH`). Without an ending,
+/// `.exe` is tried too.
 fn in_windows(path: &str, pc: &dyn Pc) -> Found {
     let path = path.trim();
     if path.is_empty() {
@@ -77,12 +109,14 @@ fn in_windows(path: &str, pc: &dyn Pc) -> Found {
     }
     let bare = !path.contains(['\\', '/', ':']);
     let named = |p: &Path| -> Found {
-        match local_file(p, pc) {
-            Found::Missing if !has_ending(p) => {
-                let mut exe = p.as_os_str().to_os_string();
-                exe.push(".exe");
-                local_file(Path::new(&exe), pc)
-            }
+        let found = local_file(p, pc);
+        if has_ending(p) || !matches!(found, Found::Missing | Found::Folder | Found::Unread) {
+            return found;
+        }
+        let mut exe = p.as_os_str().to_os_string();
+        exe.push(".exe");
+        match local_file(Path::new(&exe), pc) {
+            Found::Missing | Found::Folder => found,
             other => other,
         }
     };
@@ -92,28 +126,45 @@ fn in_windows(path: &str, pc: &dyn Pc) -> Found {
     if path == "." || path == ".." {
         return Found::NoFile;
     }
+    if is_device(path.as_ref()) {
+        return Found::Elsewhere;
+    }
     let with_exe = if has_ending(Path::new(path)) {
         path.to_string()
     } else {
         format!("{path}.exe")
     };
-    if let Some(p) = pc.app_path(&with_exe) {
-        let p = expand(p.trim().trim_matches('"'), &|n| pc.env(n));
+    if let Some(p) = pc
+        .app_path(&with_exe)
+        .and_then(|p| variables(p.trim().trim_matches('"'), pc))
+    {
         let found = local_file(Path::new(&p), pc);
-        if found != Found::Missing {
+        if !matches!(found, Found::Missing | Found::Folder) {
             return found;
         }
     }
     let Some(root) = pc.env("SystemRoot").map(PathBuf::from) else {
-        return Found::Missing;
+        return Found::Unread;
     };
-    for dir in [root.join("System32"), root] {
-        let found = named(&dir.join(path));
-        if found != Found::Missing {
-            return found;
+    let path_folders = pc.env("PATH").unwrap_or_default();
+    let folders = path_folders
+        .split(';')
+        .map(|d| PathBuf::from(d.trim().trim_matches('"')))
+        .filter(|d| d.is_absolute());
+    let mut unread = false;
+    for dir in [root.join("System32"), root].into_iter().chain(folders) {
+        match named(&dir.join(path)) {
+            Found::Missing | Found::Folder => {}
+            // It may be there: a folder on another computer, or one that can't be looked at.
+            Found::Unread | Found::Elsewhere => unread = true,
+            found => return found,
         }
     }
-    Found::Missing
+    if unread {
+        Found::Unread
+    } else {
+        Found::NoSuchName
+    }
 }
 
 fn has_ending(p: &Path) -> bool {
@@ -209,13 +260,55 @@ mod tests {
             ("   ", Found::NoFile),
             ("\"\"", Found::NoFile),
             (r"C:\gone\app.exe /x", Found::Missing),
-            ("nothing.exe", Found::Missing),
+            ("nothing.exe", Found::NoSuchName),
+            ("nothing.exe /x y", Found::NoSuchName),
+            ("COM1 /x", Found::Elsewhere),
             (r"\\server\share\app.exe /x", Found::Elsewhere),
             (r#""\\server\share\app.exe" /x"#, Found::Elsewhere),
             (r"N:\app.exe", Found::Elsewhere),
             (r"\\?\C:\Windows\explorer.exe", Found::Elsewhere),
-            (r"C:\Windows", Found::Missing),
+            (r"C:\Windows", Found::Folder),
+            (r"C:\Program Files", Found::Folder),
+            (r"C:\Windows /x", Found::Missing),
         ]);
+    }
+
+    /// A program that may be there is never told as gone.
+    #[test]
+    fn a_program_that_cant_be_looked_at_isnt_gone() {
+        let pc = FakePc::new()
+            .file(r"C:\Windows\explorer.exe")
+            .denied(r"C:\Program Files\Locked")
+            .denied(r"C:\Tools\tray.exe")
+            .file(r"D:\Bin\helper.exe")
+            .variable("PATH", r#"relative;;"D:\Bin";D:\Gone"#);
+        for (command, want) in [
+            (r"C:\Program Files\Locked\a.exe -x", Found::Unread),
+            (r"C:\Tools\tray", Found::Unread),
+            ("helper --tray", file(r"D:\Bin\helper.exe")),
+            ("other", Found::NoSuchName),
+        ] {
+            assert_eq!(program(command, &pc), want, "{command:?}");
+        }
+        // A folder of PATH that isn't looked at: the program may be in it.
+        let pc = pc
+            .network_drive('N')
+            .variable("PATH", r"N:\bin;\\server\bin");
+        assert_eq!(program("other", &pc), Found::Unread);
+        pc.only_local_paths_were_asked();
+    }
+
+    /// Variables that make a line longer than any command: told so, and nothing is looked at.
+    #[test]
+    fn a_line_that_grows_too_long_is_not_read() {
+        let pc = pc().variable("long", &"x".repeat(2000));
+        assert_eq!(program(&"%long%".repeat(5000), &pc), Found::TooLong);
+        assert_eq!(program(&"x".repeat(40_000), &pc), Found::TooLong);
+        assert_eq!(pc.asked(), Vec::<PathBuf>::new());
+        assert_eq!(
+            program(r"C:\Windows\explorer.exe %long%", &pc),
+            file(r"C:\Windows\explorer.exe")
+        );
     }
 
     /// Anything at all: an answer, and nothing outside this PC asked for.

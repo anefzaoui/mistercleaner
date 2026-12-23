@@ -121,7 +121,10 @@ pub fn startup() -> (Listed, Vec<Details>) {
             Icon::Windows("explorer.exe"),
         ),
     ];
-    let mut listed = Listed::default();
+    let mut listed = Listed {
+        account: Some("someone".into()),
+        ..Listed::default()
+    };
     let mut details = Vec::new();
     for (place, on, name, command, publisher, icon) in rows {
         listed
@@ -136,7 +139,7 @@ pub fn startup() -> (Listed, Vec<Details>) {
             Icon::Kind(kind) => known.kind = kind,
             Icon::Windows(file) => known.exe = Some(format!(r"%SystemRoot%\{file}")),
             Icon::Gone => why = Some("file not found"),
-            Icon::Away => why = Some("on another computer, not looked at"),
+            Icon::Away => why = Some("not on this PC's drives, not looked at"),
         }
         details.push(Details {
             file: command.into(),

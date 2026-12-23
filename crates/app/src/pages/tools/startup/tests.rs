@@ -42,7 +42,7 @@ fn the_list_shows_every_column_and_the_count() {
     let (ctx, mut st) = shown("1");
     let drawn = frame(&ctx, &mut st, SIZE, vec![]);
     for want in [
-        "12 programs start with Windows, 2 switched off",
+        "12 entries, 2 switched off. Account: someone",
         "Enabled",
         "Key",
         "Program",
@@ -71,7 +71,7 @@ fn each_state_says_what_happened() {
         ("unread", "Windows didn't give this list."),
         (
             "unread",
-            "Programs that start with Windows. Not read: HKCU:Run, HKLM:Run",
+            "Programs that start with Windows. Account: someone. Not read: HKCU:Run, HKLM:Run",
         ),
         ("tasks", TABS[1].3),
         ("menu", TABS[2].3),
@@ -112,7 +112,7 @@ fn a_new_reading_keeps_what_hasnt_changed() {
     let made = |name: &str, command: &str| Entry::made_up(From::AccountRun, true, name, command);
     let listed = |entries| Listed {
         entries,
-        unread: vec![],
+        ..Listed::default()
     };
     let details = |file: &str| Details {
         file: file.into(),
@@ -156,6 +156,27 @@ fn a_screen_reader_hears_the_name_first_then_the_rest() {
         st.note(st.items[1].id).unwrap(),
         "Starts each time this account signs in, but is switched off"
     );
+}
+
+#[test]
+fn what_isnt_known_or_was_cut_is_said() {
+    let mut unknown = Entry::made_up(From::AccountRun, true, "Chat", "c.exe");
+    unknown.on = None;
+    let mut st = State::default();
+    st.rows(Listed {
+        entries: vec![unknown],
+        cut: vec!["HKCU:Run"],
+        ..Listed::default()
+    });
+    assert_eq!(
+        st.summary(),
+        "1 entry, 1 not known to be on or off. Only the first 5,000 of: HKCU:Run"
+    );
+    let id = st.items[0].id;
+    assert_eq!(st.cell(id, 0), "Unknown");
+    assert!(!st.dim(id));
+    assert!(st.name(id).contains("not known to be on or off"));
+    assert!(st.note(id).unwrap().contains("couldn't be read"));
 }
 
 /// The tabs are clicked, and the list's page comes back as it was.

@@ -10,7 +10,9 @@
 //!
 //! The values read here are written by any program of the account, and Mister Cleaner may run as
 //! administrator: none of them is trusted. A path is looked at only when it is on a drive of this
-//! PC ([`local_file`]), a shortcut is read by us and never handed to the shell.
+//! PC ([`local_file`]), a shortcut is read by us and never handed to the shell. A path is judged
+//! right before it is opened, not while it is open: a program that puts something else there in
+//! that moment has the account's rights itself, and gains nothing by it.
 
 pub mod command;
 pub mod demo;
@@ -22,12 +24,15 @@ pub mod uninstall;
 
 use std::path::{Component, Path, PathBuf};
 
-use crate::appicons::{System, is_local};
+use crate::appicons::{System, expand_within, is_local};
 
 /// What is at a path, its last part not followed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Look {
+    /// Surely nothing: Windows says so.
     Nothing,
+    /// Windows didn't say (no right to look, a drive that isn't ready).
+    Unknown,
     File,
     /// A file whose content is kept online only: reading it would download it.
     Online,
@@ -64,8 +69,22 @@ pub enum Hive {
     Machine32,
 }
 
+/// The most values or keys read of one key, and names of one folder: a list with more than that is
+/// not a list any more. One that has this many is told as cut.
+pub const MOST_ITEMS: usize = 5000;
+
+/// The most characters a command line has.
+pub const MOST_COMMAND: usize = 32_767;
+
+/// `s` with its variables' values; none when that is longer than any command line.
+pub fn variables(s: &str, pc: &dyn Pc) -> Option<String> {
+    expand_within(s, &|n| pc.env(n), MOST_COMMAND)
+}
+
 /// What the lists ask of a PC.
 pub trait Pc: System {
+    /// The account Mister Cleaner runs as.
+    fn account(&self) -> Option<String>;
     /// Whether Windows is 64-bit, and so keeps a second view for 32-bit programs.
     fn has_32_bit_view(&self) -> bool;
     /// Windows' version (6.1: Windows 7).
@@ -92,14 +111,23 @@ pub trait Pc: System {
 pub enum Found {
     /// A file on this PC, every link on the way resolved.
     File(PathBuf),
-    /// Nothing is there, or a folder.
+    /// Surely nothing is there.
     Missing,
-    /// On another computer, or a path of a kind that isn't opened: not looked at.
+    /// No program of that name is where Windows looks for one named without a folder.
+    NoSuchName,
+    /// A folder.
+    Folder,
+    /// Windows didn't let it be looked at or read: it may be there.
+    Unread,
+    /// Not on a drive of this PC (another computer, a drive that isn't plugged in, a device), or a
+    /// path of a kind that isn't opened: not looked at.
     Elsewhere,
     /// Kept online only: not opened.
     Online,
     /// No file is named.
     NoFile,
+    /// Longer than any command line: not looked at.
+    TooLong,
 }
 
 /// The most links followed for one path.
@@ -124,7 +152,7 @@ pub fn local_dir(path: &Path, pc: &dyn Pc) -> Option<PathBuf> {
 fn resolve(path: &Path, pc: &dyn Pc, folder: bool) -> Found {
     let mut path = path.to_path_buf();
     for _ in 0..=MOST_LINKS {
-        if !is_local(&path, pc) {
+        if !is_local(&path, pc) || path.components().any(|c| is_device(c.as_os_str())) {
             return Found::Elsewhere;
         }
         match walk(&path, pc, folder) {
@@ -132,7 +160,25 @@ fn resolve(path: &Path, pc: &dyn Pc, folder: bool) -> Found {
             Step::Link(to) => path = to,
         }
     }
-    Found::Missing
+    Found::Unread
+}
+
+/// Whether a part of a path is a name Windows keeps for a device, with or without an ending:
+/// asking for the file may open the device.
+pub fn is_device(part: &std::ffi::OsStr) -> bool {
+    let name = part.to_string_lossy();
+    let stem = name.split('.').next().unwrap_or_default();
+    let stem = stem.trim_end().to_uppercase();
+    if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str()) {
+        return true;
+    }
+    let number = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"));
+    number.is_some_and(|n| {
+        let mut c = n.chars();
+        matches!(c.next(), Some('0'..='9' | '¹' | '²' | '³')) && c.next().is_none()
+    })
 }
 
 enum Step {
@@ -162,7 +208,9 @@ fn walk(path: &Path, pc: &dyn Pc, folder: bool) -> Step {
         match pc.look(&at) {
             Look::Dir if !last => {}
             Look::Dir if folder => return Step::Is(Found::File(at)),
+            Look::Dir => return Step::Is(Found::Folder),
             Look::File if last && !folder => return Step::Is(Found::File(at)),
+            Look::Unknown => return Step::Is(Found::Unread),
             Look::Online if last => return Step::Is(Found::Online),
             Look::Link(to) => {
                 let rest: PathBuf = parts[i + 1..].iter().collect();
@@ -173,10 +221,12 @@ fn walk(path: &Path, pc: &dyn Pc, folder: bool) -> Step {
                 }
                 return Step::Link(whole);
             }
-            _ => return Step::Is(Found::Missing),
+            // A file on the way holds nothing.
+            Look::Nothing | Look::File | Look::Online => return Step::Is(Found::Missing),
         }
     }
-    Step::Is(Found::Missing)
+    // A drive's own folder.
+    Step::Is(Found::Folder)
 }
 
 #[cfg(test)]
@@ -207,9 +257,56 @@ mod tests {
         ] {
             assert_eq!(found(&pc, p), real, "{p}");
         }
-        assert_eq!(found(&pc, r"C:\Apps\Real"), Found::Missing, "a folder");
         assert_eq!(found(&pc, r"C:\Apps\Real\no.exe"), Found::Missing);
-        assert_eq!(found(&pc, r"C:\"), Found::Missing);
+        assert_eq!(
+            found(&pc, r"C:\Apps\Real\app.exe\x"),
+            Found::Missing,
+            "a file holds nothing"
+        );
+        for folder in [r"C:\Apps\Real", r"C:\Apps\Now", r"C:\"] {
+            assert_eq!(found(&pc, folder), Found::Folder, "{folder}");
+        }
+    }
+
+    /// "Not found" only of what surely isn't there.
+    #[test]
+    fn what_cant_be_looked_at_isnt_missing() {
+        let pc = FakePc::new()
+            .denied(r"C:\Locked")
+            .denied(r"C:\Open\locked.exe");
+        for p in [r"C:\Locked\app.exe", r"C:\Open\locked.exe"] {
+            assert_eq!(found(&pc, p), Found::Unread, "{p}");
+        }
+        assert_eq!(found(&pc, r"C:\Open\gone.exe"), Found::Missing);
+    }
+
+    /// The names Windows keeps for devices are never asked for.
+    #[test]
+    fn a_devices_name_is_not_looked_at() {
+        let pc = FakePc::new().link(r"C:\a", r"C:\x\aux.txt");
+        for p in [
+            r"C:\COM1",
+            r"C:\x\lpt1.exe",
+            r"C:\x\Aux .tar.exe",
+            r"C:\nul\app.exe",
+            r"C:\x\COM\u{b9}",
+            r"C:\x\con",
+            r"C:\a",
+        ] {
+            let p = p.replace(r"\u{b9}", "\u{b9}");
+            assert_eq!(found(&pc, &p), Found::Elsewhere, "{p}");
+        }
+        for p in [
+            r"C:\COM10",
+            r"C:\COM",
+            r"C:\console.exe",
+            r"C:\com port.exe",
+        ] {
+            assert_eq!(found(&pc, p), Found::Missing, "{p}");
+        }
+        for asked in pc.asked() {
+            assert!(!asked.components().any(|c| is_device(c.as_os_str())));
+        }
     }
 
     #[test]
@@ -256,7 +353,7 @@ mod tests {
     #[test]
     fn links_in_a_circle_end() {
         let pc = FakePc::new().link(r"C:\a", r"C:\b").link(r"C:\b", r"C:\a");
-        assert_eq!(found(&pc, r"C:\a\app.exe"), Found::Missing);
+        assert_eq!(found(&pc, r"C:\a\app.exe"), Found::Unread);
     }
 
     #[test]

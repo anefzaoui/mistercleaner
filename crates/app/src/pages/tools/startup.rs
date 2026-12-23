@@ -73,8 +73,13 @@ pub struct State {
     tab: usize,
     table: table::State,
     items: Vec<Item>,
-    /// The places that couldn't be read.
+    /// Where each item stands in `items`, by its number: the table asks for every cell by it.
+    places: HashMap<usize, usize>,
+    /// The places that couldn't be read, and the ones that hold more than is read.
     unread: Vec<&'static str>,
+    cut: Vec<&'static str>,
+    /// Whose entries these are.
+    account: Option<String>,
     /// Each entry's number for the list, by its own id: it keeps it from one reading to the next.
     numbers: HashMap<String, usize>,
     reading: Option<Reading<Listed, Details>>,
@@ -110,7 +115,15 @@ impl State {
                 unknown,
             });
         }
+        self.places = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(place, i)| (i.id, place))
+            .collect();
         self.unread = listed.unread;
+        self.cut = listed.cut;
+        self.account = listed.account;
         self.table.changed();
     }
 
@@ -204,7 +217,7 @@ impl State {
     }
 
     fn item(&self, id: usize) -> Option<&Item> {
-        self.items.iter().find(|i| i.id == id)
+        self.items.get(*self.places.get(&id)?)
     }
 
     /// Said in place of the rows when there are none.
@@ -221,20 +234,31 @@ impl State {
         })
     }
 
-    /// The line above the list: how many there are, and what couldn't be read.
+    /// The line above the list: how many there are, whose they are (Mister Cleaner started with
+    /// another administrator's password shows that account's), and what couldn't be read.
     fn summary(&self) -> String {
         let n = self.items.len();
-        let off = self.items.iter().filter(|i| !i.entry.on).count();
+        let count = |on| self.items.iter().filter(|i| i.entry.on == on).count();
+        let (off, unknown) = (count(Some(false)), count(None));
         let mut s = match n {
             0 => String::from("Programs that start with Windows"),
-            1 => String::from("1 program starts with Windows"),
-            _ => format!("{n} programs start with Windows"),
+            1 => String::from("1 entry"),
+            _ => format!("{n} entries"),
         };
         if off > 0 {
             s += &format!(", {off} switched off");
         }
+        if unknown > 0 {
+            s += &format!(", {unknown} not known to be on or off");
+        }
+        if let Some(account) = &self.account {
+            s += &format!(". Account: {account}");
+        }
         if !self.unread.is_empty() {
             s += &format!(". Not read: {}", self.unread.join(", "));
+        }
+        if !self.cut.is_empty() {
+            s += &format!(". Only the first 5,000 of: {}", self.cut.join(", "));
         }
         s
     }
@@ -301,7 +325,12 @@ impl Rows for State {
             return String::new();
         };
         match col {
-            0 => if item.entry.on { "Yes" } else { "No" }.into(),
+            0 => match item.entry.on {
+                Some(true) => "Yes",
+                Some(false) => "No",
+                None => "Unknown",
+            }
+            .into(),
             1 => item.entry.place.label().into(),
             2 => item.entry.name.clone(),
             3 => item
@@ -329,7 +358,11 @@ impl Rows for State {
         let mut s = format!(
             "{}, {}, {}",
             item.entry.name,
-            if item.entry.on { "on" } else { "off" },
+            match item.entry.on {
+                Some(true) => "on",
+                Some(false) => "off",
+                None => "not known to be on or off",
+            },
             item.entry.place.means()
         );
         for part in [self.cell(id, 3), self.cell(id, 4)] {
@@ -351,15 +384,16 @@ impl Rows for State {
     }
 
     fn dim(&self, id: usize) -> bool {
-        self.item(id).is_some_and(|i| !i.entry.on)
+        self.item(id).is_some_and(|i| i.entry.on == Some(false))
     }
 
     fn note(&self, id: usize) -> Option<String> {
         let entry = &self.item(id)?.entry;
-        Some(if entry.on {
-            entry.place.means().into()
-        } else {
-            format!("{}, but is switched off", entry.place.means())
+        let means = entry.place.means();
+        Some(match entry.on {
+            Some(true) => means.into(),
+            Some(false) => format!("{means}, but is switched off"),
+            None => format!("{means}. Windows' record of whether it is on couldn't be read"),
         })
     }
 }

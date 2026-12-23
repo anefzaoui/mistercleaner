@@ -9,8 +9,8 @@ buttons keep their distance from the right edge and the lowest one from the bott
 ## Layout
 
 - **The strip:** white, y 60 to 93, with a line under it at y 94; a line at x 256 parts the page from
-  the sub-page list. It says how many programs there are, how many are off, and what couldn't be read
-  (Tahoma 12 px).
+  the sub-page list. It says how many entries there are, how many are off, whose they are, and what
+  couldn't be read (Tahoma 12 px).
 - **The frame:** x 267 to 868, y 103 to 616, one pixel wide.
 - **The tabs:** y 104 to 139, at x 268, 418, 566 and 714 (150, 148, 148 and 154 wide), with a line
   under them at y 140. Their labels are centred 148 px apart, from x 344. The one in front is white with a 2 px line on top.
@@ -33,12 +33,17 @@ under the rows, the Left and Right keys, or the wheel with Shift. The table is
 | `Startup Common` | the Startup folder for everyone |
 
 - **Enabled** is Windows' own record, the one Task Manager and Settings write. Windows 7 has none:
-  what its System Configuration took out is listed as off.
+  what its System Configuration took out is listed as off. When the record can't be read, the entry
+  says "Unknown".
 - **Publisher** is the company the file names. It isn't a check of the file's signature.
 - **File** is the command as written, or where a shortcut leads. When there is nothing to tell about
-  the file it says why first: not found, on another computer, kept online only.
-- The account is the one Mister Cleaner runs as.
-- A path on another computer is never opened, not for its icon either.
+  the file it says why first: not found, a folder, couldn't be read, not on this PC's drives, kept
+  online only. "File not found" stands only where Windows says that nothing is there.
+- **The icon** is the shortcut's own when it has one, as Explorer shows it, else the program's.
+- The account is the one Mister Cleaner runs as; the strip names it.
+- Every path is judged right before it is opened: one on another computer isn't opened, not for its
+  icon either.
+- At most 5,000 entries of one place are read; the strip says when there are more.
 - Not listed: programs started by a policy, `RunOnceEx`, Winlogon's values, and the start switches of
   Store apps.
 
