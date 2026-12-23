@@ -274,7 +274,7 @@ and journalled with its old value, and can be undone where the table below names
 | Change | Old state kept | Undo |
 |---|---|---|
 | `SetValue`, `DeleteValue` (registry) | the value's raw type and bytes, or "missing"; the keys a write created | exact: the bytes written back, created keys removed again when empty |
-| `DeleteKey` | the whole key, exported (values, subkeys, SDDL) to the holding area, with a hash | exact: imported back |
+| `DeleteKey` | the whole key, exported (values, subkeys, SDDL) to the holding area, with a hash; it goes only if that is still what the preview saw, looked at when it is saved and again right before | exact: imported back |
 | `Remove` (file or folder), `RemoveEmptyFolder` | kind, size, write time; the item itself in the holding area | exact until the holding area is purged: moved back |
 | `Truncate` (empty a file in place) | size, write time; a copy of the content in the holding area | exact until purged: the copy written back into the same file |
 | `ServiceStart` | the start type (delayed included) | exact |
@@ -344,7 +344,8 @@ moves files, a purge deletes them), so a folder any program could write would le
 `System::secure_dir` creates it owned by Administrators with a protected DACL (SYSTEM and
 Administrators only) and refuses one that others can write, or that has a folder others can write,
 or a junction, anywhere between it and `%ProgramData%`; the engine doesn't open then
-(`EngineError::Insecure`). It keeps the folder and its parents open while the engine lives, so none
+(`EngineError::Insecure`). While another program has something in it open, so that this can't be told, it
+doesn't open either, but says so (`EngineError::InUse`: a later try can work). It keeps the folder and its parents open while the engine lives, so none
 can be swapped while it works. The export hash catches damage, not forgery: the DACL does that.
 
 **The journal** (`journal.jsonl`): one record per line, only appended, every write flushed
@@ -362,6 +363,10 @@ that couldn't be locked down (`lock`). Times are milliseconds since 1970. A fiel
 version doesn't know is ignored, so one that changes what may be undone or deleted needs a new
 format.
 
+**Reading it.** Opening reads one line at a time and gives each record to the batches in memory before
+the next: the file and its lines are never in memory whole. Only a repair and `Engine::compact` keep them, as they write
+them again.
+
 **A damaged journal.** Part of a line at the end, without its line end, is what a cut write leaves: it is
 saved in `journal.cut-<n>.txt` and taken off when the journal is opened. Anything else that doesn't
 read, a line missing or there twice is damage, and so are zero bytes, which a power cut can leave in
@@ -372,7 +377,9 @@ line about a change may be lost, each is looked at again: a file found in the ho
 held, whatever the lines say. Nothing is deleted by that, not even what a purge was about to delete.
 A batch whose first line was lost has no account, and what it changed goes back only when the person
 says that it is theirs (`force`), but never an account's own registry (`HKCU`). A held item whose own line was lost is listed by
-`Engine::stray_items`: where it was isn't known any more. `journal::set_aside` still moves a journal
+`Engine::stray_items`: where it was isn't known any more. The repair is a line of the journal itself:
+`Recovery::damage` tells it at every start until the person has seen it (`Engine::damage_seen`), also when
+the app ended right after the repair. `journal::set_aside` still moves a journal
 aside, untouched, so that a new one can start.
 
 `Engine::compact` rewrites the journal (beside it, flushed, then one rename) without the batches
@@ -429,7 +436,8 @@ moves (a program can have only one of those open); it is moved, locked, and its 
 A file whose streams can't be listed or opened stays. A program can also close a file and keep it mapped
 in its memory: one that can write there keeps the file where it is, one that only reads doesn't (it goes
 on reading what it had). A program that opens its file anew for each write, and has it closed at that
-moment, isn't seen; nor is one that has a stream open only for its attributes. A folder
+moment, isn't seen; nor is one that has a stream open only for its attributes, or makes a new stream between
+the list and the move. A folder
 to clean and what a tweak removes are still moved in three steps, each checked against the file id.
 
 Only what is on the holding area's volume is taken: a move there is a
@@ -454,6 +462,9 @@ target. Every file or folder change is checked in the preview and again right be
 untouched, when:
 
 - a part of its path, or of its declared root, is `.` or `..` (never resolved by text);
+- a part of its path ends with a dot or a space: Windows drops them, so `a.tmp.` would send `a.tmp`
+  beside it away. By its `\\?\` path the very file goes (only the preview refuses it: an undo of what an
+  older journal has goes on);
 - a junction, symbolic link or mount point is anywhere on its path, the target included
   (`System::link_on_path`, each part opened without following it);
 - it is, is inside, or holds the engine's folder or a folder given in `Config` (the data folder:
@@ -659,6 +670,7 @@ The app's own files:
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
 | `win32/apps.rs` | part of `win32.rs`'s module, in a file of its own: this account's Store apps (#30), from WinRT's `PackageManager`, only read. Its factory is looked up in combase.dll at run time, so that the app still starts on Windows 7, which has no WinRT: windows-rs's own constructors would import it |
 | `win32/own.rs` | part of `win32.rs`'s module, in a file of its own: the one way the app starts its own helpers (#124), and its tests |
+| `own_places.rs` | this copy's own places and the fixed ones every copy shares, one list for Analyze and the change engine (#19) |
 | `win32/admin_home.rs` | part of `win32.rs`'s module, in a file of its own: the administrators' folder (#177), and its tests |
 
 Outside `win32.rs` (with the files in `win32/`, parts of its module) the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
@@ -790,7 +802,8 @@ and gets with Run Cleaner:
 today. A set on another volume is refused whole in the preview, as any file there is, and the page
 says that it is on another drive: never copied over and then deleted, since a copy cut short is
 neither here nor there. With a holding folder on each volume (planned) nothing in the steps above
-changes. A set can't lie on two volumes, all its files being in one folder.
+changes. A set can't lie on two volumes: its files are
+in one folder, or in folders side by side, and no link is followed.
 
 **A full drive.** A rename copies nothing, so a set needs no room for its size. The journal does
 need room, on the engine's own drive: when the intents can't be written, nothing has moved, and the
@@ -799,23 +812,48 @@ batch stops with "the drive is full". When a rename fails because the holding fo
 can't be written after its move, the engine stops, and 3 settles the set at the next start. The
 page must not promise free space for what is only held: it comes with the purge.
 
-**A SQLite database** is a file with one or more side files beside it, which have its name and
+**Which files are a set** is told by `mcl_cleaners::sets::group`, which only reads. It gets the files
+that all ticked items list, and what has to stay (excluded, too recent, Mister Cleaner's own), and
+gives back sets, single files, and files that stay with the reason. A file's first bytes decide, not
+its name alone: `SQLite format 3` and a zero byte, `regf`, or `0x89abcdef` at byte 4 (ESE). It
+opens a file only when it has a side file's name beside it, lies in a browser's profile or beside ESE
+logs, or has a size a database can have (whole 512 bytes), and never one that is only in the cloud.
+A file that has a side file's name beside it and doesn't start like a database may still be one
+(encrypted, or empty): if all of them are listed they go together, else all stay. Where the main file can't be read or is only in the cloud, all stay,
+and so does a file by itself that can't be read.
+
+**Not while the browser is open.** A browser opens some databases only when a website needs them, so
+that nobody has a file open proves nothing. A set inside a browser's profile names the profile's
+lock file, and stays while it is held or can't be judged: Firefox's `parent.lock`, which stays on
+disk and can't be opened while Firefox runs, and Chromium's `lockfile`, there only while it runs. It
+has to be looked at again right before the move. The lock files themselves always stay.
+
+Where a lock file can't tell, the set stays:
+
+- A program built on Chromium may never make a `lockfile`. That none is there means closed only in a
+  folder named `User Data`, where Chrome's own code makes one; elsewhere (a folder with a `Local
+  State`, or a profile with `Preferences` and nothing known above it) it says nothing.
+- Firefox's folder under `Local` has no lock file: the one of the same profile under `Roaming`
+  counts. Any set below a folder named `Profiles` stays when neither place has a `parent.lock`.
+- IndexedDB, `Service Worker`, `File System` and a website's folder in Firefox are only a browser's:
+  they stay when there is no lock file at all.
+
+**A SQLite database** starts with `SQLite format 3` and a zero byte. It may have side files beside
+it, which have its name and
 `-journal`, `-wal`, `-shm` or `-mj` and more after it (`a.db-mj5C2E1A90F`). A journal holds what to
 put back after a crash in the middle of a write, a `-wal` the newest changes, which aren't in the
 database yet, a `-shm` is an index of the `-wal`, and an `-mj` file ties together the journals of
-databases written in one go. A database without side files is like any other file, but for the
-opening without sharing.
+databases written in one go. A database without side files is a set of one: its browser's lock file
+counts for it too. A `1.sqlite` with a folder `1.files` beside it (Firefox's IndexedDB, its large
+values) stays, unless the whole website's folder goes (below).
 
 1. The database is listed: it and every side file there is, listed or not, are the set, in this
    order: the database, `-journal`, `-wal`, `-shm`, `-mj*`. The preview counts them all with their
    database. An exclude, the age limit or a refusal that keeps one side file keeps the set.
 2. An `-mj*` file that isn't empty keeps the set: a crash left it, and other databases, in other
    folders maybe, need it to put themselves right.
-3. Only side files are listed and the database is there: the database stays. A `-journal`, `-wal`
-   or `-mj*` goes only when it is empty (0 bytes), and one that isn't stays: a crash left it, and the
-   program needs it at its next start. A `-shm` goes only when there is no `-wal` or the `-wal`
-   goes. For each of these, the `-shm` without a `-wal` too, the database must open for this run
-   alone, and is held open until the side file has moved: a running program may be about to use it.
+3. Only side files are listed and the database is there: all stay, empty ones too. An empty one frees
+   nothing, and a running program may be about to use it.
 4. The database is already gone: its side files hold changes to nothing. Each listed one goes like
    any other file, opened as in the set's step 1; one that isn't listed stays, and so does an `-mj*`
    that isn't empty. "Gone" is only the answer "not found" for the database's **own name**, opened
@@ -834,20 +872,32 @@ the newest changes, as a `-wal` does. `LOG` and `LOG.old` are real logs and go l
 2. `LOCK` is opened first, without sharing, and held until the whole set has moved, so no program
    can start on the database meanwhile. That it exists says nothing: it stays on disk after the
    program closed. Any failure to open it leaves the set.
-3. A missing `LOCK` (a copied folder, or half a database) is created, without sharing and never
-   over one that appears at that moment (`CREATE_NEW`), and held the same way; it is no part of
-   the set and goes when its handle is closed (`FILE_FLAG_DELETE_ON_CLOSE`), whatever became of
-   the set. If it can't be created, the set is left.
+3. Without a `LOCK` (a copied folder, or half a database) the set stays: nothing would keep a
+   program out.
 4. The order: `CURRENT` first, then the numbered logs, then `MANIFEST-*`, the tables and the rest,
    `LOCK` last. Without `CURRENT` the program starts a new database, and it would read numbered
    logs left from the old one into it: if the PC stops halfway and the program starts before
    Mister Cleaner, as little as possible is there to be mixed up.
    Going back (an undo, a crash, a move that failed) is this order backwards: `LOCK` comes back
    first and is held, without sharing, until `CURRENT` is back, so no program can start on half a
-   database. When the set had no `LOCK`, one is created and held as in 3. A `LOCK` that can't be
-   held leaves everything where it is.
+   database. A `LOCK` that can't be held leaves everything where it is.
 5. No `CURRENT` and no `MANIFEST-*`: there is no database (any more). `*.ldb`, `LOCK` and numbered
    logs go like other files.
+
+**Folders that are one set with everything in them.** One file not listed, excluded or read-only, or
+a link inside, keeps them all:
+
+- `<site>.indexeddb.leveldb` and `<site>.indexeddb.blob` beside it, Chromium's IndexedDB of one
+  website: the second holds the large values that the first names.
+- The folder with a `.metadata-v2` in Firefox's `storage`, or any folder in the `default`,
+  `permanent`, `temporary` or `private` of a profile's `storage`: all that it keeps for one website.
+- `Service Worker` anywhere (Qt's browser part has no `Local State`), and `File System` below a
+  `Local State` or in `User Data`. How their parts depend on each other isn't documented: this is caution.
+
+**An ESE database** (Windows' own kind, `WebCacheV01.dat`) and its logs, checkpoint and flush map
+stay: only one that was closed cleanly may be moved, and one row of logs can belong to several
+databases. A folder is known to hold one by a `.jrs`, `.jtx`, `.jcp` or `.jfm` file, or by a `.chk`
+with a `.log` of the same name.
 
 **A registry hive** is a file that starts with the four letters `regf`, whatever its name:
 `settings.dat`, `NTUSER.DAT`, `Amcache.hve` or Visual Studio's `privateregistry.bin`, but not a
@@ -887,11 +937,9 @@ every case with "gone" is undone in the test, after which all is as before):
 | `a.db`, `a.db-wal` on another volume | both | both there, refused in the preview |
 | `a.db`, `a.db-wal` | both, the journal can't be written | both there |
 | `a.db`, `a.db-journal` with something in it | `*-journal` | both there |
-| `a.db`, `a.db-journal` of 0 bytes | `*-journal` | only `a.db` there |
-| `a.db`, `a.db-journal` of 0 bytes | `*-journal`, `a.db` held | both there |
+| `a.db`, `a.db-journal` of 0 bytes | `*-journal` | both there |
 | `a.db`, `a.db-wal` with something in it, `a.db-shm` | `*-shm` | all there |
-| `a.db`, `a.db-shm` | `*-shm` | only `a.db` there |
-| `a.db`, `a.db-shm` | `*-shm`, `a.db` held | both there |
+| `a.db`, `a.db-shm` | `*-shm` | both there |
 | `a.db`, `a.db-mj5C2E1A90F` of 0 bytes | `a.db` | both gone |
 | `a.db`, `a.db-mj5C2E1A90F` with something in it | `a.db` | both there |
 | `a.db-journal` with something in it, no `a.db` | `*-journal` | gone |
@@ -904,8 +952,7 @@ every case with "gone" is undone in the test, after which all is as before):
 | LevelDB folder | `*.log` | all there |
 | LevelDB folder, `LOCK` held | all its files | all there |
 | LevelDB folder, `000005.ldb` held | all its files | all there |
-| LevelDB folder without `LOCK` | all its files | all gone, no `LOCK` left |
-| LevelDB folder without `LOCK`, `000005.ldb` held | all its files | all there, no `LOCK` left |
+| LevelDB folder without `LOCK` | all its files | all there |
 | LevelDB folder of 300 files | all its files | all gone, one chunk, one set id |
 | LevelDB folder of 300 files | all its files, a crash after the 260th move | all there after the next start |
 | LevelDB folder gone, then a new `000001.log` made | undo | only the new one there, the set still held |
@@ -916,6 +963,16 @@ every case with "gone" is undone in the test, after which all is as before):
 | `settings.dat`, `settings.dat.LOG1` | `settings.dat` | both gone |
 | `settings.dat`, `settings.dat.LOG1` of 0 bytes, `app.log1` | `*.log*` | only `app.log1` gone |
 | `settings.dat.LOG1`, no `settings.dat` | `*.log*` | gone |
+| `notes`, `notes-journal`, neither starts like a database | both | both gone |
+| `notes`, `notes-journal`, neither starts like a database | either alone | both there |
+| `a.db` encrypted or empty, `a.db-wal` | `a.db` | both there |
+| `a.db` or `settings.dat` that can't be read, a side file | any | all there |
+| `cookies.sqlite`, `parent.lock` held | `cookies.sqlite` | both there |
+| `Cookies` below a `Local State`, no `lockfile`, not in `User Data` | `Cookies` | there |
+| a database in Firefox's folder under `Local`, `parent.lock` under `Roaming` held | the database | there |
+| `X.indexeddb.leveldb`, `X.indexeddb.blob` | one of the two folders | all there |
+| a website's folder in Firefox | all but one file | all there |
+| `WebCacheV01.dat`, `V01.log`, `V01.chk` | the whole folder | all there |
 | `foo.dat` that doesn't start with `regf`, `foo.dat.log` | `foo.dat` | only `foo.dat` gone |
 | `foo.dat` that doesn't start with `regf`, `foo.dat.log` | `*.log*` | only `foo.dat.log` gone |
 | `foo.dat` denied, `foo.dat.LOG1` | the whole folder | both there |
@@ -1048,10 +1105,15 @@ so instead.
 by the definitions. `analyze` takes them as an argument of their own, `OwnFolders`, which can't be
 made without the program's folder and has no default; a folder that isn't a full path, or that
 passes through a link that can't be followed, refuses the whole analysis (`NotProtected`) rather than
-leaving it unprotected, and the page shows which folder and why. The app hands over (`account.rs` `own_folders`) its program's folder, the
-data folder, the administrators' folders (the earlier ones too), the places used when the data
-folder can't be written, and the folder of a log that had to go elsewhere. What makes the comparison
-hold:
+leaving it unprotected, and the page shows which folder and why. The app hands over one list
+(`own_places.rs`), which the change engine takes too as the paths it never touches, checked again
+right before each file goes: the program's folder; the data folder, a portable copy's beside the
+program, and the fixed places in the profile that an installed copy uses; the administrators'
+folders (the earlier ones too); the change engine's folder for the person's own changes; the places
+used when the data folder can't be written; and the folder of a log that had to go elsewhere. A place
+that can't be told is an error, never a shorter list. When the names of the administrators' folders
+can't be read, the whole `%ProgramData%` is on the list. A second copy's folder somewhere else, such
+as a portable one's, isn't on it: nothing tells this copy where it is. What makes the comparison hold:
 
 - each own folder counts as it was given and by its real path. One that can't say its real path
   keeps its name under the real path of the nearest folder above it that can: it isn't there yet,

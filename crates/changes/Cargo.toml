@@ -1,6 +1,6 @@
 [package]
 name = "mcl-changes"
-description = "Mister Cleaner's change engine: preview, restore point, journal and exact undo of every system change"
+description = "Mister Cleaner's change engine: preview, restore point, journal, and an exact undo wherever there can be one"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

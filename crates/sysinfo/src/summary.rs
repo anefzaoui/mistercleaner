@@ -409,6 +409,7 @@ pub fn page(b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> Page {
     Page {
         id: "summary".into(),
         title: "Summary".into(),
+        note: None,
         sections,
     }
 }
@@ -427,6 +428,7 @@ pub fn interim_page(id: &str, b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> P
     Page {
         id: id.into(),
         title: title.to_string(),
+        note: None,
         sections: vec![s],
     }
 }

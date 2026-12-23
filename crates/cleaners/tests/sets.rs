@@ -1,0 +1,827 @@
+//! Which listed files are one database (docs/ARCHITECTURE.md). Every file is made up in a
+//! temporary folder; no browser and no real profile is looked at.
+#![cfg(windows)]
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use mcl_cleaners::sets::{Contents, Group, Head, Kind, Lock, Set, Why, group};
+use mcl_cleaners::{Definitions, Env, MemoryRegistry, Options, OwnFolders, Target};
+
+const SQLITE: &[u8] = b"SQLite format 3\0";
+const REGF: &[u8] = b"regf\0\0\0\0";
+const ESE: &[u8] = &[1, 2, 3, 4, 0xef, 0xcd, 0xab, 0x89, 0, 0, 0, 0];
+
+struct Place {
+    dir: tempfile::TempDir,
+    denied: BTreeSet<PathBuf>,
+    cloud: BTreeSet<PathBuf>,
+    held: BTreeSet<PathBuf>,
+    unknown: BTreeSet<PathBuf>,
+    keep: BTreeSet<PathBuf>,
+    asked: Mutex<Vec<PathBuf>>,
+}
+
+impl Contents for Place {
+    fn head(&self, path: &Path, len: usize) -> Head {
+        self.asked.lock().unwrap().push(path.to_path_buf());
+        if self.denied.contains(path) {
+            return Head::Unreadable;
+        }
+        if self.cloud.contains(path) {
+            return Head::CloudOnly;
+        }
+        match fs::read(path) {
+            Ok(b) => Head::Bytes(b[..b.len().min(len)].to_vec()),
+            Err(_) => Head::NotThere,
+        }
+    }
+    fn lock(&self, path: &Path) -> Lock {
+        if self.unknown.contains(path) {
+            Lock::Unknown
+        } else if self.held.contains(path) {
+            Lock::Held
+        } else if path.exists() {
+            Lock::Free
+        } else {
+            Lock::NotThere
+        }
+    }
+}
+
+impl Place {
+    /// Makes files: `name`, or `name=sqlite|regf|ese|empty`. Any other holds the text "data".
+    fn new(files: &[&str]) -> Place {
+        let place = Place {
+            dir: tempfile::tempdir().unwrap(),
+            denied: BTreeSet::new(),
+            cloud: BTreeSet::new(),
+            held: BTreeSet::new(),
+            unknown: BTreeSet::new(),
+            keep: BTreeSet::new(),
+            asked: Mutex::new(Vec::new()),
+        };
+        for f in files {
+            let (name, what) = f.split_once('=').unwrap_or((f, ""));
+            let path = place.at(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let start: &[u8] = match what {
+                "sqlite" => SQLITE,
+                "regf" => REGF,
+                "ese" => ESE,
+                "empty" => b"",
+                _ => b"data",
+            };
+            let mut bytes = start.to_vec();
+            if matches!(what, "sqlite" | "ese") {
+                bytes.resize(4096, 0);
+            }
+            fs::write(path, bytes).unwrap();
+        }
+        place
+    }
+    fn at(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+    fn name(&self, path: &Path) -> String {
+        let rest = path.strip_prefix(self.dir.path()).unwrap();
+        rest.to_string_lossy().into_owned()
+    }
+    fn groups(&self, listed: &[&str]) -> Vec<Group> {
+        let listed: Vec<PathBuf> = listed.iter().map(|n| self.at(n)).collect();
+        let groups = group(&listed, &|p| self.keep.contains(p), self);
+        // Whatever comes out, each listed file is there exactly once.
+        let mut out: Vec<&PathBuf> = groups
+            .iter()
+            .flat_map(|g| match g {
+                Group::Set(s) => s.files.iter().filter(|f| !s.added.contains(f)).collect(),
+                Group::Single(p) => vec![p],
+                Group::Stays { files, .. } => files.iter().collect::<Vec<_>>(),
+            })
+            .collect();
+        out.sort();
+        let mut want: Vec<&PathBuf> = listed.iter().collect();
+        want.sort();
+        assert_eq!(out, want, "each listed file once");
+        groups
+    }
+    /// The groups as text, sorted: `set a b`, `one a`, `stay a: Why`.
+    fn told(&self, listed: &[&str]) -> Vec<String> {
+        let names = |f: &[PathBuf]| f.iter().map(|p| self.name(p)).collect::<Vec<_>>().join(" ");
+        let mut out: Vec<String> = self
+            .groups(listed)
+            .iter()
+            .map(|g| match g {
+                Group::Set(s) => format!("set {}", names(&s.files)),
+                Group::Single(p) => format!("one {}", self.name(p)),
+                Group::Stays { files, why } => format!("stay {}: {why:?}", names(files)),
+            })
+            .collect();
+        out.sort();
+        out
+    }
+    fn only_set(&self, listed: &[&str]) -> Set {
+        match self.groups(listed).as_slice() {
+            [Group::Set(s)] => s.clone(),
+            other => panic!("not one set: {other:?}"),
+        }
+    }
+}
+
+/// Files, what is listed, what comes out.
+type Row = (
+    &'static [&'static str],
+    &'static [&'static str],
+    &'static [&'static str],
+);
+
+fn check(rows: &[Row]) {
+    let mut wrong = Vec::new();
+    for (files, listed, want) in rows {
+        let got = Place::new(files).told(listed);
+        if got != *want {
+            wrong.push(format!(
+                "{files:?}, listed {listed:?}\n  want {want:?}\n  got  {got:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn an_sqlite_database_goes_with_its_side_files_or_stays() {
+    check(&[
+        (&["a.db=sqlite"], &["a.db"], &["set a.db"]),
+        (
+            &["a.db=sqlite", "a.db-wal"],
+            &["a.db"],
+            &["set a.db a.db-wal"],
+        ),
+        (
+            &[
+                "a.db=sqlite",
+                "a.db-shm",
+                "a.db-wal",
+                "a.db-journal",
+                "a.db-mj5C2E1A90F=empty",
+            ],
+            &["a.db-wal", "a.db"],
+            &["set a.db a.db-journal a.db-wal a.db-shm a.db-mj5C2E1A90F"],
+        ),
+        (
+            &["A.db=sqlite", "a.DB-WAL"],
+            &["A.db"],
+            &["set A.db a.DB-WAL"],
+        ),
+        // Side files alone never go while the database is there, empty or not.
+        (
+            &["a.db=sqlite", "a.db-journal"],
+            &["a.db-journal"],
+            &["stay a.db-journal: Part"],
+        ),
+        (
+            &["a.db=sqlite", "a.db-journal=empty"],
+            &["a.db-journal"],
+            &["stay a.db-journal: Part"],
+        ),
+        (
+            &["a.db=sqlite", "a.db-wal", "a.db-shm"],
+            &["a.db-shm"],
+            &["stay a.db-shm: Part"],
+        ),
+        (
+            &["a.db=sqlite", "a.db-shm"],
+            &["a.db-shm"],
+            &["stay a.db-shm: Part"],
+        ),
+        // A crash left it, and other databases may need it.
+        (
+            &["a.db=sqlite", "a.db-mj5C2E1A90F"],
+            &["a.db"],
+            &["stay a.db: Unfinished"],
+        ),
+        // The database is gone: what is listed goes, except what others may need.
+        (&["a.db-journal"], &["a.db-journal"], &["one a.db-journal"]),
+        (
+            &["a.db-mj5C2E1A90F"],
+            &["a.db-mj5C2E1A90F"],
+            &["stay a.db-mj5C2E1A90F: Unfinished"],
+        ),
+        (
+            &["a.db-mj5C2E1A90F=empty"],
+            &["a.db-mj5C2E1A90F"],
+            &["one a.db-mj5C2E1A90F"],
+        ),
+        // A folder of that name is no database.
+        (&[r"a\x", "a-journal"], &["a-journal"], &["one a-journal"]),
+        (
+            &["b-mjx.txt", "b=sqlite"],
+            &["b-mjx.txt"],
+            &["one b-mjx.txt"],
+        ),
+    ]);
+}
+
+#[test]
+fn files_only_named_like_a_database_go_together_or_stay() {
+    check(&[
+        (
+            &["notes", "notes-journal"],
+            &["notes", "notes-journal"],
+            &["set notes notes-journal"],
+        ),
+        (
+            &["notes", "notes-journal"],
+            &["notes"],
+            &["stay notes: Part"],
+        ),
+        (
+            &["notes", "notes-journal"],
+            &["notes-journal"],
+            &["stay notes-journal: Part"],
+        ),
+        // Encrypted: it doesn't start like one.
+        (&["a.db", "a.db-wal"], &["a.db"], &["stay a.db: Part"]),
+        (&["a.db=empty", "a.db-wal"], &["a.db"], &["stay a.db: Part"]),
+        (
+            &["a.db=empty", "a.db-wal"],
+            &["a.db", "a.db-wal"],
+            &["set a.db a.db-wal"],
+        ),
+    ]);
+    let p = Place::new(&["notes", "notes-journal"]);
+    assert_eq!(p.only_set(&["notes", "notes-journal"]).kind, Kind::Unsure);
+}
+
+const LEVEL: &[&str] = &[
+    r"l\CURRENT",
+    r"l\LOCK",
+    r"l\MANIFEST-000001",
+    r"l\000003.log",
+    r"l\000005.ldb",
+    r"l\LOG",
+    r"l\LOG.old",
+];
+
+#[test]
+fn a_leveldb_folder_goes_whole_or_stays() {
+    check(&[
+        (
+            LEVEL,
+            LEVEL,
+            &[
+                r"one l\LOG",
+                r"one l\LOG.old",
+                r"set l\CURRENT l\000003.log l\MANIFEST-000001 l\000005.ldb l\LOCK",
+            ],
+        ),
+        (
+            LEVEL,
+            &[
+                r"l\CURRENT",
+                r"l\LOCK",
+                r"l\MANIFEST-000001",
+                r"l\000005.ldb",
+            ],
+            &[r"stay l\000005.ldb l\CURRENT l\LOCK l\MANIFEST-000001: Part"],
+        ),
+        (LEVEL, &[r"l\000003.log"], &[r"stay l\000003.log: Part"]),
+        // Without LOCK nobody can be kept out.
+        (
+            &[r"l\CURRENT", r"l\MANIFEST-000001"],
+            &[r"l\CURRENT", r"l\MANIFEST-000001"],
+            &[r"stay l\CURRENT l\MANIFEST-000001: NoLock"],
+        ),
+        // No database (any more).
+        (
+            &[r"l\000003.log", r"l\LOCK"],
+            &[r"l\000003.log", r"l\LOCK"],
+            &[r"one l\000003.log", r"one l\LOCK"],
+        ),
+        // Another program's log beside it is no part of it.
+        (LEVEL, &[r"l\LOG"], &[r"one l\LOG"]),
+    ]);
+}
+
+#[test]
+fn a_leveldb_folder_of_300_files_is_one_set() {
+    let mut files: Vec<String> = (0..297).map(|n| format!(r"l\{n:06}.ldb")).collect();
+    files.extend([
+        r"l\CURRENT".into(),
+        r"l\LOCK".into(),
+        r"l\MANIFEST-1".into(),
+    ]);
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    let set = Place::new(&files).only_set(&files);
+    assert_eq!((set.kind, set.files.len()), (Kind::LevelDb, 300));
+}
+
+#[test]
+fn a_hive_goes_with_its_logs_or_stays() {
+    const BLF: &str = "settings.dat{016888bd-6c6f-11de-8d1d-001e0bcde3ec}.TM.blf";
+    const REG: &str = "settings.dat{016888bd-6c6f-11de-8d1d-001e0bcde3ec}.TMContainer00000000000000000001.regtrans-ms";
+    let p = Place::new(&[
+        "settings.dat=regf",
+        "settings.dat.LOG1",
+        "settings.dat.LOG2=empty",
+        BLF,
+        REG,
+    ]);
+    let set = p.only_set(&["settings.dat"]);
+    assert_eq!(
+        (set.kind, set.files.len(), set.added.len()),
+        (Kind::Hive, 5, 4)
+    );
+    assert_eq!(p.name(&set.files[0]), "settings.dat");
+    check(&[
+        (
+            &["settings.dat=regf", "settings.dat.LOG1=empty", "app.log1"],
+            &["settings.dat.LOG1", "app.log1"],
+            &["one app.log1", "stay settings.dat.LOG1: Part"],
+        ),
+        (
+            &["settings.dat.LOG1"],
+            &["settings.dat.LOG1"],
+            &["one settings.dat.LOG1"],
+        ),
+        (&["foo.dat", "foo.dat.log"], &["foo.dat"], &["one foo.dat"]),
+        (
+            &["foo.dat", "foo.dat.log"],
+            &["foo.dat.log"],
+            &["one foo.dat.log"],
+        ),
+        (
+            &["foo.dat", "foo.dat.log"],
+            &["foo.dat", "foo.dat.log"],
+            &["one foo.dat", "one foo.dat.log"],
+        ),
+        (&[r"app\x", "app.log"], &["app.log"], &["one app.log"]),
+    ]);
+}
+
+#[test]
+fn what_cant_be_read_stays() {
+    for (main, side) in [("a.db", "a.db-wal"), ("s.dat", "s.dat.LOG1")] {
+        for listed in [vec![main], vec![side], vec![main, side]] {
+            let mut p = Place::new(&[main, side]);
+            p.denied.insert(p.at(main));
+            assert_eq!(
+                p.told(&listed),
+                [format!("stay {}: Unreadable", listed.join(" "))]
+            );
+            let mut p = Place::new(&[main, side]);
+            p.cloud.insert(p.at(main));
+            assert_eq!(
+                p.told(&listed),
+                [format!("stay {}: CloudOnly", listed.join(" "))]
+            );
+        }
+    }
+}
+
+#[test]
+fn one_excluded_or_read_only_file_keeps_the_set() {
+    let mut p = Place::new(&["a.db=sqlite", "a.db-wal"]);
+    p.keep.insert(p.at("a.db-wal"));
+    assert_eq!(p.told(&["a.db"]), ["stay a.db: Kept"]);
+
+    let p = Place::new(&["a.db=sqlite", "a.db-wal"]);
+    let wal = p.at("a.db-wal");
+    let mut rights = fs::metadata(&wal).unwrap().permissions();
+    rights.set_readonly(true);
+    fs::set_permissions(&wal, rights.clone()).unwrap();
+    assert_eq!(
+        p.told(&["a.db", "a.db-wal"]),
+        ["stay a.db a.db-wal: ReadOnly"]
+    );
+    #[allow(clippy::permissions_set_readonly_false)]
+    rights.set_readonly(false);
+    fs::set_permissions(&wal, rights).unwrap();
+}
+
+#[test]
+fn chromiums_indexeddb_is_two_folders_and_one_set() {
+    let l = r"User Data\Default\IndexedDB\https_a.example_0.indexeddb.leveldb";
+    let b = r"User Data\Default\IndexedDB\https_a.example_0.indexeddb.blob";
+    let files = [
+        format!(r"{l}\CURRENT"),
+        format!(r"{l}\LOCK"),
+        format!(r"{l}\MANIFEST-000001"),
+        format!(r"{l}\LOG"),
+        format!(r"{b}\1\00\2"),
+    ];
+    let all: Vec<&str> = files.iter().map(String::as_str).collect();
+    let p = Place::new(&all);
+    let set = p.only_set(&all);
+    assert_eq!((set.kind, set.files.len()), (Kind::IndexedDb, 5));
+    assert_eq!(p.name(&set.files[0]), files[0]);
+    assert_eq!(p.name(&set.files[4]), files[1], "LOCK goes last");
+    // Either folder alone stays.
+    assert_eq!(p.told(&all[4..]), [format!("stay {}: Part", files[4])]);
+    assert!(p.told(&all[..4])[0].ends_with(": Part"));
+}
+
+#[test]
+fn a_websites_folder_in_firefox_is_one_set() {
+    let s = r"p\storage\default\https+++a.example";
+    let files = [
+        format!(r"{s}\.metadata-v2"),
+        format!(r"{s}\idb\1.sqlite=sqlite"),
+        format!(r"{s}\idb\1.files\1"),
+        format!(r"{s}\ls\data.sqlite=sqlite"),
+    ];
+    let mut made: Vec<&str> = files.iter().map(String::as_str).collect();
+    made.push(r"p\parent.lock");
+    let p = Place::new(&made);
+    let all: Vec<&str> = files.iter().map(|f| f.split('=').next().unwrap()).collect();
+    let set = p.only_set(&all);
+    assert_eq!((set.kind, set.files.len()), (Kind::FirefoxSite, 4));
+    assert!(p.told(&all[1..2])[0].ends_with(": Part"));
+    // The same without the folder's mark: what the .files folder holds isn't known to go along.
+    check(&[(
+        &[r"idb\1.sqlite=sqlite", r"idb\1.files\1"],
+        &[r"idb\1.sqlite"],
+        &[r"stay idb\1.sqlite: FilesBeside"],
+    )]);
+}
+
+#[test]
+fn a_chromium_browsers_service_worker_and_file_system_are_one_set_each() {
+    for store in ["Service Worker", "File System"] {
+        let a = format!(r"User Data\Default\{store}\x\CURRENT");
+        let b = format!(r"User Data\Default\{store}\x\LOCK");
+        let c = format!(r"User Data\Default\{store}\y\00000001");
+        let p = Place::new(&[r"User Data\Local State", &a, &b, &c]);
+        assert_eq!(p.only_set(&[&a, &b, &c]).kind, Kind::ChromiumStore);
+        assert_eq!(p.told(&[&c]), [format!("stay {c}: Part")]);
+        // Elsewhere a folder of that name is any folder.
+        let p = Place::new(&[r"x\File System\1", r"x\File System\2"]);
+        assert_eq!(p.told(&[r"x\File System\1"]), [r"one x\File System\1"]);
+    }
+}
+
+#[test]
+fn an_ese_database_stays_with_its_logs() {
+    let files = [
+        "WebCacheV01.dat=ese",
+        "WebCacheV01.jfm",
+        "V01.log",
+        "V010000A.log",
+        "V01.chk",
+        "V01res00001.jrs",
+    ];
+    let p = Place::new(&files);
+    for f in files {
+        let f = f.split('=').next().unwrap();
+        assert_eq!(p.told(&[f]), [format!("stay {f}: Ese")]);
+    }
+    check(&[
+        (&["x.edb=ese"], &["x.edb"], &["stay x.edb: Ese"]),
+        // Pieces chkdsk found, and a log beside them.
+        (
+            &["FILE0000.CHK", "app.log"],
+            &["FILE0000.CHK", "app.log"],
+            &["one FILE0000.CHK", "one app.log"],
+        ),
+        (
+            &["edb.chk", "edb.log", "install.log"],
+            &["edb.log", "install.log"],
+            &["one install.log", "stay edb.log: Ese"],
+        ),
+    ]);
+}
+
+#[test]
+fn a_set_stays_while_its_browser_is_open() {
+    let fx = [r"p\parent.lock", r"p\cookies.sqlite=sqlite"];
+    let cr = [
+        r"User Data\Local State",
+        r"User Data\Default\History=sqlite",
+    ];
+    for (files, lock, db) in [
+        (fx, r"p\parent.lock", r"p\cookies.sqlite"),
+        (cr, r"User Data\lockfile", r"User Data\Default\History"),
+    ] {
+        let mut p = Place::new(&files);
+        // Closed: it goes, and names the lock, so that the move can look again.
+        assert_eq!(p.only_set(&[db]).locks, [p.at(lock)]);
+        p.held.insert(p.at(lock));
+        assert_eq!(p.told(&[db]), [format!("stay {db}: BrowserOpen")]);
+        p.unknown.insert(p.at(lock));
+        assert_eq!(p.told(&[db]), [format!("stay {db}: BrowserUnknown")]);
+    }
+}
+
+#[test]
+fn a_set_stays_where_it_cant_be_told_whether_the_browser_is_open() {
+    const UNKNOWN: &str = "BrowserUnknown";
+    let told = |files: &[&str], db: &str| Place::new(files).told(&[db])[0].clone();
+    // A program built on Chromium may never make a `lockfile`: that there is none proves nothing.
+    for dir in ["Slack", r"App\EBWebView", "Opera Stable"] {
+        let (state, db) = (format!(r"{dir}\Local State"), format!(r"{dir}\Cookies"));
+        let made = format!("{db}=sqlite");
+        assert_eq!(told(&[&state, &made], &db), format!("stay {db}: {UNKNOWN}"));
+        // One that is there and free shows that it uses them.
+        let lock = format!(r"{dir}\lockfile");
+        assert_eq!(told(&[&state, &made, &lock], &db), format!("set {db}"));
+    }
+    // Chrome's own folder is known by its name too.
+    let p = Place::new(&[r"User Data\Default\History=sqlite"]);
+    let set = p.only_set(&[r"User Data\Default\History"]);
+    assert_eq!(set.locks, [p.at(r"User Data\lockfile")]);
+    // A Chromium profile whose folder above isn't known.
+    let db = r"x\Default\History";
+    let files = [r"x\Default\Preferences", r"x\Default\History=sqlite"];
+    assert_eq!(told(&files, db), format!("stay {db}: {UNKNOWN}"));
+    // Only a browser makes these, and there is no lock file to ask.
+    for f in [
+        r"a.indexeddb.leveldb\1.ldb",
+        r"storage\default\a\.metadata-v2",
+    ] {
+        assert_eq!(told(&[f], f), format!("stay {f}: {UNKNOWN}"));
+    }
+}
+
+#[test]
+fn firefoxs_folder_under_local_asks_the_lock_file_under_roaming() {
+    let db = r"Local\Mozilla\Firefox\Profiles\x\a.sqlite";
+    let made = format!("{db}=sqlite");
+    let lock = r"Roaming\Mozilla\Firefox\Profiles\x\parent.lock";
+    let mut p = Place::new(&[&made, lock]);
+    assert_eq!(p.only_set(&[db]).locks, [p.at(lock)]);
+    p.held.insert(p.at(lock));
+    assert_eq!(p.told(&[db]), [format!("stay {db}: BrowserOpen")]);
+    let p = Place::new(&[&made]);
+    assert_eq!(p.told(&[db]), [format!("stay {db}: BrowserUnknown")]);
+}
+
+#[test]
+fn a_database_of_any_size_is_known_in_a_browsers_profile() {
+    let mut p = Place::new(&[r"p\parent.lock", r"p\cut.sqlite", r"p\small"]);
+    let db = p.at(r"p\cut.sqlite");
+    fs::write(&db, [SQLITE, &[0; 1000]].concat()).unwrap();
+    p.held.insert(p.at(r"p\parent.lock"));
+    let want = [r"one p\small", r"stay p\cut.sqlite: BrowserOpen"];
+    assert_eq!(p.told(&[r"p\cut.sqlite", r"p\small"]), want);
+}
+
+#[test]
+fn a_lone_file_that_cant_be_read_stays() {
+    // Windows holds its web cache open: what it is can't be read, and its logs are beside it.
+    for (files, name) in [
+        (vec!["WebCacheV01.dat", "V01.jrs"], "WebCacheV01.dat"),
+        (vec!["a=sqlite"], "a"),
+        (vec![r"p\parent.lock", r"p\a"], r"p\a"),
+    ] {
+        let mut p = Place::new(&files);
+        p.denied.insert(p.at(name));
+        assert_eq!(p.told(&[name]), [format!("stay {name}: Unreadable")]);
+        let mut p = Place::new(&files);
+        p.cloud.insert(p.at(name));
+        assert_eq!(p.told(&[name]), [format!("stay {name}: CloudOnly")]);
+    }
+}
+
+#[test]
+fn a_part_known_by_its_name_stays_whatever_its_size() {
+    check(&[(
+        &["1.sqlite", r"1.files\1"],
+        &["1.sqlite"],
+        &["stay 1.sqlite: FilesBeside"],
+    )]);
+    // An ESE database of an odd size, in a folder with its logs.
+    let p = Place::new(&["x.dat", "V01.jrs"]);
+    fs::write(p.at("x.dat"), [ESE, &[0; 1001]].concat()).unwrap();
+    assert_eq!(p.told(&["x.dat"]), ["stay x.dat: Ese"]);
+}
+
+#[test]
+fn service_worker_is_one_set_in_any_program() {
+    // Qt's browser part has no `Local State`.
+    let a = r"QtWebEngine\Default\Service Worker\CacheStorage\1";
+    let b = r"QtWebEngine\Default\Service Worker\Database\CURRENT";
+    let p = Place::new(&[a, b]);
+    assert_eq!(p.told(&[a]), [format!("stay {a}: Part")]);
+    let p = Place::new(&[a]);
+    assert_eq!(p.told(&[a]), [format!("stay {a}: BrowserUnknown")]);
+}
+
+#[test]
+fn a_websites_folder_in_firefox_is_known_by_its_place_too() {
+    for kind in ["default", "permanent", "temporary", "private"] {
+        let a = format!(r"p\storage\{kind}\https+++a.example\cache\caches.sqlite");
+        let b = format!(r"p\storage\{kind}\https+++a.example\cache\morgue\1\x.final");
+        let p = Place::new(&[r"p\parent.lock", &format!("{a}=sqlite"), &b]);
+        assert_eq!(p.told(&[&a]), [format!("stay {a}: Part")]);
+        assert_eq!(p.told(&[&b]), [format!("stay {b}: Part")]);
+        let set = p.only_set(&[&a, &b]);
+        assert_eq!((set.kind, set.files.len()), (Kind::FirefoxSite, 2));
+        assert_eq!(set.locks, [p.at(r"p\parent.lock")]);
+    }
+}
+
+#[test]
+fn a_browsers_lock_file_stays() {
+    check(&[
+        (
+            &[r"p\parent.lock"],
+            &[r"p\parent.lock"],
+            &[r"stay p\parent.lock: LockFile"],
+        ),
+        (
+            &["Local State", "lockfile"],
+            &["lockfile"],
+            &["stay lockfile: LockFile"],
+        ),
+        (&["lockfile"], &["lockfile"], &["one lockfile"]),
+    ]);
+}
+
+#[test]
+fn a_set_knows_a_file_that_came_later() {
+    let p = Place::new(&["a.db=sqlite"]);
+    let set = p.only_set(&["a.db"]);
+    assert!(set.claims(&p.at("A.DB-wal")) && set.claims(&p.at("a.db")));
+    assert!(!set.claims(&p.at("b.db-wal")) && !set.claims(&p.at(r"x\a.db-wal")));
+    let p = Place::new(LEVEL);
+    let files: Vec<&str> = LEVEL[..5].to_vec();
+    let set = p.only_set(&files);
+    assert!(set.claims(&p.at(r"l\000009.log")) && !set.claims(&p.at(r"l\LOG")));
+    let p = Place::new(&["s.dat=regf", "s.dat.LOG1"]);
+    let set = p.only_set(&["s.dat"]);
+    assert!(set.claims(&p.at("s.dat.LOG2")) && !set.claims(&p.at("s.dat.txt")));
+    let p = Place::new(&["parent.lock", r"o\.metadata-v2"]);
+    let set = p.only_set(&[r"o\.metadata-v2"]);
+    assert!(set.claims(&p.at(r"o\cache\x")) && !set.claims(&p.at(r"o2\x")));
+}
+
+#[test]
+fn few_files_are_opened_to_read_how_they_start() {
+    // A cache holds thousands of files; only one whose size fits a database is opened.
+    let p = Place::new(&["f_000001", "f_000002", "x.log", "a.db=sqlite"]);
+    p.groups(&["f_000001", "f_000002", "x.log", "a.db"]);
+    assert_eq!(*p.asked.lock().unwrap(), [p.at("a.db")]);
+}
+
+/// All offered items ticked at once on made-up profiles: whatever they list, no database comes out
+/// in part, and closed browsers' databases do go.
+#[test]
+fn no_offered_item_takes_a_part_of_a_browsers_database() {
+    let c = |b: &str| {
+        let d = format!(r"Local\{b}\User Data\Default");
+        let l = format!(r"{d}\IndexedDB\https_a.example_0.indexeddb");
+        vec![
+            format!(r"Local\{b}\User Data\Local State"),
+            format!(r"{d}\History=sqlite"),
+            format!(r"{d}\History-journal=empty"),
+            format!(r"{d}\Web Data=sqlite"),
+            format!(r"{d}\Web Data-journal=empty"),
+            format!(r"{d}\Network\Cookies=sqlite"),
+            format!(r"{d}\Network\Cookies-journal"),
+            format!(r"{d}\Local Storage\leveldb\CURRENT"),
+            format!(r"{d}\Local Storage\leveldb\LOCK"),
+            format!(r"{d}\Local Storage\leveldb\MANIFEST-000001"),
+            format!(r"{d}\Local Storage\leveldb\000003.log"),
+            format!(r"{l}.leveldb\CURRENT"),
+            format!(r"{l}.leveldb\LOCK"),
+            format!(r"{l}.leveldb\MANIFEST-000001"),
+            format!(r"{l}.blob\1\00\2"),
+        ]
+    };
+    let f = r"Roaming\Mozilla\Firefox\Profiles\x.default";
+    let mut files: Vec<String> = [c(r"Google\Chrome"), c(r"Microsoft\Edge")].concat();
+    files.extend([
+        format!(r"{f}\parent.lock"),
+        format!(r"{f}\cookies.sqlite=sqlite"),
+        format!(r"{f}\cookies.sqlite-wal"),
+        format!(r"{f}\cookies.sqlite-shm"),
+        format!(r"{f}\storage.sqlite=sqlite"),
+        format!(r"{f}\storage.sqlite-wal"),
+        format!(r"{f}\storage\default\https+++a.example\.metadata-v2"),
+        format!(r"{f}\storage\default\https+++a.example\idb\1.sqlite=sqlite"),
+        format!(r"{f}\storage\default\https+++a.example\idb\1.files\1"),
+    ]);
+    let p = Place::new(&files.iter().map(String::as_str).collect::<Vec<_>>());
+    let root = fs::canonicalize(p.dir.path()).unwrap();
+    let text = |s: &str| {
+        root.join(s)
+            .to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .to_string()
+    };
+    let env = Env::new()
+        .with("LocalAppData", text("Local"))
+        .with("AppData", text("Roaming"))
+        .with("UserProfile", text("Home"));
+    let own = OwnFolders::new(
+        &root.join("own-program"),
+        None,
+        vec![],
+        std::sync::Arc::new(OneName),
+    )
+    .unwrap();
+    let all = Definitions::load();
+    let items: Vec<_> = all.items.iter().collect();
+    let found = mcl_cleaners::analyze(
+        &items,
+        &env,
+        &MemoryRegistry::default(),
+        &own,
+        &Options::default(),
+    )
+    .unwrap();
+    let files_of = |i: &mcl_cleaners::ItemReport| -> Vec<PathBuf> {
+        i.targets
+            .iter()
+            .filter_map(|t| match t {
+                Target::File { path, .. } => Some(path.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut listed: Vec<PathBuf> = found.items.iter().flat_map(files_of).collect();
+    listed.sort();
+    listed.dedup();
+    // Each item alone, too: of what belongs together, all goes or nothing.
+    let whole = [
+        r"Google\Chrome\User Data\Default\History",
+        r"Google\Chrome\User Data\Default\Web Data",
+        r"Google\Chrome\User Data\Default\Network\Cookies",
+        r"Google\Chrome\User Data\Default\Local Storage\leveldb",
+        r"Google\Chrome\User Data\Default\IndexedDB",
+        r"Profiles\x.default\cookies.sqlite",
+        r"Profiles\x.default\storage.sqlite",
+        r"Profiles\x.default\storage\default",
+    ];
+    let mut taken = 0;
+    for item in &found.items {
+        let goes: Vec<PathBuf> = group(&files_of(item), &|_| false, &p)
+            .into_iter()
+            .flat_map(|g| match g {
+                Group::Set(s) => s.files,
+                Group::Single(one) => vec![one],
+                Group::Stays { .. } => vec![],
+            })
+            .collect();
+        for w in whole {
+            let there = files.iter().filter(|f| f.contains(w)).count();
+            let gone = goes.iter().filter(|f| f.to_string_lossy().contains(w));
+            let gone = gone.count();
+            assert!(
+                gone == 0 || gone == there,
+                "{}: {gone} of {there} of {w}",
+                item.item
+            );
+            taken += usize::from(gone > 0);
+        }
+    }
+    assert!(taken >= whole.len(), "only {taken} taken");
+    let groups = group(&listed, &|_| false, &p);
+    let mut sets = 0;
+    let mut wrong = Vec::new();
+    for g in &groups {
+        match g {
+            Group::Set(_) => sets += 1,
+            Group::Single(one) => {
+                let name = one.file_name().unwrap().to_string_lossy().to_string();
+                if name != "Local State" {
+                    wrong.push(name);
+                }
+            }
+            Group::Stays { files, why } => {
+                if !matches!(why, Why::LockFile) {
+                    wrong.push(format!("{why:?}: {files:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // Two Chromium browsers with five each, Firefox with three.
+    assert_eq!(sets, 13);
+}
+
+struct OneName;
+impl mcl_cleaners::HardLinks for OneName {
+    fn of(&self, _: &Path) -> mcl_cleaners::Links {
+        mcl_cleaners::Links::One
+    }
+}
+
+#[test]
+fn every_reason_reads_as_a_sentence_part() {
+    for why in [
+        Why::Kept,
+        Why::Part,
+        Why::Ese,
+        Why::BrowserOpen,
+        Why::NoLock,
+    ] {
+        let s = why.to_string();
+        assert!(
+            s.len() < 90 && !s.ends_with('.') && s.starts_with(char::is_lowercase),
+            "{s}"
+        );
+    }
+}

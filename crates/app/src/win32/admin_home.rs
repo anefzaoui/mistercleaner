@@ -105,9 +105,14 @@ pub fn of_this_run() -> Result<&'static AdminHome, String> {
     HOME.get_or_init(take).as_ref().map_err(Clone::clone)
 }
 
+/// The folder they are all in, `%ProgramData%` as Windows gives it.
+pub fn above() -> Result<PathBuf, String> {
+    program_data().map_err(|e| e.to_string())
+}
+
 /// Where the administrators' folders are.
 pub fn find() -> Result<Found, String> {
-    let top = program_data().map_err(|e| e.to_string())?;
+    let top = above()?;
     find_in(&top, &Record::real())
 }
 

@@ -462,7 +462,7 @@ mod tests {
         }
         match (log_elsewhere(), data) {
             (Some(log), _) => {
-                let own = crate::cleaning::account::own_folders().unwrap();
+                let own = crate::own_places::own_places().unwrap();
                 assert!(own.paths().contains(&log), "{own:?}");
                 println!("{ELSEWHERE}{}", log.display());
             }

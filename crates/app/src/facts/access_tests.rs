@@ -20,6 +20,7 @@ fn page(sections: Vec<Section>) -> Page {
     Page {
         id: "test".into(),
         title: "Test page".into(),
+        note: None,
         sections,
     }
 }
@@ -952,5 +953,37 @@ fn speed_of_a_page_with_many_facts() {
             let median = times[frames / 2];
             println!("{what}, {from} {frames} frames: median {median:.2} ms");
         }
+    }
+}
+
+/// A page of older values says so beside its title, and a reader has all of it. With the longest
+/// title and the longest age (and this font, wider than the app's) it stays clear of the check box; "Copied..." takes its place for a moment.
+#[test]
+fn the_age_of_old_values_is_beside_the_title() {
+    for seconds in [0, 59 * 60, 23 * 3600] {
+        let mut p = page(vec![
+            Section::new("Memory").row(Row::new("In use", "12 GB")),
+        ]);
+        p.title = "Operating System".into();
+        let p = p.from_before(std::time::Duration::from_secs(seconds));
+        let note = p.note.clone().expect("a note");
+        let mut h = Harness::with(p, true);
+        h.frame(vec![]);
+        // A label's words are its value.
+        let find = |h: &Harness| {
+            let mut labels = h.role(Role::Label).into_iter().map(|(_, n)| n);
+            labels.find(|n| n.value() == Some(note.as_str()))
+        };
+        let end = find(&h).expect("the note").bounds();
+        let end = end.expect("its place").x1;
+        let toggle = h
+            .named(Role::CheckBox, "Hide identifying details in copies")
+            .1;
+        let free = toggle.bounds().expect("its place").x0 - end;
+        // This view is 8 px wider than the one in the smallest window.
+        assert!(free >= 18.0, "{note:?}: {free} before the check box");
+        h.view.flash = Some(("Copied the page".into(), 0.0));
+        h.frame(vec![]);
+        assert!(find(&h).is_none(), "the note is still there");
     }
 }
