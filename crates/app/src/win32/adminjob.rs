@@ -156,6 +156,8 @@ pub enum Ended {
     NotStarted(u32),
     /// Nothing was asked: the program's file can't be held, or isn't the one that runs. Why.
     NotOurs(String),
+    /// Nothing was asked: the helper would refuse this job.
+    NoJob,
     /// It isn't known whether it did its job: no process to wait for, or a code that isn't ours.
     Unknown,
 }
@@ -187,6 +189,10 @@ fn run_with(
     asked: &Asked,
     start: impl FnOnce(&Path, &[String]) -> Result<Option<u32>, u32>,
 ) -> Ended {
+    // Before the person is asked anything.
+    if read(asked.words().into_iter().map(OsString::from)).as_ref() != Ok(asked) {
+        return Ended::NoJob;
+    }
     let program = match program {
         Ok(program) => program,
         Err(why) => return Ended::NotOurs(why),
@@ -211,18 +217,21 @@ fn prompt(exe: &Path, words: &[String], window: Option<isize>) -> Result<Option<
         COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
     };
     use windows_sys::Win32::UI::Shell::{
-        SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
-        ShellExecuteExW,
+        SEE_MASK_CLASSKEY, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
+        SHELLEXECUTEINFOW, ShellExecuteExW,
     };
     let text = |s: &OsStr| s.encode_wide().chain(Some(0)).collect::<Vec<u16>>();
     let (verb, exe) = (wide("runas"), text(exe.as_os_str()));
     // Digits, letters and dashes only (adminjob.rs): nothing to quote.
     let words = wide(&words.join(" "));
+    let programs = computers_programs()?;
     // SAFETY: a plain structure, all zeros is how it starts.
     let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
     // Windows shows no message of its own for an error: the page says it.
-    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    info.fMask =
+        SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | SEE_MASK_CLASSKEY;
+    info.hkeyClass = programs.0;
     info.hwnd = window.map_or(std::ptr::null_mut(), |w| w as *mut _);
     info.lpVerb = verb.as_ptr();
     info.lpFile = exe.as_ptr();
@@ -247,6 +256,28 @@ fn prompt(exe: &Path, words: &[String], window: Option<isize>) -> Result<Option<
         unsafe { CoUninitialize() };
     }
     result
+}
+
+/// An open registry key.
+struct Key(windows_sys::Win32::System::Registry::HKEY);
+
+impl Drop for Key {
+    fn drop(&mut self) {
+        // SAFETY: a key that was opened, closed once.
+        unsafe { windows_sys::Win32::System::Registry::RegCloseKey(self.0) };
+    }
+}
+
+/// How the computer starts a program, whatever is set for the account: what the prompt goes by.
+fn computers_programs() -> Result<Key, u32> {
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, KEY_READ, RegOpenKeyExW};
+    let path = wide(r"SOFTWARE\Classes\exefile");
+    let mut key = std::ptr::null_mut();
+    // SAFETY: a NUL-terminated path; `key` receives a key, owned below.
+    match unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.as_ptr(), 0, KEY_READ, &mut key) } {
+        0 => Ok(Key(key)),
+        error => Err(error),
+    }
 }
 
 /// The exit code of `process` once it has ended, however long that takes; None when Windows

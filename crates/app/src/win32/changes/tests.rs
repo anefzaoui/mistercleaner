@@ -17,7 +17,7 @@ use super::{Parts, Rules, Win32System};
 mod cancel;
 mod engine;
 mod helper;
-mod start;
+pub(in crate::win32) mod start;
 mod vm;
 
 // ---- Helpers ----

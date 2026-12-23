@@ -189,6 +189,19 @@ impl Asked {
     }
 }
 
+/// Where an entry of the whole computer is. Its number is in the fingerprint: never changed, and
+/// never given to another place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Place {
+    /// The Run key.
+    Run = 0,
+    /// The Run key for 32-bit programs.
+    Run32 = 1,
+    /// The Startup folder for everyone.
+    Folder = 2,
+}
+
 /// What an entry starts.
 #[derive(Clone, Copy, Debug)]
 pub enum Starts<'a> {
@@ -201,7 +214,7 @@ pub enum Starts<'a> {
 /// An entry of `place`, its `name` as Windows stores it, what it `starts`, and its on/off `record`
 /// (type and bytes), if it has one.
 pub fn fingerprint(
-    place: u8,
+    place: Place,
     name: &[u16],
     starts: Starts<'_>,
     record: Option<(u32, &[u8])>,
@@ -214,7 +227,7 @@ pub fn fingerprint(
         all.update(bytes);
     };
     part(b"Mister Cleaner startup entry 1");
-    part(&[place]);
+    part(&[place as u8]);
     let name: Vec<u8> = name.iter().flat_map(|u| u.to_le_bytes()).collect();
     part(&name);
     match starts {

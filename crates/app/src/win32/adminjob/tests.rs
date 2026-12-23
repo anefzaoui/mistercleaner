@@ -2,13 +2,14 @@ use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 
 use super::super::as_unelevated;
+use super::super::changes::tests::start::rule_of;
 use super::*;
-use crate::adminjob::{Fingerprint, Number, Starts, fingerprint};
+use crate::adminjob::{Fingerprint, Number, Place, Starts, fingerprint};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn entry() -> Fingerprint {
-    fingerprint(0, &[65], Starts::File(b"a"), None)
+    fingerprint(Place::Run, &[65], Starts::File(b"a"), None)
 }
 
 fn asked() -> Asked {
@@ -97,70 +98,110 @@ fn alone(name: &str) -> String {
     said
 }
 
-/// Whether a normal program of the account can open this process, and its thread `id`, to end them.
-fn open_to_all(id: u32) -> (bool, bool) {
+/// This process or thread, by the handle that stands for it.
+struct Own(HANDLE);
+
+impl AsRawHandle for Own {
+    fn as_raw_handle(&self) -> HANDLE {
+        self.0
+    }
+}
+
+/// The owner and the rule of this process, or of this thread.
+fn rule_here(process: bool) -> String {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentThread};
+    // SAFETY: they return pseudo-handles.
+    rule_of(&Own(unsafe {
+        match process {
+            true => GetCurrentProcess(),
+            false => GetCurrentThread(),
+        }
+    }))
+}
+
+/// Whether a normal program of the account can open this process to end it.
+fn others_can_end_it() -> bool {
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcessId, OpenProcess, OpenThread, PROCESS_TERMINATE, THREAD_TERMINATE,
-    };
-    let opened = |h: HANDLE| {
-        // SAFETY: a handle just opened, owned once.
-        (!h.is_null()).then(|| unsafe { OwnedHandle::from_raw_handle(h) })
+        GetCurrentProcessId, OpenProcess, PROCESS_TERMINATE,
     };
     as_unelevated(|| {
-        // SAFETY: plain numbers; each returns a handle or null.
-        let (process, thread) = unsafe {
-            (
-                OpenProcess(PROCESS_TERMINATE, 0, GetCurrentProcessId()),
-                OpenThread(THREAD_TERMINATE, 0, id),
-            )
-        };
-        (opened(process).is_some(), opened(thread).is_some())
+        // SAFETY: plain numbers; it returns a handle or null.
+        let h = unsafe { OpenProcess(PROCESS_TERMINATE, 0, GetCurrentProcessId()) };
+        // SAFETY: a handle just opened, owned once.
+        (!h.is_null())
+            .then(|| unsafe { OwnedHandle::from_raw_handle(h) })
+            .is_some()
     })
 }
 
-fn this_thread() -> u32 {
-    // SAFETY: returns the thread's number.
-    unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }
-}
-
-/// The rule closes the process, its thread and each later thread to the account's programs. Here
-/// with the account as the owner and nothing for it: an account that isn't an administrator can't
-/// give a thing to the administrators (the next test has that one, when it is run as one).
+/// The rule is on the process, on its thread and on each later one, with its owner, and a normal
+/// program of the account can no longer end the process. An account that isn't an administrator
+/// can't give a thing to the administrators: there, the rule gives it to the account itself, and
+/// nothing for it.
 #[test]
 fn the_rule_closes_the_process_and_its_threads() {
+    let elevated = is_elevated() == Some(true);
     let said = alone("rule_in_a_process_of_its_own");
-    assert!(said.contains("before: (true, true)"), "{said}");
-    assert!(said.contains("this one: (false, false)"), "{said}");
-    assert!(said.contains("a later one: (false, false)"), "{said}");
+    let (owner, rights) = match elevated {
+        true => ("O:BA".to_owned(), "(A;;0x1fffff;;;BA)(A;;0x1fffff;;;SY)"),
+        false => {
+            eprintln!("NOT CHECKED, not elevated: the administrators' rule");
+            assert!(std::env::var_os("CI").is_none(), "not checked in CI");
+            let user = super::super::user_sid().unwrap();
+            (format!("O:{user}"), "(A;;0x1fffff;;;SY)")
+        }
+    };
+    assert!(said.contains("before: true"), "{said}");
+    assert!(said.contains("after: false"), "{said}");
+    for what in ["process: ", "thread: ", "later: "] {
+        let rule = said
+            .lines()
+            .find_map(|line| Some(line.split_once(what)?.1))
+            .expect(what);
+        assert!(rule.starts_with(&owner), "{what}{rule}");
+        let (_, is) = rule.split_once("D:").expect("its rights");
+        // "P": nothing is inherited, which a process or a thread never does.
+        assert_eq!(is.trim_start_matches('P'), rights, "{what}{rule}");
+    }
 }
 
 #[test]
 #[ignore = "changes its own process: run by the_rule_closes_the_process_and_its_threads"]
 fn rule_in_a_process_of_its_own() {
-    println!("before: {:?}", open_to_all(this_thread()));
+    println!("before: {}", others_can_end_it());
     let user = super::super::user_sid().unwrap();
-    only_for(&format!("O:{user}D:P(A;;GA;;;SY)")).unwrap();
-    println!("this one: {:?}", open_to_all(this_thread()));
-    let later = std::thread::spawn(|| open_to_all(this_thread()));
-    println!("a later one: {:?}", later.join().unwrap());
+    let rule = if is_elevated() == Some(true) {
+        // Windows can be set so that what an administrator makes is the account's own.
+        set_default(&Descriptor::of(&format!("O:{user}D:(A;;GA;;;{user})")).unwrap()).unwrap();
+        ADMINS_ONLY.to_owned()
+    } else {
+        format!("O:{user}D:P(A;;GA;;;SY)")
+    };
+    only_for(&rule).unwrap();
+    println!("process: {}", rule_here(true));
+    println!("thread: {}", rule_here(false));
+    let later = std::thread::spawn(|| rule_here(false));
+    println!("later: {}", later.join().unwrap());
+    println!("after: {}", others_can_end_it());
 }
 
-/// As an administrator, the helper closes itself to the account's normal programs.
+/// A job the helper would refuse asks nothing: no one says yes to a prompt for it.
 #[test]
-#[ignore = "changes its own process: run by the_administrators_rule_closes_it_too"]
-fn administrators_rule_in_a_process_of_its_own() {
-    only_for(ADMINS_ONLY).unwrap();
-    println!("closed: {:?}", open_to_all(this_thread()));
-}
-
-/// The rule the helper gives itself. Only an administrator can: CI's runs are one.
-#[test]
-fn the_administrators_rule_closes_it_too() {
-    if is_elevated() != Some(true) {
-        eprintln!("NOT CHECKED, not elevated: the rule the helper gives itself");
-        assert!(std::env::var_os("CI").is_none(), "not checked in CI");
-        return;
+fn a_job_the_helper_would_refuse_asks_nothing() {
+    let number = Number::of([7; 16]);
+    let startup = |entries| Job::Startup { on: true, entries };
+    let many =
+        |n: u8| (0..n).map(|n| fingerprint(Place::Run, &[n.into()], Starts::File(b""), None));
+    for job in [
+        startup(Vec::new()),
+        startup(vec![entry(), entry()]),
+        startup(many(26).collect()),
+        Job::StartupUndo { of: number },
+    ] {
+        let asked = Asked { number, job };
+        let ended = run_with(Ok(PathBuf::from("a.exe")), &asked, |_, _| {
+            panic!("a prompt")
+        });
+        assert_eq!(ended, Ended::NoJob, "{asked:?}");
     }
-    let said = alone("administrators_rule_in_a_process_of_its_own");
-    assert!(said.contains("closed: (false, false)"), "{said}");
 }

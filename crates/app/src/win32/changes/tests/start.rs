@@ -45,7 +45,7 @@ fn talks(mut started: Started) {
 }
 
 /// The owner and the access rule of a process or a thread.
-fn rule_of(h: &OwnedHandle) -> String {
+pub(in crate::win32) fn rule_of(h: &impl AsRawHandle) -> String {
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
     use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION};

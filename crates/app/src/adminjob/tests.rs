@@ -114,27 +114,36 @@ fn every_part_of_an_entry_is_in_its_fingerprint() {
     let value = |kind, data| Starts::Value { kind, data };
     let on: &[u8] = &[2, 0, 0, 0];
     let all = [
-        fingerprint(0, &name, value(1, b"a.exe"), None),
-        fingerprint(1, &name, value(1, b"a.exe"), None),
-        fingerprint(0, &wide("sound"), value(1, b"a.exe"), None),
-        fingerprint(0, &wide("Sound\u{200b}"), value(1, b"a.exe"), None),
-        fingerprint(0, &name, value(2, b"a.exe"), None),
-        fingerprint(0, &name, value(1, b"b.exe"), None),
-        fingerprint(0, &name, value(1, b"a.exe\0"), None),
-        fingerprint(0, &name, Starts::File(b"a.exe"), None),
-        fingerprint(0, &name, value(1, b"a.exe"), Some((3, on))),
-        fingerprint(0, &name, value(1, b"a.exe"), Some((3, &[3, 0, 0, 0]))),
-        fingerprint(0, &name, value(1, b"a.exe"), Some((1, on))),
-        fingerprint(0, &name, value(1, b"a.exe"), Some((3, &[]))),
+        fingerprint(Place::Run, &name, value(1, b"a.exe"), None),
+        fingerprint(Place::Run32, &name, value(1, b"a.exe"), None),
+        fingerprint(Place::Folder, &name, value(1, b"a.exe"), None),
+        fingerprint(Place::Run, &wide("sound"), value(1, b"a.exe"), None),
+        fingerprint(Place::Run, &wide("Sound\u{200b}"), value(1, b"a.exe"), None),
+        fingerprint(Place::Run, &name, value(2, b"a.exe"), None),
+        fingerprint(Place::Run, &name, value(1, b"b.exe"), None),
+        fingerprint(Place::Run, &name, value(1, b"a.exe\0"), None),
+        fingerprint(Place::Run, &name, Starts::File(b"a.exe"), None),
+        fingerprint(Place::Run, &name, value(1, b"a.exe"), Some((3, on))),
+        fingerprint(
+            Place::Run,
+            &name,
+            value(1, b"a.exe"),
+            Some((3, &[3, 0, 0, 0])),
+        ),
+        fingerprint(Place::Run, &name, value(1, b"a.exe"), Some((1, on))),
+        fingerprint(Place::Run, &name, value(1, b"a.exe"), Some((3, &[]))),
         // A letter moved from what it starts into its name.
-        fingerprint(0, &wide("Sounda"), value(1, b".exe"), None),
+        fingerprint(Place::Run, &wide("Sounda"), value(1, b".exe"), None),
     ];
     for (i, a) in all.iter().enumerate() {
         for (j, b) in all.iter().enumerate() {
             assert_eq!(i == j, a == b, "{i} and {j}");
         }
     }
-    assert_eq!(all[0], fingerprint(0, &name, value(1, b"a.exe"), None));
+    assert_eq!(
+        all[0],
+        fingerprint(Place::Run, &name, value(1, b"a.exe"), None)
+    );
 }
 
 /// The codes are the helper's own, and none is one a process gets otherwise.
