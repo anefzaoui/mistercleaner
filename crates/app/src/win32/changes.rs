@@ -346,13 +346,10 @@ fn remote(h: &OwnedHandle) -> bool {
     }
 }
 
-/// Whether the volume of the entry open as `h` keeps stable file ids: it can open a file by its
-/// id (`FILE_SUPPORTS_OPEN_BY_FILE_ID`) and isn't FAT or exFAT (whose ids change as a folder
-/// changes).
-fn stable_ids(h: &OwnedHandle) -> SysResult<bool> {
+/// What the volume of the entry open as `h` can do (`FILE_SUPPORTS_...`, winnt.h), and its file
+/// system's name in capitals.
+fn volume_of(h: &OwnedHandle) -> SysResult<(u32, String)> {
     use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
-    /// FILE_SUPPORTS_OPEN_BY_FILE_ID (winnt.h).
-    const OPEN_BY_FILE_ID: u32 = 0x0100_0000;
     let mut flags = 0u32;
     let mut name = [0u16; 64];
     // SAFETY: an open handle; `name` holds its length in characters; the rest aren't asked for.
@@ -373,6 +370,16 @@ fn stable_ids(h: &OwnedHandle) -> SysResult<bool> {
     }
     let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
     let fs = String::from_utf16_lossy(&name[..end]).to_ascii_uppercase();
+    Ok((flags, fs))
+}
+
+/// Whether the volume of the entry open as `h` keeps stable file ids: it can open a file by its
+/// id (`FILE_SUPPORTS_OPEN_BY_FILE_ID`) and isn't FAT or exFAT (whose ids change as a folder
+/// changes).
+fn stable_ids(h: &OwnedHandle) -> SysResult<bool> {
+    /// FILE_SUPPORTS_OPEN_BY_FILE_ID (winnt.h).
+    const OPEN_BY_FILE_ID: u32 = 0x0100_0000;
+    let (flags, fs) = volume_of(h)?;
     Ok(flags & OPEN_BY_FILE_ID != 0 && !fs.starts_with("FAT") && fs != "EXFAT")
 }
 
