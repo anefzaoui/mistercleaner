@@ -233,3 +233,39 @@ fn a_folder_kept_open_stays_or_says_it_is_a_link() {
 fn a_folder_open_for_its_attributes_only_can_be_swapped() {
     assert!(all("attributes only", &STEP) > 0);
 }
+
+/// What the work itself needs: with both folders and each folder above them kept open, a file
+/// opened alone still moves from one to the other and back, and a new one can be made in them.
+#[test]
+fn files_move_between_folders_kept_open() {
+    let w = World::new();
+    let (a, b) = (w.work().join("a"), w.work().join("b"));
+    std::fs::create_dir(&a).unwrap();
+    std::fs::create_dir(&b).unwrap();
+    std::fs::write(a.join("one.tmp"), b"one").unwrap();
+    let keep = |path: &Path| -> Vec<OwnedHandle> {
+        let parts = Parts::of(path).unwrap();
+        let root = open_path(&parts.root, KEPT.access, KEPT.share, true).expect("the drive");
+        let mut all = vec![root];
+        for name in &parts.names {
+            let next = open_in(all.last().unwrap(), name, &KEPT).expect("each folder");
+            all.push(next);
+        }
+        all
+    };
+    let (from, to) = (keep(&a), keep(&b));
+    let (from, to) = (from.last().unwrap(), to.last().unwrap());
+    let alone = Relative {
+        access: DELETE | FILE_READ_ATTRIBUTES,
+        share: 0,
+        ..STEP
+    };
+    let h = open_in(from, OsStr::new("one.tmp"), &alone).unwrap();
+    rename_into(&h, to, OsStr::new("held")).expect("into a kept folder");
+    assert!(b.join("held").exists() && !a.join("one.tmp").exists());
+    rename_into(&h, from, OsStr::new("one.tmp")).expect("back");
+    drop(h);
+    assert_eq!(std::fs::read(a.join("one.tmp")).unwrap(), b"one");
+    std::fs::write(b.join("new"), b"new").expect("made by another program");
+    println!("moves: into a kept folder and back");
+}
