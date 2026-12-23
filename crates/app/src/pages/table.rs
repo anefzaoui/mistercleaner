@@ -35,6 +35,15 @@ pub trait Rows {
     fn icon(&self, _id: usize) -> Option<&Known> {
         None
     }
+    /// Whether the rows have boxes, in a column of its own (the first of the table's), and whether
+    /// the box beside the titles, which stands for all of them, is ticked.
+    fn boxes(&self) -> Option<bool> {
+        None
+    }
+    /// Whether row `id`'s box is ticked, in a table with boxes.
+    fn ticked(&self, _id: usize) -> bool {
+        false
+    }
     /// Drawn in the quieter ink: an item that is off.
     fn dim(&self, _id: usize) -> bool {
         false
@@ -71,6 +80,37 @@ impl Col {
     }
 }
 
+/// The boxes' column: its width, a box's side, and from the column's left edge to it.
+const BOX_COL: f32 = 42.0;
+const BOX: f32 = 13.0;
+const BOX_X: f32 = 13.0;
+
+/// A box's mark (9 x 7), as pixel runs (dx, dy, length) from its top-left.
+const BOX_TICK: &[(f32, f32, f32)] = &[
+    (7.0, 0.0, 1.0),
+    (6.0, 1.0, 3.0),
+    (1.0, 2.0, 1.0),
+    (5.0, 2.0, 3.0),
+    (0.0, 3.0, 3.0),
+    (4.0, 3.0, 3.0),
+    (1.0, 4.0, 5.0),
+    (2.0, 5.0, 3.0),
+    (3.0, 6.0, 1.0),
+];
+
+/// Draws a box with its top-left at `at`.
+fn tick_box(ui: &Ui, at: Pos2, on: bool) {
+    let c = theme::get();
+    px(ui, at.x, at.y, BOX, BOX, c.header_box_border);
+    px(ui, at.x, at.y + BOX - 1.0, BOX, 1.0, c.header_box_bottom);
+    px(ui, at.x + 1.0, at.y + 1.0, BOX - 2.0, BOX - 2.0, c.box_fill);
+    if on {
+        for &(dx, dy, len) in BOX_TICK {
+            px(ui, at.x + 2.0 + dx, at.y + 3.0 + dy, len, 1.0, c.tick);
+        }
+    }
+}
+
 /// The narrowest a column that takes the rest of the width gets.
 pub const FILL_MIN: f32 = 160.0;
 
@@ -100,6 +140,8 @@ pub struct Table<'a> {
 #[derive(Default)]
 pub struct State {
     pub list: ListState,
+    /// The box beside the titles was clicked in the last frame.
+    pub all_clicked: bool,
     /// How far the columns are scrolled sideways.
     x: f32,
     /// Each column's own width, and what it was worked out for.
@@ -318,10 +360,22 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
         .collect();
 
     titles(ui, t, view, &lanes, &mut st.list);
+    let boxes = rows.boxes();
+    st.all_clicked = false;
+    if let (Some(on), Some(lane)) = (boxes, lanes.first()) {
+        st.all_clicked = all_box(ui, t, view, lane.0, on);
+    }
+    let first = usize::from(boxes.is_some());
 
     let top = view.top() + t.head_h;
     let area = Rect::from_min_max(pos2(view.left(), top), pos2(t.area.right(), bottom));
     let name = |id: usize| rows.name(id);
+    let box_lane = lanes.first().filter(|_| boxes.is_some()).copied();
+    let check_box = |_: usize, r: Rect| {
+        let (x0, x1) = box_lane?;
+        Some(Rect::from_min_max(pos2(x0, r.top()), pos2(x1 - 1.0, r.bottom())).intersect(r))
+    };
+    let checked = |id: usize| box_lane.map(|_| rows.ticked(id));
     let shared = List {
         id: t.id,
         label: t.label,
@@ -340,8 +394,8 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
         },
         rows: &ids,
         levels: &levels,
-        check_box: &|_, _| None,
-        checked: &|_| None,
+        check_box: &check_box,
+        checked: &checked,
         name: &name,
         menu: t.menu,
         take_keys: t.take_keys,
@@ -351,7 +405,7 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
     let mut cut: Vec<Cut> = Vec::new();
     let mut seen: Vec<(usize, Rect)> = Vec::new();
     // The column a row is known by: right of its text there, a drag starts a selection box.
-    let main = t.cols.iter().position(|c| c.icon).unwrap_or(0);
+    let main = t.cols.iter().position(|c| c.icon).unwrap_or(first);
     let out = list::show(ui, &mut st.list, &shared, |ui, row| {
         seen.push((row.id, row.rect));
         // Every second row is tinted, by its place.
@@ -384,6 +438,11 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
                     continue;
                 }
                 ui.set_clip_rect(cell.intersect(clip));
+                if n < first {
+                    let y = row.rect.top() + ((t.row_h - BOX) / 2.0).floor();
+                    tick_box(ui, pos2(x0 + BOX_X, y), rows.ticked(row.id));
+                    continue;
+                }
                 let mut left = x0 + text_x(n);
                 if col.icon {
                     if let Some(k) = rows.icon(row.id) {
@@ -435,7 +494,7 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
     if let Some(copied) = &out.copy {
         let cells = |id: usize| -> Vec<String> {
             let n = if heading(id) { 1 } else { t.cols.len() };
-            (0..n).map(|n| rows.cell(id, n)).collect()
+            (first.min(n - 1)..n).map(|n| rows.cell(id, n)).collect()
         };
         ui.ctx().copy_text(list::copy_text(copied, cells));
     }
@@ -454,6 +513,9 @@ pub fn px_rect(ui: &Ui, r: Rect, c: Color32) {
 /// Each column as wide as its title or its longest text, up to its limit.
 fn natural(ui: &Ui, t: &Table, ids: &[usize], levels: &[u8], rows: &dyn Rows) -> Vec<f32> {
     let column = |(n, col): (usize, &Col)| {
+        if n == 0 && rows.boxes().is_some() {
+            return BOX_COL;
+        }
         let title = measure(ui, col.title) + TITLE_ROOM;
         if col.fill {
             return FILL_MIN.max(title);
@@ -525,6 +587,8 @@ fn titles(ui: &mut Ui, t: &Table, view: Rect, lanes: &[(f32, f32)], st: &mut Lis
         .iter()
         .zip(lanes)
         .map(|(col, &(x0, x1))| {
+            // Only the boxes' column has no title: it doesn't sort.
+            let titled = !col.title.is_empty();
             let whole = Rect::from_min_max(pos2(x0, head.top()), pos2(x1 - 1.0, head.bottom()));
             let rect = whole.intersect(head);
             // One scrolled out of view has no part to click.
@@ -536,7 +600,7 @@ fn titles(ui: &mut Ui, t: &Table, view: Rect, lanes: &[(f32, f32)], st: &mut Lis
                 } else {
                     Rect::from_min_size(head.min, vec2(0.0, 0.0))
                 },
-                sortable: there,
+                sortable: there && titled,
             }
         })
         .collect();
@@ -571,6 +635,24 @@ fn titles(ui: &mut Ui, t: &Table, view: Rect, lanes: &[(f32, f32)], st: &mut Lis
     }
     let line = Rect::from_min_size(head.left_bottom(), vec2(view.width(), 1.0));
     px_rect(ui, line, c.panel_border);
+}
+
+/// The box beside the titles, in the first column (its left edge at `x`): whether it was clicked.
+fn all_box(ui: &mut Ui, t: &Table, view: Rect, x: f32, on: bool) -> bool {
+    let y = view.top() + ((t.head_h - 1.0 - BOX) / 2.0).floor() + 1.0;
+    let r = Rect::from_min_size(pos2(x + BOX_X, y), vec2(BOX, BOX));
+    let head = Rect::from_min_size(view.min, vec2(view.width(), t.head_h - 1.0));
+    let shown = r.intersect(head);
+    if !shown.is_positive() {
+        return false;
+    }
+    let resp = ui.interact(shown, t.id.with("all"), Sense::click());
+    resp.widget_info(|| WidgetInfo::selected(accesskit::Role::CheckBox, true, on, "All"));
+    let clip = ui.clip_rect();
+    ui.set_clip_rect(head.intersect(clip));
+    tick_box(ui, r.min, on);
+    ui.set_clip_rect(clip);
+    resp.clicked()
 }
 
 /// The message in place of the rows, for screen readers too.
