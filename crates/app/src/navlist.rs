@@ -18,6 +18,9 @@ impl NavList {
     /// A list called `name`, with `n` places in `area`.
     pub fn new(ui: &mut Ui, name: &str, n: usize, area: Rect) -> NavList {
         let id = ui.scope_id().with(("nav-list", name));
+        // Its place in the tree is where it is made: without a parent it would hang on the window,
+        // after everything else in it.
+        ui.ctx().register_accesskit_parent(id, ui.unique_id());
         ui.ctx().accesskit_node_builder(id, |b| {
             b.set_role(Role::TabList);
             b.set_label(name);
