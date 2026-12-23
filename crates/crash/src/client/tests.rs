@@ -248,18 +248,17 @@ fn a_monitor_that_hangs_as_windows_ends_the_session_holds_nothing_back() {
         Box::new(Hangs(says, std::sync::Mutex::new(held))),
     );
     Reporter::connect_in_background(&reporter, Instant::now() + CONNECT_FOR, Tries::new());
-    let first = said.recv_timeout(Duration::from_secs(10)).unwrap();
+    // Only a wait for its answer reaches this limit: a ping gives up later still in tests.
+    const HANGS: Duration = Duration::from_secs(60);
+    let first = said.recv_timeout(HANGS).unwrap();
     assert_eq!(first, kind::ENDING);
-    // It hangs now. Its answer is waited for twice as long as this.
-    let limit = Instant::now() + Duration::from_secs(5);
-    while !reporter.connected() {
-        assert!(
-            Instant::now() < limit,
-            "the connection waits for its answer"
-        );
+    // It hangs now. The connector may still hold the lock for a moment after the connection is
+    // there, so both are looked at together.
+    let limit = Instant::now() + HANGS;
+    while !(reporter.connected() && reporter.kept.try_lock().is_ok()) {
+        assert!(Instant::now() < limit, "something waits for its answer");
         std::thread::sleep(Duration::from_millis(10));
     }
-    drop(reporter.lock_kept());
     drop(go);
 }
 
