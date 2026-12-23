@@ -135,6 +135,8 @@ pub enum Refusal {
     HardLinks,
     /// A file to clean that is marked read-only.
     ReadOnly,
+    /// A file to clean that was made or changed after its item's limit ([`Preview::settled_before`]).
+    Recent,
     /// A file to clean that is kept in the cloud: it would go from the person's other devices.
     Cloud,
     /// It isn't on the holding area's volume: moving it there would copy it across drives.
@@ -192,6 +194,8 @@ pub enum Left {
     ReadOnly,
     /// It is kept in the cloud (OneDrive and others).
     Cloud,
+    /// It was made or changed too short a time ago.
+    Recent,
     /// It isn't a place Mister Cleaner takes files from (a link on its way, outside its item's
     /// folder, its own files), or that couldn't be told.
     Refused,
@@ -218,6 +222,7 @@ impl From<&Refusal> for Left {
             Refusal::OtherVolume => Left::OtherDrive,
             Refusal::ReadOnly => Left::ReadOnly,
             Refusal::Cloud => Left::Cloud,
+            Refusal::Recent => Left::Recent,
             Refusal::Needed => Left::Needed,
             _ => Left::Refused,
         }
@@ -266,6 +271,7 @@ impl fmt::Display for Refusal {
                 "Windows would take another file for it: its name ends with a dot or a space",
             ),
             Refusal::Cloud => f.write_str("the file is kept in the cloud"),
+            Refusal::Recent => f.write_str("it was made or changed too short a time ago"),
             Refusal::NoRoom => f.write_str("there is no room for all of its files: the next clean"),
             Refusal::OtherVolume => {
                 f.write_str("it is on another drive than Mister Cleaner's holding area")
@@ -513,6 +519,30 @@ impl Preview {
     /// sorted, and what belongs to it may stay behind.
     pub fn known_database(mut self, first: u32, last: u32) -> Preview {
         self.databases.push((first, last));
+        self
+    }
+
+    /// The same preview, the files to clean of its changes `first` to `last` left alone when they were
+    /// made or changed after `limit`: by their dates and by the time of any change, which programs
+    /// can't set and a move gives anew. One without all three dates counts as changed after it. The
+    /// file that is moved still has the very dates looked at here, or it stays
+    /// ([`crate::System::take_file`]). Each change can have a limit of its own; two for one both hold.
+    pub fn settled_before(mut self, first: u32, last: u32, limit: SystemTime) -> Preview {
+        let limit = file_time(limit);
+        for item in &mut self.items {
+            let settled = |s: &OnDisk| {
+                [s.created, s.modified, s.changed]
+                    .iter()
+                    .all(|at| (1..=limit).contains(at))
+            };
+            if (first..=last).contains(&item.seq)
+                && item.action == Action::Apply
+                && matches!(item.change, Change::Clean { .. })
+                && !item.seen.as_ref().is_some_and(settled)
+            {
+                item.action = Action::Refused(Refusal::Recent);
+            }
+        }
         self
     }
 
@@ -4294,6 +4324,17 @@ struct SavedKey {
     key: Option<RegKey>,
     #[serde(flatten)]
     tree: RegTree,
+}
+
+/// A time as Windows keeps a file's: 100 ns since 1601; 0 for one before.
+pub(crate) fn file_time(at: SystemTime) -> u64 {
+    /// From 1601-01-01 to 1970-01-01.
+    const BEFORE: u128 = 11_644_473_600 * 10_000_000;
+    let ticks = match at.duration_since(UNIX_EPOCH) {
+        Ok(since) => BEFORE + since.as_nanos() / 100,
+        Err(e) => BEFORE.saturating_sub(e.duration().as_nanos().div_ceil(100)),
+    };
+    u64::try_from(ticks).unwrap_or(u64::MAX)
 }
 
 /// The number in the name of a key's saved copy, and whether it has the name of a finished one.

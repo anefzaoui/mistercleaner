@@ -548,6 +548,13 @@ open a file. Only the files of a real set go without this look, and the caller h
 (`Preview::known_database`): forgetting it keeps a file and never loses one. A browser's other file
 (`Kind::BrowserFile`) is a set of one and is never named so.
 
+**Too recent, asked of the file itself.** An item's limit (24 hours for most) is given to the engine with
+the changes it is for (`Preview::settled_before`), which asks it of what `System::look` read: a file made,
+written or changed in any way after it stays (`Refusal::Recent`), as does one without all three dates. The
+time of any change is the file system's own: an old file that a program put there today has a new one. The
+file that moves must still have the very times the limit was asked of, so the limit holds for it too. A
+folder that was moved in today, with old files in it, isn't seen here: its files keep all their times.
+
 **Written by another program meanwhile.** A chunk is checked together and made one after another, and
 so is its undo, so each place is looked at again right before it is written. A registry value, a
 service or a task that isn't what the undo would bring back is left (`Left::Changed`, `Left::Gone`)

@@ -1,7 +1,7 @@
 //! Files cleaned away one by one ([`Change::Clean`], #19) on this computer, in a test's own
 //! folder: what "alone" means to Windows, what a move keeps, what counts as changed.
 
-use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::os::windows::fs::{FileTimesExt, MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -779,4 +779,41 @@ fn a_folder_in_a_files_place_is_left() {
         assert!(report.done.is_empty(), "{report:?}");
         assert_eq!(std::fs::read(place.join("kept.txt")).unwrap(), b"kept");
     }
+}
+
+/// The item's limit, asked of real files: one with old dates that came here today is as recent as one
+/// written today, since the file system's own time of any change can't be set back.
+#[test]
+fn a_file_that_only_looks_old_is_left() {
+    let w = world(&["written.tmp", "dated-back.tmp"]);
+    let old = std::time::SystemTime::now() - Duration::from_secs(30 * 86_400);
+    let back = std::fs::File::options()
+        .write(true)
+        .open(w.work().join("dated-back.tmp"))
+        .unwrap();
+    let times = std::fs::FileTimes::new().set_modified(old).set_created(old);
+    back.set_times(times).unwrap();
+    drop(back);
+    let mut engine = open(&w);
+    let changes = || vec![clean(&w, "written.tmp"), clean(&w, "dated-back.tmp")];
+    let limit = std::time::SystemTime::now() - Duration::from_secs(86_400);
+    for item in engine
+        .preview("Test", changes())
+        .settled_before(1, 2, limit)
+        .items()
+    {
+        assert_eq!(
+            item.action,
+            Action::Refused(Refusal::Recent),
+            "{}",
+            item.text()
+        );
+    }
+    // The same two, for an item whose limit they are older than.
+    let later = std::time::SystemTime::now() + Duration::from_secs(60);
+    let preview = engine
+        .preview("Test", changes())
+        .settled_before(1, 2, later);
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1, 2], "{report:?}");
 }
