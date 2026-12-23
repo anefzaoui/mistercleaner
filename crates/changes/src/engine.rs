@@ -3238,9 +3238,9 @@ impl<S: System> Engine<S> {
     // ---- Compaction ----
 
     /// Rewrites the journal without the batches nothing is left to do for: ended, every change
-    /// undone, purged or failed without changing anything, and their holding folder gone (the
-    /// purge removes it once empty). The newest batch stays, so batch numbers go on. The journal
-    /// is otherwise only ever appended to; this keeps it, and what opening and undo read, the
+    /// undone, purged or failed without changing anything, and nothing left in their holding folder,
+    /// which goes too. Of the newest batch the first and last line stay, so batch numbers go on. The
+    /// journal is otherwise only ever appended to; this keeps it, and what opening and undo read, the
     /// size of what can still be undone. Returns how many batches went.
     pub fn compact(&mut self) -> Result<usize, EngineError> {
         if self.poisoned {
