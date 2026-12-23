@@ -59,6 +59,9 @@ pub fn text(input: &Input, homes: &Homes) -> String {
         let _ = writeln!(s, "Dump: {d}");
     } else if let Some(why) = &input.notes.no_dump {
         let _ = writeln!(s, "No snapshot: {why}");
+        if let Some(details) = &input.notes.no_dump_details {
+            let _ = writeln!(s, "Details: {details}");
+        }
     }
     // What draws, at the top: a freeze or a crash inside a graphics driver is read from it, and
     // the end of a long report is what a size limit cuts.
@@ -1096,4 +1099,4 @@ fn duration(secs: u64) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

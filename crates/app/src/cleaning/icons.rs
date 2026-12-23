@@ -614,6 +614,7 @@ mod tests {
                 group("Mullvad Web Browser", catalog::Kind::Browser),
                 group("Adobe", catalog::Kind::Applications),
                 Row::Item {
+                    id: "winapp2/adobe".into(),
                     group: "Adobe".into(),
                     label: "Adobe".into(),
                     default_on: false,
@@ -907,6 +908,7 @@ mod tests {
                 icon: None,
             },
             Row::Item {
+                id: "mcl/firefox/cookies".into(),
                 group: "Firefox".into(),
                 label: "Cookies".into(),
                 default_on: true,
@@ -922,6 +924,7 @@ mod tests {
                 icon: None,
             },
             Row::Item {
+                id: defs[1].id.clone(),
                 group: "Brave Browser".into(),
                 label: "Brave Cache".into(),
                 default_on: false,
@@ -937,6 +940,7 @@ mod tests {
                 icon: None,
             },
             Row::Item {
+                id: defs[0].id.clone(),
                 group: "Utilities".into(),
                 label: "7-Zip".into(),
                 default_on: true,

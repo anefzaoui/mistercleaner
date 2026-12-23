@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use super::*;
+use crate::fake::Op;
 use crate::{
     Action, MenuHide, Outcome, PackageId, PackageInfo, PackageKind, RegValue, StartType, UndoError,
     UndoOptions,
@@ -132,6 +133,65 @@ fn delete_key_round_trips() {
         let key = hkcu(&format!(r"Software\Vendor{i}\App"));
         random_tree(&env, &mut rng, &key, 3);
         round_trip(&env, &mut engine, Change::DeleteKey { key });
+    }
+}
+
+/// A key goes as the preview saw it, or stays: the preview shows what is in it, and a value written
+/// after its export was saved would be in no undo.
+#[test]
+fn a_key_whose_content_changed_since_the_preview_stays() {
+    type Scene = fn(&FakeSystem, &RegKey);
+    let scenes: [(&str, Scene); 5] = [
+        ("a value added", |f, k| {
+            f.put_value(k, "new", RegValue::dword(1))
+        }),
+        ("a value changed", |f, k| {
+            f.put_value(k, "v", RegValue::dword(9))
+        }),
+        ("a value removed", |f, k| {
+            let mut f = f.clone();
+            f.reg_delete_value(k, "v").expect("removed");
+        }),
+        ("a value of a subkey changed", |f, k| {
+            f.put_value(&k.child("Sub"), "deep", RegValue::dword(9));
+        }),
+        ("its rights changed", |f, k| {
+            f.set_key_security(k, "O:BAG:BAD:P(A;;KA;;;WD)");
+        }),
+    ];
+    for (what, scene) in scenes {
+        for late in [false, true] {
+            let env = Env::new();
+            let (key, first) = (hkcu(r"Software\Vendor\App"), hkcu(r"Software\First"));
+            env.fake.put_value(&key, "v", RegValue::dword(1));
+            env.fake
+                .put_value(&key.child("Sub"), "deep", RegValue::dword(2));
+            env.fake.put_value(&first, "v", RegValue::dword(0));
+            let mut engine = env.open();
+            let changes = vec![
+                Change::SetValue {
+                    key: first.clone(),
+                    name: "v".to_owned(),
+                    value: RegValue::dword(1),
+                },
+                Change::DeleteKey { key: key.clone() },
+            ];
+            let preview = engine.preview("Test", changes);
+            let k = key.clone();
+            if late {
+                // Its export is saved with the whole chunk's, before the first change is made.
+                env.fake.before_op(Op::SetValue, 0, move |f| scene(f, &k));
+            } else {
+                scene(&env.fake, &k);
+            }
+            let report = engine.run(&preview, &mut yes).expect("batch runs");
+            assert_eq!(report.done, vec![1], "{what}, late: {late}: {report:?}");
+            assert_eq!(report.outcome, Outcome::Complete, "{what}, late: {late}");
+            assert!(
+                env.fake.value(&key.child("Sub"), "deep").is_some(),
+                "{what}, late: {late}"
+            );
+        }
     }
 }
 

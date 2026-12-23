@@ -8,7 +8,7 @@ are libraries:
 | `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`changes\journal.jsonl` in the administrators' folder), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), wired into the app by `crash.rs` and `crashui.rs` |
 | `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
-| `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own, a way to start anew with the old files kept) and `Settings`. The app keeps the theme and the last section in it (`prefs.rs`) |
+| `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own, a way to start anew with the old files kept) and `Settings`. A file over 8 MiB counts as damaged. The app keeps the theme, the last section and Custom Clean's ticks in it (`prefs.rs`) |
 | `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests; through the system's proxy, except to this computer itself, which is asked directly), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app runs the release check from the bottom bar's link (`bottom_bar.rs`), and downloads nothing yet; the cleaners must leave `<data>\updates` alone |
 | `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
 | `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app's Custom Clean page uses it through `crates/app/src/cleaning/` |
@@ -94,15 +94,16 @@ on instead is saved as this copy's own, so that theirs isn't followed again. Any
 written that file, so it is only read (`win32.rs` `persons_file`): its folder reached through held
 handles as above, with no look at the path before (one would follow a link to another computer), the
 file by its name alone, shared for everything, only when it is a plain file with no other name, at
-most 64 KiB, and never waiting for a program that has it open or holds an oplock on it. Only values
-this version knows are used (`mcl-settings`' `carry.rs`), and whether updates are looked for isn't
-one of them.
+most 1 MiB, and never waiting for a program that has it open or holds an oplock on it. Only values
+this version knows are used (`mcl-settings`' `carry.rs`), and neither whether updates are looked for
+nor Custom Clean's ticks are among them.
 
 The window's title then starts with "Administrator:", as Windows' own command windows do: a normal
 copy and one started as administrator can run side by side, each with its own folder, lock and
 channel. The first start leaves a note in the bar, until it is closed, that says where the folder is
 and names the three options followed: the account's it runs as, which isn't that of the person at the
-screen when another account's password started it.
+screen when another account's password started it. It also says that Custom Clean's ticks aren't
+followed.
 The crash report's window gives that path to copy instead of opening the folder, which the desktop
 can't open. An account's SID in a log line shows as `<account>` (`mcl-crash`' `scrub.rs`).
 
@@ -201,7 +202,10 @@ connected only after that. The monitor holds the app's process open once it has 
 key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
 so it is the app whatever the clock says), so its id names no other process until the monitor
 ends; a dump is tried again only while the app's connection is open, and a report whose dump
-failed says why ("No snapshot"), with no file left of it. A crash whose own
+failed says why ("No snapshot"), with no file left of it. When that is because the `crashes` folder
+was refused, each reason has a plain sentence of its own (`place.rs` `words`, by `mcl_ipc::Cause`), and
+what Windows said, with its number, is on the "Details" line under it; a folder still refused when the
+report is written leaves both in `monitor.log` only, as the report goes in that folder too. A crash whose own
 record can't be read is dumped without it, and its report says so. A dump is written as
 `<name>.dmp.part` and gets its `.dmp` name only once it is whole (`dumpfile.rs`): until then the open
 file is marked to go when it closes (`win32.rs` `DUMP_FILE`), so Windows removes it when the disk
@@ -261,8 +265,8 @@ panics; its log says why, as its standard error goes nowhere).
 
 ## The change engine (`crates/changes`)
 
-Every change Mister Cleaner makes to the system goes through `Engine`, so each one is previewed,
-journalled with its old value, and can be undone (#18).
+Every change Mister Cleaner makes to the system goes through `Engine`, so each one is previewed
+and journalled with its old value, and can be undone where the table below names an undo (#18).
 
 **Changes** (`Change`), each with its target, the state the engine reads before and after
 (`State`), and its undo (`Change::undo`):
@@ -270,7 +274,7 @@ journalled with its old value, and can be undone (#18).
 | Change | Old state kept | Undo |
 |---|---|---|
 | `SetValue`, `DeleteValue` (registry) | the value's raw type and bytes, or "missing"; the keys a write created | exact: the bytes written back, created keys removed again when empty |
-| `DeleteKey` | the whole key, exported (values, subkeys, SDDL) to the holding area, with a hash | exact: imported back |
+| `DeleteKey` | the whole key, exported (values, subkeys, SDDL) to the holding area, with a hash; it goes only if that is still what the preview saw, looked at when it is saved and again right before | exact: imported back |
 | `Remove` (file or folder), `RemoveEmptyFolder` | kind, size, write time; the item itself in the holding area | exact until the holding area is purged: moved back |
 | `Truncate` (empty a file in place) | size, write time; a copy of the content in the holding area | exact until purged: the copy written back into the same file |
 | `ServiceStart` | the start type (delayed included) | exact |
@@ -340,7 +344,8 @@ moves files, a purge deletes them), so a folder any program could write would le
 `System::secure_dir` creates it owned by Administrators with a protected DACL (SYSTEM and
 Administrators only) and refuses one that others can write, or that has a folder others can write,
 or a junction, anywhere between it and `%ProgramData%`; the engine doesn't open then
-(`EngineError::Insecure`). It keeps the folder and its parents open while the engine lives, so none
+(`EngineError::Insecure`). While another program has something in it open, so that this can't be told, it
+doesn't open either, but says so (`EngineError::InUse`: a later try can work). It keeps the folder and its parents open while the engine lives, so none
 can be swapped while it works. The export hash catches damage, not forgery: the DACL does that.
 
 **The journal** (`journal.jsonl`): one record per line, only appended, every write flushed
@@ -358,6 +363,10 @@ that couldn't be locked down (`lock`). Times are milliseconds since 1970. A fiel
 version doesn't know is ignored, so one that changes what may be undone or deleted needs a new
 format.
 
+**Reading it.** Opening reads one line at a time and gives each record to the batches in memory before
+the next: the file and its lines are never in memory whole. Only a repair and `Engine::compact` keep them, as they write
+them again.
+
 **A damaged journal.** Part of a line at the end, without its line end, is what a cut write leaves: it is
 saved in `journal.cut-<n>.txt` and taken off when the journal is opened. Anything else that doesn't
 read, a line missing or there twice is damage, and so are zero bytes, which a power cut can leave in
@@ -368,7 +377,9 @@ line about a change may be lost, each is looked at again: a file found in the ho
 held, whatever the lines say. Nothing is deleted by that, not even what a purge was about to delete.
 A batch whose first line was lost has no account, and what it changed goes back only when the person
 says that it is theirs (`force`), but never an account's own registry (`HKCU`). A held item whose own line was lost is listed by
-`Engine::stray_items`: where it was isn't known any more. `journal::set_aside` still moves a journal
+`Engine::stray_items`: where it was isn't known any more. The repair is a line of the journal itself:
+`Recovery::damage` tells it at every start until the person has seen it (`Engine::damage_seen`), also when
+the app ended right after the repair. `journal::set_aside` still moves a journal
 aside, untouched, so that a new one can start.
 
 `Engine::compact` rewrites the journal (beside it, flushed, then one rename) without the batches
@@ -413,13 +424,30 @@ that hasn't ended keeps its item. Once a purge's intent is written, the change c
 more. An item's place is worked out from its batch and number, never read from the journal's text,
 so an edited journal can't point a purge or an undo elsewhere. Each batch makes its `b<batch>`
 folder when it starts and takes the next number while one is there, so a lost journal never starts
-again over items still held. Only what is on the holding area's volume is taken: a move there is a
+again over items still held.
+
+A file to clean (`Change::Clean`) goes as the preview saw it, or stays. The preview keeps all the file
+system says of it (`System::look`: its id, names, size, three times and the time of any change) and refuses
+one that is read-only or kept in the cloud, before anything else opens it. `System::take_file` then does
+everything through one handle: the file is opened alone, so one that any program has open stays, and
+without waiting for a program that holds a lock on it; it is compared whole with what the preview saw,
+its rights with the ones the journal has; its extra streams are opened alone too, and kept open while it
+moves (a program can have only one of those open); it is moved, locked, and its names are counted again.
+A file whose streams can't be listed or opened stays. A program can also close a file and keep it mapped
+in its memory: one that can write there keeps the file where it is, one that only reads doesn't (it goes
+on reading what it had). A program that opens its file anew for each write, and has it closed at that
+moment, isn't seen; nor is one that has a stream open only for its attributes, or makes a new stream between
+the list and the move. A folder
+to clean and what a tweak removes are still moved in three steps, each checked against the file id.
+
+Only what is on the holding area's volume is taken: a move there is a
 rename, which keeps rights, streams, attributes and hard links and can't fill another drive (a
 holding folder per volume is for later). A held item is for administrators only while it is held
 (`HELD_SECURITY`): its own security descriptor is kept in its step and put back before it moves
 back. One that can't be locked down goes back where it was; if that fails too it stays held, the
 journal says it isn't locked, and each start tries again. An undo that can't move it back locks it
-again. A file with other names (hard links) isn't locked: they share its rights. An empty folder is
+again. A file with other names (hard links) isn't locked: they share its rights; one that got another
+name while it was locked gets its own back, at the next start if the PC stopped in between. An empty folder is
 listed on its own handle before it moves and again once it is held: a file made in it on the way
 sends it back. `Engine::orphaned` lists the batch folders a set-aside journal left, and
 `Engine::purge_orphaned` deletes one when a person says so. A purge deletes by handle, checked
@@ -434,6 +462,9 @@ target. Every file or folder change is checked in the preview and again right be
 untouched, when:
 
 - a part of its path, or of its declared root, is `.` or `..` (never resolved by text);
+- a part of its path ends with a dot or a space: Windows drops them, so `a.tmp.` would send `a.tmp`
+  beside it away. By its `\\?\` path the very file goes (only the preview refuses it: an undo of what an
+  older journal has goes on);
 - a junction, symbolic link or mount point is anywhere on its path, the target included
   (`System::link_on_path`, each part opened without following it);
 - it is, is inside, or holds the engine's folder or a folder given in `Config` (the data folder:
@@ -510,7 +541,11 @@ directory) without following a link, so a junction swapped in anywhere on the wa
 rather than entered; every change is then made through the handle that was checked against the
 engine's file id (id, volume, final path, hard links): a move is a rename by handle into a
 destination reached the same way, a purge lists and deletes by handle, deepest first, links as
-links. Registry keys are opened one part at a time from their hive with `REG_OPTION_OPEN_LINK`,
+links. A file to clean is opened with no sharing at all, for deletion, reading and writing (neither is
+done; asking for it finds a running program and a loaded library too), in
+`crates/app/src/win32/changes/take.rs`; there too is what tells a file kept in the cloud: its marks, its
+folder's own list (opening some of them would fetch them) and Windows' word on synced folders, asked
+first: without its sync program running, such a folder isn't even listed. Registry keys are opened one part at a time from their hive with `REG_OPTION_OPEN_LINK`,
 each part checked not to be a link key; values are read and written raw (`NtQueryValueKey`,
 `NtSetValueKey`: the `Reg*` calls change a string without its NUL), keys removed by handle
 deepest first. A security descriptor is set on the item alone (`SetKernelObjectSecurity`, an
@@ -960,8 +995,46 @@ the one the definitions mean). Another account's folders and its
 names a folder inside it, the registry is the list in its `registry.txt`, and the Windows
 version the one its `windows.txt` names (10.0 without it). Its other switches show the page's
 states without a click: `MCL_CUSTOM_TAB=applications`, `MCL_CUSTOM_SCROLL=<row>`,
-`MCL_ANALYZE=1`. The two that start work refuse, and log why, unless `MCL_TEST_PROFILE` names
+`MCL_CUSTOM_TICK=<row>,<row>` (what Space on those rows does), `MCL_ANALYZE=1`. The two that start
+work (the tab and Analyze) refuse, and log why, unless `MCL_TEST_PROFILE` names
 an existing folder: no switch reads the real profile.
+
+**Ticks are remembered** (`crates/app/src/cleaning/ticks.rs`, #19), at the click, in the settings'
+`custom_ticks`: an entry's id with a word, and only where the box differs from how it starts, so a
+default changed later reaches everybody who never touched that box. A Winapp2 entry goes by its
+definition's id, one of the page's own items by the fixed id in `crates/cleaners/src/page.rs`,
+never by its label. Any program of the account can write that file, and an entry can change between
+two versions, so a tick counts only for what it was given to:
+
+| Saved | At the next start |
+|---|---|
+| nothing | the entry's default |
+| `off` | not ticked |
+| `on:` and a mark, and nobody has read the entry | not ticked |
+| `on:` and a mark, and the entry is safe now | ticked, also when its rules changed |
+| `on:` and a mark, and it loses something now | ticked while the mark is the same |
+| `on:nothing`, given while the entry did nothing | ticked while it does nothing; then its default |
+| anything else | not ticked, also where the default is ticked |
+
+The mark (`crates/cleaners/src/mark.rs`, which describes its fixed form) is a short hash of what the
+person agreed to: whether something is lost, the sentence the page says, and every rule and exclusion
+of the definitions. A safe entry keeps its tick when they change: it deletes only what comes back by
+itself, and an update of the definitions would otherwise untick harmless boxes for no reason a person could
+see. An item of the page that does nothing yet has the mark `nothing`; `OWN_CODE` in `page.rs` ends
+that on the day our own code does its job.
+
+What isn't used stays in the file: another word, an id of a newer version, an application that
+isn't on this PC. When the list itself can't be used, the bar above the page says so:
+
+- **An earlier copy of the settings is in use** (the file is damaged or gone): it may have ticks the
+  person has taken away since. Only what it has as unticked counts, and its ticks aren't saved again.
+  A safe box unticked since that copy may be ticked again: it deletes only what comes back by itself.
+- **More than 20,000 ids**: no list of ours. It isn't used and stays in the file; ticks set in that
+  run aren't kept.
+- **No list at all** (`null`, a text): only the ticks are lost, not the other settings.
+
+A copy started as administrator never uses the person's ticks (`carry.rs`): they decide what is
+cleaned. It has its own.
 
 Variables (`%LocalAppData%`, `%ProgramFiles%` with its two values on 64-bit Windows) expand
 through an environment map the caller fills for the account being cleaned, never from the

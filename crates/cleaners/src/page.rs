@@ -17,6 +17,9 @@ pub enum Tab {
 /// One checkbox of the page.
 #[derive(Clone, Copy, Debug)]
 pub struct PageItem {
+    /// What a saved tick knows it by: its own (two items can share a definition), and **never
+    /// changed**, whatever its heading or label says later.
+    pub id: &'static str,
     pub tab: Tab,
     /// The heading it shows under.
     pub group: &'static str,
@@ -28,6 +31,7 @@ pub struct PageItem {
 }
 
 const fn item(
+    id: &'static str,
     tab: Tab,
     group: &'static str,
     label: &'static str,
@@ -35,6 +39,7 @@ const fn item(
     definitions: &'static [&'static str],
 ) -> PageItem {
     PageItem {
+        id,
         tab,
         group,
         label,
@@ -54,70 +59,70 @@ const CHROME: &str = "Google Chrome";
 #[rustfmt::skip]
 pub const PAGE_ITEMS: &[PageItem] = &[
     // Windows tab.
-    item(W, EDGE, "Internet Cache", true, &["bleachbit/microsoft_edge/cache"]),
-    item(W, EDGE, "Cookies", false, &["bleachbit/microsoft_edge/cookies"]),
-    item(W, EDGE, "Internet History", false, &["bleachbit/microsoft_edge/history"]),
-    item(W, EDGE, "Download History", false, &[]),
-    item(W, EDGE, "Last Download Location", false, &[]),
-    item(W, EDGE, "Session", false, &["bleachbit/microsoft_edge/session"]),
-    item(W, EDGE, "Saved Form Information", false, &["bleachbit/microsoft_edge/form_history"]),
-    item(W, EDGE, "Saved Passwords", false, &["bleachbit/microsoft_edge/passwords"]),
-    item(W, EDGE, "Compact Databases", false, &["bleachbit/microsoft_edge/vacuum"]),
-    item(W, IE, "Temporary Internet Files", false, &["bleachbit/internet_explorer/cache"]),
-    item(W, IE, "History", false, &["bleachbit/internet_explorer/history"]),
-    item(W, IE, "Cookies", false, &["bleachbit/internet_explorer/cookies"]),
+    item("mcl/edge/internet-cache", W, EDGE, "Internet Cache", true, &["bleachbit/microsoft_edge/cache"]),
+    item("mcl/edge/cookies", W, EDGE, "Cookies", false, &["bleachbit/microsoft_edge/cookies"]),
+    item("mcl/edge/internet-history", W, EDGE, "Internet History", false, &["bleachbit/microsoft_edge/history"]),
+    item("mcl/edge/download-history", W, EDGE, "Download History", false, &[]),
+    item("mcl/edge/last-download-location", W, EDGE, "Last Download Location", false, &[]),
+    item("mcl/edge/session", W, EDGE, "Session", false, &["bleachbit/microsoft_edge/session"]),
+    item("mcl/edge/saved-form-information", W, EDGE, "Saved Form Information", false, &["bleachbit/microsoft_edge/form_history"]),
+    item("mcl/edge/saved-passwords", W, EDGE, "Saved Passwords", false, &["bleachbit/microsoft_edge/passwords"]),
+    item("mcl/edge/compact-databases", W, EDGE, "Compact Databases", false, &["bleachbit/microsoft_edge/vacuum"]),
+    item("mcl/ie/temporary-internet-files", W, IE, "Temporary Internet Files", false, &["bleachbit/internet_explorer/cache"]),
+    item("mcl/ie/history", W, IE, "History", false, &["bleachbit/internet_explorer/history"]),
+    item("mcl/ie/cookies", W, IE, "Cookies", false, &["bleachbit/internet_explorer/cookies"]),
     // BleachBit's History item clears the typed addresses too.
-    item(W, IE, "Recently Typed URLs", false, &["bleachbit/internet_explorer/history"]),
-    item(W, IE, "Index.dat files", false, &[]),
-    item(W, IE, "Last Download Location", false, &[]),
-    item(W, IE, "Autocomplete Form History", false, &["bleachbit/internet_explorer/forms"]),
-    item(W, IE, "Saved Passwords", false, &[]),
-    item(W, EXPLORER, "Recent Documents", false, &["bleachbit/windows_explorer/recent_documents", "winapp2/Windows Recent Documents"]),
-    item(W, EXPLORER, "Run (in Start Menu)", false, &["bleachbit/windows_explorer/run"]),
-    item(W, EXPLORER, "Other Explorer MRUs", false, &["bleachbit/windows_explorer/mru"]),
-    item(W, EXPLORER, "Thumbnail Cache", true, &["bleachbit/windows_explorer/thumbnails"]),
-    item(W, EXPLORER, "Taskbar Jump Lists", false, &["winapp2/Windows Taskbar"]),
-    item(W, EXPLORER, "Network Passwords", false, &[]),
-    item(W, "System", "Empty Recycle Bin", false, &[]),
-    item(W, "System", "Temporary Files", true, &["winapp2/Windows Temporary Files"]),
-    item(W, "System", "Clipboard", false, &[]),
-    item(W, "System", "Memory Dumps", false, &[]),
-    item(W, "System", "Chkdsk File Fragments", false, &[]),
-    item(W, "System", "Windows Log Files", false, &["winapp2/Windows Logs"]),
-    item(W, "System", "Windows Error Reporting", false, &["winapp2/Windows Error Reporting"]),
-    item(W, "System", "DNS Cache", true, &[]),
-    item(W, "System", "Font Cache", false, &["winapp2/Windows Font Cache"]),
-    item(W, "System", "Start Menu Shortcuts", false, &[]),
-    item(W, "System", "Desktop Shortcuts", false, &[]),
-    item(W, "Advanced", "Windows Event Logs", false, &["winapp2/Windows Event Logs"]),
-    item(W, "Advanced", "Old Prefetch data", false, &[]),
-    item(W, "Advanced", "Menu Order Cache", false, &[]),
-    item(W, "Advanced", "Tray Notifications Cache", false, &[]),
-    item(W, "Advanced", "Window Size/Location Cache", false, &[]),
-    item(W, "Advanced", "Environment Path", false, &[]),
-    item(W, "Advanced", "User Assist History", false, &[]),
-    item(W, "Advanced", "IIS Log Files", false, &[]),
-    item(W, "Advanced", "Old Windows Installation", false, &[]),
-    item(W, "Advanced", "Custom Files and Folders", false, &[]),
-    item(W, "Advanced", "Wipe Free Space", false, &[]),
+    item("mcl/ie/recently-typed-urls", W, IE, "Recently Typed URLs", false, &["bleachbit/internet_explorer/history"]),
+    item("mcl/ie/index-dat-files", W, IE, "Index.dat files", false, &[]),
+    item("mcl/ie/last-download-location", W, IE, "Last Download Location", false, &[]),
+    item("mcl/ie/autocomplete-form-history", W, IE, "Autocomplete Form History", false, &["bleachbit/internet_explorer/forms"]),
+    item("mcl/ie/saved-passwords", W, IE, "Saved Passwords", false, &[]),
+    item("mcl/explorer/recent-documents", W, EXPLORER, "Recent Documents", false, &["bleachbit/windows_explorer/recent_documents", "winapp2/Windows Recent Documents"]),
+    item("mcl/explorer/run-in-start-menu", W, EXPLORER, "Run (in Start Menu)", false, &["bleachbit/windows_explorer/run"]),
+    item("mcl/explorer/other-explorer-mrus", W, EXPLORER, "Other Explorer MRUs", false, &["bleachbit/windows_explorer/mru"]),
+    item("mcl/explorer/thumbnail-cache", W, EXPLORER, "Thumbnail Cache", true, &["bleachbit/windows_explorer/thumbnails"]),
+    item("mcl/explorer/taskbar-jump-lists", W, EXPLORER, "Taskbar Jump Lists", false, &["winapp2/Windows Taskbar"]),
+    item("mcl/explorer/network-passwords", W, EXPLORER, "Network Passwords", false, &[]),
+    item("mcl/system/empty-recycle-bin", W, "System", "Empty Recycle Bin", false, &[]),
+    item("mcl/system/temporary-files", W, "System", "Temporary Files", true, &["winapp2/Windows Temporary Files"]),
+    item("mcl/system/clipboard", W, "System", "Clipboard", false, &[]),
+    item("mcl/system/memory-dumps", W, "System", "Memory Dumps", false, &[]),
+    item("mcl/system/chkdsk-file-fragments", W, "System", "Chkdsk File Fragments", false, &[]),
+    item("mcl/system/windows-log-files", W, "System", "Windows Log Files", false, &["winapp2/Windows Logs"]),
+    item("mcl/system/windows-error-reporting", W, "System", "Windows Error Reporting", false, &["winapp2/Windows Error Reporting"]),
+    item("mcl/system/dns-cache", W, "System", "DNS Cache", true, &[]),
+    item("mcl/system/font-cache", W, "System", "Font Cache", false, &["winapp2/Windows Font Cache"]),
+    item("mcl/system/start-menu-shortcuts", W, "System", "Start Menu Shortcuts", false, &[]),
+    item("mcl/system/desktop-shortcuts", W, "System", "Desktop Shortcuts", false, &[]),
+    item("mcl/advanced/windows-event-logs", W, "Advanced", "Windows Event Logs", false, &["winapp2/Windows Event Logs"]),
+    item("mcl/advanced/old-prefetch-data", W, "Advanced", "Old Prefetch data", false, &[]),
+    item("mcl/advanced/menu-order-cache", W, "Advanced", "Menu Order Cache", false, &[]),
+    item("mcl/advanced/tray-notifications-cache", W, "Advanced", "Tray Notifications Cache", false, &[]),
+    item("mcl/advanced/window-size-location-cache", W, "Advanced", "Window Size/Location Cache", false, &[]),
+    item("mcl/advanced/environment-path", W, "Advanced", "Environment Path", false, &[]),
+    item("mcl/advanced/user-assist-history", W, "Advanced", "User Assist History", false, &[]),
+    item("mcl/advanced/iis-log-files", W, "Advanced", "IIS Log Files", false, &[]),
+    item("mcl/advanced/old-windows-installation", W, "Advanced", "Old Windows Installation", false, &[]),
+    item("mcl/advanced/custom-files-and-folders", W, "Advanced", "Custom Files and Folders", false, &[]),
+    item("mcl/advanced/wipe-free-space", W, "Advanced", "Wipe Free Space", false, &[]),
     // Applications tab.
-    item(A, "Firefox", "Internet Cache", true, &["bleachbit/firefox/cache"]),
-    item(A, "Firefox", "Internet History", false, &["bleachbit/firefox/url_history"]),
-    item(A, "Firefox", "Cookies", false, &["bleachbit/firefox/cookies"]),
-    item(A, "Firefox", "Download History", false, &[]),
-    item(A, "Firefox", "Session", false, &["bleachbit/firefox/session"]),
-    item(A, "Firefox", "Saved Form Information", false, &["bleachbit/firefox/forms"]),
-    item(A, "Firefox", "Saved Passwords", false, &["bleachbit/firefox/passwords"]),
-    item(A, "Firefox", "Compact Databases", false, &["bleachbit/firefox/vacuum"]),
-    item(A, CHROME, "Internet Cache", true, &["bleachbit/google_chrome/cache"]),
-    item(A, CHROME, "Internet History", false, &["bleachbit/google_chrome/history"]),
-    item(A, CHROME, "Cookies", false, &["bleachbit/google_chrome/cookies"]),
-    item(A, CHROME, "Download History", false, &[]),
-    item(A, CHROME, "Last Download Location", false, &[]),
-    item(A, CHROME, "Session", false, &["bleachbit/google_chrome/session"]),
-    item(A, CHROME, "Saved Form Information", false, &["bleachbit/google_chrome/form_history"]),
-    item(A, CHROME, "Saved Passwords", false, &["bleachbit/google_chrome/passwords"]),
-    item(A, CHROME, "Compact Databases", false, &["bleachbit/google_chrome/vacuum"]),
+    item("mcl/firefox/internet-cache", A, "Firefox", "Internet Cache", true, &["bleachbit/firefox/cache"]),
+    item("mcl/firefox/internet-history", A, "Firefox", "Internet History", false, &["bleachbit/firefox/url_history"]),
+    item("mcl/firefox/cookies", A, "Firefox", "Cookies", false, &["bleachbit/firefox/cookies"]),
+    item("mcl/firefox/download-history", A, "Firefox", "Download History", false, &[]),
+    item("mcl/firefox/session", A, "Firefox", "Session", false, &["bleachbit/firefox/session"]),
+    item("mcl/firefox/saved-form-information", A, "Firefox", "Saved Form Information", false, &["bleachbit/firefox/forms"]),
+    item("mcl/firefox/saved-passwords", A, "Firefox", "Saved Passwords", false, &["bleachbit/firefox/passwords"]),
+    item("mcl/firefox/compact-databases", A, "Firefox", "Compact Databases", false, &["bleachbit/firefox/vacuum"]),
+    item("mcl/chrome/internet-cache", A, CHROME, "Internet Cache", true, &["bleachbit/google_chrome/cache"]),
+    item("mcl/chrome/internet-history", A, CHROME, "Internet History", false, &["bleachbit/google_chrome/history"]),
+    item("mcl/chrome/cookies", A, CHROME, "Cookies", false, &["bleachbit/google_chrome/cookies"]),
+    item("mcl/chrome/download-history", A, CHROME, "Download History", false, &[]),
+    item("mcl/chrome/last-download-location", A, CHROME, "Last Download Location", false, &[]),
+    item("mcl/chrome/session", A, CHROME, "Session", false, &["bleachbit/google_chrome/session"]),
+    item("mcl/chrome/saved-form-information", A, CHROME, "Saved Form Information", false, &["bleachbit/google_chrome/form_history"]),
+    item("mcl/chrome/saved-passwords", A, CHROME, "Saved Passwords", false, &["bleachbit/google_chrome/passwords"]),
+    item("mcl/chrome/compact-databases", A, CHROME, "Compact Databases", false, &["bleachbit/google_chrome/vacuum"]),
     // After the browsers, the tab lists each application found on the PC under its heading
     // (Applications, Internet, Multimedia, Utilities, Windows and the others): the Winapp2 entries
     // whose detection finds them (see `APP_GROUPS` and the app's catalog).
@@ -144,6 +149,17 @@ pub fn sorted(p: &PageItem) -> Sorted {
         // The first of the most careful kind.
         .reduce(|a, b| if b.kind > a.kind { b } else { a })
         .unwrap_or_else(|| of(&own_id(p)))
+}
+
+/// The page's items whose job Mister Cleaner's own code does, by id, each with a word for what that
+/// code deletes. None does yet. **An item is added here in the same change that makes it do
+/// something, and its word changes whenever it deletes more**: a saved tick counts only for what
+/// it was given to ([`crate::mark`]), so one set while the item did nothing doesn't count then.
+pub const OWN_CODE: &[(&str, &str)] = &[];
+
+/// The word of [`OWN_CODE`] for the item `id`; none while no code of ours does its job.
+pub fn own_code(id: &str) -> Option<&'static str> {
+    OWN_CODE.iter().find(|(own, _)| *own == id).map(|(_, w)| *w)
 }
 
 /// The Applications tab's own groups, each with the definitions' heading whose entries tell
