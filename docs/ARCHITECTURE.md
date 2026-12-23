@@ -820,8 +820,9 @@ its name alone: `SQLite format 3` and a zero byte, `regf`, or `0x89abcdef` at by
 opens a file only when it has a side file's name beside it, lies in a browser's profile or beside ESE
 logs, or has a size a database can have (whole 512 bytes), and never one that is only in the cloud.
 A file that has a side file's name beside it and doesn't start like a database may still be one
-(encrypted, or empty): if all of them are listed they go together, else all stay. Where the main file can't be read or is only in the cloud, all stay,
-and so does a file by itself that can't be read.
+(encrypted, or empty): if all of them are listed they go together, else all stay. Where the main
+file can't be read or is only in the cloud, all stay, and so does a file by itself that can't be
+read.
 
 **Not while the browser is open.** A browser opens some databases only when a website needs them, so
 that nobody has a file open proves nothing. A set inside a browser's profile names the profile's
@@ -836,6 +837,8 @@ Where a lock file can't tell, the set stays:
   State`, or a profile with `Preferences` and nothing known above it) it says nothing.
 - Firefox's folder under `Local` has no lock file: the one of the same profile under `Roaming`
   counts. Any set below a folder named `Profiles` stays when neither place has a `parent.lock`.
+  A folder there that holds `AppData` or `NTUSER.DAT` is an account's own (`D:\Profiles\<name>`), not
+  a browser's profile, and doesn't count.
 - IndexedDB, `Service Worker`, `File System` and a website's folder in Firefox are only a browser's:
   they stay when there is no lock file at all.
 
@@ -893,7 +896,8 @@ a link inside, keeps them all:
 - The folder with a `.metadata-v2` in Firefox's `storage`, or any folder in the `default`,
   `permanent`, `temporary` or `private` of a profile's `storage`: all that it keeps for one website.
 - `Service Worker` anywhere (Qt's browser part has no `Local State`), and `File System` below a
-  `Local State` or in `User Data`. How their parts depend on each other isn't documented: this is caution.
+  `Local State` or in `User Data`. How their parts depend on each other isn't documented: this is
+  caution.
 
 **An ESE database** (Windows' own kind, `WebCacheV01.dat`) and its logs, checkpoint and flush map
 stay: only one that was closed cleanly may be moved, and one row of logs can belong to several
