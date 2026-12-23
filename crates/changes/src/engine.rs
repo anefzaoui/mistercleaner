@@ -283,6 +283,8 @@ pub struct PreviewItem {
     pub(crate) id: Option<FileId>,
     /// All the preview saw of a file to clean, which must be the same when it is taken.
     pub(crate) seen: Option<OnDisk>,
+    /// A key to remove, as the preview saw it with everything in it ([`digest`] of its export).
+    pub(crate) tree: Option<String>,
 }
 
 impl PreviewItem {
@@ -970,6 +972,7 @@ impl<S: System> Engine<S> {
                 change,
                 id: None,
                 seen: None,
+                tree: None,
             };
             // Before anything else opens it: opening a file that is only in the cloud can fetch it.
             let seen = match &item.change {
@@ -1042,6 +1045,10 @@ impl<S: System> Engine<S> {
                 if let Ok(c) = &checked {
                     same_place.insert(c, seq);
                     item.id = c.target;
+                }
+                if let Change::DeleteKey { key } = &item.change {
+                    // One that can't be read whole has none, and the batch leaves it with why.
+                    item.tree = self.key_digest(key).unwrap_or_default();
                 }
             }
             items.push(item);
@@ -1810,6 +1817,12 @@ impl<S: System> Engine<S> {
                     }
                 };
                 let bytes = serde_json::to_vec(&tree).map_err(Prep::halt)?;
+                if item.tree.as_deref() != Some(digest(&bytes).as_str()) {
+                    return Err(Prep::Skip(
+                        Left::Changed,
+                        "it changed since the preview: left as it is".to_owned(),
+                    ));
+                }
                 step.holding = holding_rel(batch, item.seq, &step.change);
                 let path = self
                     .held((batch, item.seq), &step)
@@ -2030,7 +2043,16 @@ impl<S: System> Engine<S> {
                 let key = real(&self.hives, key)?;
                 self.sys.reg_delete_value(&key, name)
             }
-            Change::DeleteKey { key } => self.sys.reg_delete_key(&real(&self.hives, key)?),
+            Change::DeleteKey { key } => {
+                // What another program wrote since the export was saved is in no undo.
+                if self.key_digest(key)? != step.digest {
+                    return Err(SysError::new(
+                        ErrorKind::Changed,
+                        "the key changed since it was saved",
+                    ));
+                }
+                self.sys.reg_delete_key(&real(&self.hives, key)?)
+            }
             Change::ServiceStart { service, start } => self.sys.set_service_start(service, *start),
             Change::Task { task, enabled } => self.sys.set_task_enabled(task, *enabled),
             Change::RemovePackage { package } => self.sys.remove_package(package),
@@ -2129,6 +2151,17 @@ impl<S: System> Engine<S> {
                 })
             }
         }
+    }
+
+    /// The hash of a key as its export has it: every value, subkey and rule of it. None for a key
+    /// that isn't there.
+    fn key_digest(&self, key: &RegKey) -> SysResult<Option<String>> {
+        let Some(tree) = self.sys.reg_export_key(&real(&self.hives, key)?)? else {
+            return Ok(None);
+        };
+        serde_json::to_vec(&tree)
+            .map(|bytes| Some(digest(&bytes)))
+            .map_err(|e| SysError::new(ErrorKind::Other, e.to_string()))
     }
 
     /// A key removal's saved export, checked against its hash.
