@@ -493,6 +493,20 @@ fn verify(
     by_handle(h)
 }
 
+/// What the engine compares of a file or folder, from what its handle said.
+fn path_info_of(
+    info: &windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION,
+) -> PathInfo {
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
+    let dir = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+    let size = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
+    PathInfo {
+        dir,
+        size: if dir { 0 } else { size },
+        modified: time(info.ftLastWriteTime) as u64,
+    }
+}
+
 // ---- The right to restore: an owner put back as it was ----
 
 /// `f` run with the right to restore (`SeRestorePrivilege`, which administrators have, turned
@@ -3404,19 +3418,11 @@ impl System for Win32System {
     }
 
     fn path_info(&self, path: &Path) -> SysResult<Option<PathInfo>> {
-        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
         let parts = Parts::of(path)?;
         let Some(h) = open_present(&parts, false)? else {
             return Ok(None);
         };
-        let info = by_handle(&h)?;
-        let dir = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
-        let size = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
-        Ok(Some(PathInfo {
-            dir,
-            size: if dir { 0 } else { size },
-            modified: time(info.ftLastWriteTime) as u64,
-        }))
+        Ok(Some(path_info_of(&by_handle(&h)?)))
     }
 
     fn canonical_path(&self, path: &Path) -> SysResult<PathBuf> {
