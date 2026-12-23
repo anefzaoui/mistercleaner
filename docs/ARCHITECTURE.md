@@ -211,7 +211,8 @@ was ending the session. The monitor holds the app's process open once it has rea
 key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
 so it is the app whatever the clock says), so its id names no other process until the monitor
 ends; a dump is tried again only while the app's connection is open, and a report whose dump
-failed says why ("No snapshot"), with no file left of it. A dump is written as
+failed says why ("No snapshot"), with no file left of it. A crash whose own
+record can't be read is dumped without it, and its report says so. A dump is written as
 `<name>.dmp.part` and gets its `.dmp` name only once it is whole (`dumpfile.rs`): until then the open
 file is marked to go when it closes (`win32.rs` `DUMP_FILE`), so Windows removes it when the disk
 fills up half way or the monitor is ended, and it is renamed by its handle, never over another file
