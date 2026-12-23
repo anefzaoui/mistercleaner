@@ -21,6 +21,8 @@
 
 use std::cell::RefCell;
 use std::io::{BufRead, Read};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -199,22 +201,28 @@ pub(super) fn told(input: impl Read) -> Told {
 pub(super) struct Orders {
     word: Receiver<Told>,
     got: RefCell<Option<Told>>,
+    /// The helper's own end is near ([`end_after`]).
+    over: Arc<AtomicBool>,
 }
 
 impl Orders {
-    /// Reads `input` until it says something or ends; `then` runs after that, on the same thread.
+    /// Reads `input` until it says something or ends; `then` runs after that, on the same thread,
+    /// with what it tells the helper by that its end is near.
     pub(super) fn read(
         input: impl Read + Send + 'static,
-        then: impl FnOnce() + Send + 'static,
+        then: impl FnOnce(&AtomicBool) + Send + 'static,
     ) -> Orders {
         let (send, word) = std::sync::mpsc::channel();
+        let over = Arc::new(AtomicBool::new(false));
+        let near = Arc::clone(&over);
         std::thread::spawn(move || {
             let _ = send.send(told(input));
-            then();
+            then(&near);
         });
         Orders {
             word,
             got: RefCell::new(None),
+            over,
         }
     }
 
@@ -230,6 +238,11 @@ impl Orders {
     /// Whether nobody waits for the point any more: cancelled, let go, or the app is gone.
     pub(super) fn given_up(&self) -> bool {
         self.wait(Duration::ZERO).is_some()
+    }
+
+    /// Whether only the time for one more look is left before this process is ended.
+    fn over(&self) -> bool {
+        self.over.load(Ordering::Relaxed)
     }
 }
 
@@ -288,6 +301,8 @@ pub(super) struct Limits {
     pub(super) settle: Duration,
     /// Of that, what the time from one look to the next counts for at most.
     pub(super) step: Duration,
+    /// What one look and the pause before it can take, and count for in its waits, at most.
+    pub(super) look: Duration,
     /// Between two looks.
     pub(super) pause: Duration,
 }
@@ -343,19 +358,41 @@ pub(super) fn help(
             },
             settle: limits.settle,
             step: limits.step,
+            look: limits.look,
         },
-        &Pauses(limits.pause),
+        &Own {
+            pause: limits.pause,
+            orders,
+        },
     ));
     u8::from(ended != 0)
 }
 
-/// Ends this process `time` from now (exit code 3), whatever its other threads wait for.
-pub(super) fn end_after(time: Duration) {
+/// Ends this process `time` from now (exit code 3), whatever its other threads wait for. `last`
+/// before that it says so (`over`), so that a helper that isn't stuck ends by itself, with a last
+/// word.
+pub(super) fn end_after(time: Duration, last: Duration, over: &AtomicBool) {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
-    std::thread::sleep(time);
+    let last = last.min(time);
+    wait_out(time - last, std::thread::sleep);
+    over.store(true, Ordering::Relaxed);
+    wait_out(last, std::thread::sleep);
     // SAFETY: ends this process, whose every other thread may be stuck in Windows: nothing of it
     // is waited for, as `exit` would.
     unsafe { TerminateProcess(GetCurrentProcess(), 3) };
+}
+
+/// Waits for `time`, in short steps (`sleep`). Up to Windows 7 a wait goes on counting while the PC
+/// sleeps (from Windows 8 on it doesn't): so a sleep of the PC, however long, counts for one step.
+/// Windows makes no point meanwhile, and one whose helper has ended is dropped.
+pub(super) fn wait_out(time: Duration, mut sleep: impl FnMut(Duration)) {
+    const STEP: Duration = Duration::from_secs(5);
+    let mut left = time;
+    while !left.is_zero() {
+        let step = left.min(STEP);
+        sleep(step);
+        left -= step;
+    }
 }
 
 /// The points there were before the helper's own.
@@ -383,15 +420,18 @@ impl Older {
     }
 }
 
-/// How long a point is looked for in the list (`wait`), and how long the older points have to be
-/// still there beside a cancelled one before it is removed (`settle`): Windows may delete one to
-/// make room only after the new one shows. The time from one look to the next counts for `step` at
+/// How long a point is looked for in the list (`wait`; one look and the pause before it count for
+/// `look` at most, so a sleep of the PC doesn't use it up), and how long the older points have to
+/// be still there beside a cancelled one before it is removed (`settle`): Windows may delete one
+/// to make room only after the new one shows. The time from one look to the next counts for `step` at
 /// most: a longer one may be a PC asleep or a disk that hangs, when Windows deletes nothing either.
+/// The time up to a look whose list couldn't be read doesn't count at all.
 #[derive(Clone, Copy)]
 pub(super) struct Looks {
     pub(super) wait: Duration,
     pub(super) settle: Duration,
     pub(super) step: Duration,
+    pub(super) look: Duration,
 }
 
 /// The time as [`finish`] tells it, and its pauses (tests have a clock they set).
@@ -399,26 +439,35 @@ pub(super) trait Clock {
     fn now(&self) -> Instant;
     /// Between two looks.
     fn pause(&self);
+    /// Whether only the time for one more look is left ([`Orders::over`]).
+    fn over(&self) -> bool;
 }
 
-/// The computer's own, with pauses of this length. An [`Instant`] doesn't follow the clock people
+/// The computer's own, and the helper's end. An [`Instant`] doesn't follow the clock people
 /// set, so setting it back or forward changes nothing. It does count the time the PC sleeps.
-struct Pauses(Duration);
+struct Own<'a> {
+    pause: Duration,
+    orders: &'a Orders,
+}
 
-impl Clock for Pauses {
+impl Clock for Own<'_> {
     fn now(&self) -> Instant {
         Instant::now()
     }
 
     fn pause(&self) {
-        std::thread::sleep(self.0);
+        std::thread::sleep(self.pause);
+    }
+
+    fn over(&self) -> bool {
+        self.orders.over()
     }
 }
 
 /// Stays until System Restore lists the point `sequence`, made for `text` (`list`, a pause of
-/// `clock` between two looks): Windows drops a point whose helper ends before it is whole, and may have deleted an
-/// older one for it by then. A list that can't be read says nothing of the point, whatever the
-/// reason: it is looked at again.
+/// `clock` between two looks): Windows drops a point whose helper ends before it is whole, and may
+/// have deleted an older one for it by then. A list that can't be read says nothing of the point,
+/// whatever the reason: it is looked at again.
 ///
 /// Within its daily limit Windows makes none and answers with an older one's number: that one is
 /// listed, so the first look ends it. The list as it was before isn't enough to say so: were
@@ -428,7 +477,8 @@ impl Clock for Pauses {
 /// still there beside it, also after the settling time. It is left alone when nobody cancelled it,
 /// when one of those is gone (this one took its room, and is the way back that is left), when it
 /// isn't this helper's own (it is one of the `older` ones, or may be, or has another description),
-/// and when it doesn't show in time. The status of one left without asking Windows is 0.
+/// and when it doesn't show in time or the helper's own end is near. The status of one left without
+/// asking Windows is 0.
 pub(super) fn finish(
     sequence: i64,
     text: &str,
@@ -443,7 +493,7 @@ pub(super) fn finish(
         Some(_) => left(0),
         None => Helper::Listed(sequence),
     };
-    let started = clock.now();
+    let (mut waited, mut looked) = (Duration::ZERO, clock.now());
     // How long the older points have lasted beside it, and until when that is counted.
     let mut shows: Option<(Duration, Instant)> = None;
     loop {
@@ -451,11 +501,16 @@ pub(super) fn finish(
         // the older points have lasted. So the settling time runs from the end of the first look
         // that shows the point to the start of the one that decides.
         let asked = clock.now();
+        let points = list();
         if let Some((lasted, until)) = &mut shows {
-            *lasted += asked.saturating_duration_since(*until).min(looks.step);
-            *until = asked;
+            if points.is_ok() {
+                *lasted += asked.saturating_duration_since(*until).min(looks.step);
+                *until = asked;
+            } else {
+                *until = clock.now();
+            }
         }
-        if let Ok(points) = list() {
+        if let Ok(points) = points {
             let own = points.iter().find(|(n, _)| i64::from(*n) == sequence);
             if let Some((number, listed)) = own {
                 if older.before.is_none()
@@ -480,7 +535,10 @@ pub(super) fn finish(
             Some(_) => looks.wait + looks.settle,
             None => looks.wait,
         };
-        if clock.now().saturating_duration_since(started) >= most {
+        let now = clock.now();
+        waited += now.saturating_duration_since(looked).min(looks.look);
+        looked = now;
+        if waited >= most || clock.over() {
             return left(0);
         }
         clock.pause();

@@ -2548,9 +2548,12 @@ pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
         given_up: GIVEN_UP,
         settle: SETTLED,
         step: SETTLED_STEP,
+        look: LOOK,
         pause: PAUSE,
     };
-    let orders = cancel::Orders::read(std::io::stdin(), move || cancel::end_after(limits.given_up));
+    let orders = cancel::Orders::read(std::io::stdin(), move |over| {
+        cancel::end_after(limits.given_up, limits.look, over);
+    });
     let Some(windows) = SystemRestore::start() else {
         say(Helper::Missing);
         return std::process::ExitCode::from(1);
@@ -2582,7 +2585,8 @@ const SETTLED: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// What the time between two looks counts for in [`SETTLED`], at most: several times a usual
 /// [`PAUSE`] and read, so only a slow disk needs more looks. One standstill, however long, leaves
-/// twenty seconds in which Windows works, over three times the longest it took.
+/// twenty seconds in which Windows works, over three times the longest it took: reads that fail
+/// meanwhile count for nothing.
 const SETTLED_STEP: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long Windows is given to make a point, wherever a limit has to leave room for it. A slow
@@ -2595,14 +2599,15 @@ const SHOWN: std::time::Duration = std::time::Duration::from_secs(150);
 
 /// How long a helper has left once it was told to give its point up, or let go, or the app is
 /// gone: for Windows to finish the point ([`MAKING`]), then to find it, and remove a cancelled one.
-/// Then it ends whatever Windows does: Windows drops a point that isn't whole. That must not come
-/// too early: the unfinished point may have cost the last older one, and then none is left.
+/// Then it ends whatever Windows does; one that isn't stuck ends by itself, the time of a last look
+/// ([`LOOK`]) earlier. That must not come too early: Windows then drops a point that isn't whole,
+/// which may have cost the last older one, and none is left. So the time the PC sleeps doesn't
+/// count.
 const GIVEN_UP: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
 // Finding the point, the last read of the list included, leaves Windows its time to finish it.
 const _: () = assert!(
-    GIVEN_UP.as_secs()
-        >= MAKING.as_secs() + SHOWN.as_secs() + SETTLED.as_secs() + SLOW_READ.as_secs()
+    GIVEN_UP.as_secs() >= MAKING.as_secs() + SHOWN.as_secs() + SETTLED.as_secs() + LOOK.as_secs()
 );
 
 /// How long a helper waits for its turn, while an earlier one finishes (a point nobody waits for
@@ -2612,6 +2617,10 @@ const TURN: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 // An earlier point is made, listed, settled and removed.
 const _: () = assert!(TURN.as_secs() >= MAKING.as_secs() + SHOWN.as_secs() + SETTLED.as_secs());
+
+/// The longest one look at System Restore's list can take, with the pause before it.
+const LOOK: std::time::Duration =
+    std::time::Duration::from_secs(SLOW_READ.as_secs() + PAUSE.as_secs());
 
 /// Between two looks at System Restore's list.
 const PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
