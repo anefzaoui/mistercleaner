@@ -108,6 +108,10 @@ const RESTORE_POINT: &str = "--restore-point";
 /// The developer's switch that writes System Info's pages as text (pages/sysinfo.rs `dump`).
 const DUMP_SYSINFO: &str = "--dump-sysinfo";
 
+/// The switch that tries out the prompt for administrator rights in a test machine
+/// (win32/adminjob.rs `try_out`).
+const ASK_ADMIN_JOB: &str = "--ask-admin-job";
+
 /// What a run of the program is, chosen from its command line before anything else starts.
 #[derive(Debug, PartialEq)]
 enum Role {
@@ -130,6 +134,9 @@ enum Role {
     DumpSysinfo,
     /// A job with administrator rights (adminjob.rs): one job, no window, then its end.
     AdminJob,
+    /// `--ask-admin-job <how many> [<made up>]` (Windows; debug and `dev` builds): asks for the
+    /// counting job, which changes nothing, through Windows' prompt. For a test machine.
+    AskAdminJob,
     /// The app's window (its own options: `--section`, `--theme`, `MCL_POS`, `MCL_THEME`,
     /// `MCL_SIZE`).
     App,
@@ -139,22 +146,20 @@ enum Role {
 /// argument alone, so what follows it (a restore point's description, say) never picks
 /// another. The crash monitor is always started with its switch first (`mcl_crash`'s client).
 fn role(args: &[String]) -> Role {
+    role_as(args, adminjob::FOR_TESTS)
+}
+
+/// [`role`], in a build that has the developer's switches (`for_tests`) or in one that hasn't.
+fn role_as(args: &[String], for_tests: bool) -> Role {
     match args.get(1).map(String::as_str) {
         Some("--measure") if cfg!(windows) && args.len() >= 6 => Role::Measure,
         Some(CRASH_MONITOR) => Role::CrashMonitor,
         // On every system and in every build, whatever follows: never the app.
         Some(adminjob::SWITCH) => Role::AdminJob,
         Some(RESTORE_POINT) if cfg!(windows) => Role::RestorePoint,
-        Some(DUMP_ICONS)
-            if cfg!(all(windows, any(debug_assertions, feature = "dev"))) && args.len() >= 3 =>
-        {
-            Role::DumpIcons
-        }
-        Some(DUMP_SYSINFO)
-            if cfg!(all(windows, any(debug_assertions, feature = "dev"))) && args.len() >= 3 =>
-        {
-            Role::DumpSysinfo
-        }
+        Some(DUMP_ICONS) if cfg!(windows) && for_tests && args.len() >= 3 => Role::DumpIcons,
+        Some(DUMP_SYSINFO) if cfg!(windows) && for_tests && args.len() >= 3 => Role::DumpSysinfo,
+        Some(ASK_ADMIN_JOB) if cfg!(windows) && for_tests && args.len() >= 3 => Role::AskAdminJob,
         _ => Role::App,
     }
 }
@@ -217,6 +222,10 @@ pub fn main() -> std::process::ExitCode {
         Role::AdminJob => win32::adminjob::main(std::env::args_os().skip(2).collect()),
         #[cfg(not(windows))]
         Role::AdminJob => std::process::ExitCode::FAILURE,
+        #[cfg(all(windows, any(debug_assertions, feature = "dev")))]
+        Role::AskAdminJob => win32::adminjob::try_out(&args),
+        #[cfg(not(all(windows, any(debug_assertions, feature = "dev"))))]
+        Role::AskAdminJob => std::process::ExitCode::FAILURE,
         Role::App => {
             // The running copy's lock is let go of last, after the log's last line: the next
             // copy, which takes the lock, never writes to the log while this one still does.
@@ -485,6 +494,21 @@ mod tests {
         assert_eq!(role(&line("--admin-job --section custom")), Role::AdminJob);
         assert_eq!(role(&line("--admin-job unknown")), Role::AdminJob);
         assert_eq!(role(&line("--section custom --admin-job")), Role::App);
+    }
+
+    /// A plain release is the app whatever developer's switch it is given.
+    #[test]
+    fn a_plain_release_has_no_switch_for_tests() {
+        let switches = [
+            ("--dump-icons out", Role::DumpIcons),
+            ("--dump-sysinfo out", Role::DumpSysinfo),
+            ("--ask-admin-job 3", Role::AskAdminJob),
+        ];
+        for (words, there) in switches {
+            assert_eq!(role_as(&line(words), false), Role::App, "{words}");
+            let there = if cfg!(windows) { there } else { Role::App };
+            assert_eq!(role_as(&line(words), true), there, "{words}");
+        }
     }
 
     #[test]

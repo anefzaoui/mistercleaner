@@ -71,6 +71,40 @@ fn look(pc: &dyn Reader, asked: &[Fingerprint]) -> Code {
     }
 }
 
+/// `--ask-admin-job <how many> [<made up>]` (debug and `dev` builds), for a test machine only: asks
+/// through Windows' real prompt for the counting job, of the first entries of this PC and of others
+/// that aren't there, and says how it ended.
+#[cfg(any(debug_assertions, feature = "dev"))]
+pub fn try_out(args: &[String]) -> ExitCode {
+    use crate::adminjob::{Number, Place, Starts, entries::known_by, fingerprint};
+    use crate::tools::startup::exact::whole_computers;
+    let count = |i: usize| {
+        args.get(i)
+            .and_then(|n| n.parse::<usize>().ok())
+            .unwrap_or(0)
+    };
+    let there = whole_computers(&ThisPc).entries;
+    let mut entries: Vec<Fingerprint> = there
+        .iter()
+        .filter_map(|e| known_by(&ThisPc, e))
+        .take(count(2))
+        .collect();
+    println!(
+        "entries here: {}, asked for: {}",
+        there.len(),
+        entries.len()
+    );
+    entries.extend(
+        (0..count(3)).map(|i| fingerprint(Place::Run, &[i as u16], Starts::File(b"made up"), None)),
+    );
+    let asked = Asked {
+        number: Number::of(*b"a test machine's"),
+        job: Job::Look { entries },
+    };
+    println!("ended: {:?}", run(&asked, None));
+    ExitCode::SUCCESS
+}
+
 /// `rule` (an owner and rights, as SDDL) on this process, on this thread, and on every thread made
 /// from now on.
 fn only_for(rule: &str) -> io::Result<()> {
