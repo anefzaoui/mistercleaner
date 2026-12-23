@@ -36,9 +36,13 @@ const COLS: [Col; 5] = [
 /// Why the buttons beside the list are off.
 const OFF: &str = "Not available yet. Mister Cleaner only shows this list for now.";
 
-/// Where the programs are that this list leaves out.
-const STORE: &str = "Store apps aren't listed here. They get a page of their own, Debloat > Apps, \
-                     in a later version.";
+/// What this list leaves out.
+const STORE: &str = "Store apps aren't listed here, only programs.";
+
+/// Whether this Windows has Store apps, which came with Windows 8.
+fn has_store(windows: Option<(u32, u32)>) -> bool {
+    windows.is_none_or(|w| w >= (6, 2))
+}
 
 struct Item {
     id: usize,
@@ -72,6 +76,8 @@ pub struct State {
     /// What the search box holds, and what `shown` was worked out for.
     search: String,
     searched: String,
+    /// This PC's Windows, asked once.
+    windows: Option<(u32, u32)>,
 }
 
 impl State {
@@ -336,7 +342,10 @@ impl Rows for State {
             return String::new();
         };
         match col {
-            0 => p.name.clone(),
+            0 => match p.whose {
+                Some(whose) => format!("{} ({whose})", p.name),
+                None => p.name.clone(),
+            },
             1 => p.publisher.clone().unwrap_or_default(),
             2 => p.installed.map(|d| d.to_string()).unwrap_or_default(),
             3 => p.size.map(size_text).unwrap_or_default(),
@@ -427,7 +436,13 @@ pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
         ui.ctx().request_repaint();
     }
     parts::aside(ui, r, 314.0, OFF);
-    parts::aside(ui, r, 370.0, STORE);
+    #[cfg(windows)]
+    if st.windows.is_none() {
+        st.windows = crate::win32::windows_numbers();
+    }
+    if has_store(st.windows) {
+        parts::aside(ui, r, 370.0, STORE);
+    }
 }
 
 /// The search box: the list narrows as one types; Escape empties it.

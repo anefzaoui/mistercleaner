@@ -101,6 +101,36 @@ fn the_reasons_show_whole() {
     assert!(drawn.contains(OFF) && drawn.contains(STORE), "{drawn}");
 }
 
+/// Windows 7 has no Store apps.
+#[test]
+fn store_apps_are_named_from_windows_8_on() {
+    let (ctx, mut st) = shown("1");
+    for (windows, named) in [((6, 1), false), ((6, 2), true), ((10, 0), true)] {
+        st.windows = Some(windows);
+        let drawn = frame(&ctx, &mut st, vec![]).join(" ");
+        assert_eq!(drawn.contains(STORE), named, "{windows:?}");
+        assert!(drawn.contains(OFF));
+    }
+}
+
+/// Two of one name say whom each is for, in the list and to a screen reader.
+#[test]
+fn two_of_one_name_say_whose_they_are() {
+    let (_, mut st) = shown("1");
+    let mut listed = demo::uninstall().0;
+    listed.programs.truncate(1);
+    let mut mine = listed.programs[0].clone();
+    mine.id = "mine".into();
+    mine.whose = Some("for this account");
+    listed.programs[0].whose = Some("for everyone");
+    listed.programs.push(mine);
+    st.rows(listed);
+    let name = st.items[0].program.name.clone();
+    let want = ["for everyone", "for this account"].map(|w| format!("{name} ({w})"));
+    assert_eq!(names(&st), want);
+    assert!(st.name(st.shown[1]).starts_with(&want[1]));
+}
+
 /// Sizes, dates and versions sort by what they are, not by their text; none known comes last.
 #[test]
 fn columns_sort_by_their_values() {
