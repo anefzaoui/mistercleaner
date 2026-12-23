@@ -16,6 +16,7 @@ mod instance;
 mod list;
 mod metrics;
 mod nav;
+mod navlist;
 mod notice;
 mod nowindow;
 mod own_places;

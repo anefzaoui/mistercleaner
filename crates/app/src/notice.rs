@@ -31,6 +31,8 @@ pub enum About {
     DataFolder,
     /// How the settings file was found.
     Found,
+    /// Custom Clean's saved ticks, when they can't be used.
+    Ticks,
     /// A save that failed.
     Unsaved,
     /// How starting with new settings went.
@@ -86,6 +88,18 @@ impl Bar {
             None => self.waiting.push_back(n),
         }
         self.lines = None;
+    }
+
+    /// Say `text` first in the notice about `about`, so that it is seen with it and never cut off;
+    /// false when there is none.
+    pub fn say_first(&mut self, about: About, text: &str) -> bool {
+        let Some(n) = self.waiting.iter_mut().find(|w| w.about == about) else {
+            return false;
+        };
+        tracing::info!("said in the window: {text}");
+        n.text = format!("{text} {}", n.text);
+        self.lines = None;
+        true
     }
 
     pub fn close(&mut self, about: About) {
