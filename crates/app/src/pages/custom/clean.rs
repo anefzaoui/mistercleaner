@@ -56,8 +56,12 @@ pub(super) enum View {
         said: Vec<String>,
         cut: Vec<CutFile>,
     },
-    PuttingBack,
-    Deleting,
+    PuttingBack {
+        stopping: bool,
+    },
+    Deleting {
+        stopping: bool,
+    },
 }
 
 /// Which of the buttons under the panel was pressed.
@@ -181,6 +185,9 @@ impl Clean {
             | S::DeleteKept
             | S::DeletePartly
             | S::PuttingBack
+            | S::UndoStopped
+            | S::Deleting
+            | S::DeleteStopped
             | S::PutBack
             | S::Cut
             | S::CutMany
@@ -197,12 +204,15 @@ impl Clean {
                         self.past_table.list.sel.set(newest as usize);
                     }
                     S::DeleteKept => self.act(Act::AskDelete(vec![newest])),
-                    S::DeletePartly => {
+                    S::DeletePartly | S::Deleting | S::DeleteStopped => {
                         if self.deletes {
                             self.delete(vec![newest]);
                         }
                     }
                     _ => self.act(Act::Undo(vec![newest])),
+                }
+                if matches!(state, S::UndoStopped | S::DeleteStopped) {
+                    self.stop_work();
                 }
             }
             _ => {
@@ -260,8 +270,8 @@ impl Clean {
         Some(match self.view {
             View::Checking => "Off while it checks.",
             View::Cleaning { .. } => "Off while it cleans.",
-            View::PuttingBack => "Off while files are put back.",
-            View::Deleting => "Off while files are deleted.",
+            View::PuttingBack { .. } => "Off while files are put back.",
+            View::Deleting { .. } => "Off while files are deleted.",
             _ if busy => "Off while Analyze runs.",
             _ => return None,
         })
@@ -271,7 +281,10 @@ impl Clean {
     pub(super) fn at_work(&self) -> bool {
         matches!(
             self.view,
-            View::Checking | View::Cleaning { .. } | View::PuttingBack | View::Deleting
+            View::Checking
+                | View::Cleaning { .. }
+                | View::PuttingBack { .. }
+                | View::Deleting { .. }
         )
     }
 
@@ -290,6 +303,23 @@ impl Clean {
         let look = std::mem::take(&mut self.look_asked);
         if let Some(cleaner) = &mut self.cleaner {
             cleaner.stop(look);
+        }
+    }
+
+    /// Asks the order under way to end where it is, once. Its answer is waited for as always.
+    fn stop_work(&mut self) {
+        match &mut self.view {
+            View::Cleaning { stopping }
+            | View::PuttingBack { stopping }
+            | View::Deleting { stopping }
+                if !*stopping =>
+            {
+                *stopping = true;
+            }
+            _ => return,
+        }
+        if let Some(cleaner) = &mut self.cleaner {
+            cleaner.stop(self.work);
         }
     }
 
@@ -471,7 +501,7 @@ impl Clean {
             }
             Act::Undo(cleans) if free => {
                 self.files = None;
-                self.view = View::PuttingBack;
+                self.view = View::PuttingBack { stopping: false };
                 self.work = self.order(|c, n| c.undo(n, cleans));
             }
             Act::AskAnyway(files) if free => self.confirm = Some(Confirm::anyway(files)),
@@ -496,7 +526,7 @@ impl Clean {
 
     /// The person said yes to it.
     fn delete(&mut self, cleans: Vec<u64>) {
-        self.view = View::Deleting;
+        self.view = View::Deleting { stopping: false };
         self.work = self.order(|c, n| c.delete_for_good(n, cleans));
     }
 
@@ -513,7 +543,7 @@ impl Clean {
                 match c.doing {
                     Doing::DeleteForGood(cleans) => self.delete(cleans),
                     Doing::PutBackAnyway(files) => {
-                        self.view = View::PuttingBack;
+                        self.view = View::PuttingBack { stopping: false };
                         self.work = self.order(|c, n| c.put_back_anyway(n, files));
                     }
                 }
@@ -572,10 +602,12 @@ impl Clean {
             match &self.view {
                 View::Analyze => return false,
                 View::Checking => at_work(ui, p, "Checking what can be cleaned...", &progress),
-                View::Cleaning { stopping: true } => at_work(ui, p, "Stopping...", &progress),
+                View::Cleaning { stopping: true }
+                | View::PuttingBack { stopping: true }
+                | View::Deleting { stopping: true } => at_work(ui, p, "Stopping...", &progress),
                 View::Cleaning { .. } => at_work(ui, p, "Cleaning...", &progress),
-                View::PuttingBack => at_work(ui, p, "Putting files back...", &progress),
-                View::Deleting => at_work(ui, p, "Deleting for good...", &progress),
+                View::PuttingBack { .. } => at_work(ui, p, "Putting files back...", &progress),
+                View::Deleting { .. } => at_work(ui, p, "Deleting for good...", &progress),
                 View::Nothing { said, full, again } => {
                     let n = all_said(ui, p, said);
                     let mut b = Vec::new();
@@ -647,17 +679,14 @@ impl Clean {
                     self.stop_look();
                 }
             }
-            View::Cleaning { stopping: false } => {
+            View::Cleaning { stopping: true }
+            | View::PuttingBack { stopping: true }
+            | View::Deleting { stopping: true } => button_off(ui, first, "Stop"),
+            View::Cleaning { .. } | View::PuttingBack { .. } | View::Deleting { .. } => {
                 if button(ui, first, "Stop") {
-                    self.view = View::Cleaning { stopping: true };
-                    if let Some(cleaner) = &mut self.cleaner {
-                        cleaner.stop(self.work);
-                    }
+                    self.stop_work();
                 }
             }
-            View::Cleaning { stopping: true } => button_off(ui, first, "Stop"),
-            // Neither can be stopped.
-            View::PuttingBack | View::Deleting => button_off(ui, first, analyze),
             _ => {
                 if button(ui, first, analyze) {
                     self.view = View::Analyze;
@@ -806,16 +835,7 @@ fn at_work(ui: &mut Ui, p: Place, title: &str, g: &Progress) -> Option<Act> {
         n = say(ui, p, n, item, false);
     }
     if g.of > 0 {
-        let left = match g.left {
-            0 => String::new(),
-            n => format!(" {} stayed so far.", super::count_text(n)),
-        };
-        let done = format!(
-            "{} of {}.{left}",
-            super::count_text(g.done),
-            words::files(g.of)
-        );
-        say(ui, p, n, &done, false);
+        say(ui, p, n, &words::progress(g), false);
         let quarter = (fraction * 4.0).floor() as u32 * 25;
         let heard = Id::unique("clean-quarter");
         ui.interact(bar, heard, Sense::hover()).widget_info(|| {

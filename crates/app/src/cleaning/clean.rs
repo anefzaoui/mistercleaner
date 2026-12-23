@@ -26,7 +26,10 @@ pub trait Cleaner {
     /// Cleans what the look under this number told ([`Looked`]), the one the person said yes to,
     /// and nothing else. When it isn't there any more, nothing is cleaned: [`News::Failed`].
     fn clean(&mut self, order: u64, look: u64, how: How);
-    /// Ends this look (then nothing is told of it any more), or this clean after the file it is at.
+    /// Ends this look (then nothing is told of it any more), or this clean, undo or deletion after what
+    /// it is at. Then it is answered as always, with what it didn't begin ([`End::Stopped`],
+    /// [`PutBack::rest`], [`Deleted::rest`]): that stays as it was. One that was through already is
+    /// told as whole.
     fn stop(&mut self, order: u64);
     /// Puts the files of these cleans back.
     fn undo(&mut self, order: u64, cleans: Vec<u64>);
@@ -40,7 +43,7 @@ pub trait Cleaner {
     fn ask_past(&mut self, order: u64);
     /// Asks for the files of an item or of an earlier clean.
     fn ask_files(&mut self, order: u64, of: Of);
-    /// How far the order under way is; read each frame, never waits.
+    /// How far the order under way is, once that is known; read each frame, never waits.
     fn progress(&self) -> Option<Progress>;
     /// What came since the last call, and the number of the order it answers.
     fn news(&mut self) -> Option<(u64, News)>;
@@ -52,7 +55,8 @@ pub enum How {
     /// Kept: the clean can be undone.
     #[default]
     Keep,
-    /// Deleted for good at the end, the backup of the registry entries too. The clean keeps them
+    /// Deleted for good at the end, the backup of the registry entries too. Stopped before that, it
+    /// deletes nothing, and is told as [`How::Keep`]. The clean keeps them
     /// while it runs, so one that is cut off can still be told, and undone.
     DeleteNow,
 }
@@ -85,11 +89,11 @@ pub enum News {
 /// How far an order is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Progress {
-    /// Files dealt with, those that stay included.
+    /// Files and registry entries dealt with, those that stay included, and all there are. The
+    /// engine counts both together (`RunProgress::counted`), each order from 0.
     pub done: u64,
     pub of: u64,
-    pub left: u64,
-    /// The item being cleaned.
+    /// The item it is at.
     pub item: Option<String>,
 }
 
@@ -120,13 +124,13 @@ pub struct Cleaned {
 pub enum End {
     #[default]
     Whole,
-    /// By the person; so many files weren't looked at any more.
-    Stopped(u64),
+    /// By the person; so much wasn't looked at any more.
+    Stopped(Held),
     /// By itself, on the way: what went until then is in the numbers.
     Broke {
         why: Failed,
-        /// So many files weren't looked at any more.
-        rest: u64,
+        /// So much wasn't looked at any more.
+        rest: Held,
     },
 }
 
@@ -246,6 +250,8 @@ pub struct PutBack {
     pub left_registry: Vec<(Kept, u64)>,
     /// The files that [`Kept::Cut`] counts.
     pub cut: Vec<CutFile>,
+    /// Not begun, as the person stopped it: still kept, for a later undo.
+    pub rest: Held,
 }
 
 /// A file or registry key that an earlier undo was cut off in.
@@ -292,6 +298,8 @@ pub struct Deleted {
     pub registry: u64,
     /// What wasn't, files and backups together, and why: it is still kept.
     pub left: Vec<(NotDeleted, u64)>,
+    /// Not begun, as the person stopped it: still kept, and can be undone.
+    pub rest: Held,
 }
 
 /// Why something kept wasn't deleted for good.
