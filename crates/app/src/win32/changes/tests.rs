@@ -1765,6 +1765,8 @@ pub(super) struct Probe {
     pub(super) hook: Option<Hook>,
     /// An import made in two steps, with the hook called in between: what a power cut leaves of one.
     pub(super) half: Option<Half>,
+    /// The registry is never put on the disk: what the power cut tests have to notice.
+    pub(super) unflushed: bool,
     pub(super) points: bool,
     /// What a held item is given in place of [`HELD_SECURITY`] where the tests don't run
     /// elevated (only an administrator may make the Administrators an item's owner): the same
@@ -1780,6 +1782,7 @@ impl Probe {
             sys,
             hook: None,
             half: None,
+            unflushed: false,
             points: false,
             held_as: (!elevated).then(|| {
                 format!("O:{sid}G:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
@@ -1841,7 +1844,10 @@ impl System for Probe {
     }
     fn reg_flush(&mut self, key: &RegKey) -> SysResult<()> {
         self.before("reg_flush", Path::new(&key.path));
-        let flushed = self.sys.reg_flush(key);
+        let flushed = match self.unflushed {
+            true => Ok(()),
+            false => self.sys.reg_flush(key),
+        };
         self.before("reg_flush is done", Path::new(&key.path));
         flushed
     }

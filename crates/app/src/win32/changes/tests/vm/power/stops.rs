@@ -26,6 +26,10 @@ const NOT_UNDONE: &str = "stop: undo on the disk, not yet called undone";
 /// A deletion for good has put the removals on the disk again, and hasn't written that it begins.
 const NOT_DELETED: &str = "stop: removals on the disk, deletion not yet written down";
 
+/// The clean is over, with values alone in it: the journal says "done", and nothing but the engine has
+/// put them on the disk.
+pub(super) const VALUES_DONE: &str = "stop: values changed and called done";
+
 /// How many subkeys a key has while it is removed or put back in part.
 const PART: usize = 5;
 
@@ -37,6 +41,8 @@ pub(super) struct Stops {
     next: Rc<Cell<Option<&'static str>>>,
     /// Whether the loop has come to its rounds.
     on: Rc<Cell<bool>>,
+    /// Waits only where a key is removed in part.
+    half_only: bool,
 }
 
 impl Stops {
@@ -45,6 +51,14 @@ impl Stops {
             half,
             next: Rc::default(),
             on: Rc::default(),
+            half_only: false,
+        }
+    }
+
+    pub(super) fn half_only(self) -> Stops {
+        Stops {
+            half_only: true,
+            ..self
         }
     }
 
@@ -77,7 +91,7 @@ impl Stops {
         let halted = path == Path::new(&self.half.path);
         match what {
             "reg_delete_key" => {
-                self.next.set(Some(NOT_DONE));
+                self.next.set((!self.half_only).then_some(NOT_DONE));
                 if halted {
                     // The engine removes a key from its subkeys up.
                     let mut sys = Win32System::new();
@@ -89,7 +103,7 @@ impl Stops {
                     wait(HALF_GONE, log);
                 }
             }
-            "reg_import_key" => self.next.set(Some(NOT_UNDONE)),
+            "reg_import_key" if !self.half_only => self.next.set(Some(NOT_UNDONE)),
             "reg_import_key is half made" => {
                 Win32System::new().reg_flush(&self.half).unwrap();
                 wait(HALF_BACK, log);
@@ -105,13 +119,32 @@ impl Stops {
     }
 }
 
-fn wait(stop: &str, log: &mut File) {
+pub(super) fn wait(stop: &str, log: &mut File) {
     say(log, &format!("  {stop}"));
     std::thread::sleep(match std::env::var("MCL_CUT_STOP") {
         Ok(only) if only == stop => Duration::from_secs(300),
         Ok(_) => Duration::ZERO,
         Err(_) => WAIT,
     });
+}
+
+/// The numbers of the keys that [`written_since`] writes into: one that went, the one that went in part,
+/// and one that was planned and not touched yet.
+const WRITTEN: [usize; 3] = [5, KEYS / 2, 25];
+
+/// Between the cut and the engine's start, the keys' own program writes into three of them, if the cut
+/// fell where one was removed in part. Whether it did.
+pub(super) fn written_since(last_step: Option<&str>) -> bool {
+    if last_step.map(str::trim) != Some(HALF_GONE) {
+        return false;
+    }
+    let mut sys = Win32System::new();
+    for i in WRITTEN {
+        let newer = RegValue::sz("newer than the copy");
+        sys.reg_set_value(&key(&format!("k{i}")), "number", &newer)
+            .unwrap();
+    }
+    true
 }
 
 /// What the engine found, opening after the cut, of the changes to keys.
@@ -149,11 +182,12 @@ impl Counts {
     }
 
     /// Says them in one line. A cut at a stop has to have left just what the stop is there for: a
-    /// proof of nothing fails. `half` is the number of the halted key, of `keys` in all; `changed`
+    /// proof of nothing fails. `written`: [`written_since`]. `half` is the number of the halted key, of `keys` in all; `changed`
     /// how many of the values were found as changed, of how many.
     pub(super) fn told(
         &self,
         last_step: Option<&str>,
+        written: bool,
         half: usize,
         keys: usize,
         (changed, values): (usize, usize),
@@ -173,6 +207,17 @@ impl Counts {
         let none = Counts::default();
         // The clean goes through the keys upwards, the undo downwards, with the values first.
         let (expected, changed_there) = match stop {
+            // Not one of the three is taken for half removed: a plain undo asks about each.
+            Some(HALF_GONE) if written => (
+                Counts {
+                    applied: half - 1,
+                    not_applied: keys - half - 2,
+                    unknown: WRITTEN.len(),
+                    back_in_part: WRITTEN.len(),
+                    ..none
+                },
+                0,
+            ),
             Some(HALF_GONE) => (
                 Counts {
                     applied: half,
@@ -210,7 +255,7 @@ impl Counts {
                 0,
             ),
             // All of it was written down as done long before.
-            Some(NOT_DELETED) => (none, values),
+            Some(NOT_DELETED | VALUES_DONE) => (none, values),
             Some(other) => panic!("{other} isn't a stop"),
             None => return,
         };
@@ -305,6 +350,12 @@ fn a_cut_at_each_stop_is_counted_and_all_comes_back() {
             "19 Undone, 20 NotUndone, 1 Unknown, 1 put back in part",
         ),
         ("removal", NOT_UNDONE, "40 Undone,"),
+        (
+            "written",
+            HALF_GONE,
+            "keys: 19 Applied, 0 Partial, 18 NotApplied, 0 Undone, 0 NotUndone, 3 Unknown, 3 put back",
+        ),
+        ("values", VALUES_DONE, "values as changed: 20, as before: 0"),
         (
             "freed",
             HALF_GONE,

@@ -336,6 +336,7 @@ pub(super) fn check(steps: &str) {
     counts.back_in_part = in_part;
     counts.told(
         steps.lines().last(),
+        false,
         HALF,
         GOES.keys.len(),
         (goes, GOES.values.len()),

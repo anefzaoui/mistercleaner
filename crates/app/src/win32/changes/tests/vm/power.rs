@@ -7,7 +7,11 @@
 //! again), `keys` (registry keys are removed and put back, values set and removed), `rewritten`
 //! (small batches, cleared once they are undone, and their lines dropped from the journal by a rewrite,
 //! while a larger batch stands that every rewrite has to keep), `removal` (keys as in `keys`, but the loop
-//! waits at four moments of each round that a cut hardly ever hits by itself, `power/stops.rs`) or `freed`
+//! waits at four moments of each round that a cut hardly ever hits by itself, `power/stops.rs`), `written`
+//! (the same, waiting only where a key is removed in part; the check then writes into three keys, as their
+//! program would, before the engine opens), `values` (values alone are set and removed, and the loop
+//! waits once the journal says "done"; neither the loop nor a removed key puts them on the disk),
+//! `values-unflushed` (the same with an engine whose flushes do nothing: its check has to fail) or `freed`
 //! (each clean is deleted for good while another one stands: `power/freed.rs`). After each undo of `keys` it
 //! rests for some seconds: a cut then asks whether what the journal calls undone was on the disk.
 //! Windows writes its registry to the disk whenever it likes. In every odd round of `keys` the loop does
@@ -334,7 +338,12 @@ fn vm_works_until_the_power_goes() {
     let mut system = system();
     let mut steps = log();
     let stops = Stops::at(key(&format!("k{}", KEYS / 2)));
-    let halfway = kind == "removal";
+    let stops = match kind == "written" {
+        true => stops.half_only(),
+        false => stops,
+    };
+    let halfway = kind == "removal" || kind == "written";
+    system.unflushed = kind == "values-unflushed";
     if halfway {
         system.half = Some(stops.half_import());
         stops.begin();
@@ -361,7 +370,8 @@ fn vm_works_until_the_power_goes() {
                 root: None,
             })
             .collect(),
-        "keys" | "removal" => key_changes(),
+        "keys" | "removal" | "written" => key_changes(),
+        "values" | "values-unflushed" => key_changes().split_off(KEYS),
         "rewritten" => (0..3).map(clean).collect(),
         other => panic!("{other} isn't a kind"),
     };
@@ -392,6 +402,9 @@ fn vm_works_until_the_power_goes() {
         let batch = report.batch.expect("a batch");
         // On the disk of the log before its undo: the check asks whether the journal still knows it.
         say(&mut log, &format!("  batch {batch} made"));
+        if kind.starts_with("values") {
+            stops::wait(stops::VALUES_DONE, &mut log);
+        }
         if kind == "keys" && round % 2 == 1 {
             // The removals reach the disk here, as Windows may write them at any moment: an undo that
             // stays in memory only is then lost by a cut. Every other round leaves it to Windows, or
@@ -523,6 +536,8 @@ fn vm_nothing_is_lost_after_the_power_went() {
     if phase.is_some_and(|p| p.ends_with(": rest")) {
         assert_eq!((keys_away, changed), (0, 0), "undone, and not on the disk");
     }
+    let written = std::env::var("MCL_CUT_KIND").is_ok_and(|kind| kind == "written")
+        && stops::written_since(steps.lines().last());
     let (mut engine, cut) = open_after_the_cut();
     // A journal that is gone or empty opens as a new one, and everything in its place would look right.
     // The newest batch always stays in it.
@@ -539,7 +554,8 @@ fn vm_nothing_is_lost_after_the_power_went() {
     }
     let mut counts = Counts::of(&engine, &cut);
     counts.back_in_part = undo_what_stands(&mut engine, &cut, &holding, &keys).1;
-    counts.told(steps.lines().last(), KEYS / 2, KEYS, (changed, VALUES));
+    let last = steps.lines().last();
+    counts.told(last, written, KEYS / 2, KEYS, (changed, VALUES));
     let now = state();
     for entry in &now {
         let i = number(&entry.0);
