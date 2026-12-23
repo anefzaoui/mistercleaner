@@ -42,7 +42,11 @@ pub(crate) struct Disk {
     pub(crate) valid: fn(&[u8]) -> bool,
     /// Writes go through it (tests inject faults).
     pub(crate) fs: Box<dyn craft_atomic::AtomicFs + Send + Sync>,
+    /// Tests: runs before each write.
+    pub(crate) hold: Option<Hold>,
 }
+
+pub(crate) type Hold = Box<dyn Fn() + Send + Sync>;
 
 impl Disk {
     pub(crate) fn new<T: Document>(
@@ -56,6 +60,7 @@ impl Disk {
             read_only,
             valid: |b| decode::<T>(b).is_some(),
             fs,
+            hold: None,
         }
     }
 }
@@ -484,6 +489,9 @@ pub(crate) fn write(p: &Path, bytes: &[u8], disk: &mut Disk) -> io::Result<bool>
     }
     if disk.last.as_deref() == Some(bytes) {
         return Ok(false);
+    }
+    if let Some(hold) = &disk.hold {
+        hold();
     }
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir)?;
