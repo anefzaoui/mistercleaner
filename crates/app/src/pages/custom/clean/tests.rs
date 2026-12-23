@@ -358,19 +358,24 @@ fn what_was_cut_off_can_be_put_back_anyway() {
     h.says("partly undone: 11 files are still kept");
 }
 
-/// Five files are named and the others are one press away; exactly those named are ordered.
+/// Each file that would be replaced is named before the answer, however many there are: none is behind
+/// "and 2 more", for a screen reader neither, and the box scrolls to the last.
 #[test]
-fn many_files_that_were_cut_off_can_all_be_read() {
+fn every_file_that_would_be_replaced_is_named() {
     let mut h = Harness::at(State::CutMany);
-    let names = |h: &Harness| {
-        (1..=9)
-            .filter(|n| h.said().contains(&format!("state-{n}.db")))
-            .count()
-    };
-    assert_eq!(names(&h), 5);
-    h.click("and 2 more");
-    assert_eq!(names(&h), 7);
-    assert!(h.button("and 2 more").is_none());
+    let name = |n: u64| format!("state-{n}.db");
+    for n in 1..=7 {
+        let named = |node: &Node| node.label().is_some_and(|l| l.contains(&name(n)));
+        assert!(h.nodes.iter().any(named), "{n} has no node");
+    }
+    let dialog = h.nodes.iter().find(|n| n.role() == Role::Dialog);
+    let told = dialog.and_then(|d| d.description()).expect("a description");
+    assert!((1..=7).all(|n| told.contains(&name(n))), "{told}");
+    assert!(!h.said().contains(" more"), "{}", h.said());
+    for _ in 0..3 {
+        h.press(Key::PageDown);
+    }
+    h.says(&name(7));
     h.click("Put 7 files back");
     assert!(h.orders().contains(&Order::Anyway((1..=7).collect())));
 }
