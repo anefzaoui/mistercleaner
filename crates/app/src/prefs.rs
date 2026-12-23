@@ -214,13 +214,17 @@ impl Prefs {
 
     /// The section last gone to in an earlier run, if this version has it and may open it by
     /// itself ([`nav::reopened`]). None after a crash or a freeze (`crashed`), and it is forgotten:
-    /// the section may be what did it, and would at every start.
+    /// the section may be what did it, and would at every start. The person's own, which this copy
+    /// [follows](Self::follow), stays in their file: the section the window opens on instead is
+    /// written down as this copy's, so theirs isn't followed at the next start.
     pub fn section(&mut self, crashed: bool) -> Option<(nav::Section, Option<String>)> {
         if crashed {
+            let theirs = self.persons.last_section.take();
+            let instead = theirs.map(|_| nav::Section::Health.id().to_owned());
             if let Some(store) = self.store.as_mut()
-                && store.get().last_section.is_some()
+                && store.get().last_section != instead
             {
-                store.get_mut().last_section = None;
+                store.get_mut().last_section = instead;
             }
             return None;
         }
@@ -444,7 +448,6 @@ mod tests {
         let mut prefs = start(&theirs);
         assert_eq!(prefs.theme(), Some(Choice::Dark));
         assert_eq!(prefs.section(false), startup);
-        assert_eq!(prefs.section(true), None, "not after a crash");
         prefs.begin("tools/startup".into());
         prefs.keep(None, "tools/startup");
         prefs.finish();
@@ -469,6 +472,47 @@ mod tests {
         assert_eq!(prefs.theme(), Some(Choice::Light), "its own");
         assert_eq!(prefs.section(false), startup, "still theirs");
         prefs.finish();
+    }
+
+    /// After a crash the person's section isn't opened, nor at any start after: this copy has the one
+    /// the window opened on instead. With none of theirs, or no crash, nothing is written down.
+    #[test]
+    fn after_a_crash_the_persons_section_stays_forgotten() {
+        let first = crate::app::App::new(None, Choice::Light);
+        let first = first.section_id();
+        for (own, theirs, crashed, then) in [
+            (None, Some("registry"), true, Some(first.as_str())),
+            (Some("custom"), Some("registry"), true, Some(&first)),
+            (Some("custom"), None, true, None),
+            (None, None, true, None),
+            (None, Some("registry"), false, Some("registry")),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let file = tmp.path().join("settings.json");
+            if let Some(own) = own {
+                let json = format!(r#"{{ "version": 1, "last_section": "{own}" }}"#);
+                std::fs::write(&file, json).unwrap();
+            }
+            let theirs = theirs.map_or(PersonsFile::None, |s| {
+                read(&format!(r#"{{ "last_section": "{s}" }}"#))
+            });
+            let start = || {
+                let mut prefs = Prefs::with(Store::open(tmp.path()));
+                prefs.follow(&theirs);
+                prefs
+            };
+            let mut prefs = start();
+            assert_eq!(prefs.section(crashed).is_none(), crashed);
+            prefs.begin(first.clone());
+            prefs.keep(None, &first);
+            prefs.finish();
+            for _ in 0..2 {
+                let mut prefs = start();
+                assert_eq!(prefs.section(false), then.and_then(nav::target), "{own:?}");
+                prefs.finish();
+            }
+            assert!(crashed || !file.exists(), "saved without a crash");
+        }
     }
 
     /// Only the values this version has: not a theme or a section it doesn't know, a section that
