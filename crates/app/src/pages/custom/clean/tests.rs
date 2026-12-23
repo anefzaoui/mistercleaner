@@ -84,6 +84,8 @@ impl Harness {
             ..PageState::default()
         };
         st.clean = Clean::with(Box::new(Shared(Rc::clone(&demo))), deletes);
+        // The applications are found, and none is there: this PC isn't searched.
+        st.custom.found(Vec::new());
         let mut h = Harness {
             ctx,
             st,
@@ -1197,6 +1199,72 @@ fn looking_again_takes_the_ticks_as_they_are() {
         h.click(again);
         assert_eq!(looked(&h), before[1..], "{again}");
     }
+}
+
+/// Run Cleaner pressed before the Applications tab was open: the applications are found first, and what
+/// is ticked of them is looked at too.
+#[test]
+fn run_cleaner_finds_the_applications_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join(r"Program Files\Delta")).unwrap();
+    let mut h = Harness::fresh(State::Question);
+    h.st.custom = crate::cleaning::state::tests::custom(tmp.path());
+    h.click("Run Cleaner");
+    // Only a hang reaches this.
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    while h.st.clean.question.is_none() {
+        assert!(std::time::Instant::now() < until, "{:?}", h.st.clean.view);
+        std::thread::sleep(Duration::from_millis(5));
+        h.frame(vec![]);
+    }
+    let looked = h.demo.borrow().looked.clone();
+    assert_eq!(looked.len(), 1, "one look");
+    let last = looked[0].last().map(String::as_str);
+    assert_eq!(last, Some("Utilities - Delta Logs"));
+    assert!(looked[0].len() > 1, "the Windows tab's too");
+}
+
+/// While they are looked for it says so, everything else is off, and Cancel ends it: nothing is
+/// looked at when they are there after all.
+#[test]
+fn waiting_for_the_applications_can_be_cancelled() {
+    let looks = |h: &Harness| h.orders().iter().filter(|o| **o == Order::Look).count();
+    let waiting = || {
+        let mut h = Harness::fresh(State::Finding);
+        h.st.custom = crate::cleaning::state::Custom::default();
+        h.st.clean.show_state(State::Finding);
+        h.settle();
+        h.says("Looking for installed applications...");
+        assert!(h.off("Run Cleaner") && h.button("Analyze").is_none());
+        assert_eq!(looks(&h), 0);
+        h
+    };
+    let mut h = waiting();
+    h.click("Cancel");
+    h.st.custom.found(Vec::new());
+    h.settle();
+    assert_eq!((looks(&h), &h.st.clean.view), (0, &View::Analyze));
+    assert!(!h.orders().contains(&Order::Stop), "nothing was ordered");
+    let mut h = waiting();
+    h.st.custom.found(Vec::new());
+    h.settle();
+    assert_eq!(looks(&h), 1);
+}
+
+/// The search failed: what is ticked isn't known, so nothing is looked at, and it says why. Trying
+/// again looks once they are there.
+#[test]
+fn without_the_applications_nothing_is_looked_at() {
+    let mut h = Harness::fresh(State::Finding);
+    h.st.custom.not_found();
+    h.st.clean.show_state(State::Finding);
+    h.settle();
+    let said = h.said().replace('\n', " ");
+    assert!(said.contains(words::APPS_UNKNOWN), "{said}");
+    assert!(!h.orders().contains(&Order::Look));
+    h.st.custom.found(Vec::new());
+    h.click("Try again");
+    assert!(h.orders().contains(&Order::Look));
 }
 
 /// A clean of registry entries only: counted in the result, in the list and by its undo, and never

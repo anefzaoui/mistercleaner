@@ -17,7 +17,7 @@ use crate::cleaning::clean::{
     Cleaned, Cleaner, CutFile, End, Failed, File, Held, How, Looked, News, Of, Past, Progress,
     words,
 };
-use crate::cleaning::state::Custom;
+use crate::cleaning::state::{Custom, Wake};
 use crate::cleaning::task::Selected;
 use crate::list::{Command, Output, SortKey};
 use crate::metrics::Place;
@@ -32,6 +32,11 @@ pub(super) enum View {
     /// Nothing: Analyze has the panel.
     #[default]
     Analyze,
+    /// The installed applications are looked for first: what is ticked of them isn't known before.
+    /// `asked`: the search was started.
+    Finding {
+        asked: bool,
+    },
     Checking,
     /// Nothing to ask about: why. `full`: earlier cleans keep all that can be kept. `again`: it
     /// may be different once a program has ended.
@@ -215,6 +220,7 @@ impl Clean {
                     self.stop_work();
                 }
             }
+            S::Finding => self.view = View::Finding { asked: true },
             _ => {
                 self.look(Vec::new());
                 self.hear();
@@ -268,7 +274,7 @@ impl Clean {
     /// Why nothing can be ordered now; `busy`: Analyze runs.
     fn why_off(&self, busy: bool) -> Option<&'static str> {
         Some(match self.view {
-            View::Checking => "Off while it checks.",
+            View::Finding { .. } | View::Checking => "Off while it checks.",
             View::Cleaning { .. } => "Off while it cleans.",
             View::PuttingBack { .. } => "Off while files are put back.",
             View::Deleting { .. } => "Off while files are deleted.",
@@ -281,11 +287,42 @@ impl Clean {
     pub(super) fn at_work(&self) -> bool {
         matches!(
             self.view,
-            View::Checking
+            View::Finding { .. }
+                | View::Checking
                 | View::Cleaning { .. }
                 | View::PuttingBack { .. }
                 | View::Deleting { .. }
         )
+    }
+
+    /// Run Cleaner: looks at what is ticked on both tabs, once the applications are found
+    /// ([`Clean::find_first`]).
+    pub(super) fn start_look(&mut self) {
+        if self.cleaner.is_some() && self.idle() {
+            self.files = None;
+            self.view = View::Finding { asked: false };
+        }
+    }
+
+    /// Goes on with the look that waits for the applications: starts the search, and orders the
+    /// look of all that is ticked when they are there. Without them nobody knows what is ticked, so
+    /// nothing is looked at, and the page says so.
+    pub(super) fn find_first(&mut self, list: &mut Custom, wake: &Wake) {
+        let View::Finding { asked } = &mut self.view else {
+            return;
+        };
+        if list.apps_found() {
+            self.view = View::Analyze;
+            self.look(list.selected());
+        } else if !*asked {
+            *asked = true;
+            list.find_apps(wake);
+        } else if list.apps_failed() {
+            self.view = View::Failed {
+                said: vec![words::APPS_UNKNOWN.into()],
+                again: true,
+            };
+        }
     }
 
     /// Looks at what cleaning `items` would do; the question comes when that is known.
@@ -301,7 +338,7 @@ impl Clean {
     /// Ends the look under way: whatever is still told of it is dropped.
     fn stop_look(&mut self) {
         let look = std::mem::take(&mut self.look_asked);
-        if let Some(cleaner) = &mut self.cleaner {
+        if let Some(cleaner) = self.cleaner.as_mut().filter(|_| look > 0) {
             cleaner.stop(look);
         }
     }
@@ -601,6 +638,9 @@ impl Clean {
         } else {
             match &self.view {
                 View::Analyze => return false,
+                View::Finding { .. } => {
+                    at_work(ui, p, "Looking for installed applications...", &progress)
+                }
                 View::Checking => at_work(ui, p, "Checking what can be cleaned...", &progress),
                 View::Cleaning { stopping: true }
                 | View::PuttingBack { stopping: true }
@@ -645,7 +685,7 @@ impl Clean {
         if let Some(act) = act.or(back.then_some(Act::Back)) {
             if act == Act::Again {
                 // What is ticked now, not what was when it was looked at before.
-                self.look(list.selected());
+                self.start_look();
             } else {
                 self.act(act);
             }
@@ -673,7 +713,7 @@ impl Clean {
         let mut pressed = None;
         let first = from_left(330.0);
         match self.view {
-            View::Checking => {
+            View::Finding { .. } | View::Checking => {
                 if button(ui, first, "Cancel") {
                     self.view = View::Analyze;
                     self.stop_look();

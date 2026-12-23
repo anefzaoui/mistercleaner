@@ -34,6 +34,8 @@ page offers and mentions no deletion; `MCL_CLEAN_DELETES=1` shows a development 
 - Every order has a number, and so has its answer. One that nobody waits for is dropped when it only
   looked; when something was changed it goes to the log and the list of cleans is read anew. After an
   undo or a deletion the old list takes no orders until the new one is there.
+- Run Cleaner finds the installed applications first, as Analyze does: before, nobody knows what is
+  ticked of them. When that fails nothing is looked at, and the page says so.
 - "Look again" and "Try again" are about what is ticked then, not when it was looked at before.
 - A new Analyze ends the last result.
 - What a stop left is counted, registry entries too, and is as it was: a clean with "Delete them now" that
@@ -82,6 +84,7 @@ Tables start under them and are the shared one (`pages/table.rs`), rows 18 px hi
 |---|---|---|
 | Asking | `question`, `delete-now`, `one`, `registry`, `too-many`, `long`, `background` | the question |
 | Nothing to clean | `nothing`, `only-background`, `full` | why; "Look again" for a running program, "Past cleans" when no more files can be kept. Beside a running program it says that the other ticked items have nothing |
+| Finding the applications | `finding` | that they are looked for |
 | Looking | `checking` | the bar, the item, how many are done of all: files and registry entries together, as the engine counts them, so neither is named |
 | Cleaning | `cleaning` | the same |
 | Not done | `failed` | why, that nothing was changed, and "Try again" where that can help |

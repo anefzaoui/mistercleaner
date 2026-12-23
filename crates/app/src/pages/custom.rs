@@ -297,9 +297,10 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
             }
             st.custom.analyze(&wake);
         }
-        Some(clean::Button::Clean) => st.clean.look(st.custom.selected()),
+        Some(clean::Button::Clean) => st.clean.start_look(),
         None => {}
     }
+    st.clean.find_first(&mut st.custom, &wake);
     st.clean.ask(ui, || st.custom.selected());
 }
 

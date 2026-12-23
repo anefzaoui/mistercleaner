@@ -34,6 +34,8 @@ pub enum State {
     Full,
     /// Long names, every reason, 200,000 files.
     Long,
+    /// The installed applications are looked for first.
+    Finding,
     /// Being looked at.
     Checking,
     /// Being cleaned.
@@ -93,7 +95,7 @@ pub enum State {
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 36] = [
+    pub const ALL: [(&'static str, State); 37] = [
         ("question", State::Question),
         ("delete-now", State::DeleteNow),
         ("one", State::One),
@@ -102,6 +104,7 @@ impl State {
         ("too-many", State::TooMany),
         ("full", State::Full),
         ("long", State::Long),
+        ("finding", State::Finding),
         ("checking", State::Checking),
         ("cleaning", State::Cleaning),
         ("stopped", State::Stopped),

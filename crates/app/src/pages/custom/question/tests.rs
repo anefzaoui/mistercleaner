@@ -96,6 +96,8 @@ impl Harness {
             ..PageState::default()
         };
         st.clean = Clean::with(Box::new(cleaner), deletes);
+        // The applications are found, and none is there: this PC isn't searched.
+        st.custom.found(Vec::new());
         st.clean.look(Vec::new());
         let mut h = Harness {
             ctx,
