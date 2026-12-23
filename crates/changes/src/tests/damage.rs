@@ -205,3 +205,29 @@ fn a_damaged_journal_deletes_nothing() {
         .expect("undo");
     assert!(exists(&env, &p(A)));
 }
+
+/// The line that says whose batch it was is lost: nobody's in particular isn't "mine". The person
+/// can still say so.
+#[test]
+fn a_batch_of_an_unknown_account_is_undone_only_when_told_to() {
+    let env = three_held();
+    let mut all = lines(&env);
+    let batch = all
+        .iter()
+        .position(|l| String::from_utf8_lossy(l).contains("\"t\":\"batch\""))
+        .expect("the batch's line");
+    spoil(&mut all[batch]);
+    write(&env, &all.concat());
+    let mut engine = repaired(&env);
+    assert_eq!(engine.batch(1).expect("batch").account, None);
+    let refused = engine.undo_change(1, 1, UndoOptions::default());
+    assert_eq!(refused, Err(UndoError::OtherAccount));
+    let purge = engine
+        .purge(crate::BatchKind::Other, env.fake.now())
+        .expect("purge");
+    assert_eq!(purge.purged, vec![]);
+    engine
+        .undo_change(1, 1, UndoOptions { force: true })
+        .expect("undo");
+    assert!(exists(&env, &p(A)));
+}
