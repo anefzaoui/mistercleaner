@@ -158,6 +158,8 @@ pub struct ItemReport {
     pub unresolved: Vec<String>,
     /// In-file edits it names but doesn't measure (`chrome.history: <path>`).
     pub in_file: Vec<String>,
+    /// Analyze stopped before it was through with this item: there may be more than is listed.
+    pub cut_short: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -186,6 +188,9 @@ pub struct Plan {
     /// Mister Cleaner's own folders, and what other copies met keep ([`crate::Copies`]): the change
     /// engine protects these too.
     pub own: Vec<PathBuf>,
+    /// Why Analyze stopped early, if it did ([`Analysis::stopped`]): then this isn't all there is, and
+    /// a clean of it must not be said to be complete.
+    pub cut_short: Option<Stopped>,
 }
 
 impl Analysis {
@@ -248,6 +253,7 @@ impl Analysis {
             targets,
             left_out,
             own: protect,
+            cut_short: None,
         })
     }
 }

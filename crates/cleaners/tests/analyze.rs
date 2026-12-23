@@ -430,6 +430,69 @@ fn stays_bounded_on_a_big_tree() {
     assert_eq!(a.files(), 0);
 }
 
+/// The limit is on what there is to look at, not on how many rules look at it (#159): a folder's
+/// entries count once in a run, however many rules list it, by whichever way they get there.
+#[test]
+fn a_folder_many_rules_list_counts_once() {
+    let f = Fixture::new();
+    for i in 0..100 {
+        f.file(&format!(r"Local\Vendor\Cache\f{i}.tmp"), 1);
+    }
+    let one = winapp2_item(
+        "[One *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\Vendor\\Cache|*.tmp\n\
+         FileKey2=%LocalAppData%\\Vendor|*.tmp|RECURSE\nFileKey3=%LocalAppData%\\Vend*\\C*|*\n",
+    );
+    let items = [&one; 10];
+    let options = Options {
+        limits: Limits {
+            max_entries: 150,
+            ..Limits::default()
+        },
+        ..Options::default()
+    };
+    let a = analyze(&items, &f.env, &NoRegistry, &options);
+    assert_eq!(a.stopped, None, "{} entries", a.entries_seen);
+    // Each rule still lists them all.
+    assert!(a.items.iter().all(|i| i.files == 300), "{}", a.files());
+    assert!((100..150).contains(&a.entries_seen), "{}", a.entries_seen);
+    assert_eq!(a.bytes(), 100, "each file's bytes once");
+}
+
+/// What a limit cut short is said to be so, for each item and in the plan: nothing takes it for
+/// all there is.
+#[test]
+fn an_analysis_cut_short_says_so_everywhere() {
+    let f = Fixture::new();
+    let item = |name: &str| {
+        for i in 0..20 {
+            f.file(&format!(r"Local\{name}\f{i}.tmp"), 1);
+        }
+        winapp2_item(&format!(
+            "[{name} *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\{name}|*.tmp\n"
+        ))
+    };
+    let (one, two, three) = (item("One"), item("Two"), item("Three"));
+    let items = [&one, &two, &three];
+    let with = |max_targets: usize| Options {
+        limits: Limits {
+            max_targets,
+            ..Limits::default()
+        },
+        ..Options::default()
+    };
+    let cut = |a: &Analysis| a.items.iter().map(|i| i.cut_short).collect::<Vec<_>>();
+
+    let a = analyze(&items, &f.env, &NoRegistry, &with(30));
+    assert_eq!(a.stopped, Some(Stopped::Targets));
+    assert_eq!(cut(&a), [false, true, true]);
+    let plan = a.plan(&NoRegistry).unwrap();
+    assert_eq!((plan.targets.len(), plan.cut_short), (30, a.stopped));
+
+    let a = analyze(&items, &f.env, &NoRegistry, &with(100));
+    assert_eq!((a.stopped, cut(&a)), (None, vec![false; 3]));
+    assert_eq!(a.plan(&NoRegistry).unwrap().cut_short, None);
+}
+
 #[test]
 fn reports_its_progress_and_stops_when_cancelled() {
     let f = Fixture::new();
