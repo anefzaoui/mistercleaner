@@ -978,7 +978,11 @@ fn volume_section(v: &Volume, drives: &[Drive]) -> Section {
             } else {
                 i.file_system.clone()
             }
-        }));
+        }))
+        .row(
+            fact("BitLocker", &v.bitlocker, crate::os::bitlocker_text)
+                .hint("Windows' drive encryption. Windows asks every drive for it at once, so it is asked only when none can be harmed or woken."),
+        );
     let pct = |s: &Space| s.used() as f64 / s.total.max(1) as f64;
     out = out.row(fact("Size", &v.space, |s| {
         format!("{} ({} bytes)", size(s.total), grouped(s.total))
