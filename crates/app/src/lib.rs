@@ -2,6 +2,9 @@
 //! asks for (the app's window, a developer's measurement, the crash monitor), as Mister Download
 //! Manager's does. `main.rs` only calls it.
 
+// Nothing asks for a job yet.
+#[allow(dead_code)]
+mod adminjob;
 mod app;
 mod appicons;
 mod bottom_bar;

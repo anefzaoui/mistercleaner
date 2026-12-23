@@ -2296,6 +2296,7 @@ dependencies = [
  "mcl-version",
  "raw-window-handle",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tracing",

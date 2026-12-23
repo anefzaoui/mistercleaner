@@ -43,6 +43,8 @@ mcl-sysinfo.workspace = true
 # Browser extensions' manifest.json, for their icons (appicons.rs).
 serde_json.workspace = true
 tracing.workspace = true
+# What an entry is known by for a job with administrator rights (adminjob.rs).
+sha2.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
