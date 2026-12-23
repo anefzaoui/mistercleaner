@@ -172,6 +172,12 @@ impl Demo {
         }
     }
 
+    /// Its earlier cleans are these.
+    #[cfg(test)]
+    pub fn set_past(&mut self, past: Vec<Past>) {
+        self.past = past;
+    }
+
     /// Lets waiting answer `n` through.
     #[cfg(test)]
     pub fn answer(&mut self, n: usize) {
@@ -186,6 +192,19 @@ fn files(files: u64, bytes: u64) -> Held {
         files,
         bytes,
         registry: 0,
+    }
+}
+
+/// What an undo leaves of a clean of which it didn't put `kept` back. What a deletion failed at isn't
+/// undone, as the engine refuses it.
+fn after_undo(p: &Past, kept: Held) -> PastState {
+    let stuck = super::words::stuck(p);
+    if stuck.any() {
+        PastState::PartlyDeleted { kept, stuck }
+    } else if kept.any() {
+        PastState::PartlyUndone(kept)
+    } else {
+        PastState::Undone
     }
 }
 
@@ -214,11 +233,12 @@ impl Cleaner for Demo {
         if self.state == State::Unfinished {
             for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
                 let held = super::words::held(p);
-                p.state = PastState::PartlyUndone(Held {
+                let half = Held {
                     files: held.files.div_ceil(2),
                     bytes: held.bytes / 2,
                     registry: held.registry.div_ceil(2),
-                });
+                };
+                p.state = after_undo(p, half);
             }
             self.tell(order, News::Unfinished(Failed::NoRoom("C:".into())));
             return;
@@ -240,10 +260,8 @@ impl Cleaner for Demo {
             back.files += held.files - stay;
             back.registry += held.registry;
             back.cut.extend(cut(p.clean, half));
-            p.state = match stay {
-                0 => PastState::Undone,
-                n => PastState::PartlyUndone(files(n, 7 << 20)),
-            };
+            let kept = if stay == 0 { 0 } else { 7 << 20 };
+            p.state = after_undo(p, files(stay, kept));
             back.left = left;
         }
         self.tell(order, News::PutBack(back));
@@ -261,10 +279,8 @@ impl Cleaner for Demo {
                 && held.files > 0
             {
                 back.files += 1;
-                p.state = match held.files - 1 {
-                    0 => PastState::Undone,
-                    n => PastState::PartlyUndone(files(n, held.bytes)),
-                };
+                let n = held.files - 1;
+                p.state = after_undo(p, files(n, if n == 0 { 0 } else { held.bytes }));
             }
         }
         self.tell(order, News::PutBack(back));
@@ -273,12 +289,17 @@ impl Cleaner for Demo {
     fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>) {
         let mut gone = Deleted::default();
         for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
-            let mut held = super::words::held(p);
+            let mut held = super::words::deletable(p);
+            let again = super::words::stuck(p).any();
             p.state = PastState::Deleted;
-            if self.state == State::DeletePartly {
+            // The program has closed them when it is tried again.
+            if self.state == State::DeletePartly && !again {
                 held.files -= 2;
                 gone.left = vec![(NotDeleted::InUse, 2)];
-                p.state = PastState::PartlyDeleted(files(2, 1 << 20));
+                p.state = PastState::PartlyDeleted {
+                    kept: Held::default(),
+                    stuck: files(2, 1 << 20),
+                };
             }
             gone.files += held.files;
             gone.bytes += held.bytes;
@@ -306,6 +327,7 @@ impl Cleaner for Demo {
         let went = match self.past.iter().find(|p| p.clean == clean).map(|p| p.state) {
             Some(PastState::Deleted) => Fate::Deleted,
             Some(PastState::Undone) => Fate::Back,
+            Some(PastState::PartlyDeleted { stuck, .. }) if stuck.any() => Fate::Stuck,
             _ => Fate::Kept,
         };
         let temp = r"C:\Users\someone\AppData\Local\Temp";
