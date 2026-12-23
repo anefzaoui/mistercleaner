@@ -91,9 +91,9 @@ impl Group {
             Group::Games => "Games",
             Group::Promoted => "Promoted apps",
             Group::Maker => "The PC maker's apps",
-            Group::Codecs => "Codecs (picture and video formats)",
+            Group::Codecs => "Codecs for pictures and video",
             Group::Other => "Other apps",
-            Group::Needed => "Needed by Windows (never removed here)",
+            Group::Needed => "Needed by Windows, never removed here",
         }
     }
 
