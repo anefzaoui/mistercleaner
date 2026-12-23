@@ -149,6 +149,9 @@ pub struct Skipped {
 pub struct ItemReport {
     pub item: String,
     pub targets: Vec<Target>,
+    /// The folders its rules name, as they are on this computer, that a file or folder was listed
+    /// in: each of those is in one of these, or is one.
+    pub roots: Vec<PathBuf>,
     /// Files' bytes (each file counted once, for the first item that lists it).
     pub bytes: u64,
     pub files: u64,
@@ -354,6 +357,8 @@ pub fn analyze(
                 }
             }
         }
+        report.roots.sort_unstable();
+        report.roots.dedup();
         out.items.push(report);
     }
     out.copies = walk.own.as_ref().map_or(vec![], |own| own.found().to_vec());
@@ -906,9 +911,13 @@ impl Walk<'_> {
                 if self.over() {
                     return;
                 }
+                let listed = report.targets.len();
                 let keeps = self.in_folder(&folder, 0, rule, &names, &compiled, excludes, report);
                 if rule.folders == FolderPolicy::SubfoldersAndSelf && !keeps {
                     self.folder_target(&folder, rule, &compiled, excludes, report);
+                }
+                if report.targets.len() > listed {
+                    report.roots.push(folder);
                 }
             }
         }
