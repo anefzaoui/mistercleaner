@@ -11,6 +11,8 @@ use mcl_changes::{
     RegTree, RegValue, StartType, SysError, SysResult, System, Taken,
 };
 
+use windows_sys::Win32::System::Registry::KEY_READ;
+
 use super::super::tests::{junction, scratch};
 use super::{Parts, Rules, Win32System};
 
@@ -87,6 +89,27 @@ fn test_keys_made_and_removed_at_once_dont_disturb_each_other() {
             });
         }
     });
+}
+
+/// What is directly in a key is read up to a limit, and what was left out is said.
+#[test]
+fn a_keys_list_ends_at_the_limit_and_says_so() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    for n in ["a", "b", "c"] {
+        sys.reg_set_value(&key.0, n, &value(4, &[1, 0, 0, 0]))
+            .unwrap();
+        sys.reg_set_value(&key.0.child(n), "v", &value(4, &[1, 0, 0, 0]))
+            .unwrap();
+    }
+    let h = super::open_key(&key.0, KEY_READ).unwrap().unwrap();
+    for (most, count, cut) in [(0, 0, true), (2, 2, true), (3, 3, false), (9, 3, false)] {
+        let values = super::values_up_to(&h, most).unwrap();
+        assert_eq!((values.items.len(), values.cut), (count, cut), "{most}");
+        let keys = super::keys_up_to(&h, most).unwrap();
+        assert_eq!((keys.items.len(), keys.cut), (count, cut), "{most}");
+        assert_eq!((values.odd, keys.odd), (0, 0));
+    }
 }
 
 /// A value of `kind` holding `data`.
