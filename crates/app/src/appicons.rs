@@ -217,6 +217,14 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
          broken product may name none, or a file that isn't there, leaving no icon to read",
     ),
     (
+        "a startup entry with no icon to read",
+        "our drawing for a program: its file is gone or can't be looked at, isn't on this PC's \
+         drives (never opened), is kept online only, or Windows didn't answer in time; it holds no \
+         icon itself (a script, a document, a folder: Windows takes theirs from settings any \
+         program can point anywhere); or the entry names no file (a shortcut to a thing of \
+         Windows' own, without an icon) or is too long to be a command",
+    ),
+    (
         "Debloat's apps without a picture in their package",
         "Bundled(kind): some hidden parts of Windows (dialogs, first-run pages) name a logo that \
          isn't in their folder, or is an empty picture, so there is none to read",
@@ -234,6 +242,9 @@ pub struct Known {
     pub name: String,
     /// What kind of program it is, for our own icon when the system has none.
     pub kind: Kind,
+    /// Files the page has found and judged itself, best first, each with the index of its icon: the
+    /// paths are taken as they are (a `%` in one is part of its name).
+    pub files: Vec<(PathBuf, i32)>,
     /// An Uninstall entry's `DisplayIcon`.
     pub display_icon: Option<String>,
     /// An Uninstall entry's `InstallLocation`.
@@ -356,30 +367,43 @@ fn is_program_name(s: &str) -> bool {
 
 /// `%Name%` replaced by the variable's value; an unknown one is left as it is.
 pub fn expand(s: &str, env: &dyn Fn(&str) -> Option<String>) -> String {
-    let mut out = String::with_capacity(s.len());
+    expand_within(s, env, usize::MAX).unwrap_or_default()
+}
+
+/// [`expand`], for a text anyone may have written: none when it comes to more than `most`
+/// characters, and no more than that is kept while it is worked out (a few variables with long
+/// values could otherwise fill the memory).
+pub fn expand_within(s: &str, env: &dyn Fn(&str) -> Option<String>, most: usize) -> Option<String> {
+    let mut out = String::new();
+    let mut left = most;
+    let mut put = |t: &str| -> Option<()> {
+        left = left.checked_sub(t.chars().count())?;
+        out.push_str(t);
+        Some(())
+    };
     let mut rest = s;
     while let Some(start) = rest.find('%') {
-        out.push_str(&rest[..start]);
+        put(&rest[..start])?;
         let after = &rest[start + 1..];
         match after.find('%') {
             Some(end) if end > 0 => match env(&after[..end]) {
                 Some(v) => {
-                    out.push_str(&v);
+                    put(&v)?;
                     rest = &after[end + 1..];
                 }
                 None => {
-                    out.push('%');
+                    put("%")?;
                     rest = after;
                 }
             },
             _ => {
-                out.push('%');
+                put("%")?;
                 rest = after;
             }
         }
     }
-    out.push_str(rest);
-    out
+    put(rest)?;
+    Some(out)
 }
 
 /// A path as the registry may hold it: spaces and surrounding quotes taken off.
@@ -511,6 +535,11 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
             profile: profile.clone(),
             id: id.clone(),
         });
+    }
+    for (p, i) in &k.files {
+        if is_local(p, sys) && sys.is_file(p) {
+            out.extend(file_source(p.clone(), *i));
+        }
     }
     if let Some(p) = k.exe.as_deref().and_then(path).filter(|p| sys.is_file(p)) {
         out.extend(file_source(p, 0));

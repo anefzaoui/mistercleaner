@@ -38,6 +38,10 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   lower case with dashes>` (`sysinfo-cores`, `sysinfo-modules`; `sysinfo-pci-devices-2` is that section's second
   table), then `MCL_LIST_SORT=<column>[,desc]` and `MCL_LIST_HEADER=<column>,hot|pressed`, the
   columns counted from 0 as the table first shows them (the cores' Load comes a second later).
+- Tools > Startup (`-Section tools/startup`): `MCL_TOOLS_DEMO=1` lists made-up programs instead of what
+  starts on this PC (use it for every shot; a copy on a test profile does so by itself); `none`,
+  `reading`, `late`, `failed`, `unread`, `tasks`, `menu` and `services` show its other states. Its list's
+  name for `MCL_LIST` is `startup`.
 - Debloat > Apps lists the Store apps of the account it runs in: a shot that is published uses made-up
   ones, `MCL_APPS_DEMO=apps`, or a state of the page (`win7`, `none`, `account`, `error`, `reading`).
   `MCL_APPS_SEARCH=<words>` fills the search box, and `MCL_APPS_ICONS=<folder>` holds the made-up
@@ -64,6 +68,12 @@ cargo fmt --all
 cargo clippy --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+The end-to-end crash tests (`crates/crash/tests/e2e.rs`) run `examples/crashy.exe`. `cargo test -p
+mcl-crash` and `--workspace` build it; `cargo test -p mcl-crash --test e2e` doesn't, nor does adding
+`--example crashy` (that builds another program). To run them alone, or to see one fail with its fix
+taken out, run `cargo build -p mcl-crash --example crashy` first, each time the code changed: else the
+old program is tested.
 
 A change to Windows calls (`win32.rs`), a dependency or the build's settings is also built for
 Windows 7 ([docs/windows-7.md](../../../docs/windows-7.md)): its x86 check compiles 32-bit, where

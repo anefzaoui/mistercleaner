@@ -1,0 +1,159 @@
+//! Made-up entries for tests and published pictures (`MCL_TOOLS_DEMO=1`, debug and `dev` builds):
+//! what starts on the PC a picture is taken on is nobody else's business. A copy that looks at a
+//! test profile (`MCL_TEST_PROFILE`) shows them too: it never reads the account it runs as.
+//!
+//! `MCL_TOOLS_DEMO=none`, `reading`, `late`, `failed` and `unread` show the page's other states.
+
+use super::startup::{Details, Entry, Listed, Place};
+use crate::appicons::{Kind, Known};
+
+/// The made-up state asked for: `1`, or one of the others above.
+pub fn asked_for() -> Option<String> {
+    if !cfg!(any(debug_assertions, feature = "dev")) {
+        return None;
+    }
+    std::env::var("MCL_TOOLS_DEMO")
+        .ok()
+        .filter(|v| !v.is_empty())
+        // The app's own tests never list what this PC starts either.
+        .or_else(|| (cfg!(test) || !crate::cleaning::account::current_is_own()).then(|| "1".into()))
+}
+
+/// Programs that don't exist, with a drawing of ours for each kind, and Windows' own, whose
+/// icons are read from its files.
+pub fn startup() -> (Listed, Vec<Details>) {
+    use Place::*;
+    let rows: [(Place, bool, &str, &str, &str, Icon); 12] = [
+        (
+            AccountRun,
+            true,
+            "Example Chat",
+            r#""C:\Program Files\Example Chat\chat.exe" --tray"#,
+            "Example Software Ltd",
+            Icon::Kind(Kind::App),
+        ),
+        (
+            AccountRun,
+            false,
+            "Game Launcher",
+            r"C:\Games\Launcher\launcher.exe -silent",
+            "Sample Games",
+            Icon::Kind(Kind::GameLauncher),
+        ),
+        (
+            AccountRun,
+            true,
+            "Notepad",
+            r"C:\Windows\notepad.exe",
+            "Microsoft Corporation",
+            Icon::Windows("notepad.exe"),
+        ),
+        (
+            AccountRun,
+            true,
+            "Web Browser",
+            r#""C:\Program Files\Browser\browser.exe" --background"#,
+            "Example Browser Project",
+            Icon::Kind(Kind::Browser),
+        ),
+        (
+            AccountRunOnce,
+            true,
+            "Finish Example Setup",
+            r"C:\Users\someone\AppData\Local\Temp\setup.exe /finish",
+            "",
+            Icon::Gone,
+        ),
+        (
+            AccountFolder,
+            true,
+            "Sticky Notes",
+            r"C:\Program Files\Notes\notes.exe /min",
+            "Notes Inc.",
+            Icon::Kind(Kind::Office),
+        ),
+        (
+            MachineRun,
+            true,
+            "Media Keys",
+            r"C:\Program Files\Media Keys\keys.exe",
+            "Sample Audio GmbH",
+            Icon::Kind(Kind::MediaPlayer),
+        ),
+        (
+            MachineRun,
+            true,
+            "Registry Editor",
+            r"%windir%\regedit.exe",
+            "Microsoft Corporation",
+            Icon::Windows("regedit.exe"),
+        ),
+        (
+            MachineRun,
+            false,
+            "Update Helper",
+            r#""C:\Program Files\Common Files\Example\Updater\update-helper.exe" /schedule /quiet /channel=stable /log="C:\ProgramData\Example\Logs\update.log""#,
+            "Example Software Ltd",
+            Icon::Kind(Kind::SystemTool),
+        ),
+        (
+            MachineRun32,
+            true,
+            "Archive Tray",
+            r"C:\Program Files (x86)\Archive\tray.exe",
+            "Archive Tools",
+            Icon::Kind(Kind::Archiver),
+        ),
+        (
+            MachineRun32,
+            true,
+            "Shared Tool",
+            r"\\server\tools\tool.exe",
+            "",
+            Icon::Away,
+        ),
+        (
+            EveryonesFolder,
+            true,
+            "Company Start Page",
+            r"C:\Windows\explorer.exe https://example.com",
+            "Microsoft Corporation",
+            Icon::Windows("explorer.exe"),
+        ),
+    ];
+    let mut listed = Listed {
+        account: Some("someone".into()),
+        ..Listed::default()
+    };
+    let mut details = Vec::new();
+    for (place, on, name, command, publisher, icon) in rows {
+        listed
+            .entries
+            .push(Entry::made_up(place, on, name, command));
+        let mut known = Known {
+            name: name.into(),
+            ..Known::default()
+        };
+        let mut why = None;
+        match icon {
+            Icon::Kind(kind) => known.kind = kind,
+            Icon::Windows(file) => known.exe = Some(format!(r"%SystemRoot%\{file}")),
+            Icon::Gone => why = Some("file not found"),
+            Icon::Away => why = Some("not on this PC's drives, not looked at"),
+        }
+        details.push(Details {
+            file: command.into(),
+            publisher: Some(publisher.to_string()).filter(|p| !p.is_empty()),
+            why,
+            icon: known,
+        });
+    }
+    (listed, details)
+}
+
+enum Icon {
+    Kind(Kind),
+    Windows(&'static str),
+    Gone,
+    Away,
+}
