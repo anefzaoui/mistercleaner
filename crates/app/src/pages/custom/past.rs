@@ -2,8 +2,7 @@
 //! with it, and the question before kept files are deleted for good, or put back over something.
 //! That can't be undone, so it is asked every time and never remembered.
 
-use egui::accesskit::Role;
-use egui::{Id, Rect, Sense, Ui, pos2, vec2};
+use egui::{Id, Rect, Ui, pos2, vec2};
 
 use super::clean::{self, Act, Shown, number, say};
 use super::lines;
@@ -12,7 +11,7 @@ use crate::list::{Command, SortKey};
 use crate::metrics::Place;
 use crate::pages::dialog::{self, Dialog, LINE, Plain, Pressed, UNDER, paragraph};
 use crate::pages::table::{self, Col, Rows};
-use crate::text::{self, Style, UI};
+use crate::text::{self, UI};
 use crate::theme;
 
 /// What is asked about before it is done.
@@ -24,11 +23,8 @@ pub(super) enum Doing {
     PutBackAnyway(Vec<CutFile>),
 }
 
-/// Each paragraph in lines, and what they were broken for: the width, the scale, [`Confirm::all`].
-type Broken = ((f32, f32, bool), Vec<Vec<String>>);
-
-/// So many files are named before "and 2 more".
-const NAMED: usize = 5;
+/// Each paragraph in lines, and what they were broken for: the width and the scale.
+type Broken = ((f32, f32), Vec<Vec<String>>);
 
 /// The question before kept files are deleted for good, or put back over something.
 pub(super) struct Confirm {
@@ -36,9 +32,8 @@ pub(super) struct Confirm {
     title: String,
     button: String,
     says: Vec<String>,
-    /// The files that are replaced; `all`: each is named.
+    /// The files that are replaced: each is named, however many.
     names: Vec<String>,
-    all: bool,
     scroll: f32,
     /// A long list of files in lines, kept from pass to pass.
     broken: Option<Broken>,
@@ -52,7 +47,6 @@ impl Confirm {
             button,
             says,
             names: Vec::new(),
-            all: false,
             scroll: 0.0,
             broken: None,
         }
@@ -105,42 +99,26 @@ impl Confirm {
         }
     }
 
-    /// How many files aren't named.
-    fn more(&self) -> usize {
-        if self.all {
-            0
-        } else {
-            self.names.len().saturating_sub(NAMED)
-        }
-    }
-
-    fn paragraphs(&self) -> Vec<&String> {
-        let named = self.names.len() - self.more();
-        self.says.iter().chain(&self.names[..named]).collect()
+    fn paragraphs(&self) -> impl Iterator<Item = &String> {
+        self.says.iter().chain(&self.names)
     }
 
     fn break_lines(&mut self, ui: &Ui, width: f32) {
-        let key = (width, ui.ctx().pixels_per_point(), self.all);
+        let key = (width, ui.ctx().pixels_per_point());
         if self.broken.as_ref().is_none_or(|(k, _)| *k != key) {
             let fits = |s: &str| text::width(ui, s, UI) <= width;
-            let all = self.paragraphs();
-            let all = all.into_iter().map(|p| lines(p, fits)).collect();
+            let all = self.paragraphs().map(|p| lines(p, fits)).collect();
             self.broken = Some((key, all));
         }
     }
-
-    fn more_id() -> Id {
-        Id::unique("past-question-more")
-    }
 }
 
-/// With more files than are named at first; else [`Plain`] words do.
+/// With names of files, of which there can be many; else [`Plain`] words do.
 impl dialog::Words for Confirm {
     fn height(&mut self, ui: &Ui, width: f32) -> f32 {
         self.break_lines(ui, width);
         let (_, all) = self.broken.as_ref().expect("just broken");
-        let words: f32 = all.iter().map(|p| p.len() as f32 * LINE + UNDER).sum();
-        words + if self.more() > 0 { LINE + UNDER } else { 0.0 }
+        all.iter().map(|p| p.len() as f32 * LINE + UNDER).sum()
     }
 
     fn draw(&mut self, ui: &mut Ui, at: Rect) -> Option<Rect> {
@@ -149,7 +127,7 @@ impl dialog::Words for Confirm {
         let clip = ui.clip_rect();
         let mut y = at.min.y;
         let (_, all) = self.broken.as_ref().expect("just broken");
-        for (n, (whole, broken)) in self.paragraphs().into_iter().zip(all).enumerate() {
+        for (n, (whole, broken)) in self.paragraphs().zip(all).enumerate() {
             let size = vec2(at.width(), broken.len() as f32 * LINE);
             let place = Rect::from_min_size(pos2(at.min.x, y), size);
             paragraph(ui, ui.scope_id().with(("said", n)), place, whole);
@@ -161,56 +139,26 @@ impl dialog::Words for Confirm {
             }
             y += UNDER;
         }
-        let more = self.more();
-        if more == 0 {
-            return None;
-        }
-        // All of them, one press away.
-        let label = format!("and {more} more");
-        let size = vec2(text::width(ui, &label, UI).ceil() + 2.0, LINE);
-        let place = Rect::from_min_size(pos2(at.min.x, y), size);
-        let resp = ui.interact(place, Confirm::more_id(), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(Role::Button, true, &label));
-        let style = Style {
-            underline: true,
-            ..UI
-        };
-        text::draw(ui, place.min, &label, style, t.group_text, t.content_bg);
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        let focused = resp.has_focus();
-        if focused && crate::list::keyboard_in_use(ui.ctx()) {
-            crate::list::focus_mark(ui, place.expand(1.0), t.text);
-        }
-        if resp.clicked() {
-            self.all = true;
-            ui.ctx().request_repaint();
-        }
-        focused.then_some(place)
+        None
     }
 }
 
 /// Asks it over the whole window: whether it is to be done, once answered. The keys start
 /// on the box, so Enter does nothing by itself.
 pub(super) fn confirm(ui: &Ui, c: &mut Confirm) -> Option<bool> {
-    let said: Vec<String> = c.paragraphs().into_iter().cloned().collect();
-    let mut description = said.clone();
-    if c.more() > 0 {
-        description.push(format!("and {} more", c.more()));
-    }
+    let said: Vec<String> = c.paragraphs().cloned().collect();
     let (title, button, mut scroll) = (c.title.clone(), c.button.clone(), c.scroll);
     let d = Dialog {
         id: Id::unique(("past-question", matches!(c.doing, Doing::DeleteForGood(_)))),
         title: &title,
-        description: &description.join("\n"),
+        description: &said.join("\n"),
         button: &button,
         on: true,
     };
-    let pressed = if c.names.len() > NAMED {
-        dialog::show(ui, &d, &mut scroll, c)
-    } else {
+    let pressed = if c.names.is_empty() {
         dialog::show(ui, &d, &mut scroll, &mut Plain(&said))
+    } else {
+        dialog::show(ui, &d, &mut scroll, c)
     };
     c.scroll = scroll;
     pressed.map(|p| p == Pressed::Do)
