@@ -21,6 +21,7 @@ mod damage;
 mod freed;
 mod guard;
 mod holding;
+mod kept;
 mod keys;
 mod kinds;
 mod leftovers;
