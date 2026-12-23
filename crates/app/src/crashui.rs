@@ -141,7 +141,8 @@ pub fn waits(crashes: &Path) -> bool {
 }
 
 /// The newest report not offered yet, and how many more wait besides it; every report there
-/// is marked offered now, so each is offered once (the list keeps only reports still there).
+/// is marked offered now, so each is offered once (the list keeps only reports still there). When
+/// the list can't be written, they are offered at the next start again: better twice than never.
 pub fn take_offer(crashes: &Path) -> Option<(Report, usize)> {
     let all = reports_in(crashes);
     let seen = offered(crashes)?;
