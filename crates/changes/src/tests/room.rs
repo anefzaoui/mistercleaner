@@ -96,3 +96,16 @@ fn a_set_that_doesnt_fit_whole_waits_whole() {
     assert_eq!(preview.rest(), 3);
     assert_eq!(preview.items()[2].action, Action::Refused(Refusal::NoRoom));
 }
+
+/// Another clean took the room since the preview: nothing starts, nothing is written.
+#[test]
+fn a_preview_made_when_there_was_more_room_isnt_run() {
+    let (env, mut engine) = three_fit(4);
+    let old = engine.preview("Test", vec![clean(3), clean(4)]);
+    run(&mut engine, vec![clean(1), clean(2)]);
+    let before = env.journal();
+    let refused = engine.run(&old, &mut yes);
+    assert!(matches!(refused, Err(EngineError::NoRoom)), "{refused:?}");
+    assert_eq!(env.journal(), before);
+    assert!(exists(&env, &file(3)) && exists(&env, &file(4)));
+}
