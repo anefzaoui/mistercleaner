@@ -1,11 +1,14 @@
-//! Every place Mister Cleaner keeps something of its own in, listed once (#19, #48): Analyze leaves
-//! them out ([`OwnPlaces::own_folders`]), and the change engine, which does the cleaning, refuses
-//! them ([`OwnPlaces::paths`], its `Config::protected_paths`) again right before each file goes. One
-//! list for both, so a place can't be in the one and missing in the other.
+//! This copy's own places, and the fixed ones every copy of this account's shares, listed once (#19,
+//! #48): Analyze leaves them out ([`OwnPlaces::own_folders`]), and the change engine, which does the
+//! cleaning, refuses them ([`OwnPlaces::paths`], its `Config::protected_paths`) again right before
+//! each file goes. One list for both, so a place can't be in the one and missing in the other.
 //!
 //! A place that can't be told is an error, never a shorter list: nothing is analyzed or cleaned
-//! then, and the page says why. A place that isn't there, or that this run doesn't use, is listed
-//! all the same: another copy (portable, installed, started as administrator) may use it.
+//! then, and the page says why. A fixed place (in the profile, the administrators' folders) is listed
+//! also when it isn't there or this run doesn't use it: another copy may.
+//!
+//! Not listed: the folder of a second copy that is somewhere else, such as a portable one in another
+//! folder. Nothing tells this copy where that is.
 
 use std::path::{Path, PathBuf};
 
@@ -23,7 +26,7 @@ pub struct OwnPlaces {
 }
 
 impl OwnPlaces {
-    /// Every place: full paths, there or not. The first is the program's folder.
+    /// The places: full paths, there or not. The first is the program's folder.
     // For the tests, and the change engine once Run Cleaner opens it.
     #[cfg_attr(not(test), expect(dead_code))]
     pub fn paths(&self) -> &[PathBuf] {
@@ -59,8 +62,8 @@ impl OwnPlaces {
     }
 }
 
-/// Every place Mister Cleaner keeps something in, on this computer and for this account; an error
-/// when one can't be told.
+/// This copy's own places and the fixed ones every copy of this account's shares; an error when one
+/// can't be told.
 pub fn own_places() -> Result<OwnPlaces, NotProtected> {
     let places = Told::now().places()?;
     if let Some(why) = places.program_data_closed() {
