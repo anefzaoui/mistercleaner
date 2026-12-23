@@ -241,8 +241,6 @@ fn the_list_is_read_when_the_page_opens_when_the_window_is_back_and_with_f5() {
 /// Enable, Disable, Delete and Save are off: a click on each changes nothing and starts nothing.
 #[test]
 fn the_buttons_do_nothing() {
-    // Once this is true, they do.
-    const { assert!(!crate::abilities::SWITCH_STARTUP) };
     let (ctx, mut st) = shown("1");
     let before: Vec<Entry> = st.items.iter().map(|i| i.entry.clone()).collect();
     for y in [119.0, 157.0, 195.0, 600.0] {

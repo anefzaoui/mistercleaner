@@ -2,7 +2,6 @@
 //! asks for (the app's window, a developer's measurement, the crash monitor), as Mister Download
 //! Manager's does. `main.rs` only calls it.
 
-mod abilities;
 mod app;
 mod appicons;
 mod bottom_bar;
