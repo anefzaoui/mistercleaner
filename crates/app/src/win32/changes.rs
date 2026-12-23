@@ -32,13 +32,14 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::SystemTime;
 
 use self::start::Started;
+use super::apps::removal;
 use super::own::Program;
 use mcl_changes::{
     CancelledPoint, NoRestorePoint, OnDisk, RestorePointResult, RunProgress, RunStage, Taken,
 };
 use mcl_changes::{
-    ErrorKind, FileId, KeyInfo, NamedValue, PackageId, PackageInfo, PathInfo, RegKey, RegRoot,
-    RegTree, RegValue, RegView, RestorePoint, StartType, SysError, SysResult, System,
+    ErrorKind, FileId, KeyInfo, NamedValue, PackageId, PackageInfo, PackageKind, PathInfo, RegKey,
+    RegRoot, RegTree, RegValue, RegView, RestorePoint, StartType, SysError, SysResult, System,
 };
 
 mod cancel;
@@ -1106,6 +1107,15 @@ pub(super) fn values_up_to(h: &RegKeyHandle, most: usize) -> SysResult<Listing<N
     }
 }
 
+/// The names of a key's subkeys; none when the key isn't there.
+pub(super) fn subkeys(key: &RegKey) -> SysResult<Vec<String>> {
+    use windows_sys::Win32::System::Registry::KEY_READ;
+    match open_key(key, KEY_READ)? {
+        Some(h) => subkey_names(&h),
+        None => Ok(Vec::new()),
+    }
+}
+
 /// The names of all subkeys of the key open as `h` ([`keys_up_to`]); one that isn't valid
 /// Unicode is [`ErrorKind::Invalid`].
 fn subkey_names(h: &RegKeyHandle) -> SysResult<Vec<String>> {
@@ -2030,7 +2040,7 @@ pub(super) fn program_data() -> SysResult<PathBuf> {
 }
 
 /// The account's `AppData\Local` as Windows gives it, never from the environment.
-fn local_app_data() -> SysResult<PathBuf> {
+pub(super) fn local_app_data() -> SysResult<PathBuf> {
     use windows_sys::Win32::UI::Shell::CSIDL_LOCAL_APPDATA;
     shell_folder(CSIDL_LOCAL_APPDATA, r"AppData\Local")
 }
@@ -3698,12 +3708,26 @@ impl System for Win32System {
         Err(not_yet("scheduled tasks"))
     }
 
-    fn package(&self, _package: &PackageId) -> SysResult<Option<PackageInfo>> {
-        Err(not_yet("apps"))
+    fn package(&self, package: &PackageId) -> SysResult<Option<PackageInfo>> {
+        match package.kind {
+            PackageKind::Store => removal::installed(&package.id),
+            PackageKind::Provisioned | PackageKind::Desktop => Err(not_yet("such apps")),
+        }
     }
 
-    fn remove_package(&mut self, _package: &PackageId) -> SysResult<()> {
-        Err(not_yet("apps"))
+    fn remove_package(&mut self, package: &PackageId) -> SysResult<()> {
+        match package.kind {
+            PackageKind::Store => removal::remove(&package.id),
+            PackageKind::Provisioned | PackageKind::Desktop => Err(not_yet("such apps")),
+        }
+    }
+
+    fn has_app(&self, family: &str) -> SysResult<bool> {
+        removal::has(family)
+    }
+
+    fn register_app(&mut self, family: &str) -> SysResult<()> {
+        removal::register(family)
     }
 
     // ---- Restore points ----

@@ -280,7 +280,7 @@ and journalled with its old value, and can be undone where the table below names
 | `ServiceStart` | the start type (delayed included) | exact |
 | `Task` | on or off | exact |
 | `HideMenuEntry` | the `Blocked` or `LegacyDisable` value | exact (it is a registry value) |
-| `RemovePackage` | name, publisher, version, Store family | none by the engine: a Store app comes back from the Store; a provisioned app or a desktop program only with the restore point. The preview says so |
+| `RemovePackage` | name, publisher, version, Store family | a Store app, each by the way back found for it and kept in the journal: put back from the files Windows keeps, without its data; one from the Store: tried from the files Windows may still have (it tells only administrators, and nothing is downloaded), else installed again from the Store by the person; or not at all, also when where it came from can't be read. Whether it is back is read from Windows, and a failed try leaves the removal as it was; a removal whose outcome isn't known yet isn't put back, forced or not. A provisioned app or a desktop program: only with the restore point. The preview says so. A Store app goes one by one, only from the side of the account that has it: its intent is written when its turn comes, never before (a crash leaves no word about the ones after it), it is read again right before, judged after by whether it is there, and "not known yet" when Windows doesn't answer in time or the question fails (`settle_apps` looks again; what it then finds gone is said to be gone, not to have been removed here: `StepView::looked`) |
 
 **A batch** (`Engine::run`, from an `Engine::preview` the person saw): a restore point first (if
 none can be made, the caller's `Ask` decides whether to go on; "no" changes nothing). A page that
@@ -354,7 +354,7 @@ can be swapped while it works. The export hash catches damage, not forgery: the 
 **The journal** (`journal.jsonl`): one record per line, only appended, every write flushed
 (`sync_data`) before the engine goes on; one engine at a time holds `journal.lock`. A line is its
 number in the file, a checksum of the format, the number and the record (FNV-1a, 64 bits: it catches damage, not
-forgery) and the record as JSON: `1 <checksum> {"t":"header","format":3}` first (formats 1 and 2
+forgery) and the record as JSON: `1 <checksum> {"t":"header","format":4}` first (formats 1 to 3
 were never released and aren't read), then per batch: `batch` (id, time, title, count, what made it, the account it
 was made for, the run's number, and whether its files were to be deleted at once), `restore_point`
 (made or failed, and whether the caller went on), per change an `intent` (batch, number, time, the
@@ -671,7 +671,7 @@ The app's own files:
 | `registry/` | the Registry section's work behind its page (#20): the scan on a thread of its own (progress, cancel), the issues with their ticks, `place.rs` whether something is at a path (behind a link to another drive nobody can tell), `save.rs` the list as a text file, `demo.rs` a made-up PC. A debug or `dev` build scans only that one unless `MCL_REGISTRY_REAL=1` says otherwise, for a test machine; `MCL_REGISTRY_DEMO` shows the page's states |
 | `win32/leftovers.rs` | part of `win32.rs`'s module: what the Registry scan asks this PC, for reading only: keys and values as the change engine reads them, files as the Tools pages judge them |
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
-| `win32/apps.rs` | part of `win32.rs`'s module, in a file of its own: this account's Store apps (#30), from WinRT's `PackageManager`, only read. Its factory is looked up in combase.dll at run time, so that the app still starts on Windows 7, which has no WinRT: windows-rs's own constructors would import it |
+| `win32/apps.rs` | part of `win32.rs`'s module, in a file of its own: this account's Store apps (#30), from WinRT's `PackageManager`, only read. Its factory is looked up in combase.dll at run time, so that the app still starts on Windows 7, which has no WinRT: windows-rs's own constructors would import it. `apps/removal.rs` is the change engine's way to one app: read, removed for this account, or registered again from the files Windows keeps. Only administrators are told which files it keeps, so without rights an app is never said to come back from them. An app other packages add to (optional packages) or run on, or of which that can't be read, stays: what becomes of them isn't known. `apps/linux.rs` tells which apps are Linux systems (WSL), by Windows' notes of them (`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`) and by a disk in the app's own data; they stay, as every file in them would go too |
 | `win32/own.rs` | part of `win32.rs`'s module, in a file of its own: the one way the app starts its own helpers (#124), and its tests |
 | `own_places.rs` | this copy's own places and the fixed ones every copy shares, one list for Analyze and the change engine (#19) |
 | `win32/admin_home.rs` | part of `win32.rs`'s module, in a file of its own: the administrators' folder (#177), and its tests |
