@@ -45,6 +45,10 @@ windows-rs's errors without Windows 8's WinRT error report). The 32-bit build ne
 [NASM](https://www.nasm.us/) on the `PATH` for AWS-LC, the cryptography library of the update
 check.
 
+This is the build for other people, on every Windows from 7 on. A plain `cargo build` isn't for
+passing on: it takes the C runtime of the computer it runs on, which another one may not have.
+`tools/release/start_libraries.py` refuses such a program.
+
 ### The import check
 
 A program that imports a function Windows 7 doesn't have doesn't start there ("The procedure entry
