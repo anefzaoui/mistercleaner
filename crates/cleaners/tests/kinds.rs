@@ -847,9 +847,10 @@ fn a_crash_is_named_where_the_tabs_it_needs_go_and_only_there() {
         }
         let thunderbird = item.id.to_lowercase().contains("thunderbird");
         let goes = item.rules.iter().any(|r| {
-            let rule = format!("{r:?}").to_lowercase();
+            // BleachBit writes its paths with `/`, and the text of a rule doubles every `\`.
+            let rule = format!("{r:?}").to_lowercase().replace(r"\\", "/");
             rule.contains("sessionstore-backups")
-                || rule.contains("\\\\sessions")
+                || rule.contains("/sessions")
                 || rule.contains("last session")
                 || (thunderbird && rule.contains("session"))
         });
