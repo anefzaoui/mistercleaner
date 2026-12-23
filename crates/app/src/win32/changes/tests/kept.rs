@@ -30,7 +30,10 @@ enum Attack {
     Rename,
     /// As newer Windows renames, open or not.
     RenamePosix,
+    /// Its name goes at once, where Windows can do that (10, 1809 and later).
     Delete,
+    /// As every Windows deletes: gone when the last handle closes.
+    DeletePlain,
     Link,
 }
 
@@ -139,6 +142,7 @@ fn attack(h: OwnedHandle, how: Attack, place: &Path, away: &Path) -> Result<(), 
         }
         Attack::RenamePosix => rename_posix(&h, away).map_err(text)?,
         Attack::Delete => mark_deleted(&h).map_err(|e| e.to_string())?,
+        Attack::DeletePlain => mark_deleted_plainly(&h).map_err(|e| e.to_string())?,
         Attack::Link => make_link(&h, away.parent().expect("a folder")).map_err(text)?,
     }
     drop(h);
@@ -185,11 +189,11 @@ fn case(keep: &Relative<'_>, how: Attack, above: bool, full: bool, first: bool) 
     }
 }
 
-/// Every case, each on its line; how many fooled the handle.
+/// Every case, each on its line, and their count last; how many fooled the handle.
 fn all(name: &str, keep: &Relative<'_>) -> usize {
     use Attack::*;
-    let mut fooled = 0;
-    for how in [Rename, RenamePosix, Delete, Link] {
+    let (mut cases, mut fooled) = (0, 0);
+    for how in [Rename, RenamePosix, Delete, DeletePlain, Link] {
         for above in [false, true] {
             for full in [false, true] {
                 for first in [false, true] {
@@ -208,11 +212,14 @@ fn all(name: &str, keep: &Relative<'_>) -> usize {
                             "we were first"
                         },
                     );
+                    cases += 1;
                     fooled += usize::from(end == End::Fooled);
                 }
             }
         }
     }
+    println!("{name}: {cases} cases, {fooled} fooled");
+    assert_eq!(cases, 40);
     fooled
 }
 
