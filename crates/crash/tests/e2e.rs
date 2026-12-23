@@ -323,6 +323,22 @@ fn a_native_crash_on_a_thread_reports_where_it_crashed() {
     );
 }
 
+/// The monitor starts, and the crash is reported, when the app's own standard error is no open
+/// handle: Windows 7 can leave it so in a windowed program started from a command prompt.
+#[test]
+fn a_crash_is_reported_without_a_usable_error_stream() {
+    let r = run(
+        "crash",
+        How {
+            env: &[("CRASHY_NO_ERROR_STREAM", "1".into())],
+            ..How::default()
+        },
+    );
+    dump_beside(&r, "crash");
+    let t = &r.text;
+    assert!(t.contains("EXCEPTION_ACCESS_VIOLATION_WRITE"), "{t}");
+}
+
 /// An app that goes without its clean mark, with no crash caught (ended from outside, or the
 /// system stopped it), leaves a report of its own: no dump, its log's last lines.
 #[test]

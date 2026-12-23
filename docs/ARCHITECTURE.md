@@ -202,6 +202,9 @@ two meet on 127.0.0.1 (`loopback.rs`): the app hands the monitor a random key ov
 standard input, the monitor says its port over its standard output (both pipes only the two
 hold), and each connection proves both sides with that key before anything else is said. The
 standard input also tells the monitor the app has ended: Windows closes it however the app ends.
+The monitor's standard error is always the null device: it never inherits the app's, which can be
+no open handle (in a windowed program started from a command prompt on Windows 7), and then the
+monitor wouldn't start.
 An app gone without its clean mark leaves a report too (kind `exit`, no dump), unless Windows
 was ending the session. The monitor holds the app's process open once it has read the
 key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,

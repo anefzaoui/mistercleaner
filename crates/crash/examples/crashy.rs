@@ -5,7 +5,7 @@
 //! clean mark (`exit`). `<text>` goes into its log and its panic's message. The monitor runs the
 //! crate's own watch (`monitor::watch`): it writes the dump, then the report
 //! (`<data>/crashes/*.txt`), and exits. With `CRASHY_MONITOR_LATE_MS` set, the monitor listens
-//! that much later.
+//! that much later. With `CRASHY_NO_ERROR_STREAM` set, crashy's standard error is no open handle.
 //!
 //! It opens no window: Windows' error boxes are off for it and its monitor (`SetErrorMode`), and
 //! both run in the console of whoever started them (never a console of their own).
@@ -15,8 +15,9 @@
 //! dump's file by its handle (`SetFileInformationByHandle`), attaching the crash
 //! handler (crash-handler's `make_crash_event` is an unsafe
 //! fn: its closure runs inside a crash), crashing for real (a write through a null pointer: the
-//! crash the reports are about), and keeping Windows' error boxes off (`SetErrorMode`: no window
-//! on anyone's screen). Mister Cleaner's own code keeps those calls in the app's win32.rs.
+//! crash the reports are about), keeping Windows' error boxes off (`SetErrorMode`: no window on
+//! anyone's screen), and giving itself a standard error that is no handle (`SetStdHandle`). Mister
+//! Cleaner's own code keeps those calls in the app's win32.rs.
 //! Adapted from Mister Download Manager's `crates/crash/examples/crashy.rs`.
 
 #[cfg(windows)]
@@ -62,6 +63,9 @@ mod windows {
         tracing::info!(target: APP, "crashy {mode} starting");
         if !said.is_empty() {
             tracing::info!(target: APP, "crashy says {said}");
+        }
+        if std::env::var_os(NO_ERROR_STREAM).is_some() {
+            lose_error_stream();
         }
         let exe = std::env::current_exe().unwrap();
         let reporter = Reporter::start(&exe, &data).expect("the monitor starts");
@@ -188,6 +192,21 @@ mod windows {
         unsafe {
             SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX)
         };
+    }
+
+    /// Set: crashy's standard error is a number that is no open handle ([`lose_error_stream`]).
+    const NO_ERROR_STREAM: &str = "CRASHY_NO_ERROR_STREAM";
+
+    /// Leave this process with a standard error that can't be used or handed on, as a program can
+    /// be started with. No safe call sets one.
+    #[allow(unsafe_code)]
+    fn lose_error_stream() {
+        use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
+        /// Far above any handle of a process this small.
+        const NO_HANDLE: usize = 0x00de_adb0;
+        // SAFETY: only stores the number; whoever uses it gets "the handle is invalid".
+        let set = unsafe { SetStdHandle(STD_ERROR_HANDLE, NO_HANDLE as _) };
+        assert_ne!(set, 0, "the standard error is replaced");
     }
 
     /// The crash handler, as Mister Cleaner will attach it: a crash asks the monitor for its
