@@ -5,8 +5,12 @@
 //! disk, where each step is written and flushed before it is made. `MCL_CUT_KIND` says what the loop
 //! does: `files` (many files go and come back), `emptied` (files are emptied in place and filled
 //! again), `keys` (registry keys are removed and put back, values set and removed) or `rewritten`
-//! (small batches, their lines dropped from the journal by a rewrite). After each undo of `keys` it
-//! rests for some seconds: a cut then asks whether what the journal calls undone was on the disk. With `MCL_CUT_SIDE=person`
+//! (small batches, cleared once they are undone, and their lines dropped from the journal by a rewrite,
+//! while a larger batch stands that every rewrite has to keep). After each undo of `keys` it
+//! rests for some seconds: a cut then asks whether what the journal calls undone was on the disk.
+//! Windows writes its registry to the disk whenever it likes. In every odd round of `keys` the loop does
+//! it itself, between the cleaning and the undo, so that this moment is certain and not left to chance.
+//! With `MCL_CUT_SIDE=person`
 //! it is the person's own engine, not elevated: its folder lies in their profile then.
 //!
 //! ```text
@@ -15,13 +19,15 @@
 //! <test binary> --exact win32::changes::tests::vm::power::vm_nothing_is_lost_after_the_power_went --include-ignored --nocapture
 //! ```
 
+use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use mcl_changes::{
-    Change, Config, Engine, EngineError, HOLDING, JournalError, RegKey, RegRoot, RegTree, RegValue,
-    Side, Status, SysError, System, UndoError, UndoOptions,
+    BatchKind, BatchView, Change, Config, End, Engine, EngineError, HOLDING, JournalError,
+    NamedValue, RegKey, RegRoot, RegTree, RegValue, Side, Status, SysError, System, UndoError,
+    UndoOptions,
 };
 
 use super::super::super::Win32System;
@@ -248,6 +254,19 @@ fn vm_works_until_the_power_goes() {
         "rewritten" => (0..3).map(clean).collect(),
         other => panic!("{other} isn't a kind"),
     };
+    let journal = config().dir.join("journal.jsonl");
+    let size = || std::fs::metadata(&journal).expect("the journal").len();
+    let mut dropped = 0;
+    if kind == "rewritten" {
+        // What a rewrite must not lose. Of another kind, so the clearing below leaves it alone.
+        say(&mut log, "round 0: standing");
+        let kept = (3..253).map(clean).collect();
+        let preview = engine.preview("Kept", kept).made_by(BatchKind::Tweak);
+        let report = engine.run(&preview, &mut yes).expect("batch runs");
+        assert!(report.done.len() > 200, "{report:?}");
+        let batch = report.batch.expect("a batch");
+        say(&mut log, &format!("  batch {batch} made"));
+    }
     for round in 1.. {
         say(&mut log, &format!("round {round}: clean"));
         let preview = engine.preview("Test", changes.clone());
@@ -259,18 +278,47 @@ fn vm_works_until_the_power_goes() {
             "{report:?}"
         );
         let made = report.done.len();
-        say(&mut log, &format!("round {round}: undo ({made} made)"));
         let batch = report.batch.expect("a batch");
+        // On the disk of the log before its undo: the check asks whether the journal still knows it.
+        say(&mut log, &format!("  batch {batch} made"));
+        if kind == "keys" && round % 2 == 1 {
+            // The removals reach the disk here, as Windows may write them at any moment: an undo that
+            // stays in memory only is then lost by a cut. Every other round leaves it to Windows, or
+            // this would hide removals the engine itself never put on the disk.
+            Win32System::new().reg_flush(&key("values")).unwrap();
+            say(&mut log, "  registry written by the loop");
+        }
+        say(&mut log, &format!("round {round}: undo ({made} made)"));
         let undo = engine.undo_batch(batch, UndoOptions::default());
         assert!(undo.failed.is_empty(), "{:?}", undo.failed);
         if kind == "keys" {
             say(&mut log, &format!("round {round}: rest"));
             std::thread::sleep(REST);
         }
+        if kind == "rewritten" {
+            // A clean put back leaves the journal only once its empty folder is gone: the end of its
+            // days does that.
+            say(&mut log, &format!("round {round}: clearing"));
+            // A day more, so a clock set back after the start doesn't matter. All of it is back:
+            // nothing may be left to delete.
+            let until = std::time::SystemTime::now() + std::time::Duration::from_secs(24 * 3600);
+            let cleared = engine.purge(BatchKind::Other, until).expect("purge");
+            assert!(cleared.purged.is_empty(), "{cleared:?}");
+        }
         // The newest batch stays: from the second round on, one is dropped.
         if kind == "rewritten" || round % 20 == 0 {
+            let before = size();
             say(&mut log, &format!("round {round}: rewrite"));
-            engine.compact().expect("compact");
+            let now = engine.compact().expect("compact");
+            dropped += now;
+            let line = format!("  journal: {now} dropped, {before} to {} bytes", size());
+            say(&mut log, &line);
+            assert!(now == 0 || size() < before, "{line}");
+            // Else the cuts in this kind would test no rewrite at all.
+            assert!(
+                kind != "rewritten" || round < 20 || dropped > 0,
+                "nothing left the journal"
+            );
         }
     }
 }
@@ -296,6 +344,16 @@ fn vm_nothing_is_lost_after_the_power_went() {
     println!(
         "moved or removed in the last clean: {}",
         made.unwrap_or_default()
+    );
+    let rewrites = || {
+        steps
+            .lines()
+            .filter(|l| l.starts_with("  journal: ") && !l.contains(": 0 dropped"))
+    };
+    println!(
+        "rewrites that made the journal smaller: {}, the last:{}",
+        rewrites().count(),
+        rewrites().next_back().unwrap_or(" none")
     );
     let holding = config().dir.join(HOLDING);
     let held = contents_below(&holding);
@@ -353,6 +411,19 @@ fn vm_nothing_is_lost_after_the_power_went() {
         }
         Err(e) => panic!("{e}"),
     };
+    // A journal that is gone or empty opens as a new one, and everything in its place would look right.
+    // The newest batch always stays in it.
+    let last = steps.lines().rev().find_map(|l| {
+        let made = l.strip_prefix("  batch ")?.strip_suffix(" made")?;
+        made.parse::<u64>().ok()
+    });
+    if let Some(last) = last {
+        assert!(
+            engine.batch(last).is_some(),
+            "the journal doesn't know batch {last}"
+        );
+        println!("the journal knows batch {last}");
+    }
     let open: Vec<(u64, u32, Change)> = engine
         .batches()
         .flat_map(|b| b.steps.values().map(move |s| (b.id, s)))
@@ -385,8 +456,125 @@ fn vm_nothing_is_lost_after_the_power_went() {
     let before = std::fs::read_to_string(folder("MCL_CUT_LOG").join("before.txt")).unwrap();
     assert_eq!(described(&now), before);
     assert_eq!(all_keys(), keys);
-    assert_eq!(engine.stray_items(), vec![]);
+    // What no line of the journal tells of: only what a cut between two steps can leave.
+    let now_keys = all_keys();
+    let mut copies: BTreeMap<u64, usize> = BTreeMap::new();
+    for (batch, item) in engine.stray_items() {
+        let name = item.file_name().unwrap_or_default().to_string_lossy();
+        let bytes = std::fs::read(&item).unwrap();
+        let view = engine.batch(batch).expect("a batch the journal knows");
+        let last = last_known(view);
+        explained(&name, &bytes, view.end.as_ref(), last, &keys, &now_keys)
+            .unwrap_or_else(|why| panic!("left over: {name} of batch {batch}: {why}"));
+        *copies.entry(batch).or_default() += 1;
+    }
+    println!("saved copies of keys that no line tells of, by batch: {copies:?}");
+    // A batch's folder is made just before its first line, so a cut can leave it empty. Something in
+    // one that no batch owns means that lines were lost.
+    let unowned: Vec<u64> = engine
+        .orphaned()
+        .into_iter()
+        .filter(|b| !contents_below(&holding.join(format!("b{b}"))).is_empty())
+        .collect();
+    assert!(unowned.is_empty(), "held for no batch: {unowned:?}");
     println!("all {} files are as they were", now.len());
+}
+
+/// The highest number the journal knows of a batch's changes.
+fn last_known(batch: &BatchView) -> u32 {
+    let made = batch.steps.keys().next_back().copied().unwrap_or(0);
+    let skipped = batch.skipped.iter().map(|(seq, _)| *seq).max().unwrap_or(0);
+    made.max(skipped)
+}
+
+/// Whether a cut explains this file in the folder of a batch, which none of its lines tells of. Keys
+/// are saved first, then the journal gets their lines, and only then is any removed: a cut before the
+/// lines leaves copies numbered behind the last line, of a batch that was cut, and every key is as it
+/// was. Anything else is a fault, such as the line of a removal that got lost.
+fn explained(
+    name: &str,
+    bytes: &[u8],
+    end: Option<&End>,
+    last: u32,
+    before: &[Option<RegTree>],
+    now: &[Option<RegTree>],
+) -> Result<(), &'static str> {
+    if end != Some(&End::Interrupted) {
+        return Err("its batch wasn't cut");
+    }
+    // The last one may still have the name it has while it is written.
+    let (seq, whole) = match (
+        name.strip_suffix(".key.json"),
+        name.strip_suffix(".key.tmp"),
+    ) {
+        (Some(seq), _) => (seq, true),
+        (_, Some(seq)) => (seq, false),
+        _ => return Err("not the saved copy of a key"),
+    };
+    let seq: u32 = seq.parse().map_err(|_| "not a change's number")?;
+    if seq <= last {
+        return Err("the journal knows later changes: its line was lost");
+    }
+    // Change 1 is the first key.
+    let at = (seq as usize).checked_sub(1).filter(|i| *i < KEYS);
+    let key = at.and_then(|i| before.get(i)?.as_ref());
+    let key = key.ok_or("no key has this number")?;
+    if at.and_then(|i| now.get(i)?.as_ref()) != Some(key) {
+        return Err("its key isn't as it was");
+    }
+    let saved = serde_json::from_slice(bytes).ok().map(sorted);
+    if whole && saved.as_ref() != Some(key) {
+        return Err("not a whole copy of its key");
+    }
+    Ok(())
+}
+
+#[test]
+fn only_what_a_cut_explains_may_be_left_over() {
+    let key = |i: usize| {
+        Some(RegTree {
+            name: format!("k{i}"),
+            values: vec![NamedValue {
+                name: "number".to_owned(),
+                value: RegValue::sz(&i.to_string()),
+            }],
+            ..RegTree::default()
+        })
+    };
+    let before: Vec<Option<RegTree>> = (0..=KEYS).map(key).collect();
+    let copy = |i: usize| serde_json::to_vec(&before[i]).unwrap();
+    let cut = Some(&End::Interrupted);
+    let ask = |name: &str, bytes: &[u8], end, last, now: &[Option<RegTree>]| {
+        explained(name, bytes, end, last, &before, now)
+    };
+    // Keys were just saved, and the cut came before the first line, or between two lines.
+    assert_eq!(ask("1.key.json", &copy(0), cut, 0, &before), Ok(()));
+    assert_eq!(ask("9.key.json", &copy(8), cut, 8, &before), Ok(()));
+    assert_eq!(ask("9.key.tmp", b"", cut, 8, &before), Ok(()));
+
+    // The batch came to its end, or has none: no cut fell into it.
+    for end in [Some(&End::Complete), Some(&End::Stopped), None] {
+        assert!(ask("9.key.json", &copy(8), end, 8, &before).is_err());
+        assert!(ask("9.key.tmp", b"", end, 8, &before).is_err());
+    }
+    // A line further on is there, so this one's was too.
+    assert!(ask("8.key.json", &copy(7), cut, 8, &before).is_err());
+    assert!(ask("8.key.tmp", b"", cut, 9, &before).is_err());
+    // Its key is gone, or has another value.
+    for other in [None, key(99)] {
+        let mut now = before.clone();
+        now[8] = other;
+        assert!(ask("9.key.json", &copy(8), cut, 8, &now).is_err());
+        assert!(ask("9.key.tmp", b"", cut, 8, &now).is_err());
+    }
+    // Not a whole copy, another key's, a number no key has, or something else.
+    assert!(ask("9.key.json", &copy(8)[..9], cut, 8, &before).is_err());
+    assert!(ask("9.key.json", &copy(7), cut, 8, &before).is_err());
+    assert!(ask("41.key.json", &copy(40), cut, 8, &before).is_err());
+    assert!(ask("0.key.json", &copy(0), cut, 0, &before).is_err());
+    for name in ["9", "9.key", "x.key.json", ".key.json", "9.key.json.old"] {
+        assert!(ask(name, &copy(8), cut, 8, &before).is_err(), "{name}");
+    }
 }
 
 /// Whether what a change emptied or removed is held whole, told from the loop's own numbers.
