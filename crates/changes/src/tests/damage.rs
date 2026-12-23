@@ -115,3 +115,20 @@ fn a_line_that_is_gone_or_there_twice_is_damage() {
     write(&env, &twice.concat());
     assert_eq!(damaged_line(&env), 5);
 }
+
+/// What a power cut leaves of a write: part of a line, or a file already longer but not filled.
+/// It is taken off, and saved first.
+#[test]
+fn what_a_power_cut_leaves_at_the_end_is_saved_and_taken_off() {
+    let env = three_held();
+    let good = bytes(&env);
+    let part = lines(&env)[3][..20].to_vec();
+    let tails = [vec![0; 700], part.clone(), [&part[..], &[0; 40]].concat()];
+    for (n, tail) in tails.iter().enumerate() {
+        write(&env, &[&good[..], tail].concat());
+        drop(env.open());
+        assert_eq!(bytes(&env), good, "tail {n}");
+        let saved = saved(&env);
+        assert_eq!((saved.len(), &saved[n]), (n + 1, tail));
+    }
+}
