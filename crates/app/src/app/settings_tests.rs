@@ -541,3 +541,124 @@ fn a_long_notice_keeps_the_line_about_its_button() {
     assert!(drawn.contains("(the log has the rest)"), "{drawn}");
     assert!(drawn.contains("What the button does."), "{drawn}");
 }
+
+// ---- Custom Clean's ticks (#19) ----
+
+const CUSTOM: Asked = (Some("custom"), None);
+
+/// The place of row `row` of the list: a heading's icon, or an item's check box.
+fn tick_box(row: usize, heading: bool) -> Pos2 {
+    let x = if heading { 121.0 } else { 141.0 };
+    pos2(x, 102.0 + 18.0 * row as f32 + 9.0)
+}
+
+/// Microsoft Edge's rows on the Windows tab, the first: its heading, then nine items, of which
+/// the first starts ticked.
+const EDGE: std::ops::Range<usize> = 1..10;
+
+fn ticked(w: &Window) -> Vec<usize> {
+    let (_, on) = w.app.state.custom.rows(crate::cleaning::Tab::Windows);
+    (0..on.len()).filter(|i| on[*i]).collect()
+}
+
+/// A click on a box is saved, and only what differs from how the boxes start; the next start has
+/// it; the way back leaves nothing in the file.
+#[test]
+fn a_clicked_box_is_as_it_was_left_at_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(dir.path(), CUSTOM);
+    let first = ticked(&w);
+    assert!(first.contains(&1) && !first.contains(&2), "{first:?}");
+    w.click(tick_box(1, false));
+    w.click(tick_box(2, false));
+    let now = ticked(&w);
+    assert!(!now.contains(&1) && now.contains(&2), "{now:?}");
+    // Saved at the click: the window is still open, and may never be closed.
+    w.app.prefs.settled();
+    assert_eq!(
+        saved(dir.path())["custom_ticks"],
+        serde_json::json!({ "mcl/edge/internet-cache": "off", "mcl/edge/cookies": "loses" })
+    );
+    w.close();
+
+    let mut w = Window::open(dir.path(), CUSTOM);
+    assert_eq!(ticked(&w), now);
+    w.click(tick_box(1, false));
+    w.click(tick_box(2, false));
+    w.close();
+    assert_eq!(saved(dir.path())["custom_ticks"], serde_json::json!({}));
+    assert_eq!(ticked(&Window::open(dir.path(), CUSTOM)), first);
+}
+
+/// A heading's icon, and Space on a selection, save each entry they tick.
+#[test]
+fn a_ticked_group_is_saved_entry_by_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(dir.path(), CUSTOM);
+    w.click(tick_box(0, true));
+    let edge = |w: &Window| ticked(w).iter().filter(|i| EDGE.contains(i)).count();
+    assert_eq!(edge(&w), 9);
+    w.close();
+    let list = saved(dir.path())["custom_ticks"].clone();
+    // All but the one that starts ticked.
+    assert_eq!(list.as_object().unwrap().len(), 8, "{list}");
+    assert_eq!(list["mcl/edge/saved-passwords"], "loses");
+
+    // Open again, all are ticked: the icon unticks them all.
+    let mut w = Window::open(dir.path(), CUSTOM);
+    assert_eq!(edge(&w), 9);
+    w.click(tick_box(0, true));
+    w.close();
+    let only = serde_json::json!({ "mcl/edge/internet-cache": "off" });
+    assert_eq!(saved(dir.path())["custom_ticks"], only);
+
+    // The name selects, Space ticks.
+    let mut w = Window::open(dir.path(), CUSTOM);
+    assert_eq!(edge(&w), 0);
+    w.click(pos2(170.0, tick_box(3, false).y));
+    w.press(Key::Space);
+    w.close();
+    assert_eq!(
+        saved(dir.path())["custom_ticks"]["mcl/edge/internet-history"],
+        "loses"
+    );
+}
+
+/// A list no Mister Cleaner wrote ticks nothing, keeps the window going, and stays in the file
+/// when a box is clicked.
+#[test]
+fn a_strange_list_ticks_nothing_and_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = serde_json::json!({
+        "mcl/edge/cookies": true, "mcl/edge/session": ["loses"], "MCL/EDGE/COOKIES": "loses",
+        "bleachbit/microsoft_edge/cookies": "loses", "winapp2/Of Later": "loses",
+        "\u{0}\u{7}": "loses", "": "loses", "mcl/edge/internet-history": "safe",
+    });
+    let json = serde_json::json!({ "version": 1, "custom_ticks": list });
+    std::fs::write(file(dir.path()), json.to_string()).unwrap();
+    let mut w = Window::open(dir.path(), CUSTOM);
+    let untouched = tempfile::tempdir().unwrap();
+    assert_eq!(
+        ticked(&w),
+        ticked(&Window::open(untouched.path(), CUSTOM)),
+        "the defaults"
+    );
+    w.click(tick_box(1, false));
+    w.close();
+    let mut wanted = list;
+    wanted["mcl/edge/internet-cache"] = "off".into();
+    assert_eq!(saved(dir.path())["custom_ticks"], wanted);
+}
+
+/// A tick that can't be saved is said by the bar, and is there all the same.
+#[test]
+fn a_tick_that_cant_be_saved_is_said() {
+    let tmp = tempfile::tempdir().unwrap();
+    // A file where the data folder should be: every save fails.
+    let dir = tmp.path().join("data");
+    std::fs::write(&dir, b"in the way").unwrap();
+    let mut w = Window::open(&dir, CUSTOM);
+    w.click(tick_box(2, false));
+    w.until("said", |d| d.contains("couldn't be saved"));
+    assert!(ticked(&w).contains(&2));
+}
