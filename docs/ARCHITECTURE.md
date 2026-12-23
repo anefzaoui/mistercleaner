@@ -529,7 +529,11 @@ more than a minute to list it, and one given up on too early is a point the pers
 doesn't know of.
 
 A helper whose point isn't listed yet outlives the call, and the app when it is closed: for twenty
-minutes at most, then it ends whatever Windows does. Until it ends it runs from the program's file, which can't be
+minutes at most, then it ends whatever Windows does; one that isn't stuck ends by itself a last look
+at the list earlier (under three minutes) and says that its point is left to Windows. The time the
+PC sleeps doesn't count: the time from one look to the next counts for no more than a look can take,
+and the process's own end is waited for in steps of five seconds, as a wait goes on during a sleep up
+to Windows 7. Until it ends it runs from the program's file, which can't be
 replaced or renamed meanwhile. So an update, which has to end the app first (`win32/own.rs`), has to wait for
 the helper too, or try again later; it must not end it, as Windows would drop the point half made.
 The helper's own end isn't sooner for the same reason: the half made point may have cost the last
@@ -545,7 +549,8 @@ one, before it shows or a few seconds after (System log, Volsnap event 33). So a
 removed only when every point the helper saw before it asked is still there beside it, and again in a
 look at the list begun thirty seconds later (a slow read isn't time gone by: its answer may date from
 its start; nor is a standstill, the PC asleep or a disk that hangs, when Windows deletes nothing
-either: the time from one look to the next counts for ten seconds at most); else it stays, in the
+either: the time from one look to the next counts for ten seconds at most, and the time up to a look
+whose list couldn't be read not at all); else it stays, in the
 place of the one it cost. What nothing here prevents: that deletion itself, and that Windows, on a
 slow disk, may drop them all (event 25).
 
