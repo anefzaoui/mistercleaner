@@ -163,6 +163,8 @@ pub struct Finding {
     pub skipped: u64,
     /// The row needs Mister Cleaner's own code, which isn't written yet: nothing was looked at.
     pub not_yet: bool,
+    /// Analyze stopped before it was through with this row: there may be more.
+    pub cut_short: bool,
 }
 
 /// Analyze's results, one finding per selected row, in their order.
@@ -322,6 +324,7 @@ fn run(
         let f = &mut findings[*row];
         f.files += report.files;
         f.bytes += report.bytes;
+        f.cut_short |= report.cut_short;
         f.registry += report
             .targets
             .iter()
@@ -579,6 +582,7 @@ mod tests {
         open.send(()).unwrap();
         let report = wait(|| ready(a.poll())).unwrap();
         assert_eq!(report.stopped, Some(Stopped::Cancelled));
+        assert!(report.findings.iter().any(|f| f.cut_short));
         assert_eq!(report.files(), 0);
         // Once its items were handed over, the row it was on is known.
         assert_eq!(a.current(), Some("Applications - Gamma"));
