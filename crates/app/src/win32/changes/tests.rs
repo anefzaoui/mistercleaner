@@ -1815,3 +1815,33 @@ fn nothing_starts_a_clean_yet() {
         assert_eq!(starts(&source), None, "{}", file.display());
     }
 }
+
+/// Before Windows 10 1809 a read-only mark has to come off before the deletion: it is there again
+/// when Windows refuses that one.
+#[test]
+fn a_folder_that_isnt_deleted_keeps_its_read_only_mark() {
+    let s = scratch();
+    let folder = s.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("new.txt"), b"new").unwrap();
+    let set = |read_only: bool| {
+        let mut rights = std::fs::metadata(&folder).unwrap().permissions();
+        rights.set_readonly(read_only);
+        std::fs::set_permissions(&folder, rights).unwrap();
+    };
+    let read_only = || std::fs::metadata(&folder).unwrap().permissions().readonly();
+    let try_it = || {
+        let parts = super::Parts::of(&folder).unwrap();
+        let (h, _) = super::open_doomed(|how| super::reach(&parts, how)).unwrap();
+        super::mark_deleted_plainly(&h)
+    };
+    for marked in [true, false] {
+        set(marked);
+        try_it().unwrap_err();
+        assert_eq!(read_only(), marked);
+    }
+    std::fs::remove_file(folder.join("new.txt")).unwrap();
+    set(true);
+    try_it().unwrap();
+    assert!(!folder.exists());
+}
