@@ -5,7 +5,7 @@
 //!
 //! Its buttons don't have the keys at first, so Enter can't do what nobody read about: the keys
 //! start where the words say ([`Words::start`]), else on the box itself, which a screen reader
-//! reads out whole.
+//! reads out whole. When it closes, what had them before has them again.
 
 use egui::accesskit::Role;
 use egui::{Id, Key, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
@@ -155,16 +155,35 @@ pub fn show(ui: &Ui, d: &Dialog, scroll: &mut f32, words: &mut dyn Words) -> Opt
     let area = egui::Area::new(d.id.with("area"))
         .order(egui::Order::Foreground)
         .fixed_pos(full.min);
-    // Tab stays inside.
-    ctx.memory_mut(|m| m.set_modal_layer(area.layer()));
-    area.show(&ctx, |ui| {
+    // What had the keys has them again when the box closes.
+    let before = d.id.with("before");
+    let now = ctx.cumulative_pass_nr();
+    let focused = ctx.memory(|m| m.focused());
+    let opening = ctx.data_mut(|m| {
+        let last = m.get_temp::<u64>(d.id);
+        m.insert_temp(d.id, now);
+        let opening = last.is_none_or(|l| now > l + 1);
+        if opening {
+            m.insert_temp(before, focused);
+        }
+        opening
+    });
+    let layer = area.layer();
+    let shown = area.show(&ctx, |ui| {
         ui.set_clip_rect(full);
         ui.allocate_rect(full, Sense::CLICK | Sense::DRAG);
         ui.painter()
             .rect_filled(full, 0.0, egui::Color32::from_black_alpha(120));
-        body(ui, full, d, scroll, words)
-    })
-    .inner
+        body(ui, full, d, scroll, words, opening)
+    });
+    if shown.inner.is_none() {
+        // Tab stays inside, from the next pass on; not after it closes, as the page couldn't take
+        // the keys back then.
+        ctx.memory_mut(|m| m.set_modal_layer(layer));
+    } else if let Some(id) = ctx.data(|m| m.get_temp::<Option<Id>>(before)).flatten() {
+        ctx.memory_mut(|m| m.request_focus(id));
+    }
+    shown.inner
 }
 
 fn body(
@@ -173,6 +192,7 @@ fn body(
     d: &Dialog,
     scroll: &mut f32,
     words: &mut dyn Words,
+    opening: bool,
 ) -> Option<Pressed> {
     let t = theme::get();
     let bg = t.content_bg;
@@ -286,12 +306,6 @@ fn body(
         pressed = Some(Pressed::Cancel);
     }
     // The keys are in the box from its first frame on, and never nowhere.
-    let now = ctx.cumulative_pass_nr();
-    let opening = ctx.data_mut(|m| {
-        let last = m.get_temp::<u64>(d.id);
-        m.insert_temp(d.id, now);
-        last.is_none_or(|l| now > l + 1)
-    });
     if opening || ctx.memory(|m| m.focused()).is_none() {
         let start = words.start().unwrap_or(dialog.id);
         ctx.memory_mut(|m| m.request_focus(start));
@@ -537,5 +551,126 @@ mod tests {
             frame(&ctx, &mut scroll, &words, Some(Key::PageUp));
         }
         assert_eq!(scroll, 0.0);
+    }
+
+    /// A name of any length stays in the box and off the button, which grows with its words and
+    /// then cuts them; a reader has all of both.
+    #[test]
+    fn a_long_title_and_button_stay_in_their_places() {
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let name = "Aprogramwithanamewithoutspaces".repeat(20);
+        let title = format!("Turn off {name}?");
+        for (title, button) in [
+            (title.as_str(), "Clean 1,234,567,890 files"),
+            ("Turn off Example?", title.as_str()),
+        ] {
+            let words = ["It no longer starts with Windows.".to_string()];
+            let mut last = None;
+            for _ in 0..2 {
+                let input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1008.0, 751.0))),
+                    ..Default::default()
+                };
+                text::take_drawn();
+                let d = Dialog {
+                    id: Id::unique("a-test's-box"),
+                    title,
+                    description: "",
+                    button,
+                    on: true,
+                };
+                let mut wide = Vec::new();
+                let mut out = ctx.run_ui(input, |ui| {
+                    show(ui, &d, &mut 0.0, &mut Plain(&words));
+                    let drawn = text::take_drawn();
+                    wide = drawn
+                        .iter()
+                        .map(|d| (d.clone(), d.pos.x + text::width(ui, &d.text, d.style)))
+                        .collect();
+                });
+                out.textures_delta.clear();
+                last = Some((wide, out.platform_output.accesskit_update));
+            }
+            let (wide, tree) = last.expect("two frames");
+            let tree = tree.expect("a tree");
+            let place = |name: &str| {
+                let n = tree.nodes.iter().find(|(_, n)| n.label() == Some(name));
+                n.expect("its node").1.bounds().expect("its place")
+            };
+            let (whole, go) = (place(title), place(button));
+            assert!(
+                go.x1 <= whole.x1 - 8.0 && go.x0 >= whole.x0 + 300.0,
+                "{go:?}"
+            );
+            let heads: Vec<_> = wide.iter().filter(|(d, _)| d.style == HEADING).collect();
+            assert!((1..=TITLE_LINES).contains(&heads.len()), "{heads:?}");
+            for (d, right) in &heads {
+                assert!(*right <= go.x0 as f32 - 8.0, "{d:?} ends at {right}");
+            }
+            let label = wide
+                .iter()
+                .find(|(d, _)| d.style == UI_BOLD)
+                .expect("a label");
+            assert!(
+                label.0.pos.x >= go.x0 as f32 && label.1 <= go.x1 as f32,
+                "{label:?} in {go:?}"
+            );
+            let said = wide.iter().find(|(d, _)| d.text == words[0]);
+            let under = heads.last().expect("a title").0.pos.y;
+            assert!(said.expect("the words").0.pos.y > under + 14.0);
+        }
+    }
+
+    /// The keys go back to what had them before the box, however it closes.
+    #[test]
+    fn the_keys_go_back_where_they_were() {
+        for close in [Key::Escape, Key::Enter] {
+            let ctx = Context::default();
+            let opener = Id::unique("opener");
+            let words = ["It no longer starts with Windows.".to_string()];
+            let step = |key: Option<Key>, open: &mut bool| {
+                let events = key.map(|key| Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                });
+                let input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1008.0, 751.0))),
+                    events: events.into_iter().collect(),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    let at = Rect::from_min_size(pos2(10.0, 10.0), vec2(50.0, 20.0));
+                    ui.interact(at, opener, Sense::click());
+                    let d = Dialog {
+                        id: Id::unique("a-test's-box"),
+                        title: "Turn off Example?",
+                        description: "",
+                        button: "Turn off",
+                        on: true,
+                    };
+                    if *open && show(ui, &d, &mut 0.0, &mut Plain(&words)).is_some() {
+                        *open = false;
+                    }
+                });
+                out.textures_delta.clear();
+                ctx.memory(|m| m.focused())
+            };
+            let mut open = false;
+            step(None, &mut open);
+            ctx.memory_mut(|m| m.request_focus(opener));
+            assert_eq!(step(None, &mut open), Some(opener));
+            open = true;
+            step(None, &mut open);
+            assert_ne!(step(None, &mut open), Some(opener));
+            step(Some(Key::Tab), &mut open);
+            step(Some(close), &mut open);
+            step(None, &mut open);
+            assert!(!open, "{close:?} didn't close it");
+            assert_eq!(step(None, &mut open), Some(opener), "{close:?}");
+        }
     }
 }
