@@ -1,0 +1,49 @@
+# Tools > Startup
+
+What starts with Windows, as `crates/app/src/pages/tools/startup.rs` draws it
+([#22](https://github.com/anefzaoui/mistercleaner/issues/22)). Pixels are client-area pixels at
+100 % display scale, in a client area of 1008 x 669; in a larger one the frame stretches, the
+buttons keep their distance from the right edge and the lowest one from the bottom
+([A larger window](resizing.md)).
+
+## Layout
+
+- **The strip:** white, y 60 to 93, with a line under it at y 94; a line at x 256 parts the page from
+  the sub-page list. It says how many programs there are, how many are off, and what couldn't be read
+  (Tahoma 12 px).
+- **The frame:** x 267 to 868, y 103 to 616, one pixel wide.
+- **The tabs:** y 104 to 139, at x 268, 418, 566 and 714 (150, 148, 148 and 154 wide), with a line
+  under them at y 140. Their labels are centred 148 px apart, from x 344. The one in front is white with a 2 px line on top.
+- **The titles:** y 141 to 173, a line at y 174. **The rows:** 20 px each from y 175, every second one
+  tinted. The scroll bars are 17 px, inside the frame.
+- **The buttons:** 119 x 33 at x 879, y 103, 141, 179 and 584.
+
+Each column is as wide as its longest text, up to a limit; what doesn't fit is reached with the bar
+under the rows, the Left and Right keys, or the wheel with Shift. The table is
+`crates/app/src/pages/table.rs`, which the other program lists use too.
+
+## What is listed
+
+| Key | Where it is |
+|---|---|
+| `HKCU:Run`, `HKCU:RunOnce` | the account's Run and RunOnce keys |
+| `HKLM:Run`, `HKLM:RunOnce` | the computer's |
+| `HKLM:Run32`, `HKLM:RunOnce32` | the computer's for 32-bit programs, on 64-bit Windows |
+| `Startup User` | the account's Startup folder |
+| `Startup Common` | the Startup folder for everyone |
+
+- **Enabled** is Windows' own record, the one Task Manager and Settings write. Windows 7 has none:
+  what its System Configuration took out is listed as off.
+- **Publisher** is the company the file names. It isn't a check of the file's signature.
+- **File** is the command as written, or where a shortcut leads. When there is nothing to tell about
+  the file it says why first: not found, on another computer, kept online only.
+- The account is the one Mister Cleaner runs as.
+- A path on another computer is never opened, not for its icon either.
+- Not listed: programs started by a policy, `RunOnceEx`, Winlogon's values, and the start switches of
+  Store apps.
+
+## Deliberate differences
+
+- Entries that are off are drawn in the quieter ink.
+- The buttons are off, with the reason under them, until each change can be undone exactly.
+- The Scheduled Tasks, Context Menu and Windows Services tabs say that their lists come later.
