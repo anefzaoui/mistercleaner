@@ -149,3 +149,21 @@ fn an_undo_that_cant_reach_the_disk_isnt_undone_and_can_be_tried_again() {
     assert_eq!(status(&engine), Status::Done);
 }
 
+/// Its saved copy and its line are on the disk before the key goes, and it is gone from the disk
+/// before it says so: no cut leaves half a key behind a "done".
+#[test]
+fn a_removed_key_is_gone_from_the_disk_before_it_says_so() {
+    let env = with_key();
+    let mut engine = env.open();
+    let report = run(&mut engine, vec![Change::DeleteKey { key: app() }]);
+    assert_eq!(report.done, vec![1]);
+    drop(engine);
+    env.fake.power_cut();
+    assert!(!env.fake.key_exists(&app()));
+    let mut engine = env.open();
+    engine
+        .undo_change(1, 1, UndoOptions::default())
+        .expect("undone");
+    assert!(env.fake.key_exists(&app().child("Sub")));
+}
+
