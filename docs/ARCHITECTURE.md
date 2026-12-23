@@ -595,8 +595,10 @@ switch that asks for it through the real prompt, for a test machine
   a job of the list and, for each entry meant, a fingerprint (a hash of its place, its name, what it
   starts and its on/off record), never a name, a path or a value. The helper reads the entries
   itself, in the computer's own places only, and takes those that fit; one that changed since the
-  person saw it doesn't. An entry that can't be told whole from every other (its name is no valid text,
-  it can't be read, or is too long) has no fingerprint, so no job can be asked for it.
+  person saw it doesn't. An entry that can't be told whole from every other (its name is no valid text
+  or one Windows takes for another file's, or it is too long) has no fingerprint, so no job can be
+  asked for it. One that can't be read (a file another program holds or that is kept online, a record
+  Windows refuses) is never counted as gone: the answer is then that not everything could be read.
 - Words that aren't exactly a job (one unknown, missing, doubled or too many, a line cut on its way)
   are refused whole. With the switch as its first word the program is never the app.
 - Its first act is the rule of the restore point helper, given to itself: only administrators and the
