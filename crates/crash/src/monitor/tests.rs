@@ -414,6 +414,18 @@ fn a_crash_whose_record_cant_be_read_still_has_its_stacks() {
         "{}",
         made.text
     );
+    assert_eq!(made.signature, "crash without its record");
+    // The snapshot read alone, as a developer who is sent it does, doesn't pass for a whole one.
+    let alone = report::make(Some(&path), kind, Notes::default(), &m.data, &[]);
+    assert!(
+        alone
+            .text
+            .contains("This snapshot has no record of the crash itself"),
+        "{}",
+        alone.text
+    );
+    assert!(!alone.text.contains("Crash at 0x0"), "{}", alone.text);
+    assert_eq!(alone.signature, made.signature);
     assert_eq!(next().2.exception_lost, None);
 }
 
