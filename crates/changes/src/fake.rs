@@ -4,10 +4,9 @@
 //! Clones share one state, so a test keeps a handle while the engine owns another, and the state
 //! outlives an engine dropped by a simulated crash ([`FakeSystem::crash_after`]).
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::hives::Hives;
@@ -147,11 +146,32 @@ struct FakeState {
     log: Vec<Op>,
 }
 
+/// What clones share, from one thread to another too: a page's engine works on its own thread.
+#[derive(Debug, Default)]
+struct Shared<T>(Arc<RwLock<T>>);
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Shared(self.0.clone())
+    }
+}
+
+/// A made-up crash panics on purpose: what it leaves is what the next engine finds.
+impl<T> Shared<T> {
+    fn borrow(&self) -> RwLockReadGuard<'_, T> {
+        self.0.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn borrow_mut(&self) -> RwLockWriteGuard<'_, T> {
+        self.0.write().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// The fake system. See the module's documentation.
 #[derive(Clone, Debug, Default)]
 pub struct FakeSystem {
-    state: Rc<RefCell<FakeState>>,
-    hooks: Rc<RefCell<Vec<Hook>>>,
+    state: Shared<FakeState>,
+    hooks: Arc<Mutex<Vec<Hook>>>,
 }
 
 /// Another program's step, run at a set point of the engine's work.
@@ -160,7 +180,7 @@ struct Hook {
     /// Calls of `op` still to pass first.
     after: usize,
     when: When,
-    run: Box<dyn FnOnce(&FakeSystem)>,
+    run: Box<dyn FnOnce(&FakeSystem) + Send>,
 }
 
 /// When a hook runs, for its call.
@@ -633,8 +653,8 @@ impl FakeSystem {
 
     /// Runs `f` (another program's step) right before the `n`-th next call of `op` (from 0)
     /// takes effect: between the engine's last check and its call.
-    pub fn before_op(&self, op: Op, n: usize, f: impl FnOnce(&FakeSystem) + 'static) {
-        self.hooks.borrow_mut().push(Hook {
+    pub fn before_op(&self, op: Op, n: usize, f: impl FnOnce(&FakeSystem) + Send + 'static) {
+        self.hooks().push(Hook {
             op,
             after: n,
             when: When::Before,
@@ -643,8 +663,8 @@ impl FakeSystem {
     }
 
     /// Runs `f` right after the `n`-th next call of `op` (from 0) took effect.
-    pub fn after_op(&self, op: Op, n: usize, f: impl FnOnce(&FakeSystem) + 'static) {
-        self.hooks.borrow_mut().push(Hook {
+    pub fn after_op(&self, op: Op, n: usize, f: impl FnOnce(&FakeSystem) + Send + 'static) {
+        self.hooks().push(Hook {
             op,
             after: n,
             when: When::After,
@@ -654,8 +674,8 @@ impl FakeSystem {
 
     /// Runs `f` right after the `n`-th item (from 0) of the next tree removal is deleted: another
     /// program's step while the holding area is purged.
-    pub fn during_delete(&self, n: usize, f: impl FnOnce(&FakeSystem) + 'static) {
-        self.hooks.borrow_mut().push(Hook {
+    pub fn during_delete(&self, n: usize, f: impl FnOnce(&FakeSystem) + Send + 'static) {
+        self.hooks().push(Hook {
             op: Op::DeleteTree,
             after: n,
             when: When::During,
@@ -663,10 +683,14 @@ impl FakeSystem {
         });
     }
 
+    fn hooks(&self) -> MutexGuard<'_, Vec<Hook>> {
+        self.hooks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Runs the hook due at this call of `op`, if any.
     fn hook(&self, op: Op, when: When) {
         let due = {
-            let mut hooks = self.hooks.borrow_mut();
+            let mut hooks = self.hooks();
             let i = hooks.iter().position(|h| h.op == op && h.when == when);
             match i {
                 Some(i) if hooks[i].after == 0 => Some(hooks.remove(i)),
@@ -962,7 +986,7 @@ impl FakeSystem {
     /// The hook due after the `i`-th item of a tree removal, if any.
     fn hook_during(&self, i: usize) {
         let due = {
-            let mut hooks = self.hooks.borrow_mut();
+            let mut hooks = self.hooks();
             let at = hooks
                 .iter()
                 .position(|h| h.op == Op::DeleteTree && h.when == When::During);

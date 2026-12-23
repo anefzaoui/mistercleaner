@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::fake::Op;
 use crate::journal::{End, RestorePointRecord};
-use crate::{BatchReport, CancelledPoint, ErrorKind, Outcome, RunProgress, RunStage, SysError};
+use crate::{
+    BatchReport, CancelledPoint, ErrorKind, Outcome, RegValue, RunProgress, RunStage, SysError,
+};
 
 fn task() -> Change {
     Change::Task {
@@ -226,4 +228,29 @@ fn what_became_of_a_point_is_said_in_words() {
         "the restore point was made (number 7) and stays"
     );
     assert!(said(CancelledPoint::Unknown { sequence: None }).contains("isn't known"));
+}
+
+/// A page's engine works on a thread of its own, while the page (here: the test) still sees the
+/// same system.
+#[test]
+fn an_engine_works_on_another_thread_against_the_same_made_up_system() {
+    let env = Env::new();
+    let key = hkcu(r"Software\App");
+    env.fake.put_value(&key, "v", RegValue::sz("before"));
+    let mut engine = env.open();
+    let other = key.clone();
+    env.fake.after_op(Op::DeleteValue, 0, move |f| {
+        f.put_value(&other, "seen", RegValue::sz("after"));
+    });
+    let gone = Change::DeleteValue {
+        key: key.clone(),
+        name: "v".to_owned(),
+    };
+    let report = std::thread::spawn(move || super::run(&mut engine, vec![gone]))
+        .join()
+        .expect("the thread ends");
+    assert_eq!(report.done.len(), 1, "{report:?}");
+    let value = |name| env.fake.value(&key, name);
+    assert_eq!(value("v"), None);
+    assert_eq!(value("seen"), Some(RegValue::sz("after")));
 }
