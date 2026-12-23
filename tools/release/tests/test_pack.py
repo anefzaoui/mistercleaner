@@ -18,7 +18,27 @@ import pack
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 VERSION = "0.1.0-pre.1"
-README = "Mister Cleaner {version}, {bits}-bit\nBuilt from {commit}\n"
+README = """Mister Cleaner {version}, {bits}-bit
+Built from {commit}
+- Registry.
+- Tools: Startup,
+  Wiper. Text.
+"""
+NAV = '''
+    pub fn id(self) { match self { Section::Registry => "registry", } }
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Registry => "Registry",
+            Section::Tools => "Tools",
+        }
+    }
+            Section::Tools => TOOLS,
+            _ => &[],
+pub const TOOLS: &[Page] = &[
+    p("startup", "Startup"),
+    p("wiper", "Wiper"),
+];
+'''
 
 
 def program(machine=0x8664, version=VERSION, rest=b"", commit=COMMIT) -> bytes:
@@ -37,6 +57,7 @@ class Packing(unittest.TestCase):
             "repo/LICENSE": "GPL\n",
             "repo/ATTRIBUTION.md": "| What | Author |\n",
             "repo/tools/release/README.txt": README,
+            f"repo/{pack.NAV}": NAV,
             "repo/crates/cleaners/data/bleachbit/COPYING": "GPL of BleachBit\n",
             "repo/crates/cleaners/data/cleanerml/COPYING": "GPL of CleanerML\n",
             "repo/crates/cleaners/data/winapp2/License.md": "CC BY-SA\n",
@@ -72,7 +93,8 @@ class Packing(unittest.TestCase):
             self.assertEqual(z.read(folder + "mistercleaner.exe"), self.exe.read_bytes())
             readme = z.read(folder + "README.txt").decode()
             # Windows 7's Notepad shows a file without \r as one line.
-            self.assertEqual(readme, f"Mister Cleaner {VERSION}, 64-bit\r\nBuilt from {COMMIT}\r\n")
+            first = f"Mister Cleaner {VERSION}, 64-bit\r\nBuilt from {COMMIT}\r\n"
+            self.assertTrue(readme.startswith(first), readme)
 
     def test_text_that_isnt_plain_ascii_is_marked_for_notepad(self):
         (self.root / "LICENSE").write_text("Größe\n", encoding="utf-8")
@@ -129,7 +151,7 @@ class Packing(unittest.TestCase):
 
     def test_a_read_me_that_is_wrong_about_cleaning_stops_it(self):
         page = self.root / pack.RUN_IS_OFF[0]
-        page.parent.mkdir(parents=True)
+        page.parent.mkdir(parents=True, exist_ok=True)
         page.write_text(f"button_off(\n    {pack.RUN_IS_OFF[1]},\n")
         self.stops("disagree")
         readme = self.root / "tools/release/README.txt"
@@ -137,6 +159,34 @@ class Packing(unittest.TestCase):
         self.pack().unlink()
         page.write_text("button(\n")
         self.stops("disagree")
+
+    def test_a_read_me_that_leaves_out_or_invents_a_page_stops_it(self):
+        nav, readme = self.root / pack.NAV, self.root / "tools/release/README.txt"
+        nav.write_text(NAV.replace('"Wiper"),', '"Wiper"),\n    p("new", "New Page"),'))
+        self.stops("Tools: New Page")
+        nav.write_text(NAV)
+        readme.write_text(README + "- Tools: Nothing.\n")
+        self.stops("Tools: Nothing")
+        readme.write_text(README + "- Registry. Named twice.\n")
+        self.stops("Registry")
+
+    def test_the_real_read_me_names_every_page_of_the_app(self):
+        readme = (pack.ROOT / "tools/release/README.txt").read_text("utf-8")
+        nav = (pack.ROOT / pack.NAV).read_text("utf-8")
+        self.assertGreater(len(pack.pages_of(nav)), 40)
+        pack.check_pages(readme, nav)
+
+    def test_a_program_built_as_a_draft_stops_it(self):
+        self.exe.write_bytes(program(commit=COMMIT + ", a draft"))
+        self.stops("a draft")
+        # The words the build script really puts there.
+        script = (pack.ROOT / "tools/release/build-zip.ps1").read_text("utf-8")
+        self.assertIn(f'"$commit{pack.DRAFT}"', script)
+        pack.pack(self.exe, "x64", VERSION, COMMIT, self.lists, self.out, self.root, {}, draft=True)
+
+    def test_a_text_changes_only_in_its_line_ends(self):
+        text = pack.for_notepad("a\n\x0cb\x0b\r\nc\rd\n\n")
+        self.assertEqual(text, b"a\r\n\x0cb\x0b\r\nc\r\nd\r\n")
 
     def test_the_sums_are_of_every_zip_there(self):
         first = self.pack()

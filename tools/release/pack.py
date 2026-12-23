@@ -6,9 +6,9 @@ licences of all that is in it; tools/release/build-zip.ps1 runs it after each bu
     python -I tools/release/pack.py --sums --out <folder>
 
 It stops, and leaves no zip, when a text is missing or empty, a list built into the program has no
-licence here, the read-me and the app disagree on whether it cleans, the program is of another
-version, commit or kind than the zip says, a file still holds a folder or the name of this computer,
-or the zip read again isn't what went in.
+licence here, the read-me and the app disagree on whether it cleans or on which pages there are, the
+program is a draft or of another version, commit or kind than the zip says, a file still holds a
+folder or the name of this computer, or the zip read again isn't what went in.
 """
 
 from __future__ import annotations
@@ -42,13 +42,56 @@ NO_CLEANING = "Nothing is cleaned yet."
 RUN_IS_OFF = ("crates/app/src/pages/custom.rs", "\"Run Cleaner isn't available yet.\"")
 
 
+# What MCL_COMMIT ends with in a program built with build-zip.ps1's -Draft.
+DRAFT = ", a draft"
+
+# The app's sections and pages; the read-me's list names each once ("- Tools: Startup, ...").
+NAV = "crates/app/src/nav.rs"
+
+
 class Stop(Exception):
     """Why there is no zip."""
 
 
+def pages_of(nav: str) -> set[tuple[str, str]]:
+    """Every page of the app, (section, page), from its nav.rs; ("Registry", "") without pages."""
+    of_label = nav.split("fn label(self)")[-1].split("}")[0]
+    labels = dict(re.findall(r'Section::(\w+) => "([^"]+)"', of_label))
+    lists = dict(re.findall(r"Section::(\w+) => ([A-Z]+),", nav))
+    pages = set()
+    for section, label in labels.items():
+        names = [""]
+        if section in lists:
+            body = nav.split(f"pub const {lists[section]}: &[Page] = &[")[-1].split("];")[0]
+            names = re.findall(r'p\("[^"]*", "([^"]+)"\)', body)
+        pages |= {(label, name) for name in names}
+    return pages
+
+
+def pages_named(readme: str) -> list[tuple[str, str]]:
+    """Every page the read-me's list names: "- <section>: <page>, <page>." or "- <section>."."""
+    named = []
+    for entry in re.findall(r"^- ([^.]+)\.", readme, re.MULTILINE):
+        section, _, names = " ".join(entry.split()).partition(": ")
+        named += [(section, name) for name in names.split(", ")]
+    return named
+
+
+def check_pages(readme: str, nav: str) -> None:
+    app, named = pages_of(nav), pages_named(readme)
+    if not app:
+        raise Stop(f"no page found in {NAV}")
+    wrong = sorted(app ^ set(named)) + sorted({p for p in named if named.count(p) > 1})
+    if wrong:
+        said = "; ".join(": ".join(filter(None, p)) for p in wrong)
+        raise Stop(f"README.txt doesn't name each page of the app once: {said}")
+
+
 def for_notepad(text: str) -> bytes:
     """As Windows 7's Notepad reads it: \\r\\n, and a mark in front of what isn't plain ASCII."""
-    text = "\r\n".join(text.removeprefix("\ufeff").splitlines()) + "\r\n"
+    # Only the ends of lines change: a form feed in a licence is no end of a line.
+    lines = re.split("\r\n|\r|\n", text.removeprefix("\ufeff").rstrip("\r\n"))
+    text = "\r\n".join(lines) + "\r\n"
     return text.encode("ascii" if text.isascii() else "utf-8-sig")
 
 
@@ -101,6 +144,8 @@ def pack(
     # Built with MCL_COMMIT: its crash reports name the commit.
     if commit.encode() not in data:
         raise Stop(f"the program doesn't hold its commit, {commit}")
+    if not draft and (commit + DRAFT).encode() in data:
+        raise Stop("the program was built as a draft")
     contents = {"mistercleaner.exe": data}
     for name, path in texts(root, lists).items():
         text = path.read_text("utf-8") if path.is_file() else ""
@@ -111,6 +156,7 @@ def pack(
             off = page.is_file() and RUN_IS_OFF[1] in page.read_text("utf-8")
             if off != (NO_CLEANING in text):
                 raise Stop(f"README.txt and {page.name} disagree on whether it cleans")
+            check_pages(text, (root / NAV).read_text("utf-8"))
             for place, value in (("version", version), ("commit", commit), ("bits", BITS[arch])):
                 text = text.replace("{" + place + "}", value)
             if draft:
