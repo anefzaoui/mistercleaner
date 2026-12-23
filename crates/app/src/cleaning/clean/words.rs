@@ -25,7 +25,10 @@ impl Of {
     }
 
     pub fn reading(self) -> &'static str {
-        self.pick("Reading the list of cleans...", "Reading the list of fixes...")
+        self.pick(
+            "Reading the list of cleans...",
+            "Reading the list of fixes...",
+        )
     }
 
     /// With nothing selected; `deletes`: deleting for good is offered too.
@@ -87,7 +90,10 @@ impl Of {
     }
 
     pub fn reading_files(self) -> &'static str {
-        self.pick("Reading the list of files...", "Reading the list of entries...")
+        self.pick(
+            "Reading the list of files...",
+            "Reading the list of entries...",
+        )
     }
 
     pub fn no_files(self) -> &'static str {

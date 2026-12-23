@@ -92,9 +92,8 @@ impl StandIn {
     /// Two fixes were made before: one that was undone, then one that wasn't.
     pub fn with_earlier(self) -> StandIn {
         let run = hkcu(r"Software\Microsoft\Windows\CurrentVersion\Run");
-        let shown = hkcu(
-            r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache",
-        );
+        let shown =
+            hkcu(r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache");
         let value = |key: &RegKey, name: &str, text: &str| Entry::Value {
             key: key.clone(),
             name: name.into(),
@@ -321,7 +320,7 @@ impl Fixer for StandIn {
                     all.out.extend(done.out);
                 }
                 News::PutBack(all)
-            },
+            }
         };
         Some((order, news))
     }

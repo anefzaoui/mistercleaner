@@ -28,7 +28,12 @@ pub trait Cleaner {
     /// Puts back these files of a clean, by their places in its list ([`News::Files`]). Only the
     /// Registry section's fixes are undone one by one ([`Of::one_by_one`]).
     fn undo_some(&mut self, order: u64, clean: u64, which: Vec<usize>) {
-        tracing::error!(order, clean, n = which.len(), "this can't be undone one by one");
+        tracing::error!(
+            order,
+            clean,
+            n = which.len(),
+            "this can't be undone one by one"
+        );
     }
     /// Asks for the earlier cleans, the newest first.
     fn ask_past(&mut self, order: u64);

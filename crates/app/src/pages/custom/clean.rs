@@ -400,7 +400,15 @@ impl Clean {
                         Some(why) => Listed::Unread(why),
                         None => Listed::True(&self.past),
                     };
-                    past::list(ui, p, said, cut, &list, (self.of, self.deletes), &mut self.past_table)
+                    past::list(
+                        ui,
+                        p,
+                        said,
+                        cut,
+                        &list,
+                        (self.of, self.deletes),
+                        &mut self.past_table,
+                    )
                 }
             }
         };
