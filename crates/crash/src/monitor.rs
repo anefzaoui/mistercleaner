@@ -11,15 +11,15 @@
 use std::io::{Read, Write};
 use std::os::windows::io::OwnedHandle;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use crate::MonitorArgs;
 use crate::dumpfile::{self, ByHandle};
 use crate::loopback::{self, Key, LoopAction, NoDump};
-use crate::protocol::{Kind, Notes, Session};
+use crate::protocol::{Kind, Notes, Session, pipe};
 use crate::report::{self, Made};
 
 /// What the monitor saw, for the report window.
@@ -60,6 +60,59 @@ struct Handler {
     heard: AtomicBool,
     /// Windows' calls for a dump's file.
     files: ByHandle,
+    /// What the app says over its other way, the monitor's standard input ([`watch`]).
+    said: Option<Arc<Said>>,
+}
+
+/// What the app said over the monitor's standard input after its key ([`pipe`]), and whether that has
+/// closed: the app is gone, and says no more.
+#[derive(Default)]
+struct Said {
+    now: Mutex<Words>,
+    changed: Condvar,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Words {
+    /// Windows is ending the session (`true`), or called it off; None: nothing was said of it.
+    ending: Option<bool>,
+    gone: bool,
+}
+
+/// How long a connection that went without a clean mark waits for the pipe's end, which comes with
+/// it when the app has ended.
+const PIPE_WITHIN: Duration = Duration::from_secs(5);
+
+impl Said {
+    fn words(&self) -> MutexGuard<'_, Words> {
+        self.now.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Hear `parent` until it closes.
+    fn hear(&self, parent: impl Read) {
+        read_until_end(parent, |bytes| {
+            for b in bytes {
+                match *b {
+                    pipe::ENDING => self.words().ending = Some(true),
+                    pipe::GOES_ON => self.words().ending = Some(false),
+                    _ => {}
+                }
+            }
+        });
+        self.words().gone = true;
+        self.changed.notify_all();
+    }
+
+    /// Whether the app left as Windows ended the session. `told`: it said so over its connection.
+    /// The pipe's last word is the newer one, once it has closed: a word goes there first, and none
+    /// is lost there.
+    fn session_ended(&self, told: bool) -> bool {
+        let (words, _) = self
+            .changed
+            .wait_timeout_while(self.words(), PIPE_WITHIN, |w| !w.gone)
+            .unwrap_or_else(|e| e.into_inner());
+        words.ending.unwrap_or(told)
+    }
 }
 
 impl Handler {
@@ -156,7 +209,12 @@ impl loopback::Handler for Handler {
             return LoopAction::Continue;
         }
         if num_clients == 0 {
-            let notes = self.notes();
+            let mut notes = self.notes();
+            if !notes.clean
+                && let Some(said) = &self.said
+            {
+                notes.ending = said.session_ended(notes.ending);
+            }
             self.send(Event::Gone {
                 clean: notes.clean,
                 notes,
@@ -181,12 +239,28 @@ pub fn serve(
     events: Sender<Event>,
     ready: impl FnOnce(u16) -> std::io::Result<()>,
 ) -> Result<(), String> {
+    serve_hearing(key, data, parent, app, files, events, None, ready)
+}
+
+/// [`serve`], with what the app says over the monitor's standard input.
+#[allow(clippy::too_many_arguments)]
+fn serve_hearing(
+    key: Key,
+    data: &Path,
+    parent: u32,
+    app: Option<OwnedHandle>,
+    files: ByHandle,
+    events: Sender<Event>,
+    said: Option<Arc<Said>>,
+    ready: impl FnOnce(u16) -> std::io::Result<()>,
+) -> Result<(), String> {
     let handler = Handler {
         dir: crashes_dir(data),
         notes: Mutex::new(Notes::default()),
         events: Mutex::new(events),
         heard: AtomicBool::new(false),
         files,
+        said,
     };
     loopback::serve(key, parent, app, Box::new(handler), ready)
 }
@@ -222,7 +296,8 @@ pub enum Outcome {
 /// through this process's standard input, a pipe whose other end only the app holds
 /// ([`crate::client::Reporter::start`] makes it): the key comes over it first, and Windows closes
 /// it when the app's process ends, however it ends, so the monitor learns it at once, with no
-/// call into Windows and nothing to poll. The port goes back over the standard output.
+/// call into Windows and nothing to poll. Until then the app says there when Windows ends the session
+/// ([`pipe`]), once it knows the port. The port goes back over the standard output.
 ///
 /// `hold` opens the app's process, given its id, with the right to read its memory, and only when it
 /// really is the app's (the app's Windows layer: it needs a call into Windows). It is called once,
@@ -277,7 +352,9 @@ fn watch_with(
         .inspect_err(|e| tracing::error!("crash monitor: no dumps, the app isn't held ({e})"))
         .ok();
     let (tx, rx) = std::sync::mpsc::channel();
+    let said = Arc::new(Said::default());
     {
+        let hears = Some(Arc::clone(&said));
         let (data, events, failed) = (m.data.clone(), tx.clone(), tx.clone());
         let parent = m.parent;
         let ready = move |port: u16| {
@@ -287,7 +364,8 @@ fn watch_with(
         let spawned = std::thread::Builder::new()
             .name("crash monitor serve".into())
             .spawn(move || {
-                if let Err(e) = serve(key, &data, parent, held, files, events, ready) {
+                if let Err(e) = serve_hearing(key, &data, parent, held, files, events, hears, ready)
+                {
                     // The app can't connect: say so, rather than waiting beside it as a second
                     // process that can never report anything.
                     let _ = failed.send(Event::ServeFailed(e));
@@ -301,9 +379,21 @@ fn watch_with(
     let watching = std::thread::Builder::new()
         .name("crash monitor parent".into())
         .spawn(move || {
-            wait_for_end(parent);
+            said.hear(parent);
             std::thread::sleep(grace);
-            let _ = tx.send(Event::ParentGone);
+            // One that said Windows ends the session left for that, heard over its connection or not.
+            let _ = tx.send(if said.words().ending == Some(true) {
+                let notes = Notes {
+                    ending: true,
+                    ..Default::default()
+                };
+                Event::Gone {
+                    clean: false,
+                    notes,
+                }
+            } else {
+                Event::ParentGone
+            });
         });
     if let Err(e) = watching {
         tracing::warn!("crash monitor: the app's process isn't watched ({e})");
@@ -378,12 +468,17 @@ fn until_over(m: &MonitorArgs, rx: Receiver<Event>, about: impl FnOnce() -> Sess
 
 /// Read `parent` until its other end is closed (an end of file, or an error other than an
 /// interruption).
-pub(crate) fn wait_for_end(mut parent: impl Read) {
+pub(crate) fn wait_for_end(parent: impl Read) {
+    read_until_end(parent, |_| {});
+}
+
+/// [`wait_for_end`], what comes before it going to `heard`.
+fn read_until_end(mut parent: impl Read, mut heard: impl FnMut(&[u8])) {
     let mut buf = [0u8; 64];
     loop {
         match parent.read(&mut buf) {
             Ok(0) => return,
-            Ok(_) => {}
+            Ok(n) => heard(&buf[..n]),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return,
         }

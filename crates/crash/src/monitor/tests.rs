@@ -69,11 +69,14 @@ fn a_connection_gone_before_it_said_anything_is_not_the_app_leaving() {
     served.join().unwrap().unwrap();
 }
 
-/// The app's end of the pipe, for a test: the key's line, then open until its sender is
-/// dropped.
+/// A session as the app says it.
+const SESSION: &[u8] = br#"{"version":"0.1.0","commit":"","install":"","os":"Windows","os_version":"","arch":"","language":"","pid":1,"exe":"","started":0}"#;
+
+/// The app's end of the pipe, for a test: the key's line, then the bytes its sender sends, open
+/// until that is dropped.
 struct Pipe {
     key: std::io::Cursor<Vec<u8>>,
-    open: std::sync::mpsc::Receiver<()>,
+    open: std::sync::mpsc::Receiver<u8>,
 }
 
 impl Read for Pipe {
@@ -82,9 +85,11 @@ impl Read for Pipe {
         if n > 0 {
             return Ok(n);
         }
-        // Blocks until the sender is dropped: the pipe's other end is closed then.
-        let _ = self.open.recv();
-        Ok(0)
+        // Blocks until a byte comes, or the sender is dropped: the pipe's other end is closed then.
+        Ok(self.open.recv().map_or(0, |byte| {
+            buf[0] = byte;
+            1
+        }))
     }
 }
 
@@ -128,7 +133,7 @@ fn watching(
     grace: Duration,
 ) -> (
     std::thread::JoinHandle<Outcome>,
-    std::sync::mpsc::Sender<()>,
+    std::sync::mpsc::Sender<u8>,
     loopback::Client,
 ) {
     let (watch, app_end, port, key) = listening(m, held, grace);
@@ -142,12 +147,12 @@ fn listening(
     grace: Duration,
 ) -> (
     std::thread::JoinHandle<Outcome>,
-    std::sync::mpsc::Sender<()>,
+    std::sync::mpsc::Sender<u8>,
     u16,
     loopback::Key,
 ) {
     let key = loopback::new_key().unwrap();
-    let (app_end, open) = std::sync::mpsc::channel::<()>();
+    let (app_end, open) = std::sync::mpsc::channel::<u8>();
     let pipe = Pipe {
         key: std::io::Cursor::new(loopback::key_line(&key).into_bytes()),
         open,
@@ -253,6 +258,58 @@ fn a_session_ending_is_no_unexplained_exit() {
             other => panic!("{other:?}"),
         }
         assert_eq!(reports(&m.data).is_empty(), !reported, "{said:?}");
+    }
+}
+
+/// What the app says of the session's end over its connection is lost when Windows ends the app
+/// before the monitor has read it. Said over the pipe as well it isn't, and no report is made; one
+/// called off counts as nothing there too, also when the connection only told of the end.
+#[test]
+fn a_session_ending_the_connection_lost_is_no_unexplained_exit() {
+    use crate::protocol::pipe;
+    for (over_pipe, connection, reported) in [
+        (&[pipe::ENDING][..], false, false),
+        (&[pipe::ENDING, pipe::GOES_ON][..], false, true),
+        (&[pipe::ENDING, pipe::GOES_ON][..], true, true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let m = args(dir.path());
+        let (watch, app_end, app) = watching(&m, None, Duration::from_secs(60));
+        app.send_message(crate::protocol::kind::SESSION, SESSION)
+            .unwrap();
+        if connection {
+            app.send_message(crate::protocol::kind::ENDING, b"true")
+                .unwrap();
+        }
+        app.ping().unwrap();
+        for byte in over_pipe {
+            app_end.send(*byte).unwrap();
+        }
+        // The app has ended: its connection and its end of the pipe go together.
+        drop((app, app_end));
+        let outcome = watch.join().unwrap();
+        let made = matches!(outcome, Outcome::Exited(_));
+        assert_eq!(made, reported, "{over_pipe:?}, {connection}: {outcome:?}");
+        assert_eq!(reports(&m.data).len(), usize::from(reported));
+    }
+}
+
+/// The same for an app that ended before the monitor had read a word from its connection.
+#[test]
+fn a_session_ending_before_a_word_was_read_is_no_unexplained_exit() {
+    for (ending, reported) in [(true, false), (false, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let m = args(dir.path());
+        let (watch, app_end, app) = watching(&m, None, Duration::from_millis(300));
+        if ending {
+            app_end.send(crate::protocol::pipe::ENDING).unwrap();
+        }
+        app.ping().unwrap();
+        drop((app, app_end));
+        let outcome = watch.join().unwrap();
+        let made = matches!(outcome, Outcome::Exited(_));
+        assert_eq!(made, reported, "{ending}: {outcome:?}");
+        assert_eq!(reports(&m.data).len(), usize::from(reported));
     }
 }
 
