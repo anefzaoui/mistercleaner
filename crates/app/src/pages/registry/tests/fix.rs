@@ -232,8 +232,10 @@ fn what_is_left_stays_in_the_list_with_its_reason() {
 #[test]
 fn what_changed_since_the_scan_is_left_out() {
     let mut page = page(|f| {
-        f.pc.remove(&mcl_registry::fake::hkcu(r"Software\Classes\.boat"));
-        f.pc.put(r"C:\Program Files\Paper Boat\tray.exe");
+        f.change(|pc| {
+            pc.remove(&mcl_registry::fake::hkcu(r"Software\Classes\.boat"));
+            pc.put(r"C:\Program Files\Paper Boat\tray.exe");
+        });
     });
     let n = page.st.scan.issues.len();
     page.press("Fix selected Issues...");
@@ -336,4 +338,148 @@ fn a_part_that_is_left_is_told() {
     page.st.take(&[(finding, Became::Partly)]);
     assert!(!page.st.ticked(0));
     assert!(page.st.note(0).unwrap().contains("Undo puts that back"));
+}
+
+/// The page after its scan, with two fixes made before.
+fn with_earlier() -> Page {
+    let mut page = page(|_| {});
+    let fixer = StandIn::new(demo::pc()).with_earlier();
+    page.st.fixing = fix_page::Fix::new(Box::new(fixer));
+    page.settle();
+    page
+}
+
+/// Nothing to show: no button. After a fix it is there, and the fix is in its list.
+#[test]
+fn past_fixes_comes_with_the_first_fix() {
+    let mut page = page(|_| {});
+    assert!(!page.has("Past fixes"));
+    page.press("Fix selected Issues...");
+    page.press("Continue");
+    page.press("Fix all 6 issues");
+    page.settle();
+    page.press("Past fixes");
+    for part in ["Today, 09:30", "can be undone", "Select a fix to undo it."] {
+        assert!(page.says(part), "{part}: {:?}", page.texts());
+    }
+    assert!(!page.has("Delete for good"), "it is switched off");
+    assert!(!page.has("Size"), "a fix holds no files");
+}
+
+/// A whole fix, from the list: the scan's line has no second Undo for it then.
+#[test]
+fn a_past_fix_is_undone() {
+    let mut page = page(|_| {});
+    let n = page.st.scan.issues.len();
+    page.press("Fix selected Issues...");
+    page.press("Continue");
+    page.press("Fix all 6 issues");
+    page.settle();
+    assert!(page.st.fixing.can_undo());
+    page.press("Past fixes");
+    page.press("Today, 09:30");
+    page.press("Undo");
+    page.settle();
+    assert!(page.has("Undone: 6 registry entries are back"));
+    assert!(page.has("Scan for issues again"));
+    assert!(page.has("undone"));
+    assert!(!page.st.fixing.can_undo());
+    page.press("Scan for Issues");
+    page.st.show_state("1");
+    page.settle();
+    assert!(!page.st.fixing.past.shown());
+    assert_eq!(page.st.scan.issues.len(), n);
+}
+
+/// One entry of a fix, from its own list; the others stay out.
+#[test]
+fn one_entry_of_a_past_fix_is_undone() {
+    let mut page = with_earlier();
+    page.press("Past fixes");
+    page.press("20 December, 18:03");
+    page.key(Key::Enter);
+    page.settle();
+    for part in ["Example Kite", "Kept", "HKCU\\Software"] {
+        assert!(page.has(part), "{part}: {:?}", page.texts());
+    }
+    page.press("Example Kite");
+    page.press("Undo");
+    page.settle();
+    assert!(page.has("Undone: 1 registry entry is back where it was."));
+    assert!(page.has("partly undone: 2 registry entries are still kept"));
+}
+
+/// What is back already has no Undo.
+#[test]
+fn an_undone_fix_isnt_undone_again() {
+    let mut page = with_earlier();
+    page.press("Past fixes");
+    page.press("2 December, 08:15");
+    page.press("Undo");
+    page.settle();
+    assert!(!page.says("are back"));
+    page.press("2 December, 08:15");
+    page.key(Key::Enter);
+    page.settle();
+    page.press("Example Lamp");
+    page.press("Undo");
+    page.settle();
+    assert!(page.has("Back where it was"), "{:?}", page.texts());
+}
+
+/// Something is in the place of an entry: it is named, with the backup file that has it.
+#[test]
+fn a_past_fix_names_what_stays_out() {
+    let mut page = page(|f| f.in_the_way = true);
+    page.press("Fix selected Issues...");
+    page.press("Continue");
+    page.press("Fix all 6 issues");
+    page.settle();
+    page.press("Past fixes");
+    page.press("Today, 09:30");
+    page.press("Undo");
+    page.settle();
+    let all = page.texts().join(" ");
+    for part in ["5 of 6 registry entries are back.", "something is in its place again", FILE] {
+        assert!(all.contains(part), "{part}: {all}");
+    }
+}
+
+/// Neither works while the other does, and the ticked issues aren't fixed from behind the panel.
+#[test]
+fn the_panel_and_a_fix_keep_apart() {
+    let mut page = page(|f| f.holds_at = Some(2));
+    page.press("Fix selected Issues...");
+    page.press("Continue");
+    page.press("Fix all 6 issues");
+    page.settle();
+    page.press("Stop");
+    page.settle();
+    page.press("Past fixes");
+    page.press("Fix selected Issues...");
+    assert!(!page.st.fixing.busy());
+    page.press("Back");
+    assert!(page.has("2 issues fixed. You stopped it."));
+    page.press("Fix selected Issues...");
+    assert!(page.has("registry issues?"));
+    page.press("Continue");
+    page.press("Close");
+}
+
+/// The pictures of the panel.
+#[test]
+fn each_made_up_state_of_past_fixes_can_be_shown() {
+    for (which, want) in [
+        ("past-fixes", "The backup of 3 registry entries is kept."),
+        ("past-entries", "Example Kite"),
+        ("past-undone", "partly undone: 2 registry entries"),
+    ] {
+        let mut page = Page::shown("none");
+        page.st.stand_in(which);
+        let ctx = page.ctx.clone();
+        page.st.start(&ctx);
+        page.st.show_state(which);
+        page.settle();
+        assert!(page.has(want), "{which}: {:?}", page.texts());
+    }
 }

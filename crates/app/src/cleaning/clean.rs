@@ -25,6 +25,11 @@ pub trait Cleaner {
     fn put_back_anyway(&mut self, order: u64, files: Vec<CutFile>);
     /// Deletes the kept files of these cleans.
     fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>);
+    /// Puts back these files of a clean, by their places in its list ([`News::Files`]). Only the
+    /// Registry section's fixes are undone one by one ([`Of::one_by_one`]).
+    fn undo_some(&mut self, order: u64, clean: u64, which: Vec<usize>) {
+        tracing::error!(order, clean, n = which.len(), "this can't be undone one by one");
+    }
     /// Asks for the earlier cleans, the newest first.
     fn ask_past(&mut self, order: u64);
     /// Asks for the files of an earlier clean, by its number.
@@ -33,6 +38,22 @@ pub trait Cleaner {
     fn progress(&self) -> Option<Progress>;
     /// What came since the last call, and the number of the order it answers.
     fn news(&mut self) -> Option<(u64, News)>;
+}
+
+/// Whose earlier work the panel shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Of {
+    /// Custom Clean's cleans.
+    #[default]
+    Cleans,
+    /// The Registry section's fixes (#20): registry entries only, and each can be undone alone.
+    Fixes,
+}
+
+impl Of {
+    pub fn one_by_one(self) -> bool {
+        self == Of::Fixes
+    }
 }
 
 /// What a cleaner tells the page.
@@ -169,6 +190,8 @@ pub struct PutBack {
     pub left_registry: Vec<(Kept, u64)>,
     /// The files that [`Kept::Cut`] counts.
     pub cut: Vec<CutFile>,
+    /// What stays kept, in words that name it, a line each: said instead of the counts.
+    pub notes: Vec<String>,
 }
 
 /// A file or registry key that an earlier undo was cut off in.
@@ -236,7 +259,9 @@ pub enum NotDeleted {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct File {
     pub path: String,
-    /// It is a registry key: it has no size.
+    /// The registry value's name, when it is a value of the key at `path`.
+    pub value: Option<String>,
+    /// It is a registry key or value: it has no size.
     pub registry: bool,
     pub bytes: u64,
     pub fate: Fate,

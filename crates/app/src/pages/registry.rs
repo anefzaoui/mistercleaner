@@ -1,6 +1,7 @@
 //! Registry: the kinds of issues to look for (left), and the issues found (right), in the
-//! reference's layout (docs/spec/registry.md). Fixing them is in [`fix`]. Positions are client-area pixels (the content area starts at x 106,
-//! y 60), measured from the reference.
+//! reference's layout (docs/spec/registry.md). Fixing them is in [`fix`]; the earlier fixes have
+//! Custom Clean's panel for its earlier cleans. Positions are client-area pixels (the content area
+//! starts at x 106, y 60), measured from the reference.
 
 mod fix;
 
@@ -335,6 +336,9 @@ impl State {
     #[cfg(any(test, debug_assertions, feature = "dev"))]
     fn stand_in(&mut self, which: &str) {
         let mut fixer = crate::registry::fix::demo::StandIn::new(demo::pc());
+        if which.starts_with("past") {
+            fixer = fixer.with_earlier();
+        }
         match which {
             "fixed" => fixer.refused = vec!["Example Sketch".into()],
             "fix-running" => fixer.holds_at = Some(1),
@@ -398,6 +402,10 @@ impl State {
             self.scan.unread = 2;
         }
         #[cfg(any(test, debug_assertions, feature = "dev"))]
+        if which.starts_with("past") {
+            self.fixing.past.show_past(which);
+        }
+        #[cfg(any(test, debug_assertions, feature = "dev"))]
         if which.starts_with("fix") || which == "undone" {
             // One of the kinds that aren't ticked at first is ticked too: the box says why.
             self.scan.tick_all(true);
@@ -428,6 +436,7 @@ impl State {
         };
         self.saved = None;
         self.fixing.forget();
+        self.fixing.past.close();
         self.new_rows();
         let ctx = ctx.clone();
         self.scan.start(pc, checks, move || ctx.request_repaint());
@@ -511,7 +520,11 @@ impl State {
             | Command::Check
             | Command::Uncheck
             | Command::CheckGroup
-            | Command::UncheckGroup => {}
+            | Command::UncheckGroup
+            | Command::ShowFiles
+            | Command::ShowEntries
+            | Command::Undo
+            | Command::DeleteForGood => {}
         }
     }
 }
@@ -547,6 +560,84 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut State) {
     px(ui, o.x + 106.0, o.y + 60.0, 220.0, r.height(), t.left_bg);
     checks(ui, p, st);
 
+    let past = st.fixing.past.shown();
+    if past {
+        // As Custom Clean's panel for its earlier cleans, whose code this is.
+        let frame = Rect::from_min_max(at(330.0, 103.0), pos2(p.right(998.0), p.bottom(572.0)));
+        ui.painter().rect_stroke(
+            frame,
+            0.0,
+            egui::Stroke::new(1.0, t.panel_border),
+            egui::StrokeKind::Inside,
+        );
+        st.fixing.past.panel(ui, p);
+    } else {
+        issues(ui, p, st);
+    }
+
+    let scan = Rect::from_min_max(
+        pos2(p.x(330.0), p.bottom(582.0)),
+        pos2(p.x(451.0), p.bottom(614.0)),
+    );
+    if scanning {
+        if button(ui, scan, "Cancel Scan") {
+            st.scan.stop();
+        }
+    } else if st.fixing.can_stop() {
+        if button(ui, scan, "Stop") {
+            st.fixing.stop();
+        }
+    } else if st.fixing.busy() || !st.ticks.contains(&true) {
+        button_off(ui, scan, "Scan for Issues");
+    } else if button(ui, scan, "Scan for Issues") {
+        st.start(ui.ctx());
+    }
+    let fix = Rect::from_min_max(
+        pos2(p.right(877.0), p.bottom(582.0)),
+        pos2(p.right(998.0), p.bottom(614.0)),
+    );
+    let chosen = st.scan.chosen();
+    let off = if scanning || past {
+        Some("")
+    } else {
+        st.fixing.off(&chosen)
+    };
+    if off.is_some() {
+        button_off(ui, fix, "Fix selected Issues...");
+    } else if button(ui, fix, "Fix selected Issues...") {
+        st.fixing.start(chosen, st.account.clone());
+    }
+    let there = {
+        let busy = scanning || st.fixing.busy();
+        st.fixing.past.past_button(ui, p, busy)
+    };
+    // Why Fix is off, or where the list was saved.
+    let note = st.saved.as_deref().unwrap_or(if st.made_up {
+        "A test build: it looks at a made-up PC, not at this one."
+    } else {
+        off.unwrap_or_default()
+    });
+    let left = if there { p.x(582.0) } else { scan.right() };
+    let room = p.right(867.0) - left - 10.0;
+    text::draw_right(
+        ui,
+        p.right(867.0),
+        p.bottom(591.0),
+        &table::fit(ui, note, room).0,
+        UI,
+        t.panel_dim,
+        t.content_bg,
+    );
+    st.fixing.past.ask(ui);
+    if let Some(then) = st.fixing.show(ui) {
+        st.then(then, ui.ctx());
+    }
+}
+
+/// What the scan or the last fix has to tell, and the issues under it.
+fn issues(ui: &mut Ui, p: Place, st: &mut State) {
+    let t = theme::get();
+    let at = |x: f32, y: f32| p.at(x, y);
     // The bar and the line under it, once there is a scan to tell of.
     if st.scan.stand != Stand::Never {
         let fraction = st.fixing.fraction();
@@ -618,58 +709,6 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut State) {
     }
     if let Some((command, ids)) = &out.command {
         st.command(*command, ids);
-    }
-
-    let scan = Rect::from_min_max(
-        pos2(p.x(330.0), p.bottom(582.0)),
-        pos2(p.x(451.0), p.bottom(614.0)),
-    );
-    if scanning {
-        if button(ui, scan, "Cancel Scan") {
-            st.scan.stop();
-        }
-    } else if st.fixing.can_stop() {
-        if button(ui, scan, "Stop") {
-            st.fixing.stop();
-        }
-    } else if st.fixing.busy() || !st.ticks.contains(&true) {
-        button_off(ui, scan, "Scan for Issues");
-    } else if button(ui, scan, "Scan for Issues") {
-        st.start(ui.ctx());
-    }
-    let fix = Rect::from_min_max(
-        pos2(p.right(877.0), p.bottom(582.0)),
-        pos2(p.right(998.0), p.bottom(614.0)),
-    );
-    let chosen = st.scan.chosen();
-    let off = if scanning {
-        Some("")
-    } else {
-        st.fixing.off(&chosen)
-    };
-    if off.is_some() {
-        button_off(ui, fix, "Fix selected Issues...");
-    } else if button(ui, fix, "Fix selected Issues...") {
-        st.fixing.start(chosen, st.account.clone());
-    }
-    // Why Fix is off, or where the list was saved.
-    let note = st.saved.as_deref().unwrap_or(if st.made_up {
-        "A test build: it looks at a made-up PC, not at this one."
-    } else {
-        off.unwrap_or_default()
-    });
-    let room = p.right(867.0) - scan.right() - 10.0;
-    text::draw_right(
-        ui,
-        p.right(867.0),
-        p.bottom(591.0),
-        &table::fit(ui, note, room).0,
-        UI,
-        t.panel_dim,
-        t.content_bg,
-    );
-    if let Some(then) = st.fixing.show(ui) {
-        st.then(then, ui.ctx());
     }
 }
 

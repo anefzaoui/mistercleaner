@@ -10,27 +10,34 @@
 //! The engine stops a batch at the first change that fails. The rest then goes on in a new batch
 //! with the same run number.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use mcl_changes::{
     Action, BatchKind, BatchView, Change, Engine, ErrorKind, Exclusions, Outcome, Preview, Refusal,
-    State, Status, SysError, System, UndoError, UndoOptions,
+    State, Status, StepView, SysError, System, UndoError, UndoOptions,
+    UndoReport,
 };
 use mcl_registry::{Again, Entry, Finding, Pc, again};
 
 use super::{Became, Ended, Fixed, Order, PutBack, StaysOut, Why};
+use crate::cleaning::clean::{Fate, File, Moment, Past};
 
 /// The most entries of a group.
 pub const GROUP: usize = 32;
 /// A group whose judging took longer goes with what it has: the first judged would be old.
 const LONG: Duration = Duration::from_secs(1);
+/// What the journal calls a fix.
 const TITLE: &str = "Registry";
+/// The same with a backup file, its name after it: an undo can say where else an entry is.
+const WITH_FILE: &str = "Registry, backup file ";
 
 /// What a fix works with besides the engine.
 pub struct With<'a> {
     pub pc: &'a dyn Pc,
     pub exclusions: Exclusions,
+    /// The name of the backup file that has the entries, when one was made.
+    pub file: Option<&'a str>,
     pub now: &'a dyn Fn() -> Instant,
     /// Hears after each group how many entries are dealt with; `false` stops the fix.
     pub on: &'a mut dyn FnMut(usize) -> bool,
@@ -91,13 +98,17 @@ fn judged<S: System>(
     waiting: &mut VecDeque<usize>,
     fixed: &mut Fixed,
 ) -> Option<(Vec<usize>, Preview)> {
+    let title = match with.file {
+        Some(file) => format!("{WITH_FILE}{file}"),
+        None => TITLE.to_owned(),
+    };
     loop {
         if group.is_empty() {
             return None;
         }
         let changes = group.iter().map(|i| entries[*i].change()).collect();
         let preview = engine
-            .preview_excluding(TITLE, changes, with.exclusions.clone())
+            .preview_excluding(&title, changes, with.exclusions.clone())
             .made_by(BatchKind::Registry)
             .of_run(fixed.run);
         let began = (with.now)();
@@ -214,51 +225,112 @@ fn make<S: System>(
     }
 }
 
-/// The batches of the Registry section's fix `run`, the newest first.
-fn batches_of<S: System>(engine: &Engine<S>, run: u64) -> Vec<u64> {
+/// The entries of the Registry section's fix `run` that went or may have, the first first: each
+/// with its batch.
+fn steps_of<S: System>(engine: &Engine<S>, run: u64) -> Vec<(u64, &StepView)> {
     let own = |b: &&BatchView| b.kind == BatchKind::Registry && b.run == Some(run);
-    let mut ids: Vec<u64> = engine.batches().filter(own).map(|b| b.id).collect();
-    ids.sort_unstable_by(|a, b| b.cmp(a));
-    ids
+    let mut all: Vec<(u64, &StepView)> = engine
+        .batches()
+        .filter(own)
+        .flat_map(|b| b.steps.values().map(|s| (b.id, s)))
+        .filter(|(_, s)| s.status != Status::Failed { partial: false })
+        .collect();
+    all.sort_by_key(|(batch, s)| (*batch, s.seq));
+    all
 }
 
-/// Puts back what the fix `run` took out, the last first; with `only`, that entry alone. What is
-/// in an entry's place again is left as it is.
-pub fn undo<S: System>(engine: &mut Engine<S>, run: u64, only: Option<&Entry>) -> PutBack {
-    let mut put_back = PutBack::default();
-    for batch in batches_of(engine, run) {
-        let report = match only {
-            None => engine.undo_batch(batch, UndoOptions::default()),
-            Some(entry) => {
-                let Some(seq) = engine.batch(batch).and_then(|b| {
-                    let mut steps = b.steps.values();
-                    steps.find(|s| is_of(&s.step.change, entry)).map(|s| s.seq)
-                }) else {
-                    continue;
-                };
-                let mut report = mcl_changes::UndoReport::default();
-                match engine.undo_change(batch, seq, UndoOptions::default()) {
-                    Ok(()) => report.undone.push((batch, seq)),
-                    Err(e) => report.failed.push((batch, seq, e)),
-                }
-                report
-            }
+/// What can still be done with an entry that went.
+fn fate(status: &Status) -> Fate {
+    match status {
+        Status::Undone => Fate::Back,
+        Status::Purging | Status::Purged => Fate::Deleted,
+        _ => Fate::Kept,
+    }
+}
+
+/// The earlier fixes, the newest first; `moment` gives a time of the journal on this PC's clock.
+pub fn past<S: System>(engine: &Engine<S>, moment: &dyn Fn(u64) -> Moment) -> Vec<Past> {
+    let own = engine.batches().filter(|b| b.kind == BatchKind::Registry);
+    let mut runs: BTreeMap<u64, u64> = BTreeMap::new();
+    for (run, time) in own.filter_map(|b| Some((b.run?, b.time))) {
+        let first = runs.entry(run).or_insert(time);
+        *first = time.min(*first);
+    }
+    let of = |(run, time): (u64, u64)| {
+        let fates: Vec<Fate> = steps_of(engine, run)
+            .iter()
+            .map(|(_, s)| fate(&s.status))
+            .collect();
+        // Of a fix that took nothing out there is nothing to tell.
+        (!fates.is_empty()).then(|| super::past(run, moment(time), &fates))
+    };
+    runs.into_iter().rev().filter_map(of).collect()
+}
+
+/// The entries of an earlier fix, in the order they went.
+pub fn entries<S: System>(engine: &Engine<S>, run: u64) -> Vec<File> {
+    let file = |(_, s): &(u64, &StepView)| {
+        let (path, value) = match &s.step.change {
+            Change::DeleteValue { key, name } => (key.to_string(), Some(name.clone())),
+            Change::DeleteKey { key } => (key.to_string(), None),
+            _ => return None,
         };
-        put_back.back += report.undone.len();
-        for (batch, seq, e) in report.failed {
-            let step = engine.batch(batch).and_then(|b| b.steps.get(&seq));
-            let name = step.map_or(String::new(), |s| name(&s.step.change));
-            let why = match e {
-                UndoError::AlreadyUndone | UndoError::NothingToUndo => continue,
-                UndoError::Drifted(_) | UndoError::Conflict { .. } => StaysOut::InPlace,
-                // Something made a key there at the last moment.
-                UndoError::System(e) if e.kind == ErrorKind::AlreadyExists => StaysOut::InPlace,
-                UndoError::HoldingMissing(_) | UndoError::Purged => StaysOut::NoCopy,
-                UndoError::OtherAccount => StaysOut::OtherAccount,
-                _ => StaysOut::Refused,
-            };
-            put_back.out.push((name, why));
+        Some(File {
+            path,
+            value,
+            registry: true,
+            bytes: 0,
+            fate: fate(&s.status),
+        })
+    };
+    steps_of(engine, run).iter().filter_map(file).collect()
+}
+
+/// Puts back what the fix `run` took out, the last first; with `only`, those of its [`entries`]
+/// alone. What is in an entry's place again is left as it is.
+pub fn undo<S: System>(engine: &mut Engine<S>, run: u64, only: Option<&[usize]>) -> PutBack {
+    let steps = steps_of(engine, run);
+    let names: BTreeMap<(u64, u32), String> = steps
+        .iter()
+        .map(|(batch, s)| ((*batch, s.seq), name(&s.step.change)))
+        .collect();
+    let mut report = UndoReport::default();
+    if let Some(only) = only {
+        let some = only.iter().filter_map(|n| steps.get(*n));
+        let mut some: Vec<(u64, u32)> = some.map(|(batch, s)| (*batch, s.seq)).collect();
+        some.sort_unstable_by(|a, b| b.cmp(a));
+        for (batch, seq) in some {
+            match engine.undo_change(batch, seq, UndoOptions::default()) {
+                Ok(()) => report.undone.push((batch, seq)),
+                Err(e) => report.failed.push((batch, seq, e)),
+            }
         }
+    } else {
+        // A batch at a time: the engine puts what belongs together on the disk at once.
+        let batches: BTreeSet<u64> = names.keys().map(|(batch, _)| *batch).collect();
+        for batch in batches.into_iter().rev() {
+            let part = engine.undo_batch(batch, UndoOptions::default());
+            report.undone.extend(part.undone);
+            report.failed.extend(part.failed);
+        }
+    }
+    let mut put_back = PutBack {
+        back: report.undone.len(),
+        out: Vec::new(),
+    };
+    for (batch, seq, e) in report.failed {
+        let why = match e {
+            UndoError::AlreadyUndone | UndoError::NothingToUndo => continue,
+            UndoError::Conflict { .. } => StaysOut::Later,
+            UndoError::Drifted(_) => StaysOut::InPlace,
+            // Something made a key there at the last moment.
+            UndoError::System(e) if e.kind == ErrorKind::AlreadyExists => StaysOut::InPlace,
+            UndoError::HoldingMissing(_) | UndoError::Purged => StaysOut::NoCopy,
+            UndoError::OtherAccount => StaysOut::OtherAccount,
+            _ => StaysOut::Refused,
+        };
+        let name = names.get(&(batch, seq)).cloned().unwrap_or_default();
+        put_back.out.push((name, why));
     }
     tracing::info!(
         run,
@@ -269,17 +341,11 @@ pub fn undo<S: System>(engine: &mut Engine<S>, run: u64, only: Option<&Entry>) -
     put_back
 }
 
-fn is_of(change: &Change, entry: &Entry) -> bool {
-    match (change, entry) {
-        (
-            Change::DeleteValue { key, name },
-            Entry::Value {
-                key: k, name: n, ..
-            },
-        ) => key == k && name == n,
-        (Change::DeleteKey { key }, Entry::Key { key: k, .. }) => key == k,
-        _ => false,
-    }
+/// The backup file of a fix, by its name; none when none was made.
+pub fn backup_of<S: System>(engine: &Engine<S>, run: u64) -> Option<String> {
+    let mut own = engine.batches().filter(|b| b.run == Some(run));
+    let title = own.find(|b| b.kind == BatchKind::Registry)?.title.as_str();
+    title.strip_prefix(WITH_FILE).map(str::to_owned)
 }
 
 /// An entry as the result names it: its key, and its value's name.

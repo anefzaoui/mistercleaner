@@ -15,6 +15,9 @@ mod work;
 
 use mcl_registry::{Check, Entry, Finding, Pc};
 
+use crate::cleaning::clean::{self, Cleaner, Fate, Held, Kept, Moment, Past, PastState};
+use crate::tools::plain::plain;
+
 /// What the page orders. Each order returns at once; its answer comes as [`News`] with the
 /// number the order had. The page gives the next order when the last has been answered.
 pub trait Fixer {
@@ -32,6 +35,10 @@ pub trait Fixer {
     fn undo(&mut self, order: u64, runs: Vec<u64>);
     /// Ends the fix after the entry it is at.
     fn stop(&mut self, order: u64);
+    /// The earlier fixes, for the panel Custom Clean has for its cleans: the same work behind
+    /// it, with orders and answers of its own. The page gives an order here only when none of the
+    /// others is under way.
+    fn past(&self) -> Box<dyn Cleaner>;
     /// How many entries the fix under way has dealt with; never waits.
     fn progress(&self) -> usize;
     /// What came since the last call, and the number of the order it answers.
@@ -183,6 +190,8 @@ pub struct PutBack {
 pub enum StaysOut {
     /// Something is in its place again: it is left as it is.
     InPlace,
+    /// A later fix took the same entry, and that isn't undone yet.
+    Later,
     /// Its kept copy is gone.
     NoCopy,
     OtherAccount,
@@ -193,6 +202,7 @@ impl StaysOut {
     pub fn text(self) -> &'static str {
         match self {
             StaysOut::InPlace => "something is in its place again, and that was left as it is.",
+            StaysOut::Later => "a later fix took it too: undo that one first.",
             StaysOut::NoCopy => "Mister Cleaner's own copy of it is gone.",
             StaysOut::OtherAccount => "it belongs to another account.",
             StaysOut::Refused => "Windows didn't let Mister Cleaner put it back.",
@@ -206,5 +216,85 @@ pub fn name(entry: &Entry) -> String {
         Entry::Value { key, name, .. } if name.is_empty() => format!("{key}, (Default)"),
         Entry::Value { key, name, .. } => format!("{key}, {name}"),
         Entry::Key { key, .. } => key.to_string(),
+    }
+}
+
+/// An earlier fix as the panel lists it: `fates` is what became of its entries since.
+pub fn past(run: u64, at: Moment, fates: &[Fate]) -> Past {
+    let count = |fate| fates.iter().filter(|f| **f == fate).count() as u64;
+    let (all, kept) = (fates.len() as u64, count(Fate::Kept));
+    let held = Held {
+        registry: kept,
+        ..Held::default()
+    };
+    Past {
+        clean: run,
+        at,
+        registry: all,
+        state: match (kept, count(Fate::Deleted)) {
+            (0, 0) => PastState::Undone,
+            (0, _) => PastState::Deleted,
+            (n, _) if n == all => PastState::Kept,
+            (_, 0) => PastState::PartlyUndone(held),
+            _ => PastState::PartlyDeleted(held),
+        },
+        ..Past::default()
+    }
+}
+
+/// So many entries that stay out are named in the panel; its list of entries has them all.
+const NAMED: usize = 3;
+
+/// What the undo of these fixes did, as the panel tells it: each entry that stays out by name, then
+/// where else it is. Each fix comes with its backup file, when one was made.
+pub fn told(fixes: &[(PutBack, Option<String>)]) -> clean::PutBack {
+    let out: Vec<_> = fixes.iter().flat_map(|(p, _)| &p.out).collect();
+    let kept = |why| match why {
+        StaysOut::InPlace => Kept::Newer,
+        StaysOut::Later => Kept::Later,
+        StaysOut::NoCopy => Kept::Missing,
+        StaysOut::OtherAccount => Kept::OtherAccount,
+        StaysOut::Refused => Kept::Denied,
+    };
+    let mut notes: Vec<String> = out
+        .iter()
+        .take(NAMED)
+        .map(|(name, why)| format!("{}: {}", short(name), why.text()))
+        .collect();
+    if out.len() > NAMED {
+        let more = out.len() - NAMED;
+        notes.push(format!("And {more} more: Show entries says which."));
+    }
+    let stays: Vec<_> = fixes.iter().filter(|(p, _)| !p.out.is_empty()).collect();
+    match &stays[..] {
+        [] => {}
+        [(_, file)] => notes.push(in_the_file(file.as_deref())),
+        _ => notes.push("The backup files of these fixes, where one was made, have them.".into()),
+    }
+    clean::PutBack {
+        registry: fixes.iter().map(|(p, _)| p.back as u64).sum(),
+        left_registry: out.iter().map(|(_, why)| (kept(*why), 1)).collect(),
+        notes,
+        ..clean::PutBack::default()
+    }
+}
+
+/// Where an entry that stays out is besides Mister Cleaner's own copy.
+pub fn in_the_file(file: Option<&str>) -> String {
+    match file {
+        Some(file) => format!("The backup file {file} in your Documents has them as they were."),
+        None => "No backup file was made at that fix.".into(),
+    }
+}
+
+/// The most characters of an entry's own text in a sentence: a value can hold a million.
+const MOST: usize = 400;
+
+/// An entry's own text on one line, not longer than can be shown.
+pub fn short(s: &str) -> String {
+    let s = plain(s);
+    match s.char_indices().nth(MOST) {
+        Some((at, _)) => format!("{}…", &s[..at]),
+        None => s,
     }
 }

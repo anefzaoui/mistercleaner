@@ -7,17 +7,18 @@ use egui::{Id, Rect, Sense, Ui, pos2, vec2};
 use mcl_changes::RegTree;
 use mcl_registry::{Entry, Finding};
 
-use super::super::custom::{TICK, lines, plural, px};
+use super::super::custom::{Clean, TICK, lines, plural, px};
 use super::super::dialog::{self, Dialog, LINE, Plain, Pressed, UNDER};
+#[cfg(any(test, debug_assertions, feature = "dev"))]
+use crate::cleaning::clean::DELETING_FOR_GOOD;
 use crate::list;
-use crate::registry::fix::{Became, Ended, Fixed, Fixer, News, Order, PutBack, name};
+use crate::registry::fix::{
+    Became, Ended, Fixed, Fixer, News, Order, PutBack, in_the_file, name, short,
+};
 use crate::registry::{problem, whose, why};
 use crate::text::{self, Style, UI};
 use crate::theme;
-use crate::tools::plain::plain;
 
-/// The most characters of an entry's own text in the box: a value can hold a million.
-const MOST: usize = 400;
 /// Where the words start, right of what they are about.
 const WORDS: f32 = 84.0;
 const SAVE: &str = "Save a backup file first";
@@ -32,6 +33,8 @@ pub struct Fix {
     walk: Option<Walk>,
     /// What the last fix or undo did, until the next.
     said: Option<Said>,
+    /// The earlier fixes, in the panel of the issues.
+    pub past: Clean,
 }
 
 /// The order under way, and what its answer is for.
@@ -105,6 +108,7 @@ impl Fix {
     #[cfg(any(test, debug_assertions, feature = "dev"))]
     pub fn new(fixer: Box<dyn Fixer>) -> Fix {
         Fix {
+            past: Clean::fixes(fixer.past(), DELETING_FOR_GOOD),
             fixer: Some(fixer),
             ..Fix::default()
         }
@@ -131,7 +135,7 @@ impl Fix {
     }
 
     pub fn busy(&self) -> bool {
-        self.under_way.is_some() || self.walk.is_some()
+        self.under_way.is_some() || self.walk.is_some() || self.past.at_work()
     }
 
     /// Whether all are being fixed, or put back: the bar shows it, and the scan's button stops it.
@@ -243,6 +247,12 @@ impl Fix {
 
     /// Takes in what the fixer told.
     pub fn look(&mut self) -> Option<Then> {
+        let undoing = self.past.at_work();
+        self.past.hear();
+        if undoing && !self.past.at_work() {
+            // The line's Undo may be about what is back already.
+            self.said = None;
+        }
         let (order, news) = self.fixer.as_mut()?.news()?;
         if self.under_way.as_ref().is_none_or(|(n, _)| *n != order) {
             tracing::warn!("Registry: an answer nobody waits for");
@@ -307,6 +317,7 @@ impl Fix {
         if let Some(walk) = &mut self.walk {
             if fixed.can_undo() {
                 walk.runs.push(fixed.run);
+                self.past.ask_past();
             }
             walk.ended = fixed.ended;
             for (i, became) in which.iter().zip(&fixed.became) {
@@ -343,6 +354,7 @@ impl Fix {
     }
 
     fn put_back(&mut self, put_back: &PutBack) {
+        self.past.ask_past();
         let file = self.said.take().and_then(|s| s.file);
         let back = plural(put_back.back as u64, "entry", "entries");
         let out = plural(put_back.out.len() as u64, "stays", "stay");
@@ -357,12 +369,7 @@ impl Fix {
             .map(|(name, why)| format!("{}: {}", short(name), why.text()))
             .collect();
         if !words.is_empty() {
-            words.push(match &file {
-                Some(file) => {
-                    format!("The backup file {file} in your Documents has them as they were.")
-                }
-                None => "No backup file was made at that fix.".into(),
-            });
+            words.push(in_the_file(file.as_deref()));
         }
         self.said = Some(Said {
             line,
@@ -638,15 +645,6 @@ fn what_it_does(entry: &Entry) -> String {
             }
             text + "."
         }
-    }
-}
-
-/// An entry's own text on one line, not longer than a box can show.
-fn short(s: &str) -> String {
-    let s = plain(s);
-    match s.char_indices().nth(MOST) {
-        Some((at, _)) => format!("{}…", &s[..at]),
-        None => s,
     }
 }
 

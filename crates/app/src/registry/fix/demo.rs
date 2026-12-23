@@ -1,17 +1,36 @@
 //! A stand-in for the change engine, on the made-up PC: what the page is tried and shown with.
 //! It judges with the real rules and writes nothing, no file either.
 
-use mcl_changes::{RegKey, RegTree};
-use mcl_registry::fake::FakePc;
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+use mcl_changes::{RegKey, RegTree, RegValue};
+use mcl_registry::fake::{FakePc, hkcu};
 use mcl_registry::{Again, Entry, Finding, Pc, again, backup};
 
 use super::{Became, Ended, Failed, Fixed, Fixer, News, Order, PutBack, StaysOut, Why, name};
+use super::{past, told};
+use crate::cleaning::clean::{self, Cleaner, CutFile, Day, Deleted, Fate, File, Moment, Progress};
 
 /// The backup file's name, always the same.
 pub const FILE: &str = "mistercleaner_20261224_0930.reg";
 
+/// The made-up PC, and what was taken out of it.
+struct Kept {
+    pc: FakePc,
+    /// Fix 1 is the first.
+    fixes: Vec<Earlier>,
+}
+
+struct Earlier {
+    at: Moment,
+    file: Option<String>,
+    entries: Vec<(Entry, Fate)>,
+}
+
 pub struct StandIn {
-    pub pc: FakePc,
+    kept: Rc<RefCell<Kept>>,
     /// Entries that Windows doesn't let go, by their data.
     pub refused: Vec<String>,
     /// Fixes nothing, and says so.
@@ -24,8 +43,8 @@ pub struct StandIn {
     /// A fix waits before this entry: for pictures.
     pub holds_at: Option<usize>,
     order: Option<(u64, Ordered)>,
-    /// What each fix took out, by its number less one.
-    runs: Vec<Vec<Entry>>,
+    /// The backup file written since the last look.
+    file: Option<String>,
     stopped: bool,
 }
 
@@ -36,10 +55,22 @@ enum Ordered {
     Undo(Vec<u64>),
 }
 
+fn at(month: u8, day: u8, hour: u8, minute: u8) -> Moment {
+    Moment {
+        year: 2026,
+        day: Day { month, day },
+        hour,
+        minute,
+        today: false,
+        this_year: true,
+    }
+}
+
 impl StandIn {
     pub fn new(pc: FakePc) -> StandIn {
+        let fixes = Vec::new();
         StandIn {
-            pc,
+            kept: Rc::new(RefCell::new(Kept { pc, fixes })),
             refused: Vec::new(),
             off: None,
             no_file: false,
@@ -47,11 +78,91 @@ impl StandIn {
             in_the_way: false,
             holds_at: None,
             order: None,
-            runs: Vec::new(),
+            file: None,
             stopped: false,
         }
     }
 
+    /// Something else changes the made-up PC.
+    #[cfg(test)]
+    pub fn change(&self, change: impl FnOnce(&mut FakePc)) {
+        change(&mut self.kept.borrow_mut().pc);
+    }
+
+    /// Two fixes were made before: one that was undone, then one that wasn't.
+    pub fn with_earlier(self) -> StandIn {
+        let run = hkcu(r"Software\Microsoft\Windows\CurrentVersion\Run");
+        let shown = hkcu(
+            r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache",
+        );
+        let value = |key: &RegKey, name: &str, text: &str| Entry::Value {
+            key: key.clone(),
+            name: name.into(),
+            value: RegValue::sz(text),
+        };
+        let kite = r"C:\Program Files\Example Kite\kite.exe";
+        let lamp = r"C:\Program Files\Example Lamp\lamp.exe";
+        self.kept.borrow_mut().fixes = vec![
+            Earlier {
+                at: at(12, 2, 8, 15),
+                file: None,
+                entries: vec![(value(&run, "Example Lamp", lamp), Fate::Back)],
+            },
+            Earlier {
+                at: at(12, 20, 18, 3),
+                file: Some("mistercleaner_20261220_1803.reg".into()),
+                entries: vec![
+                    (value(&run, "Example Kite", kite), Fate::Kept),
+                    (value(&shown, kite, "Example Kite"), Fate::Kept),
+                    (value(&shown, lamp, "Example Lamp"), Fate::Kept),
+                ],
+            },
+        ];
+        self
+    }
+
+    fn take_out(&mut self, finding: &Finding) -> Became {
+        let mut kept = self.kept.borrow_mut();
+        if let Some(became) = kept.judge(finding) {
+            return became;
+        }
+        if self.refused.contains(&finding.data) {
+            return Became::Left(Why::Refused);
+        }
+        match &finding.entry {
+            Entry::Value { key, name, .. } => kept.pc.remove_value(key, name),
+            Entry::Key { key, .. } => kept.pc.remove(key),
+        }
+        Became::Fixed
+    }
+
+    fn end(&mut self, order: &Order, mut became: Vec<Became>) -> Fixed {
+        let ended = (became.len() < order.entries().len()).then_some(Ended::Stopped);
+        became.resize(order.entries().len(), Became::NotReached);
+        let pairs = order.entries().iter().zip(&became);
+        let out = pairs.filter(|(_, b)| **b == Became::Fixed);
+        let entries: Vec<_> = out.map(|(f, _)| (f.entry.clone(), Fate::Kept)).collect();
+        let mut kept = self.kept.borrow_mut();
+        if let Some((first, _)) = entries.first().filter(|_| self.in_the_way) {
+            kept.put(first);
+        }
+        kept.fixes.push(Earlier {
+            at: Moment {
+                today: true,
+                ..at(12, 24, 9, 30)
+            },
+            file: self.file.clone(),
+            entries,
+        });
+        Fixed {
+            run: kept.fixes.len() as u64,
+            became,
+            ended,
+        }
+    }
+}
+
+impl Kept {
     fn judge(&self, finding: &Finding) -> Option<Became> {
         match again(&self.pc, finding) {
             Again::Same => None,
@@ -59,20 +170,6 @@ impl StandIn {
             Again::Gone => Some(Became::Gone),
             Again::Unread => Some(Became::Left(Why::Unread)),
         }
-    }
-
-    fn take_out(&mut self, finding: &Finding) -> Became {
-        if let Some(became) = self.judge(finding) {
-            return became;
-        }
-        if self.refused.contains(&finding.data) {
-            return Became::Left(Why::Refused);
-        }
-        match &finding.entry {
-            Entry::Value { key, name, .. } => self.pc.remove_value(key, name),
-            Entry::Key { key, .. } => self.pc.remove(key),
-        }
-        Became::Fixed
     }
 
     fn is_there(&self, entry: &Entry) -> bool {
@@ -102,39 +199,39 @@ impl StandIn {
         }
     }
 
-    fn undone(&mut self, runs: &[u64]) -> PutBack {
-        let mut done = PutBack::default();
-        for run in runs.iter().rev() {
-            let Some(kept) = self.runs.get_mut(*run as usize - 1) else {
-                continue;
-            };
-            for entry in std::mem::take(kept).into_iter().rev() {
-                if self.is_there(&entry) {
+    /// Whether a fix after `fix` took the same entry and still has it.
+    fn later(&self, fix: usize, entry: &Entry) -> bool {
+        let same = |(e, fate): &(Entry, Fate)| *fate == Fate::Kept && name(e) == name(entry);
+        self.fixes[fix + 1..]
+            .iter()
+            .any(|f| f.entries.iter().any(same))
+    }
+
+    /// Undoes these fixes, the last first; of each all that is kept, or only `which`.
+    fn undo(&mut self, runs: &[u64], which: Option<&[usize]>) -> Vec<(PutBack, Option<String>)> {
+        let mut runs = runs.to_vec();
+        runs.sort_unstable_by(|a, b| b.cmp(a));
+        let mut all = Vec::new();
+        for fix in runs.into_iter().map(|run| run as usize - 1) {
+            let mut done = PutBack::default();
+            for n in (0..self.fixes[fix].entries.len()).rev() {
+                let (entry, fate) = self.fixes[fix].entries[n].clone();
+                if fate != Fate::Kept || which.is_some_and(|w| !w.contains(&n)) {
+                    continue;
+                }
+                if self.later(fix, &entry) {
+                    done.out.push((name(&entry), StaysOut::Later));
+                } else if self.is_there(&entry) {
                     done.out.push((name(&entry), StaysOut::InPlace));
                 } else {
                     self.put(&entry);
+                    self.fixes[fix].entries[n].1 = Fate::Back;
                     done.back += 1;
                 }
             }
+            all.push((done, self.fixes[fix].file.clone()));
         }
-        done
-    }
-
-    fn end(&mut self, order: &Order, mut became: Vec<Became>) -> Fixed {
-        let ended = (became.len() < order.entries().len()).then_some(Ended::Stopped);
-        became.resize(order.entries().len(), Became::NotReached);
-        let pairs = order.entries().iter().zip(&became);
-        let out = pairs.filter(|(_, b)| **b == Became::Fixed);
-        let kept: Vec<Entry> = out.map(|(f, _)| f.entry.clone()).collect();
-        if let Some(first) = kept.first().filter(|_| self.in_the_way) {
-            self.put(first);
-        }
-        self.runs.push(kept);
-        Fixed {
-            run: self.runs.len() as u64,
-            became,
-            ended,
-        }
+        all
     }
 }
 
@@ -144,10 +241,18 @@ impl Fixer for StandIn {
     }
 
     fn pc(&self) -> Option<Box<dyn Pc + Send>> {
-        Some(Box::new(self.pc.clone()))
+        Some(Box::new(self.kept.borrow().pc.clone()))
+    }
+
+    fn past(&self) -> Box<dyn Cleaner> {
+        Box::new(Earliers {
+            kept: Rc::clone(&self.kept),
+            news: VecDeque::new(),
+        })
     }
 
     fn look(&mut self, order: u64, entries: Order) {
+        self.file = None;
         self.order = Some((order, Ordered::Look(entries)));
     }
 
@@ -180,13 +285,17 @@ impl Fixer for StandIn {
         let (order, ordered) = self.order.take()?;
         let news = match ordered {
             Ordered::Look(entries) => News::Looked {
-                entries: entries.entries().iter().map(|f| self.judge(f)).collect(),
+                entries: {
+                    let kept = self.kept.borrow();
+                    entries.entries().iter().map(|f| kept.judge(f)).collect()
+                },
                 file: FILE.into(),
             },
             Ordered::BackUp(entries) => {
                 let all: Vec<&Entry> = entries.entries().iter().map(|f| &f.entry).collect();
                 let whole = !self.no_file && backup::file(&all, &[]).is_ok();
-                News::BackedUp(whole.then(|| FILE.into()))
+                self.file = whole.then(|| FILE.into());
+                News::BackedUp(self.file.clone())
             }
             Ordered::Fix(entries, mut became) => {
                 if let Some(failed) = self.fails {
@@ -205,8 +314,97 @@ impl Fixer for StandIn {
                     None => News::Fixed(self.end(&entries, became)),
                 }
             }
-            Ordered::Undo(runs) => News::PutBack(self.undone(&runs)),
+            Ordered::Undo(runs) => {
+                let mut all = PutBack::default();
+                for (done, _) in self.kept.borrow_mut().undo(&runs, None) {
+                    all.back += done.back;
+                    all.out.extend(done.out);
+                }
+                News::PutBack(all)
+            },
         };
         Some((order, news))
+    }
+}
+
+/// The panel's side of the same.
+struct Earliers {
+    kept: Rc<RefCell<Kept>>,
+    news: VecDeque<(u64, clean::News)>,
+}
+
+impl Earliers {
+    fn tell(&mut self, order: u64, news: clean::News) {
+        self.news.push_back((order, news));
+    }
+}
+
+impl Cleaner for Earliers {
+    fn undo(&mut self, order: u64, fixes: Vec<u64>) {
+        let done = self.kept.borrow_mut().undo(&fixes, None);
+        self.tell(order, clean::News::PutBack(told(&done)));
+    }
+
+    fn undo_some(&mut self, order: u64, fix: u64, which: Vec<usize>) {
+        let done = self.kept.borrow_mut().undo(&[fix], Some(&which));
+        self.tell(order, clean::News::PutBack(told(&done)));
+    }
+
+    /// Nothing is ever cut off here.
+    fn put_back_anyway(&mut self, order: u64, _: Vec<CutFile>) {
+        self.tell(order, clean::News::PutBack(clean::PutBack::default()));
+    }
+
+    fn delete_for_good(&mut self, order: u64, fixes: Vec<u64>) {
+        let mut gone = Deleted::default();
+        for fix in fixes {
+            let entries = &mut self.kept.borrow_mut().fixes[fix as usize - 1].entries;
+            for (_, fate) in entries.iter_mut().filter(|(_, f)| *f == Fate::Kept) {
+                *fate = Fate::Deleted;
+                gone.registry += 1;
+            }
+        }
+        self.tell(order, clean::News::Deleted(gone));
+    }
+
+    fn ask_past(&mut self, order: u64) {
+        let kept = self.kept.borrow();
+        let of = |(n, f): (usize, &Earlier)| {
+            let fates: Vec<Fate> = f.entries.iter().map(|(_, fate)| *fate).collect();
+            (!fates.is_empty()).then(|| past(n as u64 + 1, f.at, &fates))
+        };
+        let all = kept.fixes.iter().enumerate().rev().filter_map(of).collect();
+        drop(kept);
+        self.tell(order, clean::News::Past(all));
+    }
+
+    fn ask_files(&mut self, order: u64, fix: u64) {
+        let file = |(entry, fate): &(Entry, Fate)| {
+            let (key, value) = match entry {
+                Entry::Value { key, name, .. } => (key, Some(name.clone())),
+                Entry::Key { key, .. } => (key, None),
+            };
+            File {
+                path: key.to_string(),
+                value,
+                registry: true,
+                bytes: 0,
+                fate: *fate,
+            }
+        };
+        let all = self.kept.borrow().fixes[fix as usize - 1]
+            .entries
+            .iter()
+            .map(file)
+            .collect();
+        self.tell(order, clean::News::Files(all));
+    }
+
+    fn progress(&self) -> Option<Progress> {
+        None
+    }
+
+    fn news(&mut self) -> Option<(u64, clean::News)> {
+        self.news.pop_front()
     }
 }

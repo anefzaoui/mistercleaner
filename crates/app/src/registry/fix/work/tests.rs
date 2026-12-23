@@ -10,6 +10,7 @@ use mcl_registry::{Check, Listed, There, Unread, scan};
 use tempfile::TempDir;
 
 use super::*;
+use crate::cleaning::clean::{Held, PastState};
 
 const NOW: &str = r"Software\Microsoft\Windows\CurrentVersion";
 
@@ -152,6 +153,7 @@ impl World {
         let with = With {
             pc: self,
             exclusions,
+            file: Some("copy.reg"),
             now: &|| start + self.clock.get(),
             on,
         };
@@ -410,7 +412,7 @@ fn the_undo_of_a_run_is_that_of_all_its_batches() {
     let fixed = w.fix(&mut engine, &order);
     let batches = batches_of(&engine, fixed.run);
     assert_eq!(batches.len(), 3, "{batches:?}");
-    let one = undo(&mut engine, fixed.run, Some(&order.entries()[2].entry));
+    let one = undo(&mut engine, fixed.run, Some(&[2]));
     assert_eq!((one.back, one.out), (1, vec![]));
     w.fake.put_value(&run_key(), "Five", RegValue::sz("new"));
     let all = undo(&mut engine, fixed.run, None);
@@ -433,4 +435,69 @@ fn a_fix_has_a_number_of_its_own() {
     assert_ne!(runs[0], runs[1]);
     undo(&mut engine, runs[0], None);
     assert!(w.started("One") && !w.started("Two"));
+}
+
+fn moment(time: u64) -> Moment {
+    Moment {
+        year: u16::try_from(time % 1000).unwrap(),
+        ..Moment::default()
+    }
+}
+
+/// What Past fixes lists: each fix with the entries that went, whatever number of batches it took,
+/// and what became of them, also after the program was started again.
+#[test]
+fn past_fixes_are_told_from_the_journal() {
+    let w = World::new();
+    let mut engine = w.open();
+    assert_eq!(past(&engine, &moment), vec![]);
+    w.start("One");
+    let first = w.fix(&mut engine, &w.order(&[Check::Startup]));
+    ["Two", "Three", "Four"].iter().for_each(|n| w.start(n));
+    let boat = w.program("Boat");
+    let order = w.order(&BOTH);
+    let denied = SysError::new(ErrorKind::AccessDenied, "denied").with_code(5);
+    // The first of the three values.
+    w.fake.fail(Op::DeleteValue, 0, denied);
+    let second = w.fix(&mut engine, &order);
+    assert_eq!(second.count(Became::Fixed), 3);
+    drop(engine);
+    let mut engine = w.open();
+    let all = past(&engine, &moment);
+    let told: Vec<_> = all.iter().map(|p| (p.clean, p.registry, p.state)).collect();
+    let kept = PastState::Kept;
+    assert_eq!(told, [(second.run, 3, kept), (first.run, 1, kept)]);
+    assert_eq!(backup_of(&engine, second.run).as_deref(), Some("copy.reg"));
+
+    let files = entries(&engine, second.run);
+    assert_eq!(files.len(), 3);
+    let key = files.iter().position(|f| f.value.is_none()).unwrap();
+    assert_eq!(files[key].path, boat.to_string());
+    let back = undo(&mut engine, second.run, Some(&[key]));
+    assert_eq!((back.back, back.out), (1, vec![]));
+    assert!(w.fake.key_exists(&boat));
+    assert_eq!(entries(&engine, second.run)[key].fate, Fate::Back);
+    let held = Held {
+        registry: 2,
+        ..Held::default()
+    };
+    assert_eq!(past(&engine, &moment)[0].state, PastState::PartlyUndone(held));
+    undo(&mut engine, second.run, None);
+    assert_eq!(past(&engine, &moment)[0].state, PastState::Undone);
+}
+
+/// The same entry in two fixes: the first can't come back before the second, and says so.
+#[test]
+fn a_later_fix_of_the_same_entry_is_undone_first() {
+    let w = World::new();
+    let mut engine = w.open();
+    let runs = [0, 1].map(|_| {
+        w.start("One");
+        w.fix(&mut engine, &w.order(&[Check::Startup])).run
+    });
+    let first = undo(&mut engine, runs[0], None);
+    assert_eq!(first.back, 0);
+    assert_eq!(first.out, vec![(format!("{}, One", run_key()), StaysOut::Later)]);
+    assert!(!w.started("One"));
+    assert_eq!(undo(&mut engine, runs[1], None).back, 1);
 }
