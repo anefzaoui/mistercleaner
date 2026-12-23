@@ -3272,6 +3272,7 @@ impl<S: System> Engine<S> {
                 if other || self.foreign(b, &s.step, held) {
                     unsettled.push(b.id);
                     report.kept.push((b.id, s.seq));
+                    kept_sets.extend(s.step.set.map(|set| (b.id, set)));
                     continue;
                 }
                 match s.status {
@@ -3293,11 +3294,21 @@ impl<S: System> Engine<S> {
                     _ => {
                         unsettled.push(b.id);
                         report.kept.push((b.id, s.seq));
+                        kept_sets.extend(s.step.set.map(|set| (b.id, set)));
                     }
                 }
             }
         }
-        for chunk in doomed.chunks(CHUNK) {
+        doomed.retain(|(batch, seq, purging, step)| {
+            let goes = *purging
+                || step
+                    .set
+                    .is_none_or(|set| !kept_sets.contains(&(*batch, set)));
+            if !goes {
+                report.kept.push((*batch, *seq));
+            }
+            goes
+        });
             let mut intents = Vec::new();
             for (batch, seq, purging, _) in chunk {
                 if !purging {
