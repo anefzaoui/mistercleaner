@@ -435,7 +435,7 @@ fn vm_the_accounts_programs_get_neither_in_nor_in_its_place() {
     assert_eq!(found.now.as_deref(), Some(third.dir()));
     assert!(found.before.ends_with(&[theirs.clone(), second.clone()]));
     // Cleaning leaves out all of them.
-    let own = crate::cleaning::account::own_folders().unwrap();
+    let own = crate::own_places::own_places().unwrap();
     for folder in [third.dir(), &*theirs, &*second] {
         assert!(
             own.paths().contains(&folder.to_owned()),

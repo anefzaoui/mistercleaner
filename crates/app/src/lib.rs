@@ -18,6 +18,7 @@ mod metrics;
 mod nav;
 mod notice;
 mod nowindow;
+mod own_places;
 mod pages;
 mod prefs;
 mod startup;
