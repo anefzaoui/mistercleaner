@@ -518,4 +518,33 @@ mod tests {
         assert_eq!(ThisPc.ansi(b"C:\\a.exe"), "C:\\a.exe");
         assert_eq!(ThisPc.ansi(b""), "");
     }
+
+    /// In a test machine: what the Startup page lists there, a line each, for a look beside an
+    /// independent reading. It names what a person's PC starts, so it needs `MCL_TEST_MACHINE=1`.
+    #[test]
+    #[ignore = "prints what this PC starts: in a test machine only"]
+    fn what_starts_here() {
+        use crate::tools::startup::{details, entries};
+        assert_eq!(
+            std::env::var("MCL_TEST_MACHINE").as_deref(),
+            Ok("1"),
+            "only in a test machine"
+        );
+        let began = std::time::Instant::now();
+        let listed = entries(&ThisPc);
+        for e in &listed.entries {
+            let d = details(e, &ThisPc);
+            println!(
+                "ROW\t{}\t{}\t{}\t{}\t{}\t{}",
+                e.on,
+                e.place.label(),
+                e.name,
+                d.publisher.unwrap_or_default(),
+                d.why.unwrap_or_default(),
+                d.file
+            );
+        }
+        println!("UNREAD\t{:?}", listed.unread);
+        println!("TOOK\t{} ms", began.elapsed().as_millis());
+    }
 }
