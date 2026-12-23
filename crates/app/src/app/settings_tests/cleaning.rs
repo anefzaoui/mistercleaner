@@ -8,7 +8,7 @@ use crate::pages::custom::Clean;
 /// The window on another section than Custom Clean, with what the start found.
 fn start(dir: &Path, state: State) -> Window {
     let mut w = Window::open(dir, (Some("options"), None));
-    w.app.state.clean = Clean::with(Box::new(Demo::new(state, true)), true);
+    w.app.state.clean = Clean::with(Box::new(Demo::new(state, true))).offering(true);
     // The applications are found, and none is there: this PC isn't searched.
     w.app.state.custom.found(Vec::new());
     w.frame(vec![]);
@@ -93,6 +93,26 @@ fn a_finished_deletion_is_only_told() {
         (bar_says(&w).as_str(), w.app.section),
         ("", Section::Options)
     );
+}
+
+/// Of a deletion that was cut off most can still be there: the notice says how much, and leads to it. It
+/// is gone then, and the damaged list's notice isn't taken for read.
+#[test]
+fn a_deletion_cut_off_leads_to_what_is_still_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = start(dir.path(), State::StartDeletionCut);
+    let said = bar_says(&w);
+    assert!(said.contains("768 files are gone for good."), "{said}");
+    assert!(said.contains("1,236 files are still kept"), "{said}");
+    assert!(!said.contains("finished"), "{said}");
+    w.click_on(button_id("Past cleans"));
+    assert_eq!(w.app.section, Section::Custom);
+    let drawn = w.drawn();
+    assert!(
+        drawn.contains("partly deleted: 1,236 files are still kept"),
+        "{drawn}"
+    );
+    assert_eq!(bar_says(&w), "");
 }
 
 /// The damaged list leads to the earlier cleans.

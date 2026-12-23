@@ -13,9 +13,13 @@ use super::task::Selected;
 /// Deleting for good: "Delete for good now" for a clean that is kept, and "Delete them now" in the
 /// question before one. Off until a deletion has been
 /// through its own power cuts in the test machines (#19). Off, the page doesn't mention it: a clean
-/// is kept, and can be undone. The page takes this once ([`crate::pages::custom::Clean`]), so its
-/// tests have both.
+/// is kept, and can be undone. The page takes it from here and nowhere else
+/// ([`crate::pages::custom::Clean`]); only its tests and the stand-in can have it on.
 pub const DELETING_FOR_GOOD: bool = false;
+
+/// "Put back anyway", over what is in a file's place. Off until the engine's side is built: its last
+/// look at each file, right before, is what the question promises. Taken as [`DELETING_FOR_GOOD`] is.
+pub const PUT_BACK_ANYWAY: bool = false;
 
 /// What the page orders. Each order returns at once; the answer comes as [`News`], with the number
 /// the order had. One order that changes something at a time: the page gives the next one when the
@@ -37,18 +41,25 @@ pub trait Cleaner {
     /// [`PutBack::rest`], [`Deleted::rest`]): that stays as it was. One that was through already is
     /// told as whole.
     fn stop(&mut self, order: u64);
-    /// Puts the files of these cleans back.
+    /// Puts the files of these cleans back, in this order: the newest first, as a later clean may
+    /// have taken the same file, or a folder that an earlier one's files go back into.
     fn undo(&mut self, order: u64, cleans: Vec<u64>);
     /// Puts these files back over what is in their place, and no others: the person was shown
     /// each. Each is looked at again right before, and one that isn't as it was when it was told
     /// of stays, as [`Kept::Newer`].
     fn put_back_anyway(&mut self, order: u64, files: Vec<CutFile>);
-    /// Deletes the kept files of these cleans.
+    /// Deletes the kept files of these cleans, and what an earlier deletion of them failed at.
     fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>);
     /// Asks for the earlier cleans, the newest first.
     fn ask_past(&mut self, order: u64);
     /// Asks for the files of an item or of an earlier clean.
     fn ask_files(&mut self, order: u64, of: Of);
+    /// The window is to close, and does once the order under way has ended ([`Cleaner::stop`] comes
+    /// with this, unless it was given before). To be noted with the order: when it is cut off all the
+    /// same, the next start tells it as [`Found::closed`], not as a crash. The end of the session (the
+    /// person signs out, the PC shuts down) doesn't ask the page: the cleaner hears of it itself
+    /// (`win32::on_session_end`), and does both, the note and the stop.
+    fn closing(&mut self);
     /// The person has read that the list of kept files is damaged: it isn't told again.
     fn damage_seen(&mut self);
     /// How far the order under way is, once that is known; read each frame, never waits.
@@ -92,16 +103,19 @@ pub enum News {
     Deleted(Deleted),
     Past(Vec<Past>),
     Files(Vec<File>),
-    /// Told by itself, once, after a start: it answers no order, and has the number 0.
+    /// Told by itself after a start of Mister Cleaner, once for each thing it found (a damaged list and
+    /// a clean that was cut off can come together): it answers no order, and has the number 0.
     Found(Found),
 }
 
-/// What the start found of an order that was cut off, by a crash or a power cut.
+/// What the start found of an order that was cut off: by a crash, a power cut or the window's end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Found {
     pub what: Cutoff,
     /// Files that aren't as Mister Cleaner left them; it didn't touch them.
     pub unsure: u64,
+    /// The window was closing, or the session ending, as it was cut off ([`Cleaner::closing`]).
+    pub closed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,8 +130,10 @@ pub enum Cutoff {
     },
     /// An undo: so much is back.
     Undo { clean: u64, back: Held, of: Held },
-    /// A deletion for good that the person had confirmed: the start finished it.
-    Deletion(Held),
+    /// A deletion for good that the person had confirmed. A start finishes only the part that was
+    /// under way: `rest` was never begun, so it is still kept and can be undone. `gone`: all that
+    /// is, also what went before the cut.
+    Deletion { clean: u64, gone: Held, rest: Held },
     /// The list of the kept files is damaged; nothing was changed.
     Damage,
 }
@@ -206,6 +222,7 @@ pub enum Failed {
 /// An earlier clean.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Past {
+    /// Its number; a later clean has a larger one.
     pub clean: u64,
     pub at: Moment,
     pub files: u64,
@@ -247,19 +264,27 @@ pub enum PastState {
     PartlyUndone(Held),
     #[default]
     Undone,
-    /// A deletion for good left this: it is still kept, and can be undone.
-    PartlyDeleted(Held),
+    /// A deletion for good left this. `kept`: it wasn't begun on, so it is still kept and can be
+    /// undone. `stuck`: it was begun on and failed. From then on an undo is refused, also of the
+    /// other files of the same database; it can only be deleted.
+    PartlyDeleted { kept: Held, stuck: Held },
     /// For good, the backup of its registry entries too.
     Deleted,
 }
 
 impl PastState {
-    /// Something of it is still there: it can be put back or deleted.
+    /// Something of it is still kept, and can be put back.
     pub fn held(self) -> bool {
-        matches!(
-            self,
-            PastState::Kept | PastState::PartlyUndone(_) | PastState::PartlyDeleted(_)
-        )
+        match self {
+            PastState::Kept | PastState::PartlyUndone(_) => true,
+            PastState::PartlyDeleted { kept, .. } => kept.any(),
+            PastState::Undone | PastState::Deleted => false,
+        }
+    }
+
+    /// Something of it is still there to delete, also what can't be put back any more.
+    pub fn deletable(self) -> bool {
+        self.held() || matches!(self, PastState::PartlyDeleted { stuck, .. } if stuck.any())
     }
 }
 
@@ -332,7 +357,8 @@ pub struct Deleted {
     pub bytes: u64,
     /// Registry entries whose backup is gone.
     pub registry: u64,
-    /// What wasn't, files and backups together, and why: it is still kept.
+    /// What wasn't, files and backups together, and why. Whether it can still be undone:
+    /// [`NotDeleted::begun`]. The other files of a database are counted with the one that failed.
     pub left: Vec<(NotDeleted, u64)>,
     /// Not begun, as the person stopped it: still kept, and can be undone.
     pub rest: Held,
@@ -353,6 +379,13 @@ pub enum NotDeleted {
     Unsettled,
 }
 
+impl NotDeleted {
+    /// Its deletion was begun: it can't be undone any more, though it is still there.
+    pub fn begun(self) -> bool {
+        self != NotDeleted::Unsettled
+    }
+}
+
 /// A file of an item or of an earlier clean, or a registry key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct File {
@@ -368,6 +401,8 @@ pub struct File {
 pub enum Fate {
     Kept,
     Deleted,
+    /// Its deletion failed: it can't be undone, only deleted.
+    Stuck,
     Back,
     Stayed(Why),
 }

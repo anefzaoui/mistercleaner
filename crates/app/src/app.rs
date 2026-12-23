@@ -363,6 +363,28 @@ impl App {
         }
     }
 
+    /// Whether the window may close now. If not, a clean, an undo or a deletion is ending first, and
+    /// the page that says so is shown.
+    pub fn may_close(&mut self) -> bool {
+        let may = self.state.clean.may_close();
+        if !may {
+            self.section = Section::Custom;
+            log_section(self.section, "closing, which waits for its order");
+        }
+        may
+    }
+
+    /// Whether the window, asked to close before, is to close now ([`App::may_close`]).
+    pub fn closes(&mut self) -> bool {
+        self.state.clean.hear();
+        self.state.clean.closes()
+    }
+
+    /// The window is wanted after all: it doesn't close when the order has ended.
+    pub fn stays_open(&mut self) {
+        self.state.clean.stays_open();
+    }
+
     /// What cleaning has for the bar.
     fn cleaning_news(&mut self, ctx: &egui::Context) {
         self.state.clean.wake_with(|| {
@@ -381,7 +403,7 @@ impl App {
     /// What the person asked of the bar goes to whom it is about.
     fn asked(&mut self, asked: Asked) {
         match asked {
-            Asked::Do(act @ (Act::Undo(_) | Act::GoOn(_) | Act::PastCleans)) => {
+            Asked::Do(act @ (Act::Undo(_) | Act::GoOn(_) | Act::PastCleans(_))) => {
                 self.section = Section::Custom;
                 log_section(self.section, "the bar");
                 self.state.clean.notice_asked(act);

@@ -11,51 +11,9 @@ use super::*;
 use crate::cleaning::catalog::Row;
 use crate::cleaning::clean::demo::{Demo, Order, State};
 use crate::cleaning::clean::{Failed, Held, PastState, PutBack};
-use crate::cleaning::state::Tab;
+use crate::cleaning::state::{Run, Tab};
 use crate::pages::PageState;
 use crate::text::Seen;
-
-/// The stand-in, shared with the test that looks at what it was ordered.
-struct Shared(Rc<RefCell<Demo>>);
-
-impl Cleaner for Shared {
-    fn wake_with(&mut self, wake: crate::cleaning::Wake) {
-        self.0.borrow_mut().wake_with(wake);
-    }
-    fn look(&mut self, order: u64, items: Vec<Selected>) {
-        self.0.borrow_mut().look(order, items);
-    }
-    fn clean(&mut self, order: u64, look: u64, how: How) {
-        self.0.borrow_mut().clean(order, look, how);
-    }
-    fn stop(&mut self, order: u64) {
-        self.0.borrow_mut().stop(order);
-    }
-    fn undo(&mut self, order: u64, cleans: Vec<u64>) {
-        self.0.borrow_mut().undo(order, cleans);
-    }
-    fn put_back_anyway(&mut self, order: u64, files: Vec<CutFile>) {
-        self.0.borrow_mut().put_back_anyway(order, files);
-    }
-    fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>) {
-        self.0.borrow_mut().delete_for_good(order, cleans);
-    }
-    fn ask_past(&mut self, order: u64) {
-        self.0.borrow_mut().ask_past(order);
-    }
-    fn ask_files(&mut self, order: u64, of: Of) {
-        self.0.borrow_mut().ask_files(order, of);
-    }
-    fn damage_seen(&mut self) {
-        self.0.borrow_mut().damage_seen();
-    }
-    fn progress(&self) -> Option<Progress> {
-        self.0.borrow().progress()
-    }
-    fn news(&mut self) -> Option<(u64, News)> {
-        self.0.borrow_mut().news()
-    }
-}
 
 struct Harness {
     ctx: Context,
@@ -89,7 +47,7 @@ impl Harness {
             custom_started: true,
             ..PageState::default()
         };
-        st.clean = Clean::with(Box::new(Shared(Rc::clone(&demo))), deletes);
+        st.clean = Clean::with(Box::new(Rc::clone(&demo))).offering(deletes);
         // The applications are found, and none is there: this PC isn't searched.
         st.custom.found(Vec::new());
         let mut h = Harness {
@@ -109,7 +67,18 @@ impl Harness {
         }
     }
 
-    fn frame(&mut self, mut events: Vec<Event>) {
+    fn frame(&mut self, events: Vec<Event>) {
+        self.frame_at(None, events);
+    }
+
+    /// As long as a person takes to read what is new: a question takes no click before.
+    fn read(&mut self) {
+        let now = self.ctx.input(|i| i.time);
+        self.frame_at(Some(now + 1.0), vec![]);
+        self.frame(vec![]);
+    }
+
+    fn frame_at(&mut self, time: Option<f64>, mut events: Vec<Event>) {
         // What is held comes in an event of its own, as from winit.
         let held = events.iter().find_map(|e| match e {
             Event::PointerButton { modifiers, .. } | Event::Key { modifiers, .. } => {
@@ -120,6 +89,7 @@ impl Harness {
         events.insert(0, Event::ModifiersChanged(held.unwrap_or_default()));
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, WINDOW)),
+            time,
             events,
             ..Default::default()
         };
@@ -219,6 +189,12 @@ impl Harness {
     }
 
     fn click(&mut self, name: &str) {
+        self.read();
+        self.click_at_once(name);
+    }
+
+    /// As the second click of a double-click.
+    fn click_at_once(&mut self, name: &str) {
         let b = self.button(name).unwrap_or_else(|| panic!("no {name:?}"));
         let b = b.bounds().expect("its place");
         let at = pos2((b.x0 + b.x1) as f32 / 2.0, (b.y0 + b.y1) as f32 / 2.0);
@@ -594,17 +570,117 @@ fn a_change_nobody_waited_for_makes_the_list_new() {
     assert_eq!(lists(&h), before + 1);
 }
 
-/// What a deletion for good had to leave is said with its number and why, and can still be undone.
+/// What a deletion for good failed at is said with its number and why. It can't be undone any more, as
+/// the engine refuses that: only deleting is offered, and tried again.
 #[test]
-fn a_deletion_that_left_files_says_both_numbers() {
+fn a_failed_deletion_can_only_be_tried_again() {
     let mut h = Harness::at(State::DeletePartly);
     h.says("Deleted: 210 files");
-    h.says("2 are still kept, and can be undone:");
-    h.says("2: a program has it open.");
-    h.says("partly deleted: 2 files are still kept");
+    h.says("2 couldn't be deleted yet, and can't be undone any more: a program has it open.");
+    h.says("partly deleted: 2 files couldn't be deleted yet");
+    assert!(!h.said().contains("still kept"), "{}", h.said());
     h.click_text("212");
+    let flat = h.said().replace('\n', " ");
+    let only = words::only_deletable(files(2, 0));
+    assert!(flat.contains(&only), "{flat}");
+    assert!(h.off("Undo"));
+    h.menu("212", "Undo");
+    assert!(!h.orders().iter().any(|o| matches!(o, Order::Undo(_))));
+    h.press(Key::Escape);
+    h.click("Delete for good now");
+    h.says("Delete 2 kept files for good?");
+    h.click("Delete 2 files");
+    h.says("Deleted: 2 files, about 1.0 MB freed.");
+    h.says("deleted, can't be undone");
+}
+
+/// Of a clean with both, an undo puts back what is still kept, and leaves the rest to a deletion.
+#[test]
+fn an_undo_leaves_what_a_deletion_failed_at() {
+    let mut h = Harness::fresh(State::Past);
+    let mut past = h.st.clean.past.clone();
+    past[0].state = PastState::PartlyDeleted {
+        kept: files(10, 4096),
+        stuck: files(2, 4096),
+    };
+    h.demo.borrow_mut().set_past(past.clone());
+    h.st.clean.past = past;
+    h.click("Past cleans");
+    h.click_text("212");
+    h.says("Deleting the 12 kept files frees about 8.0 KB.");
     h.click("Undo");
-    h.says("Undone: 2 files are back where they were.");
+    h.says("Undone: 10 files are back where they were.");
+    h.says("partly deleted: 2 files couldn't be deleted yet");
+}
+
+/// "Delete for good now" in the menu, double-clicked: the question opens under the pointer, and the
+/// second click doesn't answer it.
+#[test]
+fn a_double_click_deletes_nothing() {
+    let mut h = Harness::fresh(State::Past);
+    h.click("Past cleans");
+    h.menu("88", "Delete for good now");
+    h.says("Delete 88 kept files for good?");
+    h.click_at_once("Delete 88 files");
+    let deleted = |h: &Harness| h.orders().contains(&Order::Delete(vec![3]));
+    assert!(!deleted(&h) && h.st.clean.confirm.is_some());
+    h.click("Delete 88 files");
+    assert!(deleted(&h));
+}
+
+/// Builds take what they offer from the two switches, which are off until the engine's side of each is
+/// through its tests: neither has a button, whatever an undo left.
+#[test]
+fn a_build_offers_what_the_switches_say() {
+    let on = [DELETING_FOR_GOOD, PUT_BACK_ANYWAY];
+    assert_eq!(on, [false; 2], "#19 says when");
+    let mut h = Harness::fresh(State::Cut);
+    let page = Clean::with(Box::new(Rc::clone(&h.demo)));
+    h.st.clean = page;
+    h.click("Past cleans");
+    h.click_text("212");
+    assert!(h.button("Delete for good now").is_none());
+    h.click("Undo");
+    h.says("the kept copy is whole");
+    assert!(h.button("Put back anyway").is_none());
+    let file = CutFile {
+        clean: 5,
+        id: 1,
+        path: "x".into(),
+        registry: false,
+    };
+    h.st.clean.act(Act::AskAnyway(vec![file]));
+    h.st.clean.act(Act::AskDelete(vec![3]));
+    assert!(h.st.clean.confirm.is_none());
+}
+
+/// However the list is sorted, an undo of several goes from the newest clean to the oldest: a later one
+/// may have taken the same file.
+#[test]
+fn an_undo_goes_newest_first() {
+    let mut h = Harness::fresh(State::Past);
+    h.click("Past cleans");
+    // The smallest first: 14, 96, then 640 MB.
+    h.click_text("Size");
+    let place = |h: &Harness, text: &str| {
+        let drawn = h.drawn.iter().find(|d| d.text == text);
+        drawn.unwrap_or_else(|| panic!("no {text:?}")).pos.y
+    };
+    if place(&h, "88") > place(&h, "1,120") {
+        h.click_text("Size");
+    }
+    assert!(place(&h, "88") < place(&h, "212") && place(&h, "212") < place(&h, "1,120"));
+    h.click_text("88");
+    for files in ["212", "1,120"] {
+        let more = Modifiers::CTRL | Modifiers::COMMAND;
+        h.press_on(files, PointerButton::Primary, more, 1);
+    }
+    h.menu("212", "Undo");
+    assert!(
+        h.orders().contains(&Order::Undo(vec![5, 4, 3])),
+        "{:?}",
+        h.orders()
+    );
 }
 
 /// Without deleting for good, as builds are until it has been through its power cuts: in no state
@@ -674,6 +750,7 @@ fn the_menu_shows_files_undoes_and_deletes() {
     h.press(Key::Backspace);
     h.menu("88", "Delete for good now");
     h.says("Delete 88 kept files for good?");
+    h.says("Cleaned: 15 December, 09:10 (88 files, 14 MB).");
     h.press(Key::Escape);
     h.menu("212", "Undo");
     assert!(h.orders().contains(&Order::Undo(vec![5])));
@@ -697,6 +774,8 @@ fn several_cleans_go_together() {
     h.says("Deleting the 300 kept files frees about 110 MB.");
     h.click("Delete for good now");
     h.says("Delete 300 kept files of 2 cleans for good?");
+    h.says("Cleaned: 21 December, 21:40 (212 files, 96 MB).");
+    h.says("Cleaned: 15 December, 09:10 (88 files, 14 MB).");
     h.press(Key::Escape);
     h.click("Undo");
     assert!(h.orders().contains(&Order::Undo(vec![5, 3])));
@@ -1369,22 +1448,48 @@ fn a_results_rows_have_their_icons() {
     assert!(RESULT_COLS[0].icon);
 }
 
-/// "Delete them now" that couldn't delete two files: they can be undone or deleted, and the line
-/// counts those two.
+/// "Delete them now" that couldn't delete two files: they can only be deleted, and the line counts
+/// those two.
 #[test]
 fn a_clean_that_could_not_delete_all_offers_the_rest() {
     let mut h = Harness::at(State::DeletedPartly);
     h.says("Cleaned: 403 files and 18 registry entries");
-    h.says("Not all of it could be deleted for good");
+    h.says("Not all of it could be deleted for good.");
     h.says("Deleting the 2 kept files frees about 1.0 MB.");
+    let flat = h.said().replace('\n', " ");
+    assert!(flat.contains(&words::only_deletable(files(2, 0))), "{flat}");
+    assert!(h.off("Undo"), "the engine refuses it");
     h.click("Delete for good now");
     h.says("Delete 2 kept files for good?");
+}
+
+/// The clean ends just as Stop is pressed again: Analyze is in its place then, and isn't started by
+/// that press. The result stays.
+#[test]
+fn a_late_press_of_stop_starts_no_analyze() {
+    let mut h = Harness::at(State::Cleaning);
+    let stop = h.button("Stop").and_then(|n| n.bounds()).expect("Stop");
+    h.click("Stop");
+    assert_eq!(h.st.clean.view, View::Done);
+    let analyze = h.button("Analyze").and_then(|n| n.bounds());
+    assert_eq!(analyze, Some(stop), "the same place");
+    h.click_at_once("Analyze");
+    assert_eq!(h.st.clean.view, View::Done);
+    assert!(matches!(h.st.custom.run, Run::Idle));
+    let tmp = tempfile::tempdir().unwrap();
+    h.st.custom = crate::cleaning::state::tests::custom(tmp.path());
+    h.read();
+    h.click_at_once("Analyze");
+    assert_eq!(h.st.clean.view, View::Analyze);
 }
 
 /// A new Analyze ends the last result: Back from Past cleans doesn't bring it up again.
 #[test]
 fn a_new_analyze_ends_the_last_result() {
     let mut h = Harness::at(State::Result);
+    // Of a made-up account: this PC isn't looked at.
+    let tmp = tempfile::tempdir().unwrap();
+    h.st.custom = crate::cleaning::state::tests::custom(tmp.path());
     h.click("Analyze");
     h.st.clean.act(Act::Past);
     h.settle();
@@ -1428,7 +1533,8 @@ fn damage_that_was_read_is_told_to_the_engine() {
         if close {
             h.st.clean.notice_closed(About::KeptList);
         } else {
-            h.st.clean.notice_asked(notice::Act::PastCleans);
+            h.st.clean
+                .notice_asked(notice::Act::PastCleans(About::KeptList));
         }
         assert_eq!(h.st.clean.for_bar(), [ForBar::Over(About::KeptList)]);
         let seen = h
@@ -1446,10 +1552,45 @@ fn an_order_for_the_clean_takes_its_notice_away() {
     let mut h = Harness::at(State::StartClean);
     h.st.clean.for_bar();
     h.st.clean.act(Act::Undo(vec![4]));
-    assert_eq!(h.st.clean.for_bar(), []);
     h.settle();
+    assert_eq!(h.st.clean.for_bar(), []);
     h.st.clean.act(Act::Undo(vec![5, 3]));
+    h.settle();
     assert_eq!(h.st.clean.for_bar(), [ForBar::Over(About::CutClean)]);
+}
+
+/// An undo that never started leaves the notice with its button: nothing of it is old.
+#[test]
+fn an_undo_that_never_started_keeps_its_notice() {
+    let mut h = Harness::at(State::StartClean);
+    h.st.clean.for_bar();
+    for (state, over) in [
+        (State::UndoFailed, vec![]),
+        (State::StartClean, vec![ForBar::Over(About::CutClean)]),
+    ] {
+        h.demo.borrow_mut().state = state;
+        h.st.clean.notice_asked(notice::Act::Undo(5));
+        h.settle();
+        assert_eq!(h.st.clean.for_bar(), over, "{state:?}");
+    }
+}
+
+/// A clean, an undo and a deletion are stopped before the window closes, and noted as closed by the
+/// person; the page says what it waits for. Asked again when that takes very long, it closes.
+#[test]
+fn the_window_waits_for_an_order_but_not_for_ever() {
+    for state in [State::Cleaning, State::PuttingBack, State::Deleting] {
+        let mut h = Harness::at(state);
+        h.demo.borrow_mut().late = true;
+        assert!(!h.st.clean.may_close(), "{state:?}");
+        assert!(h.orders().ends_with(&[Order::Closing, Order::Stop]));
+        h.settle();
+        h.says("Stopping, then Mister Cleaner closes...");
+        assert!(!h.st.clean.closes() && !h.st.clean.may_close());
+        assert!(h.orders().ends_with(&[Order::Closing, Order::Stop]));
+        h.st.clean.closing = Instant::now().checked_sub(CLOSING);
+        assert!(h.st.clean.closing.is_none() || h.st.clean.may_close());
+    }
 }
 
 /// A clean of registry entries only that was cut off can be undone from the bar.

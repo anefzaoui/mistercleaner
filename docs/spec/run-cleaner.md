@@ -9,7 +9,12 @@ No build people get can clean yet: there Run Cleaner is off and says so, and Pas
 shown. A development build shows each state below with made-up files when `MCL_CLEAN_DEMO` has its
 name. Deleting for good is behind one switch, `DELETING_FOR_GOOD` in
 `crates/app/src/cleaning/clean.rs`, off until a deletion has been through its own power cuts. Off, the
-page offers and mentions no deletion; `MCL_CLEAN_DELETES=1` shows a development build with it.
+page offers and mentions no deletion; `MCL_CLEAN_DELETES=1` shows a development build with it. "Put
+back anyway" has a switch of its own beside it, `PUT_BACK_ANYWAY`, off until the engine looks at each
+file again right before. The page takes both from there; only its tests and made-up states have more.
+
+A clean is always started by the person, in the window. Nothing cleans by itself, on a schedule or
+when Windows starts.
 
 ## Rules
 
@@ -29,6 +34,9 @@ page offers and mentions no deletion; `MCL_CLEAN_DELETES=1` shows a development 
 - What can't be undone asks every time, names the number of files, and isn't done by Enter alone.
 - No day or date says how long a clean can be undone, until the engine ends that time by the person's
   own setting.
+- A deletion that was begun on and failed can't be undone any more: such files are "couldn't be deleted
+  yet", never "still kept", and only "Delete for good now" is offered for them.
+- An undo of several cleans goes from the newest to the oldest, however the list is sorted.
 - One order at a time for the whole page. While one runs or a question is open the others are off, and
   a dim line beside Run Cleaner says why.
 - Every order has a number, and so has its answer. One that nobody waits for is dropped when it only
@@ -49,14 +57,17 @@ page offers and mentions no deletion; `MCL_CLEAN_DELETES=1` shows a development 
 one. Analyze is at x 330, Past cleans at x 461 once there is an earlier clean, Run Cleaner at x 877,
 which keeps its distance from the right edge. While something is under way Analyze's place has
 Cancel (nothing was changed yet) or Stop: a clean, an undo and a deletion each end after what they are
-at. Pressed, it is off and the first line says "Stopping..." until the answer is there. The others are
+at. Pressed, it is off and the first line says "Stopping..." until the answer is there. For half a
+second after it, Analyze in its place takes no press: it was meant for Stop. The others are
 off meanwhile, and the boxes in the list can't be ticked.
 
 ## The question
 
 The shared box (`crates/app/src/pages/dialog.rs`): 600 px wide, as high as its words, 480 px at
 most, 16 px from the window's edges in a small one. Then its words scroll; title and buttons stay.
-The window behind it is dimmed. It is closed in the same frame as its answer.
+The window behind it is dimmed. It is closed in the same frame as its answer. For half a second after
+it opens, or after its title or button has changed, no click presses anything in it: the second click of
+a double-click would answer what nobody has read.
 
 | Line | When |
 |---|---|
@@ -91,8 +102,8 @@ Tables start under them and are the shared one (`pages/table.rs`), rows 18 px hi
 | Result | `result`, `deleted`, `deleted-partly`, `stopped`, `broke`, `background-result` | what went, what stayed, how many files weren't looked at any more, Undo and (with the switch) "Delete for good now", then the items with their icons from the list and the reasons behind their names |
 | Files | `files` | each file, its size, what became of it, its folder |
 | Past cleans | `past`, `past-selected`, `past-registry` | date, files, size, registry entries and state of each. Undo and (with the switch) "Delete for good now" are always above the list, off until a clean that still keeps something is selected; then the line above says what deleting frees, or without it what is still kept |
-| The second question | `delete-kept`, with the switch | the number of files, and of cleans when there are several, what it frees, that it can't be undone |
-| Deleted for good | `delete-partly`, with the switch | how many are gone, and a line for each reason something is still kept |
+| The second question | `delete-kept`, with the switch | the number of files, and of cleans when there are several, the date and size of each clean, what it frees, that it can't be undone |
+| Deleted for good | `delete-partly`, with the switch | how many are gone, and a line for each reason something is still there, with whether it can be undone |
 | Putting back, deleting | `putting-back`, `deleting` (with the switch) | the bar, how many are done of all |
 | Stopped | `undo-stopped`, `delete-stopped` (with the switch) | what was done, and that the rest wasn't begun: it is still kept, and can be undone |
 | After an undo | `put-back`, `cut`, `cut-many` | how many are back, and a line for each reason a file stays kept |
@@ -111,7 +122,7 @@ A partly undone clean counts only what it still keeps: that is what a deletion n
 
 ## After a crash or a power cut
 
-The next start says it once in the [notice bar](notice-bar.md), above whatever section is open. It
+The next start of Mister Cleaner says it once in the [notice bar](notice-bar.md), above whatever section is open. It
 never opens a section by itself and never asks over the window.
 
 | Found | `MCL_CLEAN_DEMO` | Buttons beside Close |
@@ -119,13 +130,20 @@ never opens a section by itself and never asks over the window.
 | A clean was cut off: how many files and registry entries had been cleaned, and that they are still kept | `start-clean` | Undo, if there were any |
 | An undo was cut off: how many files and registry entries are back | `start-undo` | Go on |
 | A deletion for good was cut off, and is finished now | `start-deletion` | none |
+| A deletion for good was cut off with more to do: a start finishes only the part that was under way. How much is gone, and how much is still kept | `start-deletion-cut` | Past cleans |
 | The list of the kept files is damaged | `start-damage` | Past cleans |
 
 Files that aren't as Mister Cleaner left them are counted in a last sentence; they weren't touched.
 A button leads to Custom Clean. While something is under way there, or a question is open, also one
 that nobody sees from another section, the button is off, the notice says why, and Close still works.
 When the list of cleans couldn't be read it shows the list, which is asked for again, and the notice
-stays. An order for the same clean, wherever it came from, takes the notice away.
+stays. An order for the same clean, wherever it came from, takes the notice away once it was carried
+out; one that never started doesn't.
+
+The window can be closed at any time. A clean, an undo or a deletion is stopped first, the page says
+"Stopping, then Mister Cleaner closes...", and the window closes when it has ended. Closed again after
+ten seconds of that, it closes at once. What was cut off all the same, there or by signing out of
+Windows, is told as cut off "as Mister Cleaner was closed", never as a crash.
 
 A clean with "Delete them now" keeps everything until it is through and deletes only then. Cut off
 before that, it is told as any clean, and can be undone; cut off after, as a deletion.

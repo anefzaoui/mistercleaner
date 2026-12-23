@@ -99,12 +99,14 @@ pub enum State {
     StartUndo,
     /// A deletion that was, and is finished now.
     StartDeletion,
+    /// A deletion that was, with most of it still kept.
+    StartDeletionCut,
     /// The list of kept files is damaged.
     StartDamage,
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 41] = [
+    pub const ALL: [(&'static str, State); 42] = [
         ("question", State::Question),
         ("delete-now", State::DeleteNow),
         ("one", State::One),
@@ -145,6 +147,7 @@ impl State {
         ("start-clean", State::StartClean),
         ("start-undo", State::StartUndo),
         ("start-deletion", State::StartDeletion),
+        ("start-deletion-cut", State::StartDeletionCut),
         ("start-damage", State::StartDamage),
     ];
 
@@ -173,17 +176,33 @@ impl State {
                 3,
             ),
             State::StartDeletion => (
-                Cutoff::Deletion(Held {
-                    files: 40,
-                    bytes: 9 << 20,
-                    registry: 18,
-                }),
+                Cutoff::Deletion {
+                    clean: 2,
+                    gone: Held {
+                        files: 40,
+                        bytes: 9 << 20,
+                        registry: 18,
+                    },
+                    rest: Held::default(),
+                },
+                0,
+            ),
+            State::StartDeletionCut => (
+                Cutoff::Deletion {
+                    clean: 2,
+                    gone: files(768, 2_040 << 20),
+                    rest: files(1_236, 3_290 << 20),
+                },
                 0,
             ),
             State::StartDamage => (Cutoff::Damage, 0),
             _ => return None,
         };
-        Some(Found { what, unsure })
+        Some(Found {
+            what,
+            unsure,
+            closed: false,
+        })
     }
 
     /// The page with deleting for good, before builds have it: `MCL_CLEAN_DELETES=1`.
@@ -211,6 +230,7 @@ pub enum Order {
     Past,
     Files(Of),
     DamageSeen,
+    Closing,
 }
 
 #[derive(Clone, Debug)]
@@ -295,6 +315,12 @@ impl Demo {
         }
         if state == State::StartClean {
             past[0].registry = 18;
+        }
+        if state == State::StartDeletionCut {
+            past[3].state = PastState::PartlyDeleted {
+                kept: files(1_236, 3_290 << 20),
+                stuck: Held::default(),
+            };
         }
         Demo {
             state,
@@ -415,7 +441,10 @@ impl Demo {
                 state: match how {
                     How::Keep => PastState::Kept,
                     How::DeleteNow if self.state == State::DeletedPartly => {
-                        PastState::PartlyDeleted(files(2, 1 << 20))
+                        PastState::PartlyDeleted {
+                            kept: Held::default(),
+                            stuck: files(2, 1 << 20),
+                        }
                     }
                     How::DeleteNow => PastState::Deleted,
                 },
@@ -462,6 +491,12 @@ impl Demo {
         }
     }
 
+    /// Its earlier cleans are these.
+    #[cfg(test)]
+    pub fn set_past(&mut self, past: Vec<Past>) {
+        self.past = past;
+    }
+
     /// Lets waiting answer `n` through.
     #[cfg(test)]
     pub fn answer(&mut self, n: usize) {
@@ -477,6 +512,19 @@ fn files(files: u64, bytes: u64) -> Held {
         files,
         bytes,
         registry: 0,
+    }
+}
+
+/// What an undo leaves of a clean of which it didn't put `kept` back. What a deletion failed at isn't
+/// undone, as the engine refuses it.
+fn after_undo(p: &Past, kept: Held) -> PastState {
+    let stuck = super::words::stuck(p);
+    if stuck.any() {
+        PastState::PartlyDeleted { kept, stuck }
+    } else if kept.any() {
+        PastState::PartlyUndone(kept)
+    } else {
+        PastState::Undone
     }
 }
 
@@ -561,7 +609,10 @@ impl Cleaner for Demo {
                 self.tell(order, News::PutBack(back));
             }
             Some(Running::Delete(cleans)) => {
-                let (did, rest) = self.part(&cleans, 90, PastState::PartlyDeleted);
+                let (did, rest) = self.part(&cleans, 90, |kept| PastState::PartlyDeleted {
+                    kept,
+                    stuck: Held::default(),
+                });
                 let gone = Deleted {
                     files: did.files,
                     bytes: did.bytes,
@@ -593,11 +644,12 @@ impl Cleaner for Demo {
         if self.state == State::Unfinished {
             for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
                 let held = super::words::held(p);
-                p.state = PastState::PartlyUndone(Held {
+                let half = Held {
                     files: held.files.div_ceil(2),
                     bytes: held.bytes / 2,
                     registry: held.registry.div_ceil(2),
-                });
+                };
+                p.state = after_undo(p, half);
             }
             self.tell(order, News::Unfinished(Failed::NoRoom("C:".into())));
             return;
@@ -619,10 +671,8 @@ impl Cleaner for Demo {
             back.files += held.files - stay;
             back.registry += held.registry;
             back.cut.extend(cut(p.clean, half));
-            p.state = match stay {
-                0 => PastState::Undone,
-                n => PastState::PartlyUndone(files(n, 7 << 20)),
-            };
+            let kept = if stay == 0 { 0 } else { 7 << 20 };
+            p.state = after_undo(p, files(stay, kept));
             back.left = left;
         }
         self.tell(order, News::PutBack(back));
@@ -640,10 +690,8 @@ impl Cleaner for Demo {
                 && held.files > 0
             {
                 back.files += 1;
-                p.state = match held.files - 1 {
-                    0 => PastState::Undone,
-                    n => PastState::PartlyUndone(files(n, held.bytes)),
-                };
+                let n = held.files - 1;
+                p.state = after_undo(p, files(n, if n == 0 { 0 } else { held.bytes }));
             }
         }
         self.tell(order, News::PutBack(back));
@@ -662,12 +710,17 @@ impl Cleaner for Demo {
         }
         let mut gone = Deleted::default();
         for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
-            let mut held = super::words::held(p);
+            let mut held = super::words::deletable(p);
+            let again = super::words::stuck(p).any();
             p.state = PastState::Deleted;
-            if self.state == State::DeletePartly {
+            // The program has closed them when it is tried again.
+            if self.state == State::DeletePartly && !again {
                 held.files -= 2;
                 gone.left = vec![(NotDeleted::InUse, 2)];
-                p.state = PastState::PartlyDeleted(files(2, 1 << 20));
+                p.state = PastState::PartlyDeleted {
+                    kept: Held::default(),
+                    stuck: files(2, 1 << 20),
+                };
             }
             gone.files += held.files;
             gone.bytes += held.bytes;
@@ -699,6 +752,7 @@ impl Cleaner for Demo {
         let went = match self.past.iter().find(|p| p.clean == clean).map(|p| p.state) {
             Some(PastState::Deleted) => Fate::Deleted,
             Some(PastState::Undone) => Fate::Back,
+            Some(PastState::PartlyDeleted { stuck, .. }) if stuck.any() => Fate::Stuck,
             _ => Fate::Kept,
         };
         let temp = r"C:\Users\someone\AppData\Local\Temp";
@@ -731,6 +785,10 @@ impl Cleaner for Demo {
         self.tell(order, News::Files(all));
     }
 
+    fn closing(&mut self) {
+        self.orders.push(Order::Closing);
+    }
+
     fn damage_seen(&mut self) {
         self.orders.push(Order::DamageSeen);
     }
@@ -741,6 +799,50 @@ impl Cleaner for Demo {
 
     fn news(&mut self) -> Option<(u64, News)> {
         self.news.pop_front()
+    }
+}
+
+/// Shared with the test that looks at what it was ordered.
+#[cfg(test)]
+impl Cleaner for std::rc::Rc<std::cell::RefCell<Demo>> {
+    fn wake_with(&mut self, wake: Wake) {
+        (**self).borrow_mut().wake_with(wake);
+    }
+    fn look(&mut self, order: u64, items: Vec<Selected>) {
+        (**self).borrow_mut().look(order, items);
+    }
+    fn clean(&mut self, order: u64, look: u64, how: How) {
+        (**self).borrow_mut().clean(order, look, how);
+    }
+    fn stop(&mut self, order: u64) {
+        (**self).borrow_mut().stop(order);
+    }
+    fn undo(&mut self, order: u64, cleans: Vec<u64>) {
+        (**self).borrow_mut().undo(order, cleans);
+    }
+    fn put_back_anyway(&mut self, order: u64, files: Vec<CutFile>) {
+        (**self).borrow_mut().put_back_anyway(order, files);
+    }
+    fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>) {
+        (**self).borrow_mut().delete_for_good(order, cleans);
+    }
+    fn ask_past(&mut self, order: u64) {
+        (**self).borrow_mut().ask_past(order);
+    }
+    fn ask_files(&mut self, order: u64, of: Of) {
+        (**self).borrow_mut().ask_files(order, of);
+    }
+    fn closing(&mut self) {
+        (**self).borrow_mut().closing();
+    }
+    fn damage_seen(&mut self) {
+        (**self).borrow_mut().damage_seen();
+    }
+    fn progress(&self) -> Option<Progress> {
+        (**self).borrow().progress()
+    }
+    fn news(&mut self) -> Option<(u64, News)> {
+        (**self).borrow_mut().news()
     }
 }
 

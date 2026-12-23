@@ -21,6 +21,9 @@ struct Counting {
 }
 
 impl Cleaner for Counting {
+    fn closing(&mut self) {
+        self.demo.closing();
+    }
     fn wake_with(&mut self, wake: crate::cleaning::Wake) {
         self.demo.wake_with(wake);
     }
@@ -101,7 +104,7 @@ impl Harness {
             custom_started: true,
             ..PageState::default()
         };
-        st.clean = Clean::with(Box::new(cleaner), deletes);
+        st.clean = Clean::with(Box::new(cleaner)).offering(deletes);
         // The applications are found, and none is there: this PC isn't searched.
         st.custom.found(Vec::new());
         st.clean.look(Vec::new());
@@ -120,8 +123,20 @@ impl Harness {
     }
 
     fn frame(&mut self, events: Vec<Event>) {
+        self.frame_at(None, events);
+    }
+
+    /// As long as a person takes to read what is new: the question takes no click before.
+    fn read(&mut self) {
+        let now = self.ctx.input(|i| i.time);
+        self.frame_at(Some(now + 1.0), vec![]);
+        self.frame(vec![]);
+    }
+
+    fn frame_at(&mut self, time: Option<f64>, events: Vec<Event>) {
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            time,
             events,
             ..Default::default()
         };
@@ -157,6 +172,7 @@ impl Harness {
     }
 
     fn click(&mut self, pos: Pos2) {
+        self.read();
         for pressed in [true, false] {
             self.frame(vec![
                 Event::PointerMoved(pos),

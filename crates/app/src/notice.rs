@@ -55,7 +55,8 @@ pub enum Act {
     /// Undo this clean, from the start or where an undo of it was cut off.
     Undo(u64),
     GoOn(u64),
-    PastCleans,
+    /// Shows the earlier cleans; the notice was about this.
+    PastCleans(About),
 }
 
 impl Act {
@@ -65,7 +66,7 @@ impl Act {
             Act::SaveAgain => "Try again",
             Act::Undo(_) => "Undo",
             Act::GoOn(_) => "Go on",
-            Act::PastCleans => "Past cleans",
+            Act::PastCleans(_) => "Past cleans",
         }
     }
 }
