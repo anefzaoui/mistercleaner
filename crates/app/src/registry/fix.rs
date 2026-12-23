@@ -11,7 +11,7 @@
 #[cfg(any(test, debug_assertions, feature = "dev"))]
 pub mod demo;
 #[cfg(test)]
-mod work;
+pub mod work;
 
 use mcl_registry::{Check, Entry, Finding, Pc};
 

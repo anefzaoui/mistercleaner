@@ -20,6 +20,7 @@ mod apps;
 mod browser_files;
 mod cancel;
 mod engine;
+mod fix;
 mod helper;
 mod start;
 mod take;

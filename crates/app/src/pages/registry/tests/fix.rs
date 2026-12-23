@@ -417,7 +417,7 @@ fn an_undone_fix_isnt_undone_again() {
     page.press("2 December, 08:15");
     page.press("Undo");
     page.settle();
-    assert!(!page.says("are back"));
+    assert!(!page.has("are back"));
     page.press("2 December, 08:15");
     page.key(Key::Enter);
     page.settle();
