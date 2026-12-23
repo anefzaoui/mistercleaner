@@ -1767,8 +1767,8 @@ fn more_rights_than_the_accounts_other_programs() {
     match super::super::is_elevated() {
         Some(false) => assert!(!now),
         Some(true) if !super::super::one_token() => assert!(now),
-        // Which one is right is this computer's own setting.
-        other => println!("not checked for this process: elevated {other:?}, one token, {now}"),
+        Some(true) => assert_eq!(now, !super::super::admin_without_split_token()),
+        None => assert!(now),
     }
 }
 
