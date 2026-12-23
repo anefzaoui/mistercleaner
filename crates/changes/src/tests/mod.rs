@@ -17,6 +17,7 @@ mod batch;
 mod crash;
 mod cuts;
 mod damage;
+mod freed;
 mod guard;
 mod holding;
 mod keys;
