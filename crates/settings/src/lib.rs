@@ -50,7 +50,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 pub use file::GENERATION_EVERY;
-pub use settings::{MOST_TICKS, Settings};
+pub use settings::{MOST_TICKS, NoTicks, Settings};
 
 /// A JSON object, as a file holds it before it is read into its type.
 pub type Object = serde_json::Map<String, serde_json::Value>;
@@ -109,6 +109,18 @@ pub enum Source {
     Partly { path: PathBuf, why: Unfit },
     /// The defaults: no file nor backup that reads.
     Defaults,
+}
+
+impl Source {
+    /// Whether the values are an earlier copy's, not those of the file at `path` itself: what was
+    /// changed since is not in them.
+    pub fn is_earlier(&self, path: &Path) -> bool {
+        match self {
+            Source::File | Source::Defaults => false,
+            Source::Backup(_) => true,
+            Source::Partly { path: from, .. } => from != path,
+        }
+    }
 }
 
 /// Why a file that isn't damaged doesn't fit ([`Source::Partly`]).
@@ -288,6 +300,11 @@ impl<T: Document> Store<T> {
     /// The values of the file in `dir`, or of its newest backup that reads, for a copy that may
     /// not change that folder: nothing is written, renamed or set aside. `None` when none reads.
     pub fn look(dir: &Path) -> Option<T> {
+        Store::look_where(dir).map(|(value, _)| value)
+    }
+
+    /// [`Store::look`], and where the values came from.
+    pub fn look_where(dir: &Path) -> Option<(T, Source)> {
         file::look(&dir.join(T::FILE))
     }
 

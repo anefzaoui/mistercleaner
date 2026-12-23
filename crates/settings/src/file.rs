@@ -323,11 +323,11 @@ pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
 
 /// The values of the file at `p`, or of its newest backup that isn't damaged; what can be read of
 /// one that doesn't fit. Nothing is changed ([`crate::Store::look`]).
-pub(crate) fn look<T: Document>(p: &Path) -> Option<T> {
+pub(crate) fn look<T: Document>(p: &Path) -> Option<(T, Source)> {
     match read_retrying(p, READ_RETRY).map(|bytes| read::<T>(&bytes)) {
-        Ok(Read::Fits(value)) => Some(value),
-        Ok(Read::Unfit(object, _)) => Some(fitting(object)),
-        Ok(Read::Damaged) | Err(_) => newest_generation(p).map(|(value, _)| value),
+        Ok(Read::Fits(value)) => Some((value, Source::File)),
+        Ok(Read::Unfit(object, why)) => Some(partly(object, p, why)),
+        Ok(Read::Damaged) | Err(_) => newest_generation(p),
     }
 }
 
