@@ -80,3 +80,21 @@ fn what_is_undone_is_still_undone_after_a_power_cut() {
     }
 }
 
+#[test]
+fn a_power_cut_between_the_write_and_the_flush_leaves_the_undo_to_do() {
+    for change in kinds() {
+        let env = with_key();
+        let before = env.fake.snapshot();
+        let engine = made(&env, &change);
+        env.fake.crash_before(Op::FlushKey);
+        undo_dying(engine);
+        env.fake.power_cut();
+        let (mut engine, recovery) = env.reopen();
+        assert_eq!(recovery.found, vec![(1, 1, Found::NotUndone)]);
+        engine
+            .undo_change(1, 1, UndoOptions::default())
+            .expect("undone");
+        assert_eq!(env.fake.snapshot(), before, "{change:?}");
+    }
+}
+
