@@ -140,6 +140,59 @@ impl World {
     }
 }
 
+/// A key another program wrote into stays, whether that was after the preview or after its backup
+/// was saved; untouched, it goes.
+#[test]
+fn a_key_another_program_wrote_into_stays() {
+    let w = World::new();
+    let (first, tree) = (w.key.child("first"), w.key.child("tree"));
+    let mut sys = Win32System::new();
+    sys.reg_set_value(&tree.child("sub"), "deep", &value(4, &[1, 0, 0, 0]))
+        .unwrap();
+    let changes = |n: u8| {
+        vec![
+            Change::SetValue {
+                key: first.clone(),
+                name: "v".to_owned(),
+                value: value(4, &[n, 0, 0, 0]),
+            },
+            Change::DeleteKey { key: tree.clone() },
+        ]
+    };
+    let mut engine = Engine::open(w.system(), w.config())
+        .expect("engine opens")
+        .0;
+    // After the preview: a value two keys down.
+    let preview = engine.preview("Test", changes(1));
+    sys.reg_set_value(&tree.child("sub"), "deep", &value(4, &[2, 0, 0, 0]))
+        .unwrap();
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1], "{report:?}");
+    // After its backup, as the change before it is made: a new value.
+    let preview = engine.preview("Test", changes(2));
+    let theirs = tree.clone();
+    engine.system_mut().hook = Some(Box::new(move |what: &str, _: &Path| {
+        if what == "reg_set_value" {
+            Win32System::new()
+                .reg_set_value(&theirs, "new", &value(4, &[3, 0, 0, 0]))
+                .unwrap();
+        }
+    }));
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    engine.system_mut().hook = None;
+    assert_eq!(report.done, vec![1], "{report:?}");
+    assert!(sys.reg_value(&tree, "new").unwrap().is_some());
+    // Nobody writes: it goes, and comes back whole.
+    let before = w.state();
+    let preview = engine.preview("Test", changes(3));
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1, 2], "{report:?}");
+    assert!(sys.reg_key(&tree).unwrap().is_none());
+    let undo = engine.undo_batch(3, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(w.state(), before);
+}
+
 /// `tree` with its values and subkeys in name order, all the way down.
 fn sorted(mut tree: RegTree) -> RegTree {
     tree.values.sort_by_key(|v| v.name.to_lowercase());
