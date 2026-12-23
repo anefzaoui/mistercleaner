@@ -117,6 +117,13 @@ pub fn to_start() -> Result<PathBuf, String> {
     }
 }
 
+/// The path to start this program by through Windows' prompt for administrator rights: only while
+/// its file is held, and is the one that runs, else a prompt could name another program. Else why
+/// not. The folder isn't asked about: whether to trust it is the person's answer.
+pub fn held_program() -> Result<PathBuf, String> {
+    held().map(|held| held.path.clone())
+}
+
 /// What decides whether a helper is started.
 struct State<'a> {
     /// Elevated, or Windows doesn't say.

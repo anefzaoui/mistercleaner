@@ -30,11 +30,11 @@ use windows_sys::Win32::System::Threading::{
 };
 
 /// Everything for the Administrators, who own it, and the system; nothing for anyone else.
-pub(super) const ADMINS_ONLY: &str = "O:BAD:P(A;;GA;;;BA)(A;;GA;;;SY)";
+pub(in crate::win32) const ADMINS_ONLY: &str = "O:BAD:P(A;;GA;;;BA)(A;;GA;;;SY)";
 
 /// A helper started.
-pub(super) struct Started {
-    pub(super) process: OwnedHandle,
+pub(in crate::win32) struct Started {
+    pub(in crate::win32) process: OwnedHandle,
     /// Its standard input.
     pub(super) input: std::fs::File,
     /// What it says.
@@ -73,7 +73,11 @@ pub(super) fn piped(mut command: Command) -> io::Result<Started> {
 
 /// [`piped`], `exe` (a full path) with `args`, its process and first thread made with `rule`
 /// (SDDL), which `Command` has no way to say. With that thread.
-pub(super) fn ruled(exe: &Path, args: &[&str], rule: &str) -> io::Result<(Started, OwnedHandle)> {
+pub(in crate::win32) fn ruled(
+    exe: &Path,
+    args: &[&str],
+    rule: &str,
+) -> io::Result<(Started, OwnedHandle)> {
     let rule = super::super::Descriptor::of(rule)?;
     // Neither handle is the child's to pass on.
     let security = SECURITY_ATTRIBUTES {

@@ -40,7 +40,7 @@ use mcl_changes::{
 };
 
 mod cancel;
-mod start;
+pub(super) mod start;
 
 /// Windows' error `code` (a Win32 error) as the engine's error; `what` says, for the person,
 /// what was being done.
