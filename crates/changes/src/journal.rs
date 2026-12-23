@@ -522,7 +522,7 @@ impl Journal {
         if read.good == 0 {
             let header = Record::Header { format: FORMAT };
             journal
-                .append_all(&[header.clone()], false)
+                .append_all(std::slice::from_ref(&header), false)
                 .map_err(|e| e.error)?;
             each(header);
         }

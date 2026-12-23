@@ -1065,6 +1065,7 @@ fn an_unknown_change_with_nothing_held_doesnt_keep_the_rest() {
         .expect("purge");
     assert_eq!(purge.kept, vec![], "{purge:?}");
     assert_eq!(purge.purged.len(), 3);
-    assert_eq!(engine.compact().expect("compact"), 1);
+    engine.compact().expect("compact");
+    assert!(engine.batch(1).expect("batch").steps.is_empty());
     assert!(!exists(&env, &held(&env, 1)));
 }

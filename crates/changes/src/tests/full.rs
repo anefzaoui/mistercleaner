@@ -137,7 +137,7 @@ fn a_clean_on_a_full_drive_begins_nothing() {
 #[test]
 fn a_drive_that_gets_full_ends_the_clean_between_two_chunks() {
     let env = Env::new();
-    let changes = cleaning(&env, CHUNK + 10);
+    let changes = cleaning(&env, 2 * CHUNK);
     let mut engine = env.open();
     let preview = engine.preview("Test", changes);
     env.fake
@@ -150,7 +150,7 @@ fn a_drive_that_gets_full_ends_the_clean_between_two_chunks() {
     };
     assert_eq!(*at as usize, CHUNK + 1);
     assert!(error.contains("the drive is full"), "{error}");
-    assert!((CHUNK + 1..=CHUNK + 10).all(|n| exists(&env, &file(n))));
+    assert!((CHUNK + 1..=2 * CHUNK).all(|n| exists(&env, &file(n))));
     let undo = engine.undo_batch(1, UndoOptions::default());
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
     assert!((1..=CHUNK).all(|n| exists(&env, &file(n))));
