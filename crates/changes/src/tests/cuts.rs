@@ -355,3 +355,36 @@ fn a_cut_inside_a_removal_is_told_right() {
         check(&env, &before, "half removed");
     }
 }
+
+/// The look itself: what no cut explains stops it.
+#[test]
+fn a_leftover_no_cut_explains_is_noticed() {
+    let looked = |damage: &dyn Fn(&Env)| {
+        let (env, changes) = world(Kind::Keys);
+        let before = now(&env);
+        let mut engine = env.open();
+        step(&mut engine, &changes, 0);
+        step(&mut engine, &changes, 1);
+        drop(engine);
+        damage(&env);
+        catch_unwind(AssertUnwindSafe(|| check(&env, &before, "damage"))).is_ok()
+    };
+    assert!(looked(&|_| {}));
+    let bytes = |env: &Env| fs::read(copy_path(env, (1, 1), "json")).expect("a copy");
+    // A copy no line tells of, in a batch that came to its end.
+    assert!(!looked(&|env| fs::write(
+        copy_path(env, (1, 9), "json"),
+        bytes(env)
+    )
+    .expect("copy")));
+    // A folder of a batch no line tells of.
+    assert!(!looked(&|env| {
+        let copy = copy_path(env, (7, 1), "json");
+        fs::create_dir_all(copy.parent().expect("a folder")).expect("folder");
+        fs::write(copy, bytes(env)).expect("copy");
+    }));
+    // A key that is gone behind its "undone".
+    assert!(!looked(&|env| {
+        env.fake.clone().reg_delete_key(&key(1)).expect("goes");
+    }));
+}
