@@ -206,3 +206,14 @@ fn zeros_beside_a_copy_that_cant_be_read_are_damage() {
         ));
     }
 }
+
+/// Another program may have changed the key since: that doesn't lock the journal.
+#[test]
+fn zeros_beside_a_changed_key_open() {
+    let env = cut_while_saving();
+    env.fake.put_value(&key(2), "number", RegValue::dword(9));
+    let mut all = fs::read(env.dir().join(FILE)).expect("journal");
+    all.extend([0; 700]);
+    fs::write(env.dir().join(FILE), &all).expect("journal");
+    assert_eq!(names(&env.reopen().0), ["2.key.json"]);
+}
