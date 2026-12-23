@@ -592,7 +592,13 @@ directory) without following a link, so a junction swapped in anywhere on the wa
 rather than entered; every change is then made through the handle that was checked against the
 engine's file id (id, volume, final path, hard links): a move is a rename by handle into a
 destination reached the same way, a purge lists and deletes by handle, deepest first, links as
-links. A file to clean is opened with no sharing at all, for deletion, reading and writing (neither is
+links. While a chunk's changes are checked and made, the folders its files are in, and each folder above
+them, stay open (`crates/app/src/win32/changes/kept.rs`, `System::keep_folders`), so the path isn't walked
+again for each question. They are open to be listed and not shared for deletion, so nobody can rename,
+delete or swap one meanwhile; each is asked by its handle, every time a file is reached through it,
+whether it has been made a link; and nothing is remembered of a file. A folder that can't be opened that way is
+walked as before. All are closed when the chunk ends or stops, and before a folder itself is moved or
+deleted. A file to clean is opened with no sharing at all, for deletion, reading and writing (neither is
 done; asking for it finds a running program and a loaded library too), in
 `crates/app/src/win32/changes/take.rs`; there too is what tells a file kept in the cloud: its marks, its
 folder's own list (opening some of them would fetch them) and Windows' word on synced folders, asked
