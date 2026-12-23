@@ -310,7 +310,7 @@ impl Reader for FakePc {
         match self.look(path) {
             Look::File => {}
             Look::Unknown | Look::Online => return Contents::Unread,
-            Look::Nothing | Look::Dir | Look::Link(_) => return Contents::NoFile,
+            Look::Nothing | Look::Dir | Look::Volume | Look::Link(_) => return Contents::NoFile,
         }
         self.opened.borrow_mut().push(path.to_path_buf());
         match self.bytes.get(&opens(path)) {
