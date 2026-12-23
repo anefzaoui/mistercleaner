@@ -59,6 +59,14 @@ pub enum Row {
     },
 }
 
+impl Row {
+    /// Whether something does this item's job ([`page::built`]); never for a heading. One that
+    /// isn't built can't be ticked: the page says so, and a tick saved for it waits.
+    pub fn built(&self) -> bool {
+        matches!(self, Row::Item { id, defs, .. } if page::built(defs, page::own_code(id)))
+    }
+}
+
 /// The applications' headings in the order the tab shows them, after the browsers.
 const HEADINGS: &[&str] = &[
     "Applications",
@@ -686,15 +694,15 @@ mod tests {
         assert!(bytes * 2 < mcl_settings::carry::MOST, "{bytes} bytes");
     }
 
-    /// An item of the page that does nothing yet: a tick it got doesn't count once our own code, or
-    /// a definition, does its job.
+    /// An item of the page that does nothing yet: once our own code, or a definition, does its job,
+    /// its mark is another, so a tick it got is told from one given to what it does.
     #[test]
     fn a_tick_on_what_does_nothing_yet_is_not_for_what_it_does_later() {
         let rows = page_rows(page::PAGE_ITEMS, Tab::Windows, None);
         let defs = &mcl_cleaners::definitions().items;
         let nothing = rows
             .iter()
-            .filter(|r| matches!(r, Row::Item { defs, .. } if defs.is_empty()));
+            .filter(|r| matches!(r, Row::Item { .. }) && !r.built());
         let mut met = 0;
         for row in nothing {
             let today = mark(row, defs);
@@ -852,6 +860,29 @@ mod tests {
             ]
         );
         let starts = crate::cleaning::ticks::Ticks::default().starts(&rows, &|_| unreachable!());
-        assert_eq!(starts.iter().filter(|on| **on).count(), 4);
+        // DNS Cache isn't built yet: it starts ticked once it is.
+        assert_eq!(starts.iter().filter(|on| **on).count(), 3);
+    }
+
+    /// An item is built when a definition or code of ours does its job, whichever tab it is on;
+    /// today no code of ours does any, so the others are the page's items without a definition.
+    #[test]
+    fn an_item_is_built_when_something_does_its_job() {
+        assert!(page::built(&["a definition"], None));
+        assert!(page::built::<&str>(&[], Some("deletes them")));
+        assert!(!page::built::<&str>(&[], None));
+        let mut unbuilt = 0;
+        for tab in [Tab::Windows, Tab::Applications] {
+            for row in page_rows(page::PAGE_ITEMS, tab, None) {
+                let Row::Item { id, defs, .. } = &row else {
+                    assert!(!row.built(), "a heading");
+                    continue;
+                };
+                let has = !defs.is_empty() || page::OWN_CODE.iter().any(|(own, _)| own == id);
+                assert_eq!(row.built(), has, "{id}");
+                unbuilt += usize::from(!has);
+            }
+        }
+        assert!(unbuilt > 0, "nothing left to say it of: this test can go");
     }
 }
