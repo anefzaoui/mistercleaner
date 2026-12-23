@@ -558,6 +558,14 @@ fn firefoxs_folder_under_local_asks_the_lock_file_under_roaming() {
 }
 
 #[test]
+fn a_local_folder_moved_elsewhere_keeps_firefoxs_protection() {
+    // No folder above it is named `Local` or `Roaming`: which lock file counts can't be told.
+    let db = r"Moved\Mozilla\Firefox\Profiles\x\a.sqlite";
+    let p = Place::new(&[&format!("{db}=sqlite")]);
+    assert_eq!(p.told(&[db]), [format!("stay {db}: BrowserUnknown")]);
+}
+
+#[test]
 fn an_accounts_folder_below_profiles_is_no_firefox_profile() {
     // A PC whose accounts live in `D:\Profiles\<name>` instead of `C:\Users\<name>`.
     let app = r"Profiles\someone\AppData\Local\App\a.db";
