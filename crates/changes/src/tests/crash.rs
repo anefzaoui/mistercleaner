@@ -514,3 +514,114 @@ fn a_copy_that_isnt_whole_brings_nothing_back() {
     );
     assert_eq!(env.fake.file(&log).map(|f| f.size), Some(0));
 }
+
+/// What a start says of the second key, whose first copy says `x = 1`, and what is in the key after a
+/// plain undo of the whole batch.
+fn second_key_after(scene: impl FnOnce(&Env, &RegKey, Engine<FakeSystem>, Preview)) {
+    let env = Env::new();
+    let (first, second) = (hkcu(r"Software\First"), hkcu(r"Software\Second"));
+    for key in [&first, &second] {
+        env.fake.put_value(key, "x", RegValue::dword(1));
+        env.fake
+            .put_value(&key.child("Sub"), "y", RegValue::sz("one"));
+        env.fake
+            .put_value(&key.child("Tail"), "z", RegValue::sz("two"));
+    }
+    let engine = env.open();
+    let changes = [&first, &second].map(|key| Change::DeleteKey { key: key.clone() });
+    let preview = engine.preview("Test", changes.to_vec());
+    scene(&env, &second, engine, preview);
+    let theirs = env.fake.export(&second);
+
+    let (mut engine, recovery) = env.reopen();
+    assert!(
+        matches!(recovery.found.last(), Some((1, 2, Found::Unknown(_)))),
+        "{:?}",
+        recovery.found
+    );
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(
+        matches!(undo.failed[..], [(1, 2, UndoError::Drifted(_))]),
+        "{undo:?}"
+    );
+    assert!(env.fake.key_exists(&first), "the other one comes back");
+    assert_eq!(env.fake.export(&second), theirs, "written over");
+    // The person says that it may go.
+    engine
+        .undo_change(1, 2, UndoOptions { force: true })
+        .expect("undone");
+    assert_eq!(env.fake.value(&second, "x"), Some(RegValue::dword(1)));
+}
+
+/// The cut came before the key was touched, and its program wrote into it later: nothing of it was
+/// removed, so what is there is newer than the copy.
+#[test]
+fn a_key_its_program_changed_after_the_cut_is_asked_about() {
+    second_key_after(|env, second, engine, preview| {
+        env.fake.crash_before(Op::DeleteKey);
+        run_crashing(engine, &preview);
+        env.fake.put_value(second, "x", RegValue::dword(2));
+    });
+    // In a subkey, and a new subkey, with all the copy has still there.
+    second_key_after(|env, second, engine, preview| {
+        env.fake.crash_before(Op::DeleteKey);
+        run_crashing(engine, &preview);
+        env.fake
+            .put_value(&second.child("Sub"), "y", RegValue::sz("newer"));
+    });
+    second_key_after(|env, second, engine, preview| {
+        env.fake.crash_before(Op::DeleteKey);
+        run_crashing(engine, &preview);
+        env.fake
+            .put_value(&second.child("New"), "n", RegValue::dword(2));
+    });
+}
+
+/// The key went, the cut came before its line, and its program made it again since.
+#[test]
+fn a_key_its_program_made_again_after_the_cut_is_asked_about() {
+    second_key_after(|env, second, engine, preview| {
+        // The restore point, the first key, the second.
+        env.fake.crash_after(2);
+        run_crashing(engine, &preview);
+        assert!(!env.fake.key_exists(second));
+        env.fake.put_value(second, "x", RegValue::dword(2));
+    });
+}
+
+/// Really half removed, and written into since: before the start looks, or between that and the undo.
+#[test]
+fn a_half_removed_key_written_into_since_is_asked_about() {
+    for early in [true, false] {
+        let env = Env::new();
+        let key = hkcu(r"Software\Half");
+        env.fake.put_value(&key, "x", RegValue::dword(1));
+        for sub in ["One", "Two"] {
+            env.fake
+                .put_value(&key.child(sub), "y", RegValue::sz("one"));
+        }
+        let engine = env.open();
+        let preview = engine.preview("Test", vec![Change::DeleteKey { key: key.clone() }]);
+        env.fake.crash_key_delete_partway();
+        run_crashing(engine, &preview);
+        let write = || env.fake.put_value(&key, "x", RegValue::dword(2));
+        if early {
+            write();
+        }
+        let (mut engine, recovery) = env.reopen();
+        match &recovery.found[..] {
+            [(1, 1, Found::Unknown(_))] if early => {}
+            [(1, 1, Found::Partial)] if !early => {}
+            other => panic!("{other:?}"),
+        }
+        if !early {
+            write();
+        }
+        let undo = engine.undo_batch(1, UndoOptions::default());
+        assert!(
+            matches!(undo.failed[..], [(1, 1, UndoError::Drifted(_))]),
+            "{undo:?}"
+        );
+        assert_eq!(env.fake.value(&key, "x"), Some(RegValue::dword(2)));
+    }
+}

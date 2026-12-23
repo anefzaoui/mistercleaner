@@ -149,6 +149,41 @@ fn an_undo_that_cant_reach_the_disk_isnt_undone_and_can_be_tried_again() {
     assert_eq!(status(&engine), Status::Done);
 }
 
+/// Also of a value: set, removed, or made in a new key. No cut brings back what was called done.
+#[test]
+fn what_is_done_is_still_done_after_a_power_cut() {
+    for change in kinds() {
+        let env = with_key();
+        let mut engine = env.open();
+        let report = run(&mut engine, vec![change.clone()]);
+        assert_eq!(report.done, vec![1], "{report:?}");
+        let made = env.fake.snapshot();
+        drop(engine);
+        env.fake.power_cut();
+        assert_eq!(status(&env.open()), Status::Done);
+        assert_eq!(env.fake.snapshot(), made, "{change:?}");
+
+        // The same when the program dies before the line, and its next start settles it.
+        let env = with_key();
+        let engine = env.open();
+        let preview = engine.preview("Test", vec![change.clone()]);
+        // The restore point, then the change.
+        env.fake.crash_after(1);
+        run_crashing(engine, &preview);
+        let (engine, recovery) = env.reopen();
+        assert_eq!(recovery.found, vec![(1, 1, Found::Applied)]);
+        let made = env.fake.snapshot();
+        drop(engine);
+        env.fake.power_cut();
+        assert_eq!(status(&env.open()), Status::Done);
+        assert_eq!(
+            env.fake.snapshot(),
+            made,
+            "settled by the start: {change:?}"
+        );
+    }
+}
+
 /// Its saved copy and its line are on the disk before the key goes, and it is gone from the disk
 /// before it says so: no cut leaves half a key behind a "done".
 #[test]
