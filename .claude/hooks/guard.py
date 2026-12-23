@@ -104,6 +104,8 @@ PS_ALIASES = {
 PS_DELETERS = {"rm", "rmdir", "del", "erase", "rd", "ri", "remove-item"}
 DELETERS = PS_DELETERS | {"unlink", "shred"}
 SEARCHERS = {"grep", "egrep", "fgrep", "rg", "sed", "awk", "gawk", "select-string", "sls"}
+# Their options whose next word is a pattern or a number, never a file they read.
+SEARCH_VALUED = re.compile(r"^(-[a-zA-Z]*e|-[ABCgm]|--(regexp|exclude|exclude-dir|include|glob|iglob))$")
 READERS = SEARCHERS | {
     "cat", "type", "get-content", "gc", "head", "tail", "less", "more", "bat", "strings", "xxd", "od",
     "base64", "source", ".", "cp", "copy", "copy-item", "scp", "curl", "nl", "sort", "uniq", "diff"}
@@ -1033,7 +1035,8 @@ def judge_commands(text, cfg, cwd, ps, allow):
             check_delete(c, cfg, cwd, allow, refuse, ps)
 
         if name in READERS or name in DELETERS:
-            files = [a for a in args if not a.startswith("-")]
+            files = [a for j, a in enumerate(args) if not a.startswith("-") and not (
+                name in SEARCHERS and j and SEARCH_VALUED.match(args[j - 1]))]
             if name in ("select-string", "sls"):
                 files = [p for param, p in file_args(c, True) if param] + \
                     [p for param, p in file_args(c, True) if not param][1:]
