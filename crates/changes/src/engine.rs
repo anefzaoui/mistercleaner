@@ -2549,10 +2549,10 @@ impl<S: System> Engine<S> {
                         }
                     }
                 };
-                let time = self.now();
                 match result {
-                    Ok(()) => after.push(Record::Undone { batch, seq, time }),
+                    Ok(()) => undone.push(i),
                     Err(e) => {
+            let mut undone = Vec::new();
                         let log = match &e {
                             UndoError::System(e) => e.log_form(),
                             _ => "refused".to_owned(),
@@ -2585,6 +2585,7 @@ impl<S: System> Engine<S> {
                     report.failed.push((batch, seq, e));
                 }
             }
+                        let time = self.now();
         }
         tracing::info!(
             undone = report.undone.len(),
@@ -2601,6 +2602,31 @@ impl<S: System> Engine<S> {
         step: &Step,
         tree: Option<&RegTree>,
         checked: &Checked,
+            // On the disk before "undone" is, also what was found as it was before: a power cut
+            // would take it back, and no later undo or purge would know. All after the last write,
+            // since one flush writes every key of a hive.
+            for i in undone {
+                let (batch, seq) = chunk[i];
+                let flushed = self.flush_registry((batch, seq));
+                let time = self.now();
+                after.push(match flushed {
+                    Ok(()) => Record::Undone { batch, seq, time },
+                    Err(e) => {
+                        tracing::warn!(batch, seq, error = %e.log_form(), "undo not on the disk");
+                        let error = e.to_string();
+                        results[i] = Some(UndoError::System(e));
+                        // It stands, with its saved copy: the next undo finds it as it was before
+                        // and flushes again.
+                        Record::UndoFailed {
+                            batch,
+                            seq,
+                            time,
+                            error,
+                            partial: false,
+                        }
+                    }
+                });
+            }
     ) -> SysResult<()> {
         let old_value = match &step.old {
             State::Value(v) => v.clone(),
