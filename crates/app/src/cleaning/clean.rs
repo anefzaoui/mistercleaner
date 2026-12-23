@@ -21,6 +21,8 @@ pub const DELETING_FOR_GOOD: bool = false;
 /// last has been answered.
 pub trait Cleaner {
     /// Looks at what cleaning `items` would do: nothing is changed, and no program is touched.
+    /// Which programs run is asked once: what the plan leaves for one and what [`Looked::of`] is
+    /// given are the same list, or files would go that neither the number nor "You lose" has.
     /// Again with the same items, it looks anew.
     fn look(&mut self, order: u64, items: Vec<Selected>);
     /// Cleans what the look under this number told ([`Looked`]), the one the person said yes to,
@@ -369,7 +371,8 @@ pub struct Planned {
 impl Looked {
     /// Adds the items up. This is the only way to a number and to "You lose", so both are told
     /// from the same plan: an item of a program that is open has no part in either (its files
-    /// are left), and one that nothing goes from takes nothing from the person.
+    /// are left), and one that nothing goes from takes nothing from the person. `open`: the list
+    /// the plan was made with, not a newer one.
     pub fn of(items: Vec<Planned>, open: Vec<OpenProgram>) -> Looked {
         let mut looked = Looked {
             open,
