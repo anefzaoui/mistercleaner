@@ -608,6 +608,14 @@ mod tests {
             println!("the person's options: {:?}", persons_settings());
         }
         let mut prefs = options(&instance);
+        #[cfg(windows)]
+        if let (Some(reports), Some(data)) = (std::env::var_os(REPORTS), &data) {
+            let started = match reports == *"off" {
+                true => Err("a made-up reason".to_owned()),
+                false => Ok(()),
+            };
+            tell_crash_reports(&mut prefs.bar, data, &started, !instance.denied());
+        }
         let _inbox = instance.serve();
         tell_cut_short();
         let (report, crashed) = within("the crash reports", || {
@@ -639,6 +647,11 @@ mod tests {
     /// Set for [`a_start_with_settings`]: the folder's rules are [`made_up_folder_rules`].
     #[cfg(windows)]
     const MADE_UP: &str = "MCL_TEST_FOLDER_RULES";
+
+    /// Set for [`a_start_with_settings`]: whether it makes crash reports, `on` or `off`. (None is started
+    /// for real.)
+    #[cfg(windows)]
+    const REPORTS: &str = "MCL_TEST_CRASH_REPORTS";
 
     /// What such a start is taken for: `1` a normal one, or this, whoever runs the test.
     #[cfg(windows)]
@@ -684,8 +697,15 @@ mod tests {
         for rules in ["1", ELEVATED] {
             // One that keeps no writing: the file is read, then replacing it waits.
             for held in ["ipc.json", r"crashes\offered.txt"] {
-                if std::panic::catch_unwind(|| start_without(held, rules, 1 | 2)).is_err() {
+                if std::panic::catch_unwind(|| start_without(held, rules, 1 | 2, "on")).is_err() {
                     waited.push((rules, held, "replaced"));
+                }
+            }
+            // Read when there are no crash reports, removed when there are.
+            for reports in ["off", "on"] {
+                let start = || start_without(CRASH_NOTE, rules, 1 | 2 | 4, reports);
+                if std::panic::catch_unwind(start).is_err() {
+                    waited.push((rules, CRASH_NOTE, reports));
                 }
             }
             for held in [
@@ -698,7 +718,8 @@ mod tests {
                 r"crashes\offered.txt",
                 REPORT,
             ] {
-                if std::panic::catch_unwind(|| start_without(held, rules, 1 | 2 | 4)).is_err() {
+                if std::panic::catch_unwind(|| start_without(held, rules, 1 | 2 | 4, "on")).is_err()
+                {
                     waited.push((rules, held, "read"));
                 }
             }
@@ -715,10 +736,11 @@ mod tests {
 
     /// A start while a program holds the file `held` of the data folder: it goes on without that
     /// file, and leaves it as it was. Options that couldn't be read are not taken for none. `level`:
-    /// what the program keeps ([`Oplock::on`](crate::win32::tests::Oplock::on)).
+    /// what the program keeps ([`Oplock::on`](crate::win32::tests::Oplock::on)). `reports`: [`REPORTS`].
     #[cfg(windows)]
-    fn start_without(held: &str, rules: &str, level: u32) {
+    fn start_without(held: &str, rules: &str, level: u32, reports: &str) {
         use crate::win32::tests::{ALL, Oplock, READING};
+        let reports = std::path::Path::new(reports);
         let rules = std::path::Path::new(rules);
         let elevated = rules == std::path::Path::new(ELEVATED);
         let tmp = tempfile::tempdir().unwrap();
@@ -733,6 +755,7 @@ mod tests {
             ("ipc.json", "{}"),
             (r"logs\mcl.log", "earlier\r\n"),
             (NOTE, "a note"),
+            (CRASH_NOTE, "an earlier notice"),
             (
                 match held {
                     BACKUP => BACKUP,
@@ -749,7 +772,7 @@ mod tests {
         }
         let file = data.join(held);
         let was = std::fs::read(&file).unwrap();
-        let env = [(MADE_UP, rules), (var, tmp.path())];
+        let env = [(MADE_UP, rules), (REPORTS, reports), (var, tmp.path())];
         let oplock = Oplock::on(&file, READING, ALL, level);
         let said = oplock.held_while(held, || start_with_settings(&temp, &env));
         let what = format!("{held}, {}: {said}", rules.display());
