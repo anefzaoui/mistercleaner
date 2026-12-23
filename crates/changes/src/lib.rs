@@ -22,7 +22,13 @@
 //! 4. **Failure halfway:** the first change that fails stops the batch ([`Outcome::Halted`]).
 //!    The changes before it stay made and the caller offers [`Engine::undo_batch`]. The engine
 //!    doesn't undo on its own: the person sees what was done and decides, and an automatic undo
-//!    that failed in turn would leave a state nobody chose.
+//!    that failed in turn would leave a state nobody chose. A file or an empty folder to clean
+//!    ([`Change::Clean`], [`Change::RemoveEmptyFolder`]) that can't go is left instead, with why
+//!    ([`BatchReport::left`]), and the batch goes on; only a holding area that takes nothing more
+//!    stops it.
+//!
+//! An engine changes what is the computer's, in a process started as administrator, or what is
+//! the person's own, with their own rights ([`Side`]).
 //!
 //! # Undo
 //!
@@ -43,6 +49,7 @@
 //! - the target was changed since by something else (neither its old nor new state): `force`
 //!   writes the old state over it;
 //! - its holding item was purged;
+//! - it was made for another account ([`UndoError::OtherAccount`]);
 //! - its target's place fails the checks below, made right before the undo too (a folder on
 //!   the way swapped for a junction since, outside its root, own or excluded files).
 //!
@@ -52,19 +59,20 @@
 //! # Journal and holding area
 //!
 //! `<dir>\journal.jsonl` ([`journal`]) and `<dir>\holding\b<batch>\<n>` (moved files and
-//! folders, `<n>.key.json` key exports). `<dir>` is `%ProgramData%\Mister Cleaner\changes`,
-//! which only administrators can write ([`System::secure_dir`], checked before anything in it
-//! is read): Mister Cleaner runs elevated and acts on what the journal says. A holding item's
+//! folders, `<n>.key.json` key exports). `<dir>` is given ([`Config::dir`]): `changes` in the app's
+//! `%ProgramData%\Mister Cleaner-<random>`, where only administrators can write it
+//! ([`System::secure_dir`], checked before anything in it is read): that engine runs elevated and
+//! acts on what the journal says. A holding item's
 //! place is worked out from its batch and number, never taken from the journal's text. Only
 //! what is on the holding area's volume is taken (a move there is a rename). The holding area
-//! is emptied only by [`Engine::purge`], for batches older than a time whose changes are all
+//! is emptied only by [`Engine::purge`], for batches of one [`BatchKind`] older than a time whose changes are all
 //! settled: an item an undo may still need (a change cut by a crash, a batch that hasn't ended,
 //! a change partly undone) is kept. [`Engine::compact`] then drops from the journal the batches
 //! nothing is left to do for; a damaged journal can be set aside ([`journal::set_aside`]) and
 //! batch numbers go on after the items still held.
 //!
 //! After a crash, [`Engine::open`] replays the journal and looks at the system for each change
-//! whose intent has no outcome: as after → applied; as before → not applied; a key partly
+//! whose intent has no outcome: its file is in the holding area, by its id → applied; as after → applied; as before → not applied; a key partly
 //! removed → partial (undo puts back what is missing); anything else → unknown (undo needs
 //! `force`). What it finds is appended ([`journal::Record::Recovered`]).
 //!
@@ -108,15 +116,16 @@ mod system;
 mod tests;
 
 pub use engine::{
-    Action, Ask, BatchReport, CHUNK, Config, Engine, EngineError, HOLDING, Outcome, Preview,
-    PreviewItem, PurgeReport, Recovery, Refusal, UndoError, UndoOptions, UndoReport,
+    Action, Ask, BatchReport, CHUNK, Config, Engine, EngineError, HOLDING, Left, Outcome, Preview,
+    PreviewItem, PurgeReport, Recovery, Refusal, Side, UndoError, UndoOptions, UndoReport,
 };
 pub use journal::{
     BatchView, End, Found, JournalError, RestorePointRecord, Status, Step, StepView,
 };
 pub use model::{
-    Change, DesktopApp, Exclusions, MenuHide, NamedValue, PackageId, PackageInfo, PackageKind,
-    PathInfo, RegKey, RegRoot, RegTree, RegValue, RegView, StartType, State, Undo, size,
+    BatchKind, Change, DesktopApp, Exclusions, MenuHide, NamedValue, PackageId, PackageInfo,
+    PackageKind, PathInfo, RegKey, RegRoot, RegTree, RegValue, RegView, StartType, State, Undo,
+    size,
 };
 pub use progress::{CancelledPoint, NoRestorePoint, RestorePointResult, RunProgress, RunStage};
 pub use system::{

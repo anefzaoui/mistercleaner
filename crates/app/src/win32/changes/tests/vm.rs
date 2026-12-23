@@ -28,8 +28,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use mcl_changes::{
-    Action, Change, Config, Engine, ErrorKind, HELD_SECURITY, NamedValue, Outcome, RegKey, RegRoot,
-    RegTree, RegView, RestorePointRecord, RestorePointResult, RunProgress, System, UndoOptions,
+    Action, BatchKind, Change, Config, Engine, ErrorKind, HELD_SECURITY, NamedValue, Outcome,
+    RegKey, RegRoot, RegTree, RegView, RestorePointRecord, RestorePointResult, RunProgress, Side,
+    System, UndoOptions,
 };
 
 use super::super::Win32System;
@@ -224,10 +225,12 @@ fn vm_hklm_keys_round_trip_in_both_views_owners_included() {
 fn vm_the_engine_folder_in_program_data_is_made_for_administrators_only() {
     elevated();
     let top = super::super::program_data().unwrap();
-    let dir = top.join("Mister Cleaner").join("changes");
+    let home = super::super::super::admin_home::take().unwrap();
+    let dir = home.changes();
     let mut sys = Win32System::new();
     sys.secure_dir(&dir).unwrap();
-    for made in [top.join("Mister Cleaner"), dir.clone()] {
+    assert_eq!(home.dir().parent(), Some(top.as_path()));
+    for made in [home.dir().to_owned(), dir.clone()] {
         let rule = sddl(&sys, &made);
         eprintln!("{}: {rule}", made.display());
         assert!(rule.starts_with("O:BA"), "{}: {rule}", made.display());
@@ -240,7 +243,12 @@ fn vm_the_engine_folder_in_program_data_is_made_for_administrators_only() {
     }
     // Held: not even an administrator renames it meanwhile.
     let moved = top.join("Mister Cleaner moved");
-    assert!(std::fs::rename(top.join("Mister Cleaner"), &moved).is_err());
+    assert!(std::fs::rename(home.dir(), &moved).is_err());
+    // The next copy finds the same one, and any copy knows it.
+    let again = super::super::super::admin_home::take().unwrap();
+    assert_eq!(again.dir(), home.dir());
+    let found = super::super::super::admin_home::find().unwrap();
+    assert_eq!(found.now.as_deref(), Some(home.dir()));
     drop(sys);
     // A folder the Users may write, and one a standard account owns, are refused.
     let weak = top.join(format!("MisterCleanerTest-{}", unique()));
@@ -438,6 +446,7 @@ fn vm_a_batch_in_the_real_places_round_trips_exactly() {
     let before = world.state();
     let top = super::super::program_data().unwrap();
     let config = Config {
+        side: Side::Windows,
         dir: top.join("Mister Cleaner").join("changes"),
         protected_paths: vec![top.join("Mister Cleaner")],
         protected_keys: Vec::new(),
@@ -472,6 +481,10 @@ fn vm_a_batch_in_the_real_places_round_trips_exactly() {
         .map(|item| (item, sddl(&sys, item)))
         .partition(|(_, s)| *s == held_security);
     assert_eq!(moved.len(), 2, "{moved:?} {copies:?}");
+    for (item, s) in moved.iter().chain(&copies) {
+        let locked = sys.has_held_security(item, id_of(&sys, item)).unwrap();
+        assert_eq!(locked, *s == held_security, "{}", item.display());
+    }
     for (item, s) in &copies {
         let aces: Vec<&str> = s[s.find("D:").unwrap()..].split('(').skip(1).collect();
         let admins_only =
@@ -492,7 +505,10 @@ fn vm_a_batch_in_the_real_places_round_trips_exactly() {
         .expect("batch runs");
     assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
     let purged = engine
-        .purge(SystemTime::now() + Duration::from_secs(3600))
+        .purge(
+            BatchKind::Other,
+            SystemTime::now() + Duration::from_secs(3600),
+        )
         .expect("purge runs");
     assert!(purged.failed.is_empty(), "{:?}", purged.failed);
     assert_eq!(held_items(engine.holding_dir()), Vec::<PathBuf>::new());
