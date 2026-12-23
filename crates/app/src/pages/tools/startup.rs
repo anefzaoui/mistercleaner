@@ -7,14 +7,15 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use egui::{Id, Key, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
+use egui::{Id, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
 
+use super::parts::{self, Due};
 use crate::appicons::Known;
 use crate::list::{Command, SortKey};
 use crate::metrics::Place;
 use crate::pages::custom::px;
-use crate::pages::table::{self, Col, Rows, Table, px_rect, wrap};
-use crate::text::{self, Style, UI, UI_BOLD};
+use crate::pages::table::{self, Col, Rows, Table, px_rect};
+use crate::text::{self, UI};
 use crate::theme;
 use crate::tools::demo;
 use crate::tools::reading::{News, Reading, Stands, THREADS};
@@ -58,9 +59,6 @@ const TABS: [(&str, f32, f32, &str); 4] = [
 const OFF: &str = "Not available yet. Mister Cleaner only shows this list for now: changing an \
                    entry comes once it can be undone exactly.";
 
-/// The line above the list.
-const STRIP: Style = Style { px: 12, ..UI };
-
 struct Item {
     id: usize,
     entry: Entry,
@@ -82,9 +80,7 @@ pub struct State {
     reading: Option<Reading<Listed, Details>>,
     /// How the last reading stands; none before the first.
     stands: Option<Stands>,
-    /// The last frame the page was drawn in, and whether the window had the focus in it.
-    seen: Option<u64>,
-    focused: bool,
+    due: Due,
 }
 
 impl State {
@@ -134,12 +130,7 @@ impl State {
 
     /// Starts a reading when one is due, and takes in what the running one has told.
     fn update(&mut self, ui: &Ui) {
-        let frame = ui.ctx().cumulative_frame_nr();
-        let (focused, asked) = ui.input(|i| (i.focused, i.key_pressed(Key::F5)));
-        let opened = self.seen.is_none_or(|n| n + 1 < frame);
-        let back = focused && !self.focused;
-        (self.seen, self.focused) = (Some(frame), focused);
-        if (opened || back || asked) && self.reading.is_none() {
+        if self.due.now(ui) && self.reading.is_none() {
             self.start(ui.ctx());
         }
         let Some(reading) = &mut self.reading else {
@@ -376,43 +367,10 @@ impl Rows for State {
 /// Draws the page in the section's content area `r` (the sub-page list is drawn already).
 pub fn startup(ui: &mut Ui, r: Rect, st: &mut State) {
     st.update(ui);
-    let c = theme::get();
     let p = Place::new(r);
 
-    // The strip with the count, the lines around it, and the page under it.
-    let right = r.right();
-    px(
-        ui,
-        p.x(256.0),
-        p.y(60.0),
-        right - p.x(256.0),
-        35.0,
-        c.content_bg,
-    );
-    let page = Rect::from_min_max(p.at(257.0, 95.0), r.max);
-    px_rect(ui, page, c.page_bg);
-    px(
-        ui,
-        p.x(256.0),
-        p.y(94.0),
-        right - p.x(256.0),
-        1.0,
-        c.panel_border,
-    );
-    px(ui, p.x(256.0), p.y(60.0), 1.0, r.height(), c.panel_border);
-    let summary = st.summary();
-    label(
-        ui,
-        Id::unique("startup-summary"),
-        pos2(p.x(269.0), p.y(70.0)),
-        &summary,
-        STRIP,
-    );
-
     // The frame, the tabs in it and the table under them.
-    let frame = Rect::from_min_max(p.at(267.0, 103.0), pos2(p.right(869.0), p.bottom(617.0)));
-    px_rect(ui, frame, c.panel_border);
-    px_rect(ui, frame.shrink(1.0), c.content_bg);
+    let frame = parts::page(ui, r, "startup", &st.summary());
     let picked = tabs(ui, p, frame, &mut st.tab);
     let area = Rect::from_min_max(p.at(268.0, 141.0), frame.max - vec2(1.0, 1.0));
     let id = Id::unique("tools-startup");
@@ -439,53 +397,12 @@ pub fn startup(ui: &mut Ui, r: Rect, st: &mut State) {
         st.table = own;
     } else {
         let at = area.min + vec2(12.0, 10.0);
-        label(ui, id.with("later"), at, TABS[st.tab].3, UI);
+        parts::label(ui, id.with("later"), at, TABS[st.tab].3, UI);
     }
 
-    // The buttons, all off, and why.
-    let x = p.right(879.0);
-    for (name, y) in [("Enable", 103.0), ("Disable", 141.0), ("Delete", 179.0)] {
-        off(
-            ui,
-            Rect::from_min_size(pos2(x, p.y(y)), vec2(119.0, 33.0)),
-            name,
-        );
-    }
-    for (i, line) in wrap(ui, OFF, 117.0).iter().enumerate() {
-        let at = pos2(x + 1.0, p.y(222.0 + 14.0 * i as f32));
-        text::draw(ui, at, line, UI, c.panel_dim, c.page_bg);
-    }
-    let save = Rect::from_min_size(pos2(x, p.bottom(584.0)), vec2(119.0, 33.0));
-    off(ui, save, "Save to text file...");
-}
-
-/// A line of text, for screen readers too.
-fn label(ui: &mut Ui, id: Id, at: egui::Pos2, s: &str, style: Style) {
-    let c = theme::get();
-    let r = text::draw(ui, at, s, style, c.panel_text, c.content_bg);
-    ui.interact(r, id, Sense::hover())
-        .widget_info(|| WidgetInfo::labeled(accesskit::Role::Label, true, s));
-}
-
-/// A button that is off; screen readers are told it is, and why.
-fn off(ui: &mut Ui, r: Rect, name: &str) {
-    let c = theme::get();
-    px_rect(ui, r, c.action_off_bg);
-    let ty = r.top() + 10.0;
-    text::draw_centered(
-        ui,
-        r.center().x,
-        ty,
-        name,
-        UI_BOLD,
-        c.action_off_text,
-        c.action_off_bg,
-    );
-    let id = Id::unique(("startup-off", name));
-    ui.interact(r, id, Sense::hover())
-        .widget_info(|| WidgetInfo::labeled(accesskit::Role::Button, false, name));
-    ui.ctx()
-        .accesskit_node_builder(id, |b| b.set_description(OFF));
+    let buttons = [("Enable", 103.0), ("Disable", 141.0), ("Delete", 179.0)];
+    parts::off(ui, r, &buttons, OFF);
+    parts::aside(ui, r, 222.0, OFF);
 }
 
 /// The tabs over the table; true when one was picked.
