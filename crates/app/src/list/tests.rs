@@ -268,6 +268,7 @@ fn merge(a: Output, b: Output) -> Output {
         box_clicked: a.box_clicked.or(b.box_clicked),
         space: a.space.or(b.space),
         command: a.command.or(b.command),
+        open: a.open.or(b.open),
         copy: a.copy.or(b.copy),
         tip: b.tip.or(a.tip),
     }

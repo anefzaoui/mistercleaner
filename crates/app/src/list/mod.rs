@@ -386,6 +386,8 @@ pub struct Output {
     pub space: Option<Vec<usize>>,
     /// A context menu command, for these rows (the selection, as shown).
     pub command: Option<(Command, Vec<usize>)>,
+    /// A double-click on row `id`, or Enter with the keys on it: open it, where rows open.
+    pub open: Option<usize>,
     /// Ctrl+C: copy these rows (the selected ones, as shown).
     pub copy: Option<Vec<usize>>,
     /// The pointer has rested on row `id`: if the page cut its text short, it shows the whole
@@ -537,6 +539,9 @@ pub fn show(
     // ---- keys --------------------------------------------------------------------------------
     let mut menu_key = false;
     if has_keys && st.menu.is_none() && n > 0 {
+        if ui.input(|i| i.key_pressed(Key::Enter) && i.modifiers.is_none()) {
+            out.open = st.sel.focus_in(list.rows).map(|i| list.rows[i]);
+        }
         menu_key = keyboard(ui, st, list, page, &mut out);
     }
 
@@ -571,6 +576,9 @@ pub fn show(
                     st.sel.apply(pick, list.rows);
                 }
             }
+        }
+        if resp.double_clicked() && mods.is_none() {
+            out.open = row_at(pos, st.scroll).map(|i| list.rows[i]);
         }
         if resp.secondary_clicked() {
             // A right-click inside the selection keeps it (the menu acts on all of it); outside,
