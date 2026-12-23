@@ -1,0 +1,66 @@
+//! The power goes while the registry is only in memory: Windows puts it on the disk seconds after a
+//! write, the journal at once. What the journal says must be true after the cut too.
+
+use super::*;
+use crate::fake::Op;
+use crate::journal::Found;
+use crate::system::ErrorKind;
+use crate::{BatchKind, RegValue, Status, UndoError, UndoOptions};
+use std::time::Duration;
+
+fn app() -> RegKey {
+    hkcu(r"Software\Cut")
+}
+
+/// A key with something under it, on the disk.
+fn with_key() -> Env {
+    let env = Env::new();
+    env.fake.put_value(&app(), "top", RegValue::dword(1));
+    env.fake
+        .put_value(&app().child("Sub"), "x", RegValue::sz("one"));
+    env.fake.registry_written();
+    env
+}
+
+/// The changes to try: a key removed, a value set, a value removed, a value made in a new key.
+fn kinds() -> Vec<Change> {
+    vec![
+        Change::DeleteKey { key: app() },
+        Change::SetValue {
+            key: app(),
+            name: "top".to_owned(),
+            value: RegValue::dword(2),
+        },
+        Change::DeleteValue {
+            key: app(),
+            name: "top".to_owned(),
+        },
+        Change::SetValue {
+            key: app().child("New"),
+            name: "made".to_owned(),
+            value: RegValue::dword(3),
+        },
+    ]
+}
+
+/// The change made, and Windows has had the time to put it on the disk.
+fn made(env: &Env, change: &Change) -> Engine<FakeSystem> {
+    let mut engine = env.open();
+    let report = run(&mut engine, vec![change.clone()]);
+    assert_eq!(report.done, vec![1], "{report:?}");
+    env.fake.registry_written();
+    engine
+}
+
+fn status(engine: &Engine<FakeSystem>) -> Status {
+    engine.batch(1).expect("batch").steps[&1].status.clone()
+}
+
+fn undo_dying(engine: Engine<FakeSystem>) {
+    let mut engine = engine;
+    let died = catch_unwind(AssertUnwindSafe(|| {
+        engine.undo_change(1, 1, UndoOptions::default())
+    }));
+    assert!(died.is_err(), "it was to die");
+}
+
