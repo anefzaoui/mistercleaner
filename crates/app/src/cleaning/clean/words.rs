@@ -997,7 +997,7 @@ mod tests {
                 files: h.files,
                 bytes: h.bytes,
                 registry: h.registry,
-                left: vec![],
+                ..Deleted::default()
             })
             .concat()
         };
@@ -1158,18 +1158,10 @@ mod tests {
         }
     }
 
-    fn held(files: u64, registry: u64) -> Held {
-        Held {
-            files,
-            bytes: 0,
-            registry,
-        }
-    }
-
     fn broke(why: Failed, files: u64) -> End {
         End::Broke {
             why,
-            rest: held(files, 0),
+            rest: held(files, 0, 0),
         }
     }
 
@@ -1200,7 +1192,7 @@ mod tests {
         assert!(cleaned(&c).starts_with("Deleted: 403 files, 2.1 GB"));
         assert!(cleaned_then(&c)[0].starts_with("About 2.1 GB freed. Mister Cleaner can't undo"));
         for end in [
-            End::Stopped(held(796, 0)),
+            End::Stopped(held(796, 0, 0)),
             broke(Failed::NoRoom("C:".into()), 312),
         ] {
             let kept = Cleaned {
@@ -1218,12 +1210,12 @@ mod tests {
     #[test]
     fn a_result_says_how_it_ended() {
         let mut c = done(1204, vec![]);
-        c.end = End::Stopped(held(796, 0));
+        c.end = End::Stopped(held(796, 0, 0));
         assert_eq!(
             cleaned(&c),
             "Stopped. 1,204 files were cleaned, 796 files weren't looked at any more."
         );
-        c.end = End::Stopped(held(0, 1));
+        c.end = End::Stopped(held(0, 0, 1));
         assert_eq!(
             cleaned(&c),
             "Stopped. 1,204 files were cleaned, 1 registry entry wasn't looked at any more."
@@ -1260,7 +1252,7 @@ mod tests {
     fn what_a_stop_left_can_still_be_undone() {
         let mut b = PutBack {
             files: 127,
-            rest: held(85, 18),
+            rest: held(85, 0, 18),
             ..PutBack::default()
         };
         assert_eq!(
@@ -1278,7 +1270,7 @@ mod tests {
             "the reasons stay"
         );
         b = PutBack {
-            rest: held(1, 0),
+            rest: held(1, 0, 0),
             ..PutBack::default()
         };
         assert_eq!(
@@ -1299,7 +1291,7 @@ mod tests {
         let mut d = Deleted {
             files: 90,
             bytes: 41 << 20,
-            rest: held(122, 0),
+            rest: held(122, 0, 0),
             ..Deleted::default()
         };
         assert_eq!(
@@ -1309,7 +1301,7 @@ mod tests {
                 "122 files weren't begun: they are still kept, and can be undone."
             ]
         );
-        d.rest = held(0, 0);
+        d.rest = held(0, 0, 0);
         assert!(!deleted(&d).concat().contains("Stopped"));
     }
 
@@ -1526,6 +1518,7 @@ mod tests {
             bytes: 2_180 << 20,
             registry: 0,
             left: vec![(NotDeleted::InUse, 2)],
+            rest: Held::default(),
         };
         assert_eq!(
             deleted(&d),
