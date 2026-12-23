@@ -774,6 +774,18 @@ impl FakeSystem {
         self.state.borrow_mut().crash_after = Some(n);
     }
 
+    /// Windows wrote its registry to the disk by itself, as it does every few seconds.
+    pub fn registry_written(&self) {
+        let mut st = self.state.borrow_mut();
+        st.keys_on_disk = st.keys.clone();
+    }
+
+    /// The power went and came back: the registry is as it was last put on the disk.
+    pub fn power_cut(&self) {
+        let mut st = self.state.borrow_mut();
+        st.keys = st.keys_on_disk.clone();
+    }
+
     // ---- Looking ----
 
     /// A value, links on the way followed (as another program reads it).
@@ -1191,6 +1203,13 @@ impl System for FakeSystem {
         }
         put(self, key, tree)?;
         self.did(Op::ImportKey);
+        Ok(())
+    }
+
+    fn reg_flush(&mut self, _key: &RegKey) -> SysResult<()> {
+        self.check(Op::FlushKey).map_err(|f| f.error)?;
+        self.registry_written();
+        self.did(Op::FlushKey);
         Ok(())
     }
 
