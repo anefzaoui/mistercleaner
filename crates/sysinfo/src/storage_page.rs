@@ -1120,6 +1120,7 @@ pub fn page(got: Got<'_, Snapshot>) -> Page {
     Page {
         id: "storage".into(),
         title: "Storage".into(),
+        note: None,
         sections,
     }
 }

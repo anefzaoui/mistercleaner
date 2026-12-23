@@ -13,8 +13,8 @@ use crate::journal::{
     StepView, fold, unseen,
 };
 use crate::model::{
-    BatchKind, Change, Exclusions, PathInfo, Pos, RegKey, RegRoot, RegTree, State, TargetIndex,
-    Undo, path_text, size,
+    BatchKind, Change, Exclusions, PackageInfo, PathInfo, Pos, RegKey, RegRoot, RegTree, State,
+    TargetIndex, Undo, path_text, size,
 };
 use crate::progress::{CancelledPoint, NoRestorePoint, RunProgress};
 use crate::protect::{self, Protected};
@@ -161,6 +161,11 @@ pub enum Refusal {
     NoRoom,
     /// Its path couldn't be checked (the system's answer).
     Unchecked(String),
+    /// A Store app Windows or other apps rely on, or that may be one.
+    Needed,
+    /// A Store app belongs to one account: only that account's own side ([`Side::Person`])
+    /// removes it, never the computer's.
+    OneAccounts,
 }
 
 /// Why a file or folder to clean was left where it is: what a page counts.
@@ -190,6 +195,8 @@ pub enum Left {
     /// It isn't a place Mister Cleaner takes files from (a link on its way, outside its item's
     /// folder, its own files), or that couldn't be told.
     Refused,
+    /// An app Windows or other apps rely on, or that may be one.
+    Needed,
 }
 
 impl Left {
@@ -211,6 +218,7 @@ impl From<&Refusal> for Left {
             Refusal::OtherVolume => Left::OtherDrive,
             Refusal::ReadOnly => Left::ReadOnly,
             Refusal::Cloud => Left::Cloud,
+            Refusal::Needed => Left::Needed,
             _ => Left::Refused,
         }
     }
@@ -278,6 +286,12 @@ impl fmt::Display for Refusal {
                 "it is in a folder of the person's own things (Documents, Downloads, …)",
             ),
             Refusal::Unchecked(e) => write!(f, "it couldn't be checked ({e})"),
+            Refusal::Needed => {
+                f.write_str("Windows or other apps may rely on it, or it is a Linux system")
+            }
+            Refusal::OneAccounts => f.write_str(
+                "a Store app is removed by the account it belongs to, not for the whole computer",
+            ),
         }
     }
 }
@@ -313,7 +327,7 @@ impl PreviewItem {
 
     /// Why a file or folder to clean won't go, when the preview knows already.
     pub fn left(&self) -> Option<Left> {
-        if !self.change.may_be_left() {
+        if !self.change.goes_on() {
             return None;
         }
         match &self.action {
@@ -378,6 +392,19 @@ impl PreviewItem {
             }
         };
         match &self.action {
+            Action::Apply if self.change.removes_app() => format!(
+                "{what}. Its data, settings and sign-ins are deleted. {}It is closed first if it is \
+                 open, and unsaved work in it can be lost. {}",
+                match &self.old {
+                    State::Package(Some(PackageInfo { work: Some(w), .. })) => {
+                        format!(
+                            "Also {w} are deleted with it, unless you have them elsewhere too. "
+                        )
+                    }
+                    _ => String::new(),
+                },
+                self.undo.sentence()
+            ),
             Action::Apply => format!("{what}. It {}.", self.undo),
             Action::AlreadyDone => format!("{what}: already so, nothing to do."),
             Action::Missing => format!("{what}: not there, nothing to do."),
@@ -479,16 +506,21 @@ impl Preview {
             .map(|(first, _)| *first)
     }
 
-    /// Its changes to make in chunks of [`CHUNK`], one longer where a set would be split.
+    /// Its changes to make in chunks of [`CHUNK`], one longer where a set would be split. An app is
+    /// one of its own: Windows may go on with the one it was asked about when Mister Cleaner is
+    /// gone, so an intent says that it was asked, and none is written for an app further on.
     fn chunks(&self) -> Vec<Vec<&PreviewItem>> {
         let mut chunks: Vec<Vec<&PreviewItem>> = Vec::new();
         for item in self.to_apply() {
             let set = self.set_of(item.seq);
+            let alone = |i: &PreviewItem| i.change.removes_app();
             match chunks.last_mut() {
                 Some(chunk)
-                    if chunk.len() < CHUNK
-                        || set.is_some()
-                            && chunk.last().and_then(|i| self.set_of(i.seq)) == set =>
+                    if !alone(item)
+                        && !chunk.last().is_some_and(|i| alone(i))
+                        && (chunk.len() < CHUNK
+                            || set.is_some()
+                                && chunk.last().and_then(|i| self.set_of(i.seq)) == set) =>
                 {
                     chunk.push(item);
                 }
@@ -610,6 +642,9 @@ pub struct BatchReport {
     pub left: Vec<(u32, Left)>,
     /// Those of `done` whose file or folder is deleted for good already ([`Preview::deleting_at_once`]).
     pub deleted: Vec<u32>,
+    /// Apps Windows hadn't said it removed in time, with what is known: it may still do it
+    /// ([`Engine::settle_apps`]).
+    pub unknown: Vec<(u32, String)>,
 }
 
 /// Why an operation of the engine failed as a whole.
@@ -730,6 +765,12 @@ pub enum UndoError {
     OtherAccount,
     /// The holding item or key export is gone or damaged.
     HoldingMissing(String),
+    /// Whether Windows removed the app isn't known yet: not even `force` puts it back before
+    /// [`Engine::settle_apps`] has found out.
+    NotKnownYet,
+    /// The try to put a Store app back ([`Undo::Try`]) failed: its removal stands as it was, and
+    /// the Store may still have it.
+    NotBack(SysError),
     System(SysError),
     Journal(String),
 }
@@ -753,6 +794,17 @@ impl fmt::Display for UndoError {
             UndoError::Pending => f.write_str("its outcome is known only after a restart"),
             UndoError::OtherAccount => f.write_str("it belongs to another account"),
             UndoError::HoldingMissing(what) => write!(f, "its saved copy is gone: {what}"),
+            UndoError::NotKnownYet => {
+                f.write_str("whether Windows removed it isn't known yet: look again later")
+            }
+            UndoError::NotBack(e) if e.kind == ErrorKind::NoAnswer => {
+                f.write_str("whether it is back isn't known yet: look again later")
+            }
+            UndoError::NotBack(e) => write!(
+                f,
+                "it couldn't be put back ({e}): you can install it again from the Microsoft Store, \
+                 if the Store still offers it"
+            ),
             UndoError::System(e) => e.fmt(f),
             UndoError::Journal(e) => write!(f, "the journal couldn't be written: {e}"),
         }
@@ -766,7 +818,7 @@ impl std::error::Error for UndoError {}
 pub struct UndoReport {
     /// Undone, as (batch, number).
     pub undone: Vec<(u64, u32)>,
-    /// Not undone, with why (the engine can't undo app removals: [`UndoError::NotUndoable`]).
+    /// Not undone, with why (an app with no way back: [`UndoError::NotUndoable`]).
     pub failed: Vec<(u64, u32, UndoError)>,
 }
 
@@ -801,6 +853,17 @@ enum Seen {
     Old,
     New,
     Neither(String),
+}
+
+/// When an app that is still there won't be removed any more by a request Windows never answered.
+const SETTLED: Duration = Duration::from_secs(60 * 60);
+
+/// How an app's removal ended.
+enum AppEnd {
+    Gone,
+    Left(Left, String),
+    /// It can't be told, or not yet.
+    Unknown(String),
 }
 
 /// The change engine over a system `S`.
@@ -932,6 +995,11 @@ impl<S: System> Engine<S> {
         }
         engine.journal.take_off_cut()?;
         let mut recovery = engine.recover()?;
+        for (batch, seq, found) in engine.settle_apps()? {
+            // Told once, as what it is now.
+            recovery.found.retain(|f| (f.0, f.1) != (batch, seq));
+            recovery.found.push((batch, seq, found));
+        }
         // Never from a damaged journal: a line about the key may be among the lost ones.
         if damage.is_empty() {
             engine.remove_unused_copies();
@@ -1046,7 +1114,7 @@ impl<S: System> Engine<S> {
                 continue;
             }
             let new = new_state(&change);
-            let undo = change.undo();
+            let undo = change.undo(&new);
             let mut item = PreviewItem {
                 seq,
                 old: new.clone(),
@@ -1126,6 +1194,7 @@ impl<S: System> Engine<S> {
                                 }
                             }
                         };
+                        item.undo = item.change.undo(&old);
                         item.old = old;
                     }
                 }
@@ -1165,6 +1234,7 @@ impl<S: System> Engine<S> {
         // The computer's own things aren't the person's engine's to change, nor is a file open
         // in a program (emptied where it is, it could be a link's end by then).
         if self.places.is_some()
+            && !change.removes_app()
             && matches!(
                 change,
                 Change::Truncate { .. }
@@ -1189,6 +1259,16 @@ impl<S: System> Engine<S> {
                     && package.desktop_app().is_none()
                 {
                     return Err(Refusal::UserUninstaller);
+                }
+                if change.removes_app() {
+                    if self.places.is_none() {
+                        return Err(Refusal::OneAccounts);
+                    }
+                    match self.sys.package(package) {
+                        Ok(Some(info)) if info.needed => return Err(Refusal::Needed),
+                        Ok(_) => {}
+                        Err(e) => return Err(Refusal::Unchecked(e.to_string())),
+                    }
                 }
                 return Ok(Checked::default());
             }
@@ -1470,6 +1550,7 @@ impl<S: System> Engine<S> {
             skipped: Vec::new(),
             left: Vec::new(),
             deleted: Vec::new(),
+            unknown: Vec::new(),
         };
         if items.is_empty() {
             return Ok(report);
@@ -1550,7 +1631,7 @@ impl<S: System> Engine<S> {
             for item in chunk {
                 let seq = item.seq;
                 let pos = (batch, seq);
-                let leaves = item.change.may_be_left();
+                let leaves = item.change.goes_on();
                 let left = |why: Left| leaves.then_some(why);
                 let now = match read_state(&self.sys, &self.hives, &item.change) {
                     Ok(s) => s,
@@ -1565,7 +1646,7 @@ impl<S: System> Engine<S> {
                     }
                 };
                 if now != item.old {
-                    let why = match now.exists() {
+                    let why = match now.exists() || self.app_there(&item.old) != Ok(false) {
                         true => Left::Changed,
                         false => Left::Gone,
                     };
@@ -1638,7 +1719,7 @@ impl<S: System> Engine<S> {
                     after.push(self.skipped(pos, reason, None, &mut report));
                     continue;
                 }
-                let left = |why: Left| step.change.may_be_left().then_some(why);
+                let left = |why: Left| step.change.goes_on().then_some(why);
                 // Right before it, with nothing remembered from the changes before it: a folder
                 // swapped for a junction, a target moved out of its root or a hard link made
                 // since (by another program, during this very chunk) leaves it untouched.
@@ -1662,6 +1743,30 @@ impl<S: System> Engine<S> {
                         continue;
                     }
                 };
+                if step.change.removes_app() {
+                    after.push(match self.remove_app(&step) {
+                        AppEnd::Gone => {
+                            report.done.push(seq);
+                            Record::Done { batch, seq, time }
+                        }
+                        AppEnd::Left(why, reason) => {
+                            tracing::info!(batch, seq, ?why, "app left as it is");
+                            self.skipped(pos, reason, Some(why), &mut report)
+                        }
+                        AppEnd::Unknown(why) => {
+                            tracing::warn!(batch, seq, "app removal not known yet");
+                            report.unknown.push((seq, why.clone()));
+                            let found = Found::Unknown(why);
+                            Record::Recovered {
+                                batch,
+                                seq,
+                                time,
+                                found,
+                            }
+                        }
+                    });
+                    continue;
+                }
                 match self.apply(pos, &step, &checked, seen.as_ref()) {
                     Ok(made @ (Made::Yes | Made::Unlocked)) => {
                         // Before its outcome: a crash that cuts the line after it finds the
@@ -2210,6 +2315,65 @@ impl<S: System> Engine<S> {
         made.map(|()| Made::Yes)
     }
 
+    /// Whether the account still has the app `old` names, in any version: an update changes its
+    /// full name.
+    fn app_there(&self, old: &State) -> SysResult<bool> {
+        match old {
+            State::Package(Some(PackageInfo {
+                family: Some(family),
+                ..
+            })) => self.sys.has_app(family),
+            _ => Ok(false),
+        }
+    }
+
+    /// Removes one app: read again right before, since the ones before it took their time, and
+    /// judged after by whether it is there, not by what the call said.
+    fn remove_app(&mut self, step: &Step) -> AppEnd {
+        let Change::RemovePackage { package } = &step.change else {
+            return AppEnd::Left(Left::Refused, "not an app: left as it is".to_owned());
+        };
+        match read_state(&self.sys, &self.hives, &step.change) {
+            Ok(now) if now == step.old => {}
+            Ok(now) => {
+                let there = now.exists() || self.app_there(&step.old) != Ok(false);
+                return match there {
+                    true => AppEnd::Left(
+                        Left::Changed,
+                        "updated or changed since the preview: left as it is".to_owned(),
+                    ),
+                    false => AppEnd::Left(Left::Gone, "already gone".to_owned()),
+                };
+            }
+            Err(e) => {
+                let reason = format!("it couldn't be read ({e}): left as it is");
+                return AppEnd::Left(Left::of(&e), reason);
+            }
+        }
+        let said = self.sys.remove_package(package);
+        if let Err(e) = &said {
+            tracing::warn!(error = %e.log_form(), "app removal answered with an error");
+        }
+        let now = read_state(&self.sys, &self.hives, &step.change)
+            .and_then(|now| Ok(now.exists() || self.app_there(&step.old)?));
+        match (said, now) {
+            (_, Ok(false)) => AppEnd::Gone,
+            (Err(e), _) if e.kind == ErrorKind::NoAnswer => {
+                AppEnd::Unknown("Windows hadn't said yet whether it removed it".to_owned())
+            }
+            (_, Err(e)) => AppEnd::Unknown(format!("it couldn't be read afterwards: {e}")),
+            // It went, and is there: another version took its place in that very moment.
+            (Err(e), Ok(true)) if e.kind == ErrorKind::NotFound => AppEnd::Left(
+                Left::Changed,
+                "updated as it was to be removed: left as it is".to_owned(),
+            ),
+            (Err(e), Ok(true)) => AppEnd::Left(Left::of(&e), format!("{e}: left as it is")),
+            (Ok(()), Ok(true)) => {
+                AppEnd::Unknown("Windows said it removed it, and it is still there".to_owned())
+            }
+        }
+    }
+
     /// The identity of the nearest folder above `path` that is there: where a move into the
     /// holding area goes into.
     fn nearest_folder(&self, path: &Path) -> SysResult<FileId> {
@@ -2280,11 +2444,13 @@ impl<S: System> Engine<S> {
             },
             Change::RemovePackage { .. } => {
                 let now = read_state(&self.sys, &self.hives, &step.change)?;
-                Ok(if now.exists() == step.old.exists() {
-                    Seen::Old
-                } else {
-                    Seen::New
-                })
+                Ok(
+                    if now.exists() == step.old.exists() || self.app_there(&step.old)? {
+                        Seen::Old
+                    } else {
+                        Seen::New
+                    },
+                )
             }
             change => {
                 let now = read_state(&self.sys, &self.hives, change)?;
@@ -2328,6 +2494,42 @@ impl<S: System> Engine<S> {
     }
 
     // ---- Recovery ----
+
+    /// Looks again at the apps whose removal Windows hadn't answered in time, and writes down what
+    /// became of each: gone, or still there. One that can't be read stays unknown, and so does one
+    /// that is there less than an hour after it was asked for: Windows may still remove it.
+    pub fn settle_apps(&mut self) -> Result<Vec<(u64, u32, Found)>, EngineError> {
+        let now = self.now();
+        let this = &*self;
+        let unknown: Vec<(Pos, bool, Step)> = this
+            .batches
+            .values()
+            .flat_map(|b| b.steps.values().map(move |s| (b, s)))
+            .filter(|(_, s)| matches!(s.status, Status::Unknown(_)) && s.step.change.removes_app())
+            // Whether this account has it says nothing of another's.
+            .filter(|(b, s)| !this.foreign(b, &s.step, false))
+            .map(|(b, s)| {
+                let over = u128::from(now.saturating_sub(s.time)) >= SETTLED.as_millis();
+                ((b.id, s.seq), over, s.step.clone())
+            })
+            .collect();
+        let mut settled = Vec::new();
+        for ((batch, seq), over, step) in unknown {
+            let found = match self.seen((batch, seq), &step) {
+                Ok(Seen::New) => Found::Applied,
+                Ok(Seen::Old) if over => Found::NotApplied,
+                Ok(_) | Err(_) => continue,
+            };
+            self.append(Record::Recovered {
+                batch,
+                seq,
+                time: self.now(),
+                found: found.clone(),
+            })?;
+            settled.push((batch, seq, found));
+        }
+        Ok(settled)
+    }
 
     /// What the journal says of a change after lines of it were lost ([`Engine::open_damaged`]):
     /// a file is held when it is found in the holding area by its id, and nothing is deleted.
@@ -2427,6 +2629,10 @@ impl<S: System> Engine<S> {
                             tracing::warn!(batch, seq, error = %e.log_form(), "removal not on the disk yet");
                         }
                         Found::Applied
+                    }
+                    // Windows goes on when the program that asked is gone.
+                    (Ok(Seen::Old), Status::Pending) if step.change.removes_app() => {
+                        Found::Unknown("Windows may still be removing it".to_owned())
                     }
                     (Ok(Seen::Old), Status::Pending) => Found::NotApplied,
                     (Ok(Seen::Neither(_)), Status::Pending)
@@ -2542,6 +2748,10 @@ impl<S: System> Engine<S> {
             Status::Done => options.force,
             Status::Failed { partial: true } => true,
             Status::Failed { partial: false } => return Err(UndoError::NothingToUndo),
+            // Windows may still be at it: what is there now says nothing.
+            Status::Unknown(_) if view.step.change.removes_app() => {
+                return Err(UndoError::NotKnownYet);
+            }
             Status::Unknown(why) if !options.force => return Err(UndoError::Drifted(why.clone())),
             Status::Unknown(_) => true,
             Status::Undone => return Err(UndoError::AlreadyUndone),
@@ -2549,7 +2759,7 @@ impl<S: System> Engine<S> {
             Status::Pending | Status::Undoing => return Err(UndoError::Pending),
         };
         let step = &view.step;
-        let undo = step.change.undo();
+        let undo = step.change.undo(&step.old);
         if !undo.is_automatic() {
             return Err(UndoError::NotUndoable(undo));
         }
@@ -2672,10 +2882,15 @@ impl<S: System> Engine<S> {
                                     after.extend(self.lock_again(at, &step));
                                 } else {
                                     // Did it put part back before failing?
+                                    // An app is back or it isn't: its removal stands.
                                     partial = r.is_err()
+                                        && !step.change.removes_app()
                                         && !matches!(self.seen(at, &step), Ok(Seen::New));
                                 }
-                                r.map_err(UndoError::System)
+                                r.map_err(match step.change.undo(&step.old) {
+                                    Undo::Try => UndoError::NotBack,
+                                    _ => UndoError::System,
+                                })
                             }
                         }
                     }
@@ -2685,7 +2900,7 @@ impl<S: System> Engine<S> {
                     Err(e) => {
                         let time = self.now();
                         let log = match &e {
-                            UndoError::System(e) => e.log_form(),
+                            UndoError::System(e) | UndoError::NotBack(e) => e.log_form(),
                             _ => "refused".to_owned(),
                         };
                         tracing::warn!(batch, seq, error = %log, "undo failed");
@@ -2816,10 +3031,28 @@ impl<S: System> Engine<S> {
                 State::Task(Some(on)) => self.sys.set_task_enabled(task, on),
                 _ => Err(SysError::new(ErrorKind::NotFound, "no old task state")),
             },
-            Change::RemovePackage { .. } => Err(SysError::new(
-                ErrorKind::Unsupported,
-                "an app removal isn't undone by Mister Cleaner",
-            )),
+            Change::RemovePackage { .. } => match &step.old {
+                State::Package(Some(PackageInfo {
+                    family: Some(family),
+                    ..
+                })) if step.change.removes_app() => {
+                    // Judged by whether it is there, not by what the call said.
+                    let said = self.sys.register_app(family);
+                    let there = self.sys.has_app(family).map_err(|e| {
+                        let why = format!("it couldn't be looked for afterwards: {e}");
+                        SysError::new(ErrorKind::NoAnswer, why)
+                    })?;
+                    match (there, said) {
+                        (true, _) => Ok(()),
+                        (false, Err(e)) => Err(e),
+                        (false, Ok(())) => Err(SysError::new(ErrorKind::Other, "it isn't back")),
+                    }
+                }
+                _ => Err(SysError::new(
+                    ErrorKind::Unsupported,
+                    "this removal isn't undone by Mister Cleaner",
+                )),
+            },
         }
     }
 
@@ -2901,9 +3134,14 @@ impl<S: System> Engine<S> {
             }
         }
         // A chunk's undos are checked before any of them is made, so a chunk never holds two on
-        // the same target (a value set by two batches is undone one batch at a time).
+        // the same target (a value set by two batches is undone one batch at a time). An app is a
+        // chunk of its own, as when it was removed.
         let mut start = 0;
         let mut in_chunk = TargetIndex::default();
+        let app = |engine: &Self, (batch, seq): (u64, u32)| {
+            let step = engine.step(batch, seq);
+            step.is_some_and(|s| s.step.change.removes_app())
+        };
         for (i, &(batch, seq)) in list.iter().enumerate() {
             let target = self
                 .step(batch, seq)
@@ -2911,7 +3149,8 @@ impl<S: System> Engine<S> {
             let clash = target
                 .as_ref()
                 .is_some_and(|t| in_chunk.find(t, (0, 0)).is_some());
-            if i > start && (clash || i - start == CHUNK) {
+            let alone = i > start && (app(self, list[i]) || app(self, list[i - 1]));
+            if i > start && (clash || alone || i - start == CHUNK) {
                 self.undo_chunk(&list[start..i], options, &mut standing, report);
                 start = i;
                 in_chunk = TargetIndex::default();
@@ -3633,8 +3872,12 @@ pub(crate) fn ms(t: SystemTime) -> u64 {
         .as_millis() as u64
 }
 
-/// Whether it changed an account's own registry (`HKCU`), which is another one for each account.
+/// Whether it changed an account's own registry (`HKCU`) or apps, which are others for each
+/// account.
 fn per_account(step: &Step) -> bool {
+    if step.change.removes_app() {
+        return true;
+    }
     let key = step.change.key();
     key.is_some_and(|k| k.root == RegRoot::CurrentUser)
 }
