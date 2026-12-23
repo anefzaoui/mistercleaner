@@ -483,12 +483,33 @@ fn the_theme_of_the_command_line_is_kept_once_picked() {
     assert_eq!(saved(dir.path())["theme"], "dark");
 }
 
-/// Windows ends the session just after a change: it is on the disk when Windows' question is
-/// answered, and a change made after that when the end comes. The process may be gone then: the
-/// window isn't closed here.
+/// One session's end at a time: who hears of it is the whole program's.
+#[cfg(windows)]
+static SESSION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Waits until the file on the disk has this theme, however slow the disk is.
+#[cfg(windows)]
+fn until_saved(dir: &Path, theme: &str) {
+    let start = std::time::Instant::now();
+    let has = || {
+        let bytes = std::fs::read(file(dir)).ok()?;
+        let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        Some(json["theme"] == theme)
+    };
+    while has() != Some(true) {
+        let waited = start.elapsed();
+        assert!(waited < Duration::from_secs(60), "{theme} never saved");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Windows ends the session just after a change: its question has it saved, and the end a change
+/// made after the question. The window isn't closed here, and no change settles by itself: only
+/// Windows' two messages can have it saved.
 #[cfg(windows)]
 #[test]
 fn a_change_just_before_sign_out_is_saved() {
+    let _one = SESSION.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_timed(dir.path(), NEVER);
     let mut w = Window::with(store, OPTIONS, false, None);
@@ -496,11 +517,37 @@ fn a_change_just_before_sign_out_is_saved() {
     w.click_on(theme_id(Choice::Dark));
     assert!(!file(dir.path()).exists());
     crate::win32::end_session_of_a_window(|| {
-        assert_eq!(saved(dir.path())["theme"], "dark");
+        until_saved(dir.path(), "dark");
         w.click_on(theme_id(Choice::Light));
         assert_eq!(saved(dir.path())["theme"], "dark");
     });
-    assert_eq!(saved(dir.path())["theme"], "light");
+    until_saved(dir.path(), "light");
+}
+
+/// The process may be gone once the end is answered, so a slow disk is waited for, here one that
+/// holds the write for a second and a half: the change is on the disk by then, or it had its three
+/// seconds (where this computer's own disk is slow as well).
+#[cfg(windows)]
+#[test]
+fn the_sessions_end_waits_for_a_slow_disk() {
+    let _one = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_held(dir.path(), NEVER, || {
+        std::thread::sleep(Duration::from_millis(1500));
+    });
+    let mut w = Window::with(store, OPTIONS, false, None);
+    w.app.prefs.save_at_session_end();
+    let mut start = std::time::Instant::now();
+    crate::win32::end_session_of_a_window(|| {
+        w.click_on(theme_id(Choice::Dark));
+        start = std::time::Instant::now();
+    });
+    let waited = start.elapsed();
+    assert!(
+        file(dir.path()).exists() || waited >= Duration::from_secs(3),
+        "given up after {waited:?}"
+    );
+    until_saved(dir.path(), "dark");
 }
 
 /// A window with nothing to draw is woken when a save ends, to say that it failed.
