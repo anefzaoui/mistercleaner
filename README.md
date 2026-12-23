@@ -116,7 +116,7 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
 **Cleaning and the classic tools**
 
 - 🔄 **The change engine**: a preview of exactly what will change, a restore point before each
-  batch, a journal of every old value, and an exact undo for each change and each batch
+  batch, a journal of every old value, and an exact undo for each change that can have one
   ([#18](https://github.com/anefzaoui/mistercleaner/issues/18)). Everything below goes through it.
   Files, the registry and restore points are built and tested in Windows 10 and Windows 7 virtual
   machines; services, scheduled tasks and apps come next, and the app doesn't use it yet.
