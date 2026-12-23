@@ -1,7 +1,7 @@
 //! The settings the app keeps between runs (#16), in mcl-settings' store: the theme picked in
-//! Options > Settings and the section last gone to. Each frame hands over what changed; the store
-//! writes it on its own thread. What the person has to know about the file goes to the bar above
-//! the page (notice.rs).
+//! Options > Settings, the section last gone to and Custom Clean's ticks. Each frame hands over
+//! what changed; the store writes it on its own thread. What the person has to know about the file
+//! goes to the bar above the page (notice.rs).
 //!
 //! What a run was started with (`--section`, `--theme`, `MCL_THEME`) is that run's, never saved:
 //! only what the person picks is.
@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use mcl_ipc::OldFile;
-use mcl_settings::{LastCall, Settings, Store, carry};
+use mcl_settings::{LastCall, Object, Settings, Store, carry};
 
 use crate::instance::Instance;
 use crate::nav;
@@ -261,6 +261,19 @@ impl Prefs {
         nav::reopened(store.get().last_section.as_deref()?)
     }
 
+    /// Custom Clean's ticks of the earlier runs ([`crate::cleaning::ticks`]).
+    pub fn ticks(&self) -> Object {
+        let settings = self.store.as_ref().map(Store::get).or(self.looked.as_ref());
+        settings.map_or_else(Object::new, |s| s.custom_ticks.clone())
+    }
+
+    /// Custom Clean's ticks changed: [`Prefs::keep`] saves them, in the same frame.
+    pub fn keep_ticks(&mut self, ticks: Object) {
+        if let Some(store) = &mut self.store {
+            store.get_mut().custom_ticks = ticks;
+        }
+    }
+
     /// What waits to be saved is saved when Windows ends the session ([`session_ends`]).
     pub fn save_at_session_end(&self) {
         let last = self.store.as_ref().map(Store::last_call);
@@ -471,7 +484,8 @@ mod tests {
         let mut prefs = Prefs::with(Store::open(tmp.path()));
         let old = read(
             r#"{ "version": 1, "theme": "Dark", "language": "pt-br", "last_section": "tools/startup",
-                 "check_updates_at_start": false, "exclude": ["x"] }"#,
+                 "check_updates_at_start": false, "exclude": ["x"],
+                 "custom_ticks": { "mcl/edge/cookies": "loses" } }"#,
         );
         let wanted = over(&["theme", "language", "last section"], true, true);
         assert_eq!(prefs.carry_over(&old), wanted);
@@ -487,6 +501,7 @@ mod tests {
         assert_eq!(saved.last_section.as_deref(), Some("tools/startup"));
         assert!(saved.check_updates_at_start);
         assert!(saved.extra.is_empty());
+        assert!(saved.custom_ticks.is_empty(), "they decide what is cleaned");
         // The section is the person's, though the window opens on another.
         prefs.begin("health".into());
         prefs.keep(None, "health");
@@ -564,7 +579,8 @@ mod tests {
     fn a_copy_without_rights_uses_the_saved_settings_and_says_what_to_do() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("settings.json");
-        let json = r#"{ "version": 1, "theme": "dark", "last_section": "registry" }"#;
+        let json = r#"{ "version": 1, "theme": "dark", "last_section": "registry",
+                        "custom_ticks": { "mcl/edge/cookies": "loses" } }"#;
         std::fs::write(&file, json).unwrap();
         for from_source in [false, true] {
             let mut prefs = Prefs::without_rights(tmp.path(), from_source);
@@ -572,7 +588,9 @@ mod tests {
             let registry = Some((nav::Section::Registry, None));
             assert_eq!(prefs.section(false), registry);
             assert_eq!(prefs.section(true), None, "not after a crash");
+            assert_eq!(prefs.ticks()["mcl/edge/cookies"], "loses");
             assert_eq!(prefs.kept(), Kept::No);
+            prefs.keep_ticks(Object::new());
             prefs.begin("registry".into());
             prefs.keep(Some(Choice::Light), "health");
             let said = prefs.bar.waiting()[0].text.clone();

@@ -84,10 +84,11 @@ impl App {
         app
     }
 
-    /// Keep the theme and the section in `prefs` from now on: what the person picks and where they
-    /// go, not what this run started with.
+    /// Keep the theme, the section and Custom Clean's ticks in `prefs` from now on: what the person
+    /// picks and where they go, not what this run started with. The ticks saved before are used.
     pub fn keep_in(&mut self, mut prefs: crate::prefs::Prefs) {
         prefs.begin(self.section_id());
+        self.state.custom.use_saved(prefs.ticks());
         self.prefs = prefs;
     }
 
@@ -319,6 +320,9 @@ impl App {
         self.state.kept = self.prefs.kept();
         if let Some(new) = pages::show(ui, content, s, idx, &mut self.state) {
             self.page[s as usize] = new;
+        }
+        if let Some(ticks) = self.state.custom.ticks_to_save() {
+            self.prefs.keep_ticks(ticks);
         }
         self.prefs
             .keep(self.state.picked.take(), &self.section_id());
