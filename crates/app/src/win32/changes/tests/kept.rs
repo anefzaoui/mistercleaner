@@ -2,27 +2,24 @@
 //! the folder above it, or make a link of it, while its files are worked on from its handle. Every
 //! way is tried on a folder of the test's own.
 
+use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
+use mcl_changes::{Change, Engine, Outcome, RunProgress, UndoOptions};
 use windows_sys::Win32::Storage::FileSystem::{
-    DELETE, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    FILE_WRITE_ATTRIBUTES,
+    DELETE, FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES,
 };
 
+use super::super::super::tests::junction;
 use super::super::super::{SHARE_ALL, entry_kind, open_path};
+use super::super::kept::KEPT;
 use super::super::*;
+use super::Probe;
 use super::engine::World;
-
-/// A folder held while its files are worked on: listed, so that its sharing counts, and not shared
-/// for deletion.
-const KEPT: Relative<'static> = Relative {
-    access: FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
-    share: FILE_SHARE_READ | FILE_SHARE_WRITE,
-    ..STEP
-};
 
 /// What the other program does.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -268,4 +265,320 @@ fn files_move_between_folders_kept_open() {
     assert_eq!(std::fs::read(a.join("one.tmp")).unwrap(), b"one");
     std::fs::write(b.join("new"), b"new").expect("made by another program");
     println!("moves: into a kept folder and back");
+}
+
+// ---- The engine and the calls over folders kept open ----
+
+fn yes(_: &SysError) -> bool {
+    true
+}
+
+/// A world whose `work\cache` holds these files, and that folder.
+fn cache(names: &[&str]) -> (World, PathBuf) {
+    let w = World::new();
+    let cache = w.work().join("cache");
+    std::fs::create_dir(&cache).unwrap();
+    for name in names {
+        std::fs::write(cache.join(name), format!("content of {name}")).unwrap();
+    }
+    (w, cache)
+}
+
+fn clean(w: &World, path: PathBuf) -> Change {
+    Change::Clean {
+        path,
+        root: w.work(),
+    }
+}
+
+fn opened(w: &World) -> Engine<Probe> {
+    Engine::open(w.system(), w.config())
+        .expect("engine opens")
+        .0
+}
+
+/// Every answer about a place is the one a new walk gives, whatever is there and however it is
+/// spelled, and the folders are really kept meanwhile.
+#[test]
+fn the_answers_are_those_of_a_new_walk() {
+    let (w, cache) = cache(&["a file with a long name.tmp", "b.tmp"]);
+    std::fs::create_dir(cache.join("inner")).unwrap();
+    std::fs::write(cache.join("inner").join("c.tmp"), b"c").unwrap();
+    junction(&cache.join("link"), &w.root().join("data"));
+    std::fs::write(w.data().join("d.tmp"), b"d").unwrap();
+    let text = cache.display().to_string();
+    let paths: Vec<PathBuf> = [
+        "",
+        r"\a file with a long name.tmp",
+        r"\A FILE with a long name.TMP",
+        r"\AFILEW~1.TMP",
+        r"\b.tmp",
+        r"\b.tmp. .",
+        r"\missing.tmp",
+        r"\missing\b.tmp",
+        r"\b.tmp\below a file",
+        r"\inner",
+        r"\inner\c.tmp",
+        r"\link",
+        r"\link\d.tmp",
+    ]
+    .iter()
+    .flat_map(|end| {
+        let path = format!("{text}{end}");
+        [path.to_uppercase(), format!(r"\\?\{path}"), path]
+    })
+    .map(PathBuf::from)
+    .chain(cache.ancestors().skip(1).map(Path::to_owned))
+    .collect();
+    let sys = Win32System::new();
+    let all = |p: &Path| {
+        let id = sys.file_id(p);
+        let security = match &id {
+            Ok(Some(id)) => Some(sys.file_security(p, *id)),
+            _ => None,
+        };
+        (
+            sys.link_on_path(p),
+            sys.path_info(p),
+            sys.canonical_path(p),
+            sys.look(p),
+            id,
+            security,
+        )
+    };
+    let mut most = 0;
+    for path in &paths {
+        let walked = all(path);
+        let group = sys.keep_folders();
+        assert_eq!(all(path), walked, "{}", path.display());
+        // Asked again, now that they are open.
+        assert_eq!(all(path), walked, "{}", path.display());
+        most = most.max(kept::open_now());
+        drop(group);
+        assert_eq!(kept::open_now(), 0);
+    }
+    assert!(most > cache.components().count() - 2, "{most} kept");
+}
+
+/// While its files are cleaned, or put back, nobody renames or deletes the folder or one above it;
+/// afterwards everyone can, and nothing of it is open.
+#[test]
+fn the_folder_cant_be_swapped_while_its_files_go_and_is_free_afterwards() {
+    let names = ["a.tmp", "b.tmp", "c.tmp"];
+    let (w, cache) = cache(&names);
+    let mut engine = opened(&w);
+    let changes = names.map(|n| clean(&w, cache.join(n))).to_vec();
+    let preview = engine.preview("Test", changes);
+    assert_eq!(kept::open_now(), 0);
+    let tried = Rc::new(RefCell::new(Vec::new()));
+    let (folder, above, seen) = (cache.clone(), w.work(), tried.clone());
+    engine.system_mut().hook = Some(Box::new(move |what: &str, _: &Path| {
+        if what == "take_file" || what == "move_path" {
+            for from in [&folder, &above] {
+                let to = from.with_file_name("elsewhere");
+                let there = std::fs::rename(from, &to).is_err() && from.exists();
+                seen.borrow_mut().push(there);
+            }
+        }
+    }));
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1, 2, 3], "{report:?}");
+    assert_eq!(kept::open_now(), 0);
+    assert_eq!(*tried.borrow(), vec![true; 6]);
+    tried.borrow_mut().clear();
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(*tried.borrow(), vec![true; 6]);
+    engine.system_mut().hook = None;
+    assert_eq!(kept::open_now(), 0);
+    std::fs::rename(&cache, w.work().join("elsewhere")).expect("free again");
+}
+
+/// A folder emptied by the clean can be made a link while it is kept: the next file isn't looked
+/// for in it any more, and nothing where the link leads is touched.
+#[test]
+fn a_kept_folder_made_a_link_is_left_at_once() {
+    let (w, cache) = cache(&["a.tmp"]);
+    let outside = w.root().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("b.tmp"), b"theirs").unwrap();
+    std::fs::write(outside.join("a.tmp"), b"theirs").unwrap();
+    let sys = Win32System::new();
+    let _group = sys.keep_folders();
+    assert!(sys.look(&cache.join("a.tmp")).unwrap().is_some());
+    let parts = Parts::of(&cache).unwrap();
+    assert!(through(&parts, parts.names.len()).is_ok() && kept::open_now() > 0);
+    std::fs::remove_file(cache.join("a.tmp")).unwrap();
+    make_link(&theirs(&cache, Attack::Link).unwrap(), &outside).expect("empty: it can be");
+    let e = through(&parts, parts.names.len()).expect_err("a link now");
+    assert_eq!(e.kind, ErrorKind::Changed);
+    assert_eq!(kept::open_now(), 0);
+    assert_eq!(
+        sys.link_on_path(&cache.join("b.tmp")).unwrap(),
+        Some(cache.clone())
+    );
+    assert_eq!(
+        sys.look(&cache.join("b.tmp")).unwrap_err().kind,
+        ErrorKind::Changed
+    );
+}
+
+/// A folder above that isn't empty can still be marked (as a sync program marks its folders): every
+/// folder on the way is asked, not only the last.
+#[test]
+fn a_mark_on_a_folder_above_is_seen() {
+    let (w, cache) = cache(&["a.tmp"]);
+    let sys = Win32System::new();
+    let _group = sys.keep_folders();
+    let parts = Parts::of(&cache.join("a.tmp")).unwrap();
+    assert!(reach(&parts, &STEP).is_ok() && kept::open_now() > 0);
+    /// ERROR_DIR_NOT_EMPTY: a Windows without such marks (7) has nothing to see here.
+    const NOT_EMPTY: i32 = 145;
+    match mark(&theirs(&w.work(), Attack::Link).unwrap(), true) {
+        Err(e) if e.raw_os_error() == Some(NOT_EMPTY) => {
+            println!("not checked: this Windows marks no folder that isn't empty");
+            return;
+        }
+        marked => marked.expect("marked, though not empty"),
+    }
+    let e = reach(&parts, &STEP).expect_err("marked");
+    assert_eq!((e.kind, kept::open_now()), (ErrorKind::Changed, 0));
+    mark(&theirs(&w.work(), Attack::Link).unwrap(), false).expect("unmarked");
+    assert!(reach(&parts, &STEP).is_ok());
+}
+
+/// Sets, or takes off, a mark of nobody's (not Microsoft's) that a folder with something in it can
+/// carry.
+fn mark(h: &OwnedHandle, set: bool) -> std::io::Result<()> {
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    const SET: u32 = 0x0009_00A4;
+    const DELETE_MARK: u32 = 0x0009_00AC;
+    /// The bit that allows it on such a folder, and a number no program has.
+    const TAG: u32 = 0x1000_0000 | 0x0ABC;
+    let data = [7u8; 4];
+    let mut buf = TAG.to_le_bytes().to_vec();
+    buf.extend((if set { data.len() as u16 } else { 0 }).to_le_bytes());
+    buf.extend([0, 0]);
+    buf.extend([0x4D; 16]);
+    if set {
+        buf.extend(data);
+    }
+    let mut n = 0;
+    // SAFETY: an open handle; the buffer outlives the call, which isn't overlapped.
+    let done = unsafe {
+        DeviceIoControl(
+            h.as_raw_handle(),
+            if set { SET } else { DELETE_MARK },
+            buf.as_ptr().cast(),
+            buf.len() as u32,
+            std::ptr::null_mut(),
+            0,
+            &mut n,
+            std::ptr::null_mut(),
+        )
+    };
+    match done {
+        0 => Err(std::io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
+/// Another program has the folder open and may delete it: it can't be kept, and its files go as
+/// they did without.
+#[test]
+fn a_folder_that_cant_be_kept_is_walked_as_before() {
+    let (w, cache) = cache(&["a.tmp", "b.tmp"]);
+    let _theirs = theirs(&cache, Attack::Rename).unwrap();
+    let mut engine = opened(&w);
+    let changes = vec![
+        clean(&w, cache.join("a.tmp")),
+        clean(&w, cache.join("b.tmp")),
+    ];
+    let preview = engine.preview("Test", changes);
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1, 2], "{report:?}");
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(
+        std::fs::read(cache.join("b.tmp")).unwrap(),
+        b"content of b.tmp"
+    );
+}
+
+/// The folder itself goes in the same group as its files, and comes back before them: it isn't kept
+/// open then.
+#[test]
+fn a_folder_goes_after_its_files_in_one_group() {
+    let (w, cache) = cache(&["a.tmp", "b.tmp"]);
+    let mut engine = opened(&w);
+    let changes = vec![
+        clean(&w, cache.join("a.tmp")),
+        clean(&w, cache.join("b.tmp")),
+        Change::RemoveEmptyFolder {
+            path: cache.clone(),
+            root: Some(w.work()),
+        },
+    ];
+    let preview = engine.preview("Test", changes);
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1, 2, 3], "{report:?}");
+    assert!(!cache.exists());
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(
+        std::fs::read(cache.join("a.tmp")).unwrap(),
+        b"content of a.tmp"
+    );
+}
+
+/// A folder that is kept is deleted all the same, with what is in it or empty: it is closed first.
+#[test]
+fn a_kept_folder_can_be_deleted() {
+    let (w, cache) = cache(&["a.tmp"]);
+    let mut sys = Win32System::new();
+    let _group = sys.keep_folders();
+    let (tree, empty) = (w.work().join("tree"), w.work().join("empty"));
+    for folder in [&tree, &empty] {
+        std::fs::create_dir(folder).unwrap();
+        std::fs::write(folder.join("a.tmp"), b"a").unwrap();
+        assert!(sys.look(&folder.join("a.tmp")).unwrap().is_some());
+    }
+    std::fs::remove_file(empty.join("a.tmp")).unwrap();
+    // Both are kept: neither can be deleted by anyone else.
+    for folder in [&tree, &empty] {
+        assert!(
+            theirs(folder, Attack::Delete).is_err(),
+            "{}",
+            folder.display()
+        );
+    }
+    let id = |sys: &Win32System, p: &Path| sys.file_id(p).unwrap().unwrap();
+    let (tree_id, empty_id) = (id(&sys, &tree), id(&sys, &empty));
+    sys.delete_tree(&tree, tree_id).expect("closed first");
+    sys.delete_empty_folder(&empty, empty_id)
+        .expect("closed first");
+    assert!(!tree.exists() && !empty.exists() && cache.exists());
+}
+
+/// However a group ends, nothing stays open: stopped, or with an error on the way out.
+#[test]
+fn a_stopped_batch_keeps_nothing_open() {
+    let (w, cache) = cache(&["a.tmp", "b.tmp", "c.tmp"]);
+    let mut engine = opened(&w);
+    let names = ["a.tmp", "b.tmp", "c.tmp"];
+    let changes = names.map(|n| clean(&w, cache.join(n))).to_vec();
+    let preview = engine.preview("Test", changes);
+    let progress = RunProgress::new();
+    let (stop, open) = (progress.clone(), Rc::new(Cell::new(0)));
+    let seen = open.clone();
+    engine.system_mut().hook = Some(Box::new(move |_: &str, _: &Path| {
+        seen.set(kept::open_now());
+        stop.stop();
+    }));
+    let report = engine
+        .run_with_progress(&preview, &mut yes, &progress)
+        .expect("batch runs");
+    assert_eq!((report.outcome, report.done), (Outcome::Stopped, vec![1]));
+    assert!(open.get() > 0);
+    assert_eq!(kept::open_now(), 0);
 }
