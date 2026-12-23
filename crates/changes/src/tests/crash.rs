@@ -7,7 +7,7 @@ use std::io::Write;
 use super::*;
 use crate::fake::Op;
 use crate::journal::{End, FILE, Found, JournalError};
-use crate::{EngineError, Outcome, RegValue, StartType, Status, UndoOptions};
+use crate::{EngineError, Outcome, RegValue, StartType, Status, UndoError, UndoOptions};
 
 fn set(key: &RegKey, n: u32) -> Change {
     Change::SetValue {
@@ -451,4 +451,66 @@ fn what_a_journal_set_aside_left_in_the_holding_area_can_go() {
         engine.purge_orphaned(7).is_ok(),
         "nothing there: nothing to do"
     );
+}
+
+/// The PC stopped as a log was being copied: a part of a copy, which has no write time of the log's yet.
+fn log_with_half_a_copy(since: impl Fn(&Env)) -> (Env, Engine<FakeSystem>, Recovery) {
+    let env = Env::new();
+    let log = p(r"D:\Logs\app.log");
+    env.fake.put_file(&log, 9);
+    let engine = env.open();
+    let change = Change::Truncate {
+        path: log,
+        root: None,
+    };
+    let preview = engine.preview("Test", vec![change]);
+    let copy = engine.holding_dir().join("b1").join("1");
+    env.fake.after_op(Op::Copy, 0, move |f| {
+        f.touch(&copy, 4);
+        panic!("crash");
+    });
+    run_crashing(engine, &preview);
+    since(&env);
+    let (engine, recovery) = env.reopen();
+    (env, engine, recovery)
+}
+
+/// Its program went on writing to the log, or emptied it itself: the half copy never goes over it.
+#[test]
+fn half_a_copy_of_a_log_is_never_written_over_it() {
+    let log = p(r"D:\Logs\app.log");
+    for size in [20, 0] {
+        let (env, mut engine, recovery) = log_with_half_a_copy(|env| env.fake.touch(&log, size));
+        assert_eq!(recovery.found, vec![(1, 1, Found::NotApplied)], "{size}");
+        for force in [false, true] {
+            let undo = engine.undo_change(1, 1, UndoOptions { force });
+            assert_eq!(undo, Err(UndoError::NothingToUndo), "{size}");
+        }
+        assert_eq!(env.fake.file(&log).map(|f| f.size), Some(size));
+        // The half copy goes with the next purge.
+        engine.purge_batch(1).expect("purge");
+        assert!(!exists(&env, &engine.holding_dir().join("b1").join("1")));
+    }
+}
+
+/// A copy that isn't the one the emptying was made with brings nothing back.
+#[test]
+fn a_copy_that_isnt_whole_brings_nothing_back() {
+    let env = Env::new();
+    let log = p(r"D:\Logs\app.log");
+    env.fake.put_file(&log, 9);
+    let mut engine = env.open();
+    let change = Change::Truncate {
+        path: log.clone(),
+        root: None,
+    };
+    run(&mut engine, vec![change]);
+    env.fake
+        .touch(&engine.holding_dir().join("b1").join("1"), 4);
+    let undo = engine.undo_change(1, 1, UndoOptions { force: true });
+    assert!(
+        matches!(undo, Err(UndoError::HoldingMissing(_))),
+        "{undo:?}"
+    );
+    assert_eq!(env.fake.file(&log).map(|f| f.size), Some(0));
 }

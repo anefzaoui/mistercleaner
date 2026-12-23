@@ -257,3 +257,108 @@ fn a_file_that_starts_like_a_database_stays_unless_it_is_known_for_one() {
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
     assert!((1..=7).all(|n| exists(&env, &file(n))));
 }
+
+/// The list says "a file": a folder in its place, by the preview or after it, would go with all that is
+/// in it. It stays, and what is in it.
+#[test]
+fn a_folder_in_a_files_place_stays_with_what_is_in_it() {
+    let swap = |f: &FakeSystem| {
+        f.take_away(&p(FILE));
+        f.put_dir(&p(FILE));
+        f.put_file(&p(FILE).join("kept.txt"), 7);
+    };
+    for (name, when) in [
+        ("before the preview", 0),
+        ("after it", 1),
+        ("last moment", 2),
+    ] {
+        let env = with_file();
+        let mut engine = env.open();
+        if when == 0 {
+            swap(&env.fake);
+        }
+        let preview = engine.preview("Clean", vec![clean()]);
+        let want = match when {
+            0 => Action::Refused(Refusal::NotAFile),
+            _ => Action::Apply,
+        };
+        assert_eq!(preview.items()[0].action, want, "{name}");
+        match when {
+            1 => swap(&env.fake),
+            2 => env.fake.before_op(Op::Move, 0, swap),
+            _ => {}
+        }
+        let report = go(&mut engine, &preview);
+        assert!(report.done.is_empty(), "{name}: {report:?}");
+        assert!(exists(&env, &p(FILE).join("kept.txt")), "{name}");
+    }
+}
+
+/// The item's limit holds on the file as the engine finds it, not only as Analyze did: made, written or
+/// changed in any way after it, or without one of the dates, it stays; each change has its own limit.
+#[test]
+fn a_file_changed_after_its_limit_stays() {
+    use std::time::Duration;
+    let env = Env::new();
+    env.fake.put_dir(&p(r"D:\Junk"));
+    let limit = env.fake.now() - Duration::from_secs(86_400);
+    let old = limit - Duration::from_secs(5);
+    let new = limit + Duration::from_millis(1);
+    let none = std::time::UNIX_EPOCH - Duration::from_secs(11_644_473_600);
+    let dates = [
+        [old, old, old],
+        [limit, limit, limit],
+        [new, old, old],
+        [old, new, old],
+        [old, old, new],
+        [none, old, old],
+        [old, none, old],
+        [old, old, none],
+        // Beyond the limit's changes.
+        [new, new, new],
+    ];
+    let file = |n: u32| p(&format!(r"D:\Junk\{n}.tmp"));
+    let mut changes = Vec::new();
+    for (n, dates) in (1..).zip(dates) {
+        env.fake.put_file(&file(n), 5);
+        env.fake.dated(&file(n), dates);
+        changes.push(Change::Clean {
+            path: file(n),
+            root: p(r"D:\Junk"),
+        });
+    }
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes).settled_before(1, 8, limit);
+    for item in &preview.items()[2..8] {
+        assert_eq!(
+            item.action,
+            Action::Refused(Refusal::Recent),
+            "{}",
+            item.seq
+        );
+    }
+    assert_eq!(Left::from(&Refusal::Recent), Left::Recent);
+    let report = go(&mut engine, &preview);
+    assert_eq!(report.done, vec![1, 2, 9], "{report:?}");
+}
+
+/// Written after the preview, its dates set back to old ones: the time of any change tells.
+#[test]
+fn a_file_written_after_the_preview_with_its_dates_set_back_stays() {
+    use std::time::Duration;
+    let env = with_file();
+    let old = env.fake.now() - Duration::from_secs(10 * 86_400);
+    env.fake.dated(&p(FILE), [old; 3]);
+    let mut engine = env.open();
+    let limit = env.fake.now() - Duration::from_secs(86_400);
+    let preview = engine
+        .preview("Test", vec![clean()])
+        .settled_before(1, 1, limit);
+    assert_eq!(preview.items()[0].action, Action::Apply);
+    let now = env.fake.now();
+    env.fake
+        .before_op(Op::Move, 0, move |f| f.dated(&p(FILE), [old, old, now]));
+    let report = go(&mut engine, &preview);
+    assert_eq!(report.left, vec![(1, Left::Changed)]);
+    assert!(exists(&env, &p(FILE)));
+}

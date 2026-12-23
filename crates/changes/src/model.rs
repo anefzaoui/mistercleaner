@@ -489,7 +489,9 @@ pub enum Change {
     DeleteKey { key: RegKey },
     /// Move a file or folder (by its exact path) to the holding area. It is deleted for good only
     /// when the holding area is purged. With a `root`, the path must be inside that folder
-    /// (checked by file identity when previewed and again when made).
+    /// (checked by file identity when previewed and again when made). Of a folder only its own identity
+    /// and write time are compared: a file that another program puts deeper in it after the preview
+    /// goes along, and comes back with the undo.
     Remove {
         path: PathBuf,
         #[serde(default, skip_serializing_if = "Option::is_none")]

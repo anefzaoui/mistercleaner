@@ -20,6 +20,7 @@ mod crash;
 mod cuts;
 mod damage;
 mod freed;
+mod full;
 mod guard;
 mod holding;
 mod keys;
