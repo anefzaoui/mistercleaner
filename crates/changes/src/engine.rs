@@ -734,7 +734,15 @@ impl<S: System> Engine<S> {
     /// Opens the journal in `config.dir` (holding it locked while the engine lives), replays it,
     /// and settles what a crash cut: each change with an intent and no outcome is looked at on
     /// the system and its outcome appended.
-    pub fn open(mut sys: S, config: Config) -> Result<(Engine<S>, Recovery), EngineError> {
+    pub fn open(sys: S, config: Config) -> Result<(Engine<S>, Recovery), EngineError> {
+        Engine::open_with(sys, config, false)
+    }
+
+    fn open_with(
+        mut sys: S,
+        config: Config,
+        damaged: bool,
+    ) -> Result<(Engine<S>, Recovery), EngineError> {
         let places = match config.side {
             // Only administrators may write what the engine will act on.
             Side::Windows => {
@@ -750,7 +758,13 @@ impl<S: System> Engine<S> {
                 Some(places)
             }
         };
-        let (journal, records) = Journal::open(&config.dir)?;
+        let (journal, records, damage) = match damaged {
+            true => Journal::open_damaged(&config.dir, ms(sys.now()))?,
+            false => {
+                let (journal, records) = Journal::open(&config.dir)?;
+                (journal, records, None)
+            }
+        };
         let holding = config.dir.join(HOLDING);
         fs::create_dir_all(&holding)?;
         let mut protected = Protected::default();
@@ -804,7 +818,8 @@ impl<S: System> Engine<S> {
             batches,
             poisoned: false,
         };
-        let recovery = engine.recover()?;
+        let mut recovery = engine.recover()?;
+        recovery.damage = damage;
         Ok((engine, recovery))
     }
 
@@ -1237,7 +1252,7 @@ impl<S: System> Engine<S> {
             changes: items.len(),
             exclusions: preview.exclusions.clone(),
             kind: preview.kind,
-            account: Some(self.hives.account().to_owned()),
+            account: self.hives.account().to_owned(),
             run: preview.run,
             at_once: preview.at_once,
         })?;
@@ -1737,7 +1752,7 @@ impl<S: System> Engine<S> {
             return None;
         }
         let now = self.sys.file_id(&self.held(at, step)?).ok()??;
-        (step.id?.key() == now.key()).then_some(now)
+        step.id?.same(&now).then_some(now)
     }
 
     /// Makes a held item one for administrators only. Not one with other names (hard links):
@@ -1972,8 +1987,58 @@ impl<S: System> Engine<S> {
                     .filter(move |s| {
                         matches!(
                             s.status,
+    /// What the journal says of a change after lines of it were lost ([`Engine::open_damaged`]):
+    /// a file is held when it is found in the holding area by its id, and nothing is deleted.
+    fn settle_doubtful(&mut self, recovery: &mut Recovery) -> Result<(), EngineError> {
+        let doubtful: Vec<(Pos, Status, Step)> = self
+            .batches
+            .values()
+            .flat_map(|b| b.steps.values().map(move |s| ((b.id, s.seq), s)))
+            .filter(|(_, s)| s.doubtful)
+            .map(|(at, s)| (at, s.status.clone(), s.step.clone()))
+            .collect();
+        for (at, status, step) in doubtful {
+            let found = if self.moved(at, &step).is_some() {
+                (status != Status::Done).then_some(Found::Applied)
+            } else if status == Status::Purging {
+                match self.held_there(at, &step) {
+                    Ok(true) => Some(Found::Unknown(
+                        "it was about to be deleted, and another file is in its place".to_owned(),
+                    )),
+                    Ok(false) => Some(Found::Purged),
+                    // Not known now: it must not be deleted by the next start.
+                    Err(e) => Some(Found::Unknown(format!("couldn't be read: {e}"))),
+                }
+            } else if status == Status::Done && step.change.moves() {
+                match self.seen(at, &step) {
+                    Ok(Seen::Old) => Some(Found::Undone),
+                    Ok(Seen::Neither(why)) => Some(Found::Unknown(why)),
+                    Ok(Seen::New) | Err(_) => None,
+                }
+            } else {
+                // Settled by what follows, or as the lines say.
+                None
+            };
+            let Some(found) = found else { continue };
+            let mut records = Vec::new();
+            if found == Found::Applied {
+                records.extend(self.lock_again(at, &step));
+            }
+            records.push(Record::Recovered {
+                batch: at.0,
+                seq: at.1,
+                time: self.now(),
+                found: found.clone(),
+            });
+            self.append_all(records)?;
+            recovery.found.push((at.0, at.1, found));
+        }
+        Ok(())
+    }
+
                             Status::Pending | Status::Undoing | Status::Purging
                         ) && (b.account.is_none()
+        self.settle_doubtful(&mut recovery)?;
                             || !this.foreign(b, &s.step, s.status == Status::Purging))
                     })
                     .map(|s| (b.id, s.seq, s.status.clone(), s.step.clone()))
@@ -2039,7 +2104,6 @@ impl<S: System> Engine<S> {
         for (at, step) in open {
             if let Some(lock) = self.lock_again(at, &step) {
                 self.append(lock)?;
-        self.settle_doubtful(&mut recovery)?;
             }
         }
         let open: Vec<u64> = self
@@ -2075,6 +2139,7 @@ impl<S: System> Engine<S> {
                         .key()
                         .is_some_and(|k| k.root == RegRoot::CurrentUser))
     }
+    /// A batch whose account isn't known counts as another's.
 
     // ---- Undo ----
 
@@ -2139,7 +2204,6 @@ impl<S: System> Engine<S> {
             return Err(UndoError::Refused(r));
         }
         match self.seen((batch, seq), step).map_err(UndoError::System)? {
-    /// A batch whose account isn't known counts as another's.
             Seen::New => {}
             // Already as before: nothing to write; recorded as undone.
             Seen::Old => return Ok(UndoPlan::AlreadyBefore),
@@ -2651,6 +2715,30 @@ impl<S: System> Engine<S> {
             ));
         }
         let dir = self.holding.join(format!("b{batch}"));
+    /// What lies in the folder of a batch the journal knows, but belongs to none of its changes
+    /// (their lines were lost): its batch, and where it is. Shown, never touched.
+    pub fn stray_items(&self) -> Vec<(u64, PathBuf)> {
+        let mut found = Vec::new();
+        for b in self.batches.values() {
+            let folder = self.holding.join(format!("b{}", b.id));
+            let known: HashSet<PathBuf> = b
+                .steps
+                .values()
+                .filter_map(|s| self.held((b.id, s.seq), &s.step))
+                .collect();
+            let Ok(entries) = fs::read_dir(&folder) else {
+                continue;
+            };
+            let mut stray: Vec<PathBuf> = entries
+                .filter_map(|e| Some(folder.join(e.ok()?.file_name())))
+                .filter(|item| !known.contains(item))
+                .collect();
+            stray.sort();
+            found.extend(stray.into_iter().map(|item| (b.id, item)));
+        }
+        found
+    }
+
         if let Some(id) = self.sys.file_id(&dir)? {
             self.sys.delete_tree(&dir, id)?;
         }
@@ -2715,30 +2803,6 @@ impl<S: System> Engine<S> {
         let Some(path) = self.held(at, step) else {
             return Ok(0);
         };
-    /// What lies in the folder of a batch the journal knows, but belongs to none of its changes
-    /// (their lines were lost): its batch, and where it is. Shown, never touched.
-    pub fn stray_items(&self) -> Vec<(u64, PathBuf)> {
-        let mut found = Vec::new();
-        for b in self.batches.values() {
-            let folder = self.holding.join(format!("b{}", b.id));
-            let known: HashSet<PathBuf> = b
-                .steps
-                .values()
-                .filter_map(|s| self.held((b.id, s.seq), &s.step))
-                .collect();
-            let Ok(entries) = fs::read_dir(&folder) else {
-                continue;
-            };
-            let mut stray: Vec<PathBuf> = entries
-                .filter_map(|e| Some(folder.join(e.ok()?.file_name())))
-                .filter(|item| !known.contains(item))
-                .collect();
-            stray.sort();
-            found.extend(stray.into_iter().map(|item| (b.id, item)));
-        }
-        found
-    }
-
         match &step.change {
             Change::DeleteKey { .. } => match fs::remove_file(&path) {
                 Ok(()) => Ok(0),
@@ -2871,6 +2935,14 @@ enum Prep {
     /// This change's undo couldn't be saved: it alone is left as it is.
     Skip(Left, String),
 }
+    /// Whether two ids, read at different times, are one file's.
+    pub fn same(&self, other: &FileId) -> bool {
+        // Windows 7 has the low half of a volume's number only.
+        let short = self.volume >> 32 == 0 || other.volume >> 32 == 0;
+        self.id == other.id
+            && (self.volume == other.volume || short && self.volume as u32 == other.volume as u32)
+    }
+
 
 /// What [`Engine::apply`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2935,14 +3007,6 @@ fn new_state(change: &Change) -> State {
 fn read_state<S: System>(sys: &S, hives: &Hives, change: &Change) -> SysResult<State> {
     Ok(match change {
         Change::SetValue { key, name, .. } | Change::DeleteValue { key, name } => {
-    /// Whether two ids, read at different times, are one file's.
-    pub fn same(&self, other: &FileId) -> bool {
-        // Windows 7 has the low half of a volume's number only.
-        let short = self.volume >> 32 == 0 || other.volume >> 32 == 0;
-        self.id == other.id
-            && (self.volume == other.volume || short && self.volume as u32 == other.volume as u32)
-    }
-
             State::Value(sys.reg_value(&real(hives, key)?, name)?)
         }
         Change::HideMenuEntry { hide, .. } => {
