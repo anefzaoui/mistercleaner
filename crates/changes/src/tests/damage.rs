@@ -621,3 +621,58 @@ fn a_copy_that_was_about_to_be_deleted_is_told_so() {
     let told = Status::Unknown("it was about to be deleted".to_owned());
     assert_eq!(step.expect("the change").status, told);
 }
+
+/// The app may end right after the start that made the repair: later ones tell it again, until the
+/// person has seen it. Only what comes after that is news.
+#[test]
+fn damage_is_told_at_every_start_until_it_was_seen() {
+    let env = three_held();
+    let hurt = |env: &Env| {
+        let mut all = lines(env);
+        spoil(&mut all[1]);
+        write(env, &all.concat());
+    };
+    hurt(&env);
+    drop(repaired(&env));
+    let (mut engine, told) = env.reopen();
+    assert_eq!(told.damage.len(), 1);
+    assert_eq!(told.damage[0].lines, 1);
+    assert_eq!(told.damage[0].kept, "journal.damaged-1.jsonl");
+    assert!(env.dir().join(&told.damage[0].kept).exists());
+    // Dropping old batches from the journal doesn't drop it.
+    engine.compact().expect("compact");
+    drop(engine);
+    let (mut engine, told) = env.reopen();
+    assert_eq!(told.damage.len(), 1);
+    engine.damage_seen().expect("written");
+    drop(engine);
+    let (engine, told) = env.reopen();
+    assert_eq!(told.damage, vec![]);
+    drop(engine);
+    hurt(&env);
+    drop(repaired(&env));
+    let (_, told) = env.reopen();
+    assert_eq!(told.damage.len(), 1);
+    assert_eq!(told.damage[0].kept, "journal.damaged-2.jsonl");
+}
+
+/// A virus scanner takes a held file away: no undo of it can come first, so an earlier file of the
+/// same place isn't held back by it. One that is still held is waited for.
+#[test]
+fn a_held_file_that_is_gone_doesnt_block_an_earlier_one() {
+    let env = Env::new();
+    let mut engine = env.open();
+    for size in [1, 2] {
+        env.fake.put_file(&p(A), size);
+        run(&mut engine, vec![Change::remove(p(A))]);
+    }
+    let undo = |engine: &mut Engine<FakeSystem>, batch| {
+        engine.undo_change(batch, 1, UndoOptions::default())
+    };
+    assert!(undo(&mut engine, 1).is_err(), "the later one comes first");
+    let later = env.dir().join(crate::HOLDING).join("b2").join("1");
+    assert!(exists(&env, &later) && env.fake.take_away(&later));
+    undo(&mut engine, 1).expect("the earlier one goes back");
+    assert!(exists(&env, &p(A)));
+    assert!(undo(&mut engine, 2).is_err());
+}
