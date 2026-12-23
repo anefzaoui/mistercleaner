@@ -246,6 +246,7 @@ impl Exact {
         let mut id = format!("{}\n", self.place.label());
         for c in char::decode_utf16(self.name.iter().copied()) {
             match c {
+                Ok('\0') => id.push_str("\0\0"),
                 Ok(c) => id.push(c),
                 Err(e) => id.push_str(&format!("\0{:04x}", e.unpaired_surrogate())),
             }

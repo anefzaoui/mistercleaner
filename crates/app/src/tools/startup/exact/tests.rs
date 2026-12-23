@@ -205,6 +205,21 @@ fn a_files_bytes_or_why_not() {
     assert_eq!(contents(&pc, &value), Contents::Unread);
 }
 
+/// No two names give one id, whatever is in them.
+#[test]
+fn ids_stay_apart() {
+    let id = |name: &[u16]| {
+        let e = Exact {
+            place: Place::MachineRun,
+            name: name.to_vec(),
+            holds: Holds::Value(text("a")),
+            alone: true,
+        };
+        e.id()
+    };
+    assert_ne!(id(&[0xD800]), id(&units("\0d800")));
+}
+
 /// A made-up PC that fails the test when anything of the account is asked for. A variable or the
 /// account's name can't be: [`Reader`] has no question for them.
 struct OnlyTheComputer {
