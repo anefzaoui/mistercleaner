@@ -7078,13 +7078,54 @@ pub(crate) mod tests {
         }
         // Where it can't be rewritten (an elevated copy's rule cuts its owner's rights), it can't be
         // listed either; the folder above lets it be removed when it is empty.
-        if set_rule(path, &full_control(sid)).is_err() && std::fs::remove_dir(path).is_ok() {
+        if set_rule(path, &full_control(sid)).is_err() && remove_closed(path).is_ok() {
             return Ok(());
         }
         for entry in std::fs::read_dir(path)? {
             clear(&entry?.path(), sid)?;
         }
         std::fs::remove_dir(path)
+    }
+
+    /// The empty folder `dir` removed with the right to delete alone, which the folder above gives
+    /// (NtDeleteFile): `remove_dir` also asks to wait on it, which only the folder's own rule could
+    /// give. An error too when it is still there, as one that isn't empty is.
+    fn remove_closed(dir: &std::path::Path) -> std::io::Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+        use windows_sys::Wdk::Storage::FileSystem::NtDeleteFile;
+        use windows_sys::Win32::Foundation::{
+            OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
+        };
+        let mut wide: Vec<u16> = r"\??\"
+            .encode_utf16()
+            .chain(dir.as_os_str().encode_wide())
+            .collect();
+        let bytes = u16::try_from(wide.len() * 2).unwrap();
+        let object = UNICODE_STRING {
+            Length: bytes,
+            MaximumLength: bytes,
+            Buffer: wide.as_mut_ptr(),
+        };
+        let attributes = OBJECT_ATTRIBUTES {
+            Length: std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32,
+            RootDirectory: std::ptr::null_mut(),
+            ObjectName: &object,
+            Attributes: OBJ_CASE_INSENSITIVE,
+            SecurityDescriptor: std::ptr::null(),
+            SecurityQualityOfService: std::ptr::null(),
+        };
+        // SAFETY: `attributes` and the full path it points to outlive the call.
+        let status = unsafe { NtDeleteFile(&attributes) };
+        if status < 0 {
+            // SAFETY: converts a status code, nothing else.
+            let code = unsafe { RtlNtStatusToDosError(status) };
+            return Err(std::io::Error::from_raw_os_error(code as i32));
+        }
+        match std::fs::symlink_metadata(dir) {
+            Err(e) if missing(&e) => Ok(()),
+            _ => Err(std::io::Error::other("it is still there")),
+        }
     }
 
     /// The scratch folder goes when its test fails too, with what only an administrator could
@@ -7366,7 +7407,7 @@ pub(crate) mod tests {
         });
         assert_eq!(folder_rule(&mine).unwrap(), rule);
         // Only an empty folder is removed (the folder above lets the account): nothing got in.
-        std::fs::remove_dir(&mine).unwrap();
+        remove_closed(&mine).unwrap();
     }
 
     /// A link is passed only when an administrator made it and keeps it. A junction the account
