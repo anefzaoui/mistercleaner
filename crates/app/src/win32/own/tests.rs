@@ -393,3 +393,34 @@ fn a_folder_only_administrators_change_is_told_from_the_accounts_own() {
     }
     assert!(!of(&own));
 }
+
+/// In a start that has one token on an account whose other programs have fewer rights (#104: a
+/// scheduled task's, or one from another computer), what a normal program of the account made isn't
+/// an administrator's: not its link, nor its folder. `MCL_VM_NORMAL`: a folder in which such a
+/// program made the folder `folder` and the junction `link`.
+#[test]
+#[ignore = "test machines only: started from another computer, with a folder a normal program made"]
+fn vm_a_normal_programs_link_is_refused_in_a_start_with_one_token() {
+    let made = PathBuf::from(std::env::var_os("MCL_VM_NORMAL").expect("MCL_VM_NORMAL"));
+    let (link, folder) = (made.join("link"), made.join("folder"));
+    let own = user_sid();
+    let owner = |h: &OwnedHandle| owner_of(h).unwrap();
+    let opened = open_dir(&folder, false).unwrap();
+    println!(
+        "elevated {:?}, one token {}, all of the account's programs are administrators' {}",
+        is_elevated(),
+        super::super::one_token(),
+        admin_without_split_token()
+    );
+    assert_eq!(is_elevated(), Some(true));
+    assert!(super::super::one_token());
+    assert_eq!(Some(owner(&opened)), own, "a normal program made it");
+    let link_kept = super::super::link_kept_by_admin(&link);
+    let folder_kept = only_admins_change(&opened);
+    println!("an administrator's: the link {link_kept}, the folder {folder_kept}");
+    assert!(!link_kept && !folder_kept);
+    // Windows' own folder still is.
+    assert!(only_admins_change(
+        &open_dir(system_dll().parent().unwrap(), false).unwrap()
+    ));
+}

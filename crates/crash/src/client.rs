@@ -119,7 +119,10 @@ impl Reporter {
             .arg("--parent")
             .arg(std::process::id().to_string())
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
+            .stdout(Stdio::piped())
+            // Never this process's own: it may be no open handle (a windowed program started from
+            // a command prompt on Windows 7), and Windows then refuses to start the monitor.
+            .stderr(Stdio::null());
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -239,6 +242,12 @@ impl Reporter {
                         // The app quit as we connected: a connection now would look to the
                         // monitor like a fresh app that is about to die.
                         return false;
+                    }
+                    // First of all, as Windows may end the app at any moment now.
+                    if kept.ending {
+                        Self::send_json(&client, kind::ENDING, &true);
+                        // In before the system ends the process.
+                        let _ = client.ping();
                     }
                     if let Some(s) = &kept.session {
                         Self::send_json(&client, kind::SESSION, s);

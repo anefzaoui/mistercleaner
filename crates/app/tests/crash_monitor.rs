@@ -225,3 +225,36 @@ fn a_monitor_ended_while_it_writes_leaves_no_half_dump() {
     assert_eq!(left, [crashes.join("notes.part")]);
     assert!(crashes.join(&others[0]).is_file(), "a dump was removed");
 }
+
+/// A monitor that panics says why in its log: its standard error goes nowhere.
+#[test]
+fn a_monitor_that_panics_says_so_in_its_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let mut monitor = Started(
+        Command::new(env!("CARGO_BIN_EXE_mistercleaner"))
+            .args([mcl_crash::MONITOR_ARG, "--data"])
+            .arg(&data)
+            .args(["--parent", &std::process::id().to_string()])
+            .env("MCL_CRASH_TEST", "monitor-panic")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap(),
+    );
+    let limit = Instant::now() + Duration::from_secs(60);
+    let ended = loop {
+        if let Some(status) = monitor.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < limit, "the monitor didn't panic");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(!ended.success(), "{ended}");
+    let log = std::fs::read_to_string(data.join("logs").join("monitor.log")).unwrap();
+    let says = "the crash monitor panicked: crash test: the monitor panics on purpose at ";
+    assert!(log.contains(says), "{log}");
+}

@@ -1395,6 +1395,28 @@ fn reg_open(view: mcl_sysinfo::os::View, key: &str, access: u32) -> Option<RegKe
     (r == 0).then_some(RegKeyHandle(h))
 }
 
+/// Whether a key in a registry view is there and has no such value; false when that can't be told.
+fn reg_missing(view: mcl_sysinfo::os::View, key: &str, value: &str) -> bool {
+    use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows_sys::Win32::System::Registry::{KEY_QUERY_VALUE, RegQueryValueExW};
+    let Some(h) = reg_open(view, key, KEY_QUERY_VALUE) else {
+        return false;
+    };
+    let name = wide(value);
+    // SAFETY: an open key and a NUL-terminated name; nothing is written.
+    let r = unsafe {
+        RegQueryValueExW(
+            h.0,
+            name.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    r == ERROR_FILE_NOT_FOUND
+}
+
 /// A value of a key in a registry view: text, a list of texts, a number or bytes (64 KB at
 /// most).
 fn reg_in(
@@ -2958,12 +2980,64 @@ pub fn is_elevated() -> Option<bool> {
     Some(e.TokenIsElevated != 0)
 }
 
-/// Whether every program this account runs is an administrator's: this one is elevated, and its
-/// token is the account's only one (`TokenElevationTypeDefault`: no split token, as for the
-/// built-in Administrator, or with UAC turned off), so the account has no unelevated programs.
-/// False with a split token (`TokenElevationTypeFull`, the usual administrator), whose unelevated
-/// half runs the account's other programs, and when Windows doesn't say.
-fn admin_without_split_token() -> bool {
+/// Whether every program this account runs is an administrator's, so that it has no unelevated
+/// programs: this one is elevated, its token is its session's only one ([`one_token`]), and what is
+/// set for the whole computer says that this is so for all of the account's ([`all_are_admins`]).
+/// False when Windows doesn't say.
+pub(crate) fn admin_without_split_token() -> bool {
+    const POLICIES: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
+    const SPLITS: &str = "FilterAdministratorToken";
+    let native = mcl_sysinfo::os::View::Native;
+    let read = |name| reg_in(native, POLICIES, name);
+    let uac = Uac::from(
+        read("EnableLUA"),
+        read(SPLITS),
+        reg_missing(native, POLICIES, SPLITS),
+    );
+    all_are_admins(one_token(), uac, user_sid().as_deref())
+}
+
+/// What is set for UAC on this computer, for everyone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Uac {
+    /// UAC is off (`EnableLUA` is 0).
+    off: bool,
+    /// The built-in Administrator gets a split token too (`FilterAdministratorToken`).
+    splits_builtin: bool,
+}
+
+impl Uac {
+    /// From the two values as they were read (None: not there, or it can't be read). What isn't known
+    /// counts as the stricter: only a 0 turns UAC off, and only a 0, or a value that is known to be
+    /// missing (`none`), leaves the built-in Administrator unsplit, as Windows does by default.
+    fn from(
+        lua: Option<mcl_sysinfo::cpu::RegValue>,
+        splits: Option<mcl_sysinfo::cpu::RegValue>,
+        none: bool,
+    ) -> Uac {
+        use mcl_sysinfo::cpu::RegValue::Dword;
+        Uac {
+            off: lua == Some(Dword(0)),
+            splits_builtin: !(splits == Some(Dword(0)) || splits.is_none() && none),
+        }
+    }
+}
+
+/// [`admin_without_split_token`], from what Windows says of this process (`one_token`), of UAC and of
+/// the account (`sid`). One token isn't enough: a start by a scheduled task or from another computer
+/// can have only one too, on an account whose other programs have fewer rights. So UAC must be off
+/// for the whole computer, or the account be the built-in Administrator, whose programs Windows
+/// doesn't split unless it is told to.
+fn all_are_admins(one_token: bool, uac: Uac, sid: Option<&str>) -> bool {
+    let builtin = sid.is_some_and(|s| s.starts_with("S-1-5-21-") && s.ends_with("-500"));
+    one_token && (uac.off || builtin && !uac.splits_builtin)
+}
+
+/// Whether this process is elevated by a token that has no unelevated half
+/// (`TokenElevationTypeDefault`). False with a split token (`TokenElevationTypeFull`, the usual
+/// administrator), whose unelevated half runs the account's other programs, and when Windows
+/// doesn't say.
+fn one_token() -> bool {
     use windows_sys::Win32::Security::{TokenElevationType, TokenElevationTypeDefault};
     let Some(buf) = Token::open().and_then(|t| t.info(TokenElevationType)) else {
         return false;
@@ -3285,7 +3359,7 @@ const ADMIN_OWNERS: [&str; 3] = [
 /// Whose programs an entry's rights are judged for, so that they can't change it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Others {
-    /// The account's unelevated programs ([`user_programs_token`]).
+    /// The account's unelevated programs ([`user_programs_token`]), where it has some.
     UserPrograms,
     /// Programs that aren't administrators' (other accounts'): where the account's own programs
     /// all are ([`admin_without_split_token`]), the account itself is left out as well.
@@ -3293,17 +3367,17 @@ enum Others {
 }
 
 /// Whether a link owned by `owner` (a SID) can only have been made by an administrator, and whose
-/// programs to judge its rights for then: owned by the Administrators, the system or
-/// TrustedInstaller ([`ADMIN_OWNERS`]); or by this account itself (`own`) where every program it
-/// runs is an administrator's (`no_split`, [`admin_without_split_token`]): the built-in
-/// Administrator, UAC turned off, or the "default owner: the object's creator" policy, where what
-/// an administrator makes is owned by the account. Never with a split token: the account's
-/// unelevated programs own what they make by the same SID.
+/// programs to judge its rights for then. Owned by the Administrators, the system or
+/// TrustedInstaller ([`ADMIN_OWNERS`]), it can; owned by this account itself (`own`), only where
+/// every program the account runs is an administrator's (`no_split`,
+/// [`admin_without_split_token`]). Elsewhere never: the account's unelevated programs own what they
+/// make by the same SID. The programs it is judged for follow from the account alone, not from
+/// which of the two owns it: that depends on what started the program that made it (#104).
 fn kept_owner(owner: &str, own: Option<&str>, no_split: bool) -> Option<Others> {
-    if ADMIN_OWNERS.contains(&owner) {
-        Some(Others::UserPrograms)
-    } else if no_split && own == Some(owner) {
+    if no_split && (own == Some(owner) || ADMIN_OWNERS.contains(&owner)) {
         Some(Others::NotAdmins)
+    } else if ADMIN_OWNERS.contains(&owner) {
+        Some(Others::UserPrograms)
     } else {
         None
     }
@@ -3657,9 +3731,10 @@ fn programs_rights(h: &std::os::windows::io::OwnedHandle, others: Others) -> Opt
 /// it makes), giving those programs no right to change, retarget or remove it, in a folder that
 /// gives them no right to remove what it holds (so it can't be moved away and another put in its
 /// place). Where the account has no unelevated programs (every one it runs is an administrator's,
-/// [`admin_without_split_token`]), a link the account owns is one too, judged then for programs
-/// that aren't administrators' ([`kept_owner`]). A profile moved to another disk by an administrator, and Windows' own links, are such
-/// links; a link an administrator made in the user's own folders isn't. False when it can't be
+/// [`admin_without_split_token`]), a link the account owns is one too, and every link is judged
+/// for programs that aren't administrators' ([`kept_owner`]). A profile moved to another disk by
+/// an administrator, and Windows' own links, are such links; a link an administrator made in the
+/// user's own folders isn't, where the account has unelevated programs. False when it can't be
 /// told.
 pub fn link_kept_by_admin(path: &std::path::Path) -> bool {
     let Ok(link) = open_entry(path, SHARE_ALL) else {
@@ -3685,8 +3760,8 @@ fn link_kept(
     let Some(owner) = owner_of(link) else {
         return false;
     };
-    let no_split = || !ADMIN_OWNERS.contains(&owner.as_str()) && admin_without_split_token();
-    let Some(others) = kept_owner(&owner, user_sid().as_deref(), no_split()) else {
+    let own = user_sid();
+    let Some(others) = kept_owner(&owner, own.as_deref(), admin_without_split_token()) else {
         return false;
     };
     if programs_rights(link, others).is_none_or(|r| r & CHANGE_RIGHTS != 0) {
@@ -7668,6 +7743,25 @@ pub(crate) mod tests {
             admin_without_split_token(),
             "owner {owner}"
         );
+        // The same whoever owns what an elevated account makes, itself or the Administrators:
+        // that depends on what started the program (#104).
+        if is_elevated() == Some(true) {
+            for given in [user_sid().unwrap(), "S-1-5-32-544".to_owned()] {
+                set_owner_restoring(&link, &given).unwrap();
+                assert_eq!(link_owner(&link).as_ref(), Some(&given));
+                assert_eq!(
+                    link_kept_by_admin(&link),
+                    admin_without_split_token(),
+                    "owner {given}"
+                );
+            }
+        } else {
+            let _ = std::io::Write::write_all(
+                &mut std::io::stderr(),
+                b"NOT CHECKED, not elevated: a link under both owners\n",
+            );
+            assert!(std::env::var_os("CI").is_none(), "not checked in CI");
+        }
         let theirs = tmp.path().join("theirs");
         their_junction(&theirs, &target);
         assert!(!link_kept_by_admin(&theirs), "{:?}", link_owner(&theirs));
@@ -7679,7 +7773,7 @@ pub(crate) mod tests {
             0
         );
         // The link, not where it points: the target is a plain folder of this account's.
-        assert_eq!(link_owner(&target), link_owner(&link));
+        assert_eq!(link_owner(&target), Some(owner));
         // Windows' own: `All Users` in the folder of accounts' folders, to ProgramData.
         let windows = std::path::PathBuf::from(std::env::var("SystemDrive").unwrap() + "\\")
             .join("Users")
@@ -8159,19 +8253,77 @@ pub(crate) mod tests {
         }
     }
 
+    /// Whose programs are all an administrator's (#104): one token isn't enough, as a start by a
+    /// scheduled task or from another computer can have one too, on an account whose programs
+    /// started by hand have fewer rights and own what they make by the same SID. What is set for the
+    /// whole computer has to say so.
+    #[test]
+    fn one_token_alone_is_not_the_whole_account() {
+        let uac = |off, splits_builtin| Uac {
+            off,
+            splits_builtin,
+        };
+        let (on, off) = (uac(false, false), uac(true, true));
+        let person = Some("S-1-5-21-1-2-3-1001");
+        let builtin = Some("S-1-5-21-1-2-3-500");
+        // UAC is off, or it is the built-in Administrator.
+        assert!(all_are_admins(true, off, person));
+        assert!(all_are_admins(true, on, builtin));
+        // Elevated with one token, and the account's other programs have fewer rights.
+        assert!(!all_are_admins(true, on, person));
+        assert!(!all_are_admins(true, on, Some("S-1-5-21-1-2-3-1500")));
+        assert!(!all_are_admins(true, on, Some("S-1-5-32-500")));
+        assert!(!all_are_admins(true, on, Some("S-1-5-18")));
+        assert!(!all_are_admins(true, on, None));
+        // The built-in Administrator's programs are split too when Windows is set so.
+        assert!(!all_are_admins(true, uac(false, true), builtin));
+        // A split token, or not elevated.
+        for uac in [on, off] {
+            assert!(!all_are_admins(false, uac, person));
+            assert!(!all_are_admins(false, uac, builtin));
+        }
+    }
+
+    /// What isn't known of UAC counts as the stricter: on, and the built-in Administrator split. Only
+    /// a value that is missing for sure is Windows' default for the second one.
+    #[test]
+    fn what_is_not_known_of_uac_counts_as_the_stricter() {
+        use mcl_sysinfo::cpu::RegValue::{Dword, Qword, Str};
+        let off = |lua| Uac::from(lua, None, true).off;
+        assert!(off(Some(Dword(0))));
+        for lua in [Some(Dword(1)), Some(Dword(2)), Some(Str("0".into())), None] {
+            assert!(!off(lua.clone()), "{lua:?}");
+        }
+        let splits = |value, none| Uac::from(None, value, none).splits_builtin;
+        assert!(!splits(Some(Dword(0)), false));
+        assert!(!splits(None, true));
+        assert!(splits(None, false), "it can't be read");
+        for value in [Dword(1), Dword(2), Qword(0), Str("0".into())] {
+            assert!(splits(Some(value.clone()), false), "{value:?}");
+        }
+        // And Windows' own answers: a value that is there, one that isn't, a key that isn't.
+        let native = mcl_sysinfo::os::View::Native;
+        let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        assert!(!reg_missing(native, key, "SystemRoot"));
+        assert!(reg_missing(native, key, "Mister Cleaner has no such value"));
+        assert!(!reg_missing(
+            native,
+            r"SOFTWARE\Mister Cleaner has no such key",
+            "x"
+        ));
+    }
+
     /// Whose link is an administrator's (#83, found in the review of #96): one the Administrators,
-    /// the system or TrustedInstaller own, judged for the account's unelevated programs; one the
-    /// account owns only where it has no unelevated programs (no split token), judged then for
-    /// programs that aren't administrators'; never another account's or a group's of users.
+    /// the system or TrustedInstaller own; one the account owns only where it has no unelevated
+    /// programs (no split token). Judged for the account's unelevated programs, and where it has none
+    /// for programs that aren't administrators', whichever of them owns it: which one does depends
+    /// on what started the program (#104). Never another account's or a group's of users.
     #[test]
     fn an_accounts_own_link_is_an_administrators_only_without_a_split_token() {
         let own = Some("S-1-5-21-1-2-3-1001");
-        for no_split in [false, true] {
+        for (no_split, others) in [(false, Others::UserPrograms), (true, Others::NotAdmins)] {
             for admins in ADMIN_OWNERS {
-                assert_eq!(
-                    kept_owner(admins, own, no_split),
-                    Some(Others::UserPrograms)
-                );
+                assert_eq!(kept_owner(admins, own, no_split), Some(others));
             }
             assert_eq!(kept_owner("S-1-5-21-1-2-3-1002", own, no_split), None);
             assert_eq!(kept_owner("S-1-5-32-545", own, no_split), None);
