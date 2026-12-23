@@ -355,9 +355,8 @@ fn link_to(to: PathBuf) -> Look {
     if starts("UNC\\") {
         return Look::Link(format!(r"\\{}", &text[4..]).into());
     }
-    // A volume mounted on a folder: a disk of this PC, its folders go on from here.
     if starts("Volume{") || starts(r"\\?\Volume{") {
-        return Look::Dir;
+        return Look::Volume;
     }
     Look::Link(to)
 }
@@ -630,7 +629,7 @@ mod tests {
         );
         assert_eq!(
             to(r"Volume{1b2c3d4e-0000-0000-0000-100000000000}\"),
-            Look::Dir
+            Look::Volume
         );
         assert_eq!(to(r"C:\a"), Look::Link(r"C:\a".into()));
         assert_eq!(to("a"), Look::Link("a".into()));

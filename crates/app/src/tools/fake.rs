@@ -66,6 +66,11 @@ impl FakePc {
         self.put(p, Look::Link(to.into()))
     }
 
+    /// A folder another disk is mounted on.
+    pub fn volume(self, p: &str) -> FakePc {
+        self.put(p, Look::Volume)
+    }
+
     /// A program file that names its company.
     pub fn program(self, p: &str, company: &str) -> FakePc {
         let mut pc = self.file(p);

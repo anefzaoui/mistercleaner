@@ -83,7 +83,32 @@ impl Pc for ThisRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::win32::tests::{mount_on, scratch, unmount};
     use mcl_registry::{Check, scan};
+
+    /// A folder another disk is mounted on, that disk not plugged in: Windows says that nothing is
+    /// there, which proves nothing. The volume named here never existed.
+    #[test]
+    fn on_a_mounted_disk_that_isnt_there_nothing_is_known() {
+        let dir = scratch();
+        let games = dir.path().join("Games");
+        std::fs::create_dir(&games).unwrap();
+        let tool = games.join(r"Tool\tool.exe").to_str().unwrap().to_owned();
+        let line = format!("\"{tool}\" /x");
+        // Before the disk is mounted, surely nothing.
+        assert_eq!(ThisRegistry.at(&tool), There::Missing);
+        assert_eq!(ThisRegistry.program(&line), There::Missing);
+        let volume = r"Volume{1b2c3d4e-0000-0000-0000-100000000000}\";
+        mount_on(&games, std::path::Path::new(volume));
+        let said = (
+            ThisRegistry.at(&tool),
+            ThisRegistry.program(&line),
+            ThisRegistry.at(games.to_str().unwrap()),
+        );
+        // Off again first: the clean-up is to find a plain folder.
+        unmount(&games);
+        assert_eq!(said, (There::Unknown, There::Unknown, There::Unknown));
+    }
 
     /// The scan of the machine it runs on, a line per check and per issue: compared with what was
     /// put there (tools outside this repository plant it). Without the switch it reads nothing.

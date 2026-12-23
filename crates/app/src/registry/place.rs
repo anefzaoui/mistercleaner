@@ -1,6 +1,7 @@
 //! What is at a path an entry names, for the rules' [`There`]: judged as the Tools pages judge a
 //! path, and stricter about links. A link to another drive isn't followed: another disk may have
-//! that drive's letter today, and the entry's text doesn't show it.
+//! that drive's letter today, and the entry's text doesn't show it. The same goes for a folder
+//! another disk is mounted on: that disk may not be plugged in.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -31,7 +32,8 @@ fn there(found: Found) -> There {
     }
 }
 
-/// `pc`, on which nobody can tell where a link to another drive leads.
+/// `pc`, on which nobody can tell where a link to another drive leads, nor what is on a disk
+/// mounted on a folder.
 struct SameDrive<'a>(&'a dyn Pc);
 
 /// The drive a whole path is on, in lower case.
@@ -47,6 +49,7 @@ impl Pc for SameDrive<'_> {
         match self.0.look(path) {
             // One without a drive starts from the link's own place.
             Look::Link(to) if drive(&to).is_some_and(|to| Some(to) != drive(path)) => Look::Unknown,
+            Look::Volume => Look::Unknown,
             other => other,
         }
     }
@@ -117,13 +120,14 @@ mod tests {
             .link(r"C:\Real", r"\Last")
             .dir(r"C:\Last")
             .link(r"C:\Far", r"C:\Games")
-            .link(r"C:\Volume", r"\\?\Volume{1}\Games")
+            .volume(r"C:\Volume")
             .denied(r"C:\Closed");
         for (path, want) in [
             (r"C:\Games\Gone\gone.exe", There::Unknown),
             (r"c:\games", There::Unknown),
             (r"C:\Far\Gone\gone.exe", There::Unknown),
             (r"C:\Volume\gone.exe", There::Unknown),
+            (r"C:\Volume\Tool\gone.exe", There::Unknown),
             (r"C:\Closed\gone.exe", There::Unknown),
             (r"C:\Near\gone.exe", There::Missing),
             (r"C:\Last\gone.exe", There::Missing),

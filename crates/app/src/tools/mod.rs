@@ -38,6 +38,9 @@ pub enum Look {
     Dir,
     /// A link (a junction, a symbolic link), and where it leads as written in it.
     Link(PathBuf),
+    /// A folder another disk of this PC is mounted on: its folders go on from here. While that disk
+    /// isn't plugged in, Windows says that nothing is there.
+    Volume,
 }
 
 /// A registry value's data, as far as the lists need it.
@@ -205,9 +208,9 @@ fn walk(path: &Path, pc: &dyn Pc, folder: bool) -> Step {
         at.push(part);
         let last = i + 1 == parts.len();
         match pc.look(&at) {
-            Look::Dir if !last => {}
-            Look::Dir if folder => return Step::Is(Found::File(at)),
-            Look::Dir => return Step::Is(Found::Folder),
+            Look::Dir | Look::Volume if !last => {}
+            Look::Dir | Look::Volume if folder => return Step::Is(Found::File(at)),
+            Look::Dir | Look::Volume => return Step::Is(Found::Folder),
             Look::File if last && !folder => return Step::Is(Found::File(at)),
             Look::Unknown => return Step::Is(Found::Unread),
             Look::Online if last => return Step::Is(Found::Online),
