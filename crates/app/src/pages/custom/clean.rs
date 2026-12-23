@@ -9,9 +9,9 @@ use egui::{Id, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 
 use super::past::{self, Confirm, Doing, Listed};
 use super::{PANEL_TEXT_X, RES_BOTTOM, ROW_H, button, button_off, lines, progress_bar};
-#[cfg(debug_assertions)]
-use crate::cleaning::clean::DELETING_FOR_GOOD;
-use crate::cleaning::clean::{Cleaner, CutFile, Failed, File, News, Past, Progress, words};
+use crate::cleaning::clean::{
+    Cleaner, CutFile, DELETING_FOR_GOOD, Failed, File, News, PUT_BACK_ANYWAY, Past, Progress, words,
+};
 use crate::list::{Command, Output, SortKey};
 use crate::metrics::Place;
 use crate::pages::table::{self, Col, Rows, Table};
@@ -64,6 +64,8 @@ pub struct Clean {
     pub(super) cleaner: Option<Box<dyn Cleaner>>,
     /// It deletes for good too.
     deletes: bool,
+    /// It can put back over what is in a file's place.
+    over: bool,
     pub(super) view: View,
     pub(super) past: Vec<Past>,
     pub(super) confirm: Option<Confirm>,
@@ -80,15 +82,24 @@ pub struct Clean {
 }
 
 impl Clean {
-    /// `deletes`: it can delete for good too ([`DELETING_FOR_GOOD`]).
-    pub(super) fn with(cleaner: Box<dyn Cleaner>, deletes: bool) -> Clean {
+    /// What it offers is what the switches say ([`DELETING_FOR_GOOD`], [`PUT_BACK_ANYWAY`]).
+    pub(super) fn with(cleaner: Box<dyn Cleaner>) -> Clean {
         let mut clean = Clean {
             cleaner: Some(cleaner),
-            deletes,
+            deletes: DELETING_FOR_GOOD,
+            over: PUT_BACK_ANYWAY,
             ..Clean::default()
         };
         clean.ask_past();
         clean
+    }
+
+    /// The page as it will be with "Put back anyway", and with deleting for good if `deletes`: for
+    /// tests and the stand-in only.
+    #[cfg(any(test, debug_assertions))]
+    pub(super) fn offering(mut self, deletes: bool) -> Clean {
+        (self.deletes, self.over) = (deletes, true);
+        self
     }
 
     /// Gives an order, under a number of its own; 0 when there is nobody to give it to.
@@ -118,7 +129,7 @@ impl Clean {
         if let Some(state) = crate::cleaning::clean::demo::State::asked_for() {
             use crate::cleaning::clean::demo::{Demo, State};
             let deletes = DELETING_FOR_GOOD || State::deletes();
-            let mut clean = Clean::with(Box::new(Demo::new(state, deletes)), deletes);
+            let mut clean = Clean::with(Box::new(Demo::new(state, deletes))).offering(deletes);
             clean.show_state(state);
             return clean;
         }
@@ -264,12 +275,16 @@ impl Clean {
                     cut: Vec::new(),
                 };
             }
-            Act::Undo(cleans) if free => {
+            Act::Undo(mut cleans) if free => {
+                // The newest first, however the list is sorted ([`Cleaner::undo`]).
+                cleans.sort_unstable_by(|a, b| b.cmp(a));
                 self.files = None;
                 self.view = View::PuttingBack;
                 self.work = self.order(|c, n| c.undo(n, cleans));
             }
-            Act::AskAnyway(files) if free => self.confirm = Some(Confirm::anyway(files)),
+            Act::AskAnyway(files) if free && self.over => {
+                self.confirm = Some(Confirm::anyway(files))
+            }
             Act::AskDelete(cleans) if free && self.deletes => {
                 self.confirm = Confirm::delete(&self.past, &cleans);
             }
@@ -341,6 +356,7 @@ impl Clean {
                         Some(why) => Listed::Unread(why),
                         None => Listed::True(&self.past),
                     };
+                    let cut: &[CutFile] = if self.over { cut } else { &[] };
                     past::list(ui, p, said, cut, &list, self.deletes, &mut self.past_table)
                 }
             }
