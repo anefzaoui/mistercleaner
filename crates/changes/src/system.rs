@@ -505,7 +505,9 @@ pub trait System {
     /// services System Restore calls back (`CoInitializeSecurity`, one setting for a whole
     /// process; without it Windows 10 numbers a point it never makes), so the app asks a helper
     /// copy of itself (`--restore-point`, no window). System Restore off is
-    /// [`ErrorKind::Disabled`].
+    /// [`ErrorKind::Disabled`]. The app never ends a helper that has asked Windows, and the helper
+    /// stays for its point even when the caller's process is gone: Windows would drop the point
+    /// otherwise, and may have deleted the oldest one for it.
     ///
     /// An implementation never reports a point it didn't make: a point counts only when System
     /// Restore lists it, new, with its description. Windows 8 and later make at most one restore

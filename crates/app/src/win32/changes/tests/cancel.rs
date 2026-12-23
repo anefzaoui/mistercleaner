@@ -8,7 +8,7 @@ use mcl_changes::{CancelledPoint, NoRestorePoint, RunProgress, RunStage};
 use mcl_sysinfo::os::WmiError;
 
 use super::super::cancel::{
-    LAST_WORD, Looks, Older, Orders, Told, await_answer, cancel_line, make, remove_when_made, told,
+    DONE, LAST_WORD, Looks, Older, Orders, Told, await_answer, cancel_line, finish, make, told,
     turn,
 };
 use super::super::{Helper, Point, asked_error, listed_before, listed_in_time, points_of};
@@ -30,6 +30,7 @@ fn the_cancel_line_is_read_strictly() {
         Told::Cancel(vec![6, 7])
     );
     assert_eq!(told(cancel_line(&[]).as_bytes()), Told::Cancel(Vec::new()));
+    assert_eq!(told(DONE.as_bytes()), Told::Done);
     for odd in [
         "",
         "\n",
@@ -43,6 +44,8 @@ fn the_cancel_line_is_read_strictly() {
         "cancel 6\r\n",
         "Cancel 6\n",
         "6 7\n",
+        "done",
+        "done 8\n",
     ] {
         assert_eq!(told(odd.as_bytes()), Told::LetGo, "{odd:?}");
     }
@@ -115,11 +118,11 @@ fn removal_seen(
 ) -> (Helper, Vec<u32>) {
     let mut removed = Vec::new();
     let mut looks = 0;
-    let answer = remove_when_made(
+    let answer = finish(
         8,
         TEXT,
         &Older {
-            before: before.to_vec(),
+            before: Some(before.to_vec()),
             seen: seen.map(<[i64]>::to_vec),
         },
         || {
@@ -172,13 +175,24 @@ fn only_the_helpers_own_finished_point_is_removed() {
         removal(&[6, 7], vec![Ok(other)], 0, LONG),
         (left(0), Vec::new())
     );
-    // Never listed, or a list that can't be read: left to Windows.
+    // A list that can't be read, whatever the reason, says nothing of the point.
+    let lists = vec![Err(WmiError::Denied), Err(WmiError::Failed(5)), own()];
+    assert_eq!(
+        removal(&[6, 7], lists, 0, LONG),
+        (Helper::Removed(8), vec![8])
+    );
+    // Never listed, or never read, in the helper's time: left to Windows.
     assert_eq!(
         removal(&[6, 7], vec![Ok(older())], 0, Duration::from_millis(20)),
         (left(0), Vec::new())
     );
     assert_eq!(
-        removal(&[6, 7], vec![Err(WmiError::Denied)], 0, LONG),
+        removal(
+            &[6, 7],
+            vec![Err(WmiError::Denied)],
+            0,
+            Duration::from_millis(20)
+        ),
         (left(0), Vec::new())
     );
     // Windows refuses to remove it: said, with its status.
@@ -217,6 +231,73 @@ fn a_point_either_list_held_or_that_could_not_be_seen_is_never_removed() {
     );
 }
 
+/// Nobody cancelled it: it is looked for until it is there, whatever the older ones became, and
+/// never removed. When the helper couldn't see the older ones before, the same goes for a
+/// cancelled one: it isn't cut, and stays.
+#[test]
+fn a_point_that_is_not_to_be_removed_is_stayed_for() {
+    let listed = Helper::Listed(8);
+    let left = Helper::Left {
+        sequence: 8,
+        status: 0,
+    };
+    for (before, seen, says) in [
+        (None, Some(vec![6, 7]), listed),
+        (None, None, listed),
+        (Some(vec![6, 7]), None, left),
+    ] {
+        let mut looks = 0;
+        let got = finish(
+            8,
+            TEXT,
+            &Older { before, seen },
+            || {
+                looks += 1;
+                match looks {
+                    1 => Err(WmiError::Denied),
+                    2 => Ok(Vec::new()),
+                    _ => Ok(vec![(8, TEXT.to_owned())]),
+                }
+            },
+            |n| panic!("removed {n}"),
+            Looks {
+                wait: LONG,
+                settle: LONG,
+            },
+            || {},
+        );
+        assert_eq!((got, looks), (says, 3));
+    }
+}
+
+/// Only a Cancel removes a point. With every older one still there after the settling time, all else
+/// that keeps a point is out of the way: one nobody cancelled stays all the same, at the first look.
+#[test]
+fn a_point_nobody_cancelled_stays_with_every_older_one_there() {
+    let mut points = older();
+    points.push((8, TEXT.to_owned()));
+    let mut looks = 0;
+    let got = finish(
+        8,
+        TEXT,
+        &Older {
+            before: None,
+            seen: Some(vec![6, 7]),
+        },
+        || {
+            looks += 1;
+            Ok(points.clone())
+        },
+        |n| panic!("removed {n}"),
+        Looks {
+            wait: LONG,
+            settle: Duration::ZERO,
+        },
+        || {},
+    );
+    assert_eq!((got, looks), (Helper::Listed(8), 1));
+}
+
 /// Windows may delete the oldest point to make room for the new one. Then the new one stays:
 /// removing it too would leave the person with less than before the Cancel, or with nothing.
 #[test]
@@ -251,26 +332,35 @@ fn a_cancelled_point_that_cost_an_older_one_stays() {
 /// them is slow; else an older point deleted meanwhile is missed.
 #[test]
 fn a_slow_look_does_not_use_up_the_settling_time() {
-    let settle = Duration::from_secs(1);
-    // The look `slow` takes longer than the settling time; the third one answers `third`.
-    let run = |slow: usize, third: &[Point]| {
+    let settle = Duration::from_millis(300);
+    // The look `slow` takes longer than the settling time. Each one begun that time after the first
+    // one's end shows `later`, however many there are: that depends on the machine. Also given: how
+    // long after the first one's end the last one began.
+    let run = |slow: usize, later: &[Point]| {
         let own = (8, TEXT.to_owned());
         let mut looks = 0;
+        let mut first_ended: Option<Instant> = None;
+        let mut last_began = Duration::ZERO;
         let mut removed = Vec::new();
-        let answer = remove_when_made(
+        let answer = finish(
             8,
             TEXT,
             &Older {
-                before: vec![6, 7],
+                before: Some(vec![6, 7]),
                 seen: Some(vec![6, 7]),
             },
             || {
                 looks += 1;
+                last_began = first_ended.map_or(Duration::ZERO, |ended| ended.elapsed());
                 if looks == slow {
-                    std::thread::sleep(settle + Duration::from_millis(200));
+                    std::thread::sleep(settle + Duration::from_millis(100));
                 }
-                let mut points = if looks < 3 { older() } else { third.to_vec() };
+                let mut points = match last_began >= settle {
+                    true => later.to_vec(),
+                    false => older(),
+                };
                 points.push(own.clone());
+                first_ended.get_or_insert_with(Instant::now);
                 Ok(points)
             },
             |n| {
@@ -278,19 +368,23 @@ fn a_slow_look_does_not_use_up_the_settling_time() {
                 0
             },
             Looks { wait: LONG, settle },
-            || {},
+            || std::thread::sleep(Duration::from_millis(5)),
         );
-        (answer, removed, looks)
+        (answer, removed, last_began)
     };
     let left = Helper::Left {
         sequence: 8,
         status: 0,
     };
-    // The oldest is gone at the third look: ours stays.
-    assert_eq!(run(2, &older()[1..]), (left, Vec::new(), 3));
-    assert_eq!(run(1, &older()[1..]), (left, Vec::new(), 3));
-    // All still there at a look begun after the settling time: removed at that one.
-    assert_eq!(run(2, &older()), (Helper::Removed(8), vec![8], 3));
+    for slow in [1, 2] {
+        // The oldest is gone at the first look that counts: ours stays.
+        let (answer, removed, _) = run(slow, &older()[1..]);
+        assert_eq!((answer, removed), (left, Vec::new()), "look {slow} slow");
+        // All still there at it: removed then, not before.
+        let (answer, removed, began) = run(slow, &older());
+        assert_eq!((answer, removed), (Helper::Removed(8), vec![8]));
+        assert!(began >= settle, "look {slow} slow: {began:?}");
+    }
 }
 
 /// One point that can't be read makes the whole list an error: left out, it would pass for new.
@@ -402,10 +496,11 @@ impl Played {
                 progress.cancel();
             }
         });
-        let started = Instant::now();
         let mut told = 0;
-        // Without a Cancel looked at, this ends after its time with no answer.
-        let answer = await_answer(&self.lines, &older(), 3 * LAST_WORD, &progress, || {
+        // Without a Cancel looked at, or the last word's time, this ends with no answer after a time
+        // only a hang reaches.
+        let hangs = 20 * LAST_WORD;
+        let answer = await_answer(&self.lines, &older(), hangs, &progress, || {
             told += 1;
             match then {
                 Some(lines) => {
@@ -418,11 +513,6 @@ impl Played {
             true
         });
         presser.join().unwrap();
-        assert!(
-            started.elapsed() < LAST_WORD + Duration::from_millis(900),
-            "{:?}",
-            started.elapsed()
-        );
         assert_eq!(told, 1);
         match answer {
             Some(Err(NoRestorePoint::Cancelled(point))) => point,
