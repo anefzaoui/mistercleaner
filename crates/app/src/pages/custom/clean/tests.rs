@@ -467,12 +467,8 @@ fn without_deleting_for_good_nothing_mentions_it() {
                 .chain(h.drawn.iter().map(|d| d.text.as_str()));
             for text in all {
                 let text = text.to_lowercase();
-                assert!(
-                    !text.contains("delete")
-                        && !text.contains("deletion")
-                        && !text.contains("for good"),
-                    "{name}: {text}"
-                );
+                let words = ["delete", "deleting", "deletion", "for good"];
+                assert!(!words.iter().any(|w| text.contains(w)), "{name}: {text}");
             }
         };
         quiet(&h);
