@@ -171,6 +171,9 @@ pub struct Theme {
     pub panel_border: Color32,
     pub panel_text: Color32,
     pub panel_dim: Color32,
+    /// Behind a Tools page's table and buttons; every second row of the table.
+    pub page_bg: Color32,
+    pub row_tint: Color32,
     /// The header check box of a list: its border and its bottom line.
     pub header_box_border: Color32,
     pub header_box_bottom: Color32,
@@ -265,6 +268,8 @@ pub static LIGHT: Theme = Theme {
     panel_border: rgb(0xE4E4E4),
     panel_text: rgb(0x000000),
     panel_dim: rgb(0x6D6D6D),
+    page_bg: rgb(0xF8F8F8),
+    row_tint: rgb(0xF8F8F8),
     header_box_border: rgb(0xC3C3C3),
     header_box_bottom: rgb(0xCBCBCB),
     // Ours: the reference's headers weren't measured lit, held or sorted.
@@ -353,6 +358,8 @@ pub static DARK: Theme = Theme {
     panel_border: rgb(0x3A3A3A),
     panel_text: rgb(0xE8E8E8),
     panel_dim: rgb(0x9E9E9E),
+    page_bg: rgb(0x242424),
+    row_tint: rgb(0x242424),
     header_box_border: rgb(0x7A7A7A),
     header_box_bottom: rgb(0x808080),
     header_hot: rgb(0x33414F),
