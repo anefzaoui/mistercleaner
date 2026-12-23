@@ -330,7 +330,7 @@ fn no_more_fit_leads_to_the_earlier_cleans() {
 fn the_files_of_an_item_lead_back_to_the_result() {
     let mut h = Harness::at(State::Files);
     h.says("setup-7f31.tmp");
-    h.says("in use");
+    h.says("Stayed: a program has it open");
     h.press(Key::Backspace);
     assert!(h.st.clean.files.is_none());
     assert_eq!(h.st.clean.view, View::Done);
