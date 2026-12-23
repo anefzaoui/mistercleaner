@@ -103,6 +103,10 @@ pub enum Refusal {
     NotAbsolute,
     /// A part of the path (or of its declared root) is `.` or `..`: never resolved by its text.
     DotPart,
+    /// A part of the path ends with a dot or a space, which Windows drops when it reads the path: a
+    /// file that was really named so has a twin without it, and that one would go. Named by its
+    /// `\\?\` path it is taken as it is.
+    ReadAsAnother,
     /// The path isn't Unicode, so the journal couldn't record it exactly.
     NotUnicode,
     /// The path names a stream of a file or folder (`file:name`, `file::$DATA`,
@@ -243,6 +247,9 @@ impl fmt::Display for Refusal {
             Refusal::NotInRoot => f.write_str("it isn't inside the folder it was found in"),
             Refusal::HardLinks => f.write_str("the file has other hard links"),
             Refusal::ReadOnly => f.write_str("the file is read-only"),
+            Refusal::ReadAsAnother => f.write_str(
+                "Windows would take another file for it: its name ends with a dot or a space",
+            ),
             Refusal::Cloud => f.write_str("the file is kept in the cloud"),
             Refusal::OtherVolume => {
                 f.write_str("it is on another drive than Mister Cleaner's holding area")
@@ -984,7 +991,13 @@ impl<S: System> Engine<S> {
                 items.push(item);
                 continue;
             }
-            let checked = self.check(&item.change, &guard, &mut ids);
+            // Only here: a batch makes what its preview allowed, and what was recorded under such a
+            // path before it was refused came from the twin's place and goes back there.
+            let named = |c| match item.change.path() {
+                Some((path, _)) if protect::read_as_another(path) => Err(Refusal::ReadAsAnother),
+                _ => Ok(c),
+            };
+            let checked = self.check(&item.change, &guard, &mut ids).and_then(named);
             let empty_folder = matches!(item.change, Change::RemoveEmptyFolder { .. });
             let by_text = || match empty_folder {
                 true => targets.find_up(&item.change.target(&self.hives), (0, 0)),
