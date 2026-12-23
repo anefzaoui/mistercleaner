@@ -233,7 +233,8 @@ characters (the shell's documented limit for URLs is 2083), each field cut short
 at a line, asking for the `.txt` to be attached. Nothing is sent by itself. Debug and `dev` builds
 read `MCL_CRASH_TEST=crash|panic|freeze|spin|spin-crash` (the window crashes, panics, deadlocks,
 runs for 12 s, or runs for 12 s and crashes 4 s later, once the monitor is connected, with Windows'
-error boxes off) and `MCL_CRASH_TEST=report` (the report window from a made-up report).
+error boxes off) and `MCL_CRASH_TEST=report` (the report window from a made-up report; `report-admin`: as a copy started
+as administrator shows it).
 
 ## The change engine (`crates/changes`)
 

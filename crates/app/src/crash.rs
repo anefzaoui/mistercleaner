@@ -435,6 +435,8 @@ pub enum Test {
     SpinThenCrash,
     /// The report window, shown at once from a made-up report (`report`): nothing crashes.
     Report,
+    /// The same as a copy started as administrator shows it (`report-admin`).
+    ReportAdmin,
 }
 
 impl Test {
@@ -446,6 +448,7 @@ impl Test {
             "spin" => Test::Spin,
             "spin-crash" => Test::SpinThenCrash,
             "report" => Test::Report,
+            "report-admin" => Test::ReportAdmin,
             _ => return None,
         })
     }
@@ -476,7 +479,7 @@ const CRASH_AFTER_SPIN: u64 = 4_000;
 /// The crash test, once its time came (each frame's logic): the monitor connected and
 /// [`TEST_AFTER`] past the start. Until then the window asks for frames to come back.
 pub fn test_tick(ctx: &egui::Context) {
-    let Some(t) = test().filter(|t| *t != Test::Report) else {
+    let Some(t) = test().filter(|t| !matches!(t, Test::Report | Test::ReportAdmin)) else {
         return;
     };
     if TEST_DONE.load(Ordering::Acquire) {
@@ -515,7 +518,7 @@ pub fn test_tick(ctx: &egui::Context) {
             CRASH_AT.store(now_ms() + CRASH_AFTER_SPIN, Ordering::Release);
             ctx.request_repaint_after(Duration::from_millis(250));
         }
-        Test::Report => {}
+        Test::Report | Test::ReportAdmin => {}
     }
 }
 
@@ -767,6 +770,7 @@ mod tests {
         assert_eq!(Test::parse("spin"), Some(Test::Spin));
         assert_eq!(Test::parse("spin-crash"), Some(Test::SpinThenCrash));
         assert_eq!(Test::parse("report"), Some(Test::Report));
+        assert_eq!(Test::parse("report-admin"), Some(Test::ReportAdmin));
         assert_eq!(Test::parse("1"), None);
         assert_eq!(Test::parse(""), None);
     }

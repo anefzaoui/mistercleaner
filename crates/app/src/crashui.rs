@@ -387,11 +387,23 @@ impl Offer {
 
 /// The made-up report `MCL_CRASH_TEST=report` shows (crash.rs): the window as a real report
 /// fills it, with nothing crashed. Its file is in `crashes` by name only; nothing is written.
-pub fn example(crashes: &Path) -> Offer {
+/// `closed` (`report-admin`): as in a copy started as administrator, with a folder as long as a real
+/// one.
+pub fn example(crashes: &Path, closed: bool) -> Offer {
+    let crashes = match closed {
+        true => Path::new(EXAMPLE_CLOSED),
+        false => crashes,
+    };
     let text = EXAMPLE.replace("{version}", &mcl_version::Version::current().display());
     let report = Report::parse(crashes.join("example-panic.txt"), text);
-    Offer::new(report, 2)
+    Offer {
+        closed: closed || mcl_ipc::in_elevated_place(),
+        ..Offer::new(report, 2)
+    }
 }
+
+const EXAMPLE_CLOSED: &str = "C:\\ProgramData\\Mister Cleaner-0123456789abcdef\\\
+    S-1-5-21-1111111111-2222222222-3333333333-1001\\crashes";
 
 /// [`example`]'s text, in the monitor's own form (report.rs).
 const EXAMPLE: &str = "---- Mister Cleaner crash report ----
@@ -565,10 +577,9 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
         None => {}
     }
     if offer.closed {
-        notes.push(format!(
-            "Only administrators can open its folder: {}",
-            offer.folder().display()
-        ));
+        notes.push("It is in a folder only administrators can open:".to_owned());
+        // A line of its own: beside the words, its end wouldn't fit.
+        notes.push(offer.folder().display().to_string());
     }
     let cut_note = notes.len();
     if offer.cut && offer.closed {
@@ -966,7 +977,8 @@ mod tests {
     /// The made-up report reads as a real one: every field the window shows is filled.
     #[test]
     fn the_example_report_fills_the_window() {
-        let offer = example(Path::new(r"E:\data\crashes"));
+        let offer = example(Path::new(r"E:\data\crashes"), false);
+        assert!(!offer.closed && example(Path::new(""), true).closed);
         let r = &offer.report;
         assert!(!r.description.is_empty() && !r.signature.is_empty());
         assert_eq!(r.when(), "2026-12-17 09:41 UTC");

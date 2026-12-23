@@ -403,12 +403,13 @@ fn crash_report(
 }
 
 /// The report a crash, a freeze or an unexplained exit left in the data folder `data`, not
-/// offered before; or, for `MCL_CRASH_TEST=report`, a made-up one.
+/// offered before; or, for `MCL_CRASH_TEST=report` or `report-admin`, a made-up one.
 fn report_to_offer(data: &std::path::Path) -> Option<crashui::Offer> {
     let crashes = mcl_crash::report::crashes_dir(data);
     #[cfg(windows)]
-    if crash::test() == Some(crash::Test::Report) {
-        return Some(crashui::example(&crashes));
+    if let Some(test @ (crash::Test::Report | crash::Test::ReportAdmin)) = crash::test() {
+        let closed = test == crash::Test::ReportAdmin;
+        return Some(crashui::example(&crashes, closed));
     }
     crashui::take_offer(&crashes).map(|(report, more)| crashui::Offer::new(report, more))
 }
