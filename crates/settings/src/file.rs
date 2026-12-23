@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::ffi::OsString;
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -13,6 +13,19 @@ use crate::{Document, LoadReport, Object, Source, Unfit};
 
 /// How often an older backup (`.1.bak`, then `.2.bak`) is kept.
 pub const GENERATION_EVERY: Duration = Duration::from_secs(10 * 60);
+
+/// The most a settings file may hold, in bytes: many times what one has. A larger one counts as
+/// damaged, and is never read whole.
+pub(crate) const MOST: u64 = 8 * 1024 * 1024;
+
+/// The bytes of the file at `p`; of one larger than [`MOST`], one byte more than that.
+fn read_most(p: &Path) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(p)?
+        .take(MOST + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
 
 /// What the writer thread knows of the file without reading it again.
 pub(crate) struct Disk {
@@ -135,13 +148,16 @@ enum Read<T> {
     /// version's, or what its migration made of an older one's. It is never set aside nor
     /// written over ([`fitting`] takes what can be read of it).
     Unfit(Object, Unfit),
-    /// Not a JSON object, or one in this version's own format that isn't a `T`.
+    /// Too large ([`MOST`]), not a JSON object, or one in this version's own format that isn't a `T`.
     Damaged,
 }
 
 /// Read `bytes` as a `T`: a UTF-8 byte-order mark is tolerated (editors and PowerShell add one);
 /// an older format is migrated first.
 fn read<T: Document>(bytes: &[u8]) -> Read<T> {
+    if bytes.len() as u64 > MOST {
+        return Read::Damaged;
+    }
     let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let Ok(mut object) = serde_json::from_slice::<Object>(json) else {
         return Read::Damaged;
@@ -328,7 +344,7 @@ pub(crate) const READ_RETRY: craft_atomic::RenameRetry = craft_atomic::RenameRet
 pub(crate) fn read_retrying(p: &Path, retry: craft_atomic::RenameRetry) -> io::Result<Vec<u8>> {
     let mut bytes = None;
     craft_atomic::retry_rename(retry, || {
-        bytes = Some(std::fs::read(p)?);
+        bytes = Some(read_most(p)?);
         Ok(())
     })?;
     bytes.ok_or_else(|| io::Error::other("settings: nothing read"))
@@ -422,7 +438,7 @@ fn keep_generations(p: &Path, disk: &mut Disk) {
     let current: Cow<[u8]> = match &disk.last {
         Some(bytes) => Cow::Borrowed(bytes),
         None => {
-            let Ok(bytes) = std::fs::read(p) else {
+            let Ok(bytes) = read_most(p) else {
                 return;
             };
             if !(disk.valid)(&bytes) {
@@ -443,7 +459,7 @@ fn keep_generations(p: &Path, disk: &mut Disk) {
     // before it has) by reading it.
     let changed = || match disk.first_gen {
         Some(h) => h != hash,
-        None => std::fs::read(&g1).ok().as_deref() != Some(current),
+        None => read_most(&g1).ok().as_deref() != Some(current),
     };
     let due = match g1_age {
         None => true,
