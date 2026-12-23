@@ -7059,9 +7059,11 @@ pub(crate) mod tests {
             }
             return std::fs::remove_file(path);
         }
-        // Where it can't be rewritten (an elevated copy's rule cuts its owner's rights), the
-        // folder above lets it be removed once empty.
-        let _ = set_rule(path, &full_control(sid));
+        // Where it can't be rewritten (an elevated copy's rule cuts its owner's rights), it can't be
+        // listed either; the folder above lets it be removed when it is empty.
+        if set_rule(path, &full_control(sid)).is_err() && std::fs::remove_dir(path).is_ok() {
+            return Ok(());
+        }
         for entry in std::fs::read_dir(path)? {
             clear(&entry?.path(), sid)?;
         }
@@ -7346,7 +7348,8 @@ pub(crate) mod tests {
             denied(set_open_rule(&mine), "the rule rewritten");
         });
         assert_eq!(folder_rule(&mine).unwrap(), rule);
-        assert_eq!(std::fs::read_dir(&mine).unwrap().count(), 0);
+        // Only an empty folder is removed (the folder above lets the account): nothing got in.
+        std::fs::remove_dir(&mine).unwrap();
     }
 
     /// A link is passed only when an administrator made it and keeps it. A junction the account
