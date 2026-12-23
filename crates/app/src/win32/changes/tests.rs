@@ -7,8 +7,9 @@
 use std::path::{Path, PathBuf};
 
 use mcl_changes::{
-    ErrorKind, FileId, HELD_SECURITY, KeyInfo, OnDisk, PackageId, PackageKind, RegKey, RegRoot,
-    RegTree, RegValue, StartType, SysError, SysResult, System, Taken,
+    Coming, ErrorKind, FileId, Going, HELD_SECURITY, KeyInfo, Names, OnDisk, PackageId,
+    PackageKind, RegKey, RegRoot, RegTree, RegValue, SetError, StartType, SysError, SysResult,
+    System, Taken,
 };
 
 use super::super::tests::{junction, scratch};
@@ -19,6 +20,7 @@ mod browser_files;
 mod cancel;
 mod engine;
 mod helper;
+mod sets;
 mod start;
 mod take;
 mod vm;
@@ -1825,6 +1827,43 @@ impl System for Probe {
             .take_file(from, to, seen, security, into, lock, database);
         self.before("take_file is done", to);
         taken
+    }
+    fn take_set(
+        &mut self,
+        set: &[Going<'_>],
+        into: FileId,
+        names: &[Names],
+    ) -> Result<(), SetError> {
+        self.before("take_set", set[0].from);
+        let mut set = set.to_vec();
+        for g in &mut set {
+            if let Some(own) = &self.held_as
+                && g.lock == Some(HELD_SECURITY)
+            {
+                g.lock = Some(own);
+            }
+        }
+        self.sys.take_set(&set, into, names)
+    }
+    fn put_back_set(
+        &mut self,
+        set: &[Coming<'_>],
+        names: &[Names],
+        own: &[PathBuf],
+    ) -> Result<(), SetError> {
+        self.before("put_back_set", set[0].to);
+        let mut set = set.to_vec();
+        for c in &mut set {
+            if let Some(own) = &self.held_as
+                && c.lock == Some(HELD_SECURITY)
+            {
+                c.lock = Some(own);
+            }
+        }
+        self.sys.put_back_set(&set, names, own)
+    }
+    fn entries(&self, folder: &Path, below: bool) -> SysResult<Vec<mcl_changes::Entry>> {
+        self.sys.entries(folder, below)
     }
     fn move_path(
         &mut self,

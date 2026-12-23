@@ -37,6 +37,7 @@ use super::own::Program;
 use mcl_changes::{
     CancelledPoint, NoRestorePoint, OnDisk, RestorePointResult, RunProgress, RunStage, Taken,
 };
+use mcl_changes::{Coming, Entry, Going, Names, SetError};
 use mcl_changes::{
     ErrorKind, FileId, KeyInfo, NamedValue, PackageId, PackageInfo, PackageKind, PathInfo, RegKey,
     RegRoot, RegTree, RegValue, RegView, RestorePoint, StartType, SysError, SysResult, System,
@@ -45,6 +46,7 @@ use mcl_changes::{
 mod cancel;
 mod start;
 mod take;
+mod take_set;
 
 /// Windows' error `code` (a Win32 error) as the engine's error; `what` says, for the person,
 /// what was being done.
@@ -3524,6 +3526,28 @@ impl System for Win32System {
         database: bool,
     ) -> SysResult<Taken> {
         take::take_file(from, to, seen, security, into, lock, database)
+    }
+
+    fn take_set(
+        &mut self,
+        set: &[Going<'_>],
+        into: FileId,
+        names: &[Names],
+    ) -> Result<(), SetError> {
+        take_set::take_set(self, set, into, names)
+    }
+
+    fn put_back_set(
+        &mut self,
+        set: &[Coming<'_>],
+        names: &[Names],
+        own: &[PathBuf],
+    ) -> Result<(), SetError> {
+        take_set::put_back_set(self, set, names, own)
+    }
+
+    fn entries(&self, folder: &Path, below: bool) -> SysResult<Vec<Entry>> {
+        take_set::entries(self, folder, below)
     }
 
     fn move_path(
