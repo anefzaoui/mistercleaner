@@ -337,3 +337,21 @@ fn every_cut_of_a_loop_over_keys_is_told_right() {
         assert!(cuts > 50, "{cuts}");
     }
 }
+
+/// A key half removed when it was cut comes back whole.
+#[test]
+fn a_cut_inside_a_removal_is_told_right() {
+    for power in [false, true] {
+        let (env, changes) = world(Kind::Keys);
+        let before = now(&env);
+        let mut engine = env.open();
+        env.fake.crash_key_delete_partway();
+        let died = catch_unwind(AssertUnwindSafe(|| step(&mut engine, &changes, 0))).is_err();
+        assert!(died);
+        drop(engine);
+        if power {
+            env.fake.power_cut();
+        }
+        check(&env, &before, "half removed");
+    }
+}
