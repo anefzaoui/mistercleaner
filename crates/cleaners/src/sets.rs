@@ -125,6 +125,9 @@ pub enum Kind {
     /// Files named like a database and its journal, which don't start like one.
     Unsure,
     /// One file of a browser that is no database. It needs no other file, but the browser closed.
+    /// [`group`] looks only at its locks. Whether the file is a link, read-only or has to stay
+    /// (excluded, Mister Cleaner's own) isn't checked here, as it isn't for a [`Group::Single`]:
+    /// what moves it (`mcl-changes`, `Engine`) checks both alike, right before the move.
     BrowserFile,
 }
 
