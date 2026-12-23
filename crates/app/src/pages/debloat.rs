@@ -930,4 +930,44 @@ mod tests {
         }
         assert_eq!(READS.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
+
+    /// In a test machine only (its own apps are printed): the page with the real list, its sizes
+    /// measured, and for each row whether its icon is the package's own or our drawing.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "reads the machine's real apps: run in a test machine"]
+    fn vm_the_real_page() {
+        use crate::appicons::{Live, Source, load, resolve};
+        let mut p = Page::of(crate::win32::apps::packages);
+        p.st.facts = Facts::from(read::Source {
+            list: crate::win32::apps::packages,
+            size: read::folder_size,
+        });
+        p.until("measured", |p| {
+            let v = &p.st.view;
+            !v.rows.is_empty() && v.all.measuring == 0
+        });
+        let (mut own, mut sized) = (0, 0);
+        for row in &p.st.view.rows {
+            // As the loader does: the first of its sources that gives a picture.
+            let found = resolve(&row.icon, &Live)
+                .into_iter()
+                .find(|s| matches!(s, Source::Bundled(_)) || load(s, 16).is_some());
+            let real = matches!(found, Some(Source::Package(_)));
+            own += usize::from(real);
+            sized += usize::from(row.size.bytes().is_some());
+            println!(
+                "ROW\t{}\t{}\t{:?}\t{:?}\t{}",
+                row.app.package.full_name,
+                row.app.name(),
+                row.app.group,
+                row.size.bytes(),
+                if real { "own icon" } else { "our drawing" },
+            );
+        }
+        let rows = p.st.view.rows.len();
+        println!("ROWS\t{rows}\town icon {own}\tsize {sized}");
+        println!("SAYS\t{}", summary(&p.st.view));
+        assert_eq!(sized, rows, "an app without a size");
+    }
 }

@@ -214,8 +214,8 @@ impl Facts {
 /// The bytes of the files in a package's folder and the folders in it. None when a part can't be
 /// read (a sum without it would be wrong), the folder isn't on a drive of this PC, or `end` has
 /// passed.
-#[cfg_attr(any(not(windows), test), allow(dead_code))]
-fn folder_size(p: &Package, end: Instant) -> Option<u64> {
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn folder_size(p: &Package, end: Instant) -> Option<u64> {
     let folder = p.folder.as_deref()?;
     if !crate::appicons::is_local(folder, &crate::appicons::Live) {
         return None;
