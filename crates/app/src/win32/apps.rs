@@ -11,11 +11,11 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 
-use mcl_debloat::apps::{NoList, Package, Part, Signed};
+use mcl_debloat::apps::{Found, NoList, Package, Part, Signed};
 use mcl_sysinfo::os::{OsSystem, filetime_unix};
 use windows::ApplicationModel::{Package as WinPackage, PackageSignatureKind};
 use windows::Management::Deployment::PackageManager;
-use windows::Win32::Foundation::E_NOTIMPL;
+use windows::Win32::Foundation::{E_FAIL, E_NOINTERFACE, E_NOTIMPL};
 use windows::Win32::System::WinRT::IActivationFactory;
 use windows::core::{Error, GUID, HRESULT, HSTRING, Interface, Result, RuntimeName, h};
 
@@ -66,12 +66,23 @@ fn manager(get_factory: GetFactory) -> Result<PackageManager> {
 /// The most packages read: a real account has a few hundred at most.
 const MAX: usize = 10_000;
 
+/// Why there is no way to the package manager: Windows older than 8 (6.2) has none; on a later
+/// one, or one that doesn't tell its version, something failed, and the page mustn't say that
+/// this Windows has no Store apps.
+fn no_way(version: (u32, u32, u32)) -> NoList {
+    match version {
+        (0, ..) => NoList::Failed("no combase.dll, and Windows' version isn't known".into()),
+        (major, minor, _) if (major, minor) < (6, 2) => NoList::NoStore,
+        _ => NoList::Failed("RoGetActivationFactory couldn't be loaded from combase.dll".into()),
+    }
+}
+
 /// The packages installed for the account this program runs as, or, for tests, only those of
 /// `family`. No administrator rights are needed for one's own account.
-fn list(family: Option<&HSTRING>) -> std::result::Result<Vec<Package>, NoList> {
-    let get_factory = get_factory().ok_or(NoList::NoStore)?;
+fn list(family: Option<&HSTRING>) -> std::result::Result<Found, NoList> {
+    let get_factory = get_factory().ok_or_else(|| no_way(OsWin.version()))?;
     let windows = system_dir().and_then(|d| std::fs::canonicalize(d).ok());
-    let mut out = Vec::new();
+    let mut out = Found::default();
     // Plain values only leave the COM scope (`with_com`).
     with_com(|| {
         let manager = manager(get_factory)?;
@@ -87,11 +98,21 @@ fn list(family: Option<&HSTRING>) -> std::result::Result<Vec<Package>, NoList> {
             Err(e) => return Err(e),
         };
         let packages = found.First()?;
-        while packages.HasCurrent()? && out.len() < MAX {
+        for n in 0.. {
+            if !packages.HasCurrent()? {
+                break;
+            }
+            // Never a part of a list as if it were the whole.
+            if n == MAX {
+                return Err(Error::new(E_FAIL, "more packages than an account can have"));
+            }
             match read(&packages.Current()?, windows.as_deref()) {
-                Ok(p) => out.push(p),
-                // Without even a name there is nothing to show; the others still count.
-                Err(e) => tracing::warn!("Debloat: a package has no name ({:#010x})", e.code().0),
+                Ok(p) => out.packages.push(p),
+                // Nothing to show of it; the page says how many there are.
+                Err(e) => {
+                    out.unread += 1;
+                    tracing::warn!("Debloat: a package couldn't be read ({:#010x})", e.code().0);
+                }
             }
             packages.MoveNext()?;
         }
@@ -101,12 +122,16 @@ fn list(family: Option<&HSTRING>) -> std::result::Result<Vec<Package>, NoList> {
     Ok(out)
 }
 
-/// [`list`] of every package of this account.
-pub fn packages() -> std::result::Result<Vec<Package>, NoList> {
-    list(None)
+/// [`list`] of every package of this account, and whose it is when it isn't the signed-in one.
+pub fn packages() -> std::result::Result<Found, NoList> {
+    list(None).map(|found| Found {
+        account: super::other_account().map(|a| (a.ours, a.desktop)),
+        ..found
+    })
 }
 
-/// What Windows says of one package. Only its names are required: older systems lack the rest
+/// What Windows says of one package. Only its names and whether it is an app are required: older
+/// systems lack the rest
 /// (display names before Windows 8.1, dates before 10, signatures before 10 1607), and a damaged
 /// package fails some.
 fn read(p: &WinPackage, windows: Option<&Path>) -> Result<Package> {
@@ -114,9 +139,14 @@ fn read(p: &WinPackage, windows: Option<&Path>) -> Result<Package> {
     let version = id.Version()?;
     let full_name = id.FullName()?.to_string();
     let folder = icon::package_folder(&full_name);
-    let part = if p.IsFramework().unwrap_or(false) {
+    // Windows 8.0 has no resource packages, nor the question; any other failure is one.
+    let resource = match p.IsResourcePackage() {
+        Err(e) if e.code() == E_NOINTERFACE => false,
+        said => said?,
+    };
+    let part = if p.IsFramework()? {
         Part::Library
-    } else if p.IsResourcePackage().unwrap_or(false) {
+    } else if resource {
         Part::Resource
     } else {
         Part::App
@@ -167,9 +197,18 @@ mod tests {
     fn a_family_that_isnt_there_has_no_packages() {
         let got = list(Some(h!("No.Such.Package_0000000000000")));
         if get_factory().is_some() {
-            assert_eq!(got, Ok(Vec::new()));
+            assert_eq!(got, Ok(Found::default()));
         } else {
             assert_eq!(got, Err(NoList::NoStore));
+        }
+    }
+
+    /// Only a Windows older than 8 is said to have no Store apps.
+    #[test]
+    fn a_way_that_fails_is_told_from_a_windows_without_a_store() {
+        assert_eq!(no_way((6, 1, 7601)), NoList::NoStore);
+        for later in [(6, 2, 9200), (6, 3, 9600), (10, 0, 26100), (0, 0, 0)] {
+            assert!(matches!(no_way(later), NoList::Failed(_)), "{later:?}");
         }
     }
 
@@ -198,7 +237,8 @@ mod tests {
                 return;
             }
         };
-        for p in &list {
+        println!("UNREAD\t{}", list.unread);
+        for p in &list.packages {
             println!(
                 "PACKAGE\t{}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{}\t{}\t{:?}",
                 p.full_name,
@@ -213,6 +253,6 @@ mod tests {
                 mcl_debloat::apps::group(p),
             );
         }
-        assert!(!list.is_empty());
+        assert!(!list.packages.is_empty());
     }
 }
