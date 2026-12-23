@@ -332,6 +332,16 @@ fn vm_nothing_is_lost_after_the_power_went() {
         "moved or removed in the last clean: {}",
         made.unwrap_or_default()
     );
+    let rewrites = || {
+        steps
+            .lines()
+            .filter(|l| l.starts_with("  journal: ") && !l.contains(": 0 dropped"))
+    };
+    println!(
+        "rewrites that made the journal smaller: {}, the last:{}",
+        rewrites().count(),
+        rewrites().next_back().unwrap_or(" none")
+    );
     let holding = config().dir.join(HOLDING);
     let held = contents_below(&holding);
     let (mut away, mut lost) = (0, Vec::new());
