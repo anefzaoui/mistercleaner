@@ -1,36 +1,25 @@
 //! A browser's file that is no database goes as a set of one, with the browser's lock files
-//! (`Kind::BrowserFile`, #19). `sets::group` looks only at its locks, so the engine has to refuse
-//! for it what it refuses for a single file.
+//! (`Kind::BrowserFile`, #19). The plan looks only at its locks, so the engine has to refuse for it
+//! what it refuses for a single file.
 
-use std::path::{Path, PathBuf};
+use std::collections::HashSet;
+use std::time::SystemTime;
 
 use mcl_changes::{Action, Change, Engine, Exclusions, Outcome, Refusal, SysError};
-use mcl_cleaners::sets::{Group, Kind, group};
+use mcl_cleaners::{Env, Item, MemoryRegistry, Options};
 
 use super::super::super::tests::junction;
 use super::engine::World;
+use crate::cleaning::account::protect;
 use crate::cleaning::contents::RealFiles;
-
-/// The changes that clean what `groups` lets go, in its order, each file inside `root`.
-fn cleaning(groups: &[Group], root: &Path) -> Vec<Change> {
-    let clean = |path: &PathBuf| Change::Clean {
-        path: path.clone(),
-        root: root.to_owned(),
-    };
-    groups
-        .iter()
-        .flat_map(|g| match g {
-            Group::Set(set) => set.files.iter().map(clean).collect(),
-            Group::Single(path) => vec![clean(path)],
-            Group::Stays { .. } => Vec::new(),
-        })
-        .collect()
-}
+use crate::cleaning::plan::{self, plan};
 
 #[test]
 fn a_browser_file_is_checked_like_a_single_file() {
     let w = World::new();
-    let (work, outside) = (w.work(), w.root().join("outside"));
+    // As Analyze lists it: a temporary folder can be named by its short name.
+    let work = mcl_cleaners::real_path(&w.work()).unwrap();
+    let outside = w.root().join("outside");
     std::fs::create_dir(&outside).unwrap();
     let (browser, program) = (work.join("User Data"), work.join("Program"));
     let mut listed = Vec::new();
@@ -49,26 +38,49 @@ fn a_browser_file_is_checked_like_a_single_file() {
         std::fs::set_permissions(&path, rights).unwrap();
     }
 
-    let groups = group(&listed, &|_| false, &RealFiles { stop: || false });
-    for g in &groups {
-        match g {
-            Group::Set(set) => {
-                assert_eq!((set.kind, set.files.len()), (Kind::BrowserFile, 1));
-                assert!(set.files[0].starts_with(&browser), "{set:?}");
-                assert_eq!(set.locks, [browser.join("lockfile")]);
-            }
-            Group::Single(path) => assert!(path.starts_with(&program), "{path:?}"),
-            Group::Stays { .. } => panic!("{g:?}"),
-        }
+    let parsed = mcl_cleaners::winapp2::parse(
+        "test",
+        "[Demo *]\nLangSecRef=3021\nFileKey1=%AppData%|*.tmp|RECURSE\n",
+    );
+    let mut item = parsed.items[0].clone();
+    item.unread = false;
+    let items: [&Item; 1] = [&item];
+    let env = Env::new().with("AppData", work.to_str().unwrap());
+    let registry = MemoryRegistry::default();
+    let own = protect(&w.root().join("own")).unwrap();
+    let analysis =
+        mcl_cleaners::analyze(&items, &env, &registry, &own, &Options::default()).unwrap();
+    let made = plan(&plan::Ask {
+        items: &items,
+        analysis: &analysis,
+        env: &env,
+        registry: &registry,
+        open: &HashSet::new(),
+        excluded: &Exclusions::default(),
+        contents: &RealFiles { stop: || false },
+        stop: &|| false,
+        now: SystemTime::now(),
+    })
+    .unwrap();
+    assert_eq!(made.stays, []);
+    // The browser's are sets of one, each with the browser's lock file.
+    assert_eq!(made.sets.len(), 4);
+    for set in &made.sets {
+        assert_eq!(
+            (set.first, &set.locks[..]),
+            (set.last, &[browser.join("lockfile")][..])
+        );
+        let (change, _) = &made.changes[set.first as usize - 1];
+        assert!(change.path().unwrap().0.starts_with(&browser), "{change:?}");
     }
-    // After that look, a folder is moved away and a link to it put in its place. (Where one is there
-    // before, a browser's file already stays: how it starts isn't read through a link.)
+    // After that look, a folder is moved away and a link to it put in its place. (Files of this size
+    // aren't opened for the plan, so the engine has to refuse the link.)
     for (n, home) in homes.iter().enumerate() {
         let far = outside.join(n.to_string());
         std::fs::rename(home.join("link"), &far).unwrap();
         junction(&home.join("link"), &far);
     }
-    let changes = cleaning(&groups, &work);
+    let changes: Vec<Change> = made.changes.into_iter().map(|(change, _)| change).collect();
     assert_eq!(changes.len(), 8);
 
     let exclusions = Exclusions {
