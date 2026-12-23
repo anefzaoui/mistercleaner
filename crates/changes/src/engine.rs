@@ -3050,6 +3050,35 @@ impl<S: System> Engine<S> {
         found
     }
 
+    /// Whether something is held that no line of the journal tells of, though its line had arrived. A
+    /// key's copy is saved before its line, so one whose key is still there, as it was or changed
+    /// since, tells of no lost line. One whose key is gone does: its removal came after the line.
+    fn held_without_a_line(&self) -> bool {
+        let unowned = self.orphaned().into_iter().flat_map(|b| {
+            let entries = fs::read_dir(self.holding.join(format!("b{b}")));
+            entries.into_iter().flatten().flatten().map(|e| e.path())
+        });
+        self.stray_items()
+            .into_iter()
+            .map(|(_, item)| item)
+            .chain(unowned)
+            .any(|item| {
+                let name = item.file_name().and_then(|n| n.to_str());
+                match name.and_then(copy_number) {
+                    None => true,
+                    // Never finished, so no line and no removal came after it.
+                    Some((_, false)) => false,
+                    // Flushed before it got its name: a cut leaves it whole, with its key's name.
+                    Some((_, true)) => {
+                        let saved = fs::read(&item).ok();
+                        let saved = saved.and_then(|b| serde_json::from_slice::<SavedKey>(&b).ok());
+                        let there = saved.and_then(|s| self.sys.reg_export_key(&s.key?).ok()?);
+                        there.is_none()
+                    }
+                }
+            })
+    }
+
     /// Deletes an orphaned batch folder ([`Engine::orphaned`]) and everything in it, for good:
     /// through [`System::delete_tree`], with the folder's identity read right before (no step
     /// pins one). A batch the journal owns is refused ([`ErrorKind::Invalid`]): its items go by
