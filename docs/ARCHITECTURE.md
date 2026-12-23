@@ -8,7 +8,7 @@ are libraries:
 | `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`changes\journal.jsonl` in the administrators' folder), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), wired into the app by `crash.rs` and `crashui.rs` |
 | `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
-| `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own, a way to start anew with the old files kept) and `Settings`. The app keeps the theme and the last section in it (`prefs.rs`) |
+| `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own, a way to start anew with the old files kept) and `Settings`. A file over 8 MiB counts as damaged. The app keeps the theme, the last section and Custom Clean's ticks in it (`prefs.rs`) |
 | `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests; through the system's proxy, except to this computer itself, which is asked directly), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app runs the release check from the bottom bar's link (`bottom_bar.rs`), and downloads nothing yet; the cleaners must leave `<data>\updates` alone |
 | `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
 | `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app's Custom Clean page uses it through `crates/app/src/cleaning/` |
@@ -96,7 +96,7 @@ program.
 Of the old folder it takes three settings and nothing else (#177): the theme, the language and the
 last section, so that one start as administrator doesn't cost a person their choices. Any program
 could have written that file, so `settings.json` is read through the handle the folder was renamed
-by, by its name alone, only when it is a plain file with no other name, at most 64 KiB
+by, by its name alone, only when it is a plain file with no other name, at most 1 MiB
 (`win32.rs`), and only values this version knows are used (`mcl-settings`' `carry.rs`, `prefs.rs`);
 into new settings only, never over some that are there. **A new setting is carried over only when
 its worst value does no harm**: never one that decides what is cleaned, kept, scheduled,
@@ -922,8 +922,28 @@ the one the definitions mean). Another account's folders and its
 names a folder inside it, the registry is the list in its `registry.txt`, and the Windows
 version the one its `windows.txt` names (10.0 without it). Its other switches show the page's
 states without a click: `MCL_CUSTOM_TAB=applications`, `MCL_CUSTOM_SCROLL=<row>`,
-`MCL_ANALYZE=1`. The two that start work refuse, and log why, unless `MCL_TEST_PROFILE` names
+`MCL_CUSTOM_TICK=<row>,<row>` (what Space on those rows does), `MCL_ANALYZE=1`. The two that start
+work (the tab and Analyze) refuse, and log why, unless `MCL_TEST_PROFILE` names
 an existing folder: no switch reads the real profile.
+
+**Ticks are remembered** (`crates/app/src/cleaning/ticks.rs`, #19), at the click, in the settings'
+`custom_ticks`: an entry's id with a word, and only where the box differs from how it starts, so a
+default changed later reaches everybody who never touched that box. A Winapp2 entry goes by its
+definition's id, one of the page's own items by the fixed id in `crates/cleaners/src/page.rs`,
+never by its label. The word is `off`, or what the entry was when it was ticked: `safe`, `loses`,
+`unread`. Any program of the account can write that file, and an entry can change between two
+versions, so a tick counts only for what it was given to:
+
+| Saved | The entry is safe now | It loses something now | Nobody has read it |
+|---|---|---|---|
+| `off` | not ticked | not ticked | not ticked |
+| `safe`, `unread` | ticked | not ticked | not ticked |
+| `loses` | ticked | ticked | not ticked |
+| nothing, or anything else | its default | not ticked | not ticked |
+
+What isn't used stays in the file: another word, an id of a newer version, an application that
+isn't on this PC. More than 20,000 ids are no list of ours, and none is used. A copy started as
+administrator never takes the person's ticks over (`carry.rs`): they decide what is cleaned.
 
 Variables (`%LocalAppData%`, `%ProgramFiles%` with its two values on 64-bit Windows) expand
 through an environment map the caller fills for the account being cleaned, never from the
