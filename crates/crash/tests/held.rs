@@ -25,11 +25,13 @@ fn hold(dir: &Path) -> Result<PathBuf, mcl_ipc::Refused> {
         return Err(mcl_ipc::Refused {
             why: "refused by the test".into(),
             busy: false,
+            cause: mcl_ipc::Cause::Other,
         });
     }
     let refused = |e: std::io::Error| mcl_ipc::Refused {
         why: e.to_string(),
         busy: false,
+        cause: mcl_ipc::Cause::Other,
     };
     // Made, held and used by its real path, as the app's hold gives it.
     let dir = &real(dir.parent().unwrap()).join(dir.file_name().unwrap());

@@ -475,8 +475,21 @@ fn a_dump_without_a_file_is_told() {
     dump(&app, pid);
     match rx.recv_timeout(Duration::from_secs(10)) {
         Ok(Event::DumpFailed { notes, .. }) => {
-            let why = notes.no_dump.unwrap();
-            assert!(why.starts_with("no file for the dump: "), "{why}");
+            // In plain words, and which path it was in the details (#216).
+            let made = report::make(None, Kind::Crash, notes, dir.path(), &[]);
+            assert!(
+                made.text.contains(
+                    "\nNo snapshot: there is a file where the folder for crash reports, or a folder \
+                     above it, should be, so no snapshot was kept\nDetails: "
+                ),
+                "{}",
+                made.text
+            );
+            assert!(
+                made.text.contains("crashes is not a folder\n"),
+                "{}",
+                made.text
+            );
         }
         other => panic!("{other:?}"),
     }
