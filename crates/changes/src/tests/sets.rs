@@ -848,3 +848,32 @@ fn one_that_is_too_recent_keeps_all_of_it() {
         assert_eq!(left, vec![None, recent, recent, recent, None]);
     }
 }
+
+/// Any line about one of its files lost: what is left of the set isn't taken for all of it, and nothing
+/// is put back in part.
+#[test]
+fn a_set_with_a_line_lost_doesnt_come_back_in_part() {
+    for lost in FIRST..=LAST {
+        let (env, changes) = world();
+        drop(clean(&env, changes));
+        let file = env.dir().join(FILE);
+        let all = fs::read_to_string(&file).expect("journal");
+        let kept: String = all
+            .split_inclusive('\n')
+            .filter(|l| !(l.contains(r#""intent""#) && l.contains(&format!(r#""seq":{lost},"#))))
+            .collect();
+        assert!(kept.len() < all.len());
+        fs::write(&file, kept).expect("journal");
+        let (mut engine, _) =
+            Engine::open_damaged(env.fake.clone(), env.config()).expect("repaired");
+        for forced in [false, true] {
+            let undo = engine.undo_batch(1, force(forced));
+            for (_, seq, why) in &undo.failed {
+                assert!((FIRST..=LAST).contains(seq), "{seq}: {why:?}");
+                assert!(matches!(why, UndoError::HoldingMissing(_)), "{why:?}");
+            }
+            assert_eq!(undo.failed.len(), 2, "{lost}");
+            assert_eq!(stand(&env), ALL_HELD, "{lost}");
+        }
+    }
+}
