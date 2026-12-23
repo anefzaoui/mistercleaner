@@ -521,3 +521,26 @@ fn what_isnt_an_accounts_own_goes_back_though_the_account_is_lost() {
     );
     assert_eq!(env.fake.value(&mine, "seen"), None);
 }
+
+/// An account's own registry isn't compared with this account's to settle a cut change when
+/// nobody knows whose it was.
+#[test]
+fn a_cut_change_of_an_unknown_accounts_registry_stays_unsettled() {
+    let env = Env::new();
+    let mine = hkcu(r"Software\App");
+    env.fake.put_value(&mine, "seen", RegValue::dword(1));
+    let mut engine = env.open();
+    let change = Change::DeleteValue {
+        key: mine,
+        name: "seen".to_owned(),
+    };
+    assert_eq!(run(&mut engine, vec![change]).done, vec![1]);
+    drop(engine);
+    forge(&env, |lines| {
+        lines.retain(|l| l["t"] != "done" && l["t"] != "end");
+    });
+    lose(&env, "\"t\":\"batch\"");
+    let engine = repaired(&env);
+    let step = engine.batch(1).and_then(|b| b.steps.get(&1));
+    assert_eq!(step.expect("the change").status, Status::Pending);
+}
