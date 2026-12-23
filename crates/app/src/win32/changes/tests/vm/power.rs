@@ -97,17 +97,27 @@ fn make_keys() {
         sys.reg_set_value(key, name, &RegValue::sz(&value)).unwrap();
     };
     for i in 0..KEYS {
-        let top = key(&format!("k{i}"));
-        set(&top, "number", i.to_string());
-        for sub in 0..10 {
-            let text = format!("{i}.{sub} ").repeat(20 + i);
-            set(&top.child(&format!("s{sub}")), "text", text);
-        }
+        make_key(i, &key(&format!("k{i}")));
     }
     for v in 0..VALUES {
-        set(&key("values"), &format!("v{v}"), format!("before {v}"));
+        let value = RegValue::sz(&format!("before {v}"));
+        sys.reg_set_value(&key("values"), &format!("v{v}"), &value)
+            .unwrap();
     }
     sys.reg_flush(&key("values")).unwrap();
+}
+
+/// The key `i`, with what is in it.
+fn make_key(i: usize, top: &RegKey) {
+    let mut sys = Win32System::new();
+    let mut set = |key: &RegKey, name: &str, value: String| {
+        sys.reg_set_value(key, name, &RegValue::sz(&value)).unwrap();
+    };
+    set(top, "number", i.to_string());
+    for sub in 0..10 {
+        let text = format!("{i}.{sub} ").repeat(20 + i);
+        set(&top.child(&format!("s{sub}")), "text", text);
+    }
 }
 
 /// What the loop does with them: every key goes, half of the values are set, half are removed.
