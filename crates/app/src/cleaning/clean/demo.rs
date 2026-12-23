@@ -8,9 +8,9 @@ compile_error!("the stand-in for the clean engine must not be in a release build
 use std::collections::VecDeque;
 
 use super::{
-    Can, Cleaned, Cleaner, Counts, Cutoff, Day, Deleted, End, Failed, Fate, File, Found, How,
-    ItemCleaned, Kept, Looked, Moment, News, Of, OpenProgram, Past, PastState, Planned, Progress,
-    PutBack, Why,
+    Can, Cleaned, Cleaner, Counts, CutFile, Cutoff, Day, Deleted, End, Failed, Fate, File, Found,
+    How, ItemCleaned, Kept, Looked, Moment, News, Of, OpenProgram, Past, PastState, Planned,
+    Progress, PutBack, Why,
 };
 use crate::cleaning::task::Selected;
 
@@ -42,8 +42,10 @@ pub enum State {
     Stopped,
     /// Ended by itself, on a full drive.
     Broke,
-    /// Not carried out.
+    /// The look can't be started.
     Failed,
+    /// A clean that ends, and nobody knows how far it came.
+    CleanUnfinished,
     /// Cleaned: the result.
     Result,
     /// Deleted at once: the result.
@@ -60,8 +62,16 @@ pub enum State {
     PuttingBack,
     /// An undo that left files kept.
     PutBack,
-    /// An undo that finds what an earlier one left half done.
+    /// An undo that finds a file that an earlier one was cut off in.
     Cut,
+    /// The same, with seven of them.
+    CutMany,
+    /// An undo that can't be started.
+    UndoFailed,
+    /// An undo that ends early.
+    Unfinished,
+    /// After an undo or a deletion the list can't be read, until it is asked for again.
+    Unread,
     /// Edge runs without a window; the rest can be cleaned.
     Background,
     /// The same, cleaned.
@@ -79,7 +89,7 @@ pub enum State {
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 29] = [
+    pub const ALL: [(&'static str, State); 34] = [
         ("question", State::Question),
         ("delete-now", State::DeleteNow),
         ("one", State::One),
@@ -93,6 +103,7 @@ impl State {
         ("stopped", State::Stopped),
         ("broke", State::Broke),
         ("failed", State::Failed),
+        ("clean-unfinished", State::CleanUnfinished),
         ("result", State::Result),
         ("deleted", State::Deleted),
         ("files", State::Files),
@@ -102,6 +113,10 @@ impl State {
         ("putting-back", State::PuttingBack),
         ("put-back", State::PutBack),
         ("cut", State::Cut),
+        ("cut-many", State::CutMany),
+        ("undo-failed", State::UndoFailed),
+        ("undo-unfinished", State::Unfinished),
+        ("list-unread", State::Unread),
         ("background", State::Background),
         ("background-result", State::BackgroundResult),
         ("only-background", State::OnlyBackground),
@@ -151,9 +166,11 @@ impl State {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Order {
     Look,
-    Clean(How),
+    /// What this look told.
+    Clean(u64, How),
     Stop,
     Undo(Vec<u64>),
+    /// These files, by their own numbers.
     Anyway(Vec<u64>),
     Delete(Vec<u64>),
     Past,
@@ -163,7 +180,10 @@ pub enum Order {
 
 pub struct Demo {
     pub state: State,
-    news: VecDeque<News>,
+    news: VecDeque<(u64, News)>,
+    /// Answers wait until a test lets them through, in the order it likes.
+    pub late: bool,
+    pub waiting: Vec<(u64, News)>,
     pub orders: Vec<Order>,
     progress: Option<Progress>,
     past: Vec<Past>,
@@ -189,7 +209,7 @@ impl Demo {
             bytes,
             state,
         };
-        let kept = PastState::Kept(Day { month: 12, day: 28 });
+        let kept = PastState::Kept;
         let past = vec![
             past(5, at(12, 21, 21, 40), 212, 96 << 20, kept),
             past(
@@ -202,7 +222,7 @@ impl Demo {
                     bytes: 7 << 20,
                 },
             ),
-            past(3, at(12, 15, 9, 10), 88, 14 << 20, PastState::Over),
+            past(3, at(12, 15, 9, 10), 88, 14 << 20, PastState::Kept),
             past(
                 2,
                 at(12, 12, 11, 30),
@@ -214,7 +234,11 @@ impl Demo {
         ];
         Demo {
             state,
-            news: state.found().map(News::Found).into_iter().collect(),
+            news: (state.found().into_iter())
+                .map(|f| (0, News::Found(f)))
+                .collect(),
+            late: false,
+            waiting: Vec::new(),
             orders: Vec::new(),
             progress: None,
             past,
@@ -284,15 +308,39 @@ impl Demo {
             end,
             all: Counts::of(&items),
             items,
-            until: Day { month: 12, day: 30 },
             seconds: 12.4,
             rest: 0,
         }
     }
+
+    fn tell(&mut self, order: u64, news: News) {
+        if self.late {
+            self.waiting.push((order, news));
+        } else {
+            self.news.push_back((order, news));
+        }
+    }
+
+    /// Lets waiting answer `n` through.
+    #[cfg(test)]
+    pub fn answer(&mut self, n: usize) {
+        let news = self.waiting.remove(n);
+        self.news.push_back(news);
+    }
+}
+
+/// The files an undo of `clean` was cut off in.
+fn cut(clean: u64, n: u64) -> Vec<CutFile> {
+    let file = |id| CutFile {
+        clean,
+        id,
+        path: format!(r"C:\Users\someone\AppData\Local\Example Browser\Profile\state-{id}.db"),
+    };
+    (1..=n).map(file).collect()
 }
 
 impl Cleaner for Demo {
-    fn look(&mut self, _: Vec<Selected>) {
+    fn look(&mut self, order: u64, _: Vec<Selected>) {
         self.orders.push(Order::Look);
         if self.state == State::Checking {
             self.progress = Some(Progress {
@@ -304,17 +352,20 @@ impl Cleaner for Demo {
             return;
         }
         if self.state == State::Failed {
-            self.news.push_back(News::Failed(Failed::InUse));
+            self.tell(order, News::Failed(Failed::InUse));
             return;
         }
         // Looked at again, the programs have been closed meanwhile, by the person.
         let looks = self.orders.iter().filter(|o| **o == Order::Look).count();
-        self.news
-            .push_back(News::Looked(looked(self.state, looks > 1)));
+        self.tell(order, News::Looked(looked(self.state, looks > 1)));
     }
 
-    fn clean(&mut self, how: How) {
-        self.orders.push(Order::Clean(how));
+    fn clean(&mut self, order: u64, look: u64, how: How) {
+        self.orders.push(Order::Clean(look, how));
+        if self.state == State::CleanUnfinished {
+            self.tell(order, News::Unfinished(Failed::Inside));
+            return;
+        }
         let end = match self.state {
             State::Cleaning => {
                 self.progress = Some(Progress {
@@ -345,72 +396,98 @@ impl Cleaner for Demo {
                 files: done.all.files,
                 bytes: done.all.bytes,
                 state: match how {
-                    How::Keep => PastState::Kept(done.until),
+                    How::Keep => PastState::Kept,
                     How::DeleteNow => PastState::Deleted,
                 },
             },
         );
-        self.news.push_back(News::Cleaned(done));
+        self.tell(order, News::Cleaned(done));
     }
 
-    fn stop(&mut self) {
+    fn stop(&mut self, order: u64) {
         self.orders.push(Order::Stop);
         // A clean goes on to the end of the file it is at.
-        if self.orders.iter().any(|o| matches!(o, Order::Clean(_))) {
+        if self.orders.iter().any(|o| matches!(o, Order::Clean(..))) {
             return;
         }
         self.progress = None;
-        self.news.clear();
+        self.news.retain(|(n, _)| *n != order);
     }
 
-    fn undo(&mut self, cleans: Vec<u64>) {
+    fn undo(&mut self, order: u64, cleans: Vec<u64>) {
+        self.orders.push(Order::Undo(cleans.clone()));
         if self.state == State::PuttingBack {
             self.progress = Some(Progress {
                 done: 127,
-                of: 403,
+                of: 212,
                 ..Progress::default()
             });
-            self.orders.push(Order::Undo(cleans));
             return;
         }
+        if self.state == State::UndoFailed {
+            self.tell(order, News::Failed(Failed::InUse));
+            return;
+        }
+        if self.state == State::Unfinished {
+            for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
+                let (files, bytes) = super::words::held(p);
+                p.state = PastState::PartlyUndone {
+                    files: files.div_ceil(2),
+                    bytes: bytes / 2,
+                };
+            }
+            self.tell(order, News::Unfinished(Failed::NoRoom("C:".into())));
+            return;
+        }
+        let half = match self.state {
+            State::Cut => 1,
+            State::CutMany => 7,
+            _ => 0,
+        };
         let mut back = PutBack::default();
         for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
             let (held, _) = super::words::held(p);
-            if self.state == State::PutBack {
-                back.files += held - 12;
-                back.left = vec![(Kept::Newer, 11), (Kept::Later, 1)];
-                p.state = PastState::PartlyUndone {
-                    files: 12,
+            let left = match self.state {
+                State::PutBack => vec![(Kept::Newer, 11), (Kept::Later, 1)],
+                State::Cut | State::CutMany => vec![(Kept::Newer, 11), (Kept::Cut, half)],
+                _ => vec![],
+            };
+            let stay = left.iter().map(|(_, n)| n).sum();
+            back.files += held - stay;
+            back.cut.extend(cut(p.clean, half));
+            p.state = match stay {
+                0 => PastState::Undone,
+                files => PastState::PartlyUndone {
+                    files,
                     bytes: 7 << 20,
+                },
+            };
+            back.left = left;
+        }
+        self.tell(order, News::PutBack(back));
+    }
+
+    /// These and no others: what has a newer file in its place stays.
+    fn put_back_anyway(&mut self, order: u64, files: Vec<CutFile>) {
+        self.orders
+            .push(Order::Anyway(files.iter().map(|f| f.id).collect()));
+        let mut back = PutBack::default();
+        for f in &files {
+            let mut past = self.past.iter_mut();
+            if let Some(p) = past.find(|p| p.clean == f.clean)
+                && let (held @ 1.., bytes) = super::words::held(p)
+            {
+                back.files += 1;
+                p.state = match held - 1 {
+                    0 => PastState::Undone,
+                    files => PastState::PartlyUndone { files, bytes },
                 };
-            } else if self.state == State::Cut {
-                back.files += held - 1;
-                back.left = vec![(Kept::Cut, 1)];
-                back.cut.push(p.clean);
-                p.state = PastState::PartlyUndone {
-                    files: 1,
-                    bytes: 2 << 20,
-                };
-            } else {
-                back.files += held;
-                p.state = PastState::Undone;
             }
         }
-        self.orders.push(Order::Undo(cleans));
-        self.news.push_back(News::PutBack(back));
+        self.tell(order, News::PutBack(back));
     }
 
-    fn put_back_anyway(&mut self, cleans: Vec<u64>) {
-        let mut back = PutBack::default();
-        for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
-            back.files += super::words::held(p).0;
-            p.state = PastState::Undone;
-        }
-        self.orders.push(Order::Anyway(cleans));
-        self.news.push_back(News::PutBack(back));
-    }
-
-    fn delete_for_good(&mut self, cleans: Vec<u64>) {
+    fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>) {
         let mut gone = Deleted::default();
         for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
             let (files, bytes) = super::words::held(p);
@@ -419,40 +496,50 @@ impl Cleaner for Demo {
             p.state = PastState::Deleted;
         }
         self.orders.push(Order::Delete(cleans));
-        self.news.push_back(News::Deleted(gone));
+        self.tell(order, News::Deleted(gone));
     }
 
-    fn ask_past(&mut self) {
+    fn ask_past(&mut self, order: u64) {
+        let after = matches!(self.orders.last(), Some(Order::Undo(_) | Order::Delete(_)));
         self.orders.push(Order::Past);
-        self.news.push_back(News::Past(self.past.clone()));
+        self.tell(
+            order,
+            if after && self.state == State::Unread {
+                News::Failed(Failed::InUse)
+            } else {
+                News::Past(self.past.clone())
+            },
+        );
     }
 
-    fn ask_files(&mut self, of: Of) {
+    fn ask_files(&mut self, order: u64, of: Of) {
         self.orders.push(Order::Files(of));
-        let is =
-            |p: &&Past| of == Of::Clean(p.clean) || matches!(of, Of::Item(_)) && p.clean == NEW;
-        let went = match self.past.iter().find(is).map(|p| p.state) {
+        let clean = match of {
+            Of::Item(_) => NEW,
+            Of::Clean(n) => n,
+        };
+        let went = match self.past.iter().find(|p| p.clean == clean).map(|p| p.state) {
             Some(PastState::Deleted) => Fate::Deleted,
             Some(PastState::Undone) => Fate::Back,
             _ => Fate::Kept,
         };
-        let file = |path: &str, bytes, fate| File {
-            path: path.into(),
+        let temp = r"C:\Users\someone\AppData\Local\Temp";
+        let file = |name: &str, bytes, fate| File {
+            path: format!(r"{temp}\clean-{clean}\{name}"),
             bytes,
             fate,
         };
-        let temp = r"C:\Users\someone\AppData\Local\Temp";
-        self.news.push_back(News::Files(vec![
-            file(&format!(r"{temp}\setup-7f31.tmp"), 1_610 << 20, went),
-            file(&format!(r"{temp}\report draft.docx.tmp"), 340 << 20, went),
-            file(&format!(r"{temp}\viewer\page-1.png"), 214_016, went),
-            file(&format!(r"{temp}\player.lock"), 0, Fate::Stayed(Why::InUse)),
-            file(
-                &format!(r"{temp}\download.part"),
-                88 << 20,
-                Fate::Stayed(Why::Recent),
-            ),
-        ]));
+        let mut files = vec![
+            file("setup-7f31.tmp", 61 << 20, went),
+            file("report draft.docx.tmp", 34 << 20, went),
+            file(r"viewer\page-1.png", 214_016, went),
+        ];
+        // Only an item of the last clean tells what stayed too.
+        if matches!(of, Of::Item(_)) {
+            files.push(file("player.lock", 0, Fate::Stayed(Why::InUse)));
+            files.push(file("download.part", 88 << 20, Fate::Stayed(Why::Recent)));
+        }
+        self.tell(order, News::Files(files));
     }
 
     fn damage_seen(&mut self) {
@@ -463,7 +550,7 @@ impl Cleaner for Demo {
         self.progress.clone()
     }
 
-    fn news(&mut self) -> Option<News> {
+    fn news(&mut self) -> Option<(u64, News)> {
         self.news.pop_front()
     }
 
@@ -512,16 +599,15 @@ fn edge_unseen() -> OpenProgram {
 }
 
 fn looked(state: State, closed: bool) -> Looked {
-    let until = Day { month: 12, day: 30 };
     let program = OpenProgram::new;
     let of = |items, mut open: Vec<OpenProgram>| {
         if closed {
             open.clear();
         }
-        Looked::of(items, open, until)
+        Looked::of(items, open)
     };
     match state {
-        State::Long => long(until, closed),
+        State::Long => long(closed),
         State::One => of(vec![item("", "", 1, 4096)], vec![]),
         State::Registry => of(vec![entries("Run dialog history", 18)], vec![]),
         State::Nothing => of(
@@ -572,7 +658,7 @@ fn looked(state: State, closed: bool) -> Looked {
 }
 
 /// Long names and every reason.
-fn long(until: Day, closed: bool) -> Looked {
+fn long(closed: bool) -> Looked {
     let program = OpenProgram::new;
     let open = if closed {
         vec![]
@@ -616,7 +702,6 @@ fn long(until: Day, closed: bool) -> Looked {
             ]),
         ],
         open,
-        until,
     )
 }
 
@@ -659,12 +744,12 @@ mod tests {
     #[test]
     fn looking_again_only_looks() {
         let mut d = Demo::new(State::Question);
-        d.look(vec![]);
-        let Some(News::Looked(first)) = d.news() else {
+        d.look(1, vec![]);
+        let Some((1, News::Looked(first))) = d.news() else {
             panic!("no answer")
         };
-        d.look(vec![]);
-        let Some(News::Looked(second)) = d.news() else {
+        d.look(2, vec![]);
+        let Some((2, News::Looked(second))) = d.news() else {
             panic!("no answer")
         };
         assert_ne!(first.all, second.all);

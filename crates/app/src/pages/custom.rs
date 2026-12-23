@@ -4,7 +4,16 @@
 //! (appicons.rs, #87): a group's in the left column, an item's between its check box and its
 //! name (docs/spec/custom-clean.md says why that differs from the reference).
 
+// Without a cleaner, which no release build has yet, nothing leads here.
+#[cfg_attr(
+    not(any(test, debug_assertions)),
+    allow(dead_code, reason = "no release build has a cleaner yet (#19)")
+)]
 mod clean;
+#[cfg_attr(
+    not(any(test, debug_assertions)),
+    allow(dead_code, reason = "no release build has a cleaner yet (#19)")
+)]
 mod past;
 mod question;
 

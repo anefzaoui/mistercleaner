@@ -25,6 +25,8 @@ pub enum Answer {
 }
 
 pub struct Question {
+    /// The number of the look it is about: a clean names it.
+    pub look: u64,
     looked: Looked,
     can: Can,
     how: How,
@@ -62,15 +64,16 @@ struct Part {
     button: Option<(String, Does)>,
 }
 
-const KEEP: &str = "Keep them for 7 days, so you can undo.";
+const KEEP: &str = "Keep them, so you can undo.";
 const DELETE: &str = "Delete them now.";
 const REMEMBER: &str = "Remember my choice";
 
 impl Question {
     /// `how`: the answer remembered from before. It is only chosen beforehand, never carried out.
-    pub fn new(looked: Looked, can: Can, how: How) -> Question {
+    pub fn new(look: u64, looked: Looked, can: Can, how: How) -> Question {
         let how = if can.delete_now { how } else { How::Keep };
         Question {
+            look,
             looked,
             can,
             how,
@@ -83,7 +86,8 @@ impl Question {
     }
 
     /// What a new look found, asked for from the question.
-    pub fn looked_again(&mut self, looked: Looked) {
+    pub fn looked_again(&mut self, look: u64, looked: Looked) {
+        self.look = look;
         self.looked = looked;
         self.looking = false;
     }
@@ -107,10 +111,7 @@ impl Question {
         } else {
             ("They stay", "they are")
         };
-        let mut keep = format!(
-            "Until {}. The space is freed only when {are} deleted for good.",
-            words::day(l.until)
-        );
+        let mut keep = format!("The space is freed only when {are} deleted for good.");
         if !l.loses.is_empty() {
             keep.push_str(&format!(
                 " {them} in your account until then, and programs you run can read {}.",
@@ -177,8 +178,8 @@ impl Question {
             });
         }
         if l.all.registry > 0 {
-            let backup = "A small backup is kept for 7 days, so you can undo; it can show names \
-                          of files you opened.";
+            let backup = "A small backup is kept, so you can undo; it can show names of files \
+                          you opened.";
             out.push(Part {
                 label: if files { "Also" } else { "" },
                 text: if files {

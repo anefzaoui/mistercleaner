@@ -21,6 +21,11 @@ name.
   person is asked to close it. One without a window (Edge for a while after its last one closed) is
   "still running in the background", never open.
 - What can't be undone asks every time, names the number of files, and isn't done by Enter alone.
+- No day or date says how long a clean can be undone, until the engine ends that time by the person's
+  own setting.
+- Every order has a number, and so has its answer: one that nobody waits for is dropped. After an undo
+  or a deletion the old list takes no orders until the new one is there.
+- The clean that runs is the one the question was about: the order names the look it came from.
 
 ## The buttons under the panel
 
@@ -38,7 +43,7 @@ The window behind it is dimmed. It is closed in the same frame as its answer.
 
 | Line | When |
 |---|---|
-| Keep them for 7 days, so you can undo. | always; a choice only when the engine can also delete at once |
+| Keep them, so you can undo. | always; a choice only when the engine can also delete at once |
 | Delete them now. | only then, with "Remember my choice", which sets the answer chosen beforehand |
 | You lose | the first two by name, "and 4 more" opens the rest |
 | Stays | one for each running program, with its files and their size; "Look again" makes the question new |
@@ -51,8 +56,9 @@ A choice's circle or box has an outline of at least 3:1 (`choice_border`).
 ## The panel
 
 Its first line is bold, at x 345 and y 116; a line every 18 px, broken where it has to. Its buttons
-are 24 px high and 8 px apart, with a dim note beside them. Tables start under them and are the
-shared one (`pages/table.rs`), rows 18 px high.
+are 24 px high and 8 px apart; one that can't be used now is there, but off, and Tab passes over it.
+A dim line above them says what they do or what they wait for, as text a screen reader has too.
+Tables start under them and are the shared one (`pages/table.rs`), rows 18 px high.
 
 | State | `MCL_CLEAN_DEMO` | What it shows |
 |---|---|---|
@@ -63,14 +69,18 @@ shared one (`pages/table.rs`), rows 18 px high.
 | Not done | `failed` | why, that nothing was changed, and "Try again" where that can help |
 | Result | `result`, `deleted`, `stopped`, `broke`, `background-result` | what went, what stayed, Undo and "Delete for good now", then the items with the reasons behind their names |
 | Files | `files` | each file, its size, what became of it, its folder |
-| Past cleans | `past`, `past-selected` | date, files, size and state of each. With a clean selected that still keeps files: the buttons Undo and "Delete for good now" above the list, and what that frees |
-| The second question | `delete-kept` | the number of files, what it frees, that it can't be undone |
+| Past cleans | `past`, `past-selected` | date, files, size and state of each. Undo and "Delete for good now" are always above the list, off until a clean that still keeps files is selected; then the line above says what deleting frees |
+| The second question | `delete-kept` | the number of files, and of cleans when there are several, what it frees, that it can't be undone |
 | Putting back | `putting-back` | the bar, files done of all |
-| After an undo | `put-back`, `cut` | how many are back, and a line for each reason a file stays kept |
+| After an undo | `put-back`, `cut`, `cut-many` | how many are back, and a line for each reason a file stays kept |
+| Not undone | `undo-failed` | why, and that nothing was changed; the list stays usable |
+
+With several cleans selected, both buttons are for all of them that still keep files.
 
 "Put back anyway" is there only for a file that an earlier undo was cut off in, when its kept copy
-is whole (`cut`). It asks first, as what was written there since is replaced. Any other newer file
-stays, and the person can move it away and undo again.
+is whole (`cut`). It asks first, as what was written there since is replaced, and names the files:
+five, then "and 2 more" opens the rest (`cut-many`). Exactly those are ordered, and the engine looks at
+each again right before. Any other newer file stays, and the person can move it away and undo again.
 
 A partly undone clean counts only what it still keeps: that is what a deletion names and frees.
 
@@ -88,7 +98,8 @@ never opens a section by itself and never asks over the window.
 
 Files that aren't as Mister Cleaner left them are counted in a last sentence; they weren't touched.
 A button leads to Custom Clean. While another order is under way there it orders nothing, and the
-notice stays. An order for the same clean, wherever it came from, takes the notice away.
+notice stays; so it does while the list of cleans isn't there, which is shown and asked for again. An
+order for the same clean, wherever it came from, takes the notice away.
 
 ## Keys and screen readers
 
