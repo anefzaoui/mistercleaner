@@ -23,6 +23,7 @@ mod leftovers;
 mod outcomes;
 mod power;
 mod progress;
+mod room;
 mod side;
 mod take;
 
