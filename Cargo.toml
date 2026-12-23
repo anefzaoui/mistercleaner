@@ -27,6 +27,8 @@ mcl-sysinfo = { path = "crates/sysinfo" }
 mcl-cleaners = { path = "crates/cleaners" }
 # The change engine: preview, journal and undo of every system change (#18).
 mcl-changes = { path = "crates/changes" }
+# The Debloat section: the Store apps, their groups and totals (#30, #143).
+mcl-debloat = { path = "crates/debloat" }
 
 # Atomic file writes (ipc.json, later the settings), the same storytold craft-libs commit as
 # Mister Download Manager uses.
@@ -110,6 +112,8 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Services",
     # Whether anybody can see a message box (win32/message.rs, #99).
     "Win32_System_StationsAndDesktops",
+    # Whose desktop this is (win32/account.rs, #30): wtsapi32, as on Windows 7.
+    "Win32_System_RemoteDesktop",
 ] }
 raw-window-handle = "0.6"
 # COM, for one job: opening a web address or a folder as the desktop's own user from the
@@ -129,6 +133,11 @@ windows = { version = "0.62.2", default-features = false, features = [
     # The networks Windows is connected to, and whether each is public or private
     # (win32/network.rs, #77).
     "Win32_Networking_NetworkListManager",
+    # The Store apps of this account (win32/apps.rs, #30): WinRT's package manager, whose factory
+    # is looked up at run time (Windows 7 has no WinRT); nothing here may import it.
+    "ApplicationModel",
+    "Management_Deployment",
+    "Win32_System_WinRT",
 ] }
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
 tracing = "0.1.44"

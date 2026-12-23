@@ -2289,6 +2289,7 @@ dependencies = [
  "mcl-changes",
  "mcl-cleaners",
  "mcl-crash",
+ "mcl-debloat",
  "mcl-ipc",
  "mcl-settings",
  "mcl-sysinfo",
@@ -2349,6 +2350,10 @@ dependencies = [
  "windows-sys 0.61.2",
  "zip",
 ]
+
+[[package]]
+name = "mcl-debloat"
+version = "0.1.0"
 
 [[package]]
 name = "mcl-ipc"

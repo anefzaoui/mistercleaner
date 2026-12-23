@@ -42,6 +42,11 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   starts on this PC (use it for every shot; a copy on a test profile does so by itself); `none`,
   `reading`, `late`, `failed`, `unread`, `tasks`, `menu` and `services` show its other states. Its list's
   name for `MCL_LIST` is `startup`.
+- Debloat > Apps lists the Store apps of the account it runs in: a shot that is published uses made-up
+  ones, `MCL_APPS_DEMO=apps`, or a state of the page (`win7`, `none`, `account`, `error`, `reading`).
+  `MCL_APPS_SEARCH=<words>` fills the search box, and `MCL_APPS_ICONS=<folder>` holds the made-up
+  apps' icons (`Paper Boat.ico`); debug and `dev` builds. The real list is compared with
+  `Get-AppxPackage` in a test machine (the ignored test `vm_the_real_list` in `win32/apps.rs`).
 - Build with `. tools/dev/env.ps1` first (it applies this machine's `tools/dev/local.ps1`).
 - Test copies are **debug builds**, started through `tools/dev/shot.ps1`. A plain release
   hands its launch to a copy of Mister Cleaner that is already running, whatever
