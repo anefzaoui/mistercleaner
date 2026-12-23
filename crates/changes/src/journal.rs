@@ -721,9 +721,10 @@ fn parse_file(path: &Path, each: &mut dyn FnMut(Record)) -> Result<Lines, Journa
     {
         return Err(JournalError::NewerFormat(format));
     }
-    // Zeros may stand where whole lines were, and a file without one whole line isn't a new
-    // journal: neither is only a write that was cut.
-    if !read.cut.is_empty() && (read.cut.contains(&0) || lines == 0) {
+    // Only zeros to the very end are a write that was cut (its room was made, its bytes never
+    // arrived), and a file without one whole line isn't a new journal.
+    let end = read.cut.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1);
+    if !read.cut.is_empty() && (read.cut[..end].contains(&0) || lines == 0) {
         read.bad.push(lines + 1);
     }
     Ok(read)
