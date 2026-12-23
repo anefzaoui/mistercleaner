@@ -1,0 +1,51 @@
+# What Debloat > Windows components knows of Windows' optional features (docs/debloat.md, #30).
+# Windows itself says which there are, what they are called and whether they are on; this only adds
+# a group, an icon and a word about them. One per line, tab-separated:
+#
+#   feature name (a * at its end: any that begins so; letter case doesn't matter), group, program
+#   whose icon it has (- for none), what it is (- for none). The first line that fits counts.
+#
+# A feature that no line fits is listed under "Other features" by Windows' own name.
+#
+# Which names people look for: WinUtil, Sophia Script, Win11Debloat and Win-Debloat-Tools (MIT; no
+# code or text taken). The names are Windows' own; the groups and the words are ours.
+TelnetClient	optional	-	An old way to use another computer from a command window; nothing it sends is protected
+TFTP	optional	-	Copies files with very simple devices, such as routers
+SmbDirect	optional	-	Faster file sharing over special network cards
+WorkFolders-Client	optional	-	Keeps a company's files in step on this PC
+WCF-*	optional	-	Lets .NET programs on this PC talk to others
+SimpleTCP	optional	-	Very old network test services
+Client-ProjFS	optional	-	Lets developer tools show files that are fetched when opened
+MSRDC-Infrastructure	optional	-	Makes copying over a remote connection smaller
+SearchEngine-Client-Package	optional	-	Windows Search: the index behind quick searches
+TIFFIFilter	optional	-	Lets Windows Search read text in TIFF pictures
+LegacyComponents	old	-	Holds old parts that some old games need
+DirectPlay	old	-	Network play for very old games
+MediaPlayback	old	-	Media features; Windows Media Player is among them
+WindowsMediaPlayer	old	%ProgramFiles%\Windows Media Player\wmplayer.exe	The older media player
+NetFx3*	old	-	Programs made for .NET Framework 2.0 to 3.5 need it
+NetFx4*	old	-	More parts of .NET Framework 4, for programs that need them
+SMB1Protocol*	old	-	The first Windows file sharing: old and unsafe, for very old devices only
+MicrosoftWindowsPowerShellV2*	old	%windir%\System32\WindowsPowerShell\v1.0\powershell.exe	An old PowerShell without the protections of newer ones
+Internet-Explorer-Optional-*	old	%ProgramFiles%\Internet Explorer\iexplore.exe	The old browser; Edge's Internet Explorer mode needs it
+ServicesForNFS-*	old	-	Opens folders shared by Unix and Linux servers
+ClientForNFS-*	old	-	Opens folders shared by Unix and Linux servers
+NFS-Administration	old	-	Manages access to folders on Unix and Linux servers
+Printing-Foundation-InternetPrinting-Client	print	-	Prints to printers with a web address
+Printing-Foundation-LPDPrintService	print	-	Lets Unix computers print through this PC
+Printing-Foundation-LPRPortMonitor	print	-	Prints to printers shared by Unix computers
+Printing-Foundation-Features	print	-	Holds the other printing parts
+Printing-PrintToPDFServices-Features	print	-	The printer that saves as PDF
+Printing-XPSServices-Features	print	-	The printer that saves as XPS
+Printing-*	print	-	-
+Xps-Foundation-Xps-Viewer	print	%windir%\System32\xpsrchvw.exe	Opens XPS documents
+FaxServicesClientPackage	print	%windir%\System32\WFS.exe	Sends faxes and scans paper
+ScanManagementConsole	print	-	Manages network scanners
+Rsat*	server	-	For managing a company's servers
+RemoteServerAdministrationTools*	server	-	For managing a company's servers
+Microsoft-Hyper-V*	virtual	%windir%\System32\vmconnect.exe	Runs whole computers inside this one
+VirtualMachinePlatform	virtual	-	Virtual machines for Linux and other tools
+HypervisorPlatform	virtual	-	Lets other virtual machine programs use the processor faster
+Containers-DisposableClientVM	virtual	%windir%\System32\WindowsSandbox.exe	Windows Sandbox: a clean Windows to try things in, gone when closed
+Containers*	virtual	-	Windows containers, for developers
+Microsoft-Windows-Subsystem-Linux	virtual	%windir%\System32\wsl.exe	Runs Linux programs in Windows
