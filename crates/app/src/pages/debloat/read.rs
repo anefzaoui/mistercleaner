@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mcl_debloat::apps::{Apps, NoList, Package, Size};
+use mcl_debloat::apps::{Apps, Found, NoList, Package, Size};
 
 use mcl_sysinfo::summary::Got;
 
@@ -21,9 +21,9 @@ const SIZES_LIMIT: Duration = Duration::from_secs(120);
 const SHOW_EVERY: Duration = Duration::from_millis(150);
 
 /// The account's packages.
-pub type ReadList = fn() -> Result<Vec<Package>, NoList>;
-/// The bytes in one package's folder; none when they can't be counted before the time given.
-pub type ReadSize = fn(&Package, Instant) -> Option<u64>;
+pub type ReadList = fn() -> Result<Found, NoList>;
+/// One package's size; unknown when it can't be measured before the time given.
+pub type ReadSize = fn(&Package, Instant) -> Size;
 
 /// Where the page's facts come from: this PC, or made-up ones.
 #[derive(Clone, Copy)]
@@ -49,7 +49,7 @@ impl Default for Source {
         {
             Source {
                 list: || Err(NoList::NoStore),
-                size: |_, _| None,
+                size: |_, _| Size::Unknown,
             }
         }
     }
@@ -164,15 +164,14 @@ impl Facts {
                     let p = &app.package;
                     // A package that can't be measured, or breaks the measuring, has no size.
                     let got = if Instant::now() < end {
-                        crate::caught::catch(|| size(p, end)).ok().flatten()
+                        crate::caught::catch(|| size(p, end)).unwrap_or(Size::Unknown)
                     } else {
-                        None
+                        Size::Unknown
                     };
                     let mut s = sizes.lock().unwrap_or_else(|e| e.into_inner());
                     if newest.load(Ordering::SeqCst) != number {
                         return;
                     }
-                    let got = got.map_or(Size::Unknown, Size::Bytes);
                     s.known.insert(p.full_name.clone(), got);
                     s.changes += 1;
                     drop(s);
@@ -208,16 +207,47 @@ impl Facts {
     }
 }
 
-/// The bytes of the files in a package's folder and the folders in it. None when a part can't be
-/// read (a sum without it would be wrong), the folder isn't on a drive of this PC, or `end` has
-/// passed.
+/// The bytes of the files in a package's folder and the folders in it. Unknown when a part can't
+/// be read (a sum without it would be wrong), the folder isn't on a drive of this PC, or `end`
+/// has passed.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn folder_size(p: &Package, end: Instant) -> Option<u64> {
-    let folder = p.folder.as_deref()?;
-    if !crate::appicons::is_local(folder, &crate::appicons::Live) {
-        return None;
+pub fn folder_size(p: &Package, end: Instant) -> Size {
+    let local = |f: &&Path| crate::appicons::is_local(f, &crate::appicons::Live);
+    let Some(folder) = p.folder.as_deref().filter(local) else {
+        return Size::Unknown;
+    };
+    match size_of(folder, end) {
+        None => Size::Unknown,
+        Some(n) if only_an_entry(folder) => Size::Entry(n),
+        Some(n) => Size::Bytes(n),
     }
-    size_of(folder, end)
+}
+
+/// Whether the package in `folder` is only an app's entry in Windows: its manifest names the
+/// programs it starts, and none of them is in the folder. Its size isn't the app's then.
+fn only_an_entry(folder: &Path) -> bool {
+    let xml = crate::appicons::Root::new(folder)
+        .and_then(|root| root.manifest(&folder.join("AppxManifest.xml")));
+    let programs = xml.map(|xml| programs(&xml)).unwrap_or_default();
+    // A program that can't be looked for counts as there: nothing is claimed of it.
+    !programs.is_empty()
+        && programs.iter().all(|p| {
+            crate::appicons::inside(folder, p).is_some_and(|p| matches!(p.try_exists(), Ok(false)))
+        })
+}
+
+/// The programs a package's manifest starts: each `Application`'s `Executable`. None for a web
+/// app, which names no program.
+fn programs(xml: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for tag in xml.split("<Application ").skip(1) {
+        let tag = tag.split('>').next().unwrap_or_default();
+        if let Some(p) = crate::appicons::attribute(tag, "Executable") {
+            found.push(p.trim().to_owned());
+        }
+    }
+    found.retain(|p| !p.is_empty());
+    found
 }
 
 /// [`folder_size`] of `folder`. A link below it isn't followed: what it leads to is elsewhere.
@@ -254,6 +284,7 @@ fn is_link(about: &std::fs::Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn soon() -> Instant {
         Instant::now() + Duration::from_secs(60)
@@ -288,13 +319,44 @@ mod tests {
         assert_eq!(size_of(&app, soon()), Some(10));
     }
 
-    fn two() -> Result<Vec<Package>, NoList> {
+    /// Edge's package holds its entry and pictures; the program is under Program Files.
+    #[cfg(windows)]
+    #[test]
+    fn a_package_without_its_program_is_only_an_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().canonicalize().unwrap();
+        let folder = PathBuf::from(folder.to_string_lossy().trim_start_matches(r"\\?\"));
+        let manifest = |apps: &str| {
+            let xml = format!("<Package><Applications>{apps}</Applications></Package>");
+            std::fs::write(folder.join("AppxManifest.xml"), xml).unwrap();
+        };
+        manifest(r#"<Application Id="App" Executable="browser.exe" EntryPoint="X">"#);
+        let p = Package {
+            folder: Some(folder.clone()),
+            ..Package::default()
+        };
+        assert!(matches!(folder_size(&p, soon()), Size::Entry(n) if n > 0));
+        std::fs::write(folder.join("browser.exe"), [0; 10]).unwrap();
+        assert!(matches!(folder_size(&p, soon()), Size::Bytes(_)));
+        // One of two is there; a web app names none; a path out of the folder isn't looked at.
+        manifest(
+            r#"<Application Id="A" Executable="a.exe"/><Application Id="B" Executable="browser.exe"/>"#,
+        );
+        assert!(!only_an_entry(&folder));
+        manifest(r#"<Application Id="A" StartPage="https://example.com/">"#);
+        assert!(!only_an_entry(&folder));
+        manifest(r#"<Application Id="A" Executable="..\none.exe">"#);
+        assert!(!only_an_entry(&folder));
+    }
+
+    fn two() -> Result<Found, NoList> {
         Ok(["One", "Two"]
             .map(|n| Package {
                 name: n.into(),
                 full_name: format!("{n}_1"),
                 ..Package::default()
             })
+            .to_vec()
             .into())
     }
 
@@ -314,7 +376,10 @@ mod tests {
 
     #[test]
     fn the_list_comes_first_then_each_size() {
-        let size: ReadSize = |p, _| (p.name == "One").then_some(7);
+        let size: ReadSize = |p, _| match p.name.as_str() {
+            "One" => Size::Bytes(7),
+            _ => Size::Unknown,
+        };
         let mut f = Facts::from(Source { list: two, size });
         assert_eq!(f.size("One_1"), Size::Measuring);
         let now = until(&mut f, "measured", |_, f| f.sizes_changed() == 2);
@@ -328,7 +393,7 @@ mod tests {
 
     #[test]
     fn a_reader_that_breaks_is_told_from_no_store() {
-        let size: ReadSize = |_, _| None;
+        let size: ReadSize = |_, _| Size::Unknown;
         let broken: ReadList = || panic!("made up");
         let mut f = Facts::from(Source { list: broken, size });
         until(&mut f, "failed", |n, _| matches!(n, Now::Failed));
@@ -344,7 +409,7 @@ mod tests {
             if p.name == "One" {
                 panic!("made up")
             } else {
-                Some(3)
+                Size::Bytes(3)
             }
         };
         let mut f = Facts::from(Source { list: two, size });
@@ -377,7 +442,7 @@ mod tests {
     /// page ends the visit.
     #[test]
     fn a_new_visit_reads_the_list_again_and_a_pause_does_not() {
-        let size: ReadSize = |_, _| Some(1);
+        let size: ReadSize = |_, _| Size::Bytes(1);
         let mut f = Facts::from(Source { list: two, size });
         let ctx = egui::Context::default();
         let first = frames(&ctx, &mut f);
