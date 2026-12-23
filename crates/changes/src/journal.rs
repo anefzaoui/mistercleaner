@@ -678,6 +678,8 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
             seq,
             time,
             step,
+    /// Lines of the journal were lost after it was written: its status may not be the last word.
+    pub(crate) doubtful: bool,
         } => {
             // The line that started its batch may be lost: what is known of it is kept.
             let b = batches.entry(*batch).or_insert_with(|| BatchView {
