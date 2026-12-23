@@ -29,6 +29,11 @@ pub const HOLDING: &str = "holding";
 /// another, so a batch of thousands of files doesn't wait for two disk flushes each.
 pub const CHUNK: usize = 256;
 
+/// How many files the journal tells of at once, in all its batches: each takes about 1.5 KB of
+/// memory as long as the engine is open, and a 32-bit Windows has little. A clean takes what
+/// fits, the rest waits for the next one ([`Preview::rest`]).
+pub const MOST_FILES: usize = 50_000;
+
 /// Whose changes an engine makes. A run that changes both has an engine of each side, in a process
 /// of its own, and two batches that share a number ([`Preview::of_run`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
