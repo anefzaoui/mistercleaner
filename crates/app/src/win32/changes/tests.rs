@@ -1868,10 +1868,11 @@ fn more_rights_than_the_accounts_other_programs() {
 /// (#19) is built in steps, and the step that puts it behind its button changes this test.
 #[test]
 fn nothing_starts_a_clean_yet() {
-    const STARTS: [&str; 4] = [
+    const STARTS: [&str; 5] = [
         "Engine::open",
         "Change::Clean",
         ".purge(",
+        ".purge_batch(",
         ".purge_orphaned(",
     ];
     let starts = |source: &str| STARTS.into_iter().find(|s| source.contains(s));
