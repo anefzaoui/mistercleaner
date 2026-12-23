@@ -547,7 +547,8 @@ pub trait System {
     ///
     /// With `empty` it must still be empty, else it is [`ErrorKind::Changed`] and nothing is written.
     /// The handle lets no other program write; a file that one has open for writing is
-    /// [`ErrorKind::InUse`].
+    /// [`ErrorKind::InUse`], and so is one of which another program locked a part: then some of the
+    /// content may be written already. [`ErrorKind::Changed`] is said only before the first write.
     fn write_back(
         &mut self,
         from: &Path,

@@ -834,6 +834,18 @@ impl FakeSystem {
         });
     }
 
+    /// The next writing back puts a part of the content into the file, then fails: another program
+    /// locked the rest of it.
+    pub fn fail_write_back_partway(&self) {
+        self.state.borrow_mut().failures.push(Failure {
+            op: Op::WriteBack,
+            after: 0,
+            error: SysError::new(ErrorKind::InUse, "a part of it is locked").with_code(33),
+            partway: true,
+            crash: false,
+        });
+    }
+
     /// After `n` more mutating calls take effect, the next one panics after taking effect: the
     /// process "dies" between a change and its journal record.
     pub fn crash_after(&self, n: usize) {
@@ -1493,7 +1505,12 @@ impl System for FakeSystem {
         expected: FileId,
         empty: bool,
     ) -> SysResult<()> {
-        self.check(Op::WriteBack).map_err(|f| f.error)?;
+        if let Err(f) = self.check(Op::WriteBack) {
+            if f.partway {
+                self.touch(to, 1);
+            }
+            return Err(f.error);
+        }
         verify(self, to, expected, true)?;
         if empty && self.path_info(to)?.is_none_or(|i| i.size != 0) {
             return Err(SysError::new(ErrorKind::Changed, "written since"));

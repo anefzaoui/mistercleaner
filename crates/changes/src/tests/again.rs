@@ -210,6 +210,28 @@ fn a_log_written_at_the_last_moment_isnt_put_back_over() {
     assert_eq!(env.fake.file(&log()).expect("there").size, 7);
 }
 
+/// A part of it was written before Windows refused the rest: its copy is the only whole one.
+#[test]
+fn a_log_put_back_in_part_keeps_its_copy() {
+    let env = world();
+    let mut engine = env.open();
+    run(&mut engine, vec![empty()]);
+    env.fake.fail_write_back_partway();
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert_eq!((undo.undone.len(), undo.failed.len()), (0, 1));
+    let status = &engine.batch(1).expect("there").steps[&1].status;
+    assert!(matches!(status, Status::Unknown(_)), "{status:?}");
+    let report = engine.purge_batch(1).expect("freed");
+    assert_eq!((report.purged, report.kept), (vec![], vec![(1, 1)]));
+    drop(engine);
+    let mut engine = env.open();
+    assert_eq!(engine.purge_batch(1).expect("freed").kept, [(1, 1)]);
+    engine
+        .undo_change(1, 1, UndoOptions { force: true })
+        .expect("undone");
+    assert_eq!(env.fake.file(&log()).expect("there").size, 7);
+}
+
 /// A file or folder goes back only where nothing is: the move itself refuses.
 #[test]
 fn a_file_made_at_the_last_moment_isnt_replaced() {

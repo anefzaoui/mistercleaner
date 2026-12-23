@@ -2975,7 +2975,7 @@ impl<S: System> Engine<S> {
                                 self.free_to_undo((batch, seq), &step, over).and_then(|()| {
                                     let at = (batch, seq);
                                     let r = self.revert(at, &step, tree.as_ref(), &checked, over);
-                                    if !over && found_taken(&step.change, &r) {
+                                    if !over && self.found_taken(at, &step, &r) {
                                         // Nothing was written: it stands as it was made.
                                     } else if r.is_err() && self.moved(at, &step).is_some() {
                                         // Still held, whole: it stands, locked down again.
@@ -3071,6 +3071,21 @@ impl<S: System> Engine<S> {
         match key {
             Some(key) => self.sys.reg_flush(&real(&self.hives, &key)?),
             None => Ok(()),
+        }
+    }
+
+    /// Whether an undo that wasn't to write over anything found its place taken, and wrote nothing.
+    fn found_taken(&self, at: Pos, step: &Step, undone: &SysResult<()>) -> bool {
+        let Err(e) = undone else { return false };
+        match (&step.change, e.kind) {
+            (Change::DeleteKey { .. }, ErrorKind::AlreadyExists) => true,
+            (Change::Truncate { .. }, ErrorKind::Changed) => true,
+            // Refused at the open, or with a part of the content written already: another program
+            // can hold a lock on the rest of the file.
+            (Change::Truncate { .. }, ErrorKind::InUse) => {
+                matches!(self.seen(at, step), Ok(Seen::New))
+            }
+            _ => false,
         }
     }
 
@@ -3937,16 +3952,6 @@ enum UndoPlan {
     /// Write the old state back (with the key's export for a key removal); with `true`, over
     /// whatever is there.
     Revert(Box<Step>, Option<RegTree>, bool),
-}
-
-/// Whether an undo that wasn't to write over anything found its place taken, and wrote nothing.
-fn found_taken(change: &Change, undone: &SysResult<()>) -> bool {
-    let Err(e) = undone else { return false };
-    match change {
-        Change::DeleteKey { .. } => e.kind == ErrorKind::AlreadyExists,
-        Change::Truncate { .. } => matches!(e.kind, ErrorKind::Changed | ErrorKind::InUse),
-        _ => false,
-    }
 }
 
 /// The real key the system is handed ([`Hives::real`]); a merged view has none (and was
