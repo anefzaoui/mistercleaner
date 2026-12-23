@@ -3130,6 +3130,30 @@ pub fn machine_folders() -> crate::cleaning::account::Machine {
     }
 }
 
+/// This account's Local AppData, from Windows itself: never from the environment, which any
+/// program of the account can set for what it starts.
+pub fn local_app_data() -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath};
+    let mut at: *mut u16 = std::ptr::null_mut();
+    // SAFETY: the folder's id is a constant; no token: this process's account; `at` receives the
+    // path, or null.
+    let r =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, std::ptr::null_mut(), &mut at) };
+    let path = (r >= 0 && !at.is_null()).then(|| {
+        // SAFETY: Windows gave a NUL-terminated path; it is read up to its NUL.
+        let units = unsafe {
+            let len = (0..).take_while(|i| *at.add(*i) != 0).count();
+            std::slice::from_raw_parts(at, len)
+        };
+        std::path::PathBuf::from(std::ffi::OsString::from_wide(units))
+    });
+    // SAFETY: Windows allocated it, also when it failed (null then, which is allowed).
+    unsafe { CoTaskMemFree(at.cast()) };
+    path.filter(|p| p.is_absolute())
+}
+
 /// The name of the account this program runs as.
 fn user_name() -> Option<String> {
     use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
