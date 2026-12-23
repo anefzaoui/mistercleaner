@@ -650,6 +650,35 @@ pub fn portable_read_only() -> Option<PathBuf> {
     portable_folder(&program_dir()?)
 }
 
+/// Runs a file step of the start (its name for the log, the step): cut short when another program
+/// keeps it waiting ([`set_file_limit`]).
+type FileLimit = fn(&'static str, &mut dyn FnMut());
+
+static FILE_LIMIT: OnceLock<FileLimit> = OnceLock::new();
+
+/// How the steps on `instance.lock` and `ipc.json` are run from now on: set once, by the app at its
+/// start (Windows: within the start's time limit, since a program that holds an opportunistic lock
+/// on a file can keep each of them waiting for ever, #184). Unset (tests, tools): they are just
+/// run. False when one was set already.
+pub fn set_file_limit(limit: FileLimit) -> bool {
+    FILE_LIMIT.set(limit).is_ok()
+}
+
+/// `step`, within the limit when one is set. It is run once.
+fn limited<T>(what: &'static str, step: impl FnOnce() -> T) -> T {
+    let Some(limit) = FILE_LIMIT.get() else {
+        return step();
+    };
+    let (mut step, mut got) = (Some(step), None);
+    limit(what, &mut || {
+        if let Some(step) = step.take() {
+            got = Some(step());
+        }
+    });
+    // A limit that ran nothing: run without one.
+    got.unwrap_or_else(|| step.take().expect("not run yet")())
+}
+
 /// Become the one running instance: an OS lock on `instance.lock` in the data folder, held for
 /// as long as the returned file lives. [`LockError::Held`] when another instance holds it (or is
 /// starting, or ending); [`LockError::Denied`] when this copy may not write in the data folder;
@@ -657,7 +686,7 @@ pub fn portable_read_only() -> Option<PathBuf> {
 /// the file can't be made or locked): no instance can hold it either.
 pub fn instance_lock() -> Result<std::fs::File, LockError> {
     let dir = data_dir().ok_or_else(|| LockError::Failed("no data folder".into()))?;
-    lock_in(&dir)
+    limited("instance.lock", || lock_in(&dir))
 }
 
 /// Why [`instance_lock`] gave no lock.
@@ -771,9 +800,10 @@ fn exchange(
 ) -> Result<(String, Option<u32>), SendError> {
     let not_running = |e: String| SendError::NotRunning(e);
     let path = endpoint_path().ok_or_else(|| not_running("no data folder".into()))?;
-    let ep: Endpoint =
-        serde_json::from_slice(&std::fs::read(&path).map_err(|e| not_running(e.to_string()))?)
-            .map_err(|e| not_running(e.to_string()))?;
+    let ep: Endpoint = serde_json::from_slice(
+        &limited("ipc.json", || std::fs::read(&path)).map_err(|e| not_running(e.to_string()))?,
+    )
+    .map_err(|e| not_running(e.to_string()))?;
     let pid = (ep.pid != 0).then_some(ep.pid);
     Ok((exchange_at(ep.port, ep.token, cmd, id, wait)?, pid))
 }
@@ -825,7 +855,7 @@ pub fn serve(
             pid: std::process::id(),
         })
         .map_err(std::io::Error::other)?;
-        private_write(&path, &json)?;
+        limited("ipc.json", || private_write(&path, &json))?;
     }
     let delivered = std::sync::Arc::new(std::sync::Mutex::new(Delivered::default()));
     let gate = Gate(delivered.clone());
