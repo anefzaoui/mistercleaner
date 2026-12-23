@@ -119,6 +119,8 @@ struct FakeState {
     cancelled_point: CancelledPoint,
     /// Folders other accounts could write (normal form): [`System::secure_dir`] refuses them.
     insecure: Vec<String>,
+    /// Folders with something in them that another program has open (normal form).
+    busy: Vec<String>,
     /// Folders [`System::secure_dir`] holds open (normal form): no one can take them away or
     /// put a junction in their place.
     pinned: Vec<String>,
@@ -597,6 +599,15 @@ impl FakeSystem {
     /// A folder other accounts can write (made by a standard program, or with a loose DACL).
     pub fn make_insecure(&self, path: &Path) {
         self.state.borrow_mut().insecure.push(normal(path));
+    }
+
+    /// A virus scanner has something in the folder open, or lets it go again.
+    pub fn scan_folder(&self, path: &Path, open: bool) {
+        let mut st = self.state.borrow_mut();
+        st.busy.retain(|p| *p != normal(path));
+        if open {
+            st.busy.push(normal(path));
+        }
     }
 
     /// Where a key is for a call of [`System`]: refused when a link key is anywhere on its way,
@@ -1195,6 +1206,9 @@ impl System for FakeSystem {
         }
         // The folder and every one above it.
         let n = normal(path);
+        if self.state.borrow().busy.contains(&n) {
+            return Err(SysError::new(ErrorKind::InUse, "open in another program").with_code(32));
+        }
         if self.state.borrow().insecure.iter().any(|i| within(&n, i)) {
             return Err(SysError::new(
                 ErrorKind::AccessDenied,

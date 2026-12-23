@@ -95,6 +95,20 @@ fn a_folder_other_people_can_write_isnt_used() {
     assert!(matches!(open(&env), Err(EngineError::Insecure(_))));
 }
 
+/// A virus scanner reads the engine's folder just then: that isn't a folder others can write, and
+/// a moment later it opens.
+#[test]
+fn a_folder_a_scanner_is_reading_is_in_use_not_unsafe() {
+    let env = Env::new();
+    drop(theirs(&env));
+    for folder in [env.dir(), env.dir().join(crate::HOLDING)] {
+        env.fake.scan_folder(&folder, true);
+        assert!(matches!(open(&env), Err(EngineError::InUse(_))));
+        env.fake.scan_folder(&folder, false);
+        drop(theirs(&env));
+    }
+}
+
 /// Held, a file keeps its rights: nothing is set, so nothing has to be given back. And no restore
 /// point is asked for: that needs an administrator.
 #[test]

@@ -585,12 +585,25 @@ pub enum EngineError {
     /// The engine's folder could be written by other accounts ([`System::secure_dir`]): it isn't
     /// used, nothing in it is read.
     Insecure(SysError),
+    /// Another program (a virus scanner, a backup) has something in the engine's folder open just
+    /// now, so whether it is safe can't be told: nothing is read, and a later try can work.
+    InUse(SysError),
     /// This process has more rights than the programs that can write the person's journal
     /// ([`Side::Person`]): acting on it would lend them those rights. Nothing in it is read.
     Raised,
     /// A record couldn't be written after its change was made; the engine stops until it is
     /// opened again (which looks at the system and completes the journal).
     Poisoned,
+}
+
+impl EngineError {
+    /// Why the engine's folder isn't used.
+    fn folder(e: SysError) -> EngineError {
+        match e.kind {
+            ErrorKind::InUse => EngineError::InUse(e),
+            _ => EngineError::Insecure(e),
+        }
+    }
 }
 
 impl fmt::Display for EngineError {
@@ -610,6 +623,10 @@ impl fmt::Display for EngineError {
                 f,
                 "the change journal's folder isn't protected from other accounts, so Mister \
                  Cleaner doesn't use it ({e})"
+            ),
+            EngineError::InUse(e) => write!(
+                f,
+                "another program is using the change journal's folder; try again in a moment ({e})"
             ),
             EngineError::Poisoned => f.write_str(
                 "the change journal couldn't be written; Mister Cleaner needs to start again \
@@ -786,7 +803,7 @@ impl<S: System> Engine<S> {
         let (places, personal) = match config.side {
             // Only administrators may write what the engine will act on.
             Side::Windows => {
-                sys.secure_dir(&config.dir).map_err(EngineError::Insecure)?;
+                sys.secure_dir(&config.dir).map_err(EngineError::folder)?;
                 (None, Vec::new())
             }
             // The account's other programs may: never with more rights than theirs.
@@ -794,7 +811,7 @@ impl<S: System> Engine<S> {
                 if sys.raised().unwrap_or(true) {
                     return Err(EngineError::Raised);
                 }
-                sys.own_dir(&config.dir).map_err(EngineError::Insecure)?;
+                sys.own_dir(&config.dir).map_err(EngineError::folder)?;
                 (Some(places), personal)
             }
         };
@@ -807,7 +824,7 @@ impl<S: System> Engine<S> {
         fs::create_dir_all(&holding)?;
         // Checked and held as the folder it is in, and with it each batch's folder.
         if places.is_some() {
-            sys.own_dir(&holding).map_err(EngineError::Insecure)?;
+            sys.own_dir(&holding).map_err(EngineError::folder)?;
         }
         let mut protected = Protected::default();
         for p in std::iter::once(&config.dir).chain(&config.protected_paths) {
