@@ -23,12 +23,12 @@ pub mod own;
 /// A plain message box, for when there is no window (#99), in a file of its own too.
 pub mod message;
 
+/// One time limit for the file steps of a start.
+pub mod limit;
 /// What System Info's Network page asks Windows (#77), in a file of its own too.
 pub mod network;
 /// What the Tools pages' lists ask Windows (#22), in a file of its own too.
 pub mod programs;
-/// One time limit for the file steps of a start.
-pub mod limit;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
 
