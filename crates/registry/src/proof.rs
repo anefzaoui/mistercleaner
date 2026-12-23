@@ -258,6 +258,8 @@ pub(crate) struct Judge<'a> {
     pub pc: &'a dyn Pc,
     /// The entry is everyone's: a variable of the account that scans says nothing about it.
     pub everyones: bool,
+    /// The entry goes with the account to other PCs: what is missing here may be there.
+    pub roams: bool,
 }
 
 impl Judge<'_> {
@@ -271,6 +273,7 @@ impl Judge<'_> {
         more: &[Doubt],
     ) -> Result<Option<Doubt>, Stays> {
         let mut doubts = more.to_vec();
+        doubts.extend(self.roams.then_some(Doubt::Roaming));
         let mut proven = 0;
         for one in named {
             doubts.extend(one.doubt);

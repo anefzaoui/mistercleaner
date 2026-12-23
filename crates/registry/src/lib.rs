@@ -73,6 +73,9 @@ pub trait Pc {
     fn expand(&self, text: &str) -> String;
     /// The key that `HKCU\Software\Classes` leads to: `HKU\<SID>_Classes`.
     fn account_classes(&self) -> Result<RegKey, Unread>;
+    /// Whether the account's settings go with it to other PCs (a roaming profile), or nobody can
+    /// tell.
+    fn roams(&self) -> bool;
     fn values(&self, key: &RegKey) -> Result<Listed<NamedValue>, Unread>;
     fn keys(&self, key: &RegKey) -> Result<Listed<String>, Unread>;
     fn key_exists(&self, key: &RegKey) -> Result<bool, Unread>;
@@ -126,6 +129,8 @@ pub enum Doubt {
     Windows,
     /// It names another drive than Windows'.
     OtherDrive,
+    /// The account's settings go with it to other PCs, where the program may be.
+    Roaming,
     /// A part of the entry leads somewhere, or may.
     InUse,
     /// Only the uninstaller is known, not where the program was.
@@ -135,11 +140,12 @@ pub enum Doubt {
 }
 
 impl Doubt {
-    pub const ALL: [Doubt; 7] = [
+    pub const ALL: [Doubt; 8] = [
         Doubt::Harmless,
         Doubt::OddPath,
         Doubt::Windows,
         Doubt::OtherDrive,
+        Doubt::Roaming,
         Doubt::InUse,
         Doubt::NoFolder,
         Doubt::NotUnderstood,
@@ -152,6 +158,7 @@ impl Doubt {
             Doubt::OddPath => "its path may mean another place.",
             Doubt::Windows => "it names a place that can be Windows' own.",
             Doubt::OtherDrive => "another disk may have that drive letter today.",
+            Doubt::Roaming => "your account takes it to other PCs, where the program may be.",
             Doubt::InUse => "a part of it may still be used.",
             Doubt::NoFolder => "it doesn't say where the program was.",
             Doubt::NotUnderstood => "it holds something Mister Cleaner doesn't understand.",

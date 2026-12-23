@@ -142,6 +142,9 @@ impl Pc for Broken {
     fn account_classes(&self) -> Result<mcl_changes::RegKey, mcl_registry::Unread> {
         Err(mcl_registry::Unread)
     }
+    fn roams(&self) -> bool {
+        true
+    }
     fn values(
         &self,
         _: &mcl_changes::RegKey,

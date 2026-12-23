@@ -378,6 +378,38 @@ fn a_path_with_another_variable_isnt_ticked() {
     }
 }
 
+/// An entry that goes with the account to other PCs can lead to a program there. The kept names
+/// don't go with it, and everyone's entries are this PC's.
+#[test]
+fn with_a_roaming_profile_the_accounts_own_entries_arent_ticked() {
+    let cache = hkcu(r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache");
+    let mut pc = with_app();
+    let gone = RegValue::sz(GONE);
+    for root in [hkcu, hklm] {
+        pc.value(&root(&current("Run")), "Gone", gone.clone());
+        let name = root(&current("App Paths")).child("gone.exe");
+        pc.value(&name, "", gone.clone());
+    }
+    let mine = hkcu(&current("Uninstall")).child("Mine");
+    let folder = RegValue::sz(r"C:\Program Files\Gone");
+    pc.value(&mine, "DisplayName", RegValue::sz("Mine"));
+    pc.value(&mine, "UninstallString", gone.clone());
+    pc.value(&mine, "InstallLocation", folder);
+    pc.value(&cache, GONE, RegValue::sz("Gone"));
+    let findings = found(&pc);
+    assert_eq!(findings.len(), 7, "{findings:?}");
+    assert!(findings.iter().all(Finding::proven), "{findings:?}");
+
+    pc.roams = true;
+    let findings = found(&pc);
+    assert_eq!(findings.len(), 7);
+    for f in &findings {
+        let goes_along = !f.everyones() && f.check != Check::MuiCache;
+        let want = goes_along.then_some(Doubt::Roaming);
+        assert_eq!(f.doubt, want, "{f:?}");
+    }
+}
+
 /// `HKCU\Software\Classes` is a link on every Windows, and no link is followed: what is in it is
 /// read under its own name, and found, told and fixed under the one people know.
 #[test]

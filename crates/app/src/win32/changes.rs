@@ -2526,7 +2526,7 @@ fn srclient(name: &std::ffi::CStr) -> Option<unsafe extern "system" fn() -> isiz
 
 /// A function of one of Windows' own libraries, loaded at run time from the system's own folder
 /// (by its full path, never searched for); none where this Windows doesn't have it.
-fn system_function(
+pub(super) fn system_function(
     library: &str,
     name: &std::ffi::CStr,
 ) -> Option<unsafe extern "system" fn() -> isize> {

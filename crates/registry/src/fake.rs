@@ -23,6 +23,8 @@ pub struct FakePc {
     cut: Vec<String>,
     variables: Vec<(String, String)>,
     pub one_view: bool,
+    /// The account's settings go with it to other PCs.
+    pub roams: bool,
     /// Windows' own folder; none: it isn't known.
     pub windows: Option<String>,
 }
@@ -45,6 +47,7 @@ impl Default for FakePc {
                 .map(|(n, v)| (n.to_owned(), v.to_owned()))
                 .to_vec(),
             one_view: false,
+            roams: false,
             windows: Some(r"C:\Windows".to_owned()),
         };
         pc.put(r"C:\Windows\System32\rundll32.exe");
@@ -179,6 +182,10 @@ impl Pc for FakePc {
 
     fn account_classes(&self) -> Result<RegKey, Unread> {
         Ok(RegKey::new(RegRoot::Users, CLASSES))
+    }
+
+    fn roams(&self) -> bool {
+        self.roams
     }
 
     fn values(&self, key: &RegKey) -> Result<Listed<NamedValue>, Unread> {

@@ -167,9 +167,13 @@ fn judge_key(
 type Found = (String, Option<Doubt>);
 
 fn judge<'a>(key: &RegKey, pc: &'a dyn Pc) -> Judge<'a> {
+    let everyones = key.root != RegRoot::CurrentUser;
+    // Windows keeps an account's classes on the PC (in its Local AppData), whatever roams.
+    let stays_here = key.is_within(&RegKey::new(RegRoot::CurrentUser, CLASSES));
     Judge {
         pc,
-        everyones: key.root != RegRoot::CurrentUser,
+        everyones,
+        roams: !everyones && !stays_here && pc.roams(),
     }
 }
 

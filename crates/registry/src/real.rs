@@ -36,6 +36,9 @@ impl Pc for Real<'_> {
     fn account_classes(&self) -> Result<RegKey, Unread> {
         self.0.account_classes()
     }
+    fn roams(&self) -> bool {
+        self.0.roams()
+    }
     fn values(&self, key: &RegKey) -> Result<Listed<NamedValue>, Unread> {
         self.0.values(&real_key(self.0, key)?)
     }
