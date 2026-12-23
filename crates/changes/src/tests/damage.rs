@@ -244,3 +244,38 @@ fn a_held_item_without_a_change_is_shown() {
     assert_eq!(engine.stray_items(), vec![(1, stray.clone())]);
     assert!(stray.exists());
 }
+
+/// Windows 7 gives a drive a number of 32 bits, later ones 64 with the same low half: a file held
+/// before an upgrade is known after it.
+#[test]
+fn a_file_is_known_again_after_an_upgrade_from_windows_7() {
+    let id = |volume, id| FileId {
+        volume,
+        id,
+        links: 1,
+    };
+    let now = id(0x1234_5678_9ABC_DEF0, 42);
+    assert!(now.same(&now));
+    assert!(now.same(&id(0x9ABC_DEF0, 42)) && id(0x9ABC_DEF0, 42).same(&now));
+    assert!(!now.same(&id(0x9ABC_DEF0, 43)));
+    assert!(!now.same(&id(0x9ABC_DEF1, 42)));
+    // Both 64 bits: all of them count.
+    assert!(!now.same(&id(0x1234_5679_9ABC_DEF0, 42)));
+
+    // The whole way: held on Windows 7, put back and deleted on Windows 10.
+    let env = three_held();
+    let long = 0x1234_5678 << 32 | FakeSystem::drive('D');
+    let temp = env.tmp.path().parent().unwrap_or(env.tmp.path());
+    env.fake.set_volume(&p(r"D:\"), long);
+    env.fake.set_volume(temp, long);
+    let mut engine = env.open();
+    engine
+        .undo_change(1, 1, UndoOptions::default())
+        .expect("undo");
+    assert!(exists(&env, &p(A)));
+    env.fake.advance(std::time::Duration::from_secs(60));
+    let purge = engine
+        .purge(crate::BatchKind::Other, env.fake.now())
+        .expect("purge");
+    assert_eq!((purge.purged, purge.failed), (vec![(1, 3)], vec![]));
+}
