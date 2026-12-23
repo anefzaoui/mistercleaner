@@ -101,3 +101,17 @@ fn one_changed_character_in_the_last_line_is_damage() {
     write(&env, &all);
     assert_eq!(damaged_line(&env), count);
 }
+
+#[test]
+fn a_line_that_is_gone_or_there_twice_is_damage() {
+    let env = three_held();
+    let good = lines(&env);
+    let mut gone = good.clone();
+    gone.remove(3);
+    write(&env, &gone.concat());
+    assert_eq!(damaged_line(&env), 4);
+    let mut twice = good.clone();
+    twice.insert(4, good[3].clone());
+    write(&env, &twice.concat());
+    assert_eq!(damaged_line(&env), 5);
+}
