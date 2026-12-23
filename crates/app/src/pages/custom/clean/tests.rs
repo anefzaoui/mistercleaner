@@ -908,11 +908,11 @@ fn looking_again_waits_for_its_own_answer() {
     assert!(h.st.clean.question.is_none() && !h.st.clean.waits());
 }
 
-/// A clean that ended and nobody knows how far it came: never "nothing was changed", and no second
-/// try before the person has seen the list.
+/// A clean that ended and nobody knows how far it came: never "nothing was changed", no second try,
+/// and under it the list, read again, with what was kept until then.
 #[test]
 fn a_clean_that_was_not_finished_says_so() {
-    let h = Harness::at(State::CleanUnfinished);
+    let mut h = Harness::at(State::CleanUnfinished);
     h.says("This couldn't be finished.");
     assert!(!h.said().contains("Nothing was changed"));
     assert!(h.button("Try again").is_none());
@@ -922,6 +922,10 @@ fn a_clean_that_was_not_finished_says_so() {
         "the list is read again"
     );
     assert!(h.button("Run Cleaner").is_some() && h.button("Past cleans").is_some());
+    h.says("Select a clean to undo it");
+    h.click_text("Today, 10:42");
+    h.click("Undo");
+    assert!(h.orders().contains(&Order::Undo(vec![9])));
 }
 
 /// A result is undone or deleted only once the list of the earlier cleans has it.
