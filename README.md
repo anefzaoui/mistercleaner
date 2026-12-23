@@ -76,8 +76,8 @@ in light and dark. **Analyze** in Custom Clean lists what each ticked item would
 reads this PC's facts, Check for updates in the bottom bar asks GitHub for the latest version, and
 after a crash the next start offers a report. The theme and the last section are kept between runs.
 The change engine is built but not wired into the window yet. Nothing cleans, fixes or changes the system: Run Cleaner is off until
-the change engine is behind it, and the Registry and Tools pages show placeholders
-([ROADMAP.md](ROADMAP.md)).
+the change engine is behind it. **Scan for Issues** in Registry lists entries that lead nowhere, and
+fixes none yet. The Tools pages show placeholders ([ROADMAP.md](ROADMAP.md)).
 
 ## Features
 
@@ -89,7 +89,7 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
 - ✅ The header, the sidebar, the bottom bar, **Custom Clean** and **Registry**, laid out pixel
   for pixel from measured screens, and filling a larger window
   ([#1](https://github.com/anefzaoui/mistercleaner/issues/1),
-  [#110](https://github.com/anefzaoui/mistercleaner/issues/110)). Registry's content is a placeholder.
+  [#110](https://github.com/anefzaoui/mistercleaner/issues/110)).
 - ✅ **System Info** reads this PC's operating system, processor, memory, motherboard, graphics,
   storage, optical drives and network, and changes nothing. Audio and peripherals come later
   ([#1](https://github.com/anefzaoui/mistercleaner/issues/1)).
@@ -127,8 +127,9 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
   Winapp2) ([#19](https://github.com/anefzaoui/mistercleaner/issues/19)). The page lists
   them with the applications found on the PC, and Analyze works, with its progress and a Cancel
   button; it has been run on test profiles only so far. Registry entries and Run Cleaner come next.
-- 📋 **Registry**: low-risk issue checks, with a backup before every fix
-  ([#20](https://github.com/anefzaoui/mistercleaner/issues/20)).
+- 🔄 **Registry**: low-risk issue checks, with a backup before every fix
+  ([#20](https://github.com/anefzaoui/mistercleaner/issues/20)). The scan works for the first six
+  checks, says why each entry is listed, and saves the list as text; fixing comes next.
 - 📋 **Health Check**: a guided check, with repairs for protections that were switched off
   ([#29](https://github.com/anefzaoui/mistercleaner/issues/29)).
 - 📋 **Tools**:
