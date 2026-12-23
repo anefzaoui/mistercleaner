@@ -237,7 +237,9 @@ cd mistercleaner
 cargo run -p mcl-app
 ```
 
-`cargo build --release` makes `target\release\mistercleaner.exe`. Nothing in it changes your
+`cargo build --release` makes `target\release\mistercleaner.exe`, for this computer: it needs
+Microsoft's Visual C++ runtime, so don't pass it on. The program for other people is built as
+[docs/windows-7.md](docs/windows-7.md) says, for every Windows from 7 on. Nothing in it changes your
 system yet: every page shows placeholders or only reads.
 
 | Command | What it does |
