@@ -800,7 +800,8 @@ const HEAD: usize = 16;
 const INI: usize = 256 * 1024;
 
 /// The profiles' folders that Firefox's `profiles.ini` in `root` names. `None`: a part of it can't
-/// be understood, or names a place that isn't on a drive of this PC.
+/// be understood, or names a network path (`\\server\...`). A `..` is resolved: a lock file whose path
+/// still had one could look missing, and so free.
 /// How Firefox reads it: toolkit/profile/nsToolkitProfileService.cpp.
 fn profile_folders(root: &Path, ini: &[u8]) -> Option<Vec<PathBuf>> {
     let text = std::str::from_utf8(ini).ok()?;
@@ -837,13 +838,31 @@ fn profile_folders(root: &Path, ini: &[u8]) -> Option<Vec<PathBuf>> {
             path.components().next(),
             Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_))
         );
-        folders.push(match relative? {
+        let path = match relative? {
             "1" if !path.has_root() && !on_a_drive => root.join(path),
             "0" if path.is_absolute() && on_a_drive => path,
             _ => return None,
-        });
+        };
+        folders.push(without_dots(&path)?);
     }
     Some(folders)
+}
+
+/// The same place without `.` and `..`, by its parts. `None`: it leads out of its drive.
+fn without_dots(path: &Path) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    return None;
+                }
+            }
+            part => out.push(part),
+        }
+    }
+    Some(out)
 }
 
 fn is_ese_head(head: &[u8]) -> bool {

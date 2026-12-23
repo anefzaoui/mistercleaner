@@ -801,9 +801,9 @@ fn firefoxs_profile_groups_ask_the_profiles_that_lie_elsewhere() {
     ] {
         let ini = format!("{inside}[Profile1]\nName=y\n{path}\n");
         let mut p = place(&ini, &[far]);
-        assert_eq!(p.only_set(&[db]).locks.len(), 2, "{path}");
-        p.held
-            .extend([p.at(far), p.at(r"Firefox\..\far\parent.lock")]);
+        // Without a `..`, which Windows doesn't resolve in every way of opening a file.
+        assert_eq!(p.only_set(&[db]).locks, [p.at(lock), p.at(far)], "{path}");
+        p.held.insert(p.at(far));
         assert_eq!(p.told(&[db]), [format!("stay {db}: BrowserOpen")], "{path}");
         // No lock file there, or a drive that isn't connected.
         assert_eq!(place(&ini, &[]).told(&[db]), unknown, "{path}");
@@ -815,6 +815,7 @@ fn firefoxs_profile_groups_ask_the_profiles_that_lie_elsewhere() {
         "[Profile1]\nIsRelative=0\nPath=\\\\server\\share\\far\n",
         "[Profile1]\nIsRelative=1\nPath=HERE\\far\n",
         "[Profile1]\nIsRelative=1\n",
+        &format!("[Profile1]\nIsRelative=1\nPath={}far\n", "../".repeat(99)),
         "\0",
     ] {
         let p = place(&format!("{inside}{more}"), &[far]);
