@@ -1531,6 +1531,12 @@ impl<S: System> Engine<S> {
             self.append_all(before)?;
             // 3. Made in order; their outcomes reach the disk together.
             let mut after = Vec::new();
+            // The saved copy of each key to remove.
+            let exports: BTreeMap<u32, PathBuf> = steps
+                .iter()
+                .filter(|(_, step, _)| matches!(step.change, Change::DeleteKey { .. }))
+                .filter_map(|(seq, step, _)| Some((*seq, self.held((batch, *seq), step)?)))
+                .collect();
             let mut failed: Option<(u32, String)> = None;
             let mut in_set = None;
             for (seq, step, seen) in steps {
@@ -1593,7 +1599,8 @@ impl<S: System> Engine<S> {
                         after.push(self.skipped(pos, reason, left(Left::NotEmpty), &mut report));
                     }
                     // Swapped between its check and the call (the system saw another file on the
-                    // handle it opened): nothing was done.
+                    // handle it opened): nothing was done. Of a key too: its removal answers so only
+                    // before the first subkey goes, so its saved copy may be deleted below.
                     Err(e) if e.kind == ErrorKind::Changed => {
                         tracing::warn!(batch, seq, "change target swapped as it was made");
                         let reason = format!("changed as it was to be made ({e}): left untouched");
@@ -1624,7 +1631,28 @@ impl<S: System> Engine<S> {
                     }
                 }
             }
+            // A key gone from the disk before "done" is on it: a power cut leaves no half of it that
+            // an undo takes for another program's change.
+            for &seq in &report.done[before_chunk..] {
+                if exports.contains_key(&seq)
+                    && let Err(e) = self.flush_registry((batch, seq))
+                {
+                    tracing::warn!(batch, seq, error = %e.log_form(), "removal not on the disk yet");
+                }
+            }
+            // A key left as it is has no step for a purge to find its copy by: gone once that is
+            // written down.
+            let unused: Vec<PathBuf> = after
+                .iter()
+                .filter_map(|r| match r {
+                    Record::Skipped { seq, .. } => exports.get(seq).cloned(),
+                    _ => None,
+                })
+                .collect();
             self.append_all(after)?;
+            for copy in unused {
+                let _ = fs::remove_file(copy);
+            }
             // Stopped before this chunk's deletion was written down: it stays held.
             stopped |= preview.at_once && progress.is_stopping();
             if preview.at_once && !stopped {
@@ -2302,14 +2330,27 @@ impl<S: System> Engine<S> {
                     // What is held stays unsettled until it can be looked at.
                     (Err(_), _) if step.change.moves() => continue,
                     (Err(e), _) => Found::Unknown(format!("couldn't be read: {e}")),
-                    (Ok(Seen::New), Status::Pending) => Found::Applied,
+                    // As in the run itself: a removed key is gone from the disk before it says so.
+                    (Ok(Seen::New), Status::Pending) => {
+                        if matches!(step.change, Change::DeleteKey { .. })
+                            && let Err(e) = self.flush_registry((batch, seq))
+                        {
+                            tracing::warn!(batch, seq, error = %e.log_form(), "removal not on the disk yet");
+                        }
+                        Found::Applied
+                    }
                     (Ok(Seen::Old), Status::Pending) => Found::NotApplied,
                     (Ok(Seen::Neither(_)), Status::Pending)
                         if matches!(step.change, Change::DeleteKey { .. }) =>
                     {
                         Found::Partial
                     }
-                    (Ok(Seen::Old), _) => Found::Undone,
+                    // Undone only once it is on the disk, as in the undo itself: until then it
+                    // stands, and an undo finds it as it was before and flushes again.
+                    (Ok(Seen::Old), _) => match self.flush_registry((batch, seq)) {
+                        Ok(()) => Found::Undone,
+                        Err(_) => Found::NotUndone,
+                    },
                     (Ok(Seen::New), _) => Found::NotUndone,
                     (Ok(Seen::Neither(why)), _) => Found::Unknown(why),
                 },
@@ -2521,6 +2562,7 @@ impl<S: System> Engine<S> {
             }
         } else {
             let mut after = Vec::new();
+            let mut undone = Vec::new();
             for (i, plan) in plans {
                 let (batch, seq) = chunk[i];
                 let mut partial = false;
@@ -2549,10 +2591,10 @@ impl<S: System> Engine<S> {
                         }
                     }
                 };
-                let time = self.now();
                 match result {
-                    Ok(()) => after.push(Record::Undone { batch, seq, time }),
+                    Ok(()) => undone.push(i),
                     Err(e) => {
+                        let time = self.now();
                         let log = match &e {
                             UndoError::System(e) => e.log_form(),
                             _ => "refused".to_owned(),
@@ -2568,6 +2610,31 @@ impl<S: System> Engine<S> {
                         results[i] = Some(e);
                     }
                 }
+            }
+            // On the disk before "undone" is, also what was found as it was before: a power cut
+            // would take it back, and no later undo or purge would know. All after the last write,
+            // since one flush writes every key of a hive.
+            for i in undone {
+                let (batch, seq) = chunk[i];
+                let flushed = self.flush_registry((batch, seq));
+                let time = self.now();
+                after.push(match flushed {
+                    Ok(()) => Record::Undone { batch, seq, time },
+                    Err(e) => {
+                        tracing::warn!(batch, seq, error = %e.log_form(), "undo not on the disk");
+                        let error = e.to_string();
+                        results[i] = Some(UndoError::System(e));
+                        // It stands, with its saved copy: the next undo finds it as it was before
+                        // and flushes again.
+                        Record::UndoFailed {
+                            batch,
+                            seq,
+                            time,
+                            error,
+                            partial: false,
+                        }
+                    }
+                });
             }
             if let Err(e) = self.append_all(after) {
                 // The undos happened; the next open finds them so.
@@ -2591,6 +2658,15 @@ impl<S: System> Engine<S> {
             failed = report.failed.len(),
             "changes undone"
         );
+    }
+
+    /// Puts on the disk what a change, or its undo, wrote in the registry; nothing for the others.
+    fn flush_registry(&mut self, (batch, seq): Pos) -> SysResult<()> {
+        let key = self.step(batch, seq).and_then(|s| s.step.change.key());
+        match key {
+            Some(key) => self.sys.reg_flush(&real(&self.hives, &key)?),
+            None => Ok(()),
+        }
     }
 
     /// Writes a step's old state back. `checked` is what the check right before it read: a

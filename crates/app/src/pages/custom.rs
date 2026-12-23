@@ -681,7 +681,7 @@ const REFUSED_THEN: &str =
     "Nothing was changed. Once this is put right, close Mister Cleaner and start it again.";
 
 /// `s` in lines that each `fit`, broken after a space or a `\`, else anywhere.
-fn lines(s: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
+pub(super) fn lines(s: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
     let mut lines = Vec::new();
     let mut rest = s.trim();
     while !rest.is_empty() {

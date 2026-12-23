@@ -314,7 +314,8 @@ impl Sorter<'_> {
             let lock = dir.join("parent.lock");
             if self.there(&lock) {
                 browser.locks.push(lock);
-            } else if dir.parent().is_some_and(|p| folded_name(p) == "profiles") {
+            } else if dir.parent().is_some_and(|p| folded_name(p) == "profiles") && !is_account(dir)
+            {
                 // Firefox's caches: the profile's lock file is under Roaming.
                 match roaming(dir).map(|d| d.join("parent.lock")) {
                     Some(lock) if self.there(&lock) => browser.locks.push(lock),
@@ -704,6 +705,14 @@ fn folded_name(path: &Path) -> String {
 fn values_beside(folder: &Folder, name: &str) -> bool {
     name.strip_suffix(".sqlite")
         .is_some_and(|stem| folder.contains_key(&format!("{stem}.files")))
+}
+
+/// An account's own folder, which a PC can keep in a folder named `Profiles` as Firefox does with
+/// its own. Only what is surely there counts: in doubt it is a browser's.
+fn is_account(dir: &Path) -> bool {
+    ["AppData", "NTUSER.DAT"]
+        .iter()
+        .any(|n| fs::symlink_metadata(dir.join(n)).is_ok())
 }
 
 /// The same folder under `Roaming` instead of `Local`.

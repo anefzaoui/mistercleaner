@@ -1691,10 +1691,16 @@ impl System for Probe {
         self.sys.reg_export_key(key)
     }
     fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
+        self.before("reg_delete_key", Path::new(&key.path));
         self.sys.reg_delete_key(key)
     }
     fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+        self.before("reg_import_key", Path::new(&key.path));
         self.sys.reg_import_key(key, tree)
+    }
+    fn reg_flush(&mut self, key: &RegKey) -> SysResult<()> {
+        self.before("reg_flush", Path::new(&key.path));
+        self.sys.reg_flush(key)
     }
     fn secure_dir(&mut self, path: &Path) -> SysResult<()> {
         self.sys.secure_dir(path)
