@@ -1868,7 +1868,12 @@ impl<S: System> Engine<S> {
                 let path = self
                     .held((batch, item.seq), &step)
                     .ok_or_else(|| Prep::Halt("no place for the key's export".to_owned()))?;
-                write_atomic(&path, &bytes)
+                let saved = SavedKey {
+                    key: Some(key.clone()),
+                    tree,
+                };
+                let saved = serde_json::to_vec(&saved).map_err(Prep::halt)?;
+                write_atomic(&path, &saved)
                     .map_err(|e| Prep::Halt(format!("the key's export couldn't be saved: {e}")))?;
                 step.digest = Some(digest(&bytes));
             }
@@ -2229,13 +2234,14 @@ impl<S: System> Engine<S> {
             .ok_or_else(|| UndoError::HoldingMissing("no export recorded".to_owned()))?;
         let bytes = fs::read(path)
             .map_err(|e| UndoError::HoldingMissing(format!("the key's export: {e}")))?;
-        if step.digest.as_deref() != Some(digest(&bytes).as_str()) {
-            return Err(UndoError::HoldingMissing(
-                "the key's export was changed".to_owned(),
-            ));
-        }
-        serde_json::from_slice(&bytes)
-            .map_err(|e| UndoError::HoldingMissing(format!("the key's export: {e}")))
+        // The digest is of the key alone, as it was compared before it was removed.
+        let tree: Option<RegTree> = serde_json::from_slice(&bytes).ok();
+        let same = |tree: &RegTree| {
+            let bytes = serde_json::to_vec(tree).ok();
+            bytes.is_some_and(|b| step.digest.as_deref() == Some(digest(&b).as_str()))
+        };
+        tree.filter(same)
+            .ok_or_else(|| UndoError::HoldingMissing("the key's export was changed".to_owned()))
     }
 
     // ---- Recovery ----
