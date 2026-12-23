@@ -16,6 +16,7 @@ mod instance;
 mod list;
 mod metrics;
 mod nav;
+mod navlist;
 mod notice;
 mod nowindow;
 mod pages;
@@ -287,7 +288,7 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
     let zoom = zoom();
     let (size, min) = window_size(size_switch(std::env::var("MCL_SIZE").ok().as_deref()));
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Mister Cleaner")
+        .with_title(title(elevated()))
         .with_icon(Arc::new(window_icon()))
         .with_inner_size([size[0] * zoom, size[1] * zoom])
         .with_min_inner_size([min[0] * zoom, min[1] * zoom]);
@@ -349,6 +350,23 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
     (result, Some(instance))
 }
 
+/// The window's title: a copy started as administrator says so in front, as Windows' own command
+/// windows do, so that it can be told from a normal one beside it.
+fn title(elevated: bool) -> &'static str {
+    match elevated {
+        true => "Administrator: Mister Cleaner",
+        false => "Mister Cleaner",
+    }
+}
+
+fn elevated() -> bool {
+    #[cfg(windows)]
+    let elevated = win32::is_elevated() == Some(true);
+    #[cfg(not(windows))]
+    let elevated = false;
+    elevated
+}
+
 /// The message on the screen (win32/message.rs), when somebody can see it there. A test copy
 /// (`MCL_NO_FOREGROUND`) only logs its text: it opens nothing in front of the person at the
 /// computer.
@@ -387,12 +405,13 @@ fn crash_report(
 }
 
 /// The report a crash, a freeze or an unexplained exit left in the data folder `data`, not
-/// offered before; or, for `MCL_CRASH_TEST=report`, a made-up one.
+/// offered before; or, for `MCL_CRASH_TEST=report` or `report-admin`, a made-up one.
 fn report_to_offer(data: &std::path::Path) -> Option<crashui::Offer> {
     let crashes = mcl_crash::report::crashes_dir(data);
     #[cfg(windows)]
-    if crash::test() == Some(crash::Test::Report) {
-        return Some(crashui::example(&crashes));
+    if let Some(test @ (crash::Test::Report | crash::Test::ReportAdmin)) = crash::test() {
+        let closed = test == crash::Test::ReportAdmin;
+        return Some(crashui::example(&crashes, closed));
     }
     crashui::take_offer(&crashes).map(|(report, more)| crashui::Offer::new(report, more))
 }
@@ -400,6 +419,13 @@ fn report_to_offer(data: &std::path::Path) -> Option<crashui::Offer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The two kinds of copy can run side by side: which is which is in the title.
+    #[test]
+    fn the_title_says_which_copy_runs_as_administrator() {
+        assert_eq!(title(false), "Mister Cleaner");
+        assert_eq!(title(true), "Administrator: Mister Cleaner");
+    }
 
     fn line(s: &str) -> Vec<String> {
         std::iter::once("mistercleaner")
