@@ -373,36 +373,207 @@ class Clock:
 
 PLAIN = re.compile(r"[\w./:,=+%^~!*?\[\]-]*")  # characters with no meaning of their own in a word
 QUOTED = re.compile(r'[^"\\$`]+')
+PLAIN_TEXT = re.compile(r"[^\\$`]+")
 HERE_STRING = re.compile(r"@['\"][ \t]*\r?\n")
-HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2")
+HEREDOC = re.compile(r"<<(-?)[ \t]*(\\|(['\"]))?((?(3)[^\r\n'\"]+|[^\s\d;&|()<>'\"\\`$][^\s;&|()<>'\"\\`$]*))(?(3)\3)")
 REDIRECT = re.compile(r"&?>[>|]?")
 STREAM = re.compile(r"&(\d+|-)")
-CALLED = re.compile(r"[ \t]*\??\.")  # after a script block: { ... }.Invoke()
+CALLED = re.compile(r"(?:[ \t]|`\r?\n|<#.*?#>)*\??\.", re.S)  # after a script block: { ... }.Invoke()
+GLUED = re.compile(r"[^\s;&|(){}<]<?#")  # a # right after a word
 ENDS = re.compile(r"[ \t]*($|[\r\n;)}#])")
 
 
-def closing(text, i, opener, closer):
-    """The index after the bracket that closes the one before `i`, skipping quoted text."""
-    depth = 1
+# PowerShell takes typographic quotes for plain ones.
+TYPOGRAPHIC = str.maketrans({**dict.fromkeys("\u2018\u2019\u201a\u201b", "'"),
+                             **dict.fromkeys("\u201c\u201d\u201e", '"')})
+
+
+# Where a piece of a shell text ends. parse() and the functions below read quotes, comments,
+# here-strings and here-documents by these same rules: a quote or a bracket inside one opens and
+# closes nothing. Each gives the index after the piece, or -1 when nothing ends it.
+def quote_end(text, i, ps, glued=False):
+    """The text quoted by '...', "...", `...` (not in PowerShell) or, in Bash, $'...' at `i`."""
     Clock.check()
-    while i < len(text):
-        i = PLAIN.match(text, i).end()
-        if i >= len(text):
+    n, ch = len(text), text[i]
+    if ch == "'":
+        j = text.find("'", i + 1)
+        while ps and j >= 0 and text.startswith("''", j):
+            j = text.find("'", j + 2)
+        return j + 1 or -1
+    if ch == "$":
+        i, ch = i + 1, "'"
+    i += 1
+    while i < n:
+        if ch == '"':
+            m = QUOTED.match(text, i)
+            i = m.end() if m else i
+        if i >= n:
             break
+        here = text[i]
+        if here == ch:
+            return i + 1
+        if here == "\\" and ps is not True or here == "`" and ps:
+            i += 2 if ch != '"' or ps or text[i + 1:i + 2] in tuple('"\\$`') else 1
+        elif ch == '"' and here == "`":
+            i = quote_end(text, i, ps, glued)
+        elif ch == '"' and text.startswith("$(", i):
+            i = closing(text, i + 2, "(", ")", ps, glued)
+        elif ch == '"' and text.startswith("${", i):
+            i = variable_end(text, i, ps, glued)
+        else:
+            i += 1
+        if i < 0:
+            return -1
+    return -1
+
+
+def variable_end(text, i, ps, glued=False):
+    """The ${...} at `i`. A # in it is no comment."""
+    i += 2
+    if ps:
+        return text.find("}", i) + 1 or -1
+    while i < len(text):
         ch = text[i]
-        if ch in "'\"":
-            j = i + 1
-            while j < len(text) and text[j] != ch:
-                j += 2 if ch == '"' and text[j] in "\\`" else 1
+        if ch == "}":
+            return i + 1
+        if ch == "\\":
+            i += 2
+        elif ch in "'\"`":  # Bash reads the ' in "${x:-it's}" as a quote too
+            i = quote_end(text, i, ps, glued)
+        elif text.startswith("$(", i):
+            i = closing(text, i + 2, "(", ")", ps, glued)
+        elif text.startswith("${", i):
+            i = variable_end(text, i, ps, glued)
+        else:
+            i += 1
+        if i < 0:
+            return -1
+    return -1
+
+
+def here_string_end(text, i):
+    """The PowerShell here-string at `i`."""
+    j = text.find("\n" + text[i + 1] + "@", i + 2)
+    return j + 3 if j >= 0 else -1
+
+
+def comment_end(text, i, ps):
+    """The comment at `i`: <# ... #>, or # to the end of its line."""
+    block = ps and text.startswith("<#", i)
+    j = text.find("#>", i + 2) if block else text.find("\n", i)
+    if j < 0:
+        return -1 if block else len(text)
+    return j + 2 if block else j
+
+
+def begins_comment(text, i, ps, start, glued):
+    """Does the # or, in PowerShell, <# at `i` begin a comment? `start`: where the word it stands in
+    begins; `glued`: how to read it right after a PowerShell word, which only the language knows. A
+    word that begins with a letter or a dash goes on through it."""
+    if text[i] != "#" and not (ps and text.startswith("<#", i)):
+        return False
+    return i == start or bool(ps and glued and not (text[start].isalpha() or text[start] == "-"))
+
+
+def heredoc_body(text, i, end, tabs):
+    """The here-document whose text begins at `i`, the index after it, and whether its last line is
+    there; without one, what looked like a here-document may be (( x << y ))."""
+    body = []
+    while i < len(text):
+        j = text.find("\n", i)
+        j = len(text) if j < 0 else j
+        line, i = text[i:j].rstrip("\r"), j + 1
+        if (line.lstrip("\t") if tabs else line).strip(" ") == end:
+            return "\n".join(body), min(i, len(text)), True
+        body.append(line)
+    return "\n".join(body), len(text), False
+
+
+def escapes(text, i, ps, drive):
+    """Does the backslash at `i` take the meaning of the next character away? Not in a Windows path.
+    `drive`: the word it stands in begins with one."""
+    nxt = text[i + 1:i + 2]
+    return ps is not True and bool(nxt) and not (nxt.isalnum() or nxt in "._-\\*") and not (ps is None and drive)
+
+
+def closing(text, i, opener, closer, ps, glued=False):
+    """The bracket that closes the one before `i`."""
+    depth, heredocs, start, steps = 1, [], i, 0  # start: where the word being read begins
+    while i < len(text):
+        steps += 1
+        if steps % 256 == 1:
+            Clock.check()
+        j = PLAIN.match(text, i).end()
+        if j > i:
             i = j
-        elif ch == opener:
-            depth += 1
-        elif ch == closer:
-            depth -= 1
+            continue
+        ch, nxt = text[i], text[i + 1:i + 2]
+        if ch in " \t\r":
+            i = start = i + 1
+        elif ch == "\n":
+            i += 1
+            for end, tabs in heredocs:
+                _, i, ended = heredoc_body(text, i, end, tabs)
+                if not ended:
+                    return -1
+            heredocs, start = [], i
+        elif begins_comment(text, i, ps, start, glued):
+            i = start = comment_end(text, i, ps)
+        elif ps and ch == "<" and nxt == "#":
+            i += 2
+        elif ps is not False and ch == "@" and HERE_STRING.match(text, i):
+            i = here_string_end(text, i)
+        elif ps and ch == "`" or ch == "\\" and (nxt in ("\r", "\n") and ps is not True):
+            i, blank = i + 2, i == start and nxt in ("\r", "\n")
+            i += text[i - 1:i + 1] == "\r\n"
+            start = i if blank else start
+        elif ch in "'\"`" or (ch == "$" and nxt == "'" and ps is False):
+            i = quote_end(text, i, ps, glued)
+        elif ch == "\\" and escapes(text, i, ps, text[start + 1:start + 2] == ":"):
+            i += 2
+        elif ch == "$" and nxt == "{":
+            i = variable_end(text, i, ps, glued)
+        elif ch == "<" and nxt == "<" and ps is not True:
+            m = None if text.startswith("<<<", i) else HEREDOC.match(text, i)
+            if m:
+                heredocs.append((m.group(4), bool(m.group(1))))
+            i = start = m.end() if m else i + 2 + text.startswith("<<<", i)
+        else:
+            depth += (ch == opener) - (ch == closer)
+            i += 1
             if not depth:
-                return i + 1
-        i += 1
-    return len(text)
+                return i
+            if ch in ";&|()<>" or (ps and ch in "{}"):
+                start = i
+        if i < 0:
+            return -1
+    return -1
+
+
+@functools.lru_cache(maxsize=8)
+def bare(text):
+    """A PowerShell text without its comments, and without what stands in its strings (a word stays)."""
+    out, i = [], 0
+    while i < len(text):
+        j = PLAIN.match(text, i).end()
+        if j > i:
+            out.append(text[i:j])
+            i = j
+            continue
+        if text[i] == "#" or text.startswith("<#", i):
+            j = comment_end(text, i, True)
+        elif HERE_STRING.match(text, i):
+            j = here_string_end(text, i)
+        elif text[i] in "'\"":
+            j = quote_end(text, i, True)
+            out.append(text[i:j] if re.match(r"^\w+$", text[i + 1:j - 1]) else "''")
+        else:
+            j = i + (2 if text[i] == "`" else 1)
+            out.append(text[i:j])
+        if j < 0:
+            break
+        i = j
+    return "".join(out)
 
 
 def is_invoke_command(argv):
@@ -413,15 +584,16 @@ def is_invoke_command(argv):
 
 def runs_elsewhere(argv, text):
     """Does this command run its script block on another machine? `Invoke-Command @p` does when the
-    text gives $p once, as a table that names one, and doesn't use it otherwise."""
+    text gives $p once, before its first use, as a table that names one, and doesn't use it otherwise."""
     if not is_invoke_command(argv):
         return False
     argv = [a.lower() for a in argv]
     if set(argv) & REMOTE_PARAMS:
         return True
     for name in (a[1:] for a in argv if re.match(r"^@\w+$", a)):
-        tables = re.findall(rf"\${name}\s*=\s*@\{{([^{{}}]*)\}}", text, re.I)
-        if len(tables) == 1 and mentions(text, name) == 1 and REMOTE_KEY.search(tables[0]):
+        tables = re.findall(rf"\${name}\s*=\s*@\{{([^{{}}]*)\}}", bare(text), re.I)
+        if len(tables) == 1 and mentions(text, name) == 1 and REMOTE_KEY.search(tables[0]) and \
+                re.search(rf"[$@]{name}\b", text, re.I).group()[0] == "$":
             return True
     return False
 
@@ -431,23 +603,25 @@ def mentions(text, name):
     return len(re.findall(rf"\$\{{?(?:\w+:)?{name}\b", text, re.I))
 
 
-def only_runs_elsewhere(name, rest):
+def only_runs_elsewhere(name, rest, glued=False):
     """Is $name, a script block, used at least once in the rest of the text, and only by commands
     that run it on another machine? (Its assignment is the one other place it stands.)"""
     if not re.search(r"\b(invoke-command|icm)\b", rest, re.I):
         return False
     used = sum([a.lower() for a in c.argv].count("$" + name.lower())
-               for c in parse(rest, True, whole=False) if runs_elsewhere(c.argv, rest))
+               for c in parse(rest, True, False, glued) if runs_elsewhere(c.argv, rest))
     return used > 0 and mentions(rest, name) == used + 1
 
 
-def parse(text, ps=None, whole=True):
+def parse(text, ps=None, whole=True, glued=False):
     """Every simple command in a shell text, those inside $(...) included. `ps` is True for
     PowerShell, False for a POSIX shell, None when it isn't known (read as either). `whole`: this is
-    all the text, so every use of a variable is in sight."""
+    all the text, so every use of a variable is in sight. `glued`: in PowerShell a # right after a
+    word begins a comment ($x = 1#...) or doesn't (echo a#...); this says which way to read it."""
     out, cur, word = [], Command(), None  # word: the parts of the word being read
     want = None  # the next word is a redirection's: "write", "read" or, after <<<, "text"
     heredocs, i, n = [], 0, len(text)
+    brace = -1  # the index after a Bash }, where a # begins no comment
 
     def end_word():
         nonlocal word, want
@@ -477,17 +651,44 @@ def parse(text, ps=None, whole=True):
         word.append(part)
 
     def sub(inner):
-        found = parse(inner, ps, whole=False)
+        found = parse(inner, ps, False, glued)
         for c in found:
             out.append(c)
             cur.bodies.extend(c.bodies)
         return found
 
-    steps = 0
+    def started_in(body):
+        """The commands that $(...) and `...` start in a here-document or here-string; the rest is text."""
+        k = 0
+        while k < len(body):
+            Clock.check()
+            m = PLAIN_TEXT.match(body, k)
+            if m:
+                k = m.end()
+            elif body[k] == ("`" if ps else "\\"):
+                k += 2
+            elif body.startswith("$(", k):
+                end = closing(body, k + 2, "(", ")", ps, glued)
+                sub(body[k + 2:end - 1 if end >= 0 else None])
+                k = end if end >= 0 else len(body)
+            elif body[k] == "`":
+                end = quote_end(body, k, ps)
+                sub(body[k + 1:end - 1 if end >= 0 else None])
+                k = end if end >= 0 else len(body)
+            else:
+                k += 1
+
+    def inside(start, end):
+        """What stands in brackets that open before `start`, and the index to go on from. With no end
+        in sight, that is all the rest."""
+        return text[start:end - 1 if end >= 0 else n], end if end >= 0 else n
+
+    steps = start = 0  # start: where the word being read begins
     while i < n:
         steps += 1
         if steps % 256 == 1:
             Clock.check()
+        start = i if word is None else start
         j = PLAIN.match(text, i).end()
         if j > i:
             add(text[i:j])
@@ -495,56 +696,69 @@ def parse(text, ps=None, whole=True):
             continue
         ch, nxt = text[i], text[i + 1] if i + 1 < n else ""
         if ps is not False and ch == "@" and nxt in ("'", '"') and HERE_STRING.match(text, i):
-            end = text.find("\n" + nxt + "@", i + 2)  # a PowerShell here-string
-            end = n if end < 0 else end
-            cur.bodies.append(text[i + 2:end])
-            add(text[i + 2:end].strip("\r\n"))
-            i = end + 3
+            end = here_string_end(text, i)  # a PowerShell here-string
+            body = text[i + 2:end - 3 if end >= 0 else n]
+            cur.bodies.append(body)
+            if nxt == '"' and end >= 0:
+                started_in(body)
+            add(body.strip("\r\n"))
+            if end < 0:
+                sub(body)
+            i = end if end >= 0 else n
         elif ps and ch == "@" and nxt == "(":  # @('a', 'b'): one argument, a list
-            j = closing(text, i + 2, "(", ")")
-            add(",".join(a.strip(",") for c in sub(text[i + 2:j - 1]) for a in c.argv))
-            i = j
+            inner, i = inside(i + 2, closing(text, i + 2, "(", ")", ps, glued))
+            add(",".join(a.strip(",") for c in sub(inner) for a in c.argv))
+        elif ch in "'\"" and quote_end(text, i, ps, glued) < 0:  # nothing ends it: it may hide commands
+            add(text[i + 1:])
+            sub(text[i + 1:])
+            i = n
         elif ch == "'":
-            j = text.find("'", i + 1)
-            while ps and 0 <= j < n - 1 and text[j + 1] == "'":
-                j = text.find("'", j + 2)
-            j = n if j < 0 else j
-            add(text[i + 1:j])
-            i = j + 1
+            j = quote_end(text, i, ps)
+            add(text[i + 1:j - 1])
+            i = j
+        elif ch == "$" and nxt == "'" and ps is False and quote_end(text, i, ps) > 0:  # $'don\'t'
+            j = quote_end(text, i, ps)
+            quoted = text[i + 2:j - 1]
+            add("$" + quoted if "\\" in quoted else quoted)
+            i = j
         elif ch == '"':
             add("")
+            end = quote_end(text, i, ps, glued) - 1
             i += 1
-            while i < n and text[i] != '"':
-                m = QUOTED.match(text, i)
+            while i < end:
+                m = QUOTED.match(text, i, end)
                 if m:
                     add(m.group(0))
                     i = m.end()
                 elif text[i] == "`" and ps is not True:
-                    j = text.find("`", i + 1)
-                    j = n if j < 0 else j
-                    sub(text[i + 1:j])
+                    inner, i = inside(i + 1, quote_end(text, i, ps))
+                    sub(inner)
                     add("$()")
-                    i = j + 1
                 elif (text[i] == "\\" and ps is not True and text[i + 1:i + 2] in tuple('"\\$`')) or \
                         (text[i] == "`" and ps):
                     add(text[i + 1:i + 2])
                     i += 2
                 elif text.startswith("$(", i):
-                    j = closing(text, i + 2, "(", ")")
-                    sub(text[i + 2:j - 1])
+                    inner, i = inside(i + 2, closing(text, i + 2, "(", ")", ps, glued))
+                    sub(inner)
                     add("$()")
+                elif text.startswith("${", i):
+                    j = variable_end(text, i, ps, glued)
+                    add(text[i:j])
                     i = j
                 else:
                     add(text[i])
                     i += 1
-            i += 1
+            i = end + 1
         elif text.startswith(("$(", "<(", ">("), i) and not (ps and ch != "$"):
-            j = closing(text, i + 2, "(", ")")
-            sub(text[i + 2:j - 1])
+            inner, i = inside(i + 2, closing(text, i + 2, "(", ")", ps, glued))
+            sub(inner)
             add("$()")
-            i = j
         elif text.startswith("${", i):
-            j = closing(text, i + 2, "{", "}")
+            j = variable_end(text, i, ps, glued)
+            if j < 0:
+                sub(text[i + 2:])
+                j = n
             add(text[i:j])
             i = j
         elif ch == "`" and ps:
@@ -552,40 +766,35 @@ def parse(text, ps=None, whole=True):
                 add(nxt)
             i += 2
         elif ch == "`":
-            j = text.find("`", i + 1)
-            j = n if j < 0 else j
-            sub(text[i + 1:j])
+            inner, i = inside(i + 1, quote_end(text, i, ps))
+            sub(inner)
             add("$()")
-            i = j + 1
         elif ch == "\\" and ps is not True and nxt in ("\n", "\r"):
             i += 3 if text.startswith("\r\n", i + 1) else 2
-        elif ch == "\\" and ps is not True and nxt and not (nxt.isalnum() or nxt in "._-\\*") and not (
-                ps is None and word and re.match(r"[A-Za-z]:", word[0])):  # C:\out\; may end a path
+        elif ch == "\\" and escapes(text, i, ps, word and re.match(r"[A-Za-z]:", word[0])):  # not C:\out\;
             add(nxt)
             i += 2
         elif ch == "\n":
             end_command()
             i += 1
-            for end, tabs, owner in heredocs:
-                body = []
-                while i < n:
-                    j = text.find("\n", i)
-                    j = n if j < 0 else j
-                    line, i = text[i:j].rstrip("\r"), j + 1
-                    if (line.lstrip("\t") if tabs else line).strip(" ") == end:
-                        break
-                    body.append(line)
-                owner.bodies.append("\n".join(body))
+            for end, tabs, quoted, owner in heredocs:
+                body, i, ended = heredoc_body(text, i, end, tabs)
+                owner.bodies.append(body)
+                if not ended:
+                    sub(body)
+                if not quoted:
+                    started_in(body)
             heredocs = []
         elif ch in " \t\r":
             end_word()
             i += 1
-        elif ch == "#" and word is None:
-            i = text.find("\n", i)
+        elif i != brace and begins_comment(text, i, ps, start, glued):
+            end_word()
+            i = comment_end(text, i, ps)
             i = n if i < 0 else i
-        elif ps and text.startswith("<#", i):
-            i = text.find("#>", i)
-            i = n if i < 0 else i + 2
+        elif ps and ch == "<" and nxt == "#":  # echo a<#b
+            add("<#")
+            i += 2
         elif text.startswith("<<<", i) and ps is not True:
             end_word()
             want, i = "text", i + 3
@@ -593,7 +802,7 @@ def parse(text, ps=None, whole=True):
             m = HEREDOC.match(text, i)
             end_word()
             if m:
-                heredocs.append((m.group(3), bool(m.group(1)), cur))
+                heredocs.append((m.group(4), bool(m.group(1)), bool(m.group(2)), cur))
             i = m.end() if m else i + 2
         elif ch == ">" or (ch == "&" and nxt == ">"):
             if word is not None and len(word) == 1 and re.match(r"^(\d+|\*)$", word[0]):
@@ -612,21 +821,22 @@ def parse(text, ps=None, whole=True):
             end_command(pipe=ch == "|" and nxt != "|")
             i += 2 if nxt == ch or (ch == "|" and nxt == "&") else 1
         elif ps and ch == "(" and is_invoke_command(cur.argv):
-            j = closing(text, i + 1, "(", ")")  # an argument: -Credential (Get-It vm); it runs here
-            sub(text[i + 1:j - 1])
+            # An argument: -Credential (Get-It vm). It runs here.
+            inner, i = inside(i + 1, closing(text, i + 1, "(", ")", ps, glued))
+            sub(inner)
             add("$()")
-            i = j
         elif ch in "()":
             end_command(pipe=False)
             i += 1
         elif ch == "{" and (ps or (word is None and (nxt.isspace() or not nxt))):
             block = re.match(r"^\$(\w+) ?=$", " ".join(cur.argv + ["".join(word)] if word else cur.argv))
-            after = closing(text, i + 1, "{", "}")
+            after = closing(text, i + 1, "{", "}", ps, glued) if ps else -1
             # { ... }.Invoke() runs it here, at once; so may anything else that follows on its line.
-            if runs_elsewhere(cur.argv, text) and not CALLED.match(text, after):
+            # A block that nothing closes is judged as if it ran here.
+            if after >= 0 and runs_elsewhere(cur.argv, text) and not CALLED.match(text, after):
                 i = after
-            elif ps and whole and block and ENDS.match(text, after) and \
-                    only_runs_elsewhere(block.group(1), text[:i] + text[after:]):  # $sb = { ... }
+            elif after >= 0 and whole and block and ENDS.match(text, after) and \
+                    only_runs_elsewhere(block.group(1), text[:i] + text[after:], glued):  # $sb = { ... }
                 i = after
             else:
                 before = cur.piped
@@ -636,6 +846,7 @@ def parse(text, ps=None, whole=True):
         elif ch == "}" and (ps or word is None):
             end_command()
             i += 1
+            brace = -1 if ps else i
         else:
             add(ch)
             i += 1
@@ -804,8 +1015,10 @@ def started(args):
 def simple_commands(text, ps=None, depth=0):
     """Every command in a text, those inside it included (bash -c, a pipe or heredoc into a shell,
     powershell -Command, eval, xargs, find -exec, Start-Process)."""
-    for c in parse(text, ps):
-        yield from expand(c, ps, depth)
+    text = text.translate(TYPOGRAPHIC) if ps else text
+    for glued in (False, True) if ps and GLUED.search(text) else (False,):
+        for c in parse(text, ps, glued=glued):
+            yield from expand(c, ps, depth)
 
 
 # PowerShell parameters that take no value; every other -Parameter takes the next word.
