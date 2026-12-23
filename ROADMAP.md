@@ -28,6 +28,7 @@ changelog says.
     - ✅ Sorting by a column's header: ascending, descending, unsorted; numbers by value, text as Windows sorts it in the user's language (case aside, numbers inside names by value), rows without a value last; on Custom Clean's results, Registry's results and the Tools lists ([#111](https://github.com/anefzaoui/mistercleaner/issues/111))
     - ✅ System Info's tables sort by the same headers and the same sort: sizes, speeds, dates and places by value, missing facts last, the selection and Copy following the rows, live values keeping the sort; their headers and rows for screen readers ([#111](https://github.com/anefzaoui/mistercleaner/issues/111))
     - ✅ System Info for screen readers and for the keys alone: each fact, table cell and heading read out, the sections and every list of pages named and marked where the keys are, one stop for Tab on the page, and all that the mouse copies copied with the keys ([#130](https://github.com/anefzaoui/mistercleaner/issues/130))
+    - ✅ System Info keeps its last values, with their age, while new ones are read after a minimised window or a visit elsewhere ([#220](https://github.com/anefzaoui/mistercleaner/issues/220))
     - 📋 System Info's tables on the list's row selection and scrolling
 - 🔄 System Info: one design with the rest of the app, every detail Windows gives without a driver, everything selectable and copyable ([#77](https://github.com/anefzaoui/mistercleaner/issues/77))
   - 🔄 The new design on Summary, Operating System, CPU, RAM and Motherboard: foldable sections, chips, tables, hover explanations, copy buttons, selection, Ctrl+A, a context menu, identifying details hidden from copies (the other categories next)
@@ -178,7 +179,11 @@ Phase E, the classic cleaner's features done properly:
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze
   - 📋 A user's own `winapp2.ini` beside the program, or one chosen in Options, over the built-in one
   - 📋 The built-in Winapp2.ini updated from the Winapp2 project between releases, checked before use
-- 📋 Registry: low-risk checks with a backup before every fix ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
+- 🔄 Registry: low-risk checks with a backup before every fix ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
+  - ✅ The rules of the first six checks (Missing Shared DLLs, Unused File Extensions, Applications, Application Paths, Run At Startup, MUI Cache), tried on a made-up PC; the page doesn't use them yet
+  - 📋 The scan and its list, each entry with why it is there, and Save to text file
+  - 📋 Fixing the account's own entries: a backup file, one by one or all at once, and Undo
+  - 📋 Fixing what is everyone's on the PC, with one question for administrator rights
 - 📋 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
 - 🔄 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
   - ✅ The Windows tab as a list that only reads: the Run keys and the Startup folders, on or off by Windows' own record, each program's icon, publisher and command, in the table the next program lists share
