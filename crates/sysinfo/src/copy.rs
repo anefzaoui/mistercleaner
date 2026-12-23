@@ -119,7 +119,7 @@ pub fn render(
         let mut b = vec![t.clone()];
         if whole {
             b.push(underline(&t, '='));
-            // Old values are never copied as if they were new.
+            // A whole page's copy says how old its values are; a part of it doesn't.
             b.extend(page.note.clone());
         }
         blocks.push(b);
