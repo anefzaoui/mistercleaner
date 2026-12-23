@@ -593,3 +593,31 @@ fn a_lost_deletion_doesnt_block_the_file_held_before_it() {
         }
     }
 }
+
+/// What was about to be deleted, when it isn't a file told by its id, is said to be just that.
+#[test]
+fn a_copy_that_was_about_to_be_deleted_is_told_so() {
+    let env = Env::new();
+    let log = p(r"D:\Logs\app.log");
+    env.fake.put_file(&log, 9);
+    let mut engine = env.open();
+    run(
+        &mut engine,
+        vec![Change::Truncate {
+            path: log,
+            root: None,
+        }],
+    );
+    drop(engine);
+    forge(&env, |lines| {
+        let mut purge = lines.last().cloned().expect("a line");
+        purge["t"] = "purge_intent".into();
+        purge["seq"] = 1.into();
+        lines.push(purge);
+    });
+    lose(&env, "\"t\":\"end\"");
+    let engine = repaired(&env);
+    let step = engine.batch(1).and_then(|b| b.steps.get(&1));
+    let told = Status::Unknown("it was about to be deleted".to_owned());
+    assert_eq!(step.expect("the change").status, told);
+}
