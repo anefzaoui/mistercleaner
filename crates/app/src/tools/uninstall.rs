@@ -5,7 +5,7 @@
 //! (`ParentKeyName`), updates (`ReleaseType`, or a name that is a KB number), entries with no name, and those
 //! that name no way to uninstall them. Store apps aren't in these keys.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use super::plain::plain;
@@ -35,6 +35,8 @@ pub struct Program {
     /// The entry's own id: its hive and key. It stays with it from one reading to the next.
     pub id: String,
     pub name: String,
+    /// Whom it is installed for, when another of the same name is installed for others.
+    pub whose: Option<&'static str>,
     pub publisher: Option<String>,
     pub version: Option<String>,
     pub installed: Option<Day>,
@@ -50,6 +52,8 @@ pub struct IconAt {
     pub display_icon: Option<String>,
     pub install_location: Option<String>,
     pub uninstaller: Option<String>,
+    /// For a product of Windows' installer: the name it is kept under there.
+    pub product: Option<String>,
 }
 
 /// Everything found; the places, or how many of their entries, that couldn't be read; and the
@@ -117,8 +121,8 @@ fn day(s: &str) -> Option<Day> {
 fn is_update(key: &str, v: &Values) -> bool {
     let kb = |s: &str| {
         s.get(..2).is_some_and(|k| k.eq_ignore_ascii_case("kb"))
-            && s.len() >= 8
-            && s[2..8].bytes().all(|b| b.is_ascii_digit())
+            && s.get(2..8)
+                .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
     };
     kb(key)
         || v.text("ReleaseType").is_some_and(|r| {
@@ -127,6 +131,40 @@ fn is_update(key: &str, v: &Values) -> bool {
                 .iter()
                 .any(|w| r.contains(w))
         })
+}
+
+/// The name Windows' installer keeps a product under: its code's 32 digits, those of each of the
+/// first three groups from the last to the first, then each following pair turned round. None for a
+/// key that is no such code.
+fn product(key: &str) -> Option<String> {
+    let groups: Vec<&str> = key
+        .strip_prefix('{')?
+        .strip_suffix('}')?
+        .split('-')
+        .collect();
+    let digits = |g: &&str| g.bytes().all(|b| b.is_ascii_hexdigit());
+    if !groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12]) || !groups.iter().all(digits) {
+        return None;
+    }
+    let mut out: String = groups[..3].iter().flat_map(|g| g.chars().rev()).collect();
+    for pair in groups[3..].concat().as_bytes().chunks(2) {
+        out.extend(pair.iter().rev().map(|b| char::from(*b)));
+    }
+    Some(out)
+}
+
+/// The icon Windows' installer keeps for a product, as written there: installed for the computer, or
+/// for the account.
+fn products_icon(product: &str, pc: &dyn Pc) -> Option<String> {
+    [
+        (Hive::Machine, r"Software\Classes\Installer\Products"),
+        (Hive::Account, r"Software\Microsoft\Installer\Products"),
+    ]
+    .iter()
+    .find_map(|(hive, key)| {
+        let values = Values(pc.values(*hive, &format!(r"{key}\{product}")).ok()?);
+        values.text("ProductIcon").map(str::to_string)
+    })
 }
 
 /// The program an entry describes, or none when Windows' own list leaves it out.
@@ -150,6 +188,7 @@ fn program(place: &str, key: &str, v: Values) -> Option<Program> {
     };
     Some(Program {
         id: format!("{place}\n{}", key.to_lowercase()),
+        whose: None,
         publisher: v.shown("Publisher"),
         version: v.shown("DisplayVersion"),
         installed: v.text("InstallDate").and_then(day),
@@ -161,20 +200,24 @@ fn program(place: &str, key: &str, v: Values) -> Option<Program> {
             display_icon: v.text("DisplayIcon").map(str::to_string),
             install_location: v.text("InstallLocation").map(str::to_string),
             uninstaller: v.text("UninstallString").map(str::to_string),
+            product: Some(key).filter(|_| by_code).and_then(product),
         },
         name,
     })
 }
 
-/// The installed programs, by name. One that an installer wrote down twice alike (in both views
-/// of the registry) is listed once.
+/// The installed programs, by name. One entry that is in both of the computer's views, with the same
+/// uninstaller, is listed once; two that only look alike are two installations, and say whose.
 pub fn programs(pc: &dyn Pc) -> Listed {
     let mut out = Listed::default();
-    let mut seen = HashSet::new();
-    for (hive, place) in [
-        (Hive::Machine, "HKLM"),
-        (Hive::Machine32, "HKLM (32-bit)"),
-        (Hive::Account, "HKCU"),
+    // The computer's entries by key, with what they say of themselves.
+    let mut computers = HashMap::new();
+    // The places a name is in.
+    let mut places: HashMap<String, BTreeSet<&str>> = HashMap::new();
+    for (hive, place, whose) in [
+        (Hive::Machine, "HKLM", "for everyone"),
+        (Hive::Machine32, "HKLM (32-bit)", "for everyone, 32-bit"),
+        (Hive::Account, "HKCU", "for this account"),
     ] {
         if hive == Hive::Machine32 && !pc.has_32_bit_view() {
             continue;
@@ -193,13 +236,28 @@ pub fn programs(pc: &dyn Pc) -> Listed {
                 refused += 1;
                 continue;
             };
-            let Some(p) = program(place, &key, Values(values)) else {
+            let Some(mut p) = program(place, &key, Values(values)) else {
                 continue;
             };
-            let same = (p.name.clone(), p.version.clone(), p.publisher.clone());
-            if seen.insert(same) {
-                out.programs.push(p);
+            let key = key.to_lowercase();
+            let says = (
+                p.name.clone(),
+                p.version.clone(),
+                p.publisher.clone(),
+                p.icon.uninstaller.clone(),
+            );
+            if hive == Hive::Machine32 && computers.get(&key) == Some(&says) {
+                continue;
             }
+            if hive == Hive::Machine {
+                computers.insert(key, says);
+            }
+            places
+                .entry(p.name.to_lowercase())
+                .or_default()
+                .insert(whose);
+            p.whose = Some(whose);
+            out.programs.push(p);
         }
         match refused {
             0 => {}
@@ -207,26 +265,29 @@ pub fn programs(pc: &dyn Pc) -> Listed {
             n => out.unread.push(format!("{n} entries of {place}")),
         }
     }
+    for p in &mut out.programs {
+        if places[&p.name.to_lowercase()].len() < 2 {
+            p.whose = None;
+        }
+    }
     out.programs
         .sort_by_cached_key(|p| (p.name.to_lowercase(), p.id.clone()));
     out
 }
 
-/// The files program `p`'s own icon may be read from, best first: the icon its entry names, its
-/// install folder's main program, its uninstaller. Each is judged before it is opened. Read on
-/// the reading's thread only.
+/// The files program `p`'s own icon may be read from, best first: the icon its entry names, the
+/// one Windows' installer keeps for it, its install folder's main program, its uninstaller. Each is
+/// judged before it is opened. Read on the reading's thread only.
 pub fn icon(p: &Program, pc: &dyn Pc) -> Known {
     let mut files: Vec<(PathBuf, i32)> = Vec::new();
-    let named = p
-        .icon
-        .display_icon
-        .as_deref()
-        .and_then(|d| variables(d, pc))
-        .and_then(|d| parse_icon_location(&d, &|_| None));
-    if let Some((path, index)) = named
-        && let Found::File(file) = local_file(&path, pc)
-    {
-        files.push((file, index));
+    let kept = p.icon.product.as_deref().and_then(|c| products_icon(c, pc));
+    for named in p.icon.display_icon.iter().chain(&kept) {
+        let named = variables(named, pc).and_then(|d| parse_icon_location(&d, &|_| None));
+        if let Some((path, index)) = named
+            && let Found::File(file) = local_file(&path, pc)
+        {
+            files.push((file, index));
+        }
     }
     let folder = p
         .icon
@@ -334,10 +395,48 @@ mod tests {
         );
         pc = with(pc, Hive::Account, "mine", &[]);
         assert_eq!(names(&pc), ["mine", "Twice", "Twice"]);
-        let ids: HashSet<String> = programs(&pc).programs.into_iter().map(|p| p.id).collect();
+        let listed = programs(&pc).programs;
+        let ids: std::collections::HashSet<_> = listed.into_iter().map(|p| p.id).collect();
         assert_eq!(ids.len(), 3, "each its own id");
         pc.only_32_bit = true;
         assert_eq!(names(&pc), ["mine", "Twice"]);
+    }
+
+    /// Two installations that look alike, each with a way to uninstall it: both are listed.
+    #[test]
+    fn two_installations_are_two_programs() {
+        let by = |to| [("DisplayName", "Chat"), ("UninstallString", to)];
+        // For the computer and again for the account, even by the same command.
+        let mut pc = with(FakePc::new(), Hive::Machine, "chat", &by(r"C:\u.exe"));
+        pc = with(pc, Hive::Account, "chat", &by(r"C:\u.exe"));
+        assert_eq!(names(&pc), ["Chat", "Chat"]);
+        // The computer's 64-bit and 32-bit one, each with its own uninstaller.
+        pc = with(pc, Hive::Machine32, "chat", &by(r"C:\x86\u.exe"));
+        assert_eq!(names(&pc), ["Chat"; 3]);
+        let mut whose: Vec<_> = programs(&pc).programs.iter().map(|p| p.whose).collect();
+        whose.sort();
+        assert_eq!(
+            whose,
+            [
+                Some("for everyone"),
+                Some("for everyone, 32-bit"),
+                Some("for this account"),
+            ]
+        );
+        // Two keys of one place.
+        pc = with(pc, Hive::Machine, "chat 2", &by(r"C:\u.exe"));
+        assert_eq!(names(&pc), ["Chat"; 4]);
+    }
+
+    /// A key's name is whatever a program wrote, also where a KB number is looked for.
+    #[test]
+    fn an_odd_key_name_doesnt_take_the_list_away() {
+        let mut pc = with(FakePc::new(), Hive::Machine, "Plain", &[]);
+        for key in ["KB12345\u{E9}", "kb\u{20AC}\u{20AC}", "\u{E9}KB"] {
+            pc = with(pc, Hive::Account, key, &[]);
+        }
+        assert_eq!(names(&pc).len(), 4);
+        assert!(programs(&pc).programs.iter().all(|p| p.whose.is_none()));
     }
 
     #[test]
@@ -477,6 +576,48 @@ mod tests {
                 (at("unins000.exe"), 0)
             ]
         );
+    }
+
+    /// Windows' installer keeps the icon of what it installed in a place of its own, under the
+    /// product's code written its own way.
+    #[test]
+    fn a_product_of_windows_installer_has_the_icon_kept_for_it() {
+        let code = "{12345678-9ABC-DEF0-1234-56789ABCDEF0}";
+        let kept = "87654321CBA90FED21436587A9CBED0F";
+        let icon = r"C:\Windows\Installer\{1}\app.ico";
+        let path = format!(r"{UNINSTALL}\{code}");
+        for (hive, key) in [
+            (Hive::Machine, r"Software\Classes\Installer\Products"),
+            (Hive::Account, r"Software\Microsoft\Installer\Products"),
+        ] {
+            let by = [("UninstallString", r"C:\Windows\System32\msiexec.exe /X{1}")];
+            let made = || {
+                let pc = with(FakePc::new(), hive, code, &by).file(icon);
+                pc.text(hive, &format!(r"{key}\{kept}"), "ProductIcon", icon)
+            };
+            assert!(files(&made()).is_empty(), "not Windows' installer's");
+            let product = || made().value(hive, &path, "WindowsInstaller", Data::Number(1));
+            assert_eq!(files(&product()), [(icon.to_string(), 0)]);
+            // The entry's own icon comes first.
+            let pc = product()
+                .text(hive, &path, "DisplayIcon", r"C:\w.exe,2")
+                .file(r"C:\w.exe");
+            assert_eq!(files(&pc), [(r"C:\w.exe".into(), 2), (icon.to_string(), 0)]);
+        }
+    }
+
+    #[test]
+    fn a_key_that_is_no_product_code_has_no_product() {
+        for no in [
+            "",
+            "Writer",
+            "{12345678-9ABC-DEF0-1234-56789ABCDEF}",
+            "{12345678-9ABC-DEF0-1234-56789ABCDEFG}",
+            "{123456789-ABC-DEF0-1234-56789ABCDEF0}",
+            "{12345678-9ABC-DEF0-1234-56789ABCDE\u{E9}}",
+        ] {
+            assert_eq!(product(no), None, "{no}");
+        }
     }
 
     /// Windows' installer uninstalls most programs: its icon isn't theirs.

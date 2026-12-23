@@ -220,6 +220,7 @@ pub fn uninstall() -> (super::uninstall::Listed, Vec<Known>) {
         .map(|(name, publisher, installed, size, version, _)| Program {
             id: name.into(),
             name: name.into(),
+            whose: None,
             publisher: Some(publisher.to_string()).filter(|p| !p.is_empty()),
             version: Some(version.to_string()).filter(|v| !v.is_empty()),
             installed,
