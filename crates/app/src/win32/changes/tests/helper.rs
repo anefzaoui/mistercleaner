@@ -29,8 +29,9 @@ const READY: &str = "the played helper runs";
 /// Says where the shared folder is, to a test program that is to be the helper.
 const FOLDER: &str = "MCL_PLAYED_HELPER";
 const LONG: Duration = Duration::from_secs(3600);
-/// No helper of these tests needs as long; a test that waits so long has failed.
-const HANGS: Duration = Duration::from_secs(20);
+/// No helper of these tests needs as long, on a busy computer either (starting one can take many
+/// seconds there); a test that waits so long has failed.
+const HANGS: Duration = Duration::from_secs(60);
 
 const fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
@@ -152,6 +153,11 @@ fn played_helper() {
     let Some(folder) = std::env::var_os(FOLDER).map(PathBuf::from) else {
         return;
     };
+    // Nobody reads its error output: what it dies of is told in the folder.
+    let told = folder.join("panic");
+    std::panic::set_hook(Box::new(move |what| {
+        let _ = std::fs::write(&told, what.to_string());
+    }));
     let play = std::fs::read_to_string(folder.join("play")).unwrap();
     let mut lines = play.lines();
     let lock = lines.next().unwrap();
@@ -272,13 +278,35 @@ impl Computer {
         }
     }
 
-    /// Waits for the event `what`.
+    /// Waits for the event `what`; no longer than there is a helper it can come from.
     fn until(&self, what: &str) {
         let started = Instant::now();
-        while !events(&self.folder).iter().any(|e| e == what) {
-            assert!(started.elapsed() < HANGS, "{what} never came");
+        loop {
+            // Asked first: what a helper did before it ended is there by then.
+            let ended = self.all_ended();
+            let events = events(&self.folder);
+            if events.iter().any(|e| e == what) {
+                return;
+            }
+            if let Some(codes) = ended {
+                let why = std::fs::read_to_string(self.folder.join("panic")).unwrap_or_default();
+                panic!("no {what} after {events:?}: ended with {codes:?} {why}");
+            }
+            assert!(
+                started.elapsed() < HANGS,
+                "{what} never came after {events:?}"
+            );
             std::thread::sleep(ms(5));
         }
+    }
+
+    /// The exit codes of the helpers started, once none of them runs.
+    fn all_ended(&self) -> Option<Vec<u32>> {
+        let count = self.helpers.lock().unwrap().len();
+        let codes: Option<Vec<u32>> = (0..count)
+            .map(|n| self.ends_within(n, Duration::ZERO))
+            .collect();
+        codes.filter(|codes| !codes.is_empty())
     }
 
     /// `BEGIN_SYSTEM_CHANGE` is over now, however long it was to take.
@@ -497,7 +525,8 @@ fn a_cancelled_point_is_still_finished_then_removed() {
         s.spawn(|| {
             // Once the app has read that Windows is asked.
             let started = Instant::now();
-            while progress.stage() != RunStage::Making && started.elapsed() < HANGS {
+            while progress.stage() != RunStage::Making {
+                assert!(started.elapsed() < HANGS, "{:?}", progress.stage());
                 std::thread::sleep(ms(5));
             }
             progress.cancel();
