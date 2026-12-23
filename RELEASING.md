@@ -74,7 +74,9 @@ a few people can try it, and it differs from a release in all that makes one:
 
 Its read-me (`tools/release/README.txt`) also says what works, what doesn't yet, what was tested and
 what wasn't: it is read again beside the app for every copy, and its open `{places}` are filled from
-the tests of that day; the script makes no zip while one is open. Where a test version is offered, and to whom,
+the tests of that day; the script makes no zip while one is open. Its list of pages says of each
+whether it works, only reads or is empty: go through it in the app right before the zip is made. The
+script only checks that every page is named. Where a test version is offered, and to whom,
 is the maintainer's decision each time.
 
 ## Opening the next cycle
