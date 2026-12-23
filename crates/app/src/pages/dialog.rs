@@ -22,10 +22,15 @@ const PAD: f32 = 16.0;
 const STRIP: f32 = 24.0;
 /// The room it leaves around it in a small window.
 const AROUND: f32 = 16.0;
+/// A button: its width at least and its height, and its width at most.
 const BUTTON: (f32, f32) = (140.0, 30.0);
+const BUTTON_MOST: f32 = 220.0;
 /// The top of the title and of the first button; and of the words, under the title.
 const HEAD: f32 = STRIP + 14.0;
 const WORDS: f32 = HEAD + 32.0;
+/// A line of the title, and how many it has at most.
+const TITLE_LINE: f32 = 18.0;
+const TITLE_LINES: usize = 3;
 /// A line of its words.
 pub const LINE: f32 = 17.0;
 const HEADING: Style = Style {
@@ -115,6 +120,33 @@ impl Words for Plain<'_> {
     }
 }
 
+/// `s` as it fits in `width`: whole, or cut with "…". Measured from its start and no further than
+/// it has to be: the picture of a very long text would be larger than a texture may be.
+fn cut(ui: &Ui, s: &str, style: Style, width: f32) -> String {
+    let mut short = String::new();
+    for (at, c) in s.char_indices() {
+        let kept = &s[..at + c.len_utf8()];
+        if text::width(ui, kept, style) > width {
+            return format!("{short}…");
+        }
+        if text::width(ui, &format!("{}…", kept.trim_end()), style) <= width {
+            short = kept.trim_end().to_string();
+        }
+    }
+    s.to_string()
+}
+
+/// The title's lines: a name in it can be of any length.
+fn title_lines(ui: &Ui, title: &str, width: f32) -> Vec<String> {
+    let mut all = super::custom::lines(title, |s| text::width(ui, s, HEADING) <= width);
+    if all.len() > TITLE_LINES {
+        let rest = all.split_off(TITLE_LINES - 1);
+        // What is left of it on one line, cut at its end.
+        all.push(cut(ui, &format!("{}…", rest[0]), HEADING, width));
+    }
+    all
+}
+
 /// Draws the box over the whole window. What was pressed, once something was; the caller then
 /// stops showing it. `scroll`: how far its words are scrolled, 0 at first, kept by the caller.
 pub fn show(ui: &Ui, d: &Dialog, scroll: &mut f32, words: &mut dyn Words) -> Option<Pressed> {
@@ -149,13 +181,18 @@ fn body(
 
     // Its size, from what it says.
     let width = WIDTH.min(full.width() - 2.0 * AROUND);
-    let mut across = width - 3.0 * PAD - BUTTON.0;
+    let label = cut(ui, d.button, UI_BOLD, BUTTON_MOST - 24.0);
+    let label = text::width(ui, &label, UI_BOLD).ceil() + 24.0;
+    let button_w = label.clamp(BUTTON.0, BUTTON_MOST);
+    let mut across = width - 3.0 * PAD - button_w;
+    let title = title_lines(ui, d.title, across);
+    let top = WORDS + title.len().saturating_sub(1) as f32 * TITLE_LINE;
     let mut content = words.height(ui, across);
     let buttons = HEAD + 2.0 * BUTTON.1 + 8.0 + PAD;
     let most = MOST.min(full.height() - 2.0 * AROUND);
-    let height = (WORDS + content + 8.0).max(buttons).min(most);
+    let height = (top + content + 8.0).max(buttons).min(most);
     // Its scroll bar takes some of the words' width.
-    let scrolls = WORDS + content + 8.0 > most;
+    let scrolls = top + content + 8.0 > most;
     if scrolls {
         across -= list::BAR_W;
         content = words.height(ui, across);
@@ -179,15 +216,17 @@ fn body(
     fill_px(ui, r, t.border);
     fill_px(ui, r.shrink(1.0), bg);
     fill_px(ui, strip, t.header_bg);
-    let at = r.min + vec2(PAD, HEAD);
-    text::draw(ui, at, d.title, HEADING, t.text, bg);
+    for (n, line) in title.iter().enumerate() {
+        let at = r.min + vec2(PAD, HEAD + n as f32 * TITLE_LINE);
+        text::draw(ui, at, line, HEADING, t.text, bg);
+    }
 
     // What it says, scrolled when the window is too low for it.
     let keys = list::keyboard_in_use(&ctx);
     let x = r.min.x + PAD;
     let view = Rect::from_min_max(
-        pos2(x - 4.0, r.min.y + WORDS),
-        pos2(r.max.x - PAD - BUTTON.0 - 8.0, r.max.y - 8.0),
+        pos2(x - 4.0, r.min.y + top),
+        pos2(r.max.x - PAD - button_w - 8.0, r.max.y - 8.0),
     );
     let over = (content - view.height()).max(0.0);
     if ui.rect_contains_pointer(view) {
@@ -233,8 +272,8 @@ fn body(
     let place = |n: f32| {
         let top = r.min.y + HEAD + n * (BUTTON.1 + 8.0);
         Rect::from_min_size(
-            pos2(r.max.x - PAD - BUTTON.0, top),
-            vec2(BUTTON.0, BUTTON.1),
+            pos2(r.max.x - PAD - button_w, top),
+            vec2(button_w, BUTTON.1),
         )
     };
     if press(ui, place(0.0), d.id.with("do"), d.button, true, d.on) {
@@ -275,7 +314,8 @@ fn press(ui: &Ui, r: Rect, id: Id, label: &str, primary: bool, on: bool) -> bool
     fill_px(ui, r, border);
     fill_px(ui, r.shrink(1.0), bg);
     let style = if primary { UI_BOLD } else { UI };
-    text::draw_centered(ui, r.center().x, r.min.y + 8.0, label, style, fg, bg);
+    let label = cut(ui, label, style, r.width() - 12.0);
+    text::draw_centered(ui, r.center().x, r.min.y + 8.0, &label, style, fg, bg);
     if resp.has_focus() && list::keyboard_in_use(ui.ctx()) {
         list::focus_mark(ui, r.shrink(3.0), fg);
     }
