@@ -63,8 +63,8 @@ impl std::error::Error for NotProtected {}
 #[derive(Clone)]
 pub struct OwnFolders {
     folders: Vec<PathBuf>,
-    /// The change engine's holding area ([`OwnFolders::with_holding`]).
-    holding: Option<PathBuf>,
+    /// The change engine's holding areas ([`OwnFolders::with_holding`]).
+    holding: Vec<PathBuf>,
     links: Arc<dyn HardLinks>,
 }
 
@@ -95,24 +95,24 @@ impl OwnFolders {
             Some(f) => Err(NotProtected(format!("{} is not a full path", f.display()))),
             None => Ok(OwnFolders {
                 folders,
-                holding: None,
+                holding: Vec::new(),
                 links,
             }),
         }
     }
 
-    /// With `dir`, inside one of the folders, as the change engine's holding area. Nothing in it is
+    /// With `dir`, inside one of the folders, as a holding area of the change engine's. Nothing in it is
     /// ever matched, as in the rest; but the files there are the person's, moved, not Mister
     /// Cleaner's: they aren't searched for other names, and however many they are, they don't
     /// count towards [`MOST_OWN_ENTRIES`].
     pub fn with_holding(mut self, dir: PathBuf) -> OwnFolders {
-        self.holding = Some(dir);
+        self.holding.push(dir);
         self
     }
 
-    /// The change engine's holding area ([`OwnFolders::with_holding`]).
-    pub fn holding(&self) -> Option<&Path> {
-        self.holding.as_deref()
+    /// The change engine's holding areas ([`OwnFolders::with_holding`]).
+    pub fn holding(&self) -> &[PathBuf] {
+        &self.holding
     }
 
     /// The folders as they were given: the change engine protects the same ones.
@@ -135,10 +135,10 @@ impl OwnFolders {
             }
             real.push(at);
         }
-        let holding = match &self.holding {
-            Some(dir) => Some(fold_path(&real_of(&full(dir), disk)?)),
-            None => None,
-        };
+        let mut holding = Vec::new();
+        for dir in &self.holding {
+            holding.push(fold_path(&real_of(&full(dir), disk)?));
+        }
         Ok(Settled {
             folded,
             real,
@@ -243,8 +243,8 @@ struct Linked {
 pub(crate) struct Settled {
     folded: Vec<String>,
     real: Vec<PathBuf>,
-    /// The holding area, real and folded.
-    holding: Option<String>,
+    /// The holding areas, real and folded.
+    holding: Vec<String>,
     links: Arc<dyn HardLinks>,
     /// Looked for once the first file is about to be listed.
     linked: Option<Linked>,
@@ -263,10 +263,9 @@ impl Settled {
     /// Whether the file at `path` is another name of an own file, or may be one. Costs a look at
     /// the own folders once, and at the file itself only when an own file has other names.
     pub(crate) fn is_other_name(&mut self, path: &Path, disk: &mut Disk) -> bool {
-        let linked = self.linked.get_or_insert_with(|| {
-            let holding = self.holding.as_deref();
-            look_for_links(&self.real, holding, &*self.links, disk)
-        });
+        let linked = self
+            .linked
+            .get_or_insert_with(|| look_for_links(&self.real, &self.holding, &*self.links, disk));
         if linked.complete && linked.files.is_empty() {
             return false;
         }
@@ -360,7 +359,7 @@ fn names(text: &str, own: &str) -> bool {
 
 fn look_for_links(
     folders: &[PathBuf],
-    holding: Option<&str>,
+    holding: &[String],
     links: &dyn HardLinks,
     disk: &mut Disk,
 ) -> Linked {
@@ -374,7 +373,7 @@ fn look_for_links(
     while let Some(dir) = waiting.pop() {
         // An own folder can be inside another.
         let folded = fold_path(&dir);
-        if Some(folded.as_str()) == holding || !done.insert(folded) {
+        if holding.contains(&folded) || !done.insert(folded) {
             continue;
         }
         let read = match disk.read_dir(&dir) {
