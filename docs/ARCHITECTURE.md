@@ -497,8 +497,13 @@ the system only, and held open without delete sharing while the engine lives. A 
 is asked of a helper run of the app itself (`mistercleaner --restore-point <description>`,
 no window, no console): `SRSetRestorePointW` needs its caller's COM security opened first
 (`CoInitializeSecurity`, one setting for a whole process, which the app itself never makes).
-The helper stays until the app lets it go: Windows finishes the point's snapshot for the
-process that asked, after it was ended, and drops it if that process is gone. It is reported only when System Restore's own list (WMI, through `win32.rs`'s one helper, `wmi`) has a new one with its description;
+Windows finishes the point's snapshot for the process that asked, after it was ended, and drops it
+if that process is gone; it may have deleted the oldest point to make room by then. So the helper
+stays until the app says that the point is listed. When the app is closed or crashes, waits no
+longer for an answer, or can't read the list, the helper isn't ended: it looks at the list itself,
+stays until the point is there, and leaves it, as nobody cancelled it. A shutdown, a sign-out or a
+power cut while Windows works can still cost the point and the older one it made room with: no
+program can fully prevent that. A point is reported only when System Restore's own list (WMI, through `win32.rs`'s one helper, `wmi`) has a new one with its description;
 Windows' one-a-day limit is reported as skipped, and a point not listed in ten minutes as
 not listed in time, with its number, never as made. A read of the list that times out meanwhile
 counts as not listed yet; any other error ends the wait. The list is read once before the point is
@@ -506,7 +511,7 @@ asked for too (a read that times out is tried again for a minute): without it no
 for. The log says how long each step took. A Cancel is looked at throughout and the call returns
 about a second later at most, never cutting a point Windows is making: the helper, told on its
 standard input with the numbers of the points there were before, finishes it, waits until it is
-listed (three minutes at most), then tries to remove it (`SRRemoveRestorePoint`), with nobody
+listed, then tries to remove it (`SRRemoveRestorePoint`), with nobody
 waiting (`win32/changes/cancel.rs`).
 It removes only its own: Windows' daily limit answers with an older point's number, so a number
 from before, one the helper saw itself right before it asked Windows, or one listed with another
@@ -517,18 +522,23 @@ is never taken for the one being removed. An app that is gone gives up a point W
 for yet.
 
 How long it can all take, when everything is as slow as it is waited for: the list from before,
-under four minutes; the helper's answer, thirty (its turn, fourteen at most, and its own read of the
+under four minutes; the helper's answer, thirty (its turn, fifteen at most, and its own read of the
 list in them); the new point in the list, under sixteen: about fifty minutes. A Cancel ends that at
 any moment, so the limits are kept long: a slow disk took up to nine minutes to make a point and
 more than a minute to list it, and one given up on too early is a point the person doesn't have, or
 doesn't know of.
 
-A cancelled helper outlives the call, and the app when it is closed: for twenty minutes at most,
-then it ends whatever Windows does. Until it ends it runs from the program's file, which can't be
+A helper whose point isn't listed yet outlives the call, and the app when it is closed: for twenty
+minutes at most, then it ends whatever Windows does. Until it ends it runs from the program's file, which can't be
 replaced or renamed meanwhile. So an update, which has to end the app first (`win32/own.rs`), has to wait for
 the helper too, or try again later; it must not end it, as Windows would drop the point half made.
 The helper's own end isn't sooner for the same reason: the half made point may have cost the last
 older one.
+
+Nor should another program end it: Windows may let a normal program of the same sign-in end an
+elevated process. So an elevated app starts the helper with a rule on its process and first thread
+(`win32/changes/start.rs`): only administrators and the system have any right to them, from the
+first moment. What that adds in practice isn't proven, and nothing else relies on it.
 
 Windows keeps restore points within a storage limit, and may delete the oldest to make room for a new
 one, before it shows or a few seconds after (System log, Volsnap event 33). So a cancelled point is
