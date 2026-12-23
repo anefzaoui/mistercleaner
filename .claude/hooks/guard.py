@@ -377,6 +377,8 @@ HERE_STRING = re.compile(r"@['\"][ \t]*\r?\n")
 HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2")
 REDIRECT = re.compile(r"&?>[>|]?")
 STREAM = re.compile(r"&(\d+|-)")
+CALLED = re.compile(r"[ \t]*\??\.")  # after a script block: { ... }.Invoke()
+ENDS = re.compile(r"[ \t]*($|[\r\n;)}#])")
 
 
 def closing(text, i, opener, closer):
@@ -403,13 +405,18 @@ def closing(text, i, opener, closer):
     return len(text)
 
 
+def is_invoke_command(argv):
+    """Is it Invoke-Command, its answer kept in a variable or not?"""
+    argv = unwrap(argv)  # $r = Invoke-Command ... { ... }
+    return bool(argv) and re.sub(r"^\$[\w:]+\+?=", "", argv[0].lower()) in ("invoke-command", "icm")  # $r=icm
+
+
 def runs_elsewhere(argv, text):
     """Does this command run its script block on another machine? `Invoke-Command @p` does when the
     text gives $p once, as a table that names one, and doesn't use it otherwise."""
-    argv = [a.lower() for a in unwrap(argv)]  # $r = Invoke-Command ... { ... }
-    start = re.sub(r"^\$[\w:]+\+?=", "", argv[0]) if argv else ""  # $r=Invoke-Command
-    if start not in ("invoke-command", "icm"):
+    if not is_invoke_command(argv):
         return False
+    argv = [a.lower() for a in argv]
     if set(argv) & REMOTE_PARAMS:
         return True
     for name in (a[1:] for a in argv if re.match(r"^@\w+$", a)):
@@ -604,16 +611,23 @@ def parse(text, ps=None, whole=True):
         elif ch in ";&|":
             end_command(pipe=ch == "|" and nxt != "|")
             i += 2 if nxt == ch or (ch == "|" and nxt == "&") else 1
+        elif ps and ch == "(" and is_invoke_command(cur.argv):
+            j = closing(text, i + 1, "(", ")")  # an argument: -Credential (Get-It vm); it runs here
+            sub(text[i + 1:j - 1])
+            add("$()")
+            i = j
         elif ch in "()":
             end_command(pipe=False)
             i += 1
         elif ch == "{" and (ps or (word is None and (nxt.isspace() or not nxt))):
             block = re.match(r"^\$(\w+) ?=$", " ".join(cur.argv + ["".join(word)] if word else cur.argv))
-            if runs_elsewhere(cur.argv, text):
-                i = closing(text, i + 1, "{", "}")
-            elif ps and whole and block and only_runs_elsewhere(  # $sb = { ... }
-                    block.group(1), text[:i] + text[closing(text, i + 1, "{", "}"):]):
-                i = closing(text, i + 1, "{", "}")
+            after = closing(text, i + 1, "{", "}")
+            # { ... }.Invoke() runs it here, at once; so may anything else that follows on its line.
+            if runs_elsewhere(cur.argv, text) and not CALLED.match(text, after):
+                i = after
+            elif ps and whole and block and ENDS.match(text, after) and \
+                    only_runs_elsewhere(block.group(1), text[:i] + text[after:]):  # $sb = { ... }
+                i = after
             else:
                 before = cur.piped
                 end_command()
