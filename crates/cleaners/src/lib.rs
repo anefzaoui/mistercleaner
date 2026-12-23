@@ -8,9 +8,12 @@
 //! - [`analyze()`] lists what selected items would clean (files and sizes, folders, registry values)
 //!   without changing anything, within an environment map ([`Env`]) the caller fills for the
 //!   account being cleaned.
+//! - [`mark`] says in a few characters what a person agreed to when they ticked an item, to tell
+//!   later whether it is still the same.
 //! - [`page`] maps the Custom Clean page's own items onto the definitions.
 //!
 //! - [`own`] keeps every item off Mister Cleaner's own folders: Analyze doesn't run without them.
+//! - [`sets`] says which listed files are one database, and go together or stay.
 //!
 //! Cleaning itself is not here: [`Analysis::plan`] checks the list again and gives the [`Target`]s
 //! the change engine backs up and applies.
@@ -19,11 +22,13 @@ pub mod analyze;
 pub mod cleanerml;
 pub mod env;
 pub mod kinds;
+pub mod mark;
 pub mod model;
 pub mod own;
 pub mod page;
 pub mod pattern;
 pub mod registry;
+pub mod sets;
 pub mod sources;
 pub mod winapp2;
 

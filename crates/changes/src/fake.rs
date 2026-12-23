@@ -32,6 +32,7 @@ pub enum Op {
     DeleteEmptyKey,
     DeleteKey,
     ImportKey,
+    FlushKey,
     Move,
     DeleteTree,
     DeleteFolder,
@@ -105,6 +106,8 @@ struct Failure {
 #[derive(Debug, Default)]
 struct FakeState {
     keys: BTreeMap<String, FakeKey>,
+    /// The keys as they are on the disk: what a power cut leaves ([`FakeSystem::power_cut`]).
+    keys_on_disk: BTreeMap<String, FakeKey>,
     /// Link keys a test made, as (link, target) ids; Windows' own are in [`links`].
     key_links: Vec<(String, String)>,
     files: BTreeMap<String, FakeEntry>,
@@ -811,6 +814,18 @@ impl FakeSystem {
         self.state.borrow_mut().crash_after = Some(n);
     }
 
+    /// Windows wrote its registry to the disk by itself, as it does every few seconds.
+    pub fn registry_written(&self) {
+        let mut st = self.state.borrow_mut();
+        st.keys_on_disk = st.keys.clone();
+    }
+
+    /// The power went and came back: the registry is as it was last put on the disk.
+    pub fn power_cut(&self) {
+        let mut st = self.state.borrow_mut();
+        st.keys = st.keys_on_disk.clone();
+    }
+
     // ---- Looking ----
 
     /// A value, links on the way followed (as another program reads it).
@@ -1228,6 +1243,13 @@ impl System for FakeSystem {
         }
         put(self, key, tree)?;
         self.did(Op::ImportKey);
+        Ok(())
+    }
+
+    fn reg_flush(&mut self, _key: &RegKey) -> SysResult<()> {
+        self.check(Op::FlushKey).map_err(|f| f.error)?;
+        self.registry_written();
+        self.did(Op::FlushKey);
         Ok(())
     }
 

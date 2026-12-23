@@ -32,6 +32,7 @@ fn page() -> Page {
     Page {
         id: "p".into(),
         title: "Page".into(),
+        note: None,
         sections: vec![
             Section::new("Facts").row(Row::new("One", "1")),
             Section::new("Things")

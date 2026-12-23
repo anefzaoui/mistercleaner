@@ -517,6 +517,13 @@ fn files_marked_as_kept_in_the_cloud_or_read_only_are_never_offered() {
     set_attributes(&w.work().join("offline.tmp"), OFFLINE);
     set_attributes(&w.work().join("pinned.tmp"), PINNED);
     set_attributes(&w.work().join("kept.tmp"), READ_ONLY);
+    // Windows 7 knows nothing of the last mark: it answers that it set it and drops it, so no file
+    // there has it.
+    let marks = std::fs::metadata(w.work().join("pinned.tmp")).unwrap();
+    let pinned = marks.file_attributes() & PINNED != 0;
+    let windows = super::super::super::windows_numbers();
+    let older = windows.is_some_and(|v| v < (10, 0));
+    assert!(pinned || older, "{windows:?}");
     let engine = open(&w);
     let preview = engine.preview("Test", names.map(|n| clean(&w, n)).to_vec());
     let actions: Vec<_> = preview.items().iter().map(|i| i.action.clone()).collect();
@@ -525,7 +532,7 @@ fn files_marked_as_kept_in_the_cloud_or_read_only_are_never_offered() {
     let expected = vec![
         Action::Apply,
         cloud.clone(),
-        cloud,
+        if pinned { cloud } else { Action::Apply },
         Action::Refused(Refusal::ReadOnly),
     ];
     assert_eq!(actions, expected);
@@ -578,4 +585,112 @@ fn a_file_with_an_extended_attribute_isnt_called_cloud() {
     drop(file);
     let mut engine = open(&w);
     assert_eq!(run(&w, &mut engine, &["ea.tmp"]).done, vec![1]);
+}
+
+/// The path as Windows takes it without a change: the only way to name some files.
+fn exact(w: &World, name: &str) -> PathBuf {
+    PathBuf::from(format!(r"\\?\{}\{name}", w.work().display()))
+}
+
+/// `a.tmp`, `a.tmp.` and `a.tmp ` side by side: an ordinary path opens the first for all three. Only
+/// the very file that was named goes, or none, and an undo gives each its own content back.
+#[test]
+fn of_names_windows_reads_as_one_only_the_right_file_goes() {
+    const NAMES: [&str; 3] = ["a.tmp", "a.tmp.", "a.tmp "];
+    let w = world(&[]);
+    for name in NAMES {
+        std::fs::write(exact(&w, name), format!("content of '{name}'")).unwrap();
+    }
+    let there = || NAMES.map(|name| std::fs::read_to_string(exact(&w, name)).ok());
+    let all = there();
+    let whole = NAMES.map(|name| Some(format!("content of '{name}'")));
+    assert_eq!(all, whole);
+    let mut engine = open(&w);
+    // Named by an ordinary path, as a list of the folder names them.
+    let preview = engine.preview("Test", NAMES[1..].iter().map(|n| clean(&w, n)).collect());
+    for item in preview.items() {
+        assert_eq!(item.action, Action::Refused(Refusal::ReadAsAnother));
+    }
+    engine.run(&preview, &mut yes).expect("nothing to run");
+    assert_eq!(there(), whole);
+    // The plain one by its ordinary path, the others by their exact ones: each alone.
+    for (i, name) in NAMES.iter().enumerate() {
+        let change = match i {
+            0 => clean(&w, name),
+            _ => Change::Clean {
+                path: exact(&w, name),
+                root: w.work(),
+            },
+        };
+        let preview = engine.preview("Test", vec![change]);
+        let report = engine.run(&preview, &mut yes).expect("batch runs");
+        assert_eq!(report.done, vec![1], "'{name}': {report:?}");
+        let mut rest = whole.clone();
+        rest[i] = None;
+        assert_eq!(there(), rest, "'{name}'");
+        let undo = engine.undo_batch(report.batch.unwrap(), UndoOptions::default());
+        assert!(undo.failed.is_empty(), "'{name}': {:?}", undo.failed);
+        assert_eq!(there(), whole, "'{name}'");
+    }
+    for name in NAMES {
+        std::fs::remove_file(exact(&w, name)).unwrap();
+    }
+}
+
+/// The same with a folder on the way: `Cache` and `Cache.` side by side, a file of one name in each.
+#[test]
+fn of_folders_windows_reads_as_one_only_the_right_ones_file_goes() {
+    let w = world(&[]);
+    let files = [r"Cache\x.tmp", r"Cache.\x.tmp"];
+    for name in files {
+        std::fs::create_dir(exact(&w, name).parent().unwrap()).unwrap();
+        std::fs::write(exact(&w, name), format!("content of {name}")).unwrap();
+    }
+    let there = || files.map(|name| std::fs::read_to_string(exact(&w, name)).ok());
+    let whole = files.map(|name| Some(format!("content of {name}")));
+    assert_eq!(there(), whole);
+    let mut engine = open(&w);
+    let preview = engine.preview("Test", vec![clean(&w, files[1])]);
+    let refused = Action::Refused(Refusal::ReadAsAnother);
+    assert_eq!(preview.items()[0].action, refused);
+    engine.run(&preview, &mut yes).expect("nothing to run");
+    assert_eq!(there(), whole);
+    for (i, path) in [w.work().join(files[0]), exact(&w, files[1])]
+        .into_iter()
+        .enumerate()
+    {
+        let root = w.work();
+        let preview = engine.preview("Test", vec![Change::Clean { path, root }]);
+        let report = engine.run(&preview, &mut yes).expect("batch runs");
+        assert_eq!(report.done, vec![1], "{report:?}");
+        let mut rest = whole.clone();
+        rest[i] = None;
+        assert_eq!(there(), rest);
+        let undo = engine.undo_batch(report.batch.unwrap(), UndoOptions::default());
+        assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+        assert_eq!(there(), whole);
+    }
+    std::fs::remove_dir_all(exact(&w, "Cache.")).unwrap();
+}
+
+/// A file with a device's name (`COM1.tmp`, `nul.txt`) is a file for the engine: it goes and comes
+/// back, and the device is never opened.
+#[test]
+fn a_file_with_a_devices_name_goes_as_a_file() {
+    const NAMES: [&str; 4] = ["COM1.tmp", "nul.txt", "aux", "com10.tmp"];
+    let w = world(&[]);
+    for name in NAMES {
+        std::fs::write(exact(&w, name), format!("content of {name}")).unwrap();
+    }
+    let mut engine = open(&w);
+    let report = run(&w, &mut engine, &NAMES);
+    assert_eq!(report.done, vec![1, 2, 3, 4], "{report:?}");
+    assert_eq!(std::fs::read_dir(w.work()).unwrap().count(), 0);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    for name in NAMES {
+        let content = std::fs::read_to_string(exact(&w, name)).unwrap();
+        assert_eq!(content, format!("content of {name}"));
+        std::fs::remove_file(exact(&w, name)).unwrap();
+    }
 }

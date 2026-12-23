@@ -46,9 +46,24 @@ fn writes(_: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Sets nothing aside (a copy without the app's set-aside: tests, tools, not elevated).
-fn no_aside(_: &Path) -> Option<Result<PathBuf, String>> {
-    None
+/// A copy started as administrator uses the place it was given or none, and says why.
+#[test]
+fn an_elevated_copy_has_its_own_place_or_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let place = tmp.path().join("theirs-alone");
+    let take = |p: &Path| Ok::<_, Refused>(p.to_owned());
+    let got = elevated_place(Ok(place.clone()), take);
+    assert_eq!((got.dir.as_ref(), got.made), (Some(&place), true));
+    assert!(!got.portable && got.refused.is_empty(), "{got:?}");
+    std::fs::create_dir(&place).unwrap();
+    assert!(!elevated_place(Ok(place.clone()), take).made);
+
+    let got = elevated_place(Err("no place".into()), |_: &Path| panic!("nothing to take"));
+    assert_eq!((got.dir, got.refused), (None, vec!["no place".to_owned()]));
+    let refuse = |_: &Path| Err(Refused::from("others can change it".to_owned()));
+    let got = elevated_place(Ok(place), refuse);
+    assert_eq!(got.dir, None);
+    assert_eq!(got.refused, ["others can change it"]);
 }
 
 /// `MCL_DATA_DIR` first, then the portable folder, then the profile's places in order; a later
@@ -70,7 +85,6 @@ fn the_data_folder_is_chosen_in_order() {
             no_places,
             anywhere,
             writes,
-            no_aside
         )),
         Some(chosen)
     );
@@ -81,31 +95,23 @@ fn the_data_folder_is_chosen_in_order() {
             no_places,
             anywhere,
             writes,
-            no_aside
         )),
         Some(portable)
     );
     let places = || vec![roaming.clone(), local.clone()];
-    let got = choose_data_dir(None, || None, places, anywhere, writes, no_aside);
+    let got = choose_data_dir(None, || None, places, anywhere, writes);
     assert_eq!(got.dir, Some(roaming.clone()));
     assert!(got.refused.is_empty());
     assert_eq!(
-        choose_data_dir(None, || None, Vec::new, anywhere, writes, no_aside),
+        choose_data_dir(None, || None, Vec::new, anywhere, writes),
         Resolved::default()
     );
     // A relative folder is made full.
     assert!(
-        choose_data_dir(
-            Some("rel".into()),
-            never,
-            no_places,
-            anywhere,
-            writes,
-            no_aside
-        )
-        .dir
-        .unwrap()
-        .is_absolute()
+        choose_data_dir(Some("rel".into()), never, no_places, anywhere, writes,)
+            .dir
+            .unwrap()
+            .is_absolute()
     );
 }
 
@@ -127,7 +133,7 @@ fn a_refused_place_falls_back_to_the_next_and_says_why() {
         }
     };
     let places = || vec![roaming.clone(), local.clone()];
-    let got = choose_data_dir(None, || None, places, not("roaming"), writes, no_aside);
+    let got = choose_data_dir(None, || None, places, not("roaming"), writes);
     assert_eq!(got.dir, Some(local.clone()));
     assert_eq!(got.refused, ["roaming is a link"]);
 
@@ -137,211 +143,28 @@ fn a_refused_place_falls_back_to_the_next_and_says_why() {
         places,
         not("portable"),
         writes,
-        no_aside,
     );
     assert_eq!(got.dir, Some(roaming.clone()));
     assert_eq!(got.refused, ["portable copy: portable is a link"]);
 
     let read_only = |_: &Path| Err("portable takes no file".to_string());
-    let got = choose_data_dir(
-        None,
-        || Some(portable.clone()),
-        places,
-        anywhere,
-        read_only,
-        no_aside,
-    );
+    let got = choose_data_dir(None, || Some(portable.clone()), places, anywhere, read_only);
     assert_eq!(got.dir, Some(roaming.clone()));
     assert_eq!(got.refused, ["portable copy: portable takes no file"]);
 
     let both = |p: &Path| not("roaming")(p).and_then(|_| not("local")(p));
-    let got = choose_data_dir(None, || None, places, both, writes, no_aside);
+    let got = choose_data_dir(None, || None, places, both, writes);
     assert_eq!(got.dir, None);
     assert_eq!(got.refused.len(), 2);
 
     let never = || -> Vec<PathBuf> { panic!("not asked") };
-    let got = choose_data_dir(
-        Some("chosen".into()),
-        || None,
-        never,
-        not("chosen"),
-        writes,
-        no_aside,
-    );
+    let got = choose_data_dir(Some("chosen".into()), || None, never, not("chosen"), writes);
     assert_eq!(got.dir, None, "no fallback for a test copy's own folder");
     assert!(
         got.refused[0].starts_with("MCL_DATA_DIR: "),
         "{:?}",
         got.refused
     );
-}
-
-/// A profile's folder an elevated copy refused for who made it or who can change it: set aside,
-/// the place made new and taken (with nothing of the old folder's), and the set-aside kept for the
-/// log. The next place isn't used: settings don't split between two folders.
-#[test]
-fn a_refused_profile_folder_is_set_aside_and_made_new() {
-    let roaming = PathBuf::from("roaming");
-    let local = PathBuf::from("local");
-    let places = || vec![roaming.clone(), local.clone()];
-    let aside = std::cell::Cell::new(0);
-    // Refused until it is set aside (a program that wasn't elevated made it).
-    let take = |p: &Path| {
-        if p == roaming && aside.get() == 0 {
-            Err("roaming was made by a program that wasn't elevated: not used".to_string())
-        } else {
-            Ok(p.to_owned())
-        }
-    };
-    let set_aside = |p: &Path| {
-        assert_eq!(p, roaming, "the refused place only");
-        aside.set(aside.get() + 1);
-        Some(Ok(PathBuf::from("roaming.refused-1")))
-    };
-    let got = choose_data_dir(None, || None, places, take, writes, set_aside);
-    assert_eq!(got.dir, Some(roaming.clone()));
-    assert_eq!(aside.get(), 1);
-    assert_eq!(
-        got.set_aside,
-        [SetAside {
-            was: roaming.clone(),
-            now: PathBuf::from("roaming.refused-1"),
-            settings: OldFile::None,
-        }]
-    );
-    assert_eq!(
-        got.refused,
-        ["roaming was made by a program that wasn't elevated: not used"]
-    );
-}
-
-/// The settings file read as the folder was set aside comes with it, as it was read.
-#[test]
-fn a_folder_set_aside_brings_its_settings_file() {
-    for settings in [
-        OldFile::Read(b"{}".as_slice().into()),
-        OldFile::Left("it is a link".into()),
-        OldFile::None,
-    ] {
-        let asked = std::cell::Cell::new(false);
-        let take = |p: &Path| match asked.get() {
-            true => Ok(p.to_owned()),
-            false => Err("theirs".to_string()),
-        };
-        let set_aside = |_: &Path| {
-            asked.set(true);
-            Some(Ok(Aside {
-                now: "roaming.refused-1".into(),
-                settings: settings.clone(),
-            }))
-        };
-        let places = || vec![PathBuf::from("roaming")];
-        let got = choose_data_dir(None, || None, places, take, writes, set_aside);
-        assert_eq!(got.set_aside[0].settings, settings);
-    }
-}
-
-/// A refused folder that isn't set aside (a link, one that can't be judged): left as it is, why
-/// kept for the log, and the next place used. One made again in its place after it was set aside
-/// (a program racing the app) isn't set aside twice: the next place. A copy without a set-aside
-/// (tests, tools, not elevated) never asks.
-#[test]
-fn a_folder_not_set_aside_is_passed_over_as_before() {
-    let roaming = PathBuf::from("roaming");
-    let local = PathBuf::from("local");
-    let places = || vec![roaming.clone(), local.clone()];
-    let refuse_roaming = |p: &Path| {
-        if p == roaming {
-            Err("roaming is a link: not used".to_string())
-        } else {
-            Ok(p.to_owned())
-        }
-    };
-    let left = |_: &Path| {
-        Some(Err::<PathBuf, _>(
-            "roaming is a link: not set aside".to_string(),
-        ))
-    };
-    let got = choose_data_dir(None, || None, places, refuse_roaming, writes, left);
-    assert_eq!(got.dir, Some(local.clone()));
-    assert!(got.set_aside.is_empty());
-    assert_eq!(
-        got.refused,
-        [
-            "roaming is a link: not used",
-            "roaming is a link: not set aside"
-        ]
-    );
-
-    let asked = std::cell::Cell::new(0);
-    let again = |_: &Path| {
-        asked.set(asked.get() + 1);
-        Some(Ok(PathBuf::from("roaming.refused-1")))
-    };
-    let got = choose_data_dir(None, || None, places, refuse_roaming, writes, again);
-    assert_eq!(got.dir, Some(local.clone()));
-    assert_eq!(asked.get(), 1, "set aside once");
-    assert_eq!(got.set_aside.len(), 1);
-    assert_eq!(got.refused.len(), 2, "{:?}", got.refused);
-
-    let got = choose_data_dir(None, || None, places, refuse_roaming, writes, no_aside);
-    assert_eq!(got.dir, Some(local));
-    assert_eq!(got.refused, ["roaming is a link: not used"]);
-}
-
-/// Another copy starting at the same time set the folder aside and made it new first: this
-/// one's set-aside finds the new folder kept from the account's programs and leaves it, and the
-/// place is taken again.
-#[test]
-fn a_folder_another_copy_made_new_meanwhile_is_taken() {
-    let roaming = PathBuf::from("roaming");
-    let tries = std::cell::Cell::new(0);
-    let take = |p: &Path| {
-        tries.set(tries.get() + 1);
-        if tries.get() == 1 {
-            Err("roaming was made by a program that wasn't elevated: not used".to_string())
-        } else {
-            Ok(p.to_owned())
-        }
-    };
-    let kept = |_: &Path| {
-        Some(Err::<PathBuf, _>(
-            "roaming is kept: not set aside".to_string(),
-        ))
-    };
-    let got = choose_data_dir(None, || None, || vec![roaming.clone()], take, writes, kept);
-    assert_eq!(got.dir, Some(roaming));
-    assert!(got.set_aside.is_empty());
-}
-
-/// `MCL_DATA_DIR` and a portable copy's folder are never set aside: only the profile's places.
-#[test]
-fn only_the_profiles_places_are_set_aside() {
-    let never = |p: &Path| -> Option<Result<PathBuf, String>> { panic!("{p:?} set aside") };
-    let refuse = |p: &Path| {
-        Err(format!(
-            "{} was made by a program that wasn't elevated",
-            p.display()
-        ))
-    };
-    let got = choose_data_dir(
-        Some("chosen".into()),
-        || None,
-        Vec::new,
-        refuse,
-        writes,
-        never,
-    );
-    assert_eq!(got.dir, None);
-    let got = choose_data_dir(
-        None,
-        || Some(PathBuf::from("portable")),
-        Vec::new,
-        refuse,
-        writes,
-        never,
-    );
-    assert_eq!(got.dir, None);
 }
 
 /// Whether the data folder was made now (it wasn't there: a first start, or renamed or removed
@@ -353,19 +176,11 @@ fn a_data_folder_made_now_is_told_from_one_that_was_there() {
     std::fs::create_dir(&there).unwrap();
     let missing = tmp.path().join("missing");
     let made = |place: &Path| {
-        choose_data_dir(
-            None,
-            || None,
-            || vec![place.to_owned()],
-            anywhere,
-            writes,
-            no_aside,
-        )
-        .made
+        choose_data_dir(None, || None, || vec![place.to_owned()], anywhere, writes).made
     };
     assert!(!made(&there));
     assert!(made(&missing));
-    let chosen = choose_data_dir(Some(there), || None, Vec::new, anywhere, writes, no_aside);
+    let chosen = choose_data_dir(Some(there), || None, Vec::new, anywhere, writes);
     assert!(!chosen.made);
 }
 
@@ -380,7 +195,6 @@ fn the_data_folder_is_the_path_it_was_taken_by() {
         Vec::new,
         held,
         writes,
-        no_aside,
     );
     assert_eq!(got.dir, Some(PathBuf::from("held").join("portable")));
     assert!(got.portable);
@@ -390,7 +204,6 @@ fn the_data_folder_is_the_path_it_was_taken_by() {
         || vec![PathBuf::from("roaming")],
         held,
         writes,
-        no_aside,
     );
     assert_eq!(got.dir, Some(PathBuf::from("held").join("roaming")));
     assert!(!got.portable);
@@ -406,7 +219,6 @@ fn the_data_folder_is_the_path_it_was_taken_by() {
         Vec::new,
         held,
         probe,
-        no_aside,
     );
     assert_eq!(*probed.borrow(), [PathBuf::from("held").join("portable")]);
 }
@@ -435,19 +247,12 @@ fn a_planted_junction_as_the_data_folder_is_refused() {
     junction(&planted, &target);
     let local = tmp.path().join("Local").join(FOLDER);
     let places = || vec![planted.clone(), local.clone()];
-    let got = choose_data_dir(None, || None, places, take_dir, writable::probe, no_aside);
+    let got = choose_data_dir(None, || None, places, take_dir, writable::probe);
     assert_eq!(got.dir, Some(local.clone()));
     assert!(got.refused[0].contains("is a link"), "{:?}", got.refused);
     // The same junction as `MCL_DATA_DIR`, or above it: no data folder.
     for chosen in [planted.clone(), planted.join("sub")] {
-        let got = choose_data_dir(
-            Some(chosen),
-            || None,
-            Vec::new,
-            take_dir,
-            writable::probe,
-            no_aside,
-        );
+        let got = choose_data_dir(Some(chosen), || None, Vec::new, take_dir, writable::probe);
         assert_eq!(got.dir, None, "{:?}", got.refused);
     }
     // Made or used through `private_dir`: refused too, and nothing written where it points.
@@ -502,7 +307,6 @@ fn portable_mode_needs_the_marker() {
         Vec::new,
         take_dir,
         writable::probe,
-        no_aside,
     );
     assert_eq!(got.dir, Some(data.clone()));
     assert_eq!(std::fs::read_dir(&data).unwrap().count(), 0);
@@ -913,18 +717,17 @@ fn tokens_are_random() {
     assert_eq!(firsts.len(), 16);
 }
 
-/// Two copies starting at the same moment (#84): the first is setting the profile's folder aside
-/// (open without sharing delete), so the second's hold meets it busy. The second tries again,
-/// waiting a moment each time, and takes the same folder once the first is done, rather than
+/// Another program has the profile's folder open for a moment (#84), so this copy's hold meets it
+/// busy. It tries again, waiting a moment each time, and takes that folder once it can, rather than
 /// passing over to the next place. Deterministic: the busy folder is a hook, and so are the
 /// pauses (nothing sleeps).
 #[test]
-fn a_place_another_copy_holds_for_a_moment_is_waited_for() {
+fn a_place_another_program_holds_for_a_moment_is_waited_for() {
     let roaming = PathBuf::from("roaming");
     let local = PathBuf::from("local");
     let places = || vec![roaming.clone(), local.clone()];
     let tries = std::cell::Cell::new(0);
-    // Busy for the first two tries: the other copy's set-aside.
+    // Busy for the first two tries.
     let take = |p: &Path| {
         if p != roaming {
             return Ok(p.to_owned());
@@ -934,6 +737,7 @@ fn a_place_another_copy_holds_for_a_moment_is_waited_for() {
             Err(Refused {
                 why: "roaming is open in another program: not used".into(),
                 busy: true,
+                cause: Cause::Busy,
             })
         } else {
             Ok(p.to_owned())
@@ -944,7 +748,7 @@ fn a_place_another_copy_holds_for_a_moment_is_waited_for() {
         pauses.set(pauses.get() + 1);
         true
     };
-    let got = choose_waiting(None, || None, places, take, writes, no_aside, pause);
+    let got = choose_waiting(None, || None, places, take, writes, pause);
     assert_eq!(got.dir, Some(roaming), "{:?}", got.refused);
     assert_eq!(tries.get(), 3);
     assert_eq!(pauses.get(), 2, "one pause before each new try");
@@ -966,6 +770,7 @@ fn a_place_busy_for_longer_than_the_wait_is_passed_over() {
             Err(Refused {
                 why: format!("{} is open in another program: not used", p.display()),
                 busy: true,
+                cause: Cause::Busy,
             })
         }
     };
@@ -974,7 +779,7 @@ fn a_place_busy_for_longer_than_the_wait_is_passed_over() {
         pauses.set(pauses.get() + 1);
         pauses.get() <= 3
     };
-    let got = choose_waiting(None, || None, places, busy, writes, no_aside, pause);
+    let got = choose_waiting(None, || None, places, busy, writes, pause);
     assert_eq!(got.dir, Some(local.clone()));
     assert_eq!(pauses.get(), 4, "three pauses, then no more");
     assert_eq!(
@@ -989,7 +794,6 @@ fn a_place_busy_for_longer_than_the_wait_is_passed_over() {
         Vec::new,
         busy,
         writes,
-        no_aside,
         never,
     );
     assert_eq!(got.dir, None);
@@ -999,53 +803,9 @@ fn a_place_busy_for_longer_than_the_wait_is_passed_over() {
         Vec::new,
         busy,
         writes,
-        no_aside,
         never,
     );
     assert_eq!(got.dir, None);
-}
-
-/// The first copy set the folder aside while this one's take after its own set-aside attempt
-/// found it busy: that take waits too, and the folder made new is taken.
-#[test]
-fn the_take_after_a_set_aside_waits_for_a_busy_place_too() {
-    let roaming = PathBuf::from("roaming");
-    let tries = std::cell::Cell::new(0);
-    let take = |p: &Path| {
-        tries.set(tries.get() + 1);
-        match tries.get() {
-            1 => Err(Refused::from(
-                "roaming was made by a program that wasn't elevated: not used".to_string(),
-            )),
-            2 => Err(Refused {
-                why: "roaming is open in another program: not used".into(),
-                busy: true,
-            }),
-            _ => Ok(p.to_owned()),
-        }
-    };
-    // The other copy has it open to set it aside: this one's set-aside can't open it.
-    let left = |_: &Path| {
-        Some(Err::<PathBuf, _>(
-            "roaming can't be opened to be renamed".to_string(),
-        ))
-    };
-    let pauses = std::cell::Cell::new(0);
-    let pause = || {
-        pauses.set(pauses.get() + 1);
-        true
-    };
-    let got = choose_waiting(
-        None,
-        || None,
-        || vec![roaming.clone()],
-        take,
-        writes,
-        left,
-        pause,
-    );
-    assert_eq!(got.dir, Some(roaming));
-    assert_eq!(pauses.get(), 1);
 }
 
 /// The real pause: none once its time is over (here at once, so nothing sleeps).

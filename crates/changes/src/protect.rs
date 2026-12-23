@@ -104,6 +104,13 @@ pub(crate) fn has_dot_part(path: &Path) -> bool {
         .any(|part| !part.is_empty() && part.trim_end_matches(['.', ' ']).is_empty())
 }
 
+/// Whether Windows opens another name than the one written: it drops the dots and spaces at the end
+/// of each part (`a.tmp.` is read as `a.tmp`), except in a `\\?\` path, which is taken as it is.
+pub(crate) fn read_as_another(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    !s.starts_with("\\\\?\\") && s.split(['\\', '/']).any(|part| part.ends_with(['.', ' ']))
+}
+
 /// Whether normal path `a` is `b` or inside it.
 pub(crate) fn within(a: &str, b: &str) -> bool {
     a == b || (a.len() > b.len() && a.starts_with(b) && a.as_bytes()[b.len()] == b'\\')
@@ -179,5 +186,11 @@ mod tests {
         assert!(!has_dot_part(Path::new(r"\\?\C:\a\b")));
         assert!(!has_dot_part(Path::new(r"\\.\C:\a\b")));
         assert!(!has_dot_part(Path::new(r"C:\a.\.b\c..d")));
+        assert!(read_as_another(Path::new(r"C:\a\b.tmp.")));
+        assert!(read_as_another(Path::new(r"C:\a\b.tmp ")));
+        assert!(read_as_another(Path::new(r"C:\a.\b.tmp")));
+        assert!(read_as_another(Path::new("C:/a /b.tmp")));
+        assert!(!read_as_another(Path::new(r"C:\.a b\b..tmp")));
+        assert!(!read_as_another(Path::new(r"\\?\C:\a.\b.tmp ")));
     }
 }

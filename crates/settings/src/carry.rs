@@ -1,32 +1,25 @@
-//! What may be taken over from a settings file anybody could have written: the one in a data folder
-//! that was set aside because programs without administrator rights could change it (#177).
+//! What may be used of a settings file anybody could have written: the person's own, for a copy
+//! started as administrator, whose options programs without those rights must not decide (#177).
 
 use serde_json::Value;
 
 use crate::Object;
 
-/// The most a settings file taken over may hold, in bytes: many times what one has.
-pub const MOST: u64 = 64 * 1024;
+/// The most such a settings file may hold, in bytes: several times what one has with every box of
+/// Custom Clean set otherwise than it starts (a test of the app holds that).
+pub const MOST: u64 = 1024 * 1024;
 
-/// The keys taken over. **A new setting is not added here unless its worst value does no harm**:
-/// never one that decides what is cleaned, kept, scheduled, downloaded or sent.
+/// The keys used. **A new setting is not added here unless its worst value does no harm**:
+/// never one that decides what is cleaned, kept, scheduled, downloaded or sent, nor whether updates
+/// are looked for (a program could keep a correction away).
 const TAKEN: [&str; 3] = ["theme", "language", "last_section"];
 
-/// Whether to look for updates at start: told when it was off, never taken over.
-const UPDATES: &str = "check_updates_at_start";
-
-/// What [`old`] found in such a file: words for the app to check against the ones it knows, and what
-/// the person is told isn't taken over.
+/// What [`old`] found in such a file: words for the app to check against the ones it knows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Old {
     pub theme: Option<String>,
     pub language: Option<String>,
     pub last_section: Option<String>,
-    /// The check for updates at start was turned off. Not taken over (a program could have, to
-    /// keep a correction away), but a choice of the person's that must not change unsaid.
-    pub updates_off: bool,
-    /// It has other settings, or one of the three in a form this version can't read.
-    pub others: bool,
 }
 
 /// Read `bytes`, a settings file nobody vouches for. No other key is looked at, and none is
@@ -38,24 +31,15 @@ pub fn old(bytes: &[u8]) -> Option<Old> {
     }
     let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     let object: Object = serde_json::from_slice(json).ok()?;
-    let mut others = object
-        .keys()
-        .any(|k| k != "version" && k != UPDATES && !TAKEN.contains(&k.as_str()));
-    let mut take = |key: &str| match object.get(key) {
-        None | Some(Value::Null) => None,
+    let take = |key: &str| match object.get(key) {
         Some(Value::String(s)) if is_word(s) => Some(s.clone()),
-        Some(_) => {
-            others = true;
-            None
-        }
+        _ => None,
     };
-    let [theme, language, last_section] = TAKEN.map(&mut take);
+    let [theme, language, last_section] = TAKEN.map(take);
     Some(Old {
         theme,
         language,
         last_section,
-        updates_off: object.get(UPDATES) == Some(&Value::Bool(false)),
-        others,
     })
 }
 

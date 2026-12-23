@@ -20,6 +20,7 @@ pub mod pci;
 pub mod ram;
 pub mod select;
 pub mod smbios;
+pub mod speak;
 pub mod storage;
 mod storage_bitlocker;
 pub mod storage_decode;

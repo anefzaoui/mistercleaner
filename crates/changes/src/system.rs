@@ -314,6 +314,11 @@ pub trait System {
     /// that stopped partway, too, but for those two.
     fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()>;
 
+    /// Puts on the disk what was written at `key` or removed there (`RegFlushKey`, which writes the
+    /// hive the key is in; where the key is gone, on the nearest one above it). Windows does it by
+    /// itself only some seconds later, and a power cut before that takes the write back.
+    fn reg_flush(&mut self, key: &RegKey) -> SysResult<()>;
+
     // ---- Files and folders ----
 
     /// Makes sure the engine's own folder (the journal and the holding area) can be written only

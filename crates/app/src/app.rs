@@ -1,11 +1,12 @@
 //! The main window: header band, left sidebar, bottom bar, and the selected section's content.
 //! Every position is the measured one (metrics.rs), in pixels from the client area's top-left.
 
-use egui::{Pos2, Rect, Sense, Ui, pos2, vec2};
+use egui::{Pos2, Rect, Ui, pos2, vec2};
 
 use crate::bottom_bar::{self, UpdateCheck};
 use crate::metrics as m;
 use crate::nav::Section;
+use crate::navlist::NavList;
 use crate::pages;
 use crate::text::{self, TITLE, UI};
 use crate::theme;
@@ -84,10 +85,11 @@ impl App {
         app
     }
 
-    /// Keep the theme and the section in `prefs` from now on: what the person picks and where they
-    /// go, not what this run started with.
+    /// Keep the theme, the section and Custom Clean's ticks in `prefs` from now on: what the person
+    /// picks and where they go, not what this run started with. The ticks saved before are used.
     pub fn keep_in(&mut self, mut prefs: crate::prefs::Prefs) {
         prefs.begin(self.section_id());
+        self.state.custom.use_saved(prefs.ticks());
         self.prefs = prefs;
     }
 
@@ -205,13 +207,14 @@ impl App {
         ui.painter().rect_filled(side, 0.0, t.sidebar_bg);
         let n = Section::ALL.len();
         let sel_i = Section::ALL.iter().position(|s| *s == self.section);
+        let nav = NavList::new(ui, "Sections", n, side);
         for (i, s) in Section::ALL.into_iter().enumerate() {
             let top = m::sidebar_item(i);
             let item = Rect::from_min_size(
                 o + vec2(1.0, top),
                 vec2(m::SIDEBAR_W - 1.0, m::SIDEBAR_PITCH),
             );
-            let resp = ui.interact(item, ui.scope_id().with(("side", s.id())), Sense::click());
+            let resp = nav.place(ui.scope_id().with(("side", s.id())), item);
             if resp.clicked() {
                 // A press of Enter or Space on the focused item clicks it too.
                 let by_pointer = ui.input(|i| i.pointer.any_click());
@@ -226,6 +229,7 @@ impl App {
                 self.section = s;
             }
             let sel = self.section == s;
+            nav.tell(&resp, i, s.label(), sel);
             let bg = if sel {
                 t.sidebar_sel
             } else if resp.hovered() {
@@ -272,6 +276,7 @@ impl App {
                 t.sidebar_label,
                 bg,
             );
+            nav.mark(&resp, item.shrink(4.0), t.sidebar_label);
         }
     }
 }
@@ -291,6 +296,23 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.prefs.finish();
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// The sections' list and the open section's list of pages, as the window has them (navlist.rs).
+    pub fn nav_lists(&mut self, ui: &mut Ui) {
+        let full = ui.max_rect();
+        self.sidebar(ui, full.min, full.height());
+        let beside = Rect::from_min_max(
+            pos2(full.min.x + m::SIDEBAR_W, full.min.y + m::HEADER_H),
+            full.max,
+        );
+        let page = &mut self.page[self.section as usize];
+        if let (Some(new), _) = pages::subnav(ui, beside, self.section, *page) {
+            *page = new;
+        }
     }
 }
 
@@ -320,6 +342,9 @@ impl App {
         if let Some(new) = pages::show(ui, content, s, idx, &mut self.state) {
             self.page[s as usize] = new;
         }
+        if let Some(ticks) = self.state.custom.ticks_to_save() {
+            self.prefs.keep_ticks(ticks);
+        }
         self.prefs
             .keep(self.state.picked.take(), &self.section_id());
         // After the page: Tab reaches the bar last, as it is read.
@@ -334,7 +359,7 @@ impl App {
 
     /// The open section's id for the crash report and the settings, with its sub-page's
     /// ("tools/startup").
-    fn section_id(&self) -> String {
+    pub(crate) fn section_id(&self) -> String {
         let s = self.section;
         match s.pages().get(self.page[s as usize]) {
             Some(p) => format!("{}/{}", s.id(), p.id),
@@ -524,6 +549,50 @@ mod tests {
         assert_eq!((bar[1].style, bar[1].fg), (text::LINK, t.link), "the link");
         assert_eq!(bar[0].pos.y, bar[1].pos.y, "one line");
         assert!(bar[0].pos.x < bar[1].pos.x, "the version left of the link");
+    }
+
+    /// Someone reading through the window with a screen reader meets the sections first, then the
+    /// open section's list of pages, the page and the bottom bar: the order on screen and of Tab.
+    #[test]
+    fn a_reader_finds_the_window_in_the_order_it_shows() {
+        use egui::accesskit::{Node, NodeId, Role};
+        let mut app = App::new(Some((Section::Options, None)), theme::Choice::Light);
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut frame = || {
+            let size = vec2(m::CLIENT_W, m::CLIENT_H);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.window(ui));
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.expect("a tree")
+        };
+        frame();
+        let update = frame();
+        let nodes: std::collections::HashMap<NodeId, Node> = update.nodes.into_iter().collect();
+        // Every node in the order it is read: each before what is in it.
+        let mut read: Vec<(Role, String)> = Vec::new();
+        let mut next = vec![update.tree.expect("the tree's root").root];
+        while let Some(id) = next.pop() {
+            let node = &nodes[&id];
+            let name = node.label().or(node.value()).unwrap_or_default();
+            read.push((node.role(), name.to_owned()));
+            next.extend(node.children().iter().rev());
+        }
+        let at = |role: Role, name: Option<&str>| {
+            let found = |(r, n): &(Role, String)| *r == role && name.is_none_or(|name| n == name);
+            let at = read.iter().position(found);
+            at.unwrap_or_else(|| panic!("no {role:?} {name:?} in {read:?}"))
+        };
+        let order = [
+            at(Role::TabList, Some("Sections")),
+            at(Role::TabList, Some("Options")),
+            at(Role::RadioButton, None),
+            at(Role::Link, Some("Check for updates")),
+        ];
+        assert!(order.is_sorted(), "{order:?} in {read:?}");
     }
 
     /// Tab goes through the sidebar, then the page, then the bottom bar's link, once each round.

@@ -8,12 +8,13 @@ are libraries:
 | `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`changes\journal.jsonl` in the administrators' folder), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), wired into the app by `crash.rs` and `crashui.rs` |
 | `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
-| `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own, a way to start anew with the old files kept) and `Settings`. The app keeps the theme and the last section in it (`prefs.rs`) |
+| `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own, a way to start anew with the old files kept) and `Settings`. A file over 8 MiB counts as damaged. The app keeps the theme, the last section and Custom Clean's ticks in it (`prefs.rs`) |
 | `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests; through the system's proxy, except to this computer itself, which is asked directly), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app runs the release check from the bottom bar's link (`bottom_bar.rs`), and downloads nothing yet; the cleaners must leave `<data>\updates` alone |
 | `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
 | `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app's Custom Clean page uses it through `crates/app/src/cleaning/` |
 | `crates/debloat` (`mcl-debloat`) | the Debloat section's data (#30, #143): the Store apps' groups, by package name (`data/store-apps.tsv`) and publisher, the search and the totals. Plain values only: the app reads Windows (`win32/apps.rs`) |
-| `crates/sysinfo` (`mcl-sysinfo`) | System Info's facts (#77): a category as a `Page` of sections (rows, chips, tables), its plain-text copy and the selection over it (`copy.rs`, `select.rs`), the CPU's own decoding (CPUID, Windows' processor records, the SMBIOS table), the Summary, the Operating System (`os.rs`: the registry, a few calls and WMI's answers, never `Win32_Product`; `os_more.rs` the rest of what Windows says about itself: the licence's time left and KMS server, the antivirus, Defender, the firewall, SmartScreen, Windows Update's last check and install from its own COM object, languages and region, DirectX, WSL, Hyper-V, power and recovery), RAM (`ram.rs`: the SMBIOS memory records, JEDEC makers in `jedec.rs`) and Motherboard (`board.rs`: the firmware's tables and the PCI devices, decoded in `pci.rs`) and Network (`network.rs`: the adapters, routes, neighbours and Wi-Fi of one moment, the rates between two, its field list with each one's source; `network_page.rs` the page) pages, the Storage page (`storage.rs`: its field list, the questions it may ask and its reader, one queue for each drive and the volumes on it, which reads the Summary's drive letters too; `storage_guard.rs`: the program's one record of the drives that failed or still owe an answer, and the gate every question goes through; `storage_decode.rs`: Windows' answers, SMART and NVMe records; `storage_page.rs`), and the live values each second's sample gives (`live.rs`: memory, the kernel's pools and the page files too); Windows behind the `CpuSystem`, `OsSystem`, `RamSystem`, `BoardSystem`, `NetSystem` and `StorageProbe` traits, answered in the app's `win32.rs` (`NetSystem` in `win32/network.rs`, `StorageProbe` in `win32/storage.rs`), so every reader is tested on made-up and random input. Safe Rust, no dependencies |
+| `crates/registry` (`mcl-registry`) | the Registry section's rules (#20): where each check looks, when an entry leads nowhere, and what speaks against ticking it (`proof.rs`: the one place that ticks, only with everything in the entry understood and surely gone). A PC is asked through its `Pc` trait, for reading only; a finding holds the entry as it was read and gives the change engine's `Change`. Safe Rust, a made-up PC for tests (feature `fake`). The app doesn't use it yet |
+| `crates/sysinfo` (`mcl-sysinfo`) | System Info's facts (#77): a category as a `Page` of sections (rows, chips, tables), its plain-text copy and the selection over it (`copy.rs`, `select.rs`), each fact in words for a screen reader (`speak.rs`), the CPU's own decoding (CPUID, Windows' processor records, the SMBIOS table), the Summary, the Operating System (`os.rs`: the registry, a few calls and WMI's answers, never `Win32_Product`; `os_more.rs` the rest of what Windows says about itself: the licence's time left and KMS server, the antivirus, Defender, the firewall, SmartScreen, Windows Update's last check and install from its own COM object, languages and region, DirectX, WSL, Hyper-V, power and recovery), RAM (`ram.rs`: the SMBIOS memory records, JEDEC makers in `jedec.rs`) and Motherboard (`board.rs`: the firmware's tables and the PCI devices, decoded in `pci.rs`) and Network (`network.rs`: the adapters, routes, neighbours and Wi-Fi of one moment, the rates between two, its field list with each one's source; `network_page.rs` the page) pages, the Storage page (`storage.rs`: its field list, the questions it may ask and its reader, one queue for each drive and the volumes on it, which reads the Summary's drive letters too; `storage_guard.rs`: the program's one record of the drives that failed or still owe an answer, and the gate every question goes through; `storage_decode.rs`: Windows' answers, SMART and NVMe records; `storage_page.rs`), and the live values each second's sample gives (`live.rs`: memory, the kernel's pools and the page files too); Windows behind the `CpuSystem`, `OsSystem`, `RamSystem`, `BoardSystem`, `NetSystem` and `StorageProbe` traits, answered in the app's `win32.rs` (`NetSystem` in `win32/network.rs`, `StorageProbe` in `win32/storage.rs`), so every reader is tested on made-up and random input. Safe Rust, no dependencies |
 
 ## The data folder
 
@@ -46,8 +47,7 @@ move it where Mister Cleaner's folder goes.
    included) isn't followed: the data stays in the profile on this PC. The value is expanded by
    the system's own folder (`%SystemDrive%`, `%SystemRoot%`), never by the environment, which is
    the account's to set too; with no profile found, there is no profile place, and the log says
-   why. One an elevated copy refuses only for who made it or who can change it is set aside and
-   made new (below), rather than passed over for the next: settings never split between the two.
+   why.
    Test builds may give a profile folder of their own (`MCL_PROFILE_DIR`, read as
    `MCL_DATA_DIR` is), so its places can be checked without touching the account's.
 
@@ -73,65 +73,50 @@ it would stay. From then on the data folder is the path the held folder has, lin
 moved profile's log shows its real disk). On a disk without access rules (FAT, a USB stick), an
 elevated copy refuses a portable `data` folder for the same reason and uses the profile's.
 
-A profile's folder refused that way (a profile copied back from a backup, a development copy's
-leftovers, a program that made it first) would otherwise be lost for good: every elevated run
-would refuse it again. So an elevated copy sets it aside (`win32.rs`): it renames it
-`MisterCleaner.refused-<n>` beside it (the first free `n`), makes the place new with the app's
-rule, says so in the log, and leaves a note in the new folder for the window to show (in its notice
-bar at each start, until the person closes it). Only a folder judged for sure is set
-aside: a plain folder whose owner isn't the Administrators, the system or TrustedInstaller, or
-whose rule lets the user's unelevated programs change it. A link, a file, a folder reached
-through a link an administrator doesn't keep, one whose owner or rule can't be read, or one
-another program holds open stays as it is, and the next place is used. It is set aside once per
-run: a folder made there again meanwhile is passed over.
+No program can keep the hold waiting with an oplock (Windows has whoever would break one wait for
+its holder's answer, with no time limit): the folders on the way are opened with
+`FILE_COMPLETE_IF_OPLOCKED`, and one still oplocked counts as open elsewhere.
 
-No program can keep the hold or the set-aside waiting with an oplock (Windows has whoever would
-break one wait for its holder's answer, with no time limit). The folders on the way and the old settings file are opened
-with `FILE_COMPLETE_IF_OPLOCKED`, and one still oplocked counts as open elsewhere. A rename can't ask
-for that, so the set-aside has 5 seconds in all, on a thread of its own: after them its wait is
-cancelled, the thread is waited for, and the folder's own name says whether it was renamed. That last
-wait has no limit of its own, on purpose: Windows may finish a step before it cancels it, and a thread
-left behind could rename the folder after the start had chosen another. Still open: the settings in
-the data folder are read later by a plain read (`crates/settings`), which does wait for such a
-program.
+**A copy started as administrator** (#177) has a place of its own instead of 2 and 3: a folder named
+by the account's SID in the administrators' folder (`%ProgramData%\Mister Cleaner-<random>`, below;
+`startup.rs` `elevated_place`). What it goes by isn't kept where the person's programs can change it,
+and the person's folder stays theirs: a normal start finds it as it left it, whatever ran in between.
+The account has no right there, not even to read: a program can open a file by its whole path though it
+can't open the folder above. A portable copy started so uses the same place, not its `data` folder.
+When it can't be had, that run keeps no settings, log or crash reports, and the bar says why: there is
+no second place, since every other is one the person's programs can change. `MCL_DATA_DIR` counts as
+for any copy, if the folder passes the check above.
 
-Of the old folder it takes three settings and nothing else (#177): the theme, the language and the
-last section, so that one start as administrator doesn't cost a person their choices. Any program
-could have written that file, so `settings.json` is read through the handle the folder was renamed
-by, by its name alone, only when it is a plain file with no other name, at most 64 KiB
-(`win32.rs`), and only values this version knows are used (`mcl-settings`' `carry.rs`, `prefs.rs`);
-into new settings only, never over some that are there. **A new setting is carried over only when
-its worst value does no harm**: never one that decides what is cleaned, kept, scheduled,
-downloaded or sent. The note says what was carried over and that the rest is back to its defaults,
-and names the check for updates when it had been turned off. The old file isn't changed; logs,
-crash reports and downloads stay behind.
+Its options are its own once picked there. Until then the theme, the language and the last section
+are the person's, read again at each start from the first of their places that has a `settings.json`
+and never written down (`prefs.rs` `follow`). After a crash or a freeze the section the window opens
+on instead is saved as this copy's own, so that theirs isn't followed again. Any program could have
+written that file, so it is only read (`win32.rs` `persons_file`): its folder reached through held
+handles as above, with no look at the path before (one would follow a link to another computer), the
+file by its name alone, shared for everything, only when it is a plain file with no other name, at
+most 1 MiB, and never waiting for a program that has it open or holds an oplock on it. Only values
+this version knows are used (`mcl-settings`' `carry.rs`), and neither whether updates are looked for
+nor Custom Clean's ticks are among them.
 
-The other way round, a copy that isn't elevated finds a folder an elevated one made, which it can
-only read: `instance_lock` says so (`LockError::Denied`). It uses the settings saved there and
-changes nothing: no save, no lock, its log in the temporary folder, crash reports left for a copy
-that can mark them as shown. The bar says that changes aren't kept and what to do; the set-aside
-note isn't shown, as it couldn't be closed for good.
+The window's title then starts with "Administrator:", as Windows' own command windows do: a normal
+copy and one started as administrator can run side by side, each with its own folder, lock and
+channel. The first start leaves a note in the bar, until it is closed, that says where the folder is
+and names the three options followed: the account's it runs as, which isn't that of the person at the
+screen when another account's password started it. It also says that Custom Clean's ticks aren't
+followed.
+The crash report's window gives that path to copy instead of opening the folder, which the desktop
+can't open. An account's SID in a log line shows as `<account>` (`mcl-crash`' `scrub.rs`).
 
-The elevated copy renames only what the account's own unelevated programs could already rename,
-so the rename gives them nothing they didn't have. The folder is opened (the link not followed,
-without sharing delete, so neither it nor a folder above it can move from then on) and judged
-through that handle, wherever it really is, whatever path led to it: its owner must be the account
-itself or the Administrators, the system or TrustedInstaller, never another account (a profile
-path the account's own settings point at another account's folder sets nothing aside); and an
-access check of the account's unelevated programs, on the folder and on the folder its final path
-says it is in, must let them delete it (or delete in that folder) and add a folder there. A link
-on the way taken away between the open and the check, or anything else that makes the path say
-something other than the handle, changes nothing: the handle is what is judged. Then the way to
-it is checked for links as well, and it is renamed through the same handle, to a name alone in its
-own folder, never over anything that has that name already.
+A copy that may only read its folder (a rule somebody gave it, a write-protected place) says so:
+`instance_lock` gives `LockError::Denied`. It uses the settings saved there and changes nothing: no
+save, no lock, its log in the temporary folder, crash reports left for a copy that can mark them as
+shown. The bar says that changes aren't kept, names the folder and says what to do.
 
 A folder another program holds open without sharing, while Mister Cleaner isn't running, can't
 be held: the log says so in words, and the folder is used again once that program lets go. A
-profile's place found busy so is tried again for up to a second first (#84): another copy starting
-at the same moment may be setting it aside, and both copies then end in the same folder, so
-single instance holds between them. A
+profile's place found busy so is tried again for up to a second first (#84), so that two copies end in the same folder and single instance holds between them. A
 folder made at this start (none was there: a first start, or one renamed or removed since the
-last run) is said in the log too, and one made in place of a folder set aside says that instead.
+last run) is said in the log too.
 
 Why a place was passed over goes to the log. The folder is checked again each time it is made or
 used, and every folder Mister Cleaner makes gets its own access rule (`win32.rs`), nothing
@@ -217,7 +202,10 @@ connected only after that. The monitor holds the app's process open once it has 
 key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
 so it is the app whatever the clock says), so its id names no other process until the monitor
 ends; a dump is tried again only while the app's connection is open, and a report whose dump
-failed says why ("No snapshot"), with no file left of it. A crash whose own
+failed says why ("No snapshot"), with no file left of it. When that is because the `crashes` folder
+was refused, each reason has a plain sentence of its own (`place.rs` `words`, by `mcl_ipc::Cause`), and
+what Windows said, with its number, is on the "Details" line under it; a folder still refused when the
+report is written leaves both in `monitor.log` only, as the report goes in that folder too. A crash whose own
 record can't be read is dumped without it, and its report says so. A dump is written as
 `<name>.dmp.part` and gets its `.dmp` name only once it is whole (`dumpfile.rs`): until then the open
 file is marked to go when it closes (`win32.rs` `DUMP_FILE`), so Windows removes it when the disk
@@ -271,14 +259,14 @@ characters (the shell's documented limit for URLs is 2083), each field cut short
 at a line, asking for the `.txt` to be attached. Nothing is sent by itself. Debug and `dev` builds
 read `MCL_CRASH_TEST=crash|panic|freeze|spin|spin-crash` (the window crashes, panics, deadlocks,
 runs for 12 s, or runs for 12 s and crashes 4 s later, once the monitor is connected, with Windows'
-error boxes off), `MCL_CRASH_TEST=report` (the report window from a made-up report) and
-`MCL_CRASH_TEST=monitor-panic` (the monitor itself panics; its log says why, as its standard error
-goes nowhere).
+error boxes off), `MCL_CRASH_TEST=report` (the report window from a made-up report; `report-admin`:
+as a copy started as administrator shows it) and `MCL_CRASH_TEST=monitor-panic` (the monitor itself
+panics; its log says why, as its standard error goes nowhere).
 
 ## The change engine (`crates/changes`)
 
-Every change Mister Cleaner makes to the system goes through `Engine`, so each one is previewed,
-journalled with its old value, and can be undone (#18).
+Every change Mister Cleaner makes to the system goes through `Engine`, so each one is previewed
+and journalled with its old value, and can be undone where the table below names an undo (#18).
 
 **Changes** (`Change`), each with its target, the state the engine reads before and after
 (`State`), and its undo (`Change::undo`):
@@ -307,6 +295,9 @@ journal and flushed to the disk; then each change is checked once more right bef
 (the checks below, nothing remembered from the changes before it) and made through a handle
 the system checks against the file id that check read; their outcomes are written and flushed.
 Two disk flushes per chunk, not per change: 4,000 file moves take about 0.2 s against the fake.
+The registry is put on the disk too (`System::reg_flush`) before the journal says that a key is
+removed or that a change of it is undone: Windows does that only seconds later, and a power cut in
+between would make the journal's word untrue. If it can't be, the undo isn't done and can be tried again.
 A change whose undo can't be saved whole (a key whose security can't be read) is skipped, not
 made without it.
 
@@ -320,7 +311,8 @@ automatic undo that failed in turn would leave a state nobody chose.
 may change or read. (With UAC switched off, all the programs of an administrator's account have them.)
 Every account may add folders to `%ProgramData%`, so one with a fixed name could be made first by any
 program and would then be refused for ever. This one is made with its rule in the same call
-(Administrators and SYSTEM only), never taken over when the name exists, and its name is then written
+(Administrators and SYSTEM only; an owner may only read the rule, as what is written there may be the
+account's own), never taken over when the name exists, and its name is then written
 down in `HKLM\SOFTWARE\Mister Cleaner` (`AdminFolder`), which everyone can read and only
 administrators can write. A name there that isn't of this form is ignored. When the folder fails the
 check because others can change it by now, nothing in it is used or touched: a new one is made, and
@@ -329,6 +321,8 @@ there) and a page can say that something is still held in it. Only that judgemen
 that is busy, or that Windows doesn't let us look at now, stays the one written down, and the copy goes
 without it. Two copies take turns, and one that gets no turn (another program may have taken the lock's
 name) uses the folder written down but makes none, so no folder in use is lost from the record.
+`%ProgramData%` itself is judged and held first: nothing is made through a link in its place, or while
+another program keeps it to itself. A copy that gets no folder works without one for that run.
 
 What it doesn't do: a folder found again is checked for who can change it, not for who can read it.
 Nothing removes the folders or the key yet, as there is no uninstaller. A start cut off between making a
@@ -371,6 +365,10 @@ way (`undo_intent` / `undone` / `undo_failed`, `purge_intent` / `purged`), and s
 that couldn't be locked down (`lock`). Times are milliseconds since 1970. A field this
 version doesn't know is ignored, so one that changes what may be undone or deleted needs a new
 format.
+
+**Reading it.** Opening reads one line at a time and gives each record to the batches in memory before
+the next: the file and its lines are never in memory whole. Only a repair and `Engine::compact` keep them, as they write
+them again.
 
 **A damaged journal.** Part of a line at the end, without its line end, is what a cut write leaves: it is
 saved in `journal.cut-<n>.txt` and taken off when the journal is opened. Anything else that doesn't
@@ -441,7 +439,8 @@ moves (a program can have only one of those open); it is moved, locked, and its 
 A file whose streams can't be listed or opened stays. A program can also close a file and keep it mapped
 in its memory: one that can write there keeps the file where it is, one that only reads doesn't (it goes
 on reading what it had). A program that opens its file anew for each write, and has it closed at that
-moment, isn't seen; nor is one that has a stream open only for its attributes. A folder
+moment, isn't seen; nor is one that has a stream open only for its attributes, or makes a new stream between
+the list and the move. A folder
 to clean and what a tweak removes are still moved in three steps, each checked against the file id.
 
 Only what is on the holding area's volume is taken: a move there is a
@@ -466,6 +465,9 @@ target. Every file or folder change is checked in the preview and again right be
 untouched, when:
 
 - a part of its path, or of its declared root, is `.` or `..` (never resolved by text);
+- a part of its path ends with a dot or a space: Windows drops them, so `a.tmp.` would send `a.tmp`
+  beside it away. By its `\\?\` path the very file goes (only the preview refuses it: an undo of what an
+  older journal has goes on);
 - a junction, symbolic link or mount point is anywhere on its path, the target included
   (`System::link_on_path`, each part opened without following it);
 - it is, is inside, or holds the engine's folder or a folder given in `Config` (the data folder:
@@ -659,7 +661,8 @@ The app's own files:
 | `list/` | the one list behind every list, tree and table (#112, behaviour from Mister Download Manager's): `mod.rs` the rows, their scrolling, the keys, the focus and the wheel; `selection.rs` the selection, kept by id; `scrollbar.rs` the classic scroll bar; `menu.rs` the context menu; `header.rs` the column headers, which sort (#111); `sort.rs` the sort itself, each key worked out once per sort; `access.rs` the list and its rows for screen readers (AccessKit); `dev.rs` switches that show a state in a screenshot. A page gives it the rows in order and paints each row in its own layout |
 | `caught.rs` | panics Mister Cleaner catches itself (a background task's): marked so the crash reports log them and report nothing |
 | `cleaning/` | Custom Clean's adapter to `mcl-cleaners` (the page never sees where an item comes from): `catalog.rs` the two lists' rows, `icons.rs` what each row's program or Windows item is, for its own icon (a test profile's rows use only the profile's files), `account.rs` the folders, registry and Windows version Detect and Analyze look at, `task.rs` detection and Analyze on threads of their own (progress, cancel), `state.rs` the page's ticks and Analyze's run |
-| `facts.rs` | the one view of System Info's pages: foldable sections (some start folded, each remembered by its key), chips, tables (across the card in a frame, a dim dash with its reason on hover for a missing fact), each listed item's own icon (through `appicons.rs`, from the key `pages/sysinfo.rs` turns into what the icon layer needs), share bars, small graphs of the last minute, hover explanations, copy buttons, the selection, Ctrl+A and Ctrl+C, the context menu; `facts/sorting.rs` its tables' sort (#111): each table's state, by its page and section, on the shared list's headers and sort, and the tables for screen readers. The page is drawn, selected and copied as `mcl-sysinfo`'s `order.rs` puts its rows |
+| `navlist.rs` | what the window's two lists of places, the sections (`app.rs`) and a section's pages (`pages/mod.rs`), have in common for screen readers and the keys (#130): each place's name, state and number, and the focus mark |
+| `facts.rs` | the one view of System Info's pages: foldable sections (some start folded, each remembered by its key), chips, tables (across the card in a frame, a dim dash with its reason on hover for a missing fact), each listed item's own icon (through `appicons.rs`, from the key `pages/sysinfo.rs` turns into what the icon layer needs), share bars, small graphs of the last minute, hover explanations, copy buttons, the selection, Ctrl+A and Ctrl+C, the context menu; `facts/sorting.rs` its tables' sort (#111): each table's state, by its page and section, on the shared list's headers and sort; `facts/stops.rs` the places the keys stop at (a heading, a fact, a table's row, and the chips and cells in them), each known by what it is and not by where it is; `facts/keys.rs` the keys that go through them (one stop for Tab; arrows, Enter, Ctrl+C, the menu), with or without a screen reader; `facts/access.rs` the page for screen readers (#130), made only while one listens: headings, facts, tables with their rows and cells, in words of `mcl-sysinfo`'s `speak.rs`, the focused one keeping its words while the values change, and announced when asked for again. The page is drawn, selected and copied as `mcl-sysinfo`'s `order.rs` puts its rows |
 | `text.rs` | text drawn by GDI (ClearType) and shown 1:1, until the egui fork can (#2) |
 | `bottom_bar.rs` | the bottom bar: the version, and the "Check for updates" link, which runs mcl-update's check on a thread of its own and says in the bar how it goes; debug and `dev` builds read `MCL_UPDATE_FEED`, `_WEB` and `_RAW`, and `MCL_UPDATE_BAR` for screenshots of its states |
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`; the fallback icons by kind of program in `kinds/` drawn by `tools/icon/draw_kind_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
@@ -668,6 +671,8 @@ The app's own files:
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
 | `win32/apps.rs` | part of `win32.rs`'s module, in a file of its own: this account's Store apps (#30), from WinRT's `PackageManager`, only read. Its factory is looked up in combase.dll at run time, so that the app still starts on Windows 7, which has no WinRT: windows-rs's own constructors would import it. `apps/removal.rs` is the change engine's way to one app: read, removed for this account, or registered again from the files Windows keeps. Only administrators are told which files it keeps, so without rights an app is never said to come back from them. An app other packages add to (optional packages) or run on, or of which that can't be read, stays: what becomes of them isn't known. `apps/linux.rs` tells which apps are Linux systems (WSL), by Windows' notes of them (`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`) and by a disk in the app's own data; they stay, as every file in them would go too |
 | `win32/own.rs` | part of `win32.rs`'s module, in a file of its own: the one way the app starts its own helpers (#124), and its tests |
+| `own_places.rs` | this copy's own places and the fixed ones every copy shares, one list for Analyze and the change engine (#19) |
+| `win32/admin_home.rs` | part of `win32.rs`'s module, in a file of its own: the administrators' folder (#177), and its tests |
 
 Outside `win32.rs` (with the files in `win32/`, parts of its module) the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
 is a test program that has to crash or attach on purpose, such as `crates/crash/examples/crashy.rs`
@@ -798,7 +803,8 @@ and gets with Run Cleaner:
 today. A set on another volume is refused whole in the preview, as any file there is, and the page
 says that it is on another drive: never copied over and then deleted, since a copy cut short is
 neither here nor there. With a holding folder on each volume (planned) nothing in the steps above
-changes. A set can't lie on two volumes, all its files being in one folder.
+changes. A set can't lie on two volumes: its files are
+in one folder, or in folders side by side, and no link is followed.
 
 **A full drive.** A rename copies nothing, so a set needs no room for its size. The journal does
 need room, on the engine's own drive: when the intents can't be written, nothing has moved, and the
@@ -807,23 +813,48 @@ batch stops with "the drive is full". When a rename fails because the holding fo
 can't be written after its move, the engine stops, and 3 settles the set at the next start. The
 page must not promise free space for what is only held: it comes with the purge.
 
-**A SQLite database** is a file with one or more side files beside it, which have its name and
+**Which files are a set** is told by `mcl_cleaners::sets::group`, which only reads. It gets the files
+that all ticked items list, and what has to stay (excluded, too recent, Mister Cleaner's own), and
+gives back sets, single files, and files that stay with the reason. A file's first bytes decide, not
+its name alone: `SQLite format 3` and a zero byte, `regf`, or `0x89abcdef` at byte 4 (ESE). It
+opens a file only when it has a side file's name beside it, lies in a browser's profile or beside ESE
+logs, or has a size a database can have (whole 512 bytes), and never one that is only in the cloud.
+A file that has a side file's name beside it and doesn't start like a database may still be one
+(encrypted, or empty): if all of them are listed they go together, else all stay. Where the main file can't be read or is only in the cloud, all stay,
+and so does a file by itself that can't be read.
+
+**Not while the browser is open.** A browser opens some databases only when a website needs them, so
+that nobody has a file open proves nothing. A set inside a browser's profile names the profile's
+lock file, and stays while it is held or can't be judged: Firefox's `parent.lock`, which stays on
+disk and can't be opened while Firefox runs, and Chromium's `lockfile`, there only while it runs. It
+has to be looked at again right before the move. The lock files themselves always stay.
+
+Where a lock file can't tell, the set stays:
+
+- A program built on Chromium may never make a `lockfile`. That none is there means closed only in a
+  folder named `User Data`, where Chrome's own code makes one; elsewhere (a folder with a `Local
+  State`, or a profile with `Preferences` and nothing known above it) it says nothing.
+- Firefox's folder under `Local` has no lock file: the one of the same profile under `Roaming`
+  counts. Any set below a folder named `Profiles` stays when neither place has a `parent.lock`.
+- IndexedDB, `Service Worker`, `File System` and a website's folder in Firefox are only a browser's:
+  they stay when there is no lock file at all.
+
+**A SQLite database** starts with `SQLite format 3` and a zero byte. It may have side files beside
+it, which have its name and
 `-journal`, `-wal`, `-shm` or `-mj` and more after it (`a.db-mj5C2E1A90F`). A journal holds what to
 put back after a crash in the middle of a write, a `-wal` the newest changes, which aren't in the
 database yet, a `-shm` is an index of the `-wal`, and an `-mj` file ties together the journals of
-databases written in one go. A database without side files is like any other file, but for the
-opening without sharing.
+databases written in one go. A database without side files is a set of one: its browser's lock file
+counts for it too. A `1.sqlite` with a folder `1.files` beside it (Firefox's IndexedDB, its large
+values) stays, unless the whole website's folder goes (below).
 
 1. The database is listed: it and every side file there is, listed or not, are the set, in this
    order: the database, `-journal`, `-wal`, `-shm`, `-mj*`. The preview counts them all with their
    database. An exclude, the age limit or a refusal that keeps one side file keeps the set.
 2. An `-mj*` file that isn't empty keeps the set: a crash left it, and other databases, in other
    folders maybe, need it to put themselves right.
-3. Only side files are listed and the database is there: the database stays. A `-journal`, `-wal`
-   or `-mj*` goes only when it is empty (0 bytes), and one that isn't stays: a crash left it, and the
-   program needs it at its next start. A `-shm` goes only when there is no `-wal` or the `-wal`
-   goes. For each of these, the `-shm` without a `-wal` too, the database must open for this run
-   alone, and is held open until the side file has moved: a running program may be about to use it.
+3. Only side files are listed and the database is there: all stay, empty ones too. An empty one frees
+   nothing, and a running program may be about to use it.
 4. The database is already gone: its side files hold changes to nothing. Each listed one goes like
    any other file, opened as in the set's step 1; one that isn't listed stays, and so does an `-mj*`
    that isn't empty. "Gone" is only the answer "not found" for the database's **own name**, opened
@@ -842,20 +873,32 @@ the newest changes, as a `-wal` does. `LOG` and `LOG.old` are real logs and go l
 2. `LOCK` is opened first, without sharing, and held until the whole set has moved, so no program
    can start on the database meanwhile. That it exists says nothing: it stays on disk after the
    program closed. Any failure to open it leaves the set.
-3. A missing `LOCK` (a copied folder, or half a database) is created, without sharing and never
-   over one that appears at that moment (`CREATE_NEW`), and held the same way; it is no part of
-   the set and goes when its handle is closed (`FILE_FLAG_DELETE_ON_CLOSE`), whatever became of
-   the set. If it can't be created, the set is left.
+3. Without a `LOCK` (a copied folder, or half a database) the set stays: nothing would keep a
+   program out.
 4. The order: `CURRENT` first, then the numbered logs, then `MANIFEST-*`, the tables and the rest,
    `LOCK` last. Without `CURRENT` the program starts a new database, and it would read numbered
    logs left from the old one into it: if the PC stops halfway and the program starts before
    Mister Cleaner, as little as possible is there to be mixed up.
    Going back (an undo, a crash, a move that failed) is this order backwards: `LOCK` comes back
    first and is held, without sharing, until `CURRENT` is back, so no program can start on half a
-   database. When the set had no `LOCK`, one is created and held as in 3. A `LOCK` that can't be
-   held leaves everything where it is.
+   database. A `LOCK` that can't be held leaves everything where it is.
 5. No `CURRENT` and no `MANIFEST-*`: there is no database (any more). `*.ldb`, `LOCK` and numbered
    logs go like other files.
+
+**Folders that are one set with everything in them.** One file not listed, excluded or read-only, or
+a link inside, keeps them all:
+
+- `<site>.indexeddb.leveldb` and `<site>.indexeddb.blob` beside it, Chromium's IndexedDB of one
+  website: the second holds the large values that the first names.
+- The folder with a `.metadata-v2` in Firefox's `storage`, or any folder in the `default`,
+  `permanent`, `temporary` or `private` of a profile's `storage`: all that it keeps for one website.
+- `Service Worker` anywhere (Qt's browser part has no `Local State`), and `File System` below a
+  `Local State` or in `User Data`. How their parts depend on each other isn't documented: this is caution.
+
+**An ESE database** (Windows' own kind, `WebCacheV01.dat`) and its logs, checkpoint and flush map
+stay: only one that was closed cleanly may be moved, and one row of logs can belong to several
+databases. A folder is known to hold one by a `.jrs`, `.jtx`, `.jcp` or `.jfm` file, or by a `.chk`
+with a `.log` of the same name.
 
 **A registry hive** is a file that starts with the four letters `regf`, whatever its name:
 `settings.dat`, `NTUSER.DAT`, `Amcache.hve` or Visual Studio's `privateregistry.bin`, but not a
@@ -895,11 +938,9 @@ every case with "gone" is undone in the test, after which all is as before):
 | `a.db`, `a.db-wal` on another volume | both | both there, refused in the preview |
 | `a.db`, `a.db-wal` | both, the journal can't be written | both there |
 | `a.db`, `a.db-journal` with something in it | `*-journal` | both there |
-| `a.db`, `a.db-journal` of 0 bytes | `*-journal` | only `a.db` there |
-| `a.db`, `a.db-journal` of 0 bytes | `*-journal`, `a.db` held | both there |
+| `a.db`, `a.db-journal` of 0 bytes | `*-journal` | both there |
 | `a.db`, `a.db-wal` with something in it, `a.db-shm` | `*-shm` | all there |
-| `a.db`, `a.db-shm` | `*-shm` | only `a.db` there |
-| `a.db`, `a.db-shm` | `*-shm`, `a.db` held | both there |
+| `a.db`, `a.db-shm` | `*-shm` | both there |
 | `a.db`, `a.db-mj5C2E1A90F` of 0 bytes | `a.db` | both gone |
 | `a.db`, `a.db-mj5C2E1A90F` with something in it | `a.db` | both there |
 | `a.db-journal` with something in it, no `a.db` | `*-journal` | gone |
@@ -912,8 +953,7 @@ every case with "gone" is undone in the test, after which all is as before):
 | LevelDB folder | `*.log` | all there |
 | LevelDB folder, `LOCK` held | all its files | all there |
 | LevelDB folder, `000005.ldb` held | all its files | all there |
-| LevelDB folder without `LOCK` | all its files | all gone, no `LOCK` left |
-| LevelDB folder without `LOCK`, `000005.ldb` held | all its files | all there, no `LOCK` left |
+| LevelDB folder without `LOCK` | all its files | all there |
 | LevelDB folder of 300 files | all its files | all gone, one chunk, one set id |
 | LevelDB folder of 300 files | all its files, a crash after the 260th move | all there after the next start |
 | LevelDB folder gone, then a new `000001.log` made | undo | only the new one there, the set still held |
@@ -924,6 +964,16 @@ every case with "gone" is undone in the test, after which all is as before):
 | `settings.dat`, `settings.dat.LOG1` | `settings.dat` | both gone |
 | `settings.dat`, `settings.dat.LOG1` of 0 bytes, `app.log1` | `*.log*` | only `app.log1` gone |
 | `settings.dat.LOG1`, no `settings.dat` | `*.log*` | gone |
+| `notes`, `notes-journal`, neither starts like a database | both | both gone |
+| `notes`, `notes-journal`, neither starts like a database | either alone | both there |
+| `a.db` encrypted or empty, `a.db-wal` | `a.db` | both there |
+| `a.db` or `settings.dat` that can't be read, a side file | any | all there |
+| `cookies.sqlite`, `parent.lock` held | `cookies.sqlite` | both there |
+| `Cookies` below a `Local State`, no `lockfile`, not in `User Data` | `Cookies` | there |
+| a database in Firefox's folder under `Local`, `parent.lock` under `Roaming` held | the database | there |
+| `X.indexeddb.leveldb`, `X.indexeddb.blob` | one of the two folders | all there |
+| a website's folder in Firefox | all but one file | all there |
+| `WebCacheV01.dat`, `V01.log`, `V01.chk` | the whole folder | all there |
 | `foo.dat` that doesn't start with `regf`, `foo.dat.log` | `foo.dat` | only `foo.dat` gone |
 | `foo.dat` that doesn't start with `regf`, `foo.dat.log` | `*.log*` | only `foo.dat.log` gone |
 | `foo.dat` denied, `foo.dat.LOG1` | the whole folder | both there |
@@ -994,8 +1044,46 @@ the one the definitions mean). Another account's folders and its
 names a folder inside it, the registry is the list in its `registry.txt`, and the Windows
 version the one its `windows.txt` names (10.0 without it). Its other switches show the page's
 states without a click: `MCL_CUSTOM_TAB=applications`, `MCL_CUSTOM_SCROLL=<row>`,
-`MCL_ANALYZE=1`. The two that start work refuse, and log why, unless `MCL_TEST_PROFILE` names
+`MCL_CUSTOM_TICK=<row>,<row>` (what Space on those rows does), `MCL_ANALYZE=1`. The two that start
+work (the tab and Analyze) refuse, and log why, unless `MCL_TEST_PROFILE` names
 an existing folder: no switch reads the real profile.
+
+**Ticks are remembered** (`crates/app/src/cleaning/ticks.rs`, #19), at the click, in the settings'
+`custom_ticks`: an entry's id with a word, and only where the box differs from how it starts, so a
+default changed later reaches everybody who never touched that box. A Winapp2 entry goes by its
+definition's id, one of the page's own items by the fixed id in `crates/cleaners/src/page.rs`,
+never by its label. Any program of the account can write that file, and an entry can change between
+two versions, so a tick counts only for what it was given to:
+
+| Saved | At the next start |
+|---|---|
+| nothing | the entry's default |
+| `off` | not ticked |
+| `on:` and a mark, and nobody has read the entry | not ticked |
+| `on:` and a mark, and the entry is safe now | ticked, also when its rules changed |
+| `on:` and a mark, and it loses something now | ticked while the mark is the same |
+| `on:nothing`, given while the entry did nothing | ticked while it does nothing; then its default |
+| anything else | not ticked, also where the default is ticked |
+
+The mark (`crates/cleaners/src/mark.rs`, which describes its fixed form) is a short hash of what the
+person agreed to: whether something is lost, the sentence the page says, and every rule and exclusion
+of the definitions. A safe entry keeps its tick when they change: it deletes only what comes back by
+itself, and an update of the definitions would otherwise untick harmless boxes for no reason a person could
+see. An item of the page that does nothing yet has the mark `nothing`; `OWN_CODE` in `page.rs` ends
+that on the day our own code does its job.
+
+What isn't used stays in the file: another word, an id of a newer version, an application that
+isn't on this PC. When the list itself can't be used, the bar above the page says so:
+
+- **An earlier copy of the settings is in use** (the file is damaged or gone): it may have ticks the
+  person has taken away since. Only what it has as unticked counts, and its ticks aren't saved again.
+  A safe box unticked since that copy may be ticked again: it deletes only what comes back by itself.
+- **More than 20,000 ids**: no list of ours. It isn't used and stays in the file; ticks set in that
+  run aren't kept.
+- **No list at all** (`null`, a text): only the ticks are lost, not the other settings.
+
+A copy started as administrator never uses the person's ticks (`carry.rs`): they decide what is
+cleaned. It has its own.
 
 Variables (`%LocalAppData%`, `%ProgramFiles%` with its two values on 64-bit Windows) expand
 through an environment map the caller fills for the account being cleaned, never from the
@@ -1018,10 +1106,15 @@ so instead.
 by the definitions. `analyze` takes them as an argument of their own, `OwnFolders`, which can't be
 made without the program's folder and has no default; a folder that isn't a full path, or that
 passes through a link that can't be followed, refuses the whole analysis (`NotProtected`) rather than
-leaving it unprotected, and the page shows which folder and why. The app hands over (`account.rs` `own_folders`) its program's folder, the
-data folder, the administrators' folders (the earlier ones too), the places used when the data
-folder can't be written, and the folder of a log that had to go elsewhere. What makes the comparison
-hold:
+leaving it unprotected, and the page shows which folder and why. The app hands over one list
+(`own_places.rs`), which the change engine takes too as the paths it never touches, checked again
+right before each file goes: the program's folder; the data folder, a portable copy's beside the
+program, and the fixed places in the profile that an installed copy uses; the administrators'
+folders (the earlier ones too); the change engine's folder for the person's own changes; the places
+used when the data folder can't be written; and the folder of a log that had to go elsewhere. A place
+that can't be told is an error, never a shorter list. When the names of the administrators' folders
+can't be read, the whole `%ProgramData%` is on the list. A second copy's folder somewhere else, such
+as a portable one's, isn't on it: nothing tells this copy where it is. What makes the comparison hold:
 
 - each own folder counts as it was given and by its real path. One that can't say its real path
   keeps its name under the real path of the nearest folder above it that can: it isn't there yet,

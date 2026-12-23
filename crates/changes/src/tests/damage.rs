@@ -134,6 +134,31 @@ fn what_a_power_cut_leaves_at_the_end_is_saved_and_taken_off() {
     }
 }
 
+/// A line far longer than what is read from the disk at a time: read whole, and one that was cut
+/// is still told from it.
+#[test]
+fn a_very_long_line_is_read_whole() {
+    let env = three_held();
+    let title = "long ".repeat(20_000);
+    let mut engine = env.open();
+    env.fake.put_file(&p(r"D:\Junk\d.tmp"), 5);
+    let preview = engine.preview(&title, vec![Change::remove(p(r"D:\Junk\d.tmp"))]);
+    engine.run(&preview, &mut yes).expect("batch runs");
+    drop(engine);
+    let batch = env
+        .open()
+        .batch(2)
+        .map(|b| (b.title.clone(), b.steps.len()));
+    assert_eq!(batch, Some((title.clone(), 1)));
+    let good = bytes(&env);
+    let long = lines(&env).into_iter().find(|l| l.len() > title.len());
+    let part = &long.expect("the long line")[..50_000];
+    write(&env, &[&good[..], part].concat());
+    drop(env.open());
+    assert_eq!(bytes(&env), good);
+    assert_eq!(saved(&env), vec![part.to_vec()]);
+}
+
 /// A power cut can leave a file of the right size that holds only zeros, or zeros from some place
 /// to its end. Nothing tells what stood there, finished lines too, so it is damage: never an empty
 /// journal, and never one that ends there.

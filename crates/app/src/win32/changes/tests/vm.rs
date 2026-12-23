@@ -238,7 +238,8 @@ fn vm_the_engine_folder_in_program_data_is_made_for_administrators_only() {
         assert!(rule.starts_with("O:BA"), "{}: {rule}", made.display());
         let dacl = &rule[rule.find("D:").unwrap()..];
         assert!(
-            dacl.starts_with("D:P") && dacl.ends_with("(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"),
+            dacl.starts_with("D:P")
+                && dacl.ends_with("(A;OICI;RC;;;OW)(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"),
             "{}: {rule}",
             made.display()
         );
@@ -489,8 +490,11 @@ fn vm_a_batch_in_the_real_places_round_trips_exactly() {
     }
     for (item, s) in &copies {
         let aces: Vec<&str> = s[s.find("D:").unwrap()..].split('(').skip(1).collect();
-        let admins_only =
-            |a: &&str| a.starts_with("A;ID;") && (a.ends_with(";;;BA)") || a.ends_with(";;;SY)"));
+        // The owner's own line gives less than an owner has without it: reading the rule only.
+        let admins_only = |a: &&str| {
+            *a == "A;ID;RC;;;OW)"
+                || (a.starts_with("A;ID;") && (a.ends_with(";;;BA)") || a.ends_with(";;;SY)")))
+        };
         assert!(
             !aces.is_empty() && aces.iter().all(admins_only),
             "{}: {s}",

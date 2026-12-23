@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.0-pre.1"
 edition = "2024"
 rust-version = "1.98"
 license = "GPL-3.0-or-later"
@@ -29,6 +29,8 @@ mcl-cleaners = { path = "crates/cleaners" }
 mcl-changes = { path = "crates/changes" }
 # The Debloat section: the Store apps, their groups and totals (#30, #143).
 mcl-debloat = { path = "crates/debloat" }
+# The Registry section: what counts as left behind, and why (#20).
+mcl-registry = { path = "crates/registry" }
 
 # Atomic file writes (ipc.json, later the settings), the same storytold craft-libs commit as
 # Mister Download Manager uses.
