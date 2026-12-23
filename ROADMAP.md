@@ -178,7 +178,11 @@ Phase E, the classic cleaner's features done properly:
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze
   - 📋 A user's own `winapp2.ini` beside the program, or one chosen in Options, over the built-in one
   - 📋 The built-in Winapp2.ini updated from the Winapp2 project between releases, checked before use
-- 📋 Registry: low-risk checks with a backup before every fix ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
+- 🔄 Registry: low-risk checks with a backup before every fix ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
+  - ✅ The rules of the first six checks (Missing Shared DLLs, Unused File Extensions, Applications, Application Paths, Run At Startup, MUI Cache), tried on a made-up PC; the page doesn't use them yet
+  - 📋 The scan and its list, each entry with why it is there, and Save to text file
+  - 📋 Fixing the account's own entries: a backup file, one by one or all at once, and Undo
+  - 📋 Fixing what is everyone's on the PC, with one question for administrator rights
 - 📋 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
 - 🔄 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
   - ✅ The Windows tab as a list that only reads: the Run keys and the Startup folders, on or off by Windows' own record, each program's icon, publisher and command, in the table the next program lists share
