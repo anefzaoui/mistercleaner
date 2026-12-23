@@ -4,10 +4,10 @@
 use super::*;
 use crate::engine::CHUNK;
 use crate::fake::{Op, PLAIN_SDDL, SID};
-use crate::journal::{FORMAT, Found, Record};
+use crate::journal::{Found, JournalError, Record};
 use crate::{
-    BatchKind, ErrorKind, Exclusions, HELD_SECURITY, Left, Outcome, RegValue, RunProgress, Status,
-    UndoError, UndoOptions,
+    BatchKind, EngineError, ErrorKind, Exclusions, HELD_SECURITY, Left, Outcome, RegValue,
+    RunProgress, Status, UndoError, UndoOptions,
 };
 use std::time::Duration;
 
@@ -924,31 +924,27 @@ fn a_file_with_another_name_keeps_its_rights() {
 
 // ---- The journal's format ----
 
-/// An older journal opens, its batches are nobody's in particular, and it is marked with today's
-/// format before anything new is written to it: an older Mister Cleaner then leaves it alone.
+/// No released Mister Cleaner wrote an older format: it isn't read, and stays as it is.
 #[test]
-fn an_older_journal_opens_and_is_marked_with_todays_format() {
+fn a_journal_of_an_unreleased_format_isnt_read() {
     let env = Env::new();
     let dir = env.dir();
-    std::fs::create_dir_all(dir.join(crate::HOLDING).join("b1")).expect("folder");
-    let old = concat!(
-        r#"{"t":"header","format":1}"#,
-        "\n",
-        r#"{"t":"batch","batch":1,"time":5,"title":"Old","changes":0}"#,
-        "\n",
-        r#"{"t":"end","batch":1,"time":6,"outcome":"complete"}"#,
-        "\n"
-    );
-    std::fs::write(dir.join(crate::journal::FILE), old).expect("journal");
-    let engine = env.open();
-    let batch = engine.batch(1).expect("batch");
-    assert_eq!(
-        (batch.kind, batch.account.as_deref(), batch.title.as_str()),
-        (BatchKind::Other, None, "Old")
-    );
-    drop(engine);
-    let records = env.journal();
-    assert_eq!(FORMAT, 2);
-    assert_eq!(records[0], Record::Header { format: FORMAT });
-    assert_eq!(records.len(), 3);
+    std::fs::create_dir_all(&dir).expect("folder");
+    for format in [1, 2] {
+        let old = format!("{{\"t\":\"header\",\"format\":{format}}}\n");
+        let path = dir.join(crate::journal::FILE);
+        std::fs::write(&path, &old).expect("journal");
+        for damaged in [false, true] {
+            let opened = match damaged {
+                false => Engine::open(env.fake.clone(), env.config()),
+                true => Engine::open_damaged(env.fake.clone(), env.config()),
+            };
+            match opened {
+                Err(EngineError::Journal(JournalError::OldFormat(n))) => assert_eq!(n, format),
+                Err(e) => panic!("{e}"),
+                Ok(_) => panic!("format {format} opened"),
+            }
+            assert_eq!(std::fs::read_to_string(&path).expect("journal"), old);
+        }
+    }
 }

@@ -227,6 +227,9 @@ pub trait Handler: Send + Sync {
     fn create_minidump_file(&self) -> io::Result<(File, PathBuf)>;
     /// The dump asked for was written to the file (or failed: why).
     fn on_minidump_created(&self, result: Result<(File, PathBuf), String>) -> LoopAction;
+    /// The dump about to be told of was written without the crash's own record, which couldn't be
+    /// read in the app's memory; `thread` asked for the dump.
+    fn on_exception_unreadable(&self, _thread: u32) {}
     /// One of the app's messages.
     fn on_message(&self, kind: u32, buffer: Vec<u8>);
     /// A connection proved itself; `clients` are open now.
@@ -622,7 +625,10 @@ fn dump(body: &[u8], shared: &Shared, stream: &TcpStream) -> LoopAction {
             tracing::warn!("crash monitor: the failed dump's file stays: {e}");
         }
     }
-    handler.on_minidump_created(written.map(|file| (file, path)))
+    if let Ok((_, false)) = written {
+        handler.on_exception_unreadable(req.thread_id);
+    }
+    handler.on_minidump_created(written.map(|(file, _)| (file, path)))
 }
 
 /// Whether a dump failed only because the app changed while it was read: worth another try.
@@ -709,38 +715,42 @@ fn tried(
 /// app waits for the answer, so they stay valid meanwhile), as with minidumper's own requests.
 /// minidump-writer opens the app's process by its id for each try: `app` holds that process open
 /// all along, so the id leads to it and to no other, even once it has ended. Tried again when the
-/// app changed while it was read ([`tried`]), unless the app has left `stream` or its exception
-/// can't be read.
+/// app changed while it was read ([`tried`]), unless the app has left `stream`. An exception that
+/// can't be read fails the whole dump every time: it is then left out, as every thread's stack is
+/// worth having without it. Returns the file, and whether the exception is in it as asked.
 fn write_dump(
     req: &DumpRequest,
     app: &OwnedHandle,
     stream: &TcpStream,
     file: File,
-) -> Result<File, String> {
+) -> Result<(File, bool), String> {
     use minidump_writer::errors::Error;
     use minidump_writer::minidump_writer::MinidumpWriter;
-    let context = crash_handler::CrashContext {
-        exception_pointers: req.exception_pointers as usize as *const _,
+    let exception = std::cell::Cell::new(req.exception_pointers);
+    let context = || crash_handler::CrashContext {
+        exception_pointers: exception.get() as usize as *const _,
         process_id: req.process_id,
         thread_id: req.thread_id,
         exception_code: req.exception_code,
     };
     let once = |file: &mut File| {
-        MinidumpWriter::dump_crash_context(&context, None, file).map_err(|e| match e {
+        MinidumpWriter::dump_crash_context(&context(), None, file).map_err(|e| match e {
             // Windows' own error, its code kept for `transient`.
             Error::Io(e) => e,
             other => io::Error::other(format!("{other:#}")),
         })
     };
-    tried(file, once, |e| {
+    let file = tried(file, once, |e| {
         if !open(stream) {
-            Some("the app is gone")
-        } else if partial_copy(e) && !exception_readable(app, req.exception_pointers) {
-            Some("the crash's own record can't be read in the app's memory")
-        } else {
-            None
+            return Some("the app is gone");
         }
-    })
+        if partial_copy(e) && !exception_readable(app, exception.get()) {
+            tracing::warn!("crash monitor: the crash's own record can't be read: left out");
+            exception.set(0);
+        }
+        None
+    })?;
+    Ok((file, exception.get() == req.exception_pointers))
 }
 
 /// Whether the other side still has `stream` open. Nothing is taken from it.
