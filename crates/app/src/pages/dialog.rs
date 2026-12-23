@@ -476,16 +476,17 @@ mod tests {
                 // Each paragraph is a node in the box: older Windows has no description.
                 let mut inside = boxes[0].children().to_vec();
                 let mut at = 0;
+                let mut said = Vec::new();
+                // In the order a reader goes through them: the tree's own list has none.
                 while let Some(id) = inside.get(at).copied() {
                     at += 1;
                     let node = tree.nodes.iter().find(|(i, _)| *i == id);
-                    inside.extend(node.expect("a child's node").1.children());
+                    let node = &node.expect("a child's node").1;
+                    inside.extend(node.children());
+                    if node.role() == Role::Label {
+                        said.extend(node.value());
+                    }
                 }
-                let said = tree.nodes.iter().filter(|(id, _)| inside.contains(id));
-                let said: Vec<_> = said
-                    .filter(|(_, n)| n.role() == Role::Label)
-                    .filter_map(|(_, n)| n.value())
-                    .collect();
                 assert_eq!(said, ["One.", "Two."]);
                 let focus = tree.nodes.iter().find(|(i, _)| *i == tree.focus);
                 let name = focus.and_then(|(_, n)| n.label()).unwrap_or_default();
