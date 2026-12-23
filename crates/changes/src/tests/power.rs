@@ -167,6 +167,39 @@ fn a_removed_key_is_gone_from_the_disk_before_it_says_so() {
     assert!(env.fake.key_exists(&app().child("Sub")));
 }
 
+/// The program dies right after the removal, its next start finds the key gone; then the power goes.
+#[test]
+fn a_removal_the_next_start_settles_is_on_the_disk_before_it_says_so() {
+    let env = with_key();
+    let before = env.fake.snapshot();
+    let engine = env.open();
+    let preview = engine.preview("Test", vec![Change::DeleteKey { key: app() }]);
+    env.fake.crash_before(Op::FlushKey);
+    run_crashing(engine, &preview);
+    let (engine, recovery) = env.reopen();
+    assert_eq!(recovery.found, vec![(1, 1, Found::Applied)]);
+    drop(engine);
+    env.fake.power_cut();
+    assert!(!env.fake.key_exists(&app()), "back behind a \"done\"");
+    env.open()
+        .undo_change(1, 1, UndoOptions::default())
+        .expect("undone");
+    assert_eq!(env.fake.snapshot(), before);
+    // A flush that fails there changes nothing: the key is gone, and its undo works.
+    let engine = env.open();
+    let preview = engine.preview("Test", vec![Change::DeleteKey { key: app() }]);
+    env.fake.crash_before(Op::FlushKey);
+    run_crashing(engine, &preview);
+    env.fake
+        .fail(Op::FlushKey, 0, SysError::new(ErrorKind::Other, "no"));
+    let (mut engine, recovery) = env.reopen();
+    assert_eq!(recovery.found, vec![(2, 1, Found::Applied)]);
+    engine
+        .undo_change(2, 1, UndoOptions::default())
+        .expect("undone");
+    assert_eq!(env.fake.snapshot(), before);
+}
+
 /// A key that isn't removed after all needs no saved copy, and no purge would find it.
 #[test]
 fn a_key_left_as_it_is_leaves_no_saved_copy() {
