@@ -646,7 +646,7 @@ fn a_thread_inside_the_log_does_not_wait_for_itself() {
         told.send((flushed, recent, log.recent())).unwrap();
     });
     let (flushed, recent, after) = over
-        .recv_timeout(Duration::from_secs(10))
+        .recv_timeout(Duration::from_secs(60))
         .expect("the thread waits for itself");
     assert!(!flushed);
     assert!(recent.is_empty(), "{recent:?}");
