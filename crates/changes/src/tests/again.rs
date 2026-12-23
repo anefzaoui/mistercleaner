@@ -321,3 +321,57 @@ fn what_is_written_into_a_key_as_it_goes_stays() {
         );
     }
 }
+
+/// A folder that is held, that a program put a file in meanwhile, and that can't go back because the
+/// folder above it was replaced: it is held with the program's file, so the journal has to say so.
+#[test]
+fn a_folder_that_cant_go_back_is_never_dropped_from_the_journal() {
+    let env = Env::new();
+    let (above, folder) = (p(r"D:\App"), p(r"D:\App\Cache"));
+    env.fake.put_dir(&above);
+    env.fake.put_dir(&folder);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", vec![Change::remove_empty_folder(folder.clone())]);
+    let theirs = folder.join("new.txt");
+    let file = theirs.clone();
+    env.fake
+        .before_op(Op::Move, 0, move |f| f.put_file(&file, 5));
+    env.fake.after_op(Op::Move, 0, move |f| {
+        assert!(f.take_away(&above));
+        f.put_dir(&above);
+    });
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert!(!exists(&env, &theirs));
+    assert!(
+        matches!(report.outcome, crate::Outcome::Halted { at: 1, .. }),
+        "{report:?}"
+    );
+    let status = engine.batch(1).expect("batch").steps[&1].status.clone();
+    assert_eq!(status, Status::Failed { partial: true });
+    assert!(engine.stray_items().is_empty());
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{undo:?}");
+    assert!(exists(&env, &theirs));
+}
+
+/// A removal that failed in the middle, and its key written into before the undo.
+#[test]
+fn a_key_half_removed_by_a_failure_and_written_into_since_is_asked_about() {
+    let env = Env::new();
+    let key = hkcu(r"Software\Half");
+    env.fake.put_value(&key, "v", RegValue::dword(1));
+    env.fake
+        .put_value(&key.child("sub"), "x", RegValue::dword(1));
+    let mut engine = env.open();
+    env.fake.fail_key_delete_partway();
+    run(&mut engine, vec![Change::DeleteKey { key: key.clone() }]);
+    let status = engine.batch(1).expect("batch").steps[&1].status.clone();
+    assert_eq!(status, Status::Failed { partial: true });
+    env.fake.put_value(&key, "v", RegValue::dword(NINE));
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(
+        matches!(undo.failed[..], [(1, 1, UndoError::Drifted(_))]),
+        "{undo:?}"
+    );
+    assert_eq!(env.fake.value(&key, "v"), Some(RegValue::dword(NINE)));
+}

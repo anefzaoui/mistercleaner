@@ -513,6 +513,20 @@ pub(crate) mod room {
     }
 }
 
+/// Why a journal wasn't rewritten.
+#[derive(Debug)]
+pub(crate) struct NotRewritten {
+    pub(crate) error: io::Error,
+    /// The old journal is in its place and open, as if nothing had been tried.
+    pub(crate) whole: bool,
+}
+
+impl From<NotRewritten> for JournalError {
+    fn from(e: NotRewritten) -> JournalError {
+        JournalError::Io(e.error)
+    }
+}
+
 impl Journal {
     /// Opens (or starts) the journal in `dir`, what a cut write left at its end still on it (until
     /// [`Journal::take_off_cut`]), and gives each of its records to `each`, in order, as it reads it: they
@@ -650,8 +664,28 @@ impl Journal {
 
     /// Replaces the journal with these records: written whole and flushed beside it, then put in
     /// its place with one rename. A crash before the rename leaves the old journal; after, the
-    /// new one.
-    pub(crate) fn rewrite(&mut self, records: &[Record]) -> io::Result<()> {
+    /// new one. An error says whether the old journal is still the one in use.
+    pub(crate) fn rewrite(&mut self, records: &[Record]) -> Result<(), NotRewritten> {
+        let file = self
+            .written_beside(records)
+            .map_err(|error| NotRewritten { error, whole: true })?;
+        // The old journal's handle goes first; the new file is appended to from here on.
+        self.file = file;
+        self.next = records.len() as u64 + 1;
+        let new = self.path.with_file_name(NEW);
+        // Its new name is on the disk too before anything counts on it.
+        fs::rename(&new, &self.path)
+            .and_then(|()| self.file.sync_all())
+            .map_err(|error| NotRewritten {
+                error,
+                whole: false,
+            })?;
+        flushed();
+        Ok(())
+    }
+
+    /// The new journal, written and flushed beside the old one, which nothing of this touches.
+    fn written_beside(&self, records: &[Record]) -> io::Result<File> {
         let new = self.path.with_file_name(NEW);
         let lines = to_lines(1, records)?;
         {
@@ -667,14 +701,7 @@ impl Journal {
                 return Err(e);
             }
         }
-        // The old journal's handle goes first; the new file is appended to from here on.
-        self.file = OpenOptions::new().append(true).open(&new)?;
-        self.next = records.len() as u64 + 1;
-        fs::rename(&new, &self.path)?;
-        // Its new name is on the disk too before anything counts on it.
-        self.file.sync_all()?;
-        flushed();
-        Ok(())
+        OpenOptions::new().append(true).open(&new)
     }
 
     /// Appends records in one write and flushes them to the disk. On a full drive what a cut write left

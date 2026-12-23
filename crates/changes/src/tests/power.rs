@@ -336,3 +336,30 @@ fn a_move_no_line_was_written_after_is_taken_back() {
         assert_eq!(status(&env.open()), Status::Failed { partial: false });
     }
 }
+
+/// A removal that can't be put on the disk stays, and so does the rest of its set.
+#[test]
+fn a_set_with_a_removal_not_on_the_disk_stays_whole() {
+    let env = with_key();
+    let file = p(r"D:\Junk\a.tmp");
+    env.fake.put_file(&file, 5);
+    let mut engine = env.open();
+    let changes = vec![
+        Change::DeleteValue {
+            key: app(),
+            name: "top".to_owned(),
+        },
+        Change::remove(file.clone()),
+    ];
+    let preview = engine.preview("Test", changes).together(1, 2);
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1, 2], "{report:?}");
+    let no = SysError::new(ErrorKind::Other, "the disk said no");
+    env.fake.fail(Op::FlushKey, 0, no);
+    let freed = engine.purge_batch(1).expect("purge");
+    assert!(freed.purged.is_empty(), "{freed:?}");
+    assert_eq!(freed.kept, vec![(1, 2)]);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{undo:?}");
+    assert!(exists(&env, &file));
+}

@@ -485,6 +485,9 @@ What "for good" doesn't reach:
 - the disk itself: a deleted file's content stays on it until Windows writes something there.
 
 Changes with nothing to delete (a service, a task, an app) are reported as kept, never passed over.
+**Never by age yet:** `Engine::purge` goes by the clock alone, and a clock that stood in the past and is put
+right would end the undo of a clean made a minute ago. Nothing calls it. A caller has to count the days
+that the app has really seen pass; until there is one, room is made only when the person asks for it.
 The files of one set go whole or not at all: their lines reach the disk in one write, one of them
 that isn't settled keeps all, and when a cut leaves only the first lines, the next start deletes the
 rest too.
