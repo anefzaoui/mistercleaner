@@ -79,3 +79,40 @@ impl Pc for ThisRegistry {
         place::program(line, &ThisPc)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcl_registry::{Check, scan};
+
+    /// The scan of the machine it runs on, a line per check and per issue: compared with what was
+    /// put there (tools outside this repository plant it). Without the switch it reads nothing.
+    #[test]
+    #[ignore = "scans the machine's real registry: run in a test machine"]
+    fn vm_the_real_scan() {
+        let real = std::env::var("MCL_REGISTRY_REAL").is_ok_and(|v| v == "1");
+        assert!(real, "only in a test machine, with MCL_REGISTRY_REAL=1");
+        let start = std::time::Instant::now();
+        let mut entries = Vec::new();
+        let report = scan(&ThisRegistry, &Check::ALL, &mut |p| {
+            if p.done == p.of {
+                entries.push((p.check, p.of));
+            }
+            true
+        });
+        for (check, of) in &entries {
+            println!("CHECK\t{check:?}\t{of}");
+        }
+        for f in &report.findings {
+            let doubt = f.doubt.map_or("ticked".into(), |d| format!("{d:?}"));
+            let key = f.entry.key();
+            println!("ISSUE\t{:?}\t{doubt}\t{key}\t{:?}", f.check, f.data);
+        }
+        for key in &report.unread {
+            println!("UNREAD\t{key}");
+        }
+        println!("REST\t{}\t{}", report.odd, report.cut.len());
+        println!("TOOK\t{} ms", start.elapsed().as_millis());
+        assert_eq!(entries.len(), Check::ALL.len());
+    }
+}
