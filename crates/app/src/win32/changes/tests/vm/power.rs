@@ -250,6 +250,19 @@ fn vm_works_until_the_power_goes() {
         "rewritten" => (0..3).map(clean).collect(),
         other => panic!("{other} isn't a kind"),
     };
+    let journal = config().dir.join("journal.jsonl");
+    let size = || std::fs::metadata(&journal).expect("the journal").len();
+    let mut dropped = 0;
+    if kind == "rewritten" {
+        // What a rewrite must not lose. Of another kind, so the clearing below leaves it alone.
+        say(&mut log, "round 0: standing");
+        let kept = (3..253).map(clean).collect();
+        let preview = engine.preview("Kept", kept).made_by(BatchKind::Tweak);
+        let report = engine.run(&preview, &mut yes).expect("batch runs");
+        assert!(report.done.len() > 200, "{report:?}");
+        let batch = report.batch.expect("a batch");
+        say(&mut log, &format!("  batch {batch} made"));
+    }
     for round in 1.. {
         say(&mut log, &format!("round {round}: clean"));
         let preview = engine.preview("Test", changes.clone());
@@ -268,6 +281,16 @@ fn vm_works_until_the_power_goes() {
         if kind == "keys" {
             say(&mut log, &format!("round {round}: rest"));
             std::thread::sleep(REST);
+        }
+        if kind == "rewritten" {
+            // A clean put back leaves the journal only once its empty folder is gone: the end of its
+            // days does that.
+            say(&mut log, &format!("round {round}: clearing"));
+            // A day more, so a clock set back after the start doesn't matter. All of it is back:
+            // nothing may be left to delete.
+            let until = std::time::SystemTime::now() + std::time::Duration::from_secs(24 * 3600);
+            let cleared = engine.purge(BatchKind::Other, until).expect("purge");
+            assert!(cleared.purged.is_empty(), "{cleared:?}");
         }
         // The newest batch stays: from the second round on, one is dropped.
         if kind == "rewritten" || round % 20 == 0 {
