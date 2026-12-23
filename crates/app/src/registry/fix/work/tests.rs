@@ -192,11 +192,11 @@ fn a_fix_and_its_undo_leave_the_registry_as_it_was() {
     assert_eq!(fixed.became, vec![Became::Fixed; order.entries().len()]);
     assert_eq!(fixed.ended, None);
     assert!(!w.started("One") && !w.fake.key_exists(&boat));
-    let back = undo(&mut engine, fixed.run, None);
+    let back = undo(&mut engine, &w, fixed.run, None);
     assert_eq!((back.back, back.out), (order.entries().len(), vec![]));
     assert_eq!(w.fake.snapshot(), before);
     // Once more: nothing is left to put back, and nothing is said to be.
-    assert_eq!(undo(&mut engine, fixed.run, None), PutBack::default());
+    assert_eq!(undo(&mut engine, &w, fixed.run, None), PutBack::default());
 }
 
 /// The program of the second entry is there again when it is judged, after the preview was made.
@@ -277,7 +277,7 @@ fn after_a_refused_entry_the_rest_goes_on() {
     wanted[1] = Became::Left(Why::Refused);
     assert_eq!((fixed.became, fixed.ended), (wanted, None));
     assert_eq!(batches_of(&engine, fixed.run).len(), 2);
-    assert_eq!(undo(&mut engine, fixed.run, None).back, 3);
+    assert_eq!(undo(&mut engine, &w, fixed.run, None).back, 3);
     assert_eq!(w.fake.snapshot(), before);
 }
 
@@ -297,7 +297,7 @@ fn a_key_that_went_partly_is_said_so_and_comes_back() {
     assert_eq!(fixed.became, vec![Became::Partly]);
     assert!(fixed.can_undo());
     assert_ne!(w.fake.snapshot(), before);
-    assert_eq!(undo(&mut engine, fixed.run, None).out, vec![]);
+    assert_eq!(undo(&mut engine, &w, fixed.run, None).out, vec![]);
     assert_eq!(w.fake.snapshot(), before);
 }
 
@@ -412,10 +412,10 @@ fn the_undo_of_a_run_is_that_of_all_its_batches() {
     let fixed = w.fix(&mut engine, &order);
     let batches = batches_of(&engine, fixed.run);
     assert_eq!(batches.len(), 3, "{batches:?}");
-    let one = undo(&mut engine, fixed.run, Some(&[2]));
+    let one = undo(&mut engine, &w, fixed.run, Some(&[2]));
     assert_eq!((one.back, one.out), (1, vec![]));
     w.fake.put_value(&run_key(), "Five", RegValue::sz("new"));
-    let all = undo(&mut engine, fixed.run, None);
+    let all = undo(&mut engine, &w, fixed.run, None);
     assert_eq!(all.back, 3);
     let name = format!("{}, Five", run_key());
     assert_eq!(all.out, vec![(name, StaysOut::InPlace)]);
@@ -433,7 +433,7 @@ fn a_fix_has_a_number_of_its_own() {
         runs.push(w.fix(&mut engine, &w.order(&[Check::Startup])).run);
     }
     assert_ne!(runs[0], runs[1]);
-    undo(&mut engine, runs[0], None);
+    undo(&mut engine, &w, runs[0], None);
     assert!(w.started("One") && !w.started("Two"));
 }
 
@@ -473,7 +473,7 @@ fn past_fixes_are_told_from_the_journal() {
     assert_eq!(files.len(), 3);
     let key = files.iter().position(|f| f.value.is_none()).unwrap();
     assert_eq!(files[key].path, boat.to_string());
-    let back = undo(&mut engine, second.run, Some(&[key]));
+    let back = undo(&mut engine, &w, second.run, Some(&[key]));
     assert_eq!((back.back, back.out), (1, vec![]));
     assert!(w.fake.key_exists(&boat));
     assert_eq!(entries(&engine, second.run)[key].fate, Fate::Back);
@@ -481,8 +481,11 @@ fn past_fixes_are_told_from_the_journal() {
         registry: 2,
         ..Held::default()
     };
-    assert_eq!(past(&engine, &moment)[0].state, PastState::PartlyUndone(held));
-    undo(&mut engine, second.run, None);
+    assert_eq!(
+        past(&engine, &moment)[0].state,
+        PastState::PartlyUndone(held)
+    );
+    undo(&mut engine, &w, second.run, None);
     assert_eq!(past(&engine, &moment)[0].state, PastState::Undone);
 }
 
@@ -495,9 +498,200 @@ fn a_later_fix_of_the_same_entry_is_undone_first() {
         w.start("One");
         w.fix(&mut engine, &w.order(&[Check::Startup])).run
     });
-    let first = undo(&mut engine, runs[0], None);
+    let first = undo(&mut engine, &w, runs[0], None);
     assert_eq!(first.back, 0);
-    assert_eq!(first.out, vec![(format!("{}, One", run_key()), StaysOut::Later)]);
+    assert_eq!(
+        first.out,
+        vec![(format!("{}, One", run_key()), StaysOut::Later)]
+    );
     assert!(!w.started("One"));
-    assert_eq!(undo(&mut engine, runs[1], None).back, 1);
+    assert_eq!(undo(&mut engine, &w, runs[1], None).back, 1);
+}
+
+/// A program with something in two keys of its own, fixed; the registry before, and the fix.
+fn boat_fixed(w: &World, engine: &mut Engine<FakeSystem>) -> (RegKey, String, u64) {
+    let boat = w.program("Boat");
+    for part in ["A", "B"] {
+        w.fake.put_value(&boat.child(part), "x", RegValue::dword(1));
+    }
+    let before = w.fake.snapshot();
+    let fixed = w.fix(engine, &w.order(&[Check::Applications]));
+    assert_eq!(fixed.became, [Became::Fixed]);
+    (boat, before, fixed.run)
+}
+
+/// The first try writes only a part of the key. The next one gives it the rest, also after a
+/// restart, for one entry and for the whole fix.
+#[test]
+fn an_undo_that_stopped_in_the_middle_of_a_key_is_gone_on_with() {
+    for only in [None, Some(&[0][..])] {
+        let w = World::new();
+        let mut engine = w.open();
+        let (boat, before, run) = boat_fixed(&w, &mut engine);
+        w.fake.fail_import_partway();
+        let first = undo(&mut engine, &w, run, only);
+        let partly = vec![(boat.to_string(), StaysOut::Partly)];
+        assert_eq!((first.back, first.out), (0, partly));
+        assert!(w.fake.key_exists(&boat) && w.fake.snapshot() != before);
+        drop(engine);
+        let mut engine = w.open();
+        let second = undo(&mut engine, &w, run, only);
+        assert_eq!((second.back, second.out), (1, vec![]));
+        assert_eq!(w.fake.snapshot(), before);
+        assert_eq!(past(&engine, &moment)[0].state, PastState::Undone);
+    }
+}
+
+/// The same, but another program wrote in that part since, a value or a key: it stays as it is.
+#[test]
+fn a_part_with_something_newer_in_it_is_left() {
+    let newer: [fn(&World, &RegKey); 4] = [
+        |w, boat| w.fake.put_value(boat, "New", RegValue::dword(9)),
+        |w, boat| w.fake.put_value(boat, "DisplayName", RegValue::sz("Newer")),
+        |w, boat| w.fake.ensure_key(&boat.child("New")),
+        |w, boat| {
+            let below = boat.child("A");
+            w.fake.put_value(&below, "x", RegValue::dword(9));
+        },
+    ];
+    for (n, newer) in newer.iter().enumerate() {
+        let w = World::new();
+        let mut engine = w.open();
+        let (boat, _, run) = boat_fixed(&w, &mut engine);
+        w.fake.fail_import_partway();
+        undo(&mut engine, &w, run, None);
+        newer(&w, &boat);
+        let there = w.fake.snapshot();
+        let back = undo(&mut engine, &w, run, None);
+        let mixed = vec![(boat.to_string(), StaysOut::Mixed)];
+        assert_eq!((back.back, back.out), (0, mixed), "{n}");
+        assert_eq!(w.fake.snapshot(), there, "{n}");
+    }
+}
+
+/// The program ended in the middle of a key's removal: what is left gets the rest back.
+#[test]
+fn a_key_whose_removal_was_cut_off_comes_back() {
+    let w = World::new();
+    let boat = w.program("Boat");
+    for part in ["A", "B"] {
+        w.fake.put_value(&boat.child(part), "x", RegValue::dword(1));
+    }
+    let before = w.fake.snapshot();
+    let order = w.order(&[Check::Applications]);
+    let mut engine = w.open();
+    w.fake.crash_key_delete_partway();
+    let cut = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.fix(&mut engine, &order)));
+    assert!(cut.is_err());
+    drop(engine);
+    assert_ne!(w.fake.snapshot(), before);
+    let mut engine = w.open();
+    let run = past(&engine, &moment)[0].clean;
+    let back = undo(&mut engine, &w, run, None);
+    assert_eq!((back.back, back.out), (1, vec![]));
+    assert_eq!(w.fake.snapshot(), before);
+}
+
+/// Another program makes the key right before the undo does: that one stays, by name.
+#[test]
+fn a_key_made_at_the_last_moment_stays() {
+    let w = World::new();
+    let mut engine = w.open();
+    let (boat, _, run) = boat_fixed(&w, &mut engine);
+    let theirs = boat.clone();
+    w.fake.before_op(Op::ImportKey, 0, move |fake| {
+        fake.put_value(&theirs, "New", RegValue::dword(9));
+    });
+    let back = undo(&mut engine, &w, run, None);
+    let taken = vec![(boat.to_string(), StaysOut::InPlace)];
+    assert_eq!((back.back, back.out), (0, taken));
+    let tree = w.fake.export(&boat).unwrap();
+    assert_eq!((tree.values.len(), tree.subkeys.len()), (1, 0));
+}
+
+/// The kept copy of a key is gone, by another program or because it was deleted for good.
+#[test]
+fn without_its_copy_a_key_stays_out() {
+    for for_good in [false, true] {
+        let w = World::new();
+        let mut engine = w.open();
+        let (boat, _, run) = boat_fixed(&w, &mut engine);
+        let (batch, step) = steps_of(&engine, run)[0];
+        let copy = engine
+            .holding_dir()
+            .join(step.step.holding.as_ref().unwrap());
+        assert!(copy.is_file());
+        if for_good {
+            engine.purge_batch(batch).unwrap();
+            assert_eq!(entries(&engine, run)[0].fate, Fate::Deleted);
+        } else {
+            std::fs::remove_file(copy).unwrap();
+        }
+        let back = undo(&mut engine, &w, run, Some(&[0]));
+        let gone = vec![(boat.to_string(), StaysOut::NoCopy)];
+        assert_eq!((back.back, back.out), (0, gone), "for good: {for_good}");
+        assert!(!w.fake.key_exists(&boat));
+    }
+}
+
+#[test]
+fn another_accounts_fix_stays_out() {
+    let w = World::new();
+    w.start("One");
+    let mut engine = w.open();
+    let run = w.fix(&mut engine, &w.order(&[Check::Startup])).run;
+    drop(engine);
+    w.fake
+        .run_as("S-1-5-21-1111111111-2222222222-3333333333-1002");
+    let mut engine = w.open();
+    let before = w.fake.snapshot();
+    let back = undo(&mut engine, &w, run, None);
+    let theirs = vec![(format!("{}, One", run_key()), StaysOut::OtherAccount)];
+    assert_eq!((back.back, back.out), (0, theirs));
+    assert_eq!(w.fake.snapshot(), before);
+}
+
+/// Another program changes the value right before Windows is asked to remove it, and Windows
+/// refuses: the value is still there, so it isn't said to be gone.
+#[test]
+fn a_value_that_is_still_there_isnt_said_to_be_gone() {
+    let w = World::new();
+    w.start("One");
+    let order = w.order(&[Check::Startup]);
+    w.fake.before_op(Op::DeleteValue, 0, |fake| {
+        fake.put_value(&run_key(), "One", RegValue::sz("newer"));
+    });
+    let denied = SysError::new(ErrorKind::AccessDenied, "denied").with_code(5);
+    w.fake.fail(Op::DeleteValue, 0, denied);
+    let fixed = w.fix(&mut w.open(), &order);
+    assert_eq!(fixed.became, [Became::Left(Why::Changed)]);
+    assert!(w.started("One"));
+}
+
+/// The value is another one when the preview is made, and the listed one again when it is judged:
+/// what the engine would hold it to isn't what was listed.
+#[test]
+fn a_preview_of_another_value_isnt_run() {
+    let w = World::new();
+    w.start("One");
+    let order = w.order(&[Check::Startup]);
+    w.fake.put_value(&run_key(), "One", RegValue::sz("newer"));
+    w.when_judged(|_, w| w.start("One"));
+    let mut engine = w.open();
+    let fixed = w.fix(&mut engine, &order);
+    assert_eq!(fixed.became, [Became::Left(Why::Changed)]);
+    assert_eq!(engine.batches().count(), 0);
+}
+
+/// A key with a part that can't be read can't be kept, so it stays.
+#[test]
+fn a_key_that_cant_be_read_whole_stays() {
+    let w = World::new();
+    let boat = w.program("Boat");
+    let order = w.order(&[Check::Applications]);
+    w.fake.unreadable_security(&boat);
+    let mut engine = w.open();
+    let fixed = w.fix(&mut engine, &order);
+    assert_eq!(fixed.became, [Became::Left(Why::Unread)]);
+    assert!(w.fake.key_exists(&boat));
 }

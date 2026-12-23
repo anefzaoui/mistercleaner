@@ -159,7 +159,11 @@ fn a_fix_of_the_real_registry_comes_back_exactly() {
         sys.reg_set_value(&root.child(key), name, &value).unwrap();
     };
     let sz = |text: String| RegValue::sz(&text);
-    put(&format!(r"{CV}\Run"), "Boat", sz(format!(r#""{gone}\a.exe" /x"#)));
+    put(
+        &format!(r"{CV}\Run"),
+        "Boat",
+        sz(format!(r#""{gone}\a.exe" /x"#)),
+    );
     let boat = format!(r"{CV}\Uninstall\Boat");
     put(&boat, "DisplayName", sz("Boat".into()));
     put(&boat, "UninstallString", sz(format!(r#""{gone}\un.exe""#)));
@@ -171,12 +175,20 @@ fn a_fix_of_the_real_registry_comes_back_exactly() {
     put(&boat, "", raw(3, &[]));
     put(&boat, "odd", raw(0x1234, &[1, 2, 3]));
     put(&boat, r"a\b", raw(7, &[65, 0, 0, 0, 0, 0]));
-    put(&format!(r"{boat}\Parts\[1]"), "n", RegValue::qword(u64::MAX));
+    put(
+        &format!(r"{boat}\Parts\[1]"),
+        "n",
+        RegValue::qword(u64::MAX),
+    );
     let cache = r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache";
     let shown = format!(r"{gone}\a.exe.FriendlyAppName");
     put(cache, &shown, sz("Größe 船".into()));
     // What stays beside them.
-    put(&format!(r"{CV}\Run"), "Kept", sz(r#""C:\Windows\explorer.exe""#.into()));
+    put(
+        &format!(r"{CV}\Run"),
+        "Kept",
+        sz(r#""C:\Windows\explorer.exe""#.into()),
+    );
 
     let report = scan(&Below(root.clone()), &Check::ALL, &mut |_| true);
     let own = report.findings.into_iter().map(|mut f| {
@@ -203,10 +215,13 @@ fn a_fix_of_the_real_registry_comes_back_exactly() {
     let mut engine = open(s.path()).unwrap();
     let past = work::past(&engine, &|_| Moment::default());
     assert_eq!((past.len(), past[0].registry), (1, 3));
-    assert_eq!(work::backup_of(&engine, fixed.run).as_deref(), Some("copy.reg"));
-    let one = work::undo(&mut engine, fixed.run, Some(&[0]));
+    assert_eq!(
+        work::backup_of(&engine, fixed.run).as_deref(),
+        Some("copy.reg")
+    );
+    let one = work::undo(&mut engine, &ThisRegistry, fixed.run, Some(&[0]));
     assert_eq!((one.back, one.out), (1, vec![]));
-    let rest = work::undo(&mut engine, fixed.run, None);
+    let rest = work::undo(&mut engine, &ThisRegistry, fixed.run, None);
     assert_eq!((rest.back, rest.out), (2, vec![]));
     assert_eq!(read(root), before);
     // The access rights too.
@@ -218,7 +233,7 @@ fn a_fix_of_the_real_registry_comes_back_exactly() {
     import(&file);
     assert_eq!(read(root), before);
     // Now something is in the place of each: nothing is written over.
-    let none = work::undo(&mut engine, fixed.run, None);
+    let none = work::undo(&mut engine, &ThisRegistry, fixed.run, None);
     assert_eq!(read(root), before);
     println!("after the file was read in, an undo says {none:?}");
 }
@@ -281,7 +296,7 @@ fn vm_fixes_what_was_planted() {
         "one" | "all" => {
             let run = newest.expect("a fix");
             let only: Option<&[usize]> = (what == "one").then_some(&[0]);
-            let back = work::undo(&mut engine, run, only);
+            let back = work::undo(&mut engine, &ThisRegistry, run, only);
             println!("BACK\t{}\t{}", run, back.back);
             for (name, why) in back.out {
                 println!("OUT\t{why:?}\t{name}");

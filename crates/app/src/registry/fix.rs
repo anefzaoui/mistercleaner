@@ -195,6 +195,12 @@ pub enum StaysOut {
     /// Its kept copy is gone.
     NoCopy,
     OtherAccount,
+    /// Only a part of it could be put back.
+    Partly,
+    /// A part of it is there, with something that isn't of it: neither is touched.
+    Mixed,
+    /// What is in its place can't be read.
+    Unread,
     Refused,
 }
 
@@ -205,6 +211,13 @@ impl StaysOut {
             StaysOut::Later => "a later fix took it too: undo that one first.",
             StaysOut::NoCopy => "Mister Cleaner's own copy of it is gone.",
             StaysOut::OtherAccount => "it belongs to another account.",
+            StaysOut::Partly => "only a part of it could be put back. Undo goes on with it.",
+            StaysOut::Mixed => {
+                "a part of it is there, with something newer in it, and that was left as it is."
+            }
+            StaysOut::Unread => {
+                "what is in its place couldn't be read, and that was left as it is."
+            }
             StaysOut::Refused => "Windows didn't let Mister Cleaner put it back.",
         }
     }
@@ -250,11 +263,11 @@ const NAMED: usize = 3;
 pub fn told(fixes: &[(PutBack, Option<String>)]) -> clean::PutBack {
     let out: Vec<_> = fixes.iter().flat_map(|(p, _)| &p.out).collect();
     let kept = |why| match why {
-        StaysOut::InPlace => Kept::Newer,
+        StaysOut::InPlace | StaysOut::Mixed => Kept::Newer,
         StaysOut::Later => Kept::Later,
         StaysOut::NoCopy => Kept::Missing,
         StaysOut::OtherAccount => Kept::OtherAccount,
-        StaysOut::Refused => Kept::Denied,
+        StaysOut::Partly | StaysOut::Unread | StaysOut::Refused => Kept::Denied,
     };
     let mut notes: Vec<String> = out
         .iter()
@@ -279,10 +292,13 @@ pub fn told(fixes: &[(PutBack, Option<String>)]) -> clean::PutBack {
     }
 }
 
-/// Where an entry that stays out is besides Mister Cleaner's own copy.
+/// Where an entry that stays out is besides Mister Cleaner's own copy. The file has no access
+/// rights, no class, and not that a key was kept in memory only.
 pub fn in_the_file(file: Option<&str>) -> String {
     match file {
-        Some(file) => format!("The backup file {file} in your Documents has them as they were."),
+        Some(file) => {
+            format!("The backup file {file} in your Documents has their names and values.")
+        }
         None => "No backup file was made at that fix.".into(),
     }
 }

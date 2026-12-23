@@ -14,9 +14,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use mcl_changes::{
-    Action, BatchKind, BatchView, Change, Engine, ErrorKind, Exclusions, Outcome, Preview, Refusal,
-    State, Status, StepView, SysError, System, UndoError, UndoOptions,
-    UndoReport,
+    Action, BatchKind, BatchView, Change, Engine, ErrorKind, Exclusions, NamedValue, Outcome,
+    Preview, Refusal, RegTree, State, Status, Step, StepView, SysError, System, UndoError,
+    UndoOptions, UndoReport,
 };
 use mcl_registry::{Again, Entry, Finding, Pc, again};
 
@@ -207,8 +207,9 @@ fn make<S: System>(
         let is_key = matches!(entries[*i].entry, Entry::Key { .. });
         fixed.became[*i] = match status {
             Some(Status::Done) => Became::Fixed,
-            // A value goes whole or not at all: something else took it out.
-            Some(Status::Failed { partial: true }) if !is_key => Became::Gone,
+            // A value goes whole or not at all: something else changed it or took it out, or it
+            // couldn't be read after the try.
+            Some(Status::Failed { partial: true }) if !is_key => why(*i),
             Some(Status::Failed { partial: true } | Status::Unknown(_) | Status::Pending) => {
                 Became::Partly
             }
@@ -286,13 +287,73 @@ pub fn entries<S: System>(engine: &Engine<S>, run: u64) -> Vec<File> {
     steps_of(engine, run).iter().filter_map(file).collect()
 }
 
+/// Why an entry of which a part is there doesn't get the rest. None: all that is there is in the
+/// engine's own copy too, so the undo goes on over it and nothing of anyone else's is lost.
+///
+/// A key is cut in the middle by an undo that failed, or by the end of the program in a fix or an
+/// undo. The engine can't tell such a part from what another program made there.
+fn part<S: System>(engine: &Engine<S>, pc: &dyn Pc, step: &Step) -> Option<StaysOut> {
+    match (&step.change, &step.old) {
+        (Change::DeleteKey { key }, _) => {
+            let Ok(there) = pc.tree(key) else {
+                return Some(StaysOut::Unread);
+            };
+            // Only to compare: the engine takes the copy from where it put it, and checks it.
+            let copy = step.holding.as_ref().map(|h| engine.holding_dir().join(h));
+            let copy = copy.and_then(|p| std::fs::read(p).ok());
+            let copy = copy.and_then(|b| serde_json::from_slice::<RegTree>(&b).ok());
+            let Some(copy) = copy else {
+                return Some(StaysOut::NoCopy);
+            };
+            let own = there.is_none_or(|there| within(&there, &copy));
+            (!own).then_some(StaysOut::Mixed)
+        }
+        (Change::DeleteValue { key, name }, State::Value(Some(old))) => {
+            let Ok(there) = pc.values(key) else {
+                return Some(StaysOut::Unread);
+            };
+            let mut there = there.items.iter();
+            let there = there.find(|v| v.name.to_lowercase() == name.to_lowercase());
+            let own = there.is_none_or(|v| v.value == *old);
+            (!own).then_some(StaysOut::InPlace)
+        }
+        _ => Some(StaysOut::Refused),
+    }
+}
+
+/// Whether `copy` has every value of `part`, with the same data, and every key.
+fn within(part: &RegTree, copy: &RegTree) -> bool {
+    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+    let value = |v: &NamedValue| {
+        let mut all = copy.values.iter();
+        all.any(|c| same(&c.name, &v.name) && c.value == v.value)
+    };
+    let key = |k: &RegTree| {
+        let mut all = copy.subkeys.iter();
+        all.any(|c| same(&c.name, &k.name) && within(k, c))
+    };
+    part.values.iter().all(value) && part.subkeys.iter().all(key)
+}
+
 /// Puts back what the fix `run` took out, the last first; with `only`, those of its [`entries`]
-/// alone. What is in an entry's place again is left as it is.
-pub fn undo<S: System>(engine: &mut Engine<S>, run: u64, only: Option<&[usize]>) -> PutBack {
+/// alone. What is in an entry's place again is left as it is; a part of the entry itself gets the
+/// rest. `pc` reads what is there.
+pub fn undo<S: System>(
+    engine: &mut Engine<S>,
+    pc: &dyn Pc,
+    run: u64,
+    only: Option<&[usize]>,
+) -> PutBack {
     let steps = steps_of(engine, run);
     let names: BTreeMap<(u64, u32), String> = steps
         .iter()
         .map(|(batch, s)| ((*batch, s.seq), name(&s.step.change)))
+        .collect();
+    // Those of which a part may be there, by an earlier undo or fix that was cut off.
+    let cut: BTreeSet<(u64, u32)> = steps
+        .iter()
+        .filter(|(_, s)| matches!(s.status, Status::Unknown(_)))
+        .map(|(batch, s)| (*batch, s.seq))
         .collect();
     let mut report = UndoReport::default();
     if let Some(only) = only {
@@ -314,24 +375,25 @@ pub fn undo<S: System>(engine: &mut Engine<S>, run: u64, only: Option<&[usize]>)
             report.failed.extend(part.failed);
         }
     }
-    let mut put_back = PutBack {
-        back: report.undone.len(),
-        out: Vec::new(),
-    };
+    let mut out = Vec::new();
     for (batch, seq, e) in report.failed {
-        let why = match e {
-            UndoError::AlreadyUndone | UndoError::NothingToUndo => continue,
-            UndoError::Conflict { .. } => StaysOut::Later,
-            UndoError::Drifted(_) => StaysOut::InPlace,
-            // Something made a key there at the last moment.
-            UndoError::System(e) if e.kind == ErrorKind::AlreadyExists => StaysOut::InPlace,
-            UndoError::HoldingMissing(_) | UndoError::Purged => StaysOut::NoCopy,
-            UndoError::OtherAccount => StaysOut::OtherAccount,
-            _ => StaysOut::Refused,
+        let at = (batch, seq);
+        let again = matches!(e, UndoError::Drifted(_)) && cut.contains(&at);
+        let stays = if again {
+            go_on(engine, pc, at)
+        } else {
+            Err(stays_out(engine, at, e))
         };
-        let name = names.get(&(batch, seq)).cloned().unwrap_or_default();
-        put_back.out.push((name, why));
+        match stays {
+            Ok(()) => report.undone.push(at),
+            Err(None) => {}
+            Err(Some(why)) => out.push((names.get(&at).cloned().unwrap_or_default(), why)),
+        }
     }
+    let put_back = PutBack {
+        back: report.undone.len(),
+        out,
+    };
     tracing::info!(
         run,
         back = put_back.back,
@@ -339,6 +401,42 @@ pub fn undo<S: System>(engine: &mut Engine<S>, run: u64, only: Option<&[usize]>)
         "Registry: undo ended"
     );
     put_back
+}
+
+/// Goes on with an undo of which a part may be there. The error is as [`stays_out`] says it.
+fn go_on<S: System>(
+    engine: &mut Engine<S>,
+    pc: &dyn Pc,
+    at: (u64, u32),
+) -> Result<(), Option<StaysOut>> {
+    let view = engine.batch(at.0).and_then(|b| b.steps.get(&at.1));
+    let stays = view.map_or(Some(StaysOut::Refused), |v| part(engine, pc, &v.step));
+    if stays.is_some() {
+        return Err(stays);
+    }
+    // Over what was just seen to be the entry's own; all else is checked as always.
+    let over = UndoOptions { force: true };
+    let done = engine.undo_change(at.0, at.1, over);
+    done.map_err(|e| stays_out(engine, at, e))
+}
+
+/// Why an entry whose undo failed stays out. None: there was nothing to put back.
+fn stays_out<S: System>(engine: &Engine<S>, at: (u64, u32), e: UndoError) -> Option<StaysOut> {
+    let (batch, seq) = at;
+    let status = engine.batch(batch).and_then(|b| b.steps.get(&seq));
+    let cut = status.is_some_and(|s| matches!(s.status, Status::Unknown(_)));
+    Some(match e {
+        UndoError::AlreadyUndone | UndoError::NothingToUndo => return None,
+        UndoError::Conflict { .. } => StaysOut::Later,
+        UndoError::Drifted(_) => StaysOut::InPlace,
+        // Something made a key there at the last moment.
+        UndoError::System(e) if e.kind == ErrorKind::AlreadyExists => StaysOut::InPlace,
+        UndoError::HoldingMissing(_) | UndoError::Purged => StaysOut::NoCopy,
+        UndoError::OtherAccount => StaysOut::OtherAccount,
+        // It stopped in the middle.
+        UndoError::System(_) if cut => StaysOut::Partly,
+        _ => StaysOut::Refused,
+    })
 }
 
 /// The backup file of a fix, by its name; none when none was made.
