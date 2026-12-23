@@ -119,6 +119,8 @@ pub fn render(
         let mut b = vec![t.clone()];
         if whole {
             b.push(underline(&t, '='));
+            // Old values are never copied as if they were new.
+            b.extend(page.note.clone());
         }
         blocks.push(b);
     }
