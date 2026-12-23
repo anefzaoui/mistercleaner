@@ -2,12 +2,12 @@
 //! the change engine reads them, raw and never through a link key, and files as the Tools pages
 //! judge them. Reading only, and nothing outside this PC is asked.
 
-use mcl_changes::{NamedValue, RegKey, RegTree};
+use mcl_changes::{NamedValue, RegKey, RegRoot, RegTree};
 use mcl_registry::{Listed, Pc, There, Unread};
 use windows_sys::Win32::System::Registry::KEY_READ;
 
 use super::changes::{Listing, export_tree, keys_up_to, open_key, two_registry_views};
-use super::changes::{values_up_to, view_flag};
+use super::changes::{system_function, values_up_to, view_flag};
 use super::programs::ThisPc;
 use crate::registry::place;
 use crate::tools;
@@ -17,6 +17,25 @@ const MOST: usize = 100_000;
 
 /// This PC, for the Registry section's scan.
 pub struct ThisRegistry;
+
+/// Whether an account with this answer of `GetProfileType` takes its settings to other PCs, or
+/// gets them from elsewhere. Only a plain local profile (0) surely doesn't; no answer says nothing.
+fn may_roam(profile: Option<u32>) -> bool {
+    profile != Some(0)
+}
+
+/// What Windows says of the account's profile: `PT_ROAMING`, `PT_TEMPORARY`, `PT_MANDATORY`. Every
+/// Windows since 2000 has the function, in a library nothing else here needs.
+fn profile_type() -> Option<u32> {
+    type GetProfileType = unsafe extern "system" fn(*mut u32) -> i32;
+    let f = system_function("userenv.dll", c"GetProfileType")?;
+    let mut flags = 0;
+    // SAFETY: GetProfileType has this signature (userenv.h); `flags` receives a DWORD.
+    let done = unsafe {
+        std::mem::transmute::<unsafe extern "system" fn() -> isize, GetProfileType>(f)(&mut flags)
+    };
+    (done != 0).then_some(flags)
+}
 
 fn listed<T>(l: Listing<T>) -> Listed<T> {
     Listed {
@@ -39,6 +58,15 @@ impl Pc for ThisRegistry {
 
     fn expand(&self, text: &str) -> String {
         tools::variables(text, &ThisPc).unwrap_or_else(|| text.to_owned())
+    }
+
+    fn account_classes(&self) -> Result<RegKey, Unread> {
+        let sid = super::user_sid().ok_or(Unread)?;
+        Ok(RegKey::new(RegRoot::Users, &format!("{sid}_Classes")))
+    }
+
+    fn roams(&self) -> bool {
+        may_roam(profile_type())
     }
 
     fn values(&self, key: &RegKey) -> Result<Listed<NamedValue>, Unread> {
@@ -84,7 +112,27 @@ impl Pc for ThisRegistry {
 mod tests {
     use super::*;
     use crate::win32::tests::{mount_on, scratch, unmount};
-    use mcl_registry::{Check, scan};
+    use mcl_registry::{Check, real_key, scan};
+
+    /// `HKCU\Software\Classes` is Windows' own link, which isn't followed: the key it leads to opens
+    /// by its real name. Only whether it opens is asked.
+    #[test]
+    fn the_accounts_classes_open_by_their_real_name() {
+        let classes = RegKey::new(RegRoot::CurrentUser, r"Software\Classes");
+        assert_eq!(ThisRegistry.key_exists(&classes), Err(Unread), "the link");
+        let real = real_key(&ThisRegistry, &classes).unwrap();
+        assert_eq!(ThisRegistry.key_exists(&real), Ok(true));
+    }
+
+    #[test]
+    fn only_a_plain_local_profile_stays_on_its_pc() {
+        assert!(!may_roam(Some(0)));
+        // Temporary, roaming, mandatory, roaming and here before; no answer.
+        for profile in [Some(1), Some(2), Some(4), Some(8), Some(10), None] {
+            assert!(may_roam(profile), "{profile:?}");
+        }
+        assert!(profile_type().is_some(), "Windows answers");
+    }
 
     /// A folder another disk is mounted on, that disk not plugged in: Windows says that nothing is
     /// there, which proves nothing. The volume named here never existed.

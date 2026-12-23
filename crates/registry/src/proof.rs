@@ -8,7 +8,7 @@ use mcl_changes::{NamedValue, RegValue};
 use crate::text::{is_clean, low, may_mean_another, text, unquoted, within};
 use crate::{Doubt, Pc, There};
 
-/// The variables that mean the same for every account.
+/// The variables that Windows sets itself and that mean the same for every account.
 const FOR_ALL: [&str; 12] = [
     "systemroot",
     "windir",
@@ -23,6 +23,10 @@ const FOR_ALL: [&str; 12] = [
     "allusersprofile",
     "public",
 ];
+
+/// The endings of what Windows starts by exactly the name that is written. For another name it may
+/// look for more files than are asked for here: `sync` can be `sync.cmd`.
+const PROGRAMS: [&str; 8] = ["exe", "com", "bat", "cmd", "scr", "pif", "lnk", "msc"];
 
 /// Folders that Windows has or may have, wherever they are, besides those named `Windows...` and
 /// `Microsoft...`.
@@ -72,6 +76,14 @@ impl Named {
             doubt: Some(Doubt::NotUnderstood),
             ..Named::default()
         }
+    }
+
+    /// Whether it names a program with its ending.
+    pub fn has_program_ending(&self) -> bool {
+        self.paths.iter().any(|path| {
+            path.rsplit_once('.')
+                .is_some_and(|(_, end)| PROGRAMS.iter().any(|p| end.eq_ignore_ascii_case(p)))
+        })
     }
 
     /// What a value holds, whatever its name is.
@@ -246,6 +258,8 @@ pub(crate) struct Judge<'a> {
     pub pc: &'a dyn Pc,
     /// The entry is everyone's: a variable of the account that scans says nothing about it.
     pub everyones: bool,
+    /// The entry goes with the account to other PCs: what is missing here may be there.
+    pub roams: bool,
 }
 
 impl Judge<'_> {
@@ -259,6 +273,7 @@ impl Judge<'_> {
         more: &[Doubt],
     ) -> Result<Option<Doubt>, Stays> {
         let mut doubts = more.to_vec();
+        doubts.extend(self.roams.then_some(Doubt::Roaming));
         let mut proven = 0;
         for one in named {
             doubts.extend(one.doubt);
@@ -298,14 +313,7 @@ impl Judge<'_> {
     /// Every spelling `written`, a path or a command line, can mean. None when it has a variable
     /// that nobody knows, or in everyone's entry one that isn't the same for every account.
     fn spellings(&self, written: &str) -> Vec<String> {
-        let odd = written.matches('%').count() > 1
-            && self.everyones
-            && written
-                .split('%')
-                .skip(1)
-                .step_by(2)
-                .any(|name| !FOR_ALL.contains(&name.to_lowercase().as_str()));
-        if odd {
+        if self.everyones && !only_windows_variables(written) {
             return Vec::new();
         }
         let two = self.pc.two_views();
@@ -346,8 +354,17 @@ impl Judge<'_> {
         };
         let doubts = self.spellings(path);
         let doubts = doubts.iter().filter_map(|s| doubt_of(s, &low(&windows)));
-        doubts.min()
+        // Another variable is known as it was when this program started, not as it is now.
+        let old = (!only_windows_variables(path)).then_some(Doubt::NotUnderstood);
+        doubts.chain(old).min()
     }
+}
+
+/// Whether every variable in `written` is one of [`FOR_ALL`].
+fn only_windows_variables(written: &str) -> bool {
+    let mut names = written.split('%').skip(1).step_by(2);
+    written.matches('%').count() < 2
+        || names.all(|name| FOR_ALL.contains(&name.to_lowercase().as_str()))
 }
 
 /// What speaks against `path`, whole and with its variables filled in; `windows`: Windows' folder

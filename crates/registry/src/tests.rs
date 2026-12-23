@@ -3,7 +3,7 @@
 use mcl_changes::{Change, RegKey, RegValue, RegView};
 
 use crate::fake::{FakePc, hkcu, hklm};
-use crate::{Again, Check, Doubt, Finding, Report, again, scan};
+use crate::{Again, Check, Doubt, Finding, Pc, Report, Unread, again, real_key, scan};
 
 const GONE: &str = r"C:\Program Files\Gone\gone.exe";
 
@@ -336,6 +336,110 @@ fn a_program_started_at_sign_in_that_is_gone() {
     assert_eq!(with_value(&once, "A", value), [], "RunOnce is never read");
 }
 
+/// Windows can start `sync.cmd` for `sync`, which isn't asked for.
+#[test]
+fn a_program_without_its_ending_isnt_ticked() {
+    for path in [r"C:\Tools\sync", r"C:\Tools\sync.v2", r"C:\Tools.exe\sync"] {
+        for written in [path.to_owned(), format!("\"{path}\"")] {
+            let run = with_value(&hkcu(&current("Run")), "A", RegValue::sz(&written));
+            assert_eq!(doubt(&run), Some(Doubt::NotUnderstood), "{written}");
+            let name = app_paths(hklm, &written);
+            assert_eq!(doubt(&name), Some(Doubt::NotUnderstood), "{written}");
+        }
+    }
+    for end in ["exe", "COM", "bat", "cmd", "scr", "pif", "lnk", "msc"] {
+        let path = format!(r"C:\Tools\sync.{end}");
+        let run = with_value(&hkcu(&current("Run")), "A", RegValue::sz(&path));
+        assert_eq!(doubt(&run), None, "{path}");
+        assert_eq!(doubt(&app_paths(hklm, &path)), None, "{path}");
+    }
+}
+
+/// This program knows such a variable as it was at its start; Windows may have another by now.
+#[test]
+fn a_path_with_another_variable_isnt_ticked() {
+    let run = hkcu(&current("Run"));
+    let expand = |text: &str| RegValue {
+        kind: RegValue::EXPAND_SZ,
+        ..RegValue::sz(text)
+    };
+    for (path, why) in [
+        (r"%TOOLS%\a.exe", Some(Doubt::NotUnderstood)),
+        (r"%ProgramFiles%\%TOOL%\a.exe", Some(Doubt::NotUnderstood)),
+        (r"%ProgramFiles%\Gone\a.exe", None),
+        (r"%programdata%\Gone\a.exe", None),
+    ] {
+        let mut pc = FakePc::default();
+        pc.variable("TOOLS", r"C:\Old Tools");
+        pc.variable("TOOL", "Tool");
+        pc.variable("ProgramData", r"C:\ProgramData");
+        pc.value(&run, "A", expand(path));
+        assert_eq!(doubt(&found(&pc)), why, "{path}");
+    }
+}
+
+/// An entry that goes with the account to other PCs can lead to a program there. The kept names
+/// don't go with it, and everyone's entries are this PC's.
+#[test]
+fn with_a_roaming_profile_the_accounts_own_entries_arent_ticked() {
+    let cache = hkcu(r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache");
+    let mut pc = with_app();
+    let gone = RegValue::sz(GONE);
+    for root in [hkcu, hklm] {
+        pc.value(&root(&current("Run")), "Gone", gone.clone());
+        let name = root(&current("App Paths")).child("gone.exe");
+        pc.value(&name, "", gone.clone());
+    }
+    let mine = hkcu(&current("Uninstall")).child("Mine");
+    let folder = RegValue::sz(r"C:\Program Files\Gone");
+    pc.value(&mine, "DisplayName", RegValue::sz("Mine"));
+    pc.value(&mine, "UninstallString", gone.clone());
+    pc.value(&mine, "InstallLocation", folder);
+    pc.value(&cache, GONE, RegValue::sz("Gone"));
+    let findings = found(&pc);
+    assert_eq!(findings.len(), 7, "{findings:?}");
+    assert!(findings.iter().all(Finding::proven), "{findings:?}");
+
+    pc.roams = true;
+    let findings = found(&pc);
+    assert_eq!(findings.len(), 7);
+    for f in &findings {
+        let goes_along = !f.everyones() && f.check != Check::MuiCache;
+        let want = goes_along.then_some(Doubt::Roaming);
+        assert_eq!(f.doubt, want, "{f:?}");
+    }
+}
+
+/// `HKCU\Software\Classes` is a link on every Windows, and no link is followed: what is in it is
+/// read under its own name, and found, told and fixed under the one people know.
+#[test]
+fn the_accounts_classes_are_read_past_windows_own_link() {
+    let mut pc = FakePc::default();
+    let ext = hkcu(r"Software\Classes\.gone");
+    pc.value(&ext, "", RegValue::sz("Gone.File"));
+    assert_eq!(pc.tree(&ext), Err(Unread), "as Windows' link is refused");
+    assert_eq!(pc.key_exists(&hkcu(r"software\classes")), Err(Unread));
+
+    let findings = found(&pc);
+    assert_eq!(doubt(&findings), Some(Doubt::Harmless));
+    assert_eq!(findings[0].entry.key(), &ext);
+    assert_eq!(findings[0].change(), Change::DeleteKey { key: ext.clone() });
+    assert_eq!(again(&pc, &findings[0]), Again::Same);
+    pc.remove(&ext);
+    assert_eq!(again(&pc, &findings[0]), Again::Gone);
+
+    let classes = pc.account_classes().unwrap();
+    for (key, real) in [
+        (hkcu(r"Software\Classes"), classes.clone()),
+        (hkcu(r"SOFTWARE\classes\.a\b"), classes.child(r".a\b")),
+        (hkcu(r"Software\Classes2"), hkcu(r"Software\Classes2")),
+        (hkcu("Software"), hkcu("Software")),
+        (hklm(r"Software\Classes\.a"), hklm(r"Software\Classes\.a")),
+    ] {
+        assert_eq!(real_key(&pc, &key), Ok(real), "{key}");
+    }
+}
+
 #[test]
 fn a_kept_program_name() {
     let cache = hkcu(r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache");
@@ -502,6 +606,13 @@ fn what_can_be_windows_own_isnt_ticked() {
         r"C:\Program Files\Common Files\Services\a.exe",
         r"C:\Program Files\DVD Maker\DVDMaker.exe",
         r"C:\Program Files\Hyper-V\a.exe",
+        r"C:\Program Files\MSBuild\a.exe",
+        r"C:\Program Files\Reference Assemblies\a.exe",
+        r"C:\Program Files\ModifiableWindowsApps\a.exe",
+        r"C:\Program Files\Uninstall Information\a.exe",
+        r"C:\Program Files\Common Files\Designer\a.exe",
+        r"C:\Program Files\Common Files\ODBC\a.exe",
+        r"C:\Program Files (x86)\Common Files\SpeechEngines\a.exe",
         r"C:\ProgramData\Microsoft\Windows Defender\a.exe",
         r"C:\Users\someone\AppData\Local\Microsoft\WindowsApps\a.exe",
         r"C:\Users\someone\AppData\Local\Packages\A\a.exe",

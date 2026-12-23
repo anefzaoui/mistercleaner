@@ -3,8 +3,8 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
-use mcl_changes::fake::{FakeSystem, Op};
-use mcl_changes::{Config, NamedValue, RegKey, RegTree, RegValue, Side};
+use mcl_changes::fake::{FakeSystem, Op, SID};
+use mcl_changes::{Config, NamedValue, RegKey, RegRoot, RegTree, RegValue, Side};
 use mcl_registry::fake::{FakePc, hkcu, hklm};
 use mcl_registry::{Check, Listed, There, Unread, scan};
 use tempfile::TempDir;
@@ -38,26 +38,32 @@ impl Pc for World {
     fn expand(&self, text: &str) -> String {
         self.files.borrow().expand(text)
     }
+    fn account_classes(&self) -> Result<RegKey, Unread> {
+        Ok(classes())
+    }
+    fn roams(&self) -> bool {
+        false
+    }
     fn values(&self, key: &RegKey) -> Result<Listed<NamedValue>, Unread> {
         self.told();
         Ok(Listed {
-            items: self.fake.export(key).map_or(Vec::new(), |t| t.values),
+            items: self.export(key)?.map_or(Vec::new(), |t| t.values),
             ..Listed::default()
         })
     }
     fn keys(&self, key: &RegKey) -> Result<Listed<String>, Unread> {
-        let tree = self.fake.export(key).unwrap_or_default();
+        let tree = self.export(key)?.unwrap_or_default();
         Ok(Listed {
             items: tree.subkeys.into_iter().map(|k| k.name).collect(),
             ..Listed::default()
         })
     }
     fn key_exists(&self, key: &RegKey) -> Result<bool, Unread> {
-        Ok(self.fake.key_exists(key))
+        Ok(self.export(key)?.is_some())
     }
     fn tree(&self, key: &RegKey) -> Result<Option<RegTree>, Unread> {
         self.told();
-        Ok(self.fake.export(key))
+        self.export(key)
     }
     fn at(&self, path: &str) -> There {
         self.files.borrow().at(path)
@@ -72,6 +78,8 @@ impl World {
         let tmp = tempfile::tempdir().unwrap();
         let fake = FakeSystem::new();
         fake.put_dir(tmp.path());
+        // As on every Windows.
+        fake.link_key(&hkcu(r"Software\Classes"), &classes());
         World {
             tmp,
             fake,
@@ -80,6 +88,11 @@ impl World {
             hook: RefCell::new(None),
             clock: Cell::new(Duration::ZERO),
         }
+    }
+
+    /// As a [`Pc`] reads: through no link key.
+    fn export(&self, key: &RegKey) -> Result<Option<RegTree>, Unread> {
+        self.fake.reg_export_key(key).map_err(|_| Unread)
     }
 
     fn told(&self) {
@@ -163,6 +176,11 @@ impl World {
     fn started(&self, name: &str) -> bool {
         self.fake.value(&run_key(), name).is_some()
     }
+}
+
+/// The key that `HKCU\Software\Classes` leads to.
+fn classes() -> RegKey {
+    RegKey::new(RegRoot::Users, &format!("{SID}_Classes"))
 }
 
 fn run_key() -> RegKey {
@@ -694,4 +712,27 @@ fn a_key_that_cant_be_read_whole_stays() {
     let fixed = w.fix(&mut engine, &order);
     assert_eq!(fixed.became, [Became::Left(Why::Unread)]);
     assert!(w.fake.key_exists(&boat));
+}
+
+/// `HKCU\Software\Classes` is a link: what is found behind it goes and comes back all the same, also
+/// when its undo stopped in the middle.
+#[test]
+fn an_entry_behind_the_link_to_the_accounts_classes_goes_and_comes_back() {
+    let w = World::new();
+    let ending = hkcu(r"Software\Classes\.boat");
+    w.fake.put_value(&ending, "", RegValue::sz("Boat.Drawing"));
+    w.fake.ensure_key(&ending.child("Parts"));
+    let before = w.fake.snapshot();
+    let order = w.order(&[Check::FileExtensions]);
+    assert_eq!(order.entries().len(), 1);
+    let mut engine = w.open();
+    let fixed = w.fix(&mut engine, &order);
+    assert_eq!(fixed.became, [Became::Fixed]);
+    assert!(!w.fake.key_exists(&ending));
+    w.fake.fail_import_partway();
+    let first = undo(&mut engine, &w, fixed.run, None);
+    assert_eq!(first.out, [(ending.to_string(), StaysOut::Partly)]);
+    let second = undo(&mut engine, &w, fixed.run, None);
+    assert_eq!((second.back, second.out), (1, vec![]));
+    assert_eq!(w.fake.snapshot(), before);
 }

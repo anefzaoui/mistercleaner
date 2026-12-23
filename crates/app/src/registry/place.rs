@@ -3,12 +3,14 @@
 //! that drive's letter today, and the entry's text doesn't show it. The same goes for a folder
 //! another disk is mounted on: that disk may not be plugged in.
 
+use std::cmp::Ordering;
 use std::path::{Component, Path, PathBuf};
 
 use mcl_registry::There;
 
 use crate::appicons::System;
-use crate::tools::{self, Found, Hive, Look, Pc, Value, command};
+use crate::tools::startup::exact::{Contents, Reader};
+use crate::tools::{self, Found, Hive, Look, Pc, Raw, Stored, Value, command};
 
 /// What is at `path`.
 pub fn at(path: &str, pc: &dyn Pc) -> There {
@@ -56,9 +58,6 @@ impl Pc for SameDrive<'_> {
     fn account(&self) -> Option<String> {
         self.0.account()
     }
-    fn has_32_bit_view(&self) -> bool {
-        self.0.has_32_bit_view()
-    }
     fn windows(&self) -> (u32, u32) {
         self.0.windows()
     }
@@ -68,9 +67,6 @@ impl Pc for SameDrive<'_> {
     fn keys(&self, hive: Hive, key: &str) -> Result<Vec<String>, String> {
         self.0.keys(hive, key)
     }
-    fn names_in(&self, dir: &Path) -> Result<Vec<String>, String> {
-        self.0.names_in(dir)
-    }
     fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
         self.0.read(path, cap)
     }
@@ -79,6 +75,33 @@ impl Pc for SameDrive<'_> {
     }
     fn ansi(&self, bytes: &[u8]) -> String {
         self.0.ansi(bytes)
+    }
+}
+
+impl Reader for SameDrive<'_> {
+    fn has_32_bit_view(&self) -> bool {
+        self.0.has_32_bit_view()
+    }
+    fn raw_values(&self, hive: Hive, key: &str) -> Result<Vec<Raw>, String> {
+        self.0.raw_values(hive, key)
+    }
+    fn raw_value(&self, hive: Hive, key: &str, name: &[u16]) -> Result<Option<Stored>, String> {
+        self.0.raw_value(hive, key, name)
+    }
+    fn everyones_folder(&self) -> Option<PathBuf> {
+        self.0.everyones_folder()
+    }
+    fn raw_names(&self, dir: &Path) -> Result<Vec<Vec<u16>>, String> {
+        self.0.raw_names(dir)
+    }
+    fn at(&self, dir: &Path, name: &[u16]) -> PathBuf {
+        self.0.at(dir, name)
+    }
+    fn raw_file(&self, path: &Path, cap: u64) -> Contents {
+        self.0.raw_file(path, cap)
+    }
+    fn order(&self, a: &[u16], b: &[u16]) -> Ordering {
+        self.0.order(a, b)
     }
 }
 

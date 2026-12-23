@@ -18,7 +18,7 @@ use mcl_changes::{
     Preview, Refusal, RegTree, State, Status, Step, StepView, SysError, System, UndoError,
     UndoOptions, UndoReport,
 };
-use mcl_registry::{Again, Entry, Finding, Pc, again};
+use mcl_registry::{Again, Entry, Finding, Pc, again, real_key};
 
 use super::{Became, Ended, Fixed, Order, PutBack, StaysOut, Why};
 use crate::cleaning::clean::{Fate, File, Moment, Past};
@@ -295,7 +295,7 @@ pub fn entries<S: System>(engine: &Engine<S>, run: u64) -> Vec<File> {
 fn part<S: System>(engine: &Engine<S>, pc: &dyn Pc, step: &Step) -> Option<StaysOut> {
     match (&step.change, &step.old) {
         (Change::DeleteKey { key }, _) => {
-            let Ok(there) = pc.tree(key) else {
+            let Ok(there) = real_key(pc, key).and_then(|key| pc.tree(&key)) else {
                 return Some(StaysOut::Unread);
             };
             // Only to compare: the engine takes the copy from where it put it, and checks it.
@@ -309,7 +309,7 @@ fn part<S: System>(engine: &Engine<S>, pc: &dyn Pc, step: &Step) -> Option<Stays
             (!own).then_some(StaysOut::Mixed)
         }
         (Change::DeleteValue { key, name }, State::Value(Some(old))) => {
-            let Ok(there) = pc.values(key) else {
+            let Ok(there) = real_key(pc, key).and_then(|key| pc.values(&key)) else {
                 return Some(StaysOut::Unread);
             };
             let mut there = there.items.iter();

@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use mcl_changes::{RegKey, RegTree, RegValue};
 use mcl_registry::fake::{FakePc, hkcu};
-use mcl_registry::{Again, Entry, Finding, Pc, again, backup};
+use mcl_registry::{Again, Entry, Finding, Pc, again, backup, real_key};
 
 use super::{Became, Ended, Failed, Fixed, Fixer, News, Order, PutBack, StaysOut, Why, name};
 use super::{past, told};
@@ -172,12 +172,17 @@ impl Kept {
     }
 
     fn is_there(&self, entry: &Entry) -> bool {
+        let (Entry::Value { key, .. } | Entry::Key { key, .. }) = entry;
+        // What can't be read counts as there: nothing is put over it.
+        let Ok(real) = real_key(&self.pc, key) else {
+            return true;
+        };
         match entry {
-            Entry::Value { key, name, .. } => {
-                let values = self.pc.values(key);
-                values.is_ok_and(|v| v.items.iter().any(|v| v.name == *name))
+            Entry::Value { name, .. } => {
+                let values = self.pc.values(&real);
+                values.map_or(true, |v| v.items.iter().any(|v| v.name == *name))
             }
-            Entry::Key { key, .. } => !matches!(self.pc.tree(key), Ok(None)),
+            Entry::Key { .. } => !matches!(self.pc.tree(&real), Ok(None)),
         }
     }
 

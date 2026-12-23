@@ -45,6 +45,13 @@ impl Pc for Below {
     fn expand(&self, text: &str) -> String {
         ThisRegistry.expand(text)
     }
+    fn account_classes(&self) -> Result<RegKey, Unread> {
+        // Below the test's key it is a plain key.
+        Ok(RegKey::new(RegRoot::CurrentUser, r"Software\Classes"))
+    }
+    fn roams(&self) -> bool {
+        false
+    }
     fn values(&self, key: &RegKey) -> Result<Listed<NamedValue>, Unread> {
         self.key(key)
             .map_or(Ok(Listed::default()), |k| ThisRegistry.values(&k))
