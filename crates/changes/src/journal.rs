@@ -469,7 +469,12 @@ impl Journal {
         let new = self.path.with_file_name(NEW);
         let lines = to_lines(1, records)?;
         {
-            let mut f = File::create(&new)?;
+            // Always a file of its own: never one that another program put there meanwhile.
+            match fs::remove_file(&new) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+            let mut f = OpenOptions::new().write(true).create_new(true).open(&new)?;
             f.write_all(&lines)?;
             f.sync_all()?;
         }
