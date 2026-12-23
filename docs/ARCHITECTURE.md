@@ -282,8 +282,8 @@ panics; its log says why, as its standard error goes nowhere).
 
 ## The change engine (`crates/changes`)
 
-Every change Mister Cleaner makes to the system goes through `Engine`, so each one is previewed,
-journalled with its old value, and can be undone (#18).
+Every change Mister Cleaner makes to the system goes through `Engine`, so each one is previewed
+and journalled with its old value, and can be undone where the table below names an undo (#18).
 
 **Changes** (`Change`), each with its target, the state the engine reads before and after
 (`State`), and its undo (`Change::undo`):
