@@ -715,6 +715,10 @@ leave them alone, and a folder that holds something excluded isn't listed. If th
 entry any more, by number and text, the entry counts as unread and isn't offered. Its sentence ends
 with what stays.
 
+Where the line left out is a Store app's `TempState` (a program that records, scans or edits), the
+same is done by itself for the app's ordinary temporary folder, `AC\Temp`: the entries empty all of
+`AC`, and no source says which of the two an app keeps unsaved work in.
+
 What one entry leaves out, no other offered item may list either: a test puts every such file, key
 and value on a made-up account and analyzes all offered items at once. A rule that would take only
 a part of a database, whose rest stays, is left out as well.
