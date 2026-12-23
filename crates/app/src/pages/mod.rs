@@ -9,6 +9,7 @@ use crate::nav::{Page, Section};
 use crate::theme;
 
 mod custom;
+mod debloat;
 mod health;
 pub(crate) mod options;
 mod registry;
@@ -65,6 +66,8 @@ pub struct PageState {
     pub kept: crate::prefs::Kept,
     /// System Info's facts, read when first needed, and its view's state.
     pub sysinfo: sysinfo::State,
+    /// Debloat's facts, read when its page is first shown.
+    pub debloat: debloat::State,
 }
 
 impl Default for PageState {
@@ -85,6 +88,7 @@ impl Default for PageState {
             picked: None,
             kept: crate::prefs::Kept::Yes,
             sysinfo: sysinfo::State::default(),
+            debloat: debloat::State::default(),
         }
     }
 }
@@ -96,6 +100,7 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
         Section::Custom => custom::custom(ui, r, st),
         Section::Registry => registry::registry(ui, r, st),
         Section::SysInfo => return sysinfo::sysinfo(ui, r, page, st),
+        Section::Debloat => return debloat::debloat(ui, r, page, &mut st.debloat),
         Section::Tools | Section::Options => {
             let pages = s.pages();
             let (picked, body) = subnav(ui, r, s, page);
@@ -115,7 +120,7 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
     None
 }
 
-/// The second-level list of Tools, System Info and Options: buttons 150 x 34 px, every 35 px from the content
+/// The second-level list of Tools, Debloat, System Info and Options: buttons 150 x 34 px, every 35 px from the content
 /// area's top (measured). Their colours and insides weren't captured yet: these follow Custom
 /// Clean's column, with each page's 16 px icon (icons.rs) before its label.
 pub(super) fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<usize>, Rect) {

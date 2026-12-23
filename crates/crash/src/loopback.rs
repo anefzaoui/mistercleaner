@@ -77,8 +77,9 @@ pub const MAX_PENDING: usize = 4;
 /// The largest message read: the app's are a few kB (its log's last lines, 24 kB; a panic's
 /// backtrace); more is no message of the app's.
 pub const MAX_MESSAGE: u32 = 1 << 20;
-/// How long the app waits for the monitor to answer a ping.
-pub const PING_WITHIN: Duration = Duration::from_secs(10);
+/// How long the app waits for the monitor to answer a ping (longer in this crate's tests: one that
+/// looks for a wait that shouldn't be there has a limit well below it).
+pub const PING_WITHIN: Duration = Duration::from_secs(if cfg!(test) { 120 } else { 10 });
 /// How long the app waits for its dump to be written. A dump of every thread takes a second or
 /// two; a monitor that takes longer is stuck, and the crashed app ends without its report
 /// rather than hanging.
