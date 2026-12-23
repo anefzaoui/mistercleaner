@@ -3309,6 +3309,28 @@ impl<S: System> Engine<S> {
             }
             goes
         });
+        // A removal that is only in memory would be back after a power cut, with nothing left that
+        // tells of it: on the disk first, each key once.
+        let mut flushed: HashMap<String, Option<String>> = HashMap::new();
+        doomed.retain(|(batch, seq, purging, step)| {
+            let Some(key) = step.change.key().filter(|_| !purging) else {
+                return true;
+            };
+            if self.foreign(&self.batches[batch], step, false) {
+                return true;
+            }
+            let error = flushed
+                .entry(key.to_string().to_lowercase())
+                .or_insert_with(|| {
+                    let done = self.flush_registry((*batch, *seq));
+                    done.err().map(|e| e.to_string())
+                });
+            if let Some(e) = error {
+                unsettled.push(*batch);
+                report.failed.push((*batch, *seq, e.clone()));
+            }
+            error.is_none()
+        });
             let mut intents = Vec::new();
             for (batch, seq, purging, _) in chunk {
                 if !purging {
