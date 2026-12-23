@@ -5,7 +5,8 @@
 //! disk, where each step is written and flushed before it is made. `MCL_CUT_KIND` says what the loop
 //! does: `files` (many files go and come back), `emptied` (files are emptied in place and filled
 //! again), `keys` (registry keys are removed and put back, values set and removed) or `rewritten`
-//! (small batches, their lines dropped from the journal by a rewrite). With `MCL_CUT_SIDE=person`
+//! (small batches, their lines dropped from the journal by a rewrite). After each undo of `keys` it
+//! rests for some seconds: a cut then asks whether what the journal calls undone was on the disk. With `MCL_CUT_SIDE=person`
 //! it is the person's own engine, not elevated: its folder lies in their profile then.
 //!
 //! ```text
@@ -30,6 +31,9 @@ use super::elevated;
 const FILES: usize = 300;
 const KEYS: usize = 40;
 const VALUES: usize = 20;
+/// How long the loop waits after an undo of keys: long enough for a good part of the cuts to hit it,
+/// short enough that Windows has mostly not yet written its registry to the disk by itself.
+const REST: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Whether it is the person's own engine.
 fn person() -> bool {
@@ -254,10 +258,15 @@ fn vm_works_until_the_power_goes() {
             changes.len(),
             "{report:?}"
         );
-        say(&mut log, &format!("round {round}: undo"));
+        let made = report.done.len();
+        say(&mut log, &format!("round {round}: undo ({made} made)"));
         let batch = report.batch.expect("a batch");
         let undo = engine.undo_batch(batch, UndoOptions::default());
         assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+        if kind == "keys" {
+            say(&mut log, &format!("round {round}: rest"));
+            std::thread::sleep(REST);
+        }
         // The newest batch stays: from the second round on, one is dropped.
         if kind == "rewritten" || round % 20 == 0 {
             say(&mut log, &format!("round {round}: rewrite"));
