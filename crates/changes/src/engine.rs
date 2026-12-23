@@ -467,9 +467,16 @@ impl Preview {
         &self.exclusions
     }
 
-    /// The same preview, its batch marked as made by this ([`Engine::purge`] goes by it).
+    /// The same preview, its batch marked as made by this ([`Engine::purge`] goes by it). The undo of
+    /// a clean's registry entries ends with that of its files.
     pub fn made_by(mut self, kind: BatchKind) -> Preview {
         self.kind = kind;
+        for item in &mut self.items {
+            let entry = of_value(&item.change) || matches!(item.change, Change::DeleteKey { .. });
+            if kind == BatchKind::Clean && entry && item.undo == Undo::Exact {
+                item.undo = Undo::UntilPurged;
+            }
+        }
         self
     }
 
