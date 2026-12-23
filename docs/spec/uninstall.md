@@ -49,8 +49,11 @@ Not on the page yet: the rules (`crates/app/src/tools/uninstall/start.rs`) come 
 - **Every other** by its `UninstallString`: the program by its full path, and the arguments as they stand.
 - **Nothing is started**, and the page says why, when the uninstaller is gone, can't be looked at, isn't on
   this PC's drives, is kept online only or is no program; when the command has no quotes and fits more than
-  one program, or is too long; when a name in the program's path ends in a dot or a space (Windows would
-  start another file); when `NoRemove` is 1.
+  one program, or is too long; when `NoRemove` is 1.
+- **A folder written with a dot or a space at its end** (`Example Inc.`) goes by the name it has: Windows
+  drops them when it makes the folder. The question shows that path, and that path is started. When
+  something has the name to the letter as well, or that can't be told, nothing starts. A program whose own
+  name ends so isn't started either: Windows would start another file.
 - **Mister Cleaner started as administrator** would give the uninstaller the same rights without a
   question from Windows. So it starts none of the account's entries, and one of the computer only when
   its command holds no variable, names the program by its full path, and only administrators can change
