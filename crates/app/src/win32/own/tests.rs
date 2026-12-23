@@ -271,8 +271,8 @@ fn a_file_busy_at_the_start_is_held_later() {
 
 /// A program that holds a lock on the running program's file, or its folder, and never answers keeps
 /// no start waiting (#184). A copy that isn't elevated then starts its helpers as any program would;
-/// an elevated one starts none and says why. The copy has run once before: Windows doesn't get a program
-/// it has never seen as far as its first line while its file is held.
+/// an elevated one starts none and says why. The copy has run once before: Windows 10 and 11 don't get a
+/// program they have never seen as far as its first line while its file is held. (Windows 7 does.)
 #[test]
 fn a_program_file_held_for_ever_keeps_no_start_waiting() {
     use windows_sys::Win32::Storage::FileSystem::DELETE;
