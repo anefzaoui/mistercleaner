@@ -289,6 +289,14 @@ fn vm_nothing_is_lost_after_the_power_went() {
         phase.unwrap_or("nothing"),
         steps.lines().last().unwrap_or("nothing").trim()
     );
+    let made = steps.lines().rev().find_map(|l| {
+        let (_, made) = l.strip_prefix("round")?.split_once('(')?;
+        made.strip_suffix(" made)")?.parse::<usize>().ok()
+    });
+    println!(
+        "moved or removed in the last clean: {}",
+        made.unwrap_or_default()
+    );
     let holding = config().dir.join(HOLDING);
     let held = contents_below(&holding);
     let (mut away, mut lost) = (0, Vec::new());
@@ -323,7 +331,7 @@ fn vm_nothing_is_lost_after_the_power_went() {
         }
     }
     println!(
-        "in their place: {}, held: {}",
+        "in their place: {}, held: {} ({away} files, {keys_away} keys)",
         FILES + KEYS - away - keys_away,
         away + keys_away
     );
