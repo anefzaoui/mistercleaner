@@ -829,10 +829,15 @@ pub struct PurgeReport {
     pub purged: Vec<(u64, u32)>,
     /// Bytes of the files among them.
     pub bytes: u64,
-    /// Kept because their batch or change isn't settled (cut by a crash, outcome unknown).
+    /// Kept because their batch or change isn't settled (cut by a crash, outcome unknown), because
+    /// something of their set is kept, or because nothing of this kind can be deleted for good (a
+    /// service, an app): the batch stays in the journal then.
     pub kept: Vec<(u64, u32)>,
     /// Couldn't be deleted (tried again at the next purge).
     pub failed: Vec<(u64, u32, String)>,
+    /// Old data of registry values was purged, and the journal still has it: a batch with something
+    /// left stays whole in there. It goes with the first [`Engine::compact`] after the rest is purged.
+    pub still_told: bool,
 }
 
 /// What opening the journal found and settled after a crash.
@@ -3395,6 +3400,19 @@ impl<S: System> Engine<S> {
                 // Empty now; a folder with anything left stays.
                 let _ = fs::remove_dir(self.holding.join(format!("b{batch}")));
             }
+        }
+        // What the values held is in their lines.
+        let purged: HashSet<Pos> = report.purged.iter().copied().collect();
+        let told: Vec<Pos> = doomed
+            .iter()
+            .filter(|(batch, seq, _, step)| {
+                of_value(&step.change) && purged.contains(&(*batch, *seq))
+            })
+            .map(|(batch, seq, ..)| (*batch, *seq))
+            .collect();
+        if !told.is_empty() {
+            let rewritten = self.compact().is_ok();
+            report.still_told = !rewritten || told.iter().any(|at| self.step(at.0, at.1).is_some());
         }
         tracing::info!(
             purged = report.purged.len(),
