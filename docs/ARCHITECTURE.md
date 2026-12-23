@@ -152,8 +152,9 @@ that stays held is a file not held. The log names the steps cut short. What a fi
 are never taken for none, and nothing is saved over them in that run (the bar says so); without the
 list of reports already shown, none is offered (one that can be read and not written: its reports are
 offered again at the next start). One case is outside this limit: a copy of the program that has never
-run, its file held from before its first start. Windows then didn't get as far as our first line until the
-lock was let go (measured twice, 75 s; why isn't proven), so nothing of ours can end that wait. **A new file step before the window goes in `within`
+run, its file held from before its first start. On Windows 10 and 11, Windows then didn't get as far as our
+first line until the lock was let go (measured, up to 75 s; why isn't proven), so nothing of ours can end
+that wait. On Windows 7 such a start went on after about five seconds. **A new file step before the window goes in `within`
 too.**
 
 ## One running copy
