@@ -8,7 +8,7 @@ compile_error!("the stand-in for the clean engine must not be in a release build
 use std::collections::VecDeque;
 
 use super::{
-    Can, Cleaned, Cleaner, Counts, CutFile, Day, Deleted, End, Failed, Fate, File, Held, How,
+    Cleaned, Cleaner, Counts, CutFile, Day, Deleted, End, Failed, Fate, File, Held, How,
     ItemCleaned, Kept, Looked, Moment, News, NotDeleted, Of, OpenProgram, Past, PastState, Planned,
     Progress, PutBack, Why,
 };
@@ -76,6 +76,8 @@ pub enum State {
     DeletePartly,
     /// A clean of registry entries only, selected.
     PastRegistry,
+    /// A clean with "Delete them now" that couldn't delete two files.
+    DeletedPartly,
     /// Edge runs without a window; the rest can be cleaned.
     Background,
     /// The same, cleaned.
@@ -85,7 +87,7 @@ pub enum State {
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 32] = [
+    pub const ALL: [(&'static str, State); 33] = [
         ("question", State::Question),
         ("delete-now", State::DeleteNow),
         ("one", State::One),
@@ -102,6 +104,7 @@ impl State {
         ("clean-unfinished", State::CleanUnfinished),
         ("result", State::Result),
         ("deleted", State::Deleted),
+        ("deleted-partly", State::DeletedPartly),
         ("files", State::Files),
         ("past", State::Past),
         ("past-selected", State::Selected),
@@ -255,7 +258,7 @@ impl Demo {
             };
             ("Firefox - Internet Cache", firefox)
         };
-        let items = vec![
+        let mut items = vec![
             row(
                 "System - Temporary Files",
                 391,
@@ -290,8 +293,22 @@ impl Demo {
                 None,
             ),
         ];
+        // It cleans what the question was about.
+        match self.state {
+            State::Registry => items.retain(|i| i.counts.registry > 0),
+            State::One => {
+                items.truncate(1);
+                items[0].counts = Counts {
+                    files: 1,
+                    bytes: 4096,
+                    ..Counts::default()
+                };
+            }
+            _ => {}
+        }
+        let kept = how == How::Keep || self.state == State::DeletedPartly;
         Cleaned {
-            clean: (how == How::Keep).then_some(NEW),
+            clean: kept.then_some(NEW),
             how,
             end,
             all: Counts::of(&items),
@@ -373,8 +390,14 @@ impl Cleaner for Demo {
                 return;
             }
             State::Stopped => End::Stopped(796),
-            State::Broke => End::Broke(Failed::NoRoom("C:".into())),
-            State::CleanUnfinished => End::Broke(Failed::Inside),
+            State::Broke => End::Broke {
+                why: Failed::NoRoom("C:".into()),
+                rest: 312,
+            },
+            State::CleanUnfinished => End::Broke {
+                why: Failed::Inside,
+                rest: 0,
+            },
             _ => End::Whole,
         };
         let done = self.cleaned(how, end);
@@ -395,6 +418,9 @@ impl Cleaner for Demo {
                 registry: done.all.registry,
                 state: match how {
                     How::Keep => PastState::Kept,
+                    How::DeleteNow if self.state == State::DeletedPartly => {
+                        PastState::PartlyDeleted(files(2, 1 << 20))
+                    }
                     How::DeleteNow => PastState::Deleted,
                 },
             },
@@ -568,12 +594,6 @@ impl Cleaner for Demo {
 
     fn news(&mut self) -> Option<(u64, News)> {
         self.news.pop_front()
-    }
-
-    fn can(&self) -> Can {
-        Can {
-            delete_now: matches!(self.state, State::DeleteNow | State::Long | State::Deleted),
-        }
     }
 }
 

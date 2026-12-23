@@ -8,8 +8,9 @@ use egui::{Context, Event, PointerButton, Pos2, RawInput, Vec2};
 
 use super::super::custom;
 use super::*;
+use crate::cleaning::catalog::Row;
 use crate::cleaning::clean::demo::{Demo, Order, State};
-use crate::cleaning::clean::{Can, Failed, Held, PastState, PutBack};
+use crate::cleaning::clean::{Failed, Held, PastState, PutBack};
 use crate::cleaning::state::Tab;
 use crate::pages::PageState;
 use crate::text::Seen;
@@ -47,9 +48,6 @@ impl Cleaner for Shared {
     }
     fn news(&mut self) -> Option<(u64, News)> {
         self.0.borrow_mut().news()
-    }
-    fn can(&self) -> Can {
-        self.0.borrow().can()
     }
 }
 
@@ -532,7 +530,8 @@ fn without_deleting_for_good_nothing_mentions_it() {
                 .flatten()
                 .chain(h.drawn.iter().map(|d| d.text.as_str()));
             for text in all {
-                let text = text.to_lowercase();
+                // Analyze's own line says that it "deletes nothing".
+                let text = text.to_lowercase().replace("deletes nothing", "");
                 assert!(
                     !text.contains("delet") && !text.contains("for good"),
                     "{name}: {text}"
@@ -1129,6 +1128,60 @@ fn a_registry_clean_is_told_as_one() {
     h.click("Back");
     h.click("Undo");
     h.says("Undone: 18 registry entries are back where they were.");
+}
+
+/// Each row of a result has the icon it has in the list on the left: its own, or its group's.
+#[test]
+fn a_results_rows_have_their_icons() {
+    let h = Harness::at(State::Result);
+    let (rows, _) = h.st.custom.rows(Tab::Windows);
+    let mut seen = 0;
+    let mut of_group = None;
+    for row in rows {
+        match row {
+            Row::Group { icon, .. } => of_group = icon.as_ref(),
+            Row::Item {
+                group, label, icon, ..
+            } => {
+                let want = icon.as_ref().or(of_group);
+                let name = format!("{group} - {label}");
+                assert_eq!(h.st.custom.icon(&name), want, "{name}");
+                seen += usize::from(want.is_some());
+            }
+        }
+    }
+    assert!(seen > 5, "{seen} rows with an icon");
+    let of = h.st.clean.last.as_ref().expect("a clean");
+    let shown = ItemRows {
+        of,
+        list: &h.st.custom,
+    };
+    let named = |name: &str| {
+        of.items
+            .iter()
+            .position(|i| i.label == name)
+            .expect("a row")
+    };
+    for name in [
+        "System - Temporary Files",
+        "Windows Explorer - Run (in Start Menu)",
+        "Windows Explorer - Thumbnail Cache",
+    ] {
+        assert!(shown.icon(named(name)).is_some(), "{name}");
+    }
+    assert!(RESULT_COLS[0].icon);
+}
+
+/// "Delete them now" that couldn't delete two files: they can be undone or deleted, and the line
+/// counts those two.
+#[test]
+fn a_clean_that_could_not_delete_all_offers_the_rest() {
+    let mut h = Harness::at(State::DeletedPartly);
+    h.says("Cleaned: 403 files and 18 registry entries");
+    h.says("Not all of it could be deleted for good");
+    h.says("Deleting the 2 kept files frees about 1.0 MB.");
+    h.click("Delete for good now");
+    h.says("Delete 2 kept files for good?");
 }
 
 /// A new Analyze ends the last result: Back from Past cleans doesn't bring it up again.

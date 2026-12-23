@@ -24,19 +24,27 @@ pub fn entries(n: u64) -> String {
 }
 
 /// The question: "Clean 412 files, about 2.1 GB?".
-pub fn question(c: &Counts) -> String {
+pub fn question(c: &Counts, how: How) -> String {
     if c.files == 0 {
-        return format!("Clean {}?", entries(c.registry));
+        return format!("{} {}?", does(how), entries(c.registry));
     }
-    format!("Clean {}, about {}?", files(c.files), size_text(c.bytes))
+    let size = size_text(c.bytes);
+    format!("{} {}, about {size}?", does(how), files(c.files))
 }
 
-/// The button that starts it: "Clean 412 files".
-pub fn clean_button(c: &Counts) -> String {
-    if c.files == 0 {
-        return format!("Clean {}", counted(c.registry, "entry", "entries"));
+fn does(how: How) -> &'static str {
+    match how {
+        How::Keep => "Clean",
+        How::DeleteNow => "Delete",
     }
-    format!("Clean {}", files(c.files))
+}
+
+/// The button that starts it: "Clean 412 files", or "Delete 412 files".
+pub fn clean_button(c: &Counts, how: How) -> String {
+    if c.files == 0 {
+        return format!("{} {}", does(how), counted(c.registry, "entry", "entries"));
+    }
+    format!("{} {}", does(how), files(c.files))
 }
 
 /// "403 files", "18 registry entries", or both: never no files where there are entries.
@@ -125,6 +133,12 @@ pub fn nothing(c: &Counts) -> String {
     )
 }
 
+/// The same when the look ended early: nobody knows that there is nothing.
+pub const NOTHING_YET: &str = "Found nothing to clean, but not everything was looked at.";
+
+/// In the question then.
+pub const MORE: &str = "Not everything was looked at: there may be more for another clean.";
+
 /// The question's lines about what stays, one for each reason, and how many reasons have no
 /// line (none, with `all`).
 pub fn stays(left: &[(Why, u64)], all: bool) -> (Vec<String>, usize) {
@@ -169,16 +183,21 @@ pub fn rest(now: u64, rest: u64) -> String {
     )
 }
 
-/// Not one more file fits, in two sentences.
-pub fn full(held: u64) -> String {
+/// Not one more file fits, in two sentences. `deletes`: the kept ones can be deleted for good.
+pub fn full(held: u64, deletes: bool) -> String {
     let (are, them) = if held == 1 {
         ("is", "it")
     } else {
         ("are", "them")
     };
+    let or = if deletes {
+        format!(" or delete {them} for good")
+    } else {
+        String::new()
+    };
     format!(
         "Nothing was cleaned: {} from earlier cleans {are} still kept, and no more fit. Put {them} \
-         back or delete {them} for good first.",
+         back{or} first.",
         files(held)
     )
 }
@@ -226,25 +245,11 @@ fn size_of(p: &OpenProgram) -> String {
     }
 }
 
-/// What the person loses: the first two by name, and how many more there are.
-pub fn loses(names: &[String]) -> (String, usize) {
-    match names {
-        [a, b] => (format!("{a} and {b}"), 0),
-        [a, b, rest @ ..] => (format!("{a}, {b}"), rest.len()),
-        _ => (names.concat(), 0),
-    }
-}
-
 /// The most reasons behind an item's name.
 const ROW_REASONS: usize = 3;
 
-/// "403 files", "18 registry entries", or both.
 fn went(c: &Counts) -> String {
-    match (c.files, c.registry) {
-        (n, 0) => files(n),
-        (0, r) => entries(r),
-        (n, r) => format!("{} and {}", files(n), entries(r)),
-    }
+    amount(c.files, c.registry)
 }
 
 fn stayed_count(c: &Counts) -> u64 {
@@ -253,7 +258,8 @@ fn stayed_count(c: &Counts) -> u64 {
 
 /// The result's first line.
 pub fn cleaned(c: &Cleaned) -> String {
-    let done = if c.how == How::Keep {
+    // Of one that couldn't delete all of it, not all is deleted.
+    let done = if c.clean.is_some() || c.how == How::Keep {
         "Cleaned"
     } else {
         "Deleted"
@@ -293,14 +299,14 @@ pub fn cleaned(c: &Cleaned) -> String {
                 c.seconds
             )
         }
-        End::Stopped(n) => {
+        End::Stopped(n) | End::Broke { rest: n, .. } if *n > 0 => {
             let not = if *n == 1 { "wasn't" } else { "weren't" };
             format!(
                 "Stopped. {done_so_far}, {} {not} looked at any more.{stay}",
                 count_text(*n)
             )
         }
-        End::Broke(_) => format!("Stopped. {done_so_far}.{stay}"),
+        End::Stopped(_) | End::Broke { .. } => format!("Stopped. {done_so_far}.{stay}"),
     }
 }
 
@@ -309,10 +315,13 @@ pub fn cleaned(c: &Cleaned) -> String {
 pub fn cleaned_then(c: &Cleaned) -> Vec<String> {
     let mut out = Vec::new();
     match &c.end {
-        End::Broke(Failed::NoRoom(drive)) => out.push(format!(
+        End::Broke {
+            why: Failed::NoRoom(drive),
+            ..
+        } => out.push(format!(
             "Mister Cleaner couldn't note what it does: {drive} is full."
         )),
-        End::Broke(why) => out.push(reason(why)),
+        End::Broke { why, .. } => out.push(reason(why)),
         End::Whole | End::Stopped(_) => {}
     }
     match c.how {
@@ -321,6 +330,10 @@ pub fn cleaned_then(c: &Cleaned) -> Vec<String> {
             out.push("A small backup is kept, so you can undo.".into());
         }
         How::Keep => out.push("Kept, so you can undo. No space is free yet.".into()),
+        How::DeleteNow if c.clean.is_some() => out.push(
+            "Not all of it could be deleted for good: what is left is still kept, and can be undone."
+                .into(),
+        ),
         How::DeleteNow => out.push(format!(
             "About {} freed. {NO_WAY_BACK}",
             size_text(c.all.bytes)
@@ -344,6 +357,10 @@ pub fn cleaned_then(c: &Cleaned) -> Vec<String> {
 /// What is said of every deletion for good.
 pub const NO_WAY_BACK: &str =
     "Mister Cleaner can't undo this. Recovery programs may still find some of it.";
+
+/// What a deletion for good can't promise of registry entries, whose old data was in the record.
+pub const OLD_RECORD: &str = "If Mister Cleaner's own record was damaged once, the copy it kept \
+                              of that record may still hold old registry data.";
 
 /// "Deleting the 403 kept files frees about 2.1 GB.", beside buttons of which only one frees anything.
 pub fn deleting_frees(h: Held) -> String {
@@ -388,6 +405,9 @@ pub fn deleting_says(h: Held) -> Vec<String> {
         }
     }
     out.push(NO_WAY_BACK.into());
+    if h.registry > 0 {
+        out.push(OLD_RECORD.into());
+    }
     out
 }
 
@@ -761,8 +781,16 @@ mod tests {
             ),
             (counts(0, 0, 1), "Clean 1 registry entry?", "Clean 1 entry"),
         ] {
-            assert_eq!(question(&c), question_is);
-            assert_eq!(clean_button(&c), button_is);
+            assert_eq!(question(&c, How::Keep), question_is);
+            assert_eq!(
+                question(&c, How::DeleteNow),
+                question_is.replace("Clean", "Delete")
+            );
+            assert_eq!(clean_button(&c, How::Keep), button_is);
+            assert_eq!(
+                clean_button(&c, How::DeleteNow),
+                button_is.replace("Clean", "Delete")
+            );
         }
     }
 
@@ -829,10 +857,12 @@ mod tests {
             [
                 "This frees about 96 MB.",
                 "The backup of 18 registry entries goes too.",
-                NO_WAY_BACK
+                NO_WAY_BACK,
+                OLD_RECORD
             ]
         );
-        assert_eq!(deleting_says(only), [NO_WAY_BACK]);
+        assert_eq!(deleting_says(only), [NO_WAY_BACK, OLD_RECORD]);
+        assert_eq!(deleting_says(held(2, 9, 0)).last().unwrap(), NO_WAY_BACK);
         assert_eq!(
             deleting_frees(some),
             "Deleting the 212 kept files frees about 96 MB. The backup of 18 registry entries goes \
@@ -943,11 +973,12 @@ mod tests {
             "50,000 of 63,120 files now, the rest in the next clean."
         );
         assert_eq!(
-            full(50_000),
+            full(50_000, true),
             "Nothing was cleaned: 50,000 files from earlier cleans are still kept, and no more \
              fit. Put them back or delete them for good first."
         );
-        assert!(full(1).contains("1 file from earlier cleans is still kept"));
+        assert!(full(1, true).contains("1 file from earlier cleans is still kept"));
+        assert!(full(9, false).ends_with("and no more fit. Put them back first."));
     }
 
     #[test]
@@ -996,20 +1027,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn two_losses_are_named_and_the_rest_counted() {
-        let names: Vec<String> = ["Firefox cookies", "Chrome history", "Recent documents"]
-            .map(String::from)
-            .into();
-        assert_eq!(loses(&names[..0]), (String::new(), 0));
-        assert_eq!(loses(&names[..1]), ("Firefox cookies".into(), 0));
-        assert_eq!(
-            loses(&names[..2]),
-            ("Firefox cookies and Chrome history".into(), 0)
-        );
-        assert_eq!(loses(&names), ("Firefox cookies, Chrome history".into(), 1));
-    }
-
     fn done(files: u64, left: Vec<(Why, u64)>) -> Cleaned {
         Cleaned {
             all: Counts {
@@ -1019,6 +1036,21 @@ mod tests {
             seconds: 12.44,
             ..Cleaned::default()
         }
+    }
+
+    fn broke(why: Failed, rest: u64) -> End {
+        End::Broke { why, rest }
+    }
+
+    /// "Delete them now" that left something says neither that all is deleted nor what was freed.
+    #[test]
+    fn a_deletion_that_left_something_can_be_undone() {
+        let mut c = done(403, vec![]);
+        c.how = How::DeleteNow;
+        c.clean = Some(9);
+        assert!(cleaned(&c).starts_with("Cleaned: 403 files"));
+        let then = cleaned_then(&c).concat();
+        assert!(then.contains("still kept, and can be undone") && !then.contains("freed"));
     }
 
     /// Kept files free nothing: "freed" is only said of deleted ones.
@@ -1036,7 +1068,7 @@ mod tests {
         c.how = How::DeleteNow;
         assert!(cleaned(&c).starts_with("Deleted: 403 files, 2.1 GB"));
         assert!(cleaned_then(&c)[0].starts_with("About 2.1 GB freed. Mister Cleaner can't undo"));
-        for end in [End::Stopped(796), End::Broke(Failed::NoRoom("C:".into()))] {
+        for end in [End::Stopped(796), broke(Failed::NoRoom("C:".into()), 312)] {
             let kept = Cleaned {
                 end,
                 how: How::Keep,
@@ -1058,10 +1090,15 @@ mod tests {
             "Stopped. 1,204 files were cleaned, 796 weren't looked at any more."
         );
         // Files went: whatever stopped it, never "nothing was changed".
-        c.end = End::Broke(Failed::InUse);
+        c.end = broke(Failed::InUse, 0);
         assert!(!cleaned_then(&c).concat().contains("changed"));
-        c.end = End::Broke(Failed::NoRoom("C:".into()));
+        c.end = broke(Failed::NoRoom("C:".into()), 0);
         assert_eq!(cleaned(&c), "Stopped. 1,204 files were cleaned.");
+        c.end = broke(Failed::NoRoom("C:".into()), 312);
+        assert_eq!(
+            cleaned(&c),
+            "Stopped. 1,204 files were cleaned, 312 weren't looked at any more."
+        );
         assert_eq!(
             cleaned_then(&c)[0],
             "Mister Cleaner couldn't note what it does: C: is full."

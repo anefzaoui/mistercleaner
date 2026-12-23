@@ -8,12 +8,11 @@ use egui::accesskit::{Role, Toggled};
 use egui::{Id, Key, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use super::lines;
-use crate::cleaning::clean::{Can, How, Looked, words};
+use crate::cleaning::clean::{How, Looked, words};
 use crate::list;
 use crate::pages::dialog::{self, Dialog, LINE, Pressed, UNDER};
 use crate::text::{self, Style, UI, UI_BOLD};
 use crate::theme;
-use crate::widgets::fill_px;
 
 /// What the person answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,12 +27,10 @@ pub struct Question {
     /// The number of the look it is about: a clean names it.
     pub look: u64,
     looked: Looked,
-    can: Can,
+    /// The files can be deleted for good at once, too.
+    deletes: bool,
     how: How,
-    /// The next question starts with this answer chosen.
-    pub remember: bool,
-    /// Every loss, and every reason, has its line.
-    all_losses: bool,
+    /// Every reason has its line.
     all_reasons: bool,
     /// Being looked at anew: the numbers shown aren't the ones a clean would use.
     looking: bool,
@@ -47,7 +44,6 @@ const ANSWER: f32 = 20.0;
 /// What a paragraph's button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Does {
-    Losses,
     Reasons,
     LookAgain,
 }
@@ -69,19 +65,15 @@ const DELETE: &str = "Delete them now.";
 /// The same for one file.
 const KEEP_IT: &str = "Keep it, so you can undo.";
 const DELETE_IT: &str = "Delete it now.";
-const REMEMBER: &str = "Remember my choice";
 
 impl Question {
-    /// `how`: the answer remembered from before. It is only chosen beforehand, never carried out.
-    pub fn new(look: u64, looked: Looked, can: Can, how: How) -> Question {
-        let how = if can.delete_now { how } else { How::Keep };
+    /// Keeping is chosen beforehand, always: what can't be undone, the person chooses each time.
+    pub fn new(look: u64, looked: Looked, deletes: bool) -> Question {
         Question {
             look,
             looked,
-            can,
-            how,
-            remember: false,
-            all_losses: false,
+            deletes,
+            how: How::Keep,
             all_reasons: false,
             looking: false,
             scroll: 0.0,
@@ -93,6 +85,17 @@ impl Question {
         self.look = look;
         self.looked = looked;
         self.looking = false;
+        if !self.choice() {
+            self.how = How::Keep;
+        }
+    }
+
+    /// As a click on "Delete them now" does.
+    #[cfg(any(test, debug_assertions))]
+    pub fn choose_delete(&mut self) {
+        if self.choice() {
+            self.how = How::DeleteNow;
+        }
     }
 
     pub fn looking(&self) -> bool {
@@ -101,7 +104,7 @@ impl Question {
 
     /// There is something to choose: files, and more than one thing that can be done with them.
     fn choice(&self) -> bool {
-        self.can.delete_now && self.looked.all.files > 0
+        self.deletes && self.looked.all.files > 0
     }
 
     /// What the box says, from top to bottom.
@@ -109,21 +112,24 @@ impl Question {
         let l = &self.looked;
         let mut out = Vec::new();
         let files = l.all.files > 0;
-        let (them, are) = if l.all.files == 1 {
-            ("It stays", "it is")
-        } else {
-            ("They stay", "they are")
-        };
-        let (keep_all, delete_all) = if l.all.files == 1 {
+        let one = l.all.files == 1;
+        let them = if one { "It stays" } else { "They stay" };
+        let (keep_all, delete_all) = if one {
             (KEEP_IT, DELETE_IT)
         } else {
             (KEEP, DELETE)
         };
-        let mut keep = format!("The space is freed only when {are} deleted for good.");
+        let mut keep: String = match (self.deletes, one) {
+            (true, true) => "The space is freed only when it is deleted for good.",
+            (true, false) => "The space is freed only when they are deleted for good.",
+            (false, true) => "It still takes its space.",
+            (false, false) => "They still take their space.",
+        }
+        .into();
         if !l.loses.is_empty() {
             keep.push_str(&format!(
                 " {them} in your account until then, and programs you run can read {}.",
-                if l.all.files == 1 { "it" } else { "them" }
+                if one { "it" } else { "them" }
             ));
         }
         if files {
@@ -149,18 +155,17 @@ impl Question {
                 ..Part::default()
             });
         }
+        if l.partial {
+            out.push(Part {
+                label: "Later",
+                text: words::MORE.into(),
+                ..Part::default()
+            });
+        }
         if !l.loses.is_empty() {
-            let (named, more) = words::loses(&l.loses);
-            let shown = if self.all_losses {
-                l.loses.join(", ")
-            } else {
-                named
-            };
             out.push(Part {
                 label: "You lose",
-                text: shown,
-                button: (more > 0 && !self.all_losses)
-                    .then(|| (format!("and {more} more"), Does::Losses)),
+                text: l.loses.join(", "),
                 ..Part::default()
             });
         }
@@ -185,7 +190,17 @@ impl Question {
                 ..Part::default()
             });
         }
-        if l.all.registry > 0 {
+        if l.all.registry > 0 && self.how == How::DeleteNow {
+            out.push(Part {
+                label: "Goes",
+                text: format!(
+                    "{} too; no backup stays. {}",
+                    words::entries(l.all.registry),
+                    words::OLD_RECORD
+                ),
+                ..Part::default()
+            });
+        } else if l.all.registry > 0 {
             let backup = "A small backup is kept, so you can undo; it can show names of files \
                           you opened.";
             out.push(Part {
@@ -210,7 +225,7 @@ impl Question {
             };
             let head = p.answer.map(|(_, h)| format!("{h} ")).unwrap_or_default();
             let more = match &p.button {
-                Some((b, Does::Losses | Does::Reasons)) => format!(" {b}"),
+                Some((b, Does::Reasons)) => format!(" {b}"),
                 _ => String::new(),
             };
             format!("{label}{head}{}{more}", p.text)
@@ -221,7 +236,6 @@ impl Question {
 
     fn act(&mut self, does: Does) -> Option<Answer> {
         match does {
-            Does::Losses => self.all_losses = true,
             Does::Reasons => self.all_reasons = true,
             Does::LookAgain if !self.looking => {
                 self.looking = true;
@@ -243,8 +257,8 @@ fn radio_id(how: How) -> Id {
 
 /// Draws the question over the whole window. The answer, once there is one.
 pub fn show(ui: &Ui, q: &mut Question) -> Option<Answer> {
-    let title = words::question(&q.looked.all);
-    let (description, button) = (q.description(), words::clean_button(&q.looked.all));
+    let title = words::question(&q.looked.all, q.how);
+    let (description, button) = (q.description(), words::clean_button(&q.looked.all, q.how));
     let dialog = Dialog {
         id: box_id(),
         title: &title,
@@ -323,8 +337,7 @@ fn lay(ui: &Ui, part: Part, x: f32, width: f32) -> Laid {
 impl dialog::Words for Said<'_> {
     fn height(&mut self, ui: &Ui, width: f32) -> f32 {
         let laid = self.laid(ui, width);
-        let remember = if self.q.choice() { LINE + UNDER } else { 0.0 };
-        laid.iter().map(|l| l.height + UNDER).sum::<f32>() + remember
+        laid.iter().map(|l| l.height + UNDER).sum()
     }
 
     fn start(&self) -> Option<Id> {
@@ -354,13 +367,16 @@ impl dialog::Words for Said<'_> {
         });
         for (n, l) in laid.iter().enumerate() {
             let mut line = y;
-            // An answer to choose says itself what it does.
-            if l.part.answer.is_none() || !q.choice() {
-                let head = l.part.answer.map_or(l.part.label, |(_, head)| head);
-                let said = format!("{head} {}", l.part.text);
-                let place = Rect::from_min_size(pos2(x, y), vec2(at.width(), l.height));
-                dialog::paragraph(inside, box_id().with(("said", n)), place, said.trim());
-            }
+            // An answer to choose has its heading on its circle, and its words under it.
+            let (head, down) = match l.part.answer {
+                Some(_) if q.choice() => ("", LINE),
+                Some((_, head)) => (head, 0.0),
+                None => (l.part.label, 0.0),
+            };
+            let said = format!("{head} {}", l.part.text);
+            let size = vec2(at.width(), l.height - down);
+            let place = Rect::from_min_size(pos2(x, y + down), size);
+            dialog::paragraph(inside, box_id().with(("said", n)), place, said.trim());
             if let Some((how, head)) = l.part.answer {
                 let row = Rect::from_min_size(pos2(x, y), vec2(at.width(), l.height));
                 if q.choice() {
@@ -435,30 +451,6 @@ impl dialog::Words for Said<'_> {
                 }
             }
             y += l.height + UNDER;
-        }
-        if q.choice() {
-            let b = Rect::from_min_size(pos2(x, y + 3.0), vec2(12.0, 12.0));
-            let w = text::width(inside, REMEMBER, UI);
-            let row = Rect::from_min_max(b.min - vec2(0.0, 2.0), pos2(x + 20.0 + w, b.max.y + 3.0));
-            let resp = inside.interact(row, box_id().with("remember"), Sense::click());
-            if resp.clicked() {
-                q.remember = !q.remember;
-            }
-            resp.widget_info(|| {
-                egui::WidgetInfo::selected(Role::CheckBox, true, q.remember, REMEMBER)
-            });
-            fill_px(inside, b, t.choice_border);
-            fill_px(inside, b.shrink(1.0), t.box_fill);
-            if q.remember {
-                crate::facts::tick(inside, b, t.tick);
-            }
-            text::draw(inside, pos2(x + 20.0, y + 2.0), REMEMBER, UI, t.text, bg);
-            if resp.has_focus() {
-                at_keys = Some(row);
-                if keys {
-                    list::focus_mark(inside, row.expand(2.0), t.text);
-                }
-            }
         }
         at_keys
     }

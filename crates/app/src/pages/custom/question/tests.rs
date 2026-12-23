@@ -61,10 +61,6 @@ impl Cleaner for Counting {
     fn progress(&self) -> Option<Progress> {
         self.demo.progress()
     }
-
-    fn can(&self) -> Can {
-        self.demo.can()
-    }
 }
 
 struct Harness {
@@ -83,18 +79,23 @@ impl Harness {
     }
 
     fn sized(state: State, size: Vec2) -> Harness {
+        Harness::that(state, size, matches!(state, State::DeleteNow | State::Long))
+    }
+
+    /// `deletes`: with deleting for good.
+    fn that(state: State, size: Vec2, deletes: bool) -> Harness {
         let ctx = Context::default();
         ctx.enable_accesskit();
         let looks = std::rc::Rc::default();
         let cleaner = Counting {
-            demo: Demo::new(state, true),
+            demo: Demo::new(state, deletes),
             looks: std::rc::Rc::clone(&looks),
         };
         let mut st = PageState {
             custom_started: true,
             ..PageState::default()
         };
-        st.clean = Clean::with(Box::new(cleaner), true);
+        st.clean = Clean::with(Box::new(cleaner), deletes);
         st.clean.look(Vec::new());
         let mut h = Harness {
             ctx,
@@ -234,8 +235,6 @@ fn the_box_says_what_goes_and_what_stays() {
     for line in [
         "Clean 412 files, about 2.1 GB?",
         KEEP,
-        "Chrome history, Chrome cookies",
-        "and 4 more",
         "Look again",
         "34 files need administrator rights. That isn't possible yet.",
         "Clean 412 files",
@@ -247,8 +246,8 @@ fn the_box_says_what_goes_and_what_stays() {
     let firefox = "Firefox is open: its files will be left (23 files, 90 MB). Close it to clean \
                    them too.";
     assert!(said.replace('\n', " ").contains(firefox), "{said}");
-    // One thing can be done with the files: nothing to choose, nothing to remember.
-    assert!(!said.contains(DELETE) && !said.contains(REMEMBER));
+    // One thing can be done with the files: nothing to choose.
+    assert!(!said.contains(DELETE));
 }
 
 /// One file is "it", in the answers too.
@@ -262,7 +261,7 @@ fn one_file_is_it() {
     );
     assert!(!said.contains("them"), "{said}");
     let q = h.st.clean.question.as_mut().expect("the question");
-    q.can.delete_now = true;
+    q.deletes = true;
     let answers: Vec<_> = q.parts().into_iter().filter_map(|p| p.answer).collect();
     let words: Vec<_> = answers.iter().map(|(_, words)| *words).collect();
     assert_eq!(words, ["Keep it, so you can undo.", "Delete it now."]);
@@ -324,22 +323,16 @@ fn tab_stays_in_the_box() {
     let mut h = Harness::new(State::DeleteNow);
     assert_eq!(h.keys_on(), KEEP);
     let mut round = Vec::new();
-    for _ in 0..7 {
+    for _ in 0..5 {
         h.press(Key::Tab);
         round.push(h.keys_on());
     }
-    let want = [
-        "and 4 more",
-        "Look again",
-        REMEMBER,
-        "Clean 412 files",
-        "Cancel",
-    ];
-    assert_eq!(round[..5], want);
+    let want = ["Look again", "Clean 412 files", "Cancel"];
+    assert_eq!(round[..3], want);
     let inside =
         |s: &str| want.contains(&s) || s == KEEP || s.starts_with("Clean 412 files, about");
     assert!(round.iter().all(|s| inside(s)), "{round:?}");
-    assert!(round[5..].contains(&KEEP.to_string()), "{round:?}");
+    assert!(round[3..].contains(&KEEP.to_string()), "{round:?}");
 }
 
 /// The answers are one stop; the arrows change the answer.
@@ -355,31 +348,18 @@ fn the_arrows_choose_the_answer() {
     assert_eq!(h.node(KEEP).toggled(), Some(Toggled::True));
 }
 
-/// A remembered "delete" is chosen in the next question, and the question still comes.
+/// Keeping is chosen first in every question, whatever was answered before, and nothing offers to
+/// change that.
 #[test]
-fn a_remembered_answer_is_shown_and_not_carried_out() {
+fn keeping_is_always_chosen_first() {
     let mut h = Harness::new(State::DeleteNow);
+    assert!(!h.said().contains("Remember"));
     h.click_on(DELETE);
-    h.click_on(REMEMBER);
-    h.click_on("Clean 412 files");
+    h.click_on("Delete 412 files");
     assert!(!h.open());
     h.click(pos2(937.0, 680.0));
     assert!(h.open(), "the question comes every time");
-    assert_eq!(h.st.clean.question.as_ref().unwrap().how, How::DeleteNow);
-    // Without the tick the next one starts with the safe answer.
-    let mut h = Harness::new(State::DeleteNow);
-    h.click_on(DELETE);
-    h.click_on("Clean 412 files");
-    h.click(pos2(937.0, 680.0));
     assert_eq!(h.st.clean.question.as_ref().unwrap().how, How::Keep);
-}
-
-/// What can't be done isn't chosen, whatever was remembered.
-#[test]
-fn a_remembered_delete_is_nothing_where_it_cannot_be_done() {
-    let looked = Looked::default();
-    let q = Question::new(1, looked, Can { delete_now: false }, How::DeleteNow);
-    assert_eq!(q.how, How::Keep);
 }
 
 /// "Delete them now" keeps nothing: chosen, the title, the button and every line say so, of the
@@ -423,9 +403,33 @@ fn an_answers_words_have_their_own_node() {
         "The space is freed only when",
         "The space is freed at once.",
     ] {
-        let mut labels = h.nodes.iter().filter_map(|(_, n)| n.label());
-        assert!(labels.any(|l| l.starts_with(part)), "{part:?} has no node");
+        // A paragraph's text is its node's value.
+        let mut said = h.nodes.iter().filter_map(|(_, n)| n.value());
+        assert!(said.any(|l| l.starts_with(part)), "{part:?} has no node");
     }
+}
+
+/// A look that ended early says so: the number isn't all there is.
+#[test]
+fn an_early_end_of_the_look_is_told() {
+    let mut h = Harness::new(State::Question);
+    assert!(!h.said().contains("Not everything"));
+    h.st.clean.question.as_mut().unwrap().looked.partial = true;
+    h.frame(vec![]);
+    assert!(h.said().replace('\n', " ").contains(words::MORE));
+    h.press(Key::Escape);
+    h.st.clean.looked(
+        9,
+        Looked {
+            partial: true,
+            ..Looked::default()
+        },
+    );
+    h.frame(vec![]);
+    let said = h.said();
+    assert!(said.contains(words::NOTHING_YET), "{said}");
+    assert!(!said.contains("Nothing to clean"), "{said}");
+    assert!(said.contains("Look again"));
 }
 
 /// Look again only looks: one order more, the box stays, and its numbers are the new ones.
@@ -453,11 +457,8 @@ fn the_old_number_cannot_be_cleaned_while_it_looks() {
 }
 
 #[test]
-fn every_loss_and_every_reason_can_be_seen() {
+fn every_reason_can_be_seen() {
     let mut h = Harness::new(State::Long);
-    assert!(!h.said().contains("Recent documents"));
-    h.click_on("and 1 more");
-    assert!(h.said().replace('\n', " ").contains("Recent documents"));
     let texts = |h: &Harness| h.st.clean.question.as_ref().unwrap().description();
     assert!(!texts(&h).contains("on another drive"));
     h.st.clean.question.as_mut().unwrap().act(Does::Reasons);
@@ -474,7 +475,7 @@ fn a_reader_has_the_whole_question() {
     let all = d.description().expect("a description");
     for part in [
         "The space is freed only when they are deleted for good.",
-        "You lose: Chrome history, Chrome cookies and 4 more",
+        "You lose: Chrome history, Chrome cookies, Edge history, Edge cookies, Recent documents, Run dialog history",
         "Stays: Firefox is open: its files will be left (23 files, 90 MB). Close it to clean them too.",
         "Also: 18 registry entries.",
         "Mister Cleaner can't undo this.",
@@ -490,7 +491,6 @@ fn a_reader_has_the_whole_question() {
 fn a_long_question_fits_a_small_window() {
     let size = vec2(819.0, 560.0);
     let mut h = Harness::sized(State::Long, size);
-    h.st.clean.question.as_mut().unwrap().act(Does::Losses);
     h.st.clean.question.as_mut().unwrap().act(Does::Reasons);
     h.frame(vec![]);
     let bounds = |h: &Harness, name: &str| {
@@ -517,16 +517,17 @@ fn a_long_question_fits_a_small_window() {
         }
     });
     out.textures_delta.clear();
-    // Remember is the last thing in the words: below the view at first.
+    // The last thing in the words that takes the keys: scrolled away at first.
+    const LAST: &str = "Look again";
     let mut stops = 0;
-    while h.keys_on() != REMEMBER {
+    while h.keys_on() != LAST {
         h.press(Key::Tab);
         stops += 1;
-        assert!(stops < 12, "never on {REMEMBER:?}");
+        assert!(stops < 12, "never on {LAST:?}");
     }
     h.frame(vec![]);
     h.frame(vec![]);
-    let b = bounds(&h, REMEMBER);
+    let b = bounds(&h, LAST);
     assert!(
         b.max.y <= r.max.y - 4.0 && b.min.y >= r.min.y,
         "{b:?} in {r:?}"

@@ -10,6 +10,7 @@ use super::account::Account;
 use super::catalog::{self, Row};
 use super::task::{Analyzing, Detecting, Polled, Report, Selected};
 use super::ticks::Ticks;
+use crate::appicons::Known;
 
 /// What a tab is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,6 +179,29 @@ impl Custom {
             account,
             move || wake(),
         ));
+    }
+
+    /// The icon of the row a result names "System - Temporary Files": its own, else its group's.
+    pub fn icon(&self, label: &str) -> Option<&Known> {
+        let apps = self.apps.as_deref().unwrap_or(&[]);
+        let mut of_group = None;
+        for row in self.windows.iter().chain(apps) {
+            match row {
+                Row::Group { icon, .. } => of_group = icon.as_ref(),
+                Row::Item {
+                    group,
+                    label: item,
+                    icon,
+                    ..
+                } => {
+                    let rest = label.strip_prefix(group.as_str());
+                    if rest.and_then(|r| r.strip_prefix(" - ")) == Some(item.as_str()) {
+                        return icon.as_ref().or(of_group);
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// The ticked rows of both tabs, Windows first.

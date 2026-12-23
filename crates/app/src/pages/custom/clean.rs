@@ -10,12 +10,14 @@ use egui::{Id, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 
 use super::past::{self, Confirm, Doing, Listed};
 use super::{PANEL_TEXT_X, RES_BOTTOM, ROW_H, button, button_off, lines, progress_bar, question};
+use crate::appicons::Known;
 #[cfg(debug_assertions)]
 use crate::cleaning::clean::DELETING_FOR_GOOD;
 use crate::cleaning::clean::{
     Cleaned, Cleaner, CutFile, End, Failed, File, Held, How, Looked, News, Of, Past, Progress,
     words,
 };
+use crate::cleaning::state::Custom;
 use crate::cleaning::task::Selected;
 use crate::list::{Command, Output, SortKey};
 use crate::metrics::Place;
@@ -101,16 +103,12 @@ pub struct Clean {
     /// It deletes for good too.
     deletes: bool,
     pub(super) question: Option<question::Question>,
-    /// The answer chosen beforehand in the next question.
-    remembered: How,
     pub(super) view: View,
     /// What the last clean did, while it can be gone back to.
     last: Option<Cleaned>,
     pub(super) past: Vec<Past>,
     pub(super) confirm: Option<Confirm>,
     files: Option<Files>,
-    /// The items to look at again.
-    items: Vec<Selected>,
     result_table: table::State,
     past_table: table::State,
     /// The number of the last order. Each has its own, from 1 on, and an answer to any other than
@@ -211,9 +209,14 @@ impl Clean {
                 self.look(Vec::new());
                 self.hear();
                 let how = match state {
-                    S::Deleted => How::DeleteNow,
+                    S::Deleted | S::DeletedPartly if self.deletes => How::DeleteNow,
                     _ => How::Keep,
                 };
+                if state == S::DeleteNow
+                    && let Some(q) = &mut self.question
+                {
+                    q.choose_delete();
+                }
                 if matches!(
                     state,
                     S::Cleaning
@@ -222,6 +225,7 @@ impl Clean {
                         | S::Broke
                         | S::Result
                         | S::Deleted
+                        | S::DeletedPartly
                         | S::Files
                         | S::BackgroundResult
                 ) && let Some(look) = self.question.as_ref().map(|q| q.look)
@@ -246,6 +250,23 @@ impl Clean {
         self.cleaner.is_some()
     }
 
+    /// Nothing is under way and nothing is asked: an order can be given.
+    fn idle(&self) -> bool {
+        !self.at_work() && self.look_asked == 0 && self.question.is_none() && self.confirm.is_none()
+    }
+
+    /// Why nothing can be ordered now; `busy`: Analyze runs.
+    fn why_off(&self, busy: bool) -> Option<&'static str> {
+        Some(match self.view {
+            View::Checking => "Off while it checks.",
+            View::Cleaning { .. } => "Off while it cleans.",
+            View::PuttingBack => "Off while files are put back.",
+            View::Deleting => "Off while files are deleted.",
+            _ if busy => "Off while Analyze runs.",
+            _ => return None,
+        })
+    }
+
     /// An order is under way.
     pub(super) fn at_work(&self) -> bool {
         matches!(
@@ -256,12 +277,11 @@ impl Clean {
 
     /// Looks at what cleaning `items` would do; the question comes when that is known.
     pub(super) fn look(&mut self, items: Vec<Selected>) {
-        if self.cleaner.is_none() {
+        if self.cleaner.is_none() || !self.idle() {
             return;
         }
         self.files = None;
         self.view = View::Checking;
-        self.items.clone_from(&items);
         self.look_asked = self.order(|c, n| c.look(n, items));
     }
 
@@ -361,7 +381,7 @@ impl Clean {
                         cut: Vec::new(),
                     };
                 }
-                News::Cleaned(_) | News::PutBack(_) | News::Deleted(_) => {
+                News::Cleaned(_) | News::PutBack(_) | News::Deleted(_) | News::Unfinished(_) => {
                     // Something was changed all the same: the list tells it.
                     tracing::warn!("cleaning: an answer to order {order}, which nobody waits for");
                     self.ask_past();
@@ -372,31 +392,32 @@ impl Clean {
     }
 
     /// What the look `look` told: the question about it, or why there is none.
-    fn looked(&mut self, look: u64, l: Looked) {
+    pub(super) fn looked(&mut self, look: u64, l: Looked) {
         let (full, all) = (l.full(), &l.all);
         if full || all.files + all.registry == 0 {
             self.question = None;
             let said = if full {
-                words::full(l.held)
+                words::full(l.held, self.deletes)
+            } else if l.partial {
+                words::NOTHING_YET.into()
             } else {
                 words::nothing(all)
             };
             let mut said = vec![said];
             said.extend(l.open.iter().map(words::open));
-            if !full && !l.open.is_empty() && l.empty > 0 {
+            if !full && !l.partial && !l.open.is_empty() && l.empty > 0 {
                 said.push(words::others_empty(l.empty));
             }
             self.view = View::Nothing {
                 said,
                 full,
-                again: !l.open.is_empty(),
+                again: !l.open.is_empty() || l.partial,
             };
         } else if let Some(q) = &mut self.question {
             q.looked_again(look, l);
-        } else if let Some(cleaner) = &self.cleaner {
+        } else {
             self.view = View::Analyze;
-            let q = question::Question::new(look, l, cleaner.can(), self.remembered);
-            self.question = Some(q);
+            self.question = Some(question::Question::new(look, l, self.deletes));
         }
     }
 
@@ -423,7 +444,7 @@ impl Clean {
             return;
         }
         // One order at a time, and none without a list that is true.
-        let free = !self.at_work() && self.past_asked == 0 && self.unread.is_none();
+        let free = self.idle() && self.past_asked == 0 && self.unread.is_none();
         match act {
             Act::Back if self.files.is_some() => self.files = None,
             Act::Back => {
@@ -448,10 +469,6 @@ impl Clean {
                     cut: Vec::new(),
                 };
             }
-            Act::Again => {
-                let items = self.items.clone();
-                self.look(items);
-            }
             Act::Undo(cleans) if free => {
                 self.files = None;
                 self.view = View::PuttingBack;
@@ -461,7 +478,8 @@ impl Clean {
             Act::AskDelete(cleans) if free && self.deletes => {
                 self.confirm = Confirm::delete(&self.past, &cleans);
             }
-            Act::Undo(_) | Act::AskAnyway(_) | Act::AskDelete(_) => {}
+            // The page knows what is ticked: [`Clean::panel`] looks again.
+            Act::Again | Act::Undo(_) | Act::AskAnyway(_) | Act::AskDelete(_) => {}
             Act::Files(of, title) => {
                 let order = self.order(|c, n| c.ask_files(n, of));
                 self.files = Some(Files {
@@ -519,9 +537,6 @@ impl Clean {
             }
             Some(question::Answer::Clean(how)) => {
                 let look = q.look;
-                if q.remember {
-                    self.remembered = how;
-                }
                 self.clean(look, how);
             }
             None => return,
@@ -530,7 +545,7 @@ impl Clean {
     }
 
     /// Draws what the panel has to show of cleaning; whether there was something.
-    pub(super) fn panel(&mut self, ui: &mut Ui, p: Place) -> bool {
+    pub(super) fn panel(&mut self, ui: &mut Ui, p: Place, list: &Custom) -> bool {
         let progress = self.cleaner.as_ref().and_then(|c| c.progress());
         let progress = progress.unwrap_or_default();
         if self.waits() {
@@ -578,7 +593,10 @@ impl Clean {
                     under(ui, p, n, again.as_slice())
                 }
                 View::Done => match &self.last {
-                    Some(c) => result(ui, p, c, &listed, &mut self.result_table),
+                    Some(c) => {
+                        let rows = ItemRows { of: c, list };
+                        result(ui, p, &rows, &listed, self.deletes, &mut self.result_table)
+                    }
                     None => None,
                 },
                 View::Past { said, cut } => past::list(
@@ -593,7 +611,12 @@ impl Clean {
             }
         };
         if let Some(act) = act.or(back.then_some(Act::Back)) {
-            self.act(act);
+            if act == Act::Again {
+                // What is ticked now, not what was when it was looked at before.
+                self.look(list.selected());
+            } else {
+                self.act(act);
+            }
             ui.ctx().request_repaint();
         }
         true
@@ -639,12 +662,14 @@ impl Clean {
                 if button(ui, first, analyze) {
                     self.view = View::Analyze;
                     self.files = None;
+                    self.last = None;
                     pressed = Some(Button::Analyze);
                 }
             }
         }
         // The earlier cleans, once there are any, or nobody could say whether there are.
-        let free = !busy && !self.at_work();
+        let off = self.why_off(busy);
+        let free = off.is_none();
         if !self.past.is_empty() || self.unread.is_some() {
             let second = from_left(461.0);
             if !free {
@@ -658,20 +683,19 @@ impl Clean {
             pos2(p.right(877.0), p.bottom(582.0)),
             pos2(p.right(998.0), p.bottom(614.0)),
         );
-        if self.cleaner.is_none() {
-            // Cleaning needs the change engine, which isn't wired to the system yet.
+        // Cleaning needs the change engine, which isn't wired to the system yet.
+        let off = match self.cleaner {
+            None => Some("Run Cleaner isn't available yet."),
+            Some(_) => off,
+        };
+        if let Some(why) = off {
             button_off(ui, run, "Run Cleaner");
-            text::draw_right(
-                ui,
-                p.right(867.0),
-                p.bottom(591.0),
-                "Run Cleaner isn't available yet.",
-                UI,
-                t.panel_dim,
-                t.content_bg,
-            );
-        } else if !free {
-            button_off(ui, run, "Run Cleaner");
+            let at = pos2(p.right(867.0), p.bottom(591.0));
+            text::draw_right(ui, at.x, at.y, why, UI, t.panel_dim, t.content_bg);
+            let w = text::width(ui, why, UI);
+            let place = Rect::from_min_size(at - vec2(w, 0.0), vec2(w, 14.0));
+            ui.interact(place, Id::unique("clean-off"), Sense::hover())
+                .widget_info(|| egui::WidgetInfo::labeled(Role::Label, true, why));
         } else if button(ui, run, "Run Cleaner") {
             pressed = Some(Button::Clean);
         }
@@ -852,6 +876,7 @@ pub(super) fn table(
 const RESULT_COLS: [Col; 4] = [
     Col {
         fill: true,
+        icon: true,
         ..Col::new("Item", 600.0)
     },
     number("Size"),
@@ -866,9 +891,19 @@ pub(super) const fn number(title: &'static str) -> Col {
     }
 }
 
-impl Rows for Cleaned {
+/// The items of a clean, with the icons they have in the list on the left.
+struct ItemRows<'a> {
+    of: &'a Cleaned,
+    list: &'a Custom,
+}
+
+impl Rows for ItemRows<'_> {
+    fn icon(&self, id: usize) -> Option<&Known> {
+        self.list.icon(&self.of.items[id].label)
+    }
+
     fn cell(&self, id: usize, col: usize) -> String {
-        let i = &self.items[id];
+        let i = &self.of.items[id];
         match col {
             0 => words::item(i),
             1 => super::size_text(i.counts.bytes),
@@ -878,7 +913,7 @@ impl Rows for Cleaned {
     }
 
     fn key(&self, id: usize, col: usize) -> SortKey {
-        let i = &self.items[id];
+        let i = &self.of.items[id];
         match col {
             0 => SortKey::text(&i.label),
             1 => SortKey::Num(i.counts.bytes as f64),
@@ -903,10 +938,12 @@ impl Rows for Cleaned {
 fn result(
     ui: &mut Ui,
     p: Place,
-    c: &Cleaned,
+    rows: &ItemRows,
     listed: &Listed,
+    deletes: bool,
     st: &mut table::State,
 ) -> Option<Act> {
+    let c = rows.of;
     if c.end == End::Whole {
         progress_bar(ui, p, 1.0);
     }
@@ -918,18 +955,25 @@ fn result(
     if let Some(clean) = c.clean {
         let on = |act: Act| matches!(listed, Listed::True(_)).then_some(act);
         let mut all = vec![("Undo", on(Act::Undo(vec![clean])))];
+        // Of one that couldn't delete all of it, what is left is in the list.
+        let held = match listed {
+            Listed::True(past) => past.iter().find(|p| p.clean == clean).map(words::held),
+            _ => None,
+        }
+        .unwrap_or(Held {
+            files: c.all.files,
+            bytes: c.all.bytes,
+            registry: c.all.registry,
+        });
         // Registry entries alone take no room: nothing to delete.
-        if c.all.files > 0 {
+        let delete = deletes && held.files > 0;
+        if delete {
             all.push(("Delete for good now", on(Act::AskDelete(vec![clean]))));
         }
         let note = match listed {
             Listed::Unread(why) => Some(words::list_unread(why)),
             Listed::Old(_) => Some(past::READING.into()),
-            Listed::True(_) if c.all.files > 0 => Some(words::deleting_frees(Held {
-                files: c.all.files,
-                bytes: c.all.bytes,
-                registry: c.all.registry,
-            })),
+            Listed::True(_) if delete => Some(words::deleting_frees(held)),
             Listed::True(_) => None,
         };
         if let Some(note) = note {
@@ -948,7 +992,7 @@ fn result(
         message: ids.is_empty().then_some("Nothing was cleaned."),
         menu: &[Command::ShowFiles, Command::Copy],
     };
-    let out = table(ui, p, &shown, c, st);
+    let out = table(ui, p, &shown, rows, st);
     let show = match out.command {
         Some((Command::ShowFiles, rows)) => rows.first().copied(),
         _ => out.open,

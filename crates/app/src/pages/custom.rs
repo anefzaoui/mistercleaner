@@ -232,7 +232,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         egui::StrokeKind::Inside,
     );
     st.clean.hear();
-    let cleaning = st.clean.panel(ui, p);
+    let cleaning = st.clean.panel(ui, p, &st.custom);
     match &st.custom.run {
         _ if cleaning => {}
         Run::Idle => empty_state(ui, p),
@@ -1067,8 +1067,10 @@ pub(super) fn button(ui: &mut Ui, r: Rect, label: &str) -> bool {
     resp.clicked()
 }
 
-/// A button that can't be pressed yet: grey, with dark text.
+/// A button that can't be pressed now: grey, with dark text. A screen reader finds it, as off.
 pub(super) fn button_off(ui: &Ui, r: Rect, label: &str) {
+    ui.interact(r, ui.scope_id().with(("cbtn", label)), Sense::hover())
+        .widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, false, label));
     let t = theme::get();
     let bg = t.action_off_bg;
     px(ui, r.min.x, r.min.y, r.width(), r.height(), bg);

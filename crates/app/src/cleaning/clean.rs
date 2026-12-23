@@ -9,7 +9,8 @@ pub mod words;
 
 use super::task::Selected;
 
-/// Deleting for good: "Delete for good now" for a clean that is kept. Off until a deletion has been
+/// Deleting for good: "Delete for good now" for a clean that is kept, and "Delete them now" in the
+/// question before one. Off until a deletion has been
 /// through its own power cuts in the test machines (#19). Off, the page doesn't mention it: a clean
 /// is kept, and can be undone. The page takes this once ([`crate::pages::custom::Clean`]), so its
 /// tests have both.
@@ -43,8 +44,6 @@ pub trait Cleaner {
     fn progress(&self) -> Option<Progress>;
     /// What came since the last call, and the number of the order it answers.
     fn news(&mut self) -> Option<(u64, News)>;
-    /// What this cleaner is able to do.
-    fn can(&self) -> Can;
 }
 
 /// What happens to the files.
@@ -53,6 +52,8 @@ pub enum How {
     /// Kept: the clean can be undone.
     #[default]
     Keep,
+    /// Deleted for good at the end, the backup of the registry entries too. The clean keeps them
+    /// while it runs, so one that is cut off can still be told, and undone.
     DeleteNow,
 }
 
@@ -63,13 +64,6 @@ pub enum Of {
     Item(usize),
     /// An earlier clean, by its number.
     Clean(u64),
-}
-
-/// What a cleaner is able to do: what it can't isn't offered.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Can {
-    /// Delete at once, instead of keeping the files.
-    pub delete_now: bool,
 }
 
 /// What a cleaner tells the page.
@@ -108,7 +102,8 @@ impl Progress {
 /// What a clean did.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cleaned {
-    /// Its number, when something of it is kept.
+    /// Its number, when something of it is kept: also of a clean with [`How::DeleteNow`] that
+    /// couldn't delete all of it. The list then has it as [`PastState::PartlyDeleted`].
     pub clean: Option<u64>,
     pub how: How,
     pub end: End,
@@ -128,7 +123,11 @@ pub enum End {
     /// By the person; so many files weren't looked at any more.
     Stopped(u64),
     /// By itself, on the way: what went until then is in the numbers.
-    Broke(Failed),
+    Broke {
+        why: Failed,
+        /// So many files weren't looked at any more.
+        rest: u64,
+    },
 }
 
 /// One item of a clean.
@@ -345,6 +344,8 @@ pub struct Looked {
     pub held: u64,
     /// Items that nothing goes from, and not because their program runs.
     pub empty: usize,
+    /// The look ended before it had seen everything: there may be more than this.
+    pub partial: bool,
 }
 
 /// One item's part in a clean.
