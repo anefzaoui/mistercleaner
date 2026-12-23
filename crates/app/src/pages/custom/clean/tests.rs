@@ -1603,7 +1603,14 @@ fn a_cut_off_clean_of_registry_entries_can_be_undone() {
         files: 0,
         registry: 18,
     };
-    let found = (0, News::Found(Found { what, unsure: 0 }));
+    let found = (
+        0,
+        News::Found(Found {
+            what,
+            unsure: 0,
+            closed: false,
+        }),
+    );
     h.demo.borrow_mut().waiting.push(found);
     h.answer(0);
     let said = h.st.clean.for_bar();
@@ -1639,7 +1646,7 @@ fn news_wakes_the_window() {
 fn the_bar_waits_for_the_order_under_way() {
     let mut h = Harness::at(State::StartClean);
     h.st.clean.for_bar();
-    h.st.clean.view = View::Deleting;
+    h.st.clean.view = View::Deleting { stopping: false };
     h.st.clean.notice_asked(notice::Act::Undo(5));
     assert!(!h.orders().contains(&Order::Undo(vec![5])));
     assert_eq!(h.st.clean.for_bar(), []);

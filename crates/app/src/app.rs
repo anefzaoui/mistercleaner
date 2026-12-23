@@ -395,7 +395,9 @@ impl App {
         for n in self.state.clean.for_bar() {
             match n {
                 pages::custom::ForBar::Say(n) => self.prefs.bar.put(n),
-                pages::custom::ForBar::Over(about) => self.prefs.bar.close(about),
+                pages::custom::ForBar::Over(about) => {
+                    self.prefs.bar.close(about);
+                }
             }
         }
     }
