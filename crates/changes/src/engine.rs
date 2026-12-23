@@ -949,6 +949,16 @@ impl<S: System> Engine<S> {
         self.most_files.saturating_sub(self.files(|_| true))
     }
 
+    /// How many files and folders are still held, or may be, of all batches.
+    pub fn held_files(&self) -> usize {
+        self.files(|s| {
+            !matches!(
+                s.status,
+                Status::Undone | Status::Purged | Status::Failed { partial: false }
+            )
+        })
+    }
+
     fn files(&self, which: impl Fn(&StepView) -> bool) -> usize {
         self.batches
             .values()
