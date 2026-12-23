@@ -894,6 +894,10 @@ impl<S: System> Engine<S> {
         }
         engine.journal.take_off_cut()?;
         let mut recovery = engine.recover()?;
+        // Never from a damaged journal: a line about the key may be among the lost ones.
+        if damage.is_empty() {
+            engine.remove_unused_copies();
+        }
         recovery.damage = damage;
         Ok((engine, recovery))
     }
