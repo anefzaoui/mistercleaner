@@ -7183,13 +7183,30 @@ pub(crate) mod tests {
 
     /// The empty folder `dir` removed with the right to delete alone, which the folder above gives
     /// (NtDeleteFile): `remove_dir` also asks to wait on it, which only the folder's own rule could
-    /// give. An error too when it is still there, as one that isn't empty is.
+    /// give, and so does every Win32 open. An error too when it is still there, as one that isn't
+    /// empty is. Looked up when needed: only this clean-up calls it, so no program of ours imports it.
     fn remove_closed(dir: &std::path::Path) -> std::io::Result<()> {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
-        use windows_sys::Wdk::Storage::FileSystem::NtDeleteFile;
         use windows_sys::Win32::Foundation::{
-            OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
+            NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
+        };
+        use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+        type DeleteFile = unsafe extern "system" fn(*const OBJECT_ATTRIBUTES) -> NTSTATUS;
+        let ntdll: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
+        // SAFETY: ntdll stays loaded in every process; both names end with a zero.
+        let found = unsafe {
+            GetProcAddress(
+                GetModuleHandleW(ntdll.as_ptr()),
+                c"NtDeleteFile".as_ptr().cast(),
+            )
+        };
+        let Some(found) = found else {
+            return Err(std::io::Error::other("this Windows has no NtDeleteFile"));
+        };
+        // SAFETY: NtDeleteFile's documented signature (ZwDeleteFile in the driver documentation).
+        let delete_file = unsafe {
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, DeleteFile>(found)
         };
         let mut wide: Vec<u16> = r"\??\"
             .encode_utf16()
@@ -7210,7 +7227,7 @@ pub(crate) mod tests {
             SecurityQualityOfService: std::ptr::null(),
         };
         // SAFETY: `attributes` and the full path it points to outlive the call.
-        let status = unsafe { NtDeleteFile(&attributes) };
+        let status = unsafe { delete_file(&attributes) };
         if status < 0 {
             // SAFETY: converts a status code, nothing else.
             let code = unsafe { RtlNtStatusToDosError(status) };
