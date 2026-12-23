@@ -883,7 +883,8 @@ pub struct UndoReport {
 /// What a purge did.
 #[derive(Clone, Debug, Default)]
 pub struct PurgeReport {
-    /// Holding items deleted for good, as (batch, number).
+    /// Holding items deleted for good, as (batch, number). Also a change whose outcome is unknown and
+    /// of which nothing is held: written off, no file deleted for it.
     pub purged: Vec<(u64, u32)>,
     /// Bytes of the files among them.
     pub bytes: u64,
@@ -2846,6 +2847,17 @@ impl<S: System> Engine<S> {
                         Found::Unknown("Windows may still be removing it".to_owned())
                     }
                     (Ok(Seen::Old), Status::Pending) => Found::NotApplied,
+                    // A move is one step: nothing held and something at its place is a file that
+                    // never went, and was written, or made anew, by its program since the crash.
+                    (Ok(Seen::Neither(_)), Status::Pending)
+                        if step.change.moves()
+                            && matches!(self.held_there((batch, seq), &step), Ok(false))
+                            && step.change.path().is_some_and(|(path, _)| {
+                                matches!(self.sys.path_info(path), Ok(Some(_)))
+                            }) =>
+                    {
+                        Found::NotApplied
+                    }
                     (Ok(Seen::Neither(_)), Status::Pending)
                         if matches!(step.change, Change::DeleteKey { .. }) =>
                     {
@@ -3615,9 +3627,17 @@ impl<S: System> Engine<S> {
                     kept_sets.extend(s.step.set.map(|set| (b.id, set)));
                     continue;
                 }
+                // Of unknown outcome, and nothing of it is held: no undo can need it, and it would
+                // keep its batch, and the rest of its set, for ever.
+                let nothing_held = matches!(s.status, Status::Unknown(_))
+                    && s.step.change.moves()
+                    && matches!(self.held_there((b.id, s.seq), &s.step), Ok(false));
                 match s.status {
                     Status::Done | Status::Purging if b.end.is_some() => {
                         doomed.push((b.id, s.seq, s.status == Status::Purging, s.step.clone()));
+                    }
+                    Status::Unknown(_) if nothing_held && b.end.is_some() => {
+                        doomed.push((b.id, s.seq, false, s.step.clone()));
                     }
                     // Its export isn't needed any more (the key is back, or never went).
                     Status::Undone | Status::Failed { partial: false } | Status::Purged => {

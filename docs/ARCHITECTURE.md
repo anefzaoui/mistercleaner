@@ -450,7 +450,9 @@ fails partway is recorded as partly undone: its holding item is kept, and the ne
 `Engine::purge(kind, before)`, for batches of one kind (`BatchKind`: what frees the space of a
 clean never ends a tweak's undo) older than a time whose changes are all settled, by
 `Engine::purge_batch` for one batch the person names, and by a batch that deletes at once; a change cut by a crash, of unknown outcome, partly undone, or of a batch
-that hasn't ended keeps its item. Once a purge's intent is written, the change can't be undone any
+that hasn't ended keeps its item. A file that a crash cut before its move and that its program wrote
+since is `NotApplied`: nothing of it is held, so it never went. One that is neither at its place nor held
+stays unknown, and a purge writes it off, so it doesn't keep its set or its batch for ever. Once a purge's intent is written, the change can't be undone any
 more. An item's place is worked out from its batch and number, never read from the journal's text,
 so an edited journal can't point a purge or an undo elsewhere. Each batch makes its `b<batch>`
 folder when it starts and takes the next number while one is there, so a lost journal never starts
