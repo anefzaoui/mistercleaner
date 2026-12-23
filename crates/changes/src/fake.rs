@@ -626,6 +626,13 @@ impl FakeSystem {
         self.state.borrow_mut().apps_hidden = hidden;
     }
 
+    /// Windows keeps an app's files, whether or not it told the account.
+    pub fn keep_app(&self, id: &PackageId, info: PackageInfo) {
+        let family = fold(info.family.as_deref().unwrap_or_default());
+        let kept = (package_id(id), info);
+        self.state.borrow_mut().kept_apps.insert(family, kept);
+    }
+
     /// Windows no longer keeps an app's files.
     pub fn forget_app(&self, family: &str) {
         self.state.borrow_mut().kept_apps.remove(&fold(family));

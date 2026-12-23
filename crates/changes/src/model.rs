@@ -427,7 +427,8 @@ pub enum Back {
     /// Windows keeps its files (for new accounts, or another account uses it): it is registered
     /// again from them.
     Here,
-    /// It came from the Microsoft Store, which may still offer it.
+    /// It came from the Microsoft Store, which may still offer it. Windows may have its files too,
+    /// but tells only administrators.
     Store,
     /// Neither, or where it came from couldn't be read.
     #[default]
@@ -566,17 +567,34 @@ pub enum Undo {
     /// The engine puts it back from what Windows keeps, but not as it was: a Store app, without
     /// its own data.
     WithoutData,
-    /// The engine can't put it back; a person can, the way the text says.
-    Reinstall(String),
+    /// The engine can only try: a Store app Windows may still have the files of, else a person
+    /// installs it again from the Store. Never said to be more than a try.
+    Try,
     /// Nothing known brings it back.
     Never,
     /// Only the batch's restore point can bring it back.
     RestorePointOnly(String),
 }
 
+/// [`Undo::Try`] in full: sentences of their own, as it may not be read as a promise.
+const TRY: &str = "Mister Cleaner can try to put it back from files Windows may still have. If that \
+    fails, you can install it again from the Microsoft Store, if the Store still offers it. Its own \
+    data doesn't come back";
+
 impl Undo {
+    /// It as a sentence about "it".
+    pub(crate) fn sentence(&self) -> String {
+        match self {
+            Undo::Try => format!("{self}."),
+            _ => format!("It {self}."),
+        }
+    }
+
     pub fn is_automatic(&self) -> bool {
-        matches!(self, Undo::Exact | Undo::UntilPurged | Undo::WithoutData)
+        matches!(
+            self,
+            Undo::Exact | Undo::UntilPurged | Undo::WithoutData | Undo::Try
+        )
     }
 }
 
@@ -586,8 +604,8 @@ impl fmt::Display for Undo {
             Undo::Exact => f.write_str("can be undone exactly"),
             Undo::UntilPurged => f.write_str("can be undone until the holding area is emptied"),
             Undo::WithoutData => f.write_str("can be put back here, without its own data"),
-            Undo::Reinstall(how) => f.write_str(how),
-            Undo::Never => f.write_str("can't be put back from here"),
+            Undo::Try => f.write_str(TRY),
+            Undo::Never => f.write_str("can't be put back from here, nor can its own data"),
             Undo::RestorePointOnly(why) => {
                 write!(f, "only the restore point brings it back: {why}")
             }
@@ -670,11 +688,7 @@ impl Change {
                 PackageKind::Store => match old {
                     State::Package(Some(info)) if info.family.is_some() => match info.back {
                         Back::Here => Undo::WithoutData,
-                        Back::Store => Undo::Reinstall(
-                            "can be installed again from the Microsoft Store, if the Store still \
-                             offers it (needs the internet), without its own data"
-                                .to_owned(),
-                        ),
+                        Back::Store => Undo::Try,
                         Back::Nowhere => Undo::Never,
                     },
                     _ => Undo::Never,

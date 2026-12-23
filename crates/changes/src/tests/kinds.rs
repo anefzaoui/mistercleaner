@@ -287,11 +287,8 @@ fn menu_entry_round_trips() {
 fn package_removal_says_how_it_comes_back() {
     let env = Env::new();
     let mut engine = env.open();
-    for kind in [
-        PackageKind::Store,
-        PackageKind::Provisioned,
-        PackageKind::Desktop,
-    ] {
+    // A Store app is the account's own side's (tests/apps.rs).
+    for kind in [PackageKind::Provisioned, PackageKind::Desktop] {
         let package = PackageId {
             kind,
             id: format!("Vendor.App.{kind:?}"),
@@ -318,11 +315,7 @@ fn package_removal_says_how_it_comes_back() {
             text.contains("App Some App 1.2.3 (Vendor): remove"),
             "{text}"
         );
-        let expected = match kind {
-            PackageKind::Store => "Microsoft Store",
-            _ => "restore point",
-        };
-        assert!(text.contains(expected), "{text}");
+        assert!(text.contains("restore point"), "{text}");
         let report = engine.run(&preview, &mut yes).expect("runs");
         assert_eq!(report.outcome, Outcome::Complete);
         assert!(!env.fake.has_package(&package));

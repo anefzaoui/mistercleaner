@@ -756,6 +756,9 @@ pub struct StepView {
     pub last_error: Option<String>,
     /// Its held item isn't for administrators only yet: tried again at each start.
     pub unlocked: bool,
+    /// Nothing told its outcome: it was found by looking later, so another program or the person
+    /// may have done it. A page says "it is gone", never that it was removed here.
+    pub looked: bool,
     /// Lines of the journal were lost after it was written: its status may not be the last word.
     pub(crate) doubtful: bool,
 }
@@ -876,6 +879,7 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
                     status: Status::Pending,
                     last_error: None,
                     unlocked: false,
+                    looked: false,
                     doubtful: false,
                 },
             );
@@ -944,6 +948,7 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
         Record::Recovered {
             batch, seq, found, ..
         } => set(batches, *batch, *seq, |s| {
+            s.looked = *found == Found::Applied;
             s.status = match found {
                 Found::Applied | Found::NotUndone => Status::Done,
                 Found::NotApplied => Status::Failed { partial: false },

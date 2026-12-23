@@ -79,14 +79,17 @@ fn each_app_says_its_own_way_back_and_promises_no_more() {
         here.text()
             .contains("can be put back here, without its own data")
     );
-    assert!(matches!(store.undo, Undo::Reinstall(_)));
+    assert_eq!(store.undo, Undo::Try);
     let text = store.text();
     for words in [
-        "can be installed again",
-        "if the Store still offers it",
-        "without its own data",
+        "Mister Cleaner can try to put it back from files Windows may still have. If that fails, \
+         you can install it again from the Microsoft Store, if the Store still offers it.",
+        "doesn't come back",
     ] {
         assert!(text.contains(words), "{text}");
+    }
+    for i in [here, nowhere] {
+        assert!(!i.text().contains("Store"), "{}", i.text());
     }
     assert_eq!(nowhere.undo, Undo::Never);
     assert!(nowhere.text().contains("can't be put back from here"));
@@ -100,7 +103,7 @@ fn an_app_nothing_is_said_of_has_no_way_back_and_stays() {
 }
 
 #[test]
-fn an_app_windows_needs_is_refused_on_both_sides() {
+fn an_app_windows_needs_is_refused() {
     let env = Env::new();
     let package = id("Part", "1.0");
     let mut needed = info("Part", Back::Here);
@@ -110,13 +113,69 @@ fn an_app_windows_needs_is_refused_on_both_sides() {
         package: package.clone(),
     };
     let (engine, _) = theirs(&env);
-    let preview = engine.preview("Apps", vec![change.clone()]);
+    let preview = engine.preview("Apps", vec![change]);
     assert_eq!(preview.items()[0].action, Action::Refused(Refusal::Needed));
     assert_eq!(preview.items()[0].left(), Some(Left::Needed));
-    drop(engine);
-    let preview = env.open().preview("Apps", vec![change]);
-    assert_eq!(preview.items()[0].action, Action::Refused(Refusal::Needed));
     assert!(env.fake.has_package(&package));
+}
+
+/// The computer's side works with an administrator's rights, which may be another account's: a
+/// Store app is removed only by the account that has it.
+#[test]
+fn the_computers_side_removes_no_store_app() {
+    let env = Env::new();
+    let (package, change) = app(&env, "Mine", Back::Here);
+    let mut engine = env.open();
+    let preview = engine.preview("Apps", vec![change]);
+    let refused = Action::Refused(Refusal::OneAccounts);
+    assert_eq!(preview.items()[0].action, refused);
+    let report = engine.run(&preview, &mut yes).expect("runs");
+    assert!(report.done.is_empty());
+    assert!(env.fake.has_package(&package));
+}
+
+/// What the person reads before the click: what is lost, and that an open app is closed.
+#[test]
+fn the_preview_says_what_goes_with_an_app() {
+    let env = Env::new();
+    let changes = [Back::Here, Back::Store, Back::Nowhere]
+        .map(|b| app(&env, &format!("App.{b:?}"), b).1)
+        .to_vec();
+    let (engine, _) = theirs(&env);
+    for item in engine.preview("Apps", changes).items() {
+        let text = item.text();
+        for words in [
+            "Its data, settings and sign-ins are deleted",
+            "closed first if it is open",
+            "unsaved work",
+        ] {
+            assert!(text.contains(words), "{words}: {text}");
+        }
+        // Also where a page shows the way back alone.
+        assert!(item.undo.to_string().contains("own data"), "{}", item.undo);
+    }
+}
+
+/// Only the app being removed has an intent: a crash says nothing of those Windows wasn't asked
+/// about.
+#[test]
+fn a_crash_leaves_no_word_about_the_apps_after_it() {
+    let env = Env::new();
+    let (one, first) = app(&env, "One", Back::Here);
+    let (two, second) = app(&env, "Two", Back::Here);
+    let (three, third) = app(&env, "Three", Back::Here);
+    let (engine, _) = theirs(&env);
+    let preview = engine.preview("Apps", vec![first, second, third]);
+    env.fake.crash_after(0);
+    run_crashing(engine, &preview);
+    assert!(!env.fake.has_package(&one));
+    // Removed by the person before the next start: still nothing of ours.
+    env.fake.take_package(&two);
+    let (engine, recovery) = theirs(&env);
+    assert_eq!(recovery.found, [(1, 1, Found::Applied)]);
+    let batch = engine.batches().last().expect("a batch");
+    assert_eq!(batch.steps.keys().copied().collect::<Vec<_>>(), [1]);
+    assert!(env.fake.has_package(&three));
 }
 
 /// The computer's programs and the copies kept for new accounts are nobody's own.
@@ -170,7 +229,7 @@ fn an_app_windows_keeps_comes_back_and_the_others_say_why_not() {
         matches!(
             &failed[..],
             [
-                (2, UndoError::NotUndoable(Undo::Reinstall(_))),
+                (2, UndoError::NotBack(_)),
                 (3, UndoError::NotUndoable(Undo::Never))
             ]
         ),
@@ -193,6 +252,64 @@ fn an_app_windows_no_longer_keeps_isnt_said_to_be_back() {
     );
     assert!(!env.fake.has_package(&package));
     assert_eq!(status(&engine, 1), Status::Done);
+}
+
+/// Without administrator's rights Windows doesn't say what it keeps: a try finds out.
+#[test]
+fn a_store_app_is_put_back_when_windows_still_has_its_files() {
+    let env = Env::new();
+    let (package, change) = app(&env, "Store", Back::Store);
+    env.fake.keep_app(&package, info("Store", Back::Store));
+    let (mut engine, _) = theirs(&env);
+    run(&mut engine, vec![change]);
+    let report = undo(&mut engine, false);
+    assert_eq!(report.undone, [(1, 1)]);
+    assert!(env.fake.has_package(&package));
+    assert_eq!(status(&engine, 1), Status::Undone);
+}
+
+/// A failed try changes nothing, says so and names the Store, and may be made again.
+#[test]
+fn a_try_that_fails_leaves_the_removal_as_it_was() {
+    let env = Env::new();
+    let (package, change) = app(&env, "Store", Back::Store);
+    let (mut engine, _) = theirs(&env);
+    run(&mut engine, vec![change]);
+    let report = undo(&mut engine, false);
+    assert!(report.undone.is_empty());
+    let [(_, 1, e @ UndoError::NotBack(_))] = &report.failed[..] else {
+        panic!("{report:?}");
+    };
+    let said = e.to_string();
+    for words in ["couldn't be put back", "from the Microsoft Store"] {
+        assert!(said.contains(words), "{said}");
+    }
+    assert_eq!(status(&engine, 1), Status::Done);
+    // Not known afterwards either: the removal still stands.
+    env.fake
+        .before_op(Op::RegisterApp, 0, |f| f.hide_apps(true));
+    undo(&mut engine, false);
+    assert_eq!(status(&engine, 1), Status::Done);
+    env.fake.hide_apps(false);
+    env.fake.keep_app(&package, info("Store", Back::Store));
+    assert_eq!(undo(&mut engine, false).undone, [(1, 1)]);
+}
+
+/// Whether it is back is read from Windows, whatever the call said.
+#[test]
+fn an_app_is_back_when_it_is_there_not_when_windows_says_so() {
+    let env = Env::new();
+    let (package, change) = app(&env, "Store", Back::Store);
+    let (mut engine, _) = theirs(&env);
+    run(&mut engine, vec![change]);
+    let back = package.clone();
+    env.fake.before_op(Op::RegisterApp, 0, move |f| {
+        f.put_package(&back, info("Store", Back::Store));
+    });
+    let odd = SysError::new(ErrorKind::Other, "odd");
+    env.fake.fail(Op::RegisterApp, 0, odd);
+    assert_eq!(undo(&mut engine, false).undone, [(1, 1)]);
+    assert_eq!(status(&engine, 1), Status::Undone);
 }
 
 /// Installed again by the person since, in whatever version: there is nothing to put back.
@@ -320,6 +437,9 @@ fn no_answer_in_time_is_not_known_yet_until_it_is_looked_at_again() {
         };
         assert_eq!(recovery.found, [(batch, 1, found)]);
         assert_eq!(status(&engine, 1), now);
+        // Gone, but nobody saw who removed it; the second one was seen to go.
+        let steps = &engine.batches().last().expect("a batch").steps;
+        assert_eq!((steps[&1].looked, steps[&2].looked), (went, false));
         assert!(engine.settle_apps().expect("settles").is_empty());
         assert!(!env.fake.has_package(&two));
     }

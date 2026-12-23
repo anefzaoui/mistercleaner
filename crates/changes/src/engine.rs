@@ -152,6 +152,9 @@ pub enum Refusal {
     Unchecked(String),
     /// A Store app Windows or other apps rely on, or that may be one.
     Needed,
+    /// A Store app belongs to one account: only that account's own side ([`Side::Person`])
+    /// removes it, never the computer's.
+    OneAccounts,
 }
 
 /// Why a file or folder to clean was left where it is: what a page counts.
@@ -269,6 +272,9 @@ impl fmt::Display for Refusal {
             ),
             Refusal::Unchecked(e) => write!(f, "it couldn't be checked ({e})"),
             Refusal::Needed => f.write_str("Windows or other apps may rely on it"),
+            Refusal::OneAccounts => f.write_str(
+                "a Store app is removed by the account it belongs to, not for the whole computer",
+            ),
         }
     }
 }
@@ -369,6 +375,11 @@ impl PreviewItem {
             }
         };
         match &self.action {
+            Action::Apply if self.change.removes_app() => format!(
+                "{what}. Its data, settings and sign-ins are deleted. It is closed first if it is \
+                 open, and unsaved work in it can be lost. {}",
+                self.undo.sentence()
+            ),
             Action::Apply => format!("{what}. It {}.", self.undo),
             Action::AlreadyDone => format!("{what}: already so, nothing to do."),
             Action::Missing => format!("{what}: not there, nothing to do."),
@@ -450,16 +461,21 @@ impl Preview {
             .map(|(first, _)| *first)
     }
 
-    /// Its changes to make in chunks of [`CHUNK`], one longer where a set would be split.
+    /// Its changes to make in chunks of [`CHUNK`], one longer where a set would be split. An app is
+    /// one of its own: Windows may go on with the one it was asked about when Mister Cleaner is
+    /// gone, so an intent says that it was asked, and none is written for an app further on.
     fn chunks(&self) -> Vec<Vec<&PreviewItem>> {
         let mut chunks: Vec<Vec<&PreviewItem>> = Vec::new();
         for item in self.to_apply() {
             let set = self.set_of(item.seq);
+            let alone = |i: &PreviewItem| i.change.removes_app();
             match chunks.last_mut() {
                 Some(chunk)
-                    if chunk.len() < CHUNK
-                        || set.is_some()
-                            && chunk.last().and_then(|i| self.set_of(i.seq)) == set =>
+                    if !alone(item)
+                        && !chunk.last().is_some_and(|i| alone(i))
+                        && (chunk.len() < CHUNK
+                            || set.is_some()
+                                && chunk.last().and_then(|i| self.set_of(i.seq)) == set) =>
                 {
                     chunk.push(item);
                 }
@@ -697,6 +713,9 @@ pub enum UndoError {
     OtherAccount,
     /// The holding item or key export is gone or damaged.
     HoldingMissing(String),
+    /// The try to put a Store app back ([`Undo::Try`]) failed: its removal stands as it was, and
+    /// the Store may still have it.
+    NotBack(SysError),
     System(SysError),
     Journal(String),
 }
@@ -720,6 +739,11 @@ impl fmt::Display for UndoError {
             UndoError::Pending => f.write_str("its outcome is known only after a restart"),
             UndoError::OtherAccount => f.write_str("it belongs to another account"),
             UndoError::HoldingMissing(what) => write!(f, "its saved copy is gone: {what}"),
+            UndoError::NotBack(e) => write!(
+                f,
+                "it couldn't be put back ({e}): you can install it again from the Microsoft Store, \
+                 if the Store still offers it"
+            ),
             UndoError::System(e) => e.fmt(f),
             UndoError::Journal(e) => write!(f, "the journal couldn't be written: {e}"),
         }
@@ -733,7 +757,7 @@ impl std::error::Error for UndoError {}
 pub struct UndoReport {
     /// Undone, as (batch, number).
     pub undone: Vec<(u64, u32)>,
-    /// Not undone, with why (the engine can't undo app removals: [`UndoError::NotUndoable`]).
+    /// Not undone, with why (an app with no way back: [`UndoError::NotUndoable`]).
     pub failed: Vec<(u64, u32, UndoError)>,
 }
 
@@ -1126,6 +1150,9 @@ impl<S: System> Engine<S> {
                     return Err(Refusal::UserUninstaller);
                 }
                 if change.removes_app() {
+                    if self.places.is_none() {
+                        return Err(Refusal::OneAccounts);
+                    }
                     match self.sys.package(package) {
                         Ok(Some(info)) if info.needed => return Err(Refusal::Needed),
                         Ok(_) => {}
@@ -2681,10 +2708,15 @@ impl<S: System> Engine<S> {
                                     after.extend(self.lock_again(at, &step));
                                 } else {
                                     // Did it put part back before failing?
+                                    // An app is back or it isn't: its removal stands.
                                     partial = r.is_err()
+                                        && !step.change.removes_app()
                                         && !matches!(self.seen(at, &step), Ok(Seen::New));
                                 }
-                                r.map_err(UndoError::System)
+                                r.map_err(match step.change.undo(&step.old) {
+                                    Undo::Try => UndoError::NotBack,
+                                    _ => UndoError::System,
+                                })
                             }
                         }
                     }
@@ -2796,10 +2828,12 @@ impl<S: System> Engine<S> {
                     family: Some(family),
                     ..
                 })) if step.change.removes_app() => {
-                    self.sys.register_app(family)?;
-                    match self.sys.has_app(family)? {
-                        true => Ok(()),
-                        false => Err(SysError::new(ErrorKind::Other, "it isn't back")),
+                    // Judged by whether it is there, not by what the call said.
+                    let said = self.sys.register_app(family);
+                    match (self.sys.has_app(family)?, said) {
+                        (true, _) => Ok(()),
+                        (false, Err(e)) => Err(e),
+                        (false, Ok(())) => Err(SysError::new(ErrorKind::Other, "it isn't back")),
                     }
                 }
                 _ => Err(SysError::new(
