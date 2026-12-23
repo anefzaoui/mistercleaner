@@ -527,7 +527,8 @@ destination reached the same way, a purge lists and deletes by handle, deepest f
 links. A file to clean is opened with no sharing at all, for deletion, reading and writing (neither is
 done; asking for it finds a running program and a loaded library too), in
 `crates/app/src/win32/changes/take.rs`; there too is what tells a file kept in the cloud: its marks, its
-folder's own list (opening some of them would fetch them) and Windows' word on synced folders. Registry keys are opened one part at a time from their hive with `REG_OPTION_OPEN_LINK`,
+folder's own list (opening some of them would fetch them) and Windows' word on synced folders, asked
+first: without its sync program running, such a folder isn't even listed. Registry keys are opened one part at a time from their hive with `REG_OPTION_OPEN_LINK`,
 each part checked not to be a link key; values are read and written raw (`NtQueryValueKey`,
 `NtSetValueKey`: the `Reg*` calls change a string without its NUL), keys removed by handle
 deepest first. A security descriptor is set on the item alone (`SetKernelObjectSecurity`, an
