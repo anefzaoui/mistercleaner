@@ -3331,6 +3331,20 @@ impl<S: System> Engine<S> {
             }
             error.is_none()
         });
+        // As in a run: the lines of a set reach the disk in one write.
+        let mut chunks: Vec<&[(u64, u32, bool, Step)]> = Vec::new();
+        let mut rest = &doomed[..];
+        while !rest.is_empty() {
+            let mut end = rest.len().min(CHUNK);
+            let set = |i: usize| rest[i].3.set.map(|set| (rest[i].0, set));
+            while end < rest.len() && set(end).is_some() && set(end) == set(end - 1) {
+                end += 1;
+            }
+            let (chunk, after) = rest.split_at(end);
+            chunks.push(chunk);
+            rest = after;
+        }
+        for chunk in chunks {
             let mut intents = Vec::new();
             for (batch, seq, purging, _) in chunk {
                 if !purging {
