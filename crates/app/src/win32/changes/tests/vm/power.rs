@@ -4,7 +4,9 @@
 //! `MCL_CUT_WORK` is an empty folder for its files and its engine, `MCL_CUT_LOG` a folder on another
 //! disk, where each step is written and flushed before it is made. `MCL_CUT_KIND` says what the loop
 //! does: `files` (many files go and come back), `emptied` (files are emptied in place and filled
-//! again) or `rewritten` (small batches, their lines dropped from the journal by a rewrite).
+//! again), `keys` (registry keys are removed and put back, values set and removed) or `rewritten`
+//! (small batches, their lines dropped from the journal by a rewrite). With `MCL_CUT_SIDE=person`
+//! it is the person's own engine, not elevated: its folder lies in their profile then.
 //!
 //! ```text
 //! <test binary> --exact win32::changes::tests::vm::power::vm_works_until_the_power_goes --include-ignored
@@ -17,7 +19,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use mcl_changes::{
-    Change, Config, Engine, EngineError, HOLDING, JournalError, Side, Status, SysError, UndoOptions,
+    Change, Config, Engine, EngineError, HOLDING, JournalError, RegKey, RegRoot, RegTree, RegValue,
+    Side, Status, SysError, System, UndoError, UndoOptions,
 };
 
 use super::super::super::Win32System;
@@ -25,6 +28,25 @@ use super::super::{Entry, Probe, rules, snapshot};
 use super::elevated;
 
 const FILES: usize = 300;
+const KEYS: usize = 40;
+const VALUES: usize = 20;
+
+/// Whether it is the person's own engine.
+fn person() -> bool {
+    std::env::var("MCL_CUT_SIDE").is_ok_and(|side| side == "person")
+}
+
+/// Runs as the account its engine is for: elevated, or the person's own rights.
+fn right_account() {
+    match person() {
+        true => assert_eq!(
+            super::super::super::super::is_elevated(),
+            Some(false),
+            "the person's engine runs with their own rights"
+        ),
+        false => elevated(),
+    }
+}
 
 fn folder(name: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} isn't set")))
@@ -49,9 +71,88 @@ fn content(i: usize) -> Vec<u8> {
     bytes
 }
 
+/// The key `name` of the loop's own.
+fn key(name: &str) -> RegKey {
+    let root = match person() {
+        true => RegRoot::CurrentUser,
+        false => RegRoot::LocalMachine,
+    };
+    RegKey::new(root, &format!(r"Software\MisterCleanerCut\{name}"))
+}
+
+/// The keys to remove, each with ten more in it, and one whose values change.
+fn make_keys() {
+    let mut sys = Win32System::new();
+    let mut set = |key: &RegKey, name: &str, value: String| {
+        sys.reg_set_value(key, name, &RegValue::sz(&value)).unwrap();
+    };
+    for i in 0..KEYS {
+        let top = key(&format!("k{i}"));
+        set(&top, "number", i.to_string());
+        for sub in 0..10 {
+            let text = format!("{i}.{sub} ").repeat(20 + i);
+            set(&top.child(&format!("s{sub}")), "text", text);
+        }
+    }
+    for v in 0..VALUES {
+        set(&key("values"), &format!("v{v}"), format!("before {v}"));
+    }
+    sys.reg_flush(&key("values")).unwrap();
+}
+
+/// What the loop does with them: every key goes, half of the values are set, half are removed.
+fn key_changes() -> Vec<Change> {
+    let mut all: Vec<Change> = (0..KEYS)
+        .map(|i| Change::DeleteKey {
+            key: key(&format!("k{i}")),
+        })
+        .collect();
+    for v in 0..VALUES {
+        let (key, name) = (key("values"), format!("v{v}"));
+        all.push(match v % 2 {
+            0 => Change::SetValue {
+                key,
+                name,
+                value: RegValue::sz("after"),
+            },
+            _ => Change::DeleteValue { key, name },
+        });
+    }
+    all
+}
+
+/// A key as it is now, its values and subkeys in the order of their names.
+fn tree(name: &str) -> Option<RegTree> {
+    let tree = Win32System::new().reg_export_key(&key(name)).unwrap();
+    tree.map(sorted)
+}
+
+fn sorted(mut tree: RegTree) -> RegTree {
+    tree.values.sort_by(|a, b| a.name.cmp(&b.name));
+    tree.subkeys = tree.subkeys.into_iter().map(sorted).collect();
+    tree.subkeys.sort_by(|a, b| a.name.cmp(&b.name));
+    tree
+}
+
+/// Every key of the loop, the one with the values last.
+fn all_keys() -> Vec<Option<RegTree>> {
+    let names = (0..KEYS).map(|i| format!("k{i}"));
+    names
+        .chain(["values".to_owned()])
+        .map(|n| tree(&n))
+        .collect()
+}
+
 fn config() -> Config {
+    let side = match person() {
+        true => Side::Person {
+            places: vec![work()],
+            personal: Vec::new(),
+        },
+        false => Side::Windows,
+    };
     Config {
-        side: Side::Windows,
+        side,
         dir: data().join("Mister Cleaner").join("changes"),
         protected_paths: vec![data()],
         protected_keys: Vec::new(),
@@ -59,7 +160,10 @@ fn config() -> Config {
 }
 
 fn system() -> Probe {
-    Probe::new(Win32System::with_rules(rules(&data())))
+    Probe::new(match person() {
+        true => Win32System::new(),
+        false => Win32System::with_rules(rules(&data())),
+    })
 }
 
 /// A line that is on the other disk before the step it names is made.
@@ -95,7 +199,7 @@ fn yes(_: &SysError) -> bool {
 #[test]
 #[ignore = "works until its machine is switched off: test machines only"]
 fn vm_works_until_the_power_goes() {
-    elevated();
+    right_account();
     let kind = std::env::var("MCL_CUT_KIND").expect("MCL_CUT_KIND");
     let before = folder("MCL_CUT_LOG").join("before.txt");
     if !before.exists() {
@@ -106,6 +210,11 @@ fn vm_works_until_the_power_goes() {
             f.write_all(&content(i)).unwrap();
             f.sync_all().unwrap();
         }
+        make_keys();
+        let mut f = File::create(folder("MCL_CUT_LOG").join("keys.json")).unwrap();
+        f.write_all(&serde_json::to_vec(&all_keys()).unwrap())
+            .unwrap();
+        f.sync_all().unwrap();
         let mut f = File::create(&before).unwrap();
         f.write_all(described(&state()).as_bytes()).unwrap();
         f.sync_all().unwrap();
@@ -131,6 +240,7 @@ fn vm_works_until_the_power_goes() {
                 root: None,
             })
             .collect(),
+        "keys" => key_changes(),
         "rewritten" => (0..3).map(clean).collect(),
         other => panic!("{other} isn't a kind"),
     };
@@ -156,12 +266,12 @@ fn vm_works_until_the_power_goes() {
     }
 }
 
-/// Every file is in its place whole or held whole, at once after the start and before the engine
+/// Every file and key is in its place whole or held whole, at once after the start and before the engine
 /// opens; then what the journal still says is undone, and everything is as it was before the loop.
 #[test]
 #[ignore = "looks at what a power cut left: test machines only"]
 fn vm_nothing_is_lost_after_the_power_went() {
-    elevated();
+    right_account();
     let steps = std::fs::read(folder("MCL_CUT_LOG").join("steps.log")).unwrap();
     let steps = String::from_utf8_lossy(&steps);
     let phase = steps.lines().rfind(|l| l.starts_with("round"));
@@ -183,8 +293,36 @@ fn vm_nothing_is_lost_after_the_power_went() {
             lost.push(i);
         }
     }
-    println!("in their place: {}, held: {away}", FILES - away);
+    let keys: Vec<Option<RegTree>> =
+        serde_json::from_slice(&std::fs::read(folder("MCL_CUT_LOG").join("keys.json")).unwrap())
+            .unwrap();
+    // A key's saved copy is its export; what isn't one can't be read as one.
+    let saved: Vec<RegTree> = held
+        .iter()
+        .filter_map(|bytes| serde_json::from_slice(bytes).ok())
+        .map(sorted)
+        .collect();
+    let (mut keys_away, mut keys_lost) = (0, Vec::new());
+    for (i, before) in keys.iter().take(KEYS).enumerate() {
+        let before = before.as_ref().expect("a key");
+        if tree(&format!("k{i}")).as_ref() == Some(before) {
+            continue;
+        }
+        keys_away += 1;
+        if !saved.contains(before) {
+            keys_lost.push(i);
+        }
+    }
+    println!(
+        "in their place: {}, held: {}",
+        FILES + KEYS - away - keys_away,
+        away + keys_away
+    );
     assert!(lost.is_empty(), "neither in their place nor held: {lost:?}");
+    assert!(
+        keys_lost.is_empty(),
+        "keys neither in their place nor saved: {keys_lost:?}"
+    );
     let mut engine = match Engine::open(system(), config()) {
         Ok((engine, recovery)) => {
             println!("journal: opened, settled: {:?}", recovery.found);
@@ -196,17 +334,26 @@ fn vm_nothing_is_lost_after_the_power_went() {
         }
         Err(e) => panic!("{e}"),
     };
-    let open: Vec<(u64, u32)> = engine
+    let open: Vec<(u64, u32, Change)> = engine
         .batches()
         .flat_map(|b| b.steps.values().map(move |s| (b.id, s)))
         .filter(|(_, s)| !matches!(s.status, Status::Undone | Status::Failed { partial: false }))
-        .map(|(batch, s)| (batch, s.seq))
+        .map(|(batch, s)| (batch, s.seq, s.step.change.clone()))
         .collect();
     println!("to undo: {}", open.len());
-    for &(batch, seq) in open.iter().rev() {
-        engine
-            .undo_change(batch, seq, UndoOptions::default())
-            .unwrap_or_else(|e| panic!("change {seq} of batch {batch}: {e}"));
+    for (batch, seq, change) in open.iter().rev() {
+        let (batch, seq) = (*batch, *seq);
+        let r = match engine.undo_change(batch, seq, UndoOptions::default()) {
+            // Cut in the middle of putting it back: the engine can't tell that from another
+            // program's change, and asks before it writes over it. Nothing is lost as long as what
+            // was there before is still held whole; then it is told to.
+            Err(UndoError::Drifted(why)) if whole_in(change, &holding, &keys) => {
+                println!("put back in part, still held whole: change {seq} ({why})");
+                engine.undo_change(batch, seq, UndoOptions { force: true })
+            }
+            r => r,
+        };
+        r.unwrap_or_else(|e| panic!("change {seq} of batch {batch}: {e}"));
     }
     let now = state();
     for entry in &now {
@@ -215,8 +362,31 @@ fn vm_nothing_is_lost_after_the_power_went() {
     }
     let before = std::fs::read_to_string(folder("MCL_CUT_LOG").join("before.txt")).unwrap();
     assert_eq!(described(&now), before);
+    assert_eq!(all_keys(), keys);
     assert_eq!(engine.stray_items(), vec![]);
     println!("all {} files are as they were", now.len());
+}
+
+/// Whether what a change emptied or removed is held whole, told from the loop's own numbers.
+fn whole_in(change: &Change, holding: &Path, keys: &[Option<RegTree>]) -> bool {
+    let held = contents_below(holding);
+    match change {
+        Change::Truncate { path, .. } => path
+            .file_name()
+            .and_then(|n| number(Path::new(n)))
+            .is_some_and(|i| held.contains(&content(i))),
+        Change::DeleteKey { key } => {
+            let i = key
+                .path
+                .rsplit_once(r"\k")
+                .and_then(|(_, n)| n.parse().ok());
+            let before = i.and_then(|i: usize| keys.get(i)?.as_ref());
+            held.iter()
+                .filter_map(|bytes| serde_json::from_slice(bytes).ok())
+                .any(|saved: RegTree| Some(&sorted(saved)) == before)
+        }
+        _ => false,
+    }
 }
 
 /// The number in a file's name.
