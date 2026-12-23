@@ -127,6 +127,17 @@ class Packing(unittest.TestCase):
             readme = z.read("MisterCleaner-0.1.0-pre.1-x64/README.txt").decode()
         self.assertTrue(readme.startswith("A DRAFT"))
 
+    def test_a_read_me_that_is_wrong_about_cleaning_stops_it(self):
+        page = self.root / pack.RUN_IS_OFF[0]
+        page.parent.mkdir(parents=True)
+        page.write_text(f"button_off(\n    {pack.RUN_IS_OFF[1]},\n")
+        self.stops("disagree")
+        readme = self.root / "tools/release/README.txt"
+        readme.write_text(README + pack.NO_CLEANING + "\n")
+        self.pack().unlink()
+        page.write_text("button(\n")
+        self.stops("disagree")
+
     def test_the_sums_are_of_every_zip_there(self):
         first = self.pack()
         self.exe.write_bytes(program(machine=0x014C))

@@ -6,8 +6,9 @@ licences of all that is in it; tools/release/build-zip.ps1 runs it after each bu
     python -I tools/release/pack.py --sums --out <folder>
 
 It stops, and leaves no zip, when a text is missing or empty, a list built into the program has no
-licence here, the program is of another version, commit or kind than the zip says, a file still holds a
-folder or the name of this computer, or the zip read again isn't what went in.
+licence here, the read-me and the app disagree on whether it cleans, the program is of another
+version, commit or kind than the zip says, a file still holds a folder or the name of this computer,
+or the zip read again isn't what went in.
 """
 
 from __future__ import annotations
@@ -34,6 +35,11 @@ LISTS = {
     "cleanerml": ("COPYING", "licences/CleanerML-COPYING.txt"),
     "winapp2": ("License.md", "licences/Winapp2-License.txt"),
 }
+
+
+# The read-me says the first exactly as long as the app's page says the second.
+NO_CLEANING = "Nothing is cleaned yet."
+RUN_IS_OFF = ("crates/app/src/pages/custom.rs", "\"Run Cleaner isn't available yet.\"")
 
 
 class Stop(Exception):
@@ -101,6 +107,10 @@ def pack(
         if not text.strip():
             raise Stop(f"{path.name} is missing or empty ({name} of the zip)")
         if name == "README.txt":
+            page = root / RUN_IS_OFF[0]
+            off = page.is_file() and RUN_IS_OFF[1] in page.read_text("utf-8")
+            if off != (NO_CLEANING in text):
+                raise Stop(f"README.txt and {page.name} disagree on whether it cleans")
             for place, value in (("version", version), ("commit", commit), ("bits", BITS[arch])):
                 text = text.replace("{" + place + "}", value)
             if draft:
