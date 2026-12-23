@@ -1,6 +1,7 @@
 //! What `mcl_cleaners::sets` has to know about files to tell which are one database, read from the
 //! disk: how a file starts, and whether a program holds a browser's lock file. Nothing is written,
-//! no link is followed, and no file that is kept in the cloud is opened.
+//! no file that is itself a link is read, and no file that is kept in the cloud is opened. A lock
+//! file is found through a folder that is a link, as the browser finds it.
 
 use std::fs::{File, OpenOptions};
 use std::io::Read;
