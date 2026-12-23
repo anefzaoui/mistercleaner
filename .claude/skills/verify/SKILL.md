@@ -42,6 +42,8 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   starts on this PC (use it for every shot; a copy on a test profile does so by itself); `none`,
   `reading`, `late`, `failed`, `unread`, `tasks`, `menu` and `services` show its other states. Its list's
   name for `MCL_LIST` is `startup`.
+- Tools > Uninstall (`-Section tools/uninstall`): the same switch and `1`, `none`, `reading`, `late`,
+  `failed` and `unread`; `search` and `nomatch` fill its search box. Its list's name is `uninstall`.
 - Build with `. tools/dev/env.ps1` first (it applies this machine's `tools/dev/local.ps1`).
 - Test copies are **debug builds**, started through `tools/dev/shot.ps1`. A plain release
   hands its launch to a copy of Mister Cleaner that is already running, whatever
