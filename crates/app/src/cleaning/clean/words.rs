@@ -1,12 +1,34 @@
 //! What Custom Clean says about earlier cleans, in words: counts, days and states.
 
-use super::{CutFile, Day, Deleted, Failed, Fate, Kept, Moment, Past, PastState, PutBack};
+use super::{CutFile, Day, Deleted, Failed, Fate, Held, Kept, Moment, Past, PastState, PutBack};
 use crate::pages::custom::{count_text, size_text};
 
 /// "1 file", "2,000 files".
 pub fn files(n: u64) -> String {
-    let files = if n == 1 { "file" } else { "files" };
-    format!("{} {files}", count_text(n))
+    counted(n, "file", "files")
+}
+
+fn counted(n: u64, one: &str, many: &str) -> String {
+    format!("{} {}", count_text(n), if n == 1 { one } else { many })
+}
+
+/// "18 registry entries".
+pub fn entries(n: u64) -> String {
+    counted(n, "registry entry", "registry entries")
+}
+
+/// "403 files", "18 registry entries", or both: never no files where there are entries.
+pub fn amount(n: u64, registry: u64) -> String {
+    match (n, registry) {
+        (n, 0) => files(n),
+        (0, r) => entries(r),
+        (n, r) => format!("{} and {}", files(n), entries(r)),
+    }
+}
+
+/// "the backup of 18 registry entries"
+fn backup(registry: u64) -> String {
+    format!("the backup of {}", entries(registry))
 }
 
 /// "30 December".
@@ -35,17 +57,35 @@ pub const NO_WAY_BACK: &str =
     "Mister Cleaner can't undo this. Recovery programs may still find some of it.";
 
 /// "Deleting the 403 kept files frees about 2.1 GB.", beside buttons of which only one frees anything.
-pub fn deleting_frees(files: u64, bytes: u64) -> String {
-    let kept = match files {
+pub fn deleting_frees(h: Held) -> String {
+    let kept = match h.files {
+        0 => return format!("Deleting takes {}.", backup(h.registry)),
         1 => "the kept file".into(),
         n => format!("the {} kept files", count_text(n)),
     };
-    format!("Deleting {kept} frees about {}.", size_text(bytes))
+    let frees = format!("Deleting {kept} frees about {}.", size_text(h.bytes));
+    match h.registry {
+        0 => frees,
+        n => format!("{frees} {}", goes_too(n)),
+    }
 }
 
-/// "This frees about 2.1 GB."
-pub fn frees(bytes: u64) -> String {
-    format!("This frees about {}.", size_text(bytes))
+fn goes_too(registry: u64) -> String {
+    format!("The backup of {} goes too.", entries(registry))
+}
+
+/// What the question says before what is kept is deleted for good.
+pub fn deleting_says(h: Held) -> Vec<String> {
+    let mut out = Vec::new();
+    if h.files > 0 {
+        out.push(format!("This frees about {}.", size_text(h.bytes)));
+        // Without files the title has them already.
+        if h.registry > 0 {
+            out.push(goes_too(h.registry));
+        }
+    }
+    out.push(NO_WAY_BACK.into());
+    out
 }
 
 /// An order that wasn't started: only here nothing was changed.
@@ -109,50 +149,89 @@ pub fn moment(m: Moment) -> String {
 pub fn state(s: PastState) -> String {
     match s {
         PastState::Kept => "can be undone".into(),
-        PastState::PartlyUndone { files: 1, .. } => "partly undone: 1 file is still kept".into(),
-        PastState::PartlyUndone { files: n, .. } => {
-            format!("partly undone: {} are still kept", files(n))
+        PastState::PartlyUndone(h) => {
+            let are = if h.files + h.registry == 1 {
+                "is"
+            } else {
+                "are"
+            };
+            format!(
+                "partly undone: {} {are} still kept",
+                amount(h.files, h.registry)
+            )
         }
         PastState::Undone => "undone".into(),
         PastState::Deleted => "deleted, can't be undone".into(),
     }
 }
 
-/// What an undo did: a line, then one for each reason a file stays kept, and one for those whose
-/// kept copy is gone, as they don't stay.
-pub fn put_back(b: &PutBack) -> Vec<String> {
+/// So many of one kind that an undo was about: those that are back, that stay, and whose kept copy
+/// is gone.
+fn undone(back: u64, left: &[(Kept, u64)]) -> (u64, u64, u64) {
     let count = |gone: bool| -> u64 {
         let of = |(why, n): &(Kept, u64)| (gone == (*why == Kept::Missing)).then_some(*n);
-        b.left.iter().filter_map(of).sum()
+        left.iter().filter_map(of).sum()
     };
     let (stay, gone) = (count(false), count(true));
-    let all = b.files + stay + gone;
-    let mut out = vec![if b.files == all {
-        let (are, they) = if all == 1 {
+    (back + stay + gone, stay, gone)
+}
+
+/// What an undo did: a line, then one for each reason a file or a registry entry stays kept, and one
+/// for those whose kept copy is gone, as they don't stay.
+pub fn put_back(b: &PutBack) -> Vec<String> {
+    let (all, stay, gone) = undone(b.files, &b.left);
+    let (all_entries, stay_entries, gone_entries) = undone(b.registry, &b.left_registry);
+    let mut out = vec![if all + all_entries == 0 {
+        "There was nothing to put back.".into()
+    } else if stay + gone + stay_entries + gone_entries == 0 {
+        let (are, they) = if all + all_entries == 1 {
             ("is", "it was")
         } else {
             ("are", "they were")
         };
-        format!("Undone: {} {are} back where {they}.", files(all))
+        format!(
+            "Undone: {} {are} back where {they}.",
+            amount(all, all_entries)
+        )
     } else {
-        let kept = match stay {
+        let kept = match stay + stay_entries {
             0 => String::new(),
             1 => " 1 stays kept:".into(),
             n => format!(" {} stay kept:", count_text(n)),
         };
-        format!("{} of {} are back.{kept}", count_text(b.files), files(all))
+        let of = |n: u64, all: String| format!("{} of {all}", count_text(n));
+        let back = match (all, all_entries) {
+            (n, 0) => of(b.files, files(n)),
+            (0, r) => of(b.registry, entries(r)),
+            (n, r) => format!(
+                "{} and {}",
+                of(b.files, files(n)),
+                of(b.registry, entries(r))
+            ),
+        };
+        format!("{back} are back.{kept}")
     }];
     // Those that are gone come last.
-    let mut left: Vec<(Kept, u64)> = b.left.iter().copied().filter(|(_, n)| *n > 0).collect();
-    left.sort_by_key(|(why, _)| *why == Kept::Missing);
-    out.extend(left.iter().map(|(why, n)| {
+    let of = |left: &[(Kept, u64)], registry| -> Vec<(Kept, u64, bool)> {
+        let some = left.iter().filter(|(_, n)| *n > 0);
+        some.map(|(why, n)| (*why, *n, registry)).collect()
+    };
+    let mut left = of(&b.left, false);
+    left.extend(of(&b.left_registry, true));
+    left.sort_by_key(|(why, ..)| *why == Kept::Missing);
+    out.extend(left.into_iter().map(|(why, n, registry)| {
+        let what = if registry { entries(n) } else { files(n) };
         let why = match why {
+            Kept::Newer if registry => "changed since",
             Kept::Newer => "a newer file is in its place",
+            Kept::Later if registry => "a later clean took the same entry: undo that one first",
             Kept::Later => "a later clean took the same file: undo that one first",
-            Kept::Missing => {
-                return format!("{} can't come back: the kept copy is gone.", files(*n));
+            Kept::Missing if registry => {
+                return format!("{what} can't come back: the backup is gone.");
             }
+            Kept::Missing => return format!("{what} can't come back: the kept copy is gone."),
             Kept::Denied => "Windows doesn't allow it",
+            Kept::Unsafe if registry => "its place isn't safe any more",
             Kept::Unsafe => "its folder isn't safe any more",
             Kept::OtherAccount => "it belongs to another account",
             Kept::Unknown => "not known until Mister Cleaner is started again",
@@ -160,30 +239,42 @@ pub fn put_back(b: &PutBack) -> Vec<String> {
                 "being put back when the PC or Mister Cleaner stopped; the kept copy is whole"
             }
         };
-        format!("{}: {why}.", files(*n))
+        format!("{what}: {why}.")
     }));
     out
 }
 
+/// How many of these are files, and how many registry entries.
+fn kinds(cut: &[CutFile]) -> (u64, u64) {
+    let registry = cut.iter().filter(|f| f.registry).count() as u64;
+    (cut.len() as u64 - registry, registry)
+}
+
 /// The question before something is put back over what is in its place: its title and button.
-pub fn anyway_question(n: u64) -> (String, String) {
-    let all = files(n);
+pub fn anyway_question(cut: &[CutFile]) -> (String, String) {
+    let (n, registry) = kinds(cut);
+    let all = amount(n, registry);
     (format!("Put {all} back anyway?"), format!("Put {all} back"))
 }
 
-/// What that question says, before it names the files.
+/// What that question says, before it names them.
 pub fn anyway(all: &[CutFile]) -> Vec<String> {
-    if all.len() == 1 {
-        vec![
-            "An earlier undo was cut off in the middle. The kept copy is whole.".into(),
-            "This file is replaced by it, with all that was written there since then:".into(),
-        ]
+    let (copy, them) = if all.len() == 1 {
+        ("The kept copy is", "it")
     } else {
-        vec![
-            "An earlier undo was cut off in the middle. The kept copies are whole.".into(),
-            "These files are replaced by them, with all that was written there since then:".into(),
-        ]
-    }
+        ("The kept copies are", "them")
+    };
+    let what = match kinds(all) {
+        (1, 0) => "This file is",
+        (0, 1) => "This registry entry is",
+        (_, 0) => "These files are",
+        (0, _) => "These registry entries are",
+        _ => "These are",
+    };
+    vec![
+        format!("An earlier undo was cut off in the middle. {copy} whole."),
+        format!("{what} replaced by {them}, with all that was written there since then:"),
+    ]
 }
 
 /// What a deletion for good did.
@@ -192,35 +283,51 @@ pub fn deleted(d: &Deleted) -> String {
         0 => String::new(),
         n => format!(" {} couldn't be deleted.", count_text(n)),
     };
-    if d.files == 0 {
-        return format!("Nothing was deleted.{failed}");
-    }
+    let what = match (d.files, d.registry) {
+        (0, 0) => return format!("Nothing was deleted.{failed}"),
+        (0, r) => return format!("Deleted: {}.{failed}", backup(r)),
+        (n, 0) => files(n),
+        (n, r) => format!("{} and {}", files(n), backup(r)),
+    };
     format!(
-        "Deleted: {}, about {} freed.{failed}",
-        files(d.files),
+        "Deleted: {what}, about {} freed.{failed}",
         size_text(d.bytes)
     )
 }
 
-/// The question before the kept files of so many cleans are deleted for good, and its button.
-pub fn delete_question(n: u64, cleans: usize) -> (String, String) {
-    let kept = if n == 1 { "kept file" } else { "kept files" };
+/// The question before what so many cleans keep is deleted for good, and its button.
+pub fn delete_question(h: Held, cleans: usize) -> (String, String) {
     let of = match cleans {
         0 | 1 => String::new(),
         c => format!(" of {} cleans", count_text(c as u64)),
     };
+    if h.files == 0 {
+        return (
+            format!("Delete {}{of} for good?", backup(h.registry)),
+            "Delete the backup".into(),
+        );
+    }
+    let kept = if h.files == 1 {
+        "kept file"
+    } else {
+        "kept files"
+    };
     (
-        format!("Delete {} {kept}{of} for good?", count_text(n)),
-        format!("Delete {}", files(n)),
+        format!("Delete {} {kept}{of} for good?", count_text(h.files)),
+        format!("Delete {}", files(h.files)),
     )
 }
 
-/// The files still kept of `past`, and their size: what an undo puts back and a deletion frees.
-pub fn held(p: &Past) -> (u64, u64) {
+/// What is still kept of `past`: what an undo puts back and a deletion takes.
+pub fn held(p: &Past) -> Held {
     match p.state {
-        PastState::PartlyUndone { files, bytes } => (files, bytes),
-        s if s.held() => (p.files, p.bytes),
-        _ => (0, 0),
+        PastState::PartlyUndone(h) => h,
+        PastState::Kept => Held {
+            files: p.files,
+            bytes: p.bytes,
+            registry: p.registry,
+        },
+        PastState::Undone | PastState::Deleted => Held::default(),
     }
 }
 
@@ -237,6 +344,112 @@ pub fn fate(f: Fate) -> &'static str {
 mod tests {
     use super::*;
 
+    fn held(files: u64, bytes: u64, registry: u64) -> Held {
+        Held {
+            files,
+            bytes,
+            registry,
+        }
+    }
+
+    /// A clean of registry entries is told as one, everywhere: never as no files.
+    #[test]
+    fn registry_entries_are_counted_as_files_are() {
+        let some = held(212, 96 << 20, 18);
+        let only = held(0, 0, 18);
+        let back = |files, registry, left: &[(Kept, u64)]| {
+            put_back(&PutBack {
+                files,
+                registry,
+                left_registry: left.to_vec(),
+                ..PutBack::default()
+            })
+        };
+        assert_eq!(
+            back(0, 18, &[]),
+            ["Undone: 18 registry entries are back where they were."]
+        );
+        assert_eq!(
+            back(212, 1, &[]),
+            ["Undone: 212 files and 1 registry entry are back where they were."]
+        );
+        assert_eq!(
+            back(0, 15, &[(Kept::Newer, 2), (Kept::Missing, 1)]),
+            [
+                "15 of 18 registry entries are back. 2 stay kept:",
+                "2 registry entries: changed since.",
+                "1 registry entry can't come back: the backup is gone.",
+            ]
+        );
+        assert_eq!(
+            back(212, 17, &[(Kept::Later, 1)])[0],
+            "212 of 212 files and 17 of 18 registry entries are back. 1 stays kept:"
+        );
+        assert_eq!(back(0, 0, &[]), ["There was nothing to put back."]);
+        assert_eq!(
+            state(PastState::PartlyUndone(only)),
+            "partly undone: 18 registry entries are still kept"
+        );
+        assert_eq!(
+            state(PastState::PartlyUndone(held(0, 0, 1))),
+            "partly undone: 1 registry entry is still kept"
+        );
+        assert_eq!(
+            delete_question(only, 1),
+            (
+                "Delete the backup of 18 registry entries for good?".into(),
+                "Delete the backup".into()
+            )
+        );
+        assert_eq!(delete_question(some, 1).1, "Delete 212 files");
+        assert_eq!(
+            deleting_says(some),
+            [
+                "This frees about 96 MB.",
+                "The backup of 18 registry entries goes too.",
+                NO_WAY_BACK
+            ]
+        );
+        assert_eq!(deleting_says(only), [NO_WAY_BACK]);
+        assert_eq!(
+            deleting_frees(some),
+            "Deleting the 212 kept files frees about 96 MB. The backup of 18 registry entries goes \
+             too."
+        );
+        assert_eq!(
+            deleting_frees(only),
+            "Deleting takes the backup of 18 registry entries."
+        );
+        let gone = |h: Held| {
+            deleted(&Deleted {
+                files: h.files,
+                bytes: h.bytes,
+                registry: h.registry,
+                failed: 0,
+            })
+        };
+        assert_eq!(gone(only), "Deleted: the backup of 18 registry entries.");
+        assert_eq!(
+            gone(some),
+            "Deleted: 212 files and the backup of 18 registry entries, about 96 MB freed."
+        );
+        let key = |registry| CutFile {
+            clean: 1,
+            id: 1,
+            path: r"HKEY_CURRENT_USER\Software\Example".into(),
+            registry,
+        };
+        assert_eq!(
+            anyway_question(&[key(true)]).0,
+            "Put 1 registry entry back anyway?"
+        );
+        assert_eq!(
+            anyway_question(&[key(true), key(false)]).1,
+            "Put 1 file and 1 registry entry back"
+        );
+        assert!(!anyway(&[key(true)]).concat().contains("file"));
+    }
+
     #[test]
     fn a_day_has_its_month_by_name() {
         assert_eq!(day(Day { month: 12, day: 30 }), "30 December");
@@ -250,8 +463,7 @@ mod tests {
     fn an_undo_says_what_stays_kept_and_why() {
         let mut b = PutBack {
             files: 403,
-            left: vec![],
-            cut: vec![],
+            ..PutBack::default()
         };
         assert_eq!(
             put_back(&b),
@@ -260,7 +472,7 @@ mod tests {
         b = PutBack {
             files: 391,
             left: vec![(Kept::Newer, 11), (Kept::Later, 1)],
-            cut: vec![],
+            ..PutBack::default()
         };
         assert_eq!(
             put_back(&b),
@@ -278,7 +490,7 @@ mod tests {
         let mut b = PutBack {
             files: 400,
             left: vec![(Kept::Missing, 1), (Kept::Newer, 2)],
-            cut: vec![],
+            ..PutBack::default()
         };
         assert_eq!(
             put_back(&b),
@@ -295,11 +507,11 @@ mod tests {
     #[test]
     fn what_is_deleted_or_replaced_is_counted() {
         assert_eq!(
-            delete_question(300, 2).0,
+            delete_question(held(300, 0, 0), 2).0,
             "Delete 300 kept files of 2 cleans for good?"
         );
         assert_eq!(
-            deleting_frees(1, 4096),
+            deleting_frees(held(1, 4096, 0)),
             "Deleting the kept file frees about 4.0 KB."
         );
     }
@@ -339,7 +551,7 @@ mod tests {
         let mut said = put_back(&PutBack {
             files: 0,
             left: all.map(|why| (why, 2)).into(),
-            cut: vec![],
+            ..PutBack::default()
         });
         assert_eq!(said.len(), all.len() + 1);
         said.sort();
@@ -363,16 +575,13 @@ mod tests {
         m.today = true;
         assert_eq!(moment(m), "Today, 09:05");
         assert_eq!(
-            state(PastState::PartlyUndone {
-                files: 12,
-                bytes: 4096
-            }),
+            state(PastState::PartlyUndone(held(12, 4096, 0))),
             "partly undone: 12 files are still kept"
         );
         assert!(PastState::Kept.held() && !PastState::Undone.held());
         assert_eq!(state(PastState::Kept), "can be undone");
         assert_eq!(
-            delete_question(1, 1),
+            delete_question(held(1, 0, 0), 1),
             (
                 "Delete 1 kept file for good?".into(),
                 "Delete 1 file".into()
@@ -381,6 +590,7 @@ mod tests {
         let d = Deleted {
             files: 401,
             bytes: 2_180 << 20,
+            registry: 0,
             failed: 2,
         };
         assert_eq!(

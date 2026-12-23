@@ -8,7 +8,7 @@ compile_error!("the stand-in for the clean engine must not be in a release build
 use std::collections::VecDeque;
 
 use super::{
-    Cleaner, CutFile, Day, Deleted, Failed, Fate, File, Kept, Moment, News, Past, PastState,
+    Cleaner, CutFile, Day, Deleted, Failed, Fate, File, Held, Kept, Moment, News, Past, PastState,
     Progress, PutBack,
 };
 
@@ -38,10 +38,12 @@ pub enum State {
     Unfinished,
     /// After an undo or a deletion the list can't be read, until it is asked for again.
     Unread,
+    /// A clean of registry entries only, selected.
+    PastRegistry,
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 11] = [
+    pub const ALL: [(&'static str, State); 12] = [
         ("past", State::Past),
         ("past-selected", State::Selected),
         ("files", State::Files),
@@ -53,6 +55,7 @@ impl State {
         ("undo-failed", State::Failed),
         ("undo-unfinished", State::Unfinished),
         ("list-unread", State::Unread),
+        ("past-registry", State::PastRegistry),
     ];
 
     fn named(name: &str) -> Option<State> {
@@ -103,20 +106,18 @@ impl Demo {
             at,
             files,
             bytes,
+            registry: 0,
             state,
         };
         let kept = PastState::Kept;
-        let past = vec![
+        let mut past = vec![
             past(5, at(12, 21, 21, 40), 212, 96 << 20, kept),
             past(
                 4,
                 at(12, 20, 18, 3),
                 1_120,
                 640 << 20,
-                PastState::PartlyUndone {
-                    files: 12,
-                    bytes: 7 << 20,
-                },
+                PastState::PartlyUndone(files(12, 7 << 20)),
             ),
             past(3, at(12, 15, 9, 10), 88, 14 << 20, PastState::Kept),
             past(
@@ -128,6 +129,17 @@ impl Demo {
             ),
             past(1, at(12, 2, 8, 15), 37, 3 << 20, PastState::Undone),
         ];
+        if state == State::PastRegistry {
+            past[0].registry = 7;
+            let newest = Past {
+                clean: 6,
+                at: at(12, 22, 8, 5),
+                registry: 18,
+                state: kept,
+                ..Past::default()
+            };
+            past.insert(0, newest);
+        }
         Demo {
             state,
             news: VecDeque::new(),
@@ -155,12 +167,22 @@ impl Demo {
     }
 }
 
+/// So many files, and no registry entries.
+fn files(files: u64, bytes: u64) -> Held {
+    Held {
+        files,
+        bytes,
+        registry: 0,
+    }
+}
+
 /// The files an undo of `clean` was cut off in.
 fn cut(clean: u64, n: u64) -> Vec<CutFile> {
     let file = |id| CutFile {
         clean,
         id,
         path: format!(r"C:\Users\someone\AppData\Local\Example Browser\Profile\state-{id}.db"),
+        registry: false,
     };
     (1..=n).map(file).collect()
 }
@@ -178,11 +200,12 @@ impl Cleaner for Demo {
         }
         if self.state == State::Unfinished {
             for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
-                let (files, bytes) = super::words::held(p);
-                p.state = PastState::PartlyUndone {
-                    files: files.div_ceil(2),
-                    bytes: bytes / 2,
-                };
+                let held = super::words::held(p);
+                p.state = PastState::PartlyUndone(Held {
+                    files: held.files.div_ceil(2),
+                    bytes: held.bytes / 2,
+                    registry: held.registry.div_ceil(2),
+                });
             }
             self.tell(order, News::Unfinished(Failed::NoRoom("C:".into())));
             return;
@@ -194,21 +217,19 @@ impl Cleaner for Demo {
         };
         let mut back = PutBack::default();
         for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
-            let (held, _) = super::words::held(p);
+            let held = super::words::held(p);
             let left = match self.state {
                 State::PutBack => vec![(Kept::Newer, 11), (Kept::Later, 1)],
                 State::Cut | State::CutMany => vec![(Kept::Newer, 11), (Kept::Cut, half)],
                 _ => vec![],
             };
             let stay = left.iter().map(|(_, n)| n).sum();
-            back.files += held - stay;
+            back.files += held.files - stay;
+            back.registry += held.registry;
             back.cut.extend(cut(p.clean, half));
             p.state = match stay {
                 0 => PastState::Undone,
-                files => PastState::PartlyUndone {
-                    files,
-                    bytes: 7 << 20,
-                },
+                n => PastState::PartlyUndone(files(n, 7 << 20)),
             };
             back.left = left;
         }
@@ -216,19 +237,20 @@ impl Cleaner for Demo {
     }
 
     /// These and no others: what has a newer file in its place stays.
-    fn put_back_anyway(&mut self, order: u64, files: Vec<CutFile>) {
+    fn put_back_anyway(&mut self, order: u64, cut: Vec<CutFile>) {
         self.orders
-            .push(Order::Anyway(files.iter().map(|f| f.id).collect()));
+            .push(Order::Anyway(cut.iter().map(|f| f.id).collect()));
         let mut back = PutBack::default();
-        for f in &files {
+        for f in &cut {
             let mut past = self.past.iter_mut();
             if let Some(p) = past.find(|p| p.clean == f.clean)
-                && let (held @ 1.., bytes) = super::words::held(p)
+                && let held = super::words::held(p)
+                && held.files > 0
             {
                 back.files += 1;
-                p.state = match held - 1 {
+                p.state = match held.files - 1 {
                     0 => PastState::Undone,
-                    files => PastState::PartlyUndone { files, bytes },
+                    n => PastState::PartlyUndone(files(n, held.bytes)),
                 };
             }
         }
@@ -238,9 +260,10 @@ impl Cleaner for Demo {
     fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>) {
         let mut gone = Deleted::default();
         for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
-            let (files, bytes) = super::words::held(p);
-            gone.files += files;
-            gone.bytes += bytes;
+            let held = super::words::held(p);
+            gone.files += held.files;
+            gone.bytes += held.bytes;
+            gone.registry += held.registry;
             p.state = PastState::Deleted;
         }
         self.orders.push(Order::Delete(cleans));
@@ -270,15 +293,26 @@ impl Cleaner for Demo {
         let temp = r"C:\Users\someone\AppData\Local\Temp";
         let file = |name: &str, bytes| File {
             path: format!(r"{temp}\clean-{clean}\{name}"),
+            registry: false,
             bytes,
             fate: went,
         };
-        let files = vec![
-            file("setup-7f31.tmp", 61 << 20),
-            file("report draft.docx.tmp", 34 << 20),
-            file(r"viewer\page-1.png", 214_016),
-        ];
-        self.tell(order, News::Files(files));
+        let key = |name: &str| File {
+            path: format!(r"HKEY_CURRENT_USER\Software\Example\{name}"),
+            registry: true,
+            bytes: 0,
+            fate: went,
+        };
+        let of = self.past.iter().find(|p| p.clean == clean);
+        let all = match of {
+            Some(p) if p.files == 0 => vec![key("Recent"), key("Last search")],
+            _ => vec![
+                file("setup-7f31.tmp", 61 << 20),
+                file("report draft.docx.tmp", 34 << 20),
+                file(r"viewer\page-1.png", 214_016),
+            ],
+        };
+        self.tell(order, News::Files(all));
     }
 
     fn progress(&self) -> Option<Progress> {
