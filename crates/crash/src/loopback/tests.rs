@@ -835,9 +835,10 @@ fn a_late_answer_is_taken_for_no_other() {
     let (client, go) = hanging();
     client.send_message(1, b"").unwrap();
     assert!(client.ping_for(BRIEF).is_err(), "answered while it hangs");
-    // Told of the session's end meanwhile, it isn't waited for again: no other answer is owed.
+    // Told of the session's end meanwhile, it isn't waited for again: no other ping is sent.
+    assert!(client.owes());
     assert!(client.tell_at_session_end(3, b"").is_err());
-    assert_eq!(client.owed.load(Ordering::Acquire), 1);
+    assert_eq!(client.pings.load(Ordering::Acquire), 1);
     // The first ping's answer comes now, and the monitor hangs on the next message.
     client.send_message(2, b"").unwrap();
     go.send(()).unwrap();
@@ -850,7 +851,7 @@ fn a_late_answer_is_taken_for_no_other() {
     // Another process's dump is refused, and answered: after both late answers.
     client.request_dump(&context(0)).unwrap();
     client.ping().unwrap();
-    assert_eq!(client.owed.load(Ordering::Acquire), 0);
+    assert!(!client.owes());
 }
 
 /// An answer that never comes to the ping that asked for it (it was lost, or another thread that waits
