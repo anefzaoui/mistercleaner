@@ -362,10 +362,6 @@ impl Cleaner for Demo {
 
     fn clean(&mut self, order: u64, look: u64, how: How) {
         self.orders.push(Order::Clean(look, how));
-        if self.state == State::CleanUnfinished {
-            self.tell(order, News::Unfinished(Failed::Inside));
-            return;
-        }
         let end = match self.state {
             State::Cleaning => {
                 self.progress = Some(Progress {
@@ -378,6 +374,7 @@ impl Cleaner for Demo {
             }
             State::Stopped => End::Stopped(796),
             State::Broke => End::Broke(Failed::NoRoom("C:".into())),
+            State::CleanUnfinished => End::Broke(Failed::Inside),
             _ => End::Whole,
         };
         let done = self.cleaned(how, end);
@@ -401,7 +398,12 @@ impl Cleaner for Demo {
                 },
             },
         );
-        self.tell(order, News::Cleaned(done));
+        let news = match self.state {
+            // What it had kept until then is in the list all the same.
+            State::CleanUnfinished => News::Unfinished(Failed::Inside),
+            _ => News::Cleaned(done),
+        };
+        self.tell(order, news);
     }
 
     fn stop(&mut self, order: u64) {

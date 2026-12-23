@@ -319,16 +319,8 @@ impl Clean {
                     }
                 }
                 News::Unfinished(why) if order == self.work => {
-                    let said = words::unfinished(&why);
-                    if matches!(self.view, View::Cleaning { .. }) {
-                        self.work = 0;
-                        self.last = None;
-                        // Not to be tried again before the person has seen what went.
-                        self.view = View::Failed { said, again: false };
-                        self.ask_past();
-                    } else {
-                        self.after(said, Vec::new());
-                    }
+                    // A clean too: what it kept is in the list, to be seen before a second try.
+                    self.after(words::unfinished(&why), Vec::new());
                 }
                 News::Past(p) if order == self.past_asked => {
                     self.past_asked = 0;
@@ -482,7 +474,7 @@ impl Clean {
         };
     }
 
-    /// After an undo or a deletion: what was done, above the list, which is asked for anew. Until
+    /// After an undo, a deletion or a clean that ended early: what was done, above the list, which is asked for anew. Until
     /// it is there the old one takes no orders, and the last result isn't true any more.
     fn after(&mut self, said: Vec<String>, cut: Vec<CutFile>) {
         self.work = 0;

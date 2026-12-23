@@ -25,6 +25,7 @@ name.
   own setting.
 - Every order has a number, and so has its answer: one that nobody waits for is dropped. After an undo
   or a deletion the old list takes no orders until the new one is there.
+- "Nothing was changed" is said only of an order that never started.
 - The clean that runs is the one the question was about: the order names the look it came from.
 
 ## The buttons under the panel
@@ -43,7 +44,7 @@ The window behind it is dimmed. It is closed in the same frame as its answer.
 
 | Line | When |
 |---|---|
-| Keep them, so you can undo. | always; a choice only when the engine can also delete at once |
+| Keep them, so you can undo. | always, "it" for one file; a choice only when the engine can also delete at once |
 | Delete them now. | only then, with "Remember my choice", which sets the answer chosen beforehand |
 | You lose | the first two by name, "and 4 more" opens the rest |
 | Stays | one for each running program, with its files and their size; "Look again" makes the question new |
@@ -74,6 +75,8 @@ Tables start under them and are the shared one (`pages/table.rs`), rows 18 px hi
 | Putting back | `putting-back` | the bar, files done of all |
 | After an undo | `put-back`, `cut`, `cut-many` | how many are back, and a line for each reason a file stays kept |
 | Not undone | `undo-failed` | why, and that nothing was changed; the list stays usable |
+| Not finished | `clean-unfinished`, `undo-unfinished` | that it couldn't be finished, and why, above the list, which is read again. Never that nothing was changed, and no "Try again" |
+| The list can't be read | `list-unread` | what was done stays said, then why; no order until Past cleans has read it again |
 
 With several cleans selected, both buttons are for all of them that still keep files.
 
