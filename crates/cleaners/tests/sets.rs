@@ -880,7 +880,7 @@ fn a_lone_file_that_cant_be_read_stays() {
     for (files, name) in [
         (vec!["WebCacheV01.dat", "V01.jrs"], "WebCacheV01.dat"),
         (vec!["a=sqlite"], "a"),
-        (vec![r"p\parent.lock", r"p\a"], r"p\a"),
+        (vec![r"p\parent.lock", r"p\a=sqlite"], r"p\a"),
     ] {
         let mut p = Place::new(&files);
         p.denied.insert(p.at(name));
@@ -1139,6 +1139,11 @@ fn few_files_are_opened_to_read_how_they_start() {
     let p = Place::new(&["f_000001", "f_000002", "x.log", "a.db=sqlite"]);
     p.groups(&["f_000001", "f_000002", "x.log", "a.db"]);
     assert_eq!(*p.asked.lock().unwrap(), [p.at("a.db")]);
+    // In a browser's profile too, where most of the files are.
+    let cache = [r"p\cache2\entries\A1", r"p\cache2\entries\B2"];
+    let p = Place::new(&[&cache[..], &[r"p\parent.lock", r"p\a.db=sqlite"]].concat());
+    p.groups(&[&cache[..], &[r"p\a.db"]].concat());
+    assert_eq!(*p.asked.lock().unwrap(), [p.at(r"p\a.db")]);
 }
 
 /// All offered items ticked at once on made-up profiles: whatever they list, no database comes out

@@ -257,12 +257,6 @@ struct Browser {
     no_lockfile: bool,
 }
 
-impl Browser {
-    fn is_one(&self) -> bool {
-        self.unsure || self.no_lockfile || !self.locks.is_empty()
-    }
-}
-
 impl Sorter<'_> {
     fn run(&mut self) {
         let mut stores: BTreeMap<String, (Kind, Vec<PathBuf>, Vec<PathBuf>)> = BTreeMap::new();
@@ -619,9 +613,10 @@ impl Sorter<'_> {
         if values_beside(folder, name) {
             return self.stay(listed, Why::FilesBeside);
         }
-        // A database is written in pages of 512 bytes and more: outside a browser's profile, where
-        // no lock file has a say, and without ESE logs beside it, other sizes needn't be opened.
-        if len == 0 || (len % 512 != 0 && !ese && !self.browser_of(dir).is_one()) {
+        // A database is written in pages of 512 bytes and more: without ESE logs beside it, other
+        // sizes needn't be opened, and a cache has thousands of them. What moves a single file
+        // looks at how it starts again ([`starts_like_a_database`]).
+        if len == 0 || (len % 512 != 0 && !ese) {
             return self.single(listed);
         }
         match self.contents.head(&entry.path, HEAD) {
