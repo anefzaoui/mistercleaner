@@ -68,10 +68,10 @@ class BranchScan(unittest.TestCase):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(text.encode("utf-8"))
 
-    def commit(self, files: dict[str, str | None]) -> str:
+    def commit(self, files: dict[str, str | None], message: str = "a step") -> str:
         self.write(files)
         self.git("add", "-A")
-        self.git("commit", "-q", "-m", "a step")
+        self.git("commit", "-q", "--cleanup=verbatim", "-F", "-", input=message)
         return self.git("rev-parse", "HEAD")
 
     def on_main(self, files: dict[str, str | None]) -> str:
@@ -184,6 +184,79 @@ class BranchScan(unittest.TestCase):
         merge = self.commit({"b.rs": f"mine\n{SECRET}\n"})
         self.finds(f"{merge[:12]}:b.rs:2: GitHub token")
 
+    # What a commit's message says.
+
+    def test_a_path_or_a_secret_in_a_message_is_found(self):
+        first = self.commit({"b.rs": "1\n"}, f"A step\n\nSeen in {PATH}\n")
+        second = self.commit({"b.rs": "2\n"}, f"{SECRET}\n\nmore\n")
+        self.finds(f"{second[:12]}:/message:1: GitHub token", f"{first[:12]}:/message:3: {KIND}")
+
+    def test_a_merges_message_is_read_and_mains_are_not(self):
+        self.commit({"b.rs": "mine\n"})
+        self.git("switch", "-q", "main")
+        self.commit({"c.rs": "later\n"}, f"A step on main {PATH}")
+        self.git("switch", "-q", "topic")
+        self.git("merge", "-q", "-m", f"Merge main\n\n{PATH}", "main")
+        self.finds(f"{self.git('rev-parse', 'HEAD')[:12]}:/message:3: {KIND}")
+
+    def test_every_line_of_a_message_is_read_whatever_ends_it(self):
+        # Python and the scanner end a line at more characters than git does.
+        marks = "\r", "\f", "\v", "\x1c", "\x85", "\u2028"
+        planted = [self.commit({"b.rs": f"{n}\n"}, f"A step\n\nthen{mark}{PATH}\r\nend\n\n")
+                   for n, mark in enumerate(marks)]
+        self.finds(*(f"{sha[:12]}:/message:3: {KIND}" for sha in reversed(planted)))
+
+    def test_an_empty_message(self):
+        self.write({"b.rs": "1\n"})
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty-message", "-m", "")
+        self.passes("1 commit(s)")
+
+    def raw_commit(self, message: bytes, headers: bytes = b"", author: bytes = b"t") -> str:
+        """A commit written by hand: git's own command would not make most of these."""
+        parent = self.git("rev-parse", "topic")
+        tree = self.git("rev-parse", "topic^{tree}")
+        body = b"".join([f"tree {tree}\nparent {parent}\n".encode("ascii"),
+                         b"author " + author + b" <t@example.com> 1700000000 +0000\n",
+                         b"committer t <t@example.com> 1700000000 +0000\n", headers, b"\n", message])
+        file = self.dir / "commit"
+        file.write_bytes(body)
+        commit = self.git("hash-object", "-t", "commit", "-w", "--literally", file.as_posix())
+        self.git("update-ref", "refs/heads/topic", commit)
+        return commit
+
+    def test_a_message_in_an_encoding_that_holds_ascii_is_read(self):
+        # What git would turn it into on the way out must not matter.
+        self.git("config", "i18n.logOutputEncoding", "UTF-16")
+        for name in (b"ISO-8859-1", b"windows-1252", b"utf8"):
+            with self.subTest(name):
+                self.git("update-ref", "refs/heads/topic", "main")
+                planted = self.raw_commit(b"\xe9t\xe9\n\n" + PATH.encode() + b"\n", b"encoding " + name + b"\n")
+                self.finds(f"{planted[:12]}:/message:3: {KIND}")
+
+    def test_a_message_that_can_hide_its_text_is_an_error(self):
+        for what, message, headers in (
+                ("a zero byte", b"A step\n\0" + PATH.encode() + b"\n", b""),
+                ("UTF-16", PATH.encode("utf-16"), b""),
+                ("EBCDIC", PATH.encode("cp037"), b"encoding IBM037\n"),
+                ("a made-up encoding", PATH.encode(), b"encoding x\n"),
+                ("two encodings", PATH.encode(), b"encoding utf-8\nencoding UTF-7\n")):
+            with self.subTest(what):
+                self.git("update-ref", "refs/heads/topic", "main")
+                commit = self.raw_commit(message, headers)
+                self.breaks(f"{commit[:12]} can't be read")
+
+    def test_the_names_and_the_other_headers_are_read(self):
+        name = self.raw_commit(b"A step\n", author=PATH.encode())
+        extra = self.raw_commit(b"A step\n", b"note first\n " + SECRET.encode() + b"\n")
+        self.finds(f"{extra[:12]}:/header:6: GitHub token", f"{name[:12]}:/header:3: {KIND}")
+
+    def test_no_row_accepts_a_message_or_a_header(self):
+        planted = self.raw_commit(PATH.encode() + b"\n", author=PATH.encode())
+        self.on_main({LIST: self.row(planted, name="/message")
+                      + self.row(planted, name="/header").replace("\t1\t", "\t3\t")})
+        self.finds(f"{planted[:12]}:/header:3: {KIND}", f"{planted[:12]}:/message:1: {KIND}")
+
     # Files a scan can lose.
 
     def test_a_renamed_file(self):
@@ -205,13 +278,25 @@ class BranchScan(unittest.TestCase):
         planted = self.commit({".gitattributes": "*.rs -diff\n", "b.rs": f"{PATH}\n"})
         self.finds(f"{planted[:12]}:b.rs:1: {KIND}")
 
-    def test_a_file_the_scanner_can_not_read_the_name_of_is_an_error(self):
-        # Git writes such a name in quotes whatever its settings, and the scanner passes it over.
+    def test_a_file_whose_name_git_writes_in_quotes(self):
+        # The second name would start a line of its own in the log, and there a runner's command.
         blob = self.git("hash-object", "-w", "--stdin", input=PATH + "\n")
-        tree = self.git("mktree", input=f"100644 blob {blob}\t\"a\\\"b.rs\"\n")
+        tree = self.git("mktree", input=f"100644 blob {blob}\t\"a\\\"b.rs\"\n"
+                                        f"100644 blob {blob}\t\"c\\n::error::d.rs\"\n")
         commit = self.git("commit-tree", "-p", "main", "-m", "a step", tree)
         self.git("update-ref", "refs/heads/topic", commit)
-        self.breaks("read nothing of 1 added line(s)")
+        self.finds(f"{commit[:12]}:a\"b.rs:1: {KIND}", f"{commit[:12]}:c\\n::error::d.rs:1: {KIND}")
+
+    def test_only_a_line_feed_ends_a_line_of_a_file(self):
+        marks = "\r", "\f", "\v", "\x1c", "\x85", "\u2028"
+        text = "".join(f"then{mark}{PATH}\r\n" for mark in marks)
+        planted = self.commit({"b.rs": text})
+        self.commit({"b.rs": "clean\n"})
+        self.finds(*(f"{planted[:12]}:b.rs:{n}: {KIND}" for n in range(1, len(marks) + 1)))
+
+    def test_an_added_line_that_looks_like_a_diffs_header(self):
+        planted = self.commit({"b.rs": f"++ b/c.rs\n{PATH}\n"})
+        self.finds(f"{planted[:12]}:b.rs:2: {KIND}")
 
     def test_a_branch_that_only_deletes_passes(self):
         self.commit({"a.rs": None})
@@ -280,10 +365,11 @@ class BranchScan(unittest.TestCase):
         self.assertIn(f":b.rs:1: {KIND}", said)
         self.assertNotIn("::warning::", said)
 
-    def test_the_step_says_when_the_base_has_no_such_script(self):
-        code, said = self.step(None, SCRIPT.read_text(encoding="utf-8"))
-        self.assertEqual(code, 1, said)
-        self.assertIn("::warning::", said)
+    def test_a_base_without_the_script_is_an_error(self):
+        code, said = self.step(None, "raise SystemExit(0)\n")
+        self.assertNotEqual(code, 0, said)
+        self.assertIn("::error::", said)
+        self.assertNotIn("::warning::", said)
 
 
 if __name__ == "__main__":
