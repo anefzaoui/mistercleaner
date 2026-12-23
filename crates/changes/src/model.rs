@@ -415,6 +415,9 @@ pub struct PackageInfo {
     /// never removed. So it is when nothing is said.
     #[serde(default = "yes")]
     pub needed: bool,
+    /// What the person made in a Store app that goes with it ("your notes"), if that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<String>,
 }
 
 fn yes() -> bool {

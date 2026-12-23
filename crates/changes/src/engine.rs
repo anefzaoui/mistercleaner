@@ -271,7 +271,9 @@ impl fmt::Display for Refusal {
                 "it is in a folder of the person's own things (Documents, Downloads, …)",
             ),
             Refusal::Unchecked(e) => write!(f, "it couldn't be checked ({e})"),
-            Refusal::Needed => f.write_str("Windows or other apps may rely on it"),
+            Refusal::Needed => {
+                f.write_str("Windows or other apps may rely on it, or it is a Linux system")
+            }
             Refusal::OneAccounts => f.write_str(
                 "a Store app is removed by the account it belongs to, not for the whole computer",
             ),
@@ -376,8 +378,16 @@ impl PreviewItem {
         };
         match &self.action {
             Action::Apply if self.change.removes_app() => format!(
-                "{what}. Its data, settings and sign-ins are deleted. It is closed first if it is \
+                "{what}. Its data, settings and sign-ins are deleted. {}It is closed first if it is \
                  open, and unsaved work in it can be lost. {}",
+                match &self.old {
+                    State::Package(Some(PackageInfo { work: Some(w), .. })) => {
+                        format!(
+                            "Also {w} are deleted with it, unless you have them elsewhere too. "
+                        )
+                    }
+                    _ => String::new(),
+                },
                 self.undo.sentence()
             ),
             Action::Apply => format!("{what}. It {}.", self.undo),
@@ -713,6 +723,9 @@ pub enum UndoError {
     OtherAccount,
     /// The holding item or key export is gone or damaged.
     HoldingMissing(String),
+    /// Whether Windows removed the app isn't known yet: not even `force` puts it back before
+    /// [`Engine::settle_apps`] has found out.
+    NotKnownYet,
     /// The try to put a Store app back ([`Undo::Try`]) failed: its removal stands as it was, and
     /// the Store may still have it.
     NotBack(SysError),
@@ -739,6 +752,12 @@ impl fmt::Display for UndoError {
             UndoError::Pending => f.write_str("its outcome is known only after a restart"),
             UndoError::OtherAccount => f.write_str("it belongs to another account"),
             UndoError::HoldingMissing(what) => write!(f, "its saved copy is gone: {what}"),
+            UndoError::NotKnownYet => {
+                f.write_str("whether Windows removed it isn't known yet: look again later")
+            }
+            UndoError::NotBack(e) if e.kind == ErrorKind::NoAnswer => {
+                f.write_str("whether it is back isn't known yet: look again later")
+            }
             UndoError::NotBack(e) => write!(
                 f,
                 "it couldn't be put back ({e}): you can install it again from the Microsoft Store, \
@@ -2212,6 +2231,11 @@ impl<S: System> Engine<S> {
                 AppEnd::Unknown("Windows hadn't said yet whether it removed it".to_owned())
             }
             (_, Err(e)) => AppEnd::Unknown(format!("it couldn't be read afterwards: {e}")),
+            // It went, and is there: another version took its place in that very moment.
+            (Err(e), Ok(true)) if e.kind == ErrorKind::NotFound => AppEnd::Left(
+                Left::Changed,
+                "updated as it was to be removed: left as it is".to_owned(),
+            ),
             (Err(e), Ok(true)) => AppEnd::Left(Left::of(&e), format!("{e}: left as it is")),
             (Ok(()), Ok(true)) => {
                 AppEnd::Unknown("Windows said it removed it, and it is still there".to_owned())
@@ -2579,6 +2603,10 @@ impl<S: System> Engine<S> {
             Status::Done => options.force,
             Status::Failed { partial: true } => true,
             Status::Failed { partial: false } => return Err(UndoError::NothingToUndo),
+            // Windows may still be at it: what is there now says nothing.
+            Status::Unknown(_) if view.step.change.removes_app() => {
+                return Err(UndoError::NotKnownYet);
+            }
             Status::Unknown(why) if !options.force => return Err(UndoError::Drifted(why.clone())),
             Status::Unknown(_) => true,
             Status::Undone => return Err(UndoError::AlreadyUndone),
@@ -2726,7 +2754,7 @@ impl<S: System> Engine<S> {
                     Ok(()) => after.push(Record::Undone { batch, seq, time }),
                     Err(e) => {
                         let log = match &e {
-                            UndoError::System(e) => e.log_form(),
+                            UndoError::System(e) | UndoError::NotBack(e) => e.log_form(),
                             _ => "refused".to_owned(),
                         };
                         tracing::warn!(batch, seq, error = %log, "undo failed");
@@ -2830,7 +2858,11 @@ impl<S: System> Engine<S> {
                 })) if step.change.removes_app() => {
                     // Judged by whether it is there, not by what the call said.
                     let said = self.sys.register_app(family);
-                    match (self.sys.has_app(family)?, said) {
+                    let there = self.sys.has_app(family).map_err(|e| {
+                        let why = format!("it couldn't be looked for afterwards: {e}");
+                        SysError::new(ErrorKind::NoAnswer, why)
+                    })?;
+                    match (there, said) {
                         (true, _) => Ok(()),
                         (false, Err(e)) => Err(e),
                         (false, Ok(())) => Err(SysError::new(ErrorKind::Other, "it isn't back")),
@@ -2922,9 +2954,14 @@ impl<S: System> Engine<S> {
             }
         }
         // A chunk's undos are checked before any of them is made, so a chunk never holds two on
-        // the same target (a value set by two batches is undone one batch at a time).
+        // the same target (a value set by two batches is undone one batch at a time). An app is a
+        // chunk of its own, as when it was removed.
         let mut start = 0;
         let mut in_chunk = TargetIndex::default();
+        let app = |engine: &Self, (batch, seq): (u64, u32)| {
+            let step = engine.step(batch, seq);
+            step.is_some_and(|s| s.step.change.removes_app())
+        };
         for (i, &(batch, seq)) in list.iter().enumerate() {
             let target = self
                 .step(batch, seq)
@@ -2932,7 +2969,8 @@ impl<S: System> Engine<S> {
             let clash = target
                 .as_ref()
                 .is_some_and(|t| in_chunk.find(t, (0, 0)).is_some());
-            if i > start && (clash || i - start == CHUNK) {
+            let alone = i > start && (app(self, list[i]) || app(self, list[i - 1]));
+            if i > start && (clash || alone || i - start == CHUNK) {
                 self.undo_chunk(&list[start..i], options, &mut standing, report);
                 start = i;
                 in_chunk = TargetIndex::default();

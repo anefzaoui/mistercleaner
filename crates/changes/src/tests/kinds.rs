@@ -302,6 +302,7 @@ fn package_removal_says_how_it_comes_back() {
                 family: (kind != PackageKind::Desktop).then(|| "Vendor.App_abc".to_owned()),
                 back: Back::Store,
                 needed: false,
+                work: None,
             },
         );
         let preview = engine.preview(
@@ -350,6 +351,7 @@ fn an_uninstaller_registered_for_the_account_is_never_run() {
                 family: None,
                 back: Back::Nowhere,
                 needed: false,
+                work: None,
             },
         );
         let preview = engine.preview("Apps", vec![Change::RemovePackage { package }]);
@@ -518,6 +520,7 @@ fn a_desktop_programs_id_is_read_strictly() {
         family: None,
         back: Back::Nowhere,
         needed: false,
+        work: None,
     };
     let preview_of = |id: &str| {
         let package = PackageId {

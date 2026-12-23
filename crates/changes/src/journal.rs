@@ -948,7 +948,8 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
         Record::Recovered {
             batch, seq, found, ..
         } => set(batches, *batch, *seq, |s| {
-            s.looked = *found == Found::Applied;
+            // An undo that a crash cut doesn't tell who made the change.
+            s.looked = *found == Found::Applied || s.looked && *found == Found::NotUndone;
             s.status = match found {
                 Found::Applied | Found::NotUndone => Status::Done,
                 Found::NotApplied => Status::Failed { partial: false },

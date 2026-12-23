@@ -39,6 +39,7 @@ fn info(name: &str, back: Back) -> PackageInfo {
         family: Some(format!("{name}_abc")),
         back,
         needed: false,
+        work: None,
     }
 }
 
@@ -295,6 +296,69 @@ fn a_try_that_fails_leaves_the_removal_as_it_was() {
     assert_eq!(undo(&mut engine, false).undone, [(1, 1)]);
 }
 
+/// Windows may still be at it, or it can't be looked at: neither is "couldn't be put back".
+#[test]
+fn a_try_without_an_answer_says_so() {
+    for hidden in [false, true] {
+        let env = Env::new();
+        let (_, change) = app(&env, "Store", Back::Store);
+        let (mut engine, _) = theirs(&env);
+        run(&mut engine, vec![change]);
+        let late = SysError::new(ErrorKind::NoAnswer, "not yet");
+        match hidden {
+            true => (env.fake).before_op(Op::RegisterApp, 0, |f| f.hide_apps(true)),
+            false => env.fake.fail(Op::RegisterApp, 0, late),
+        }
+        let report = undo(&mut engine, false);
+        let said = report.failed[0].2.to_string();
+        assert!(said.contains("isn't known yet"), "{said}");
+        assert!(!said.contains("couldn't be put back"), "{said}");
+        assert_eq!(status(&engine, 1), Status::Done);
+    }
+}
+
+/// As for the removals: only the app being put back has an undo's intent, so one the person
+/// installs again after a crash isn't said to be put back here.
+#[test]
+fn a_crash_while_one_is_put_back_says_nothing_of_the_others() {
+    let env = Env::new();
+    let (one, first) = app(&env, "One", Back::Here);
+    let (_, second) = app(&env, "Two", Back::Here);
+    let (mut engine, _) = theirs(&env);
+    let batch = run(&mut engine, vec![first, second]).batch.expect("batch");
+    env.fake.crash_after(0);
+    let crash = std::panic::AssertUnwindSafe(|| undo(&mut engine, false));
+    assert!(std::panic::catch_unwind(crash).is_err());
+    drop(engine);
+    env.fake.put_package(&one, info("One", Back::Here));
+    // The second was put back first, last to first.
+    let (engine, recovery) = theirs(&env);
+    assert_eq!(recovery.found, [(batch, 2, Found::Undone)]);
+    assert_eq!(status(&engine, 1), Status::Done);
+}
+
+/// Nobody saw who removed it, and a try to put it back that a crash cuts doesn't change that.
+#[test]
+fn an_app_found_gone_stays_so_after_a_try_that_was_cut() {
+    let env = Env::new();
+    let (one, first) = app(&env, "One", Back::Here);
+    let (mut engine, _) = theirs(&env);
+    let late = SysError::new(ErrorKind::NoAnswer, "no answer yet");
+    env.fake.fail(Op::RemovePackage, 0, late);
+    let batch = run(&mut engine, vec![first]).batch.expect("batch");
+    env.fake.take_package(&one);
+    drop(engine);
+    let (mut engine, _) = theirs(&env);
+    env.fake.crash_before(Op::RegisterApp);
+    let crash = std::panic::AssertUnwindSafe(|| undo(&mut engine, false));
+    assert!(std::panic::catch_unwind(crash).is_err());
+    drop(engine);
+    let (engine, recovery) = theirs(&env);
+    assert_eq!(recovery.found, [(batch, 1, Found::NotUndone)]);
+    let step = &engine.batches().last().expect("a batch").steps[&1];
+    assert_eq!((&step.status, step.looked), (&Status::Done, true));
+}
+
 /// Whether it is back is read from Windows, whatever the call said.
 #[test]
 fn an_app_is_back_when_it_is_there_not_when_windows_says_so() {
@@ -367,6 +431,37 @@ fn an_app_updated_or_gone_since_is_left_and_the_others_go() {
     assert!(!env.fake.has_package(&one) && !env.fake.has_package(&four));
 }
 
+/// "Not found" from the call itself: the Store put a newer version there in that very moment.
+#[test]
+fn an_app_updated_as_it_is_removed_is_changed_not_gone() {
+    let env = Env::new();
+    let (one, first) = app(&env, "One", Back::Store);
+    let newer = id("One", "2.0");
+    let to = newer.clone();
+    (env.fake).before_op(Op::RemovePackage, 0, move |f| f.update_app(&one, &to));
+    let (mut engine, _) = theirs(&env);
+    let report = run(&mut engine, vec![first]);
+    assert_eq!(report.left, [(1, Left::Changed)]);
+    assert!(report.skipped[0].1.contains("updated"), "{report:?}");
+    assert!(env.fake.has_package(&newer));
+}
+
+/// The person's own work is named, not only "data".
+#[test]
+fn the_preview_names_what_the_person_made_in_an_app() {
+    let env = Env::new();
+    let package = id("Notes", "1.0");
+    let mut notes = info("Notes", Back::Store);
+    notes.work = Some("your notes".to_owned());
+    env.fake.put_package(&package, notes);
+    let (engine, _) = theirs(&env);
+    let text = engine
+        .preview("Apps", vec![Change::RemovePackage { package }])
+        .items()[0]
+        .text();
+    assert!(text.contains("your notes are deleted with it"), "{text}");
+}
+
 /// Windows says no to one: it is left with why, the next ones go.
 #[test]
 fn one_app_that_wont_go_doesnt_stop_the_others() {
@@ -415,10 +510,14 @@ fn no_answer_in_time_is_not_known_yet_until_it_is_looked_at_again() {
         assert!(matches!(&report.unknown[..], [(1, _)]), "{report:?}");
         assert!(report.skipped.is_empty());
         assert!(matches!(status(&engine, 1), Status::Unknown(_)));
-        // Its outcome isn't known, so its undo has to be asked for on purpose.
+        // Its outcome isn't known: nothing is put back before it is, asked for on purpose or not.
         let batch = report.batch.expect("batch");
-        let asked = engine.undo_change(batch, 1, UndoOptions::default());
-        assert!(matches!(asked, Err(UndoError::Drifted(_))), "{asked:?}");
+        for force in [false, true] {
+            let asked = engine.undo_change(batch, 1, UndoOptions { force });
+            assert!(matches!(asked, Err(UndoError::NotKnownYet)), "{asked:?}");
+        }
+        assert!(!env.fake.ops().contains(&Op::RegisterApp));
+        assert!(matches!(status(&engine, 1), Status::Unknown(_)));
         drop(engine);
         if went {
             env.fake.take_package(&one);

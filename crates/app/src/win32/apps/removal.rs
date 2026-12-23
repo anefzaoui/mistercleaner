@@ -83,6 +83,7 @@ fn info(p: Package, kept: bool, from_store: bool) -> PackageInfo {
         family: Some(family),
         back,
         needed,
+        work: app.as_ref().and_then(App::work).map(str::to_owned),
     }
 }
 
