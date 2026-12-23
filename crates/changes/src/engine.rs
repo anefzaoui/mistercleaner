@@ -2651,6 +2651,15 @@ impl<S: System> Engine<S> {
                 State::Task(Some(on)) => self.sys.set_task_enabled(task, on),
                 _ => Err(SysError::new(ErrorKind::NotFound, "no old task state")),
             },
+    /// Puts on the disk what a change, or its undo, wrote in the registry; nothing for the others.
+    fn flush_registry(&mut self, (batch, seq): Pos) -> SysResult<()> {
+        let key = self.step(batch, seq).and_then(|s| s.step.change.key());
+        match key {
+            Some(key) => self.sys.reg_flush(&real(&self.hives, &key)?),
+            None => Ok(()),
+        }
+    }
+
             Change::RemovePackage { .. } => Err(SysError::new(
                 ErrorKind::Unsupported,
                 "an app removal isn't undone by Mister Cleaner",
