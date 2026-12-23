@@ -47,18 +47,12 @@ pub struct PageState {
     /// The Windows and Applications tabs' lists: scroll and selection (the first row selected
     /// when the page opens, as the reference).
     pub custom_lists: [ListState; 2],
-    pub registry: Vec<bool>,
-    /// Registry's checks: the group heading (row 0, selected when the page opens), then a row
-    /// per check.
-    pub registry_list: ListState,
-    /// Registry's issues list.
-    pub registry_issues: ListState,
+    /// Registry: its checks, the scan and the issues found.
+    pub registry: registry::State,
     /// Each Tools page's list, by the page's id.
     pub tools_lists: std::collections::HashMap<&'static str, ListState>,
     /// Tools > Startup: its list and how its reading stands.
     pub startup: tools::startup::State,
-    /// The issues list's select-all box.
-    pub registry_all: bool,
     /// The theme in use; the one just picked in Options > Settings, for prefs.rs to keep (the one
     /// in use too: a run's own theme, picked, becomes the person's); and whether picks are kept.
     pub theme: theme::Choice,
@@ -78,12 +72,9 @@ impl Default for PageState {
             custom_results: ListState::default(),
             custom_started: false,
             custom_lists: std::array::from_fn(|_| ListState::first_selected()),
-            registry: registry::REGISTRY.iter().map(|_| true).collect(),
-            registry_list: ListState::first_selected(),
-            registry_issues: ListState::default(),
+            registry: registry::State::default(),
             tools_lists: std::collections::HashMap::new(),
             startup: tools::startup::State::default(),
-            registry_all: true,
             theme: theme::Choice::default(),
             picked: None,
             kept: crate::prefs::Kept::Yes,
@@ -98,7 +89,7 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
     match s {
         Section::Health => health::health(ui, r),
         Section::Custom => custom::custom(ui, r, st),
-        Section::Registry => registry::registry(ui, r, st),
+        Section::Registry => registry::registry(ui, r, &mut st.registry),
         Section::SysInfo => return sysinfo::sysinfo(ui, r, page, st),
         Section::Debloat => return debloat::debloat(ui, r, page, &mut st.debloat),
         Section::Tools | Section::Options => {

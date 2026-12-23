@@ -1,0 +1,165 @@
+//! The scan's thread and the list of issues, on a made-up PC.
+
+use super::*;
+use mcl_registry::fake::{FakePc, hklm};
+
+const DLLS: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs";
+
+/// Looks until the scan is over (its thread is another's: seen, not timed).
+fn wait(scan: &mut Scan) {
+    while scan.stand == Stand::Scanning {
+        scan.look(Instant::now());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_scan_lists_what_it_found_and_ticks_what_is_proven() {
+    let mut scan = Scan::default();
+    assert_eq!((scan.stand, scan.fraction()), (Stand::Never, 0.0));
+    scan.start(Box::new(demo::pc()), Check::ALL.to_vec(), || {});
+    assert_eq!(scan.stand, Stand::Scanning);
+    wait(&mut scan);
+    assert_eq!((scan.stand, scan.fraction()), (Stand::Done, 1.0));
+    for issue in &scan.issues {
+        assert_eq!(issue.ticked, issue.finding.proven(), "{issue:?}");
+    }
+    // Some of every check, ticked and not.
+    let kinds: BTreeSet<Check> = scan.issues.iter().map(|i| i.finding.check).collect();
+    assert_eq!(kinds.len(), Check::ALL.len());
+    assert!(scan.ticked() > 0 && !scan.all_ticked());
+    assert!(
+        !scan
+            .issues
+            .iter()
+            .any(|i| i.finding.data.contains("chat.dll"))
+    );
+
+    scan.tick_all(false);
+    let dll = 0;
+    let same = scan.same_kind(&[dll]);
+    assert_eq!(scan.issues[dll].finding.check, Check::SharedDlls);
+    scan.tick(&same, true);
+    let ticked = scan.issues.iter().filter(|i| i.ticked);
+    assert!(ticked.clone().all(|i| i.finding.check == Check::SharedDlls));
+    assert_eq!(ticked.count(), same.len());
+    scan.tick_all(true);
+    assert!(scan.all_ticked());
+
+    // Only the checks asked for; the issues of the last scan go.
+    scan.start(Box::new(demo::pc()), vec![Check::Startup], || {});
+    assert!(scan.issues.is_empty());
+    wait(&mut scan);
+    assert_eq!(scan.issues.len(), 1);
+}
+
+#[test]
+fn a_stopped_scan_says_so() {
+    let mut pc = FakePc::default();
+    for n in 0..50 {
+        let dll = format!(r"C:\Gone\{n}.dll");
+        pc.value(&hklm(DLLS), &dll, mcl_changes::RegValue::dword(1));
+    }
+    let mut scan = Scan::default();
+    // The first news wakes the page, which the test holds back: the stop is asked for by then.
+    let (go, wait_for) = std::sync::mpsc::channel::<()>();
+    scan.start(Box::new(pc), Check::ALL.to_vec(), move || {
+        let _ = wait_for.recv();
+    });
+    scan.stop();
+    assert!(scan.stopping());
+    drop(go);
+    wait(&mut scan);
+    assert_eq!(scan.stand, Stand::Stopped);
+    assert!(scan.issues.len() < 50, "{}", scan.issues.len());
+}
+
+#[test]
+fn a_scan_that_breaks_is_a_failure() {
+    let mut scan = Scan::default();
+    scan.start(Box::new(Broken), vec![Check::Startup], || {});
+    wait(&mut scan);
+    assert_eq!(scan.stand, Stand::Failed);
+}
+
+/// A PC whose reading panics.
+struct Broken;
+
+impl Pc for Broken {
+    fn two_views(&self) -> bool {
+        panic!("made up")
+    }
+    fn windows(&self) -> Option<String> {
+        None
+    }
+    fn expand(&self, text: &str) -> String {
+        text.into()
+    }
+    fn values(
+        &self,
+        _: &mcl_changes::RegKey,
+    ) -> Result<mcl_registry::Listed<mcl_changes::NamedValue>, mcl_registry::Unread> {
+        Err(mcl_registry::Unread)
+    }
+    fn keys(
+        &self,
+        _: &mcl_changes::RegKey,
+    ) -> Result<mcl_registry::Listed<String>, mcl_registry::Unread> {
+        Err(mcl_registry::Unread)
+    }
+    fn key_exists(&self, _: &mcl_changes::RegKey) -> Result<bool, mcl_registry::Unread> {
+        Err(mcl_registry::Unread)
+    }
+    fn tree(
+        &self,
+        _: &mcl_changes::RegKey,
+    ) -> Result<Option<mcl_changes::RegTree>, mcl_registry::Unread> {
+        Err(mcl_registry::Unread)
+    }
+    fn at(&self, _: &str) -> mcl_registry::There {
+        mcl_registry::There::Unknown
+    }
+    fn program(&self, _: &str) -> mcl_registry::There {
+        mcl_registry::There::Unknown
+    }
+}
+
+/// The app's own tests never look at the registry of the PC they run on.
+#[test]
+fn tests_scan_a_made_up_pc() {
+    assert!(demo::asked_for().is_some());
+}
+
+#[test]
+fn the_list_is_saved_as_text_never_over_another_file() {
+    let mut scan = Scan::default();
+    scan.start(Box::new(demo::pc()), vec![Check::Startup], || {});
+    wait(&mut scan);
+    let issues: Vec<&Issue> = scan.issues.iter().collect();
+    let text = save::text(&issues, |i| {
+        let odd = format!("{}\t\r\nx", i.finding.data);
+        [
+            problem(i.finding.check).into(),
+            odd,
+            "key".into(),
+            "me".into(),
+        ]
+    });
+    let lines: Vec<&str> = text.split_terminator("\r\n").collect();
+    assert_eq!(lines.len(), 2, "{text:?}");
+    assert_eq!(lines[0], "Ticked\tProblem\tData\tRegistry Key\tUser");
+    let cells: Vec<&str> = lines[1].split('\t').collect();
+    assert_eq!(cells.len(), 5, "{cells:?}");
+    assert_eq!(
+        (cells[0], cells[1], cells[4]),
+        ("Yes", "Run At Startup", "me")
+    );
+
+    let folder = tempfile::tempdir().unwrap();
+    let first = save::write(folder.path(), &text).unwrap();
+    let second = save::write(folder.path(), "other").unwrap();
+    assert_ne!(first, second);
+    let read = std::fs::read(&first).unwrap();
+    assert_eq!(read, [b"\xEF\xBB\xBF", text.as_bytes()].concat());
+    assert!(save::write(&folder.path().join("gone"), "x").is_err());
+}

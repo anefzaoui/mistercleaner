@@ -1,0 +1,196 @@
+//! The Registry page run headless over the made-up PC: its states, ticks, menu and saving.
+
+use super::*;
+use crate::text::take_drawn;
+use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, RawInput};
+
+const SIZE: (f32, f32) = (1008.0, 669.0);
+
+struct Page {
+    ctx: Context,
+    st: State,
+    time: f64,
+}
+
+impl Page {
+    /// The page in the made-up state `which`.
+    fn shown(which: &str) -> Page {
+        let mut page = Page {
+            ctx: Context::default(),
+            st: State::default(),
+            time: 0.0,
+        };
+        page.st.started = true;
+        page.st.account = Some("someone".into());
+        page.st.start(&page.ctx);
+        page.st.show_state(which);
+        page.frame(vec![]);
+        page
+    }
+
+    /// One frame; the texts it drew and where.
+    fn frame(&mut self, events: Vec<Event>) -> Vec<(String, Pos2)> {
+        self.time += 1.0;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(SIZE.0, SIZE.1))),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        take_drawn();
+        let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(SIZE.0, SIZE.1 - 42.0));
+        let st = &mut self.st;
+        let mut out = self.ctx.run_ui(input, |ui| registry(ui, area, st));
+        out.textures_delta.clear();
+        take_drawn().into_iter().map(|s| (s.text, s.pos)).collect()
+    }
+
+    fn click(&mut self, at: Pos2) {
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(at)]);
+        self.frame(vec![button(true)]);
+        self.frame(vec![button(false)]);
+    }
+
+    fn says(&mut self, want: &str) -> bool {
+        self.frame(vec![]).iter().any(|(s, _)| s == want)
+    }
+}
+
+/// Row `n`'s box, as drawn: 13 px, 13 px into the first column.
+fn row_box(n: usize) -> Pos2 {
+    pos2(350.0, 160.0 + 20.0 * n as f32)
+}
+
+const ALL_BOX: Pos2 = pos2(350.0, 133.0);
+
+#[test]
+fn each_state_says_what_happened() {
+    for (which, want) in [
+        ("1", "Scan complete. 15 issues found, 8 ticked."),
+        ("none", "Scan complete. No issues found."),
+        ("stopped", "Scan stopped. 7 issues found, 4 ticked."),
+        (
+            "unread",
+            "Scan complete. 15 issues found, 8 ticked. 2 places couldn't be read.",
+        ),
+        (
+            "late",
+            "Windows didn't answer in time. Nothing was changed; scan again.",
+        ),
+        (
+            "failed",
+            "The scan couldn't finish. Nothing was changed; the log has the details.",
+        ),
+    ] {
+        let mut page = Page::shown(which);
+        let drawn = page.frame(vec![]);
+        assert!(drawn.iter().any(|(s, _)| s == want), "{which}: {drawn:?}");
+    }
+    let mut page = Page::shown("scanning");
+    assert!(page.says("Cancel Scan"));
+    assert!(!page.says("Scan for Issues"));
+}
+
+/// The page before its first scan: nothing said, no bar.
+#[test]
+fn before_a_scan_the_page_is_as_the_reference() {
+    let mut page = Page::shown("1");
+    page.st = State {
+        started: true,
+        ..State::default()
+    };
+    let drawn = page.frame(vec![]);
+    assert!(
+        !drawn
+            .iter()
+            .any(|(s, _)| s.contains('%') || s.contains("found"))
+    );
+    let title = |t: &str| drawn.iter().find(|(s, _)| s == t).map(|(_, at)| *at);
+    assert_eq!(title("Problem"), Some(pos2(386.0, 126.0)));
+    assert!(
+        drawn
+            .iter()
+            .any(|(s, _)| s == "Fixing isn't available yet.")
+    );
+}
+
+#[test]
+fn boxes_tick_one_all_and_with_space() {
+    let mut page = Page::shown("1");
+    let n = page.st.scan.issues.len();
+    let before = page.st.ticked(0);
+    page.click(row_box(0));
+    assert_eq!(page.st.ticked(0), !before);
+    assert_eq!(page.st.boxes(), Some(false));
+    page.click(ALL_BOX);
+    assert_eq!(page.st.scan.ticked(), n);
+    assert_eq!(page.st.boxes(), Some(true));
+    page.click(ALL_BOX);
+    assert_eq!(page.st.scan.ticked(), 0);
+
+    // A click on a row's text selects it and ticks nothing; Space ticks it.
+    page.click(row_box(1) + vec2(60.0, 0.0));
+    assert_eq!(page.st.scan.ticked(), 0);
+    let key = |pressed| Event::Key {
+        key: Key::Space,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    page.frame(vec![key(true), key(false)]);
+    assert!(page.st.ticked(1));
+    assert_eq!(page.st.scan.ticked(), 1);
+}
+
+#[test]
+fn the_menu_ticks_by_kind_and_saves() {
+    let mut page = Page::shown("1");
+    page.st.command(Command::UncheckAll, &[0]);
+    assert_eq!(page.st.scan.ticked(), 0);
+    page.st.command(Command::CheckKind, &[0]);
+    let dlls = page.st.scan.same_kind(&[0]).len();
+    assert_eq!(page.st.scan.ticked(), dlls);
+    page.st.command(Command::UncheckKind, &[0]);
+    page.st.command(Command::CheckAll, &[0]);
+    assert_eq!(page.st.scan.ticked(), page.st.scan.issues.len());
+}
+
+/// Every row says why it is listed, why it isn't ticked, and what a fix needs.
+#[test]
+fn a_row_says_why_it_is_there() {
+    let page = Page::shown("1");
+    for (id, issue) in page.st.scan.issues.iter().enumerate() {
+        let note = page.st.note(id).unwrap();
+        assert!(note.starts_with(why(issue.finding.check)), "{note}");
+        assert_eq!(note.contains("Not ticked"), !issue.ticked, "{note}");
+        let everyone = page.st.cell(id, 4) == "Everyone";
+        assert_eq!(note.contains("administrator"), everyone, "{note}");
+        for col in 1..COLS.len() {
+            assert!(!page.st.cell(id, col).is_empty(), "{id} {col}");
+        }
+    }
+}
+
+/// The checks that aren't there yet have no tick, also not through the heading, and say why.
+#[test]
+fn a_check_that_isnt_there_yet_cant_be_ticked() {
+    let mut page = Page::shown("1");
+    let there = CHECKS.map(|(_, c)| c.is_ok());
+    assert_eq!(page.st.ticks, there);
+    assert_eq!(there.iter().filter(|t| **t).count(), Check::ALL.len());
+    // ActiveX and Class Issues: the third row under the heading.
+    page.click(pos2(143.0, 68.0 + ROW_H * 3.5));
+    assert_eq!(page.st.ticks, there);
+    // The heading's icon: all off, then all on again.
+    page.click(pos2(122.0, 68.0 + ROW_H * 0.5));
+    assert_eq!(page.st.ticks, [false; 15]);
+    page.click(pos2(122.0, 68.0 + ROW_H * 0.5));
+    assert_eq!(page.st.ticks, there);
+}

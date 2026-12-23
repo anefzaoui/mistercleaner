@@ -20,6 +20,7 @@ mod notice;
 mod nowindow;
 mod pages;
 mod prefs;
+mod registry;
 mod startup;
 mod text;
 mod theme;
