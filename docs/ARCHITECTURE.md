@@ -599,8 +599,9 @@ each one, and changes nothing. What it is built on:
   system have any right to its process, its first thread and each later one. Windows' prompt can't start
   it with that rule, so a program of the account may have opened it in the moment before. The job has to
   stay harmless when it is ended at any point.
-- The app asks only while its own file is held and is the one that runs, so the prompt names the
-  program the person started. A copy that already runs as administrator starts the same helper
+- The app asks only for a job the helper would take, only while its own file is held and is the one
+  that runs, and by the computer's settings for programs, not the account's, so that the prompt names
+  the program the person started. A copy that already runs as administrator starts the same helper
   without a prompt.
 - How it ended is one of its own exit codes. Whoever ends a process chooses its code, so a code is no
   proof that something was done; any other code means "not known".
