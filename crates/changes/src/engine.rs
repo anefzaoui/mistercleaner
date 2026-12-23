@@ -2329,7 +2329,15 @@ impl<S: System> Engine<S> {
                     // What is held stays unsettled until it can be looked at.
                     (Err(_), _) if step.change.moves() => continue,
                     (Err(e), _) => Found::Unknown(format!("couldn't be read: {e}")),
-                    (Ok(Seen::New), Status::Pending) => Found::Applied,
+                    // As in the run itself: a removed key is gone from the disk before it says so.
+                    (Ok(Seen::New), Status::Pending) => {
+                        if matches!(step.change, Change::DeleteKey { .. })
+                            && let Err(e) = self.flush_registry((batch, seq))
+                        {
+                            tracing::warn!(batch, seq, error = %e.log_form(), "removal not on the disk yet");
+                        }
+                        Found::Applied
+                    }
                     (Ok(Seen::Old), Status::Pending) => Found::NotApplied,
                     (Ok(Seen::Neither(_)), Status::Pending)
                         if matches!(step.change, Change::DeleteKey { .. }) =>
