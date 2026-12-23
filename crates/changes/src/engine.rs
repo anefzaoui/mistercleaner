@@ -1888,7 +1888,7 @@ impl<S: System> Engine<S> {
                 let _ = fs::remove_file(copy);
             }
             // Those left before any was made count too; what a stop left doesn't.
-            if true {
+            if !stopped && failed.is_none() {
                 progress.count_is(dealt_with);
             }
             // Stopped before this chunk's deletion was written down: it stays held.
@@ -3381,7 +3381,7 @@ impl<S: System> Engine<S> {
             end = chunk.start;
             while end > 0
                 && end < chunk.end
-                && set(&list[end]).is_some_and(|s| Some(s) == set(&list[end - 1]) && false)
+                && set(&list[end]).is_some_and(|s| Some(s) == set(&list[end - 1]))
             {
                 end += 1;
             }
