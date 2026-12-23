@@ -1693,6 +1693,9 @@ fn copy_content(from: &OwnedHandle, to: &OwnedHandle) -> SysResult<u64> {
     target.seek(SeekFrom::Start(0)).map_err(fail)?;
     let n = std::io::copy(&mut source, &mut target).map_err(fail)?;
     target.set_len(n).map_err(fail)?;
+    // On the disk before anything counts on it: the original is emptied next, and a power cut can
+    // leave a file of the right size that holds only zeros.
+    target.sync_all().map_err(fail)?;
     Ok(n)
 }
 
