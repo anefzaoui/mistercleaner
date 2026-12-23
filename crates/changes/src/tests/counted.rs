@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::fake::Op;
+use crate::system::ErrorKind;
 use crate::{Exclusions, RunProgress, UndoOptions};
 use std::sync::{Arc, Mutex};
 
@@ -229,4 +230,27 @@ fn a_stopped_clean_counts_what_it_dealt_with() {
     assert_eq!(report.outcome, crate::Outcome::Stopped);
     assert_eq!(report.done.len(), 10);
     assert_eq!(progress.counted(), (10, FILES));
+}
+
+/// A file whose deletion had begun can't be undone any more: a stop doesn't say it can.
+#[test]
+fn a_stopped_deletion_never_promises_what_was_half_deleted() {
+    let (env, mut changes) = files();
+    changes.truncate(2);
+    let mut engine = env.open();
+    run(&mut engine, changes);
+    // The first one stays: a program has it open.
+    let in_use = SysError::new(ErrorKind::InUse, "open in a program");
+    env.fake.fail(Op::DeleteTree, 0, in_use);
+    let progress = RunProgress::new();
+    let freed = engine.purge_batch(1).expect("deletes");
+    assert_eq!((freed.purged, freed.failed.len()), (vec![(1, 2)], 1));
+    progress.stop();
+    let freed = engine.purge_batch_counted(1, &progress).expect("deletes");
+    assert!(freed.not_begun.is_empty(), "{:?}", freed.not_begun);
+    assert_eq!(freed.failed.len(), 1);
+    let undo = engine.undo_change(1, 1, UndoOptions::default());
+    assert_eq!(undo, Err(crate::UndoError::Purged));
+    let freed = engine.purge_batch(1).expect("deletes");
+    assert_eq!(freed.purged, vec![(1, 1)]);
 }

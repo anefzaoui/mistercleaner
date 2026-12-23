@@ -846,7 +846,8 @@ pub struct PurgeReport {
     pub kept: Vec<(u64, u32)>,
     /// Couldn't be deleted (tried again at the next purge).
     pub failed: Vec<(u64, u32, String)>,
-    /// Not begun, because it was stopped ([`RunProgress::stop`]): still held, still to undo.
+    /// Not begun, because it was stopped ([`RunProgress::stop`]): still held, still to undo. (One
+    /// whose deletion had begun before can't be undone any more: it is in [`PurgeReport::failed`].)
     pub not_begun: Vec<(u64, u32)>,
     /// Old data of registry values was purged, and the journal still has it: a batch with something
     /// left stays whole in there. It goes with the first [`Engine::compact`] after the rest is purged.
@@ -3597,9 +3598,15 @@ impl<S: System> Engine<S> {
         for chunk in chunks {
             // A chunk never ends inside a set.
             if progress.is_stopping() {
-                for (batch, seq, ..) in chunk {
+                for (batch, seq, purging, _) in chunk {
                     unsettled.push(*batch);
-                    report.not_begun.push((*batch, *seq));
+                    match purging {
+                        true => {
+                            let why = "its deletion was stopped before its end".to_owned();
+                            report.failed.push((*batch, *seq, why));
+                        }
+                        false => report.not_begun.push((*batch, *seq)),
+                    }
                 }
                 continue;
             }
