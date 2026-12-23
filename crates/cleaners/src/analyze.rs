@@ -12,6 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::hash::{BuildHasher, RandomState};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -52,7 +53,8 @@ pub enum Target {
 /// When Analyze stops early.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// Folder entries looked at, across every item.
+    /// Folder entries looked at, across every item; each once, however many rules list its folder
+    /// (what listing one again costs is time, which has its own limit).
     pub max_entries: u64,
     /// Targets listed, across every item.
     pub max_targets: usize,
@@ -253,7 +255,7 @@ impl Analysis {
             targets,
             left_out,
             own: protect,
-            cut_short: None,
+            cut_short: self.stopped,
         })
     }
 }
@@ -360,6 +362,7 @@ pub fn analyze(
                 }
             }
         }
+        report.cut_short = walk.stopped.is_some();
         out.items.push(report);
     }
     out.copies = walk.own.as_ref().map_or(vec![], |own| own.found().to_vec());
@@ -568,6 +571,22 @@ fn path_names(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Paths met before, whatever their case. Only a number is kept of each, as there can be hundreds of
+/// thousands: two paths with the same number would be taken for one (one chance in a hundred
+/// million with 500,000 paths), so nothing but a count may go by it.
+#[derive(Default)]
+struct Paths {
+    keys: RandomState,
+    met: HashSet<u64>,
+}
+
+impl Paths {
+    /// Whether `path` is met for the first time.
+    fn insert(&mut self, path: &Path) -> bool {
+        self.met.insert(self.keys.hash_one(fold_path(path)))
+    }
+}
+
 struct Walk<'a> {
     env: &'a Env,
     disk: Disk,
@@ -580,7 +599,9 @@ struct Walk<'a> {
     stopped: Option<Stopped>,
     progress: Option<Arc<Progress>>,
     /// Files already counted in an earlier item's bytes.
-    counted: HashSet<String>,
+    counted: Paths,
+    /// The folders whose entries are already counted ([`Limits::max_entries`]).
+    listed: Paths,
     /// Places this item already left out, so two rules meeting one count it once.
     skipped_at: HashSet<String>,
     /// This item leaves out what was made or changed after this time.
@@ -782,7 +803,7 @@ impl Walk<'_> {
         }
         if let Target::File { path, size, .. } = &target {
             report.files += 1;
-            if self.counted.insert(fold_path(path)) {
+            if self.counted.insert(path) {
                 report.bytes += size;
             }
         }
@@ -964,11 +985,12 @@ impl Walk<'_> {
                             self.skip(&mut report.skipped.unreadable, &dir.path);
                             continue;
                         };
+                        let new = u64::from(self.listed.insert(&dir.path));
                         for entry in read {
                             if self.over() {
                                 break;
                             }
-                            self.entries += 1;
+                            self.entries += new;
                             let Ok(entry) = entry else {
                                 report.skipped.unreadable += 1;
                                 continue;
@@ -1026,6 +1048,7 @@ impl Walk<'_> {
             self.skip(&mut report.skipped.unreadable, folder);
             return false;
         };
+        let new = u64::from(self.listed.insert(folder));
         let mut keeps = false;
         let name_ok = |name: &str| names.is_empty() || names.iter().any(|g| g.matches(name));
         // Each entry is handled as the listing gives it, so a huge folder costs no memory; NTFS
@@ -1034,7 +1057,7 @@ impl Walk<'_> {
             if self.over() {
                 return true;
             }
-            self.entries += 1;
+            self.entries += new;
             let Ok(entry) = entry else {
                 report.skipped.unreadable += 1;
                 continue;
@@ -1253,7 +1276,8 @@ impl<'a> Walk<'a> {
             targets: 0,
             stopped: None,
             progress: None,
-            counted: HashSet::new(),
+            counted: Paths::default(),
+            listed: Paths::default(),
             skipped_at: HashSet::new(),
             settled: None,
             seen: HashMap::new(),
