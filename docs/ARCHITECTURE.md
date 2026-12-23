@@ -777,17 +777,27 @@ page must not promise free space for what is only held: it comes with the purge.
 that all ticked items list, and what has to stay (excluded, too recent, Mister Cleaner's own), and
 gives back sets, single files, and files that stay with the reason. A file's first bytes decide, not
 its name alone: `SQLite format 3` and a zero byte, `regf`, or `0x89abcdef` at byte 4 (ESE). It
-opens a file only when it has a side file's name beside it or a size a database can have (whole
-512 bytes), and never one that is only in the cloud. A file that has a side file's name beside it and
+opens a file only when it has a side file's name beside it, lies in a browser's profile, or has a
+size a database can have (whole 512 bytes), and never one that is only in the cloud. A file that has a side file's name beside it and
 doesn't start like a database may still be one (encrypted, or empty): if all of them are listed they
-go together, else all stay. Where the main file can't be read, all stay.
+go together, else all stay. Where the main file can't be read or is only in the cloud, all stay,
+and so does a file by itself that can't be read.
 
 **Not while the browser is open.** A browser opens some databases only when a website needs them, so
 that nobody has a file open proves nothing. A set inside a browser's profile names the profile's
 lock file, and stays while it is held or can't be judged: Firefox's `parent.lock`, which stays on
 disk and can't be opened while Firefox runs, and Chromium's `lockfile`, there only while it runs. It
-has to be looked at again right before the move. The lock files themselves always stay. Firefox's
-cache folder under `Local` has no lock file of its own.
+has to be looked at again right before the move. The lock files themselves always stay.
+
+Where a lock file can't tell, the set stays:
+
+- A program built on Chromium may never make a `lockfile`. That none is there means closed only in a
+  folder named `User Data`, where Chrome's own code makes one; elsewhere (a folder with a `Local
+  State`, or a profile with `Preferences` and nothing known above it) it says nothing.
+- Firefox's folder under `Local` has no lock file: the one of the same profile under `Roaming`
+  counts, and without it the set stays. So does any set in a folder of a `Profiles` folder.
+- IndexedDB, `Service Worker`, `File System` and a website's folder in Firefox are only a browser's:
+  they stay when there is no lock file at all.
 
 **A SQLite database** starts with `SQLite format 3` and a zero byte. It may have side files beside
 it, which have its name and
@@ -840,9 +850,10 @@ a link inside, keeps them all:
 
 - `<site>.indexeddb.leveldb` and `<site>.indexeddb.blob` beside it, Chromium's IndexedDB of one
   website: the second holds the large values that the first names.
-- The folder with a `.metadata-v2` in Firefox's `storage`: all that it keeps for one website.
-- `Service Worker` and `File System` in the profile of a Chromium browser, known by the `Local State`
-  above it. How their parts depend on each other isn't documented: this is caution.
+- The folder with a `.metadata-v2` in Firefox's `storage`, or any folder in the `default`,
+  `permanent`, `temporary` or `private` of a profile's `storage`: all that it keeps for one website.
+- `Service Worker` anywhere (Qt's browser part has no `Local State`), and `File System` below a
+  `Local State` or in `User Data`. How their parts depend on each other isn't documented: this is caution.
 
 **An ESE database** (Windows' own kind, `WebCacheV01.dat`) and its logs, checkpoint and flush map
 stay: only one that was closed cleanly may be moved, and one row of logs can belong to several
@@ -918,6 +929,8 @@ every case with "gone" is undone in the test, after which all is as before):
 | `a.db` encrypted or empty, `a.db-wal` | `a.db` | both there |
 | `a.db` or `settings.dat` that can't be read, a side file | any | all there |
 | `cookies.sqlite`, `parent.lock` held | `cookies.sqlite` | both there |
+| `Cookies` below a `Local State`, no `lockfile`, not in `User Data` | `Cookies` | there |
+| a database in Firefox's folder under `Local`, `parent.lock` under `Roaming` held | the database | there |
 | `X.indexeddb.leveldb`, `X.indexeddb.blob` | one of the two folders | all there |
 | a website's folder in Firefox | all but one file | all there |
 | `WebCacheV01.dat`, `V01.log`, `V01.chk` | the whole folder | all there |
