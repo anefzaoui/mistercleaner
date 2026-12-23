@@ -2960,10 +2960,13 @@ struct Uac {
 }
 
 /// [`admin_without_split_token`], from what Windows says of this process (`one_token`), of UAC and of
-/// the account (`sid`).
+/// the account (`sid`). One token isn't enough: a start by a scheduled task or from another computer
+/// can have only one too, on an account whose other programs have fewer rights. So UAC must be off
+/// for the whole computer, or the account be the built-in Administrator, whose programs Windows
+/// doesn't split unless it is told to.
 fn all_are_admins(one_token: bool, uac: Uac, sid: Option<&str>) -> bool {
-    let _ = (uac.on, uac.splits_builtin, sid);
-    one_token
+    let builtin = sid.is_some_and(|s| s.starts_with("S-1-5-21-") && s.ends_with("-500"));
+    one_token && (uac.on == Some(0) || builtin && uac.splits_builtin != Some(1))
 }
 
 /// Whether this process is elevated by a token that has no unelevated half
@@ -3292,7 +3295,7 @@ const ADMIN_OWNERS: [&str; 3] = [
 /// Whose programs an entry's rights are judged for, so that they can't change it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Others {
-    /// The account's unelevated programs ([`user_programs_token`]).
+    /// The account's unelevated programs ([`user_programs_token`]), where it has some.
     UserPrograms,
     /// Programs that aren't administrators' (other accounts'): where the account's own programs
     /// all are ([`admin_without_split_token`]), the account itself is left out as well.
@@ -3300,17 +3303,17 @@ enum Others {
 }
 
 /// Whether a link owned by `owner` (a SID) can only have been made by an administrator, and whose
-/// programs to judge its rights for then: owned by the Administrators, the system or
-/// TrustedInstaller ([`ADMIN_OWNERS`]); or by this account itself (`own`) where every program it
-/// runs is an administrator's (`no_split`, [`admin_without_split_token`]): the built-in
-/// Administrator, UAC turned off, or the "default owner: the object's creator" policy, where what
-/// an administrator makes is owned by the account. Never with a split token: the account's
-/// unelevated programs own what they make by the same SID.
+/// programs to judge its rights for then. Owned by the Administrators, the system or
+/// TrustedInstaller ([`ADMIN_OWNERS`]), it can; owned by this account itself (`own`), only where
+/// every program the account runs is an administrator's (`no_split`,
+/// [`admin_without_split_token`]). Elsewhere never: the account's unelevated programs own what they
+/// make by the same SID. The programs it is judged for follow from the account alone, not from
+/// which of the two owns it: that depends on what started the program that made it (#104).
 fn kept_owner(owner: &str, own: Option<&str>, no_split: bool) -> Option<Others> {
-    if ADMIN_OWNERS.contains(&owner) {
-        Some(Others::UserPrograms)
-    } else if no_split && own == Some(owner) {
+    if no_split && (own == Some(owner) || ADMIN_OWNERS.contains(&owner)) {
         Some(Others::NotAdmins)
+    } else if ADMIN_OWNERS.contains(&owner) {
+        Some(Others::UserPrograms)
     } else {
         None
     }
@@ -3655,9 +3658,10 @@ fn programs_rights(h: &std::os::windows::io::OwnedHandle, others: Others) -> Opt
 /// it makes), giving those programs no right to change, retarget or remove it, in a folder that
 /// gives them no right to remove what it holds (so it can't be moved away and another put in its
 /// place). Where the account has no unelevated programs (every one it runs is an administrator's,
-/// [`admin_without_split_token`]), a link the account owns is one too, judged then for programs
-/// that aren't administrators' ([`kept_owner`]). A profile moved to another disk by an administrator, and Windows' own links, are such
-/// links; a link an administrator made in the user's own folders isn't. False when it can't be
+/// [`admin_without_split_token`]), a link the account owns is one too, and every link is judged
+/// for programs that aren't administrators' ([`kept_owner`]). A profile moved to another disk by
+/// an administrator, and Windows' own links, are such links; a link an administrator made in the
+/// user's own folders isn't, where the account has unelevated programs. False when it can't be
 /// told.
 pub fn link_kept_by_admin(path: &std::path::Path) -> bool {
     let Ok(link) = open_entry(path, SHARE_ALL) else {
@@ -3683,8 +3687,8 @@ fn link_kept(
     let Some(owner) = owner_of(link) else {
         return false;
     };
-    let no_split = || !ADMIN_OWNERS.contains(&owner.as_str()) && admin_without_split_token();
-    let Some(others) = kept_owner(&owner, user_sid().as_deref(), no_split()) else {
+    let own = user_sid();
+    let Some(others) = kept_owner(&owner, own.as_deref(), admin_without_split_token()) else {
         return false;
     };
     if programs_rights(link, others).is_none_or(|r| r & CHANGE_RIGHTS != 0) {
