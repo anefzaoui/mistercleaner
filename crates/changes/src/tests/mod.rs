@@ -12,16 +12,20 @@ use crate::{
     BatchReport, Change, Config, Engine, Preview, Recovery, RegKey, RegRoot, Side, SysError, System,
 };
 
+mod apps;
 mod batch;
 mod crash;
+mod cuts;
 mod damage;
 mod guard;
 mod holding;
 mod keys;
 mod kinds;
+mod leftovers;
 mod outcomes;
 mod power;
 mod progress;
+mod room;
 mod side;
 mod take;
 

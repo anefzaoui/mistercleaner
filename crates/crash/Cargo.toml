@@ -19,6 +19,7 @@ mcl-ipc.workspace = true
 minidump.workspace = true
 minidump-processor.workspace = true
 minidump-unwind.workspace = true
+pdb-addr2line = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 # rust-minidump reads a dump with async calls: one thread's runtime runs them.
@@ -33,7 +34,7 @@ zip.workspace = true
 # of its own (several MB), so the shipped app goes without it (`default-features = false`)
 # and name release reports with the release's .sym files, as Mister Download Manager does.
 default = ["native-symbols"]
-native-symbols = ["minidump-unwind/debuginfo"]
+native-symbols = ["minidump-unwind/debuginfo", "dep:pdb-addr2line"]
 
 # The app and its monitor (Windows only): their key and challenges, the HMAC-SHA256 they prove
 # themselves with, and the dump.

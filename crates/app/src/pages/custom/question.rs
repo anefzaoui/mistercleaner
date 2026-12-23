@@ -128,7 +128,8 @@ impl Question {
         .into();
         if !l.loses.is_empty() {
             keep.push_str(&format!(
-                " {them} in your account until then, and programs you run can read {}.",
+                " {them} in your account{}, and programs you run can read {}.",
+                if self.deletes { " until then" } else { "" },
                 if one { "it" } else { "them" }
             ));
         }

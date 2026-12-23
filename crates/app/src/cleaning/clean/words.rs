@@ -630,21 +630,25 @@ pub fn anyway_question(cut: &[CutFile]) -> (String, String) {
 
 /// What that question says, before it names them.
 pub fn anyway(all: &[CutFile]) -> Vec<String> {
-    let (copy, them) = if all.len() == 1 {
-        ("The kept copy is", "it")
+    // Nobody can say whether what is there now is half of the kept file or another program's.
+    let (they, them) = if all.len() == 1 {
+        ("it", "it")
     } else {
-        ("The kept copies are", "them")
+        ("they", "them")
     };
     let what = match kinds(all) {
-        (1, 0) => "This file is",
-        (0, 1) => "This registry entry is",
-        (_, 0) => "These files are",
-        (0, _) => "These registry entries are",
-        _ => "These are",
+        (1, 0) => "this file was",
+        (0, 1) => "this registry entry was",
+        (_, 0) => "these files were",
+        (0, _) => "these registry entries were",
+        _ => "these were",
     };
     vec![
-        format!("An earlier undo was cut off in the middle. {copy} whole."),
-        format!("{what} replaced by {them}, with all that was written there since then:"),
+        format!(
+            "The PC or Mister Cleaner stopped while {what} being put back, so {they} may be \
+             incomplete. Mister Cleaner still has {them} whole."
+        ),
+        format!("What is in {them} now is replaced, with all that was written there since then:"),
     ]
 }
 

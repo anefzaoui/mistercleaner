@@ -418,7 +418,13 @@ fn what_was_cut_off_can_be_put_back_anyway() {
     h = Harness::at(State::Cut);
     h.says("the kept copy is whole");
     h.click("Put back anyway");
-    h.says("This file is replaced by it");
+    let flat = h.said().replace('\n', " ");
+    for part in [
+        "while this file was being put back, so it may be incomplete. Mister Cleaner still has it whole.",
+        "What is in it now is replaced, with all that was written there since then:",
+    ] {
+        assert!(flat.contains(part), "{part:?} not in:\n{flat}");
+    }
     assert!(
         h.said().replace('\n', "").contains("state-1.db"),
         "it is named"

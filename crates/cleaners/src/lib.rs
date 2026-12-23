@@ -36,13 +36,13 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 pub use analyze::{
-    Analysis, ItemReport, Limits, Options, Plan, Progress, Skipped, Stopped, Target, analyze,
-    detect_all, detected_paths, real_path,
+    Analysis, Excludes, ItemReport, Limits, Options, Plan, Progress, Skipped, Stopped, Target,
+    analyze, detect_all, detected_paths, real_path,
 };
 pub use env::Env;
 pub use kinds::ItemKind;
 pub use model::{Detect, Exclude, FileRule, FolderPolicy, Item, Rule, WinVer, WindowsRange};
-pub use own::{HardLinks, Links, NotProtected, OwnFolders};
+pub use own::{Copies, HardLinks, Links, NotProtected, OwnFolders};
 pub use registry::{Hive, MemoryRegistry, NoRegistry, RegKey, RegistryView, ValueText};
 pub use sources::Source;
 
