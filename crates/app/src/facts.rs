@@ -39,6 +39,8 @@ mod stops;
 const PAD: f32 = 16.0;
 /// The page's title band, above the scrolled sections.
 const HEAD_H: f32 = 48.0;
+/// The gap between the title and the page's note beside it.
+const NOTE_GAP: f32 = 14.0;
 const SB_W: f32 = 10.0;
 const CARD_GAP: f32 = 12.0;
 const CARD_HEAD: f32 = 30.0;
@@ -135,11 +137,12 @@ impl View {
     }
 }
 
-/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied,mask,gap,open,keys` and
+/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied,mask,gap,open,old,keys` and
 /// `MCL_FACTS_SCROLL=<points>` in debug builds or with the `dev` feature): a test copy is never
 /// given real mouse or keyboard input, so these show what a click, a drag, a hover or the wheel
 /// would (`keys`: the page has the keys, on its first fact). `mask` draws every identifying value
-/// as a copy with the switch on has it, for shots that are published; `storage` gives the Storage
+/// as a copy with the switch on has it, for shots that are published; `old` shows the page as after
+/// three minutes away, its values not read again yet; `storage` gives the Storage
 /// page a made-up PC's drives, `bitlocker` one with a volume for each thing its BitLocker row can say
 /// (pages/storage_demo.rs).
 #[derive(Default, Clone)]
@@ -151,6 +154,8 @@ struct Demo {
     hint: bool,
     copied: bool,
     mask: bool,
+    /// The values are three minutes old, with new ones on the way.
+    old: bool,
     keys: bool,
     /// Every section open, those that start folded too.
     open: bool,
@@ -176,6 +181,7 @@ impl Demo {
             hint: has("hint"),
             copied: has("copied"),
             mask: has("mask"),
+            old: has("old"),
             keys: has("keys"),
             open: has("open"),
             gap: has("gap"),
@@ -850,6 +856,15 @@ pub fn show(
     } else {
         page
     };
+    let older;
+    let page = if v.demo.old {
+        older = page
+            .clone()
+            .from_before(std::time::Duration::from_secs(180));
+        &older
+    } else {
+        page
+    };
     let ctx = ui.ctx().clone();
     let now = ui.input(|i| i.time);
     let frame = ctx.cumulative_frame_nr();
@@ -880,7 +895,7 @@ pub fn show(
     };
 
     // ---- The title band: title, the identifying-details switch, Copy page ----
-    w::text(
+    let title = w::text(
         ui,
         r.min + vec2(PAD, 14.0),
         &page.title,
@@ -905,6 +920,28 @@ pub fn show(
         .painter()
         .layout_no_wrap(toggle_text.into(), font(TEXT_PX), t.text);
     let tx = copy_page.min.x - 16.0 - tg.size().x;
+    // "Copied..." has the place for its moment.
+    if let Some(note) = page.note.as_ref().filter(|_| v.flash.is_none()) {
+        let left = title.max.x + NOTE_GAP;
+        let room = tx - 18.0 - NOTE_GAP - left;
+        let whole = |s: &str| {
+            ui.painter()
+                .layout_no_wrap(s.to_string(), font(TEXT_PX), t.panel_dim)
+        };
+        // Without room for all of it, the age alone.
+        let mut g = whole(note);
+        if g.size().x > room
+            && let Some((age, _)) = note.split_once(". ")
+        {
+            g = whole(age);
+        }
+        let y = (r.min.y + 24.0 - g.size().y / 2.0).round();
+        let at = Rect::from_min_size(pos2(left, y), g.size());
+        // Read with the page, not announced: nobody asked for it.
+        let said = ui.interact(at, ui.scope_id().with("facts-note"), Sense::hover());
+        said.widget_info(|| WidgetInfo::labeled(Role::Label, true, note));
+        ui.painter().galley(at.min, g, t.panel_dim);
+    }
     let boxr = Rect::from_min_size(pos2(tx - 18.0, r.min.y + 18.0), vec2(12.0, 12.0));
     let toggle = Rect::from_min_max(
         boxr.min - vec2(2.0, 4.0),
@@ -2125,6 +2162,7 @@ mod tests {
         Page {
             id: "network".into(),
             title: "Network".into(),
+            note: None,
             sections: keys
                 .iter()
                 .map(|k| {
