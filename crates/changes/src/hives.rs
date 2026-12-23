@@ -244,6 +244,11 @@ impl Hives {
         self.parts(key).map(|parts| parts.join("\\").to_lowercase())
     }
 
+    /// The SID of the account the engine runs as.
+    pub(crate) fn account(&self) -> &str {
+        &self.sid
+    }
+
     /// The key itself, as the system is handed it: under `HKLM` or `HKU`, in the native view,
     /// with no link key of Windows' own on its way (`HKU\<SID>_Classes` for the account's
     /// `Software\Classes`, `ControlSet###` for `CurrentControlSet`, `Classes\WOW6432Node` for

@@ -45,10 +45,10 @@ sha2.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 
-# examples/crashy.rs (the end-to-end test's crashing program) turns Windows' error boxes off, and
-# opens the app's process for its monitor.
+# examples/crashy.rs (the end-to-end test's crashing program) turns Windows' error boxes off, opens
+# the app's process for its monitor, and marks and renames a dump's file by its handle.
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_Debug", "Win32_System_Threading"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Threading"] }
 
 [lints]
 workspace = true
