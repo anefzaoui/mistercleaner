@@ -817,11 +817,15 @@ impl<S: System> Engine<S> {
                 (Some(places), personal)
             }
         };
-        let (journal, records) = match damaged {
-            true => Journal::open_damaged(&config.dir, ms(sys.now()))?,
-            false => Journal::open(&config.dir)?,
+        let (mut batches, mut damage) = (BTreeMap::new(), Vec::new());
+        let mut each = |r: Record| {
+            fold(&mut batches, &r);
+            unseen(&mut damage, &r);
         };
-        let damage = unseen(&records);
+        let journal = match damaged {
+            true => Journal::open_damaged(&config.dir, ms(sys.now()), &mut each)?,
+            false => Journal::open(&config.dir, &mut each)?,
+        };
         let holding = config.dir.join(HOLDING);
         fs::create_dir_all(&holding)?;
         // Checked and held as the folder it is in, and with it each batch's folder.
@@ -860,10 +864,6 @@ impl<S: System> Engine<S> {
             for canon in hives.canon_all(k) {
                 protected.add_key(&canon);
             }
-        }
-        let mut batches = BTreeMap::new();
-        for r in &records {
-            fold(&mut batches, r);
         }
         let protected_paths = std::iter::once(config.dir.clone())
             .chain(config.protected_paths.iter().cloned())
