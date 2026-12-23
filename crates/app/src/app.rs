@@ -547,6 +547,50 @@ mod tests {
         assert!(bar[0].pos.x < bar[1].pos.x, "the version left of the link");
     }
 
+    /// Someone reading through the window with a screen reader meets the sections first, then the
+    /// open section's list of pages, the page and the bottom bar: the order on screen and of Tab.
+    #[test]
+    fn a_reader_finds_the_window_in_the_order_it_shows() {
+        use egui::accesskit::{Node, NodeId, Role};
+        let mut app = App::new(Some((Section::Options, None)), theme::Choice::Light);
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut frame = || {
+            let size = vec2(m::CLIENT_W, m::CLIENT_H);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.window(ui));
+            out.textures_delta.clear();
+            out.platform_output.accesskit_update.expect("a tree")
+        };
+        frame();
+        let update = frame();
+        let nodes: std::collections::HashMap<NodeId, Node> = update.nodes.into_iter().collect();
+        // Every node in the order it is read: each before what is in it.
+        let mut read: Vec<(Role, String)> = Vec::new();
+        let mut next = vec![update.tree.expect("the tree's root").root];
+        while let Some(id) = next.pop() {
+            let node = &nodes[&id];
+            let name = node.label().or(node.value()).unwrap_or_default();
+            read.push((node.role(), name.to_owned()));
+            next.extend(node.children().iter().rev());
+        }
+        let at = |role: Role, name: Option<&str>| {
+            let found = |(r, n): &(Role, String)| *r == role && name.is_none_or(|name| n == name);
+            let at = read.iter().position(found);
+            at.unwrap_or_else(|| panic!("no {role:?} {name:?} in {read:?}"))
+        };
+        let order = [
+            at(Role::TabList, Some("Sections")),
+            at(Role::TabList, Some("Options")),
+            at(Role::RadioButton, None),
+            at(Role::Link, Some("Check for updates")),
+        ];
+        assert!(order.is_sorted(), "{order:?} in {read:?}");
+    }
+
     /// Tab goes through the sidebar, then the page, then the bottom bar's link, once each round.
     #[test]
     fn tab_reaches_the_update_link_after_the_sidebar_and_the_page() {
