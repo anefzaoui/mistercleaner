@@ -65,3 +65,27 @@ fn a_copy_whose_key_is_gone_or_different_stays() {
     drop(engine);
     assert_eq!(names(&env.reopen().0), ["1.key.json", "2.key.json"]);
 }
+
+/// Not of a cut batch, not behind its last line, another file, or a copy that doesn't say whose it is.
+#[test]
+fn what_no_cut_explains_stays() {
+    let env = Env::new();
+    for i in 1..=2 {
+        env.fake.put_value(&key(i), "number", RegValue::dword(i));
+    }
+    let mut engine = env.open();
+    let changes = (1..=2).map(|i| Change::DeleteKey { key: key(i) }).collect();
+    run(&mut engine, changes);
+    engine.undo_batch(1, crate::UndoOptions::default());
+    drop(engine);
+    fs::copy(copy(&env, "1.key.json"), copy(&env, "9.key.json")).expect("copy");
+    assert_eq!(names(&env.reopen().0), ["9.key.json"]);
+
+    let env = cut_while_saving();
+    fs::write(copy(&env, "4"), b"held").expect("item");
+    let saved = fs::read_to_string(copy(&env, "1.key.json")).expect("copy");
+    let tree: crate::RegTree = serde_json::from_str(&saved).expect("a tree");
+    let nameless = serde_json::to_vec(&tree).expect("json");
+    fs::write(copy(&env, "1.key.json"), nameless).expect("copy");
+    assert_eq!(names(&env.reopen().0), ["1.key.json", "4"]);
+}
