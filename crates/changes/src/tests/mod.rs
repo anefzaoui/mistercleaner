@@ -14,6 +14,7 @@ use crate::{
 
 mod batch;
 mod crash;
+mod damage;
 mod guard;
 mod holding;
 mod keys;

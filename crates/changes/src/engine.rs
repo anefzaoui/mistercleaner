@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::hives::Hives;
 use crate::journal::{
-    BatchView, End, Found, Journal, JournalError, Record, RestorePointRecord, Status, Step,
+    BatchView, Damage, End, Found, Journal, JournalError, Record, RestorePointRecord, Status, Step,
     StepView, fold,
 };
 use crate::model::{
@@ -704,6 +704,8 @@ pub struct Recovery {
     pub found: Vec<(u64, u32, Found)>,
     /// Batches the crash cut, now ended as interrupted.
     pub interrupted: Vec<u64>,
+    /// What [`Engine::open_damaged`] had to leave out.
+    pub damage: Option<Damage>,
 }
 
 /// Where the system stands for a change, compared with its step.
@@ -731,10 +733,28 @@ pub struct Engine<S: System> {
 }
 
 impl<S: System> Engine<S> {
+    /// [`Engine::open`] for a damaged journal ([`JournalError::Corrupt`]), when the person asked
+    /// for it: from its good lines, the damaged file kept beside it ([`Recovery::damage`]). What
+    /// is held is found by its file id, whatever the lines that are left say of it, and nothing is
+    /// deleted, not even what a purge was about to. A batch whose first line was lost has no
+    /// account: its files go back only with [`UndoOptions::force`]. A held item whose own line
+    /// was lost is in [`Engine::stray_items`].
+    pub fn open_damaged(sys: S, config: Config) -> Result<(Engine<S>, Recovery), EngineError> {
+        Engine::open_with(sys, config, true)
+    }
+
     /// Opens the journal in `config.dir` (holding it locked while the engine lives), replays it,
     /// and settles what a crash cut: each change with an intent and no outcome is looked at on
     /// the system and its outcome appended.
-    pub fn open(mut sys: S, config: Config) -> Result<(Engine<S>, Recovery), EngineError> {
+    pub fn open(sys: S, config: Config) -> Result<(Engine<S>, Recovery), EngineError> {
+        Engine::open_with(sys, config, false)
+    }
+
+    fn open_with(
+        mut sys: S,
+        config: Config,
+        damaged: bool,
+    ) -> Result<(Engine<S>, Recovery), EngineError> {
         let places = match config.side {
             // Only administrators may write what the engine will act on.
             Side::Windows => {
@@ -750,7 +770,13 @@ impl<S: System> Engine<S> {
                 Some(places)
             }
         };
-        let (journal, records) = Journal::open(&config.dir)?;
+        let (journal, records, damage) = match damaged {
+            true => Journal::open_damaged(&config.dir, ms(sys.now()))?,
+            false => {
+                let (journal, records) = Journal::open(&config.dir)?;
+                (journal, records, None)
+            }
+        };
         let holding = config.dir.join(HOLDING);
         fs::create_dir_all(&holding)?;
         let mut protected = Protected::default();
@@ -804,7 +830,8 @@ impl<S: System> Engine<S> {
             batches,
             poisoned: false,
         };
-        let recovery = engine.recover()?;
+        let mut recovery = engine.recover()?;
+        recovery.damage = damage;
         Ok((engine, recovery))
     }
 
@@ -1237,7 +1264,7 @@ impl<S: System> Engine<S> {
             changes: items.len(),
             exclusions: preview.exclusions.clone(),
             kind: preview.kind,
-            account: Some(self.hives.account().to_owned()),
+            account: self.hives.account().to_owned(),
             run: preview.run,
             at_once: preview.at_once,
         })?;
@@ -1737,7 +1764,7 @@ impl<S: System> Engine<S> {
             return None;
         }
         let now = self.sys.file_id(&self.held(at, step)?).ok()??;
-        (step.id?.key() == now.key()).then_some(now)
+        step.id?.same(&now).then_some(now)
     }
 
     /// Makes a held item one for administrators only. Not one with other names (hard links):
@@ -1960,8 +1987,59 @@ impl<S: System> Engine<S> {
 
     // ---- Recovery ----
 
+    /// What the journal says of a change after lines of it were lost ([`Engine::open_damaged`]):
+    /// a file is held when it is found in the holding area by its id, and nothing is deleted.
+    fn settle_doubtful(&mut self, recovery: &mut Recovery) -> Result<(), EngineError> {
+        let doubtful: Vec<(Pos, Status, Step)> = self
+            .batches
+            .values()
+            .flat_map(|b| b.steps.values().map(move |s| ((b.id, s.seq), s)))
+            .filter(|(_, s)| s.doubtful)
+            .map(|(at, s)| (at, s.status.clone(), s.step.clone()))
+            .collect();
+        for (at, status, step) in doubtful {
+            let found = if self.moved(at, &step).is_some() {
+                (status != Status::Done).then_some(Found::Applied)
+            } else if status == Status::Purging {
+                match self.held_there(at, &step) {
+                    Ok(true) if step.change.moves() => Some(Found::Unknown(
+                        "it was about to be deleted, and another file is in its place".to_owned(),
+                    )),
+                    Ok(true) => Some(Found::Unknown("it was about to be deleted".to_owned())),
+                    Ok(false) => Some(Found::Purged),
+                    // Not known now: it must not be deleted by the next start.
+                    Err(e) => Some(Found::Unknown(format!("couldn't be read: {e}"))),
+                }
+            } else if status == Status::Done && step.change.moves() {
+                match self.seen(at, &step) {
+                    Ok(Seen::Old) => Some(Found::Undone),
+                    Ok(Seen::Neither(why)) => Some(Found::Unknown(why)),
+                    Ok(Seen::New) | Err(_) => None,
+                }
+            } else {
+                // Settled by what follows, or as the lines say.
+                None
+            };
+            let Some(found) = found else { continue };
+            let mut records = Vec::new();
+            if found == Found::Applied {
+                records.extend(self.lock_again(at, &step));
+            }
+            records.push(Record::Recovered {
+                batch: at.0,
+                seq: at.1,
+                time: self.now(),
+                found: found.clone(),
+            });
+            self.append_all(records)?;
+            recovery.found.push((at.0, at.1, found));
+        }
+        Ok(())
+    }
+
     fn recover(&mut self) -> Result<Recovery, EngineError> {
         let mut recovery = Recovery::default();
+        self.settle_doubtful(&mut recovery)?;
         let this = &*self;
         let cut: Vec<(u64, u32, Status, Step)> = this
             .batches
@@ -1973,7 +2051,12 @@ impl<S: System> Engine<S> {
                         matches!(
                             s.status,
                             Status::Pending | Status::Undoing | Status::Purging
-                        ) && !this.foreign(b, &s.step, s.status == Status::Purging)
+                        ) && !match b.account {
+                            // Whose it was isn't known: only an account's own registry can't be
+                            // told by looking.
+                            None => s.status != Status::Purging && per_account(&s.step),
+                            Some(_) => this.foreign(b, &s.step, s.status == Status::Purging),
+                        }
                     })
                     .map(|s| (b.id, s.seq, s.status.clone(), s.step.clone()))
             })
@@ -2061,17 +2144,12 @@ impl<S: System> Engine<S> {
     /// Whether a step was another account's: everything in the person's own journal, and an entry
     /// of `HKCU` in the administrators', where it would name this account's. What is held of
     /// the latter is deleted all the same (`deleting`).
+    /// A batch whose account isn't known counts as another's.
     fn foreign(&self, batch: &BatchView, step: &Step, deleting: bool) -> bool {
-        batch
-            .account
-            .as_deref()
-            .is_some_and(|a| a != self.hives.account())
-            && (self.places.is_some()
-                || !deleting
-                    && step
-                        .change
-                        .key()
-                        .is_some_and(|k| k.root == RegRoot::CurrentUser))
+        let Some(account) = &batch.account else {
+            return true;
+        };
+        account != self.hives.account() && (self.places.is_some() || !deleting && per_account(step))
     }
 
     // ---- Undo ----
@@ -2120,11 +2198,12 @@ impl<S: System> Engine<S> {
         if !undo.is_automatic() {
             return Err(UndoError::NotUndoable(undo));
         }
-        if self
-            .batches
-            .get(&batch)
-            .is_some_and(|b| self.foreign(b, step, false))
-        {
+        if self.batches.get(&batch).is_some_and(|b| {
+            // Whose it was is lost: the person can say that it is theirs, but for an account's own
+            // registry, where another's would be written into this one's.
+            let said = b.account.is_none() && options.force && !per_account(step);
+            self.foreign(b, step, false) && !said
+        }) {
             return Err(UndoError::OtherAccount);
         }
         // A later change that still stands on the same target comes first.
@@ -2462,15 +2541,18 @@ impl<S: System> Engine<S> {
 
     /// Whether a change stands (or may): an undo of an earlier one on its target waits for it.
     fn stands(&self, batch: u64, seq: u32) -> bool {
-        self.step(batch, seq).is_some_and(|s| {
-            matches!(
-                s.status,
-                Status::Done
-                    | Status::Pending
-                    | Status::Undoing
-                    | Status::Unknown(_)
-                    | Status::Failed { partial: true }
-            )
+        self.step(batch, seq).is_some_and(|s| match s.status {
+            // A file nobody knows of any more, and nothing of it is held: no undo of it can come
+            // first, so none is waited for. (What is at its place now is never written over.)
+            Status::Unknown(_) if s.step.change.moves() => {
+                !matches!(self.held_there((batch, seq), &s.step), Ok(false))
+            }
+            Status::Done
+            | Status::Pending
+            | Status::Undoing
+            | Status::Unknown(_)
+            | Status::Failed { partial: true } => true,
+            _ => false,
         })
     }
 
@@ -2633,6 +2715,30 @@ impl<S: System> Engine<S> {
             .filter(|b| !self.batches.contains_key(b))
             .collect();
         found.sort_unstable();
+        found
+    }
+
+    /// What lies in the folder of a batch the journal knows, but belongs to none of its changes
+    /// (their lines were lost): its batch, and where it is. Shown, never touched.
+    pub fn stray_items(&self) -> Vec<(u64, PathBuf)> {
+        let mut found = Vec::new();
+        for b in self.batches.values() {
+            let folder = self.holding.join(format!("b{}", b.id));
+            let known: HashSet<PathBuf> = b
+                .steps
+                .values()
+                .filter_map(|s| self.held((b.id, s.seq), &s.step))
+                .collect();
+            let Ok(entries) = fs::read_dir(&folder) else {
+                continue;
+            };
+            let mut stray: Vec<PathBuf> = entries
+                .filter_map(|e| Some(folder.join(e.ok()?.file_name())))
+                .filter(|item| !known.contains(item))
+                .collect();
+            stray.sort();
+            found.extend(stray.into_iter().map(|item| (b.id, item)));
+        }
         found
     }
 
@@ -2832,6 +2938,14 @@ impl IdCache {
 }
 
 impl FileId {
+    /// Whether two ids, read at different times, are one file's.
+    pub fn same(&self, other: &FileId) -> bool {
+        // Windows 7 has the low half of a volume's number only.
+        let short = self.volume >> 32 == 0 || other.volume >> 32 == 0;
+        self.id == other.id
+            && (self.volume == other.volume || short && self.volume as u32 == other.volume as u32)
+    }
+
     fn key(&self) -> (u64, u128) {
         (self.volume, self.id)
     }
@@ -3016,8 +3130,14 @@ pub(crate) fn ms(t: SystemTime) -> u64 {
         .as_millis() as u64
 }
 
+/// Whether it changed an account's own registry (`HKCU`), which is another one for each account.
+fn per_account(step: &Step) -> bool {
+    let key = step.change.key();
+    key.is_some_and(|k| k.root == RegRoot::CurrentUser)
+}
+
 /// FNV-1a 64, as hex: a check that a key export is the one written.
-fn digest(bytes: &[u8]) -> String {
+pub(crate) fn digest(bytes: &[u8]) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in bytes {
         h ^= u64::from(*b);

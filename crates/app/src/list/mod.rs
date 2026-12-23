@@ -45,6 +45,7 @@ pub use header::{
     CHEVRON_ROOM, Cell, Column, Look, bounds, header, header_cells, header_id, paint_header,
 };
 pub use menu::Command;
+pub use scrollbar::across;
 pub use selection::{Pick, Selection};
 #[cfg(test)]
 pub use sort::text_keys;

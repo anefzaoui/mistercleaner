@@ -31,6 +31,13 @@ made from it. They follow the [AI Rulebook](https://github.com/anefzaoui/ai-rule
 of its rows the assistant followed in the description (`Rulebook: feature-builder`), or
 `Rulebook: none`.
 
+Claude Code sessions in this repository run a guard that refuses the usual commands that can't be
+taken back, such as discarding uncommitted work or a force push. It is a script of ours. Claude Code
+asks whether you trust the folder before it runs it; `claude -p` runs it without asking. What it
+refuses, how to allow an act and how to turn it off:
+[.claude/hooks/README.md](.claude/hooks/README.md). It needs Python 3; without it you can work as
+usual, and the session says the guard is off.
+
 ## New features: an issue first
 
 A new feature starts as an issue where its design is agreed. A pull request for a feature nobody
@@ -57,7 +64,7 @@ What CI checks on every pull request:
 |---|---|
 | `description` | `Verified:` and `Not verified:` lines; allowed issue words only ([config](.github/pr-description.json)) |
 | `files` | merge-conflict markers, secret-shaped strings and paths into a user folder (in each commit too), invisible characters, changelog fragments' form, AI rules files in step with AGENTS.md |
-| `ci-ok` | the project's own setup, build, lint and test, for the areas the change touches |
+| `ci-ok` | the project's own setup, build, lint and test, for the areas the change touches; the tests of the CI scripts and of the guard |
 | `docs` | spelling and links between the repository's files, when Markdown changes |
 | `codeql` | static analysis for security mistakes |
 

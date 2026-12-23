@@ -151,12 +151,32 @@ fn run(mode: &str, how: How) -> Run {
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         if report_in(&crashes).is_some() {
-            return left_in(&crashes, || wait_until_gone(monitor));
+            let run = left_in(&crashes, || wait_until_gone(monitor));
+            print_logs(data);
+            return run;
         }
         if Instant::now() > deadline {
+            print_logs(data);
             panic!("no report for {mode} in {}", crashes.display());
         }
         std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// crashy's log and its monitor's, for a test that fails (the test harness shows what a test
+/// prints only then): their standard error isn't kept, and the data folder goes with the test.
+fn print_logs(data: &Path) {
+    // What can't be read is said, never a failure of its own: it would hide the test's.
+    let logs = match std::fs::read_dir(data.join("logs")) {
+        Ok(logs) => logs,
+        Err(e) => return println!("== no logs: {e}"),
+    };
+    for log in logs.flatten() {
+        let said = match std::fs::read(log.path()) {
+            Ok(said) => String::from_utf8_lossy(&said).into_owned(),
+            Err(e) => format!("can't be read: {e}"),
+        };
+        println!("== {}\n{said}", log.file_name().display());
     }
 }
 
@@ -239,6 +259,21 @@ fn report(mode: &str) -> String {
 /// symbols are used; it is still written, with its signature.
 const NAMED: bool = cfg!(any(target_arch = "x86_64", target_arch = "aarch64"));
 
+/// Whether this is Windows 7, where a report can say less (docs/windows-7.md): threads have no names
+/// there, and the function that waits for a lock can be missing from the list. Any newer Windows has
+/// to say both.
+fn windows_7() -> bool {
+    let out = Command::new("cmd.exe")
+        .args(["/d", "/c", "ver"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    // "Microsoft Windows [Version 6.1.7601]", the word before the number in Windows' language.
+    assert!(said.contains('[') && said.contains('.'), "{said:?}");
+    said.contains(" 6.1.")
+}
+
 /// The signature `want` where functions are named, else one of the same kind.
 fn signed(r: &str, want: &str) -> bool {
     if NAMED {
@@ -264,12 +299,12 @@ fn a_freeze_reports_the_frozen_function() {
     dump_beside(&r, "freeze");
     let t = &r.text;
     assert!(t.contains("The window stopped responding"), "{t}");
-    assert!(!NAMED || t.contains("crashy_frozen_here"), "{t}");
+    // Windows 7's report may name the function that called the frozen one instead.
+    let there = "Signature: freeze in crashy::windows::crashy_frozen_here";
+    let caller = "Signature: freeze in crashy::windows::main";
     assert!(
-        signed(
-            t,
-            "Signature: freeze in crashy::windows::crashy_frozen_here"
-        ),
+        signed(t, there) && (!NAMED || t.contains("crashy_frozen_here"))
+            || windows_7() && signed(t, caller),
         "{t}"
     );
     assert!(
@@ -313,7 +348,12 @@ fn a_native_crash_reports_where_it_crashed() {
 fn a_native_crash_on_a_thread_reports_where_it_crashed() {
     let t = report("thread-crash");
     assert!(t.contains("Description: Mister Cleaner crashed"), "{t}");
-    assert!(t.contains("-- Thread that crashed: crasher ("), "{t}");
+    let thread = if windows_7() {
+        "-- Thread that crashed: "
+    } else {
+        "-- Thread that crashed: crasher ("
+    };
+    assert!(t.contains(thread), "{t}");
     assert!(
         signed(
             &t,
@@ -321,6 +361,22 @@ fn a_native_crash_on_a_thread_reports_where_it_crashed() {
         ),
         "{t}"
     );
+}
+
+/// The monitor starts, and the crash is reported, when the app's own standard error is no open
+/// handle: Windows 7 can leave it so in a windowed program started from a command prompt.
+#[test]
+fn a_crash_is_reported_without_a_usable_error_stream() {
+    let r = run(
+        "crash",
+        How {
+            env: &[("CRASHY_NO_ERROR_STREAM", "1".into())],
+            ..How::default()
+        },
+    );
+    dump_beside(&r, "crash");
+    let t = &r.text;
+    assert!(t.contains("EXCEPTION_ACCESS_VIOLATION_WRITE"), "{t}");
 }
 
 /// An app that goes without its clean mark, with no crash caught (ended from outside, or the
