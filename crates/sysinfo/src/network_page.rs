@@ -27,6 +27,7 @@ pub fn page(facts: Got<'_, Snapshot>, now: Option<&Live>) -> Page {
     let mut p = Page {
         id: "network".into(),
         title: "Network".into(),
+        note: None,
         sections: Vec::new(),
     };
     let Some(s) = snapshot else {

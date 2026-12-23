@@ -431,9 +431,12 @@ impl Prefs {
     pub fn asked(&mut self, asked: Asked) {
         match asked {
             Asked::Close(about) => {
-                self.bar.close(about);
-                if about == About::DataFolder {
-                    crate::startup::note_shown();
+                let closed = self.bar.close(about);
+                match (about, closed) {
+                    (About::DataFolder, _) => crate::startup::note_shown(),
+                    #[cfg(windows)]
+                    (About::CrashReports, Some(text)) => crate::startup::crash_note_shown(text),
+                    _ => {}
                 }
             }
             Asked::Do(act) => {

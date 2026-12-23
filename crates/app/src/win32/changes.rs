@@ -32,15 +32,19 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::SystemTime;
 
 use self::start::Started;
+use super::apps::removal;
 use super::own::Program;
-use mcl_changes::{CancelledPoint, NoRestorePoint, RestorePointResult, RunProgress, RunStage};
 use mcl_changes::{
-    ErrorKind, FileId, KeyInfo, NamedValue, PackageId, PackageInfo, PathInfo, RegKey, RegRoot,
-    RegTree, RegValue, RegView, RestorePoint, StartType, SysError, SysResult, System,
+    CancelledPoint, NoRestorePoint, OnDisk, RestorePointResult, RunProgress, RunStage, Taken,
+};
+use mcl_changes::{
+    ErrorKind, FileId, KeyInfo, NamedValue, PackageId, PackageInfo, PackageKind, PathInfo, RegKey,
+    RegRoot, RegTree, RegValue, RegView, RestorePoint, StartType, SysError, SysResult, System,
 };
 
 mod cancel;
 mod start;
+mod take;
 
 /// Windows' error `code` (a Win32 error) as the engine's error; `what` says, for the person,
 /// what was being done.
@@ -343,13 +347,10 @@ fn remote(h: &OwnedHandle) -> bool {
     }
 }
 
-/// Whether the volume of the entry open as `h` keeps stable file ids: it can open a file by its
-/// id (`FILE_SUPPORTS_OPEN_BY_FILE_ID`) and isn't FAT or exFAT (whose ids change as a folder
-/// changes).
-fn stable_ids(h: &OwnedHandle) -> SysResult<bool> {
+/// What the volume of the entry open as `h` can do (`FILE_SUPPORTS_...`, winnt.h), and its file
+/// system's name in capitals.
+fn volume_of(h: &OwnedHandle) -> SysResult<(u32, String)> {
     use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
-    /// FILE_SUPPORTS_OPEN_BY_FILE_ID (winnt.h).
-    const OPEN_BY_FILE_ID: u32 = 0x0100_0000;
     let mut flags = 0u32;
     let mut name = [0u16; 64];
     // SAFETY: an open handle; `name` holds its length in characters; the rest aren't asked for.
@@ -370,6 +371,16 @@ fn stable_ids(h: &OwnedHandle) -> SysResult<bool> {
     }
     let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
     let fs = String::from_utf16_lossy(&name[..end]).to_ascii_uppercase();
+    Ok((flags, fs))
+}
+
+/// Whether the volume of the entry open as `h` keeps stable file ids: it can open a file by its
+/// id (`FILE_SUPPORTS_OPEN_BY_FILE_ID`) and isn't FAT or exFAT (whose ids change as a folder
+/// changes).
+fn stable_ids(h: &OwnedHandle) -> SysResult<bool> {
+    /// FILE_SUPPORTS_OPEN_BY_FILE_ID (winnt.h).
+    const OPEN_BY_FILE_ID: u32 = 0x0100_0000;
+    let (flags, fs) = volume_of(h)?;
     Ok(flags & OPEN_BY_FILE_ID != 0 && !fs.starts_with("FAT") && fs != "EXFAT")
 }
 
@@ -603,21 +614,10 @@ fn hive(root: RegRoot) -> SysResult<HKEY> {
     }
 }
 
-/// Whether this Windows is 64-bit, so its registry has a 32-bit view of its own: a 64-bit
-/// program runs only there; a 32-bit one asks whether it runs under WOW64 (`IsWow64Process`).
+/// Whether this Windows is 64-bit, so its registry has a 32-bit view of its own.
 fn two_registry_views() -> SysResult<bool> {
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, IsWow64Process};
-    if cfg!(target_pointer_width = "64") {
-        return Ok(true);
-    }
-    let mut wow64 = 0;
-    // SAFETY: the current process's pseudo handle and a local for the answer.
-    if unsafe { IsWow64Process(GetCurrentProcess(), &mut wow64) } == 0 {
-        return Err(last_error(
-            "whether this Windows is 64-bit couldn't be read",
-        ));
-    }
-    Ok(wow64 != 0)
+    super::windows_is_64_bit()
+        .map_err(|e| io_error(&e, "whether this Windows is 64-bit couldn't be read"))
 }
 
 /// The view every open of a key in `view` asks for, explicitly: the 64-bit one
@@ -1065,6 +1065,15 @@ fn all_values(h: &RegKeyHandle) -> SysResult<Vec<NamedValue>> {
             value: RegValue { kind, data },
         });
         i += 1;
+    }
+}
+
+/// The names of a key's subkeys; none when the key isn't there.
+pub(super) fn subkeys(key: &RegKey) -> SysResult<Vec<String>> {
+    use windows_sys::Win32::System::Registry::KEY_READ;
+    match open_key(key, KEY_READ)? {
+        Some(h) => subkey_names(&h),
+        None => Ok(Vec::new()),
     }
 }
 
@@ -1664,9 +1673,13 @@ fn file_sddl(h: &OwnedHandle) -> SysResult<String> {
 /// `SetSecurityInfo`. An owner Windows refuses (the system, TrustedInstaller, another account) is
 /// given back with the right to restore ([`restoring`]).
 fn set_file_sddl(h: &OwnedHandle, sddl: &str) -> SysResult<()> {
+    set_descriptor(h, &descriptor_to_set(sddl)?)
+}
+
+/// [`set_file_sddl`] with the descriptor already read from its text.
+fn set_descriptor(h: &OwnedHandle, sd: &super::Descriptor) -> SysResult<()> {
     use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::Security::SetKernelObjectSecurity;
-    let sd = descriptor_to_set(sddl)?;
     let set = || {
         // SAFETY: an open handle; `sd` lives until the end.
         let ok = unsafe { SetKernelObjectSecurity(h.as_raw_handle(), WHOLE_SD, sd.0) } != 0;
@@ -1964,13 +1977,26 @@ pub fn holding(home: &Path) -> PathBuf {
 /// `%ProgramData%` as Windows gives it (`SHGetFolderPathW(CSIDL_COMMON_APPDATA)`, read from the
 /// machine's settings, never from the environment, which the account's programs can set).
 pub(super) fn program_data() -> SysResult<PathBuf> {
-    use windows_sys::Win32::UI::Shell::{CSIDL_COMMON_APPDATA, SHGetFolderPathW};
+    use windows_sys::Win32::UI::Shell::CSIDL_COMMON_APPDATA;
+    shell_folder(CSIDL_COMMON_APPDATA, "%ProgramData%")
+}
+
+/// The account's `AppData\Local`, from the one function that asks Windows for it: the list of our
+/// own places (`own_places.rs`) goes by the same answer.
+pub(super) fn local_app_data() -> SysResult<PathBuf> {
+    super::local_app_data()
+        .ok_or_else(|| SysError::new(ErrorKind::Other, r"AppData\Local wasn't given"))
+}
+
+/// One of Windows' own folders by its number; `name` is for the error.
+fn shell_folder(number: u32, name: &str) -> SysResult<PathBuf> {
+    use windows_sys::Win32::UI::Shell::SHGetFolderPathW;
     let mut buf = [0u16; 260];
     // SAFETY: `buf` holds MAX_PATH characters, as the call needs; no window or token.
     let hr = unsafe {
         SHGetFolderPathW(
             std::ptr::null_mut(),
-            CSIDL_COMMON_APPDATA as i32,
+            number as i32,
             std::ptr::null_mut(),
             0,
             buf.as_mut_ptr(),
@@ -1978,7 +2004,8 @@ pub(super) fn program_data() -> SysResult<PathBuf> {
     };
     if hr < 0 {
         return Err(
-            SysError::new(ErrorKind::Other, "%ProgramData% wasn't given").with_code(i64::from(hr)),
+            SysError::new(ErrorKind::Other, format!("{name} wasn't given"))
+                .with_code(i64::from(hr)),
         );
     }
     let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
@@ -2443,6 +2470,15 @@ fn remove_restore_point(number: u32) -> u32 {
 /// A function of srclient.dll, loaded at run time from the system's own folder (by its full path,
 /// never searched for).
 fn srclient(name: &std::ffi::CStr) -> Option<unsafe extern "system" fn() -> isize> {
+    system_function("srclient.dll", name)
+}
+
+/// A function of one of Windows' own libraries, loaded at run time from the system's own folder
+/// (by its full path, never searched for); none where this Windows doesn't have it.
+fn system_function(
+    library: &str,
+    name: &std::ffi::CStr,
+) -> Option<unsafe extern "system" fn() -> isize> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
     let mut buf = [0u16; 260];
@@ -2452,7 +2488,7 @@ fn srclient(name: &std::ffi::CStr) -> Option<unsafe extern "system" fn() -> isiz
         return None;
     }
     let mut path = PathBuf::from(OsString::from_wide(&buf[..n]));
-    path.push("srclient.dll");
+    path.push(library);
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     // SAFETY: a NUL-terminated full path; the library stays loaded for the process's life.
     let module = unsafe { LoadLibraryW(wide.as_ptr()) };
@@ -2777,6 +2813,9 @@ pub struct Win32System {
     /// The engine's folder and every folder above it, held open without delete sharing.
     held: Vec<OwnedHandle>,
     rules: Rules,
+    /// Where the checks of the person's own folder start: their `AppData\Local`, asked of
+    /// Windows each time, when none (tests: a folder of their own).
+    person_top: Option<PathBuf>,
     /// The program run as the restore point helper: this one.
     helper: Option<Program>,
 }
@@ -2792,17 +2831,28 @@ impl Win32System {
         Win32System {
             held: Vec::new(),
             rules: Rules::default(),
+            person_top: None,
             helper: Some(Program::Own),
+        }
+    }
+
+    /// One whose person's folder is checked from `top` on (tests: a folder of their own).
+    #[cfg(test)]
+    fn with_person_top(top: &Path) -> Win32System {
+        Win32System {
+            person_top: Some(top.to_owned()),
+            ..Win32System::new()
         }
     }
 
     /// One whose engine's folder is checked by `rules` (tests: a folder of their own as the top,
     /// the account trusted where tests don't run elevated).
     #[cfg(test)]
-    fn with_rules(rules: Rules) -> Win32System {
+    pub(super) fn with_rules(rules: Rules) -> Win32System {
         Win32System {
             held: Vec::new(),
             rules,
+            person_top: None,
             helper: Some(Program::Own),
         }
     }
@@ -2837,10 +2887,12 @@ const LISTING: Relative<'static> = Relative {
     sd: None,
 };
 
-/// How a file or folder's security descriptor is read.
+/// How a file or folder's security descriptor is read, never waiting for a program that holds a
+/// lock on it (an oplock): it is in use then.
 const READING_RULE: Relative<'static> = Relative {
     access: windows_sys::Win32::Storage::FileSystem::READ_CONTROL
         | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+    options: windows_sys::Wdk::Storage::FileSystem::FILE_COMPLETE_IF_OPLOCKED,
     ..LISTING
 };
 
@@ -3048,7 +3100,7 @@ impl std::fmt::Display for NotSecure {
 fn secure_walk(parts: &Parts, rules: &Rules) -> Result<Vec<OwnedHandle>, NotSecure> {
     let top = Parts::of(&rules.top()?)?;
     if top.names.is_empty() || !within(parts, &top) || parts.names.len() == top.names.len() {
-        let why = "the engine's folder must be inside %ProgramData%";
+        let why = "the engine's folder must be inside the folder kept for it";
         return Err(NotSecure::Above(why.to_owned()));
     }
     let held = walk_checked(parts, &top, rules)?;
@@ -3304,15 +3356,37 @@ impl System for Win32System {
         import_tree(&h, made, tree, view_flag(key.view), &reopen)
     }
 
+    fn reg_flush(&mut self, key: &RegKey) -> SysResult<()> {
+        // A key above it is in the same hive: the first one found is at the latest the hive's own.
+        let mut at = key.clone();
+        loop {
+            match flush_key(&at) {
+                Err(e) if e.kind == ErrorKind::NotFound => match at.path.rfind('\\') {
+                    Some(end) => at.path.truncate(end),
+                    None => return Err(e),
+                },
+                done => return done,
+            }
+        }
+    }
+
     // ---- Files and folders ----
 
-    fn own_dir(&mut self, _path: &Path) -> SysResult<()> {
-        // Its walk comes with the removal of files (#19): until then the person's own engine
-        // doesn't open.
-        Err(SysError::new(
-            ErrorKind::Unsupported,
-            "the account's own changes aren't supported yet",
-        ))
+    fn own_dir(&mut self, path: &Path) -> SysResult<()> {
+        // The same walk, but the account is trusted too, and it starts in its profile: its other
+        // programs can change what is there anyway, other people can't.
+        let sid = self.user_sid()?;
+        let rules = Rules {
+            top: Some(match &self.person_top {
+                Some(top) => top.clone(),
+                None => local_app_data()?,
+            }),
+            make: format!("O:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"),
+            trusted: vec![sid],
+        };
+        let held = secure_walk(&Parts::of(path)?, &rules)?;
+        self.held.extend(held);
+        Ok(())
     }
 
     fn raised(&self) -> SysResult<bool> {
@@ -3412,6 +3486,22 @@ impl System for Win32System {
         // SAFETY: the descriptor just made, alive for the call.
         let held = unsafe { sddl_of(held.0) }?;
         Ok(self.file_security(path, expected)? == held)
+    }
+
+    fn look(&self, path: &Path) -> SysResult<Option<OnDisk>> {
+        take::look(path)
+    }
+
+    fn take_file(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        seen: &OnDisk,
+        security: Option<&str>,
+        into: FileId,
+        lock: Option<&str>,
+    ) -> SysResult<Taken> {
+        take::take_file(from, to, seen, security, into, lock)
     }
 
     fn move_path(
@@ -3561,12 +3651,26 @@ impl System for Win32System {
         Err(not_yet("scheduled tasks"))
     }
 
-    fn package(&self, _package: &PackageId) -> SysResult<Option<PackageInfo>> {
-        Err(not_yet("apps"))
+    fn package(&self, package: &PackageId) -> SysResult<Option<PackageInfo>> {
+        match package.kind {
+            PackageKind::Store => removal::installed(&package.id),
+            PackageKind::Provisioned | PackageKind::Desktop => Err(not_yet("such apps")),
+        }
     }
 
-    fn remove_package(&mut self, _package: &PackageId) -> SysResult<()> {
-        Err(not_yet("apps"))
+    fn remove_package(&mut self, package: &PackageId) -> SysResult<()> {
+        match package.kind {
+            PackageKind::Store => removal::remove(&package.id),
+            PackageKind::Provisioned | PackageKind::Desktop => Err(not_yet("such apps")),
+        }
+    }
+
+    fn has_app(&self, family: &str) -> SysResult<bool> {
+        removal::has(family)
+    }
+
+    fn register_app(&mut self, family: &str) -> SysResult<()> {
+        removal::register(family)
     }
 
     // ---- Restore points ----

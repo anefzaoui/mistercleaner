@@ -518,6 +518,27 @@ fn in_an_own_folder(rule: &FileRule) -> bool {
     }
 }
 
+/// Where a Store app's `TempState` is left out, leaves out its ordinary temporary folder too:
+/// `AC\Temp`, which lies in the `AC` that the entries empty. What an app puts in which of the two
+/// isn't documented.
+fn leave_ordinary_temp(item: &mut Item) {
+    let temps: Vec<Exclude> = item
+        .excludes
+        .iter()
+        .filter_map(|e| match e {
+            Exclude::Tree { folder, .. } | Exclude::Files { folder, .. } => {
+                folder.strip_suffix(r"\TempState")
+            }
+            Exclude::Registry { .. } => None,
+        })
+        .map(|app| Exclude::Tree {
+            folder: format!(r"{app}\AC\Temp"),
+            names: Vec::new(),
+        })
+        .collect();
+    item.excludes.extend(temps);
+}
+
 /// Takes the rules read from `lines` out of `item` and has it exclude what each would delete.
 /// `false`, and the item as it was, when a line isn't there, can't be excluded, or was the last.
 fn leave_out(item: &mut Item, lines: &[&str]) -> bool {
@@ -547,6 +568,7 @@ fn leave_out(item: &mut Item, lines: &[&str]) -> bool {
     if left.rules.is_empty() {
         return false;
     }
+    leave_ordinary_temp(&mut left);
     *item = left;
     true
 }

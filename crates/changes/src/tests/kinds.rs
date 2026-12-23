@@ -4,9 +4,10 @@
 use std::time::Duration;
 
 use super::*;
+use crate::fake::Op;
 use crate::{
-    Action, MenuHide, Outcome, PackageId, PackageInfo, PackageKind, RegValue, StartType, UndoError,
-    UndoOptions,
+    Action, Back, MenuHide, Outcome, PackageId, PackageInfo, PackageKind, RegValue, StartType,
+    UndoError, UndoOptions,
 };
 
 const CASES: u64 = 48;
@@ -135,6 +136,65 @@ fn delete_key_round_trips() {
     }
 }
 
+/// A key goes as the preview saw it, or stays: the preview shows what is in it, and a value written
+/// after its export was saved would be in no undo.
+#[test]
+fn a_key_whose_content_changed_since_the_preview_stays() {
+    type Scene = fn(&FakeSystem, &RegKey);
+    let scenes: [(&str, Scene); 5] = [
+        ("a value added", |f, k| {
+            f.put_value(k, "new", RegValue::dword(1))
+        }),
+        ("a value changed", |f, k| {
+            f.put_value(k, "v", RegValue::dword(9))
+        }),
+        ("a value removed", |f, k| {
+            let mut f = f.clone();
+            f.reg_delete_value(k, "v").expect("removed");
+        }),
+        ("a value of a subkey changed", |f, k| {
+            f.put_value(&k.child("Sub"), "deep", RegValue::dword(9));
+        }),
+        ("its rights changed", |f, k| {
+            f.set_key_security(k, "O:BAG:BAD:P(A;;KA;;;WD)");
+        }),
+    ];
+    for (what, scene) in scenes {
+        for late in [false, true] {
+            let env = Env::new();
+            let (key, first) = (hkcu(r"Software\Vendor\App"), hkcu(r"Software\First"));
+            env.fake.put_value(&key, "v", RegValue::dword(1));
+            env.fake
+                .put_value(&key.child("Sub"), "deep", RegValue::dword(2));
+            env.fake.put_value(&first, "v", RegValue::dword(0));
+            let mut engine = env.open();
+            let changes = vec![
+                Change::SetValue {
+                    key: first.clone(),
+                    name: "v".to_owned(),
+                    value: RegValue::dword(1),
+                },
+                Change::DeleteKey { key: key.clone() },
+            ];
+            let preview = engine.preview("Test", changes);
+            let k = key.clone();
+            if late {
+                // Its export is saved with the whole chunk's, before the first change is made.
+                env.fake.before_op(Op::SetValue, 0, move |f| scene(f, &k));
+            } else {
+                scene(&env.fake, &k);
+            }
+            let report = engine.run(&preview, &mut yes).expect("batch runs");
+            assert_eq!(report.done, vec![1], "{what}, late: {late}: {report:?}");
+            assert_eq!(report.outcome, Outcome::Complete, "{what}, late: {late}");
+            assert!(
+                env.fake.value(&key.child("Sub"), "deep").is_some(),
+                "{what}, late: {late}"
+            );
+        }
+    }
+}
+
 #[test]
 fn remove_round_trips() {
     let env = Env::new();
@@ -227,11 +287,8 @@ fn menu_entry_round_trips() {
 fn package_removal_says_how_it_comes_back() {
     let env = Env::new();
     let mut engine = env.open();
-    for kind in [
-        PackageKind::Store,
-        PackageKind::Provisioned,
-        PackageKind::Desktop,
-    ] {
+    // A Store app is the account's own side's (tests/apps.rs).
+    for kind in [PackageKind::Provisioned, PackageKind::Desktop] {
         let package = PackageId {
             kind,
             id: format!("Vendor.App.{kind:?}"),
@@ -243,6 +300,9 @@ fn package_removal_says_how_it_comes_back() {
                 publisher: "Vendor".to_owned(),
                 version: "1.2.3".to_owned(),
                 family: (kind != PackageKind::Desktop).then(|| "Vendor.App_abc".to_owned()),
+                back: Back::Store,
+                needed: false,
+                work: None,
             },
         );
         let preview = engine.preview(
@@ -256,11 +316,7 @@ fn package_removal_says_how_it_comes_back() {
             text.contains("App Some App 1.2.3 (Vendor): remove"),
             "{text}"
         );
-        let expected = match kind {
-            PackageKind::Store => "Microsoft Store",
-            _ => "restore point",
-        };
-        assert!(text.contains(expected), "{text}");
+        assert!(text.contains("restore point"), "{text}");
         let report = engine.run(&preview, &mut yes).expect("runs");
         assert_eq!(report.outcome, Outcome::Complete);
         assert!(!env.fake.has_package(&package));
@@ -293,6 +349,9 @@ fn an_uninstaller_registered_for_the_account_is_never_run() {
                 publisher: String::new(),
                 version: String::new(),
                 family: None,
+                back: Back::Nowhere,
+                needed: false,
+                work: None,
             },
         );
         let preview = engine.preview("Apps", vec![Change::RemovePackage { package }]);
@@ -459,6 +518,9 @@ fn a_desktop_programs_id_is_read_strictly() {
         publisher: String::new(),
         version: String::new(),
         family: None,
+        back: Back::Nowhere,
+        needed: false,
+        work: None,
     };
     let preview_of = |id: &str| {
         let package = PackageId {

@@ -892,6 +892,64 @@ fn a_held_file_that_got_another_name_gets_its_rights_back() {
     }
 }
 
+/// The PC stops after the lock, with another name made meanwhile and its rights not given back:
+/// the next start does it, and deleting the held name for good leaves the other one usable. When
+/// it can't, the start after that tries again.
+#[test]
+fn a_start_gives_the_rights_back_when_a_name_was_made_during_the_lock() {
+    for refused in [false, true] {
+        let env = Env::new();
+        let files = junk(&env, 1);
+        let engine = env.open();
+        let preview = engine.preview("Test", files);
+        let (from, other) = (held(&env, 1), p(r"D:\Junk\other.tmp"));
+        let made = other.clone();
+        env.fake
+            .before_op(Op::SetSecurity, 0, move |f| f.hard_link(&from, &made));
+        // The restore point and the move, then the lock takes effect and the process dies.
+        env.fake.crash_after(2);
+        run_crashing(engine, &preview);
+        let rights = || env.fake.security(&other);
+        assert_eq!(rights().as_deref(), Some(HELD_SECURITY));
+        if refused {
+            let denied = SysError::new(ErrorKind::AccessDenied, "access denied").with_code(5);
+            // As it is settled, and as the same start tries again at its end.
+            env.fake.fail(Op::SetSecurity, 0, denied.clone());
+            env.fake.fail(Op::SetSecurity, 0, denied);
+            let (_engine, recovery) = env.reopen();
+            assert_eq!(recovery.found, vec![(1, 1, Found::Applied)]);
+            assert_eq!(rights().as_deref(), Some(HELD_SECURITY));
+        }
+        let (mut engine, _) = env.reopen();
+        assert_eq!(rights().as_deref(), Some(PLAIN_SDDL), "refused: {refused}");
+        // Settled: another start changes nothing any more.
+        drop(engine);
+        env.fake.set_security(&other, "O:BAG:BAD:P(A;;FA;;;WD)");
+        engine = env.open();
+        assert_eq!(rights().as_deref(), Some("O:BAG:BAD:P(A;;FA;;;WD)"));
+        drop(engine);
+    }
+}
+
+/// The PC stops between the move and the lock, and another name is made as the next start locks
+/// the file: its names are counted after the lock too.
+#[test]
+fn a_name_made_while_a_start_locks_the_file_keeps_its_rights() {
+    let env = Env::new();
+    let files = junk(&env, 1);
+    let engine = env.open();
+    let preview = engine.preview("Test", files);
+    env.fake.crash_before(Op::SetSecurity);
+    run_crashing(engine, &preview);
+    let (from, other) = (held(&env, 1), p(r"D:\Junk\other.tmp"));
+    let made = other.clone();
+    env.fake
+        .before_op(Op::SetSecurity, 0, move |f| f.hard_link(&from, &made));
+    let (_engine, recovery) = env.reopen();
+    assert_eq!(recovery.found, vec![(1, 1, Found::Applied)]);
+    assert_eq!(env.fake.security(&other).as_deref(), Some(PLAIN_SDDL));
+}
+
 /// Two names of one file share its rights: locking the held name would keep the owner from the
 /// other one, in a folder nobody asked to clean.
 #[test]
@@ -930,7 +988,7 @@ fn a_journal_of_an_unreleased_format_isnt_read() {
     let env = Env::new();
     let dir = env.dir();
     std::fs::create_dir_all(&dir).expect("folder");
-    for format in [1, 2] {
+    for format in [1, 2, 3] {
         let old = format!("{{\"t\":\"header\",\"format\":{format}}}\n");
         let path = dir.join(crate::journal::FILE);
         std::fs::write(&path, &old).expect("journal");

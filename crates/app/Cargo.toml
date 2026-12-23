@@ -33,6 +33,8 @@ mcl-cleaners.workspace = true
 mcl-changes.workspace = true
 # The Debloat section's Store apps and their groups (#30).
 mcl-debloat.workspace = true
+# The Registry section's rules (#20): the page's scan takes them next.
+mcl-registry.workspace = true
 mcl-ipc.workspace = true
 # The settings, kept between runs (prefs.rs, #16).
 mcl-settings.workspace = true

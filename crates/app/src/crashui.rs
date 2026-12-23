@@ -46,9 +46,9 @@ pub struct Report {
     pub signature: String,
     /// When it happened (RFC 3339, UTC).
     pub time: String,
-    /// "0.1.0 (commit)", from the report's system details.
+    /// "0.1.0 (commit), 64-bit program (x86_64)", from the report's system details.
     pub version: String,
-    /// "Windows 11 Pro 64-bit (24H2, build 26100) (x86_64)".
+    /// "Windows 11 Pro 64-bit (24H2, build 26100)".
     pub system: String,
 }
 
@@ -453,9 +453,9 @@ crash test: a panic on purpose (an example report: nothing crashed)
 2026-12-17T09:41:07.405Z ERROR main mcl_app::crash: panic: crash test: a panic on purpose at crates\\app\\src\\crash.rs:412:23 (main)
 
 -- System details --
-Mister Cleaner: {version} (not recorded)
+Mister Cleaner: {version} (not recorded), 64-bit program (x86_64)
 Installed with: Built from source (debug)
-System: Windows 11 Pro 64-bit (24H2, build 26100) (x86_64)
+System: Windows 11 Pro 64-bit (24H2, build 26100)
 Language: English
 Theme: light
 Program: ~\\MisterCleaner\\mistercleaner.exe
@@ -771,7 +771,7 @@ mod tests {
             text.push_str(&format!("  {i}: some::function & more = 100% <here>\n"));
         }
         text.push_str(
-            "-- System details --\nMister Cleaner: 0.1.0 (abc123)\nSystem: Windows 7 Professional 64-bit (build 7601) (x86_64)\n",
+            "-- System details --\nMister Cleaner: 0.1.0 (abc123), 32-bit program (x86)\nSystem: Windows 7 Professional 64-bit (build 7601)\n",
         );
         Report::parse(PathBuf::from(r"E:\data\crashes").join(name), text)
     }
@@ -781,11 +781,8 @@ mod tests {
         let r = report("2026-12-17_09-41-07-freeze.txt", 3);
         assert_eq!(r.description, "The window stopped responding");
         assert_eq!(r.signature, "freeze in mcl_app::pages::show");
-        assert_eq!(r.version, "0.1.0 (abc123)");
-        assert_eq!(
-            r.system,
-            "Windows 7 Professional 64-bit (build 7601) (x86_64)"
-        );
+        assert_eq!(r.version, "0.1.0 (abc123), 32-bit program (x86)");
+        assert_eq!(r.system, "Windows 7 Professional 64-bit (build 7601)");
         assert_eq!(r.when(), "2026-12-17 09:41 UTC");
         assert_eq!(r.file_name(), "2026-12-17_09-41-07-freeze.txt");
         // A report without those lines still opens, with nothing filled in.
@@ -808,7 +805,10 @@ mod tests {
             field(&url, "title"),
             "Crash report: freeze in mcl_app::pages::show"
         );
-        assert_eq!(field(&url, "version"), "0.1.0 (abc123)");
+        assert_eq!(
+            field(&url, "version"),
+            "0.1.0 (abc123), 32-bit program (x86)"
+        );
         assert!(field(&url, "system").starts_with("Windows 7"));
         let what = field(&url, "what");
         assert!(what.contains("The window stopped responding"), "{what}");

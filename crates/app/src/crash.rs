@@ -61,8 +61,8 @@ fn now_ms() -> u64 {
 /// Start the monitor and catch crashes, panics and freezes. Called on the window thread, once
 /// this process is the running copy and its log has started; `data` is the data folder, whose
 /// `crashes` folder the monitor writes in. `dark`: the theme the window starts with, for the
-/// report. False when crash reports are off for this run (the log says why).
-pub fn start(data: &Path, dark: bool) -> bool {
+/// report. The error is why crash reports are off for this run, for the person and the log.
+pub fn start(data: &Path, dark: bool) -> Result<(), String> {
     let _ = EPOCH.set(Instant::now());
     let _ = UI_THREAD.set(crate::win32::thread_id());
     // A crash test opens no error box of Windows' own; the monitor inherits the mode.
@@ -72,18 +72,20 @@ pub fn start(data: &Path, dark: bool) -> bool {
     // The monitor's place, made now with the data folder's own rule (it only checks it).
     let crashes = mcl_crash::report::crashes_dir(data);
     if let Err(e) = mcl_ipc::private_dir(&crashes) {
-        tracing::warn!("crash reports are off: their folder can't be made ({e})");
-        return false;
+        let why = format!("their folder can't be made ({e})");
+        tracing::warn!("crash reports are off for this run: {why}");
+        return Err(why);
     }
     let exe = match crate::win32::own::to_start() {
         Ok(exe) => exe,
         Err(why) => {
             tracing::warn!("crash reports are off for this run: {why}");
-            return false;
+            return Err(why);
         }
     };
-    let Some(reporter) = Reporter::start(&exe, data) else {
-        return false;
+    // One whose pipes didn't open is given up at once, and has no monitor any more.
+    let Some(reporter) = Reporter::start(&exe, data).filter(|r| r.monitor_pid().is_some()) else {
+        return Err("the program that writes them didn't start (the log says why)".to_owned());
     };
     reporter.session(&session(Some(dark)));
     if !crate::win32::attach_crash_handler(reporter.clone()) {
@@ -100,7 +102,7 @@ pub fn start(data: &Path, dark: bool) -> bool {
     }
     crate::win32::on_session_end(ending);
     tracing::info!("crash reports on: monitor {pid}");
-    true
+    Ok(())
 }
 
 /// The session's description for the report.

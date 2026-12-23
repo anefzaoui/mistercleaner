@@ -12,6 +12,7 @@ use crate::{
     BatchReport, Change, Config, Engine, Preview, Recovery, RegKey, RegRoot, Side, SysError, System,
 };
 
+mod apps;
 mod batch;
 mod crash;
 mod damage;
@@ -20,8 +21,10 @@ mod holding;
 mod keys;
 mod kinds;
 mod outcomes;
+mod power;
 mod progress;
 mod side;
+mod take;
 
 /// A test's world: a fake system, and a real temporary folder for the engine's own files.
 struct Env {

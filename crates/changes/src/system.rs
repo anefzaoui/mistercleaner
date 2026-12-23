@@ -105,6 +105,8 @@ pub enum ErrorKind {
     /// The target isn't the one the engine checked: another file id, a link on its path, a
     /// final path that differs (it was swapped since). Nothing was done.
     Changed,
+    /// Windows was asked and hasn't answered in time: it may still do it.
+    NoAnswer,
     /// Anything else, with its code.
     Other,
 }
@@ -175,6 +177,40 @@ pub struct FileId {
     pub id: u128,
     /// Its hard links (`nNumberOfLinks`); 1 for a folder.
     pub links: u32,
+}
+
+/// What an entry of a folder is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    File,
+    Folder,
+    /// A junction, a symbolic link or another reparse point that isn't a file kept in the cloud.
+    Link,
+}
+
+/// All that is known of a file from one handle: what the preview saw, and what must be there still
+/// when the file is taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OnDisk {
+    pub id: FileId,
+    pub kind: EntryKind,
+    pub size: u64,
+    /// When it was made, last written, and last changed in any way (its name, its rights, its
+    /// attributes: the file system's own time), 100 ns since 1601.
+    pub created: u64,
+    pub modified: u64,
+    pub changed: u64,
+    pub read_only: bool,
+    /// Kept in the cloud, with its content here or not.
+    pub cloud: bool,
+}
+
+/// How a file was taken ([`System::take_file`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taken {
+    Held,
+    /// Held, but open to those it was open to before: it could be neither locked nor put back.
+    Unlocked,
 }
 
 /// A 128-bit number as hex text in the journal (JSON numbers don't hold it exactly).
@@ -277,6 +313,11 @@ pub trait System {
     /// an export into a key that is missing, the key is exactly the export; after a retry of one
     /// that stopped partway, too, but for those two.
     fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()>;
+
+    /// Puts on the disk what was written at `key` or removed there (`RegFlushKey`, which writes the
+    /// hive the key is in; where the key is gone, on the nearest one above it). Windows does it by
+    /// itself only some seconds later, and a power cut before that takes the write back.
+    fn reg_flush(&mut self, key: &RegKey) -> SysResult<()>;
 
     // ---- Files and folders ----
 
@@ -418,6 +459,42 @@ pub trait System {
         into: FileId,
     ) -> SysResult<()>;
 
+    /// What the file system says of the entry at this path, from one handle that follows no link;
+    /// `Ok(None)` when missing, except in a synced folder, where nothing is looked at and all is
+    /// said to be in the cloud. It never fetches a file from the cloud. One without a stable
+    /// identity is [`ErrorKind::Changed`].
+    fn look(&self, path: &Path) -> SysResult<Option<OnDisk>>;
+
+    /// Moves one file to clean from `from` to `to`, with everything done through one handle:
+    ///
+    /// 1. The file is opened alone: no sharing at all, for deletion, reading and writing (neither
+    ///    is done; asking for it finds a running program and a loaded library), and never waiting
+    ///    for a program that holds a lock on it (`FILE_COMPLETE_IF_OPLOCKED`). Anyone who has it
+    ///    open is [`ErrorKind::InUse`].
+    /// 2. It must be what the preview saw in everything an [`OnDisk`] holds, at its place by its real path,
+    ///    and its rights the ones in the journal (`security`, when given). Anything else is
+    ///    [`ErrorKind::Changed`].
+    ///    Its extra streams are opened alone too, until it has moved: one that a program has open is
+    ///    [`ErrorKind::InUse`], and a list of them that can't be read is an error.
+    /// 3. It is moved into the folder of `to` as [`System::move_path`] says (`into`, no link on
+    ///    the way, nothing written over).
+    /// 4. With `lock`, it gets these rights; then its names are counted again, and one that has
+    ///    more now gets `security` back: another name's rights aren't ours to change. If the lock
+    ///    fails it goes back to its place, and if that fails too it is held [`Taken::Unlocked`].
+    ///
+    /// Nothing slow happens while the file is open: no flush, no content read, no path walked that
+    /// could be walked before.
+    #[allow(clippy::too_many_arguments)]
+    fn take_file(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        seen: &OnDisk,
+        security: Option<&str>,
+        into: FileId,
+        lock: Option<&str>,
+    ) -> SysResult<Taken>;
+
     /// Deletes a file or folder and everything in it, for good. The engine calls it only on items
     /// in its own holding area, with the identity the item was held with. Race-free, whatever
     /// another program does while it runs:
@@ -495,7 +572,17 @@ pub trait System {
     /// none is [`ErrorKind::Unsupported`]. The command line is split by `CommandLineToArgvW`
     /// rules and its program must be an absolute path that exists; it is never handed to a
     /// shell.
+    ///
+    /// A Store app that Windows hasn't said it removed in time is [`ErrorKind::NoAnswer`].
     fn remove_package(&mut self, package: &PackageId) -> SysResult<()>;
+
+    /// Whether this account has a Store app in any version, by its family name.
+    fn has_app(&self, family: &str) -> SysResult<bool>;
+
+    /// Gives this account a Store app back from the files Windows keeps
+    /// (`RegisterPackageByFamilyNameAsync`), waiting for it to finish; [`ErrorKind::NotFound`]
+    /// when it keeps none.
+    fn register_app(&mut self, family: &str) -> SysResult<()>;
 
     // ---- Restore points ----
 

@@ -884,6 +884,7 @@ pub fn page_of(f: crate::summary::Got<'_, BoardFacts>) -> Page {
         None => Page {
             id: "motherboard".into(),
             title: "Motherboard".into(),
+            note: None,
             sections: vec![
                 Section::new("Board")
                     .row(Row::missing("Model", f.why()))
@@ -1319,6 +1320,7 @@ pub fn page(f: &BoardFacts) -> Page {
     Page {
         id: "motherboard".into(),
         title: "Motherboard".into(),
+        note: None,
         sections,
     }
 }
