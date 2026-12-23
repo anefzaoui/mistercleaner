@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mcl_changes::{NamedValue, RegKey, RegRoot, RegTree, RegValue};
 
-use crate::text::{low, program_path};
+use crate::text::{low, program_paths};
 use crate::{Listed, Pc, There, Unread};
 
 /// A 64-bit Windows with nothing on it but its own folders.
@@ -18,7 +18,8 @@ pub struct FakePc {
     cut: Vec<String>,
     variables: Vec<(String, String)>,
     pub one_view: bool,
-    pub no_windows: bool,
+    /// Windows' own folder; none: it isn't known.
+    pub windows: Option<String>,
 }
 
 impl Default for FakePc {
@@ -39,7 +40,7 @@ impl Default for FakePc {
                 .map(|(n, v)| (n.to_owned(), v.to_owned()))
                 .to_vec(),
             one_view: false,
-            no_windows: false,
+            windows: Some(r"C:\Windows".to_owned()),
         };
         pc.put(r"C:\Windows\System32\rundll32.exe");
         pc.put(r"C:\Windows\SysWOW64\rundll32.exe");
@@ -62,6 +63,20 @@ impl FakePc {
     /// Nothing is known about what is at and under `path`.
     pub fn cant_look(&mut self, path: &str) {
         self.unknown.push(low(path));
+    }
+
+    /// What `%name%` stands for.
+    pub fn variable(&mut self, name: &str, value: &str) {
+        self.variables.push((name.to_owned(), value.to_owned()));
+    }
+
+    fn started(&self, command: &str, path: &str) -> There {
+        let rest = command.split_once(path).map_or("", |(_, rest)| rest);
+        if low(path).ends_with(r"\rundll32.exe") && self.at(path) == There::Here {
+            let library = rest.trim_start_matches('"').trim();
+            return self.at(library.split(',').next().unwrap_or_default());
+        }
+        self.at(path)
     }
 
     /// A key, with the keys above it.
@@ -136,7 +151,7 @@ impl Pc for FakePc {
     }
 
     fn windows(&self) -> Option<String> {
-        (!self.no_windows).then(|| r"C:\Windows".to_owned())
+        self.windows.clone()
     }
 
     fn expand(&self, text: &str) -> String {
@@ -197,15 +212,15 @@ impl Pc for FakePc {
     }
 
     fn program(&self, command: &str) -> There {
-        let Some(path) = program_path(command) else {
-            return There::Unknown;
+        let paths = program_paths(command);
+        let mut answers = paths.iter().map(|path| self.started(command, path));
+        let sure = answers.find(|there| *there != There::Missing);
+        let none = if paths.is_empty() {
+            There::Unknown
+        } else {
+            There::Missing
         };
-        let rest = command.split_once(path).map_or("", |(_, rest)| rest);
-        if low(path).ends_with(r"\rundll32.exe") && self.at(path) == There::Here {
-            let library = rest.trim_start_matches('"').trim();
-            return self.at(library.split(',').next().unwrap_or_default());
-        }
-        self.at(path)
+        sure.unwrap_or(none)
     }
 }
 
