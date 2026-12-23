@@ -620,7 +620,7 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
                     title: title.clone(),
                     changes: *changes,
                     kind: *kind,
-                    account: account.clone(),
+                    account: Some(account.clone()),
                     run: *run,
                     at_once: *at_once,
                     exclusions: exclusions.clone(),
@@ -643,19 +643,35 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
             time,
             step,
         } => {
-            if let Some(b) = batches.get_mut(batch) {
-                b.steps.insert(
-                    *seq,
-                    StepView {
-                        seq: *seq,
-                        time: *time,
-                        step: (**step).clone(),
-                        status: Status::Pending,
-                        last_error: None,
-                        unlocked: false,
-                    },
-                );
-            }
+            // The line that started its batch may be lost: what is known of it is kept.
+            let b = batches.entry(*batch).or_insert_with(|| BatchView {
+                id: *batch,
+                time: *time,
+                title: String::new(),
+                changes: 0,
+                kind: BatchKind::Other,
+                account: None,
+                run: None,
+                at_once: false,
+                exclusions: Exclusions::default(),
+                restore_point: None,
+                end: None,
+                steps: BTreeMap::new(),
+                skipped: Vec::new(),
+                left: Vec::new(),
+            });
+            b.steps.insert(
+                *seq,
+                StepView {
+                    seq: *seq,
+                    time: *time,
+                    step: (**step).clone(),
+                    status: Status::Pending,
+                    last_error: None,
+                    unlocked: false,
+                    doubtful: false,
+                },
+            );
         }
         Record::Done { batch, seq, .. } => set(batches, *batch, *seq, |s| s.status = Status::Done),
         Record::Failed {
@@ -719,11 +735,17 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
             set(batches, *batch, *seq, |s| s.status = Status::Purged)
         }
         Record::Recovered {
+            s.doubtful = false;
             batch, seq, found, ..
         } => set(batches, *batch, *seq, |s| {
             s.status = match found {
                 Found::Applied | Found::NotUndone => Status::Done,
                 Found::NotApplied => Status::Failed { partial: false },
+        Record::Damaged { .. } => {
+            for s in batches.values_mut().flat_map(|b| b.steps.values_mut()) {
+                s.doubtful = true;
+            }
+        }
                 Found::Partial => Status::Failed { partial: true },
                 Found::Undone => Status::Undone,
                 Found::Purged => Status::Purged,
