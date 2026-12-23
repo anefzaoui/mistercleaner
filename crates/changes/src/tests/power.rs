@@ -98,3 +98,21 @@ fn a_power_cut_between_the_write_and_the_flush_leaves_the_undo_to_do() {
     }
 }
 
+/// The program dies first, its next start finds the undo made; then the power goes.
+#[test]
+fn an_undo_the_next_start_settles_is_on_the_disk_before_it_says_so() {
+    for change in kinds() {
+        let env = with_key();
+        let before = env.fake.snapshot();
+        let engine = made(&env, &change);
+        env.fake.crash_before(Op::FlushKey);
+        undo_dying(engine);
+        let (engine, recovery) = env.reopen();
+        assert_eq!(recovery.found, vec![(1, 1, Found::Undone)]);
+        drop(engine);
+        env.fake.power_cut();
+        assert_eq!(status(&env.open()), Status::Undone);
+        assert_eq!(env.fake.snapshot(), before, "{change:?}");
+    }
+}
+
