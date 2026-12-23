@@ -987,11 +987,11 @@ mod tests {
         static READS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let list: read::ReadList = || {
             READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(Vec::new())
+            Ok(Found::default())
         };
         let mut st = State::from(Facts::from(read::Source {
             list,
-            size: |_, _| None,
+            size: |_, _| Size::Unknown,
         }));
         let ctx = Context::default();
         let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0));
