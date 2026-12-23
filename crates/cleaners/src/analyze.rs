@@ -661,11 +661,12 @@ impl Disk {
         fs::symlink_metadata(path).ok().map(|m| kind_of(&m))
     }
 
-    /// Whether `path` is a file, or can't be told not to be: anything but a missing one counts.
+    /// Whether `path` is a file, or can't be told not to be: anything but a folder or a missing one
+    /// counts, a link too.
     pub(crate) fn may_be_file(&mut self, path: &Path) -> bool {
         self.questions += 1;
         match fs::symlink_metadata(path) {
-            Ok(m) => matches!(kind_of(&m), Kind::File(_)),
+            Ok(m) => !matches!(kind_of(&m), Kind::Folder),
             Err(e) => !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
         }
     }
