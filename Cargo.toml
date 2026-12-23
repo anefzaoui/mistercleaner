@@ -176,6 +176,8 @@ minidump = "0.27.0"
 minidump-processor = "0.27.0"
 minidump-unwind = { version = "0.27.0", features = ["debuginfo-unwind"] }
 breakpad-symbols = "0.27.0"
+# A kept .pdb read for the places of a report (mcl-symbolicate): what `debuginfo` reads one with.
+pdb-addr2line = "0.11.2"
 # rust-minidump's symbol-supplier trait is written with it (a store read by debug id).
 async-trait = "0.1.92"
 # A release's symbols zip, unpacked into a symbol store.

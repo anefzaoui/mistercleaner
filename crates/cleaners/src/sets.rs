@@ -24,6 +24,9 @@
 //! A browser opens some databases only when a website needs them, so a file nobody has open proves
 //! nothing: a set in a browser's profile names the profile's lock file and stays while it is held
 //! (Firefox: `parent.lock`, nsProfileLock.cpp; Chromium: `lockfile`, process_singleton_win.cc).
+//! So does every other file there: in a cache one file tells where the others are (Chromium's
+//! `index` and `data_*`, net/disk_cache/blockfile/disk_format.h), and a cache nobody has open now
+//! may be opened next. A `lockfile` counts only where a Chromium browser keeps its profiles.
 //! Where that can't tell, the set stays: a program built on Chromium may never make a `lockfile`,
 //! so that none is there counts as closed only in a `User Data` folder, where Chrome's code does.
 
@@ -31,7 +34,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::rc::Rc;
 
 use crate::analyze::{self, fold_path, kind_of, under};
@@ -87,21 +90,42 @@ pub struct Set {
     /// Those of `files` that no rule listed.
     pub added: Vec<PathBuf>,
     /// The lock files of the browser it belongs to, to be looked at again right before the move.
+    /// For a cache of a program that has none, the cache's own `index`.
     pub locks: Vec<PathBuf>,
     area: Area,
 }
 
 impl Set {
-    /// Whether a file found right before the move belongs to this set. One that isn't in `files`
-    /// means that the database changed.
+    /// Whether what is found in [`folders`](Self::folders) right before the move belongs to this
+    /// set. One that isn't in `files` means that the database changed: it came later. Ask about
+    /// every file, and about a folder where the set's folder isn't searched below.
     pub fn claims(&self, path: &Path) -> bool {
         let name = folded_name(path);
         let dir = path.parent().map(fold_path).unwrap_or_default();
         match &self.area {
-            Area::Under(roots) => roots.iter().any(|r| under(&fold_path(path), r)),
+            Area::Under(roots) => {
+                let path = fold_path(path);
+                roots.iter().any(|r| under(&path, &fold_path(r)))
+            }
             Area::Level(level) => dir == *level && is_leveldb(&name),
             Area::Beside { dir: own, main } => {
-                dir == *own && (name == *main || side_of(&name).is_some_and(|(m, _)| m == main))
+                // A log beside a file that is no hive is another program's, and was no part of it.
+                let side =
+                    |(m, side)| m == main && (side == Side::Sqlite || self.kind == Kind::Hive);
+                let values = self.kind != Kind::Hive && is_values_of(&name, main);
+                dir == *own && (name == *main || values || side_of(&name).is_some_and(side))
+            }
+        }
+    }
+
+    /// The folders where a file that [`claims`](Self::claims) knows can be, and whether it can be
+    /// anywhere below too. One of them may not be there (yet).
+    pub fn folders(&self) -> Vec<(PathBuf, bool)> {
+        match &self.area {
+            Area::Under(roots) => roots.iter().map(|r| (r.clone(), true)).collect(),
+            Area::Level(_) | Area::Beside { .. } => {
+                let dir = self.files.first().and_then(|f| f.parent());
+                dir.map(|d| (d.to_path_buf(), false)).into_iter().collect()
             }
         }
     }
@@ -120,6 +144,11 @@ pub enum Kind {
     Hive,
     /// Files named like a database and its journal, which don't start like one.
     Unsure,
+    /// One file of a browser that is no database. It needs no other file, but the browser closed.
+    /// [`group`] looks only at its locks. Whether the file is a link, read-only or has to stay
+    /// (excluded, Mister Cleaner's own) isn't checked here, as it isn't for a [`Group::Single`]:
+    /// what moves it (`mcl-changes`, `Engine`) checks both alike, right before the move.
+    BrowserFile,
 }
 
 /// Why files stay.
@@ -221,14 +250,11 @@ struct Sorter<'a> {
 #[derive(Clone, Debug, Default)]
 struct Browser {
     locks: Vec<PathBuf>,
-    /// They can't tell whether it is open.
+    /// They can't tell whether it is open: all of it stays.
     unsure: bool,
-}
-
-impl Browser {
-    fn is_one(&self) -> bool {
-        self.unsure || !self.locks.is_empty()
-    }
+    /// A program built on Chromium that may have no lock file: its databases stay, and its caches
+    /// can still be asked.
+    no_lockfile: bool,
 }
 
 impl Sorter<'_> {
@@ -264,8 +290,57 @@ impl Sorter<'_> {
         }
     }
 
+    /// Files that need no other: each goes by itself, in a browser only while that is closed.
     fn single(&mut self, files: Vec<PathBuf>) {
-        self.out.extend(files.into_iter().map(Group::Single));
+        for path in files {
+            let dir = path.parent().unwrap_or(Path::new(""));
+            let Browser {
+                mut locks,
+                unsure,
+                no_lockfile,
+            } = self.browser_of(dir);
+            if no_lockfile || locks.is_empty() {
+                locks.extend(self.index_of(dir));
+            }
+            // A file isn't its own lock file: it is opened alone like every other.
+            locks.retain(|lock| fold_path(lock) != fold_path(&path));
+            let open = self.open(&locks);
+            match open.or(unsure.then_some(Why::BrowserUnknown)) {
+                Some(why) => self.stay(vec![path], why),
+                None if locks.is_empty() => self.out.push(Group::Single(path)),
+                None => {
+                    let area = Area::beside(dir, &folded_name(&path));
+                    self.out.push(Group::Set(Set {
+                        kind: Kind::BrowserFile,
+                        files: vec![path],
+                        added: Vec::new(),
+                        locks,
+                        area,
+                    }));
+                }
+            }
+        }
+    }
+
+    /// The index of the Chromium cache in `dir`, which a program holds while it uses the cache.
+    fn index_of(&mut self, dir: &Path) -> Option<PathBuf> {
+        let index = dir.join("index");
+        (self.there(&index) && self.there(&dir.join("data_0"))).then_some(index)
+    }
+
+    /// Why files with these lock files have to stay now, if they do.
+    fn open(&mut self, locks: &[PathBuf]) -> Option<Why> {
+        let mut open = None;
+        for lock in locks {
+            let contents = self.contents;
+            let held = self.locks.entry(fold_path(lock));
+            match held.or_insert_with(|| contents.lock(lock)) {
+                Lock::Free | Lock::NotThere => {}
+                Lock::Held => return Some(Why::BrowserOpen),
+                Lock::Unknown => open = Some(Why::BrowserUnknown),
+            }
+        }
+        open
     }
 
     /// Whether something of that name is there: anything but "not found" counts as there.
@@ -284,7 +359,9 @@ impl Sorter<'_> {
     fn is_lock_file(&mut self, path: &Path) -> bool {
         match folded_name(path).as_str() {
             "parent.lock" => true,
-            "lockfile" => path.parent().is_some_and(|dir| self.is_chromium(dir)),
+            "lockfile" => path
+                .parent()
+                .is_some_and(|dir| self.is_chromium(dir) || self.has_preferences(dir)),
             _ => false,
         }
     }
@@ -293,6 +370,11 @@ impl Sorter<'_> {
     /// `User Data` is the name that Chrome's own code gives it.
     fn is_chromium(&mut self, dir: &Path) -> bool {
         folded_name(dir) == "user data" || self.there(&dir.join("Local State"))
+    }
+
+    /// Whether `dir` is a Chromium profile or holds the first one, by the settings in it.
+    fn has_preferences(&mut self, dir: &Path) -> bool {
+        self.there(&dir.join("Preferences")) || self.there(&dir.join(r"Default\Preferences"))
     }
 
     /// The browser that the files of `dir` belong to, if any.
@@ -314,25 +396,70 @@ impl Sorter<'_> {
             let lock = dir.join("parent.lock");
             if self.there(&lock) {
                 browser.locks.push(lock);
-            } else if dir.parent().is_some_and(|p| folded_name(p) == "profiles") {
+            } else if dir.parent().is_some_and(|p| folded_name(p) == "profiles") && !is_account(dir)
+            {
                 // Firefox's caches: the profile's lock file is under Roaming.
                 match roaming(dir).map(|d| d.join("parent.lock")) {
                     Some(lock) if self.there(&lock) => browser.locks.push(lock),
                     _ => browser.unsure = true,
                 }
             }
+            if folded_name(dir) == "profile groups" {
+                self.firefox_profiles(dir, &mut browser);
+            }
             profile |= self.there(&dir.join("Preferences"));
             let lock = dir.join("lockfile");
             let there = self.there(&lock);
-            if there || self.is_chromium(dir) {
+            // Another program's file of that name says nothing about a browser.
+            let own = there && (profile || self.has_preferences(dir));
+            if own || self.is_chromium(dir) {
                 // Only Chrome's own code is known to make one: elsewhere its absence says nothing.
-                browser.unsure |= !there && folded_name(dir) != "user data";
+                browser.no_lockfile |= !there && folded_name(dir) != "user data";
                 browser.locks.push(lock);
                 profile = false;
             }
         }
-        browser.unsure |= profile;
+        browser.no_lockfile |= profile;
         browser
+    }
+
+    /// Firefox's `Profile Groups` lies beside `Profiles` and belongs to all of them, and to those
+    /// that `profiles.ini` names elsewhere.
+    fn firefox_profiles(&mut self, groups: &Path, browser: &mut Browser) {
+        let Some(root) = groups.parent() else { return };
+        let ini = root.join("profiles.ini");
+        if !self.there(&ini) {
+            return;
+        }
+        let profiles = root.join("Profiles");
+        let before = browser.locks.len();
+        for profile in self.read(&profiles).iter().flat_map(|p| p.values()) {
+            // One that Firefox never opened has none.
+            let lock = profile.path.join("parent.lock");
+            if self.there(&lock) {
+                browser.locks.push(lock);
+            }
+        }
+        browser.unsure |= browser.locks.len() == before;
+        let named = match self.contents.head(&ini, INI + 1) {
+            Head::Bytes(b) if b.len() <= INI => profile_folders(root, &b),
+            _ => None,
+        };
+        let Some(named) = named else {
+            browser.unsure = true;
+            return;
+        };
+        for folder in named {
+            if folder.parent().map(fold_path) == Some(fold_path(&profiles)) {
+                continue;
+            }
+            let lock = folder.join("parent.lock");
+            if self.there(&lock) {
+                browser.locks.push(lock);
+            } else {
+                browser.unsure = true;
+            }
+        }
     }
 
     /// The folders that go whole or stay whole and hold `path`: the outermost ones.
@@ -413,7 +540,7 @@ impl Sorter<'_> {
                 }
             }
         }
-        let area = Area::Under(roots.iter().map(|r| fold_path(r)).collect());
+        let area = Area::Under(roots.to_vec());
         self.finish(kind, members, listed, false, area);
     }
 
@@ -486,14 +613,19 @@ impl Sorter<'_> {
         if values_beside(folder, name) {
             return self.stay(listed, Why::FilesBeside);
         }
-        // A database is written in pages of 512 bytes and more: outside a browser's profile, where
-        // no lock file has a say, and without ESE logs beside it, other sizes needn't be opened.
-        if len == 0 || (len % 512 != 0 && !ese && !self.browser_of(dir).is_one()) {
+        // A database is written in pages of 512 bytes and more: without ESE logs beside it, other
+        // sizes needn't be opened, and a cache has thousands of them. What moves a single file
+        // looks at how it starts again ([`starts_like_a_database`]).
+        if len == 0 || (len % 512 != 0 && !ese) {
             return self.single(listed);
         }
         match self.contents.head(&entry.path, HEAD) {
             Head::Bytes(b) if b.starts_with(SQLITE) => {
-                self.sqlite(dir, folder, name, vec![entry.clone()], listed);
+                self.sqlite(dir, name, vec![entry.clone()], listed);
+            }
+            Head::Bytes(b) if b.starts_with(REGF) => {
+                let area = Area::beside(dir, name);
+                self.finish(Kind::Hive, vec![entry.clone()], listed, true, area);
             }
             Head::Bytes(b) if is_ese_head(&b) => self.stay(listed, Why::Ese),
             Head::Bytes(_) => self.single(listed),
@@ -523,7 +655,7 @@ impl Sorter<'_> {
         };
         let mut members = vec![entry];
         members.extend(sides.sqlite.iter().cloned());
-        if head.starts_with(b"regf") {
+        if head.starts_with(REGF) {
             members.extend(sides.hive);
             let area = Area::beside(dir, main);
             return self.finish(Kind::Hive, members, listed, true, area);
@@ -537,8 +669,11 @@ impl Sorter<'_> {
         if listed.is_empty() {
             return;
         }
+        if values_beside(folder, main) {
+            return self.stay(listed, Why::FilesBeside);
+        }
         if head.starts_with(SQLITE) {
-            self.sqlite(dir, folder, main, members, listed);
+            self.sqlite(dir, main, members, listed);
         } else if is_ese_head(&head) {
             self.stay(listed, Why::Ese);
         } else if sides.sqlite.is_empty() {
@@ -549,17 +684,7 @@ impl Sorter<'_> {
         }
     }
 
-    fn sqlite(
-        &mut self,
-        dir: &Path,
-        folder: &Folder,
-        main: &str,
-        members: Vec<Entry>,
-        listed: Vec<PathBuf>,
-    ) {
-        if values_beside(folder, main) {
-            return self.stay(listed, Why::FilesBeside);
-        }
+    fn sqlite(&mut self, dir: &Path, main: &str, members: Vec<Entry>, listed: Vec<PathBuf>) {
         let area = Area::beside(dir, main);
         self.finish(Kind::Sqlite, members, listed, true, area);
     }
@@ -606,26 +731,17 @@ impl Sorter<'_> {
         members.sort_by_key(|e| rank(&folded_name(&e.path)));
         let files: Vec<PathBuf> = members.into_iter().map(|e| e.path).collect();
         let dir = files.first().and_then(|f| f.parent());
-        let Browser { locks, unsure } = dir.map(|d| self.browser_of(d)).unwrap_or_default();
+        let browser = dir.map(|d| self.browser_of(d)).unwrap_or_default();
+        let unsure = browser.unsure || browser.no_lockfile;
+        let locks = browser.locks;
         // Only a browser makes these: without a lock file to ask, it may be open.
         let browsers = matches!(
             kind,
             Kind::IndexedDb | Kind::FirefoxSite | Kind::ChromiumStore
         );
-        let mut open = (unsure || (browsers && locks.is_empty())).then_some(Why::BrowserUnknown);
-        for lock in &locks {
-            let contents = self.contents;
-            let held = self.locks.entry(fold_path(lock));
-            match held.or_insert_with(|| contents.lock(lock)) {
-                Lock::Free | Lock::NotThere => {}
-                Lock::Held => {
-                    open = Some(Why::BrowserOpen);
-                    break;
-                }
-                Lock::Unknown => open = Some(Why::BrowserUnknown),
-            }
-        }
-        match open {
+        let unknown = unsure || (browsers && locks.is_empty());
+        let open = self.open(&locks);
+        match open.or(unknown.then_some(Why::BrowserUnknown)) {
             Some(why) => self.stay(listed, why),
             None => self.out.push(Group::Set(Set {
                 kind,
@@ -668,11 +784,11 @@ enum Side {
     Hive,
 }
 
-/// Where a set's files are, to know one that comes later. All folded.
+/// Where a set's files are, to know one that comes later. All folded but the first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Area {
     /// Everything in these folders.
-    Under(Vec<String>),
+    Under(Vec<PathBuf>),
     /// The files of a LevelDB database in this folder.
     Level(String),
     /// This file and those named like its own.
@@ -689,8 +805,85 @@ impl Area {
 }
 
 const SQLITE: &[u8] = b"SQLite format 3\0";
+const REGF: &[u8] = b"regf";
 /// As many first bytes as tell all of them.
-const HEAD: usize = 16;
+pub const HEAD: usize = 16;
+
+/// Whether a file that starts with these bytes, [`HEAD`] of them, is a database: SQLite, a registry
+/// hive or ESE. For what goes as a [`Group::Single`] or a [`Kind::BrowserFile`], to look again right
+/// before the move: it was none when [`group`] looked.
+pub fn starts_like_a_database(head: &[u8]) -> bool {
+    head.starts_with(SQLITE) || head.starts_with(REGF) || is_ese_head(head)
+}
+
+/// The most bytes that a `profiles.ini` is read for; Firefox's has a few hundred.
+const INI: usize = 256 * 1024;
+
+/// The profiles' folders that Firefox's `profiles.ini` in `root` names. `None`: a part of it can't
+/// be understood, or names a network path (`\\server\...`). A `..` is resolved: a lock file whose path
+/// still had one could look missing, and so free.
+/// How Firefox reads it: toolkit/profile/nsToolkitProfileService.cpp.
+fn profile_folders(root: &Path, ini: &[u8]) -> Option<Vec<PathBuf>> {
+    let text = std::str::from_utf8(ini).ok()?;
+    if text.contains('\0') {
+        return None;
+    }
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    // `Path` and `IsRelative` of each section that is a profile's.
+    let mut found: Vec<(Option<&str>, Option<&str>)> = Vec::new();
+    let mut in_profile = false;
+    for line in text
+        .split(['\r', '\n'])
+        .map(|l| l.trim_start_matches([' ', '\t']))
+    {
+        if line.starts_with('[') {
+            in_profile = line.starts_with("[Profile");
+            if in_profile {
+                found.push((None, None));
+            }
+        } else if let (true, Some(profile), Some((key, value))) =
+            (in_profile, found.last_mut(), line.split_once('='))
+        {
+            match key {
+                "Path" => profile.0 = Some(value),
+                "IsRelative" => profile.1 = Some(value),
+                _ => {}
+            }
+        }
+    }
+    let mut folders = Vec::new();
+    for (path, relative) in found {
+        let path = PathBuf::from(path?.replace('/', "\\"));
+        let on_a_drive = matches!(
+            path.components().next(),
+            Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_))
+        );
+        let path = match relative? {
+            "1" if !path.has_root() && !on_a_drive => root.join(path),
+            "0" if path.is_absolute() && on_a_drive => path,
+            _ => return None,
+        };
+        folders.push(without_dots(&path)?);
+    }
+    Some(folders)
+}
+
+/// The same place without `.` and `..`, by its parts. `None`: it leads out of its drive.
+fn without_dots(path: &Path) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    return None;
+                }
+            }
+            part => out.push(part),
+        }
+    }
+    Some(out)
+}
 
 fn is_ese_head(head: &[u8]) -> bool {
     head.get(4..8) == Some(&0x89ab_cdef_u32.to_le_bytes())
@@ -700,10 +893,24 @@ fn folded_name(path: &Path) -> String {
     fold_path(Path::new(path.file_name().unwrap_or_default()))
 }
 
+/// Whether `name` is the folder of the large values of the database `main`.
+fn is_values_of(name: &str, main: &str) -> bool {
+    let stem = main.strip_suffix(".sqlite");
+    stem.is_some() && name.strip_suffix(".files") == stem
+}
+
 /// Firefox keeps the large values of `1.sqlite` in the folder `1.files` beside it.
 fn values_beside(folder: &Folder, name: &str) -> bool {
     name.strip_suffix(".sqlite")
         .is_some_and(|stem| folder.contains_key(&format!("{stem}.files")))
+}
+
+/// An account's own folder, which a PC can keep in a folder named `Profiles` as Firefox does with
+/// its own. Only what is surely there counts: in doubt it is a browser's.
+fn is_account(dir: &Path) -> bool {
+    ["AppData", "NTUSER.DAT"]
+        .iter()
+        .any(|n| fs::symlink_metadata(dir.join(n)).is_ok())
 }
 
 /// The same folder under `Roaming` instead of `Local`.

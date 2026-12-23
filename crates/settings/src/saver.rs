@@ -33,7 +33,8 @@ impl Shared {
                 Some(d) => {
                     let left = d.saturating_duration_since(Instant::now());
                     if left.is_zero() {
-                        s.hurry = false;
+                        // What waits is still written as soon as the disk lets it.
+                        s.hurry = s.waiting.is_some();
                         return false;
                     }
                     self.cv
@@ -71,7 +72,7 @@ struct State {
     first_change: Option<Instant>,
     last_change: Option<Instant>,
     writing: bool,
-    /// Write what is waiting now ([`Saver::flush`]).
+    /// Write what is waiting now ([`Saver::flush`]), also when nobody waits for it any more.
     hurry: bool,
     /// The store is going: write what is waiting, then end.
     stop: bool,
@@ -259,6 +260,7 @@ fn run(shared: &Shared, p: &std::path::Path, mut disk: Disk, timing: Timing) {
             continue;
         };
         s.first_change = None;
+        s.hurry = false;
         s.writing = true;
         drop(s);
         let r = file::write(p, &bytes, &mut disk);

@@ -877,3 +877,26 @@ fn a_change_hands_over_at_once_while_the_disk_holds_its_writes() {
     assert_eq!(section_in(&p), n(49));
     assert!(s.writes() <= 2, "{}", s.writes());
 }
+
+/// Windows' question before the session's end can't wait for a slow disk: what it asked to be
+/// written is written all the same, without the wait for changes to settle.
+#[test]
+fn a_last_call_out_of_time_still_has_the_change_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join(Settings::FILE);
+    let never = Duration::from_secs(3600);
+    let timing = Timing {
+        settle: never,
+        longest: never,
+    };
+    let mut s: Store<Settings> = Store::open_timed(dir.path(), timing);
+    s.edit(|s| s.last_section = n(1)).unwrap();
+    assert!(!s.last_call().save(Duration::ZERO), "no time to wait");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    assert!(s.saver.wait_until_idle(deadline), "never written");
+    assert_eq!(section_in(&p), n(1));
+    // Only that one: the next change settles again.
+    s.edit(|s| s.last_section = n(2)).unwrap();
+    let soon = Instant::now() + Duration::from_millis(200);
+    assert!(!s.saver.wait_until_idle(soon), "written at once");
+}
