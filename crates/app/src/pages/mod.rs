@@ -45,6 +45,8 @@ pub struct PageState {
     pub custom_results: ListState,
     /// Whether Custom Clean's development switches were read (its first frame).
     pub custom_started: bool,
+    /// The rows a development switch ticks, once the list has them.
+    pub custom_tick: Vec<usize>,
     /// The Windows and Applications tabs' lists: scroll and selection (the first row selected
     /// when the page opens, as the reference).
     pub custom_lists: [ListState; 2],
@@ -78,6 +80,7 @@ impl Default for PageState {
             custom: crate::cleaning::Custom::default(),
             custom_results: ListState::default(),
             custom_started: false,
+            custom_tick: Vec::new(),
             custom_lists: std::array::from_fn(|_| ListState::first_selected()),
             registry: registry::REGISTRY.iter().map(|_| true).collect(),
             registry_list: ListState::first_selected(),
