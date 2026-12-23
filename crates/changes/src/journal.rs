@@ -379,7 +379,17 @@ pub(crate) struct Journal {
     path: std::path::PathBuf,
     /// The number of the next line.
     next: u64,
+    /// What a cut write left at its end, until [`Journal::take_off_cut`].
+    cut: Option<Cut>,
     _lock: File,
+}
+
+/// The end of a journal that a write was cut in.
+struct Cut {
+    bytes: Vec<u8>,
+    /// The journal's length without it, and the number of its line.
+    good_len: u64,
+    line: usize,
 }
 
 /// What a damaged journal was opened without.
@@ -421,17 +431,16 @@ impl Journal {
         if let Some(&line) = read.bad.first() {
             return Err(JournalError::Corrupt { line });
         }
-        if !read.cut.is_empty() {
-            keep(dir, "journal.cut-", ".txt", &read.cut)?;
-            let f = OpenOptions::new().write(true).open(&path)?;
-            f.set_len(read.good_len)?;
-            f.sync_all()?;
-        }
         let file = OpenOptions::new().create(true).append(true).open(&path)?;
         let mut journal = Journal {
             file,
             path,
             next: read.good + 1,
+            cut: (!read.cut.is_empty()).then_some(Cut {
+                bytes: read.cut,
+                good_len: read.good_len,
+                line: read.good as usize + 1,
+            }),
             _lock: lock,
         };
         if read.good == 0 {
@@ -440,6 +449,41 @@ impl Journal {
             each(header);
         }
         Ok(journal)
+    }
+
+    /// The line that ends in zeros, if the journal does: a write that never arrived, or, when
+    /// something is held that no line tells of, lines that were lost.
+    pub(crate) fn zeros_at(&self) -> Option<usize> {
+        let cut = self.cut.as_ref()?;
+        cut.bytes.contains(&0).then_some(cut.line)
+    }
+
+    /// Whether a damaged journal is kept beside this one ([`set_aside`]), or it can't be told.
+    pub(crate) fn has_one_aside(&self) -> bool {
+        let Some(Ok(entries)) = self.path.parent().map(fs::read_dir) else {
+            return true;
+        };
+        entries.into_iter().any(|e| {
+            e.map_or(true, |e| {
+                let name = e.file_name();
+                name.to_string_lossy().starts_with("journal.damaged-")
+            })
+        })
+    }
+
+    /// Takes off what a cut write left at the end, saved beside the journal first. Before anything is
+    /// written.
+    pub(crate) fn take_off_cut(&mut self) -> io::Result<()> {
+        let Some(cut) = &self.cut else {
+            return Ok(());
+        };
+        let dir = self.path.parent().unwrap_or(Path::new(""));
+        keep(dir, "journal.cut-", ".txt", &cut.bytes)?;
+        let f = OpenOptions::new().write(true).open(&self.path)?;
+        f.set_len(cut.good_len)?;
+        f.sync_all()?;
+        self.cut = None;
+        Ok(())
     }
 
     /// [`Journal::open`] for one that is damaged: from its good lines, the damaged file kept
@@ -474,6 +518,7 @@ impl Journal {
             file: OpenOptions::new().append(true).open(&path)?,
             path,
             next: 1,
+            cut: None,
             _lock: lock,
         };
         journal.rewrite(&records)?;
