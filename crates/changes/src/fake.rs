@@ -1233,7 +1233,7 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree, new: bool) -> SysResult<()> {
         if let Err(f) = self.check(Op::ImportKey) {
             if f.partway {
                 self.ensure_key(key);
@@ -1242,6 +1242,9 @@ impl System for FakeSystem {
                 }
             }
             return Err(f.error);
+        }
+        if new && self.key_exists(key) {
+            return Err(SysError::new(ErrorKind::AlreadyExists, "the key is there"));
         }
         /// Each key opened (or made) as the contract says: a link key on its way is refused.
         fn put(fake: &FakeSystem, key: &RegKey, tree: &RegTree) -> SysResult<()> {
@@ -1483,9 +1486,18 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
+    fn write_back(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        empty: bool,
+    ) -> SysResult<()> {
         self.check(Op::WriteBack).map_err(|f| f.error)?;
         verify(self, to, expected, true)?;
+        if empty && self.path_info(to)?.is_none_or(|i| i.size != 0) {
+            return Err(SysError::new(ErrorKind::Changed, "written since"));
+        }
         let (f, t) = (self.key(from), self.key(to));
         {
             let mut st = self.state.borrow_mut();

@@ -387,7 +387,7 @@ fn sample_tree(sys: &mut Win32System, key: &RegKey) {
         class: None,
         volatile: false,
     };
-    sys.reg_import_key(key, &tree).unwrap();
+    sys.reg_import_key(key, &tree, false).unwrap();
 }
 
 #[test]
@@ -410,7 +410,7 @@ fn a_key_exported_removed_and_imported_comes_back_exactly() {
     sys.reg_delete_key(&made).unwrap();
     assert_eq!(sys.reg_key(&made).unwrap(), None);
     assert_eq!(sys.reg_export_key(&made).unwrap(), None);
-    sys.reg_import_key(&made, &before).unwrap();
+    sys.reg_import_key(&made, &before, false).unwrap();
     let after = sys.reg_export_key(&made).unwrap().expect("imported");
     assert_eq!(after, before);
 }
@@ -425,7 +425,7 @@ fn an_import_leaves_what_isnt_in_the_tree() {
     sys.reg_set_value(&made, "extra", &value(4, &[0; 4]))
         .unwrap();
     sys.reg_set_value(&made, "top", &value(4, &[1; 4])).unwrap();
-    sys.reg_import_key(&made, &tree).unwrap();
+    sys.reg_import_key(&made, &tree, false).unwrap();
     assert_eq!(
         sys.reg_value(&made, "extra").unwrap(),
         Some(value(4, &[0; 4]))
@@ -463,12 +463,20 @@ fn keys_an_earlier_import_left_get_the_trees_security() {
     // What the first try left: both keys, with the security they inherit here.
     sys.reg_set_value(&left.child("sub"), "x", &value(4, &[0; 4]))
         .unwrap();
-    sys.reg_import_key(&left, &tree).unwrap();
+    sys.reg_import_key(&left, &tree, false).unwrap();
     let got = sys.reg_export_key(&left).unwrap().unwrap();
     assert_eq!(got.security, Some(as_windows_writes(&own("WD"))));
     assert_eq!(got.subkeys[0].security, Some(as_windows_writes(&own("BU"))));
+    // One that has to be new isn't written into.
+    let other = RegTree {
+        values: Vec::new(),
+        ..tree.clone()
+    };
+    let there = sys.reg_import_key(&left, &other, true);
+    assert_eq!(kind(there), ErrorKind::AlreadyExists);
+    assert_eq!(sys.reg_export_key(&left).unwrap().unwrap(), got);
     // Imported again: nothing differs, nothing is set.
-    sys.reg_import_key(&left, &tree).unwrap();
+    sys.reg_import_key(&left, &tree, false).unwrap();
     assert_eq!(sys.reg_export_key(&left).unwrap().unwrap(), got);
 }
 
@@ -973,7 +981,19 @@ fn a_truncation_round_trips_through_its_copy() {
     assert_eq!(std::fs::metadata(&f).unwrap().len(), 0);
     assert_eq!(id_of(&sys, &f), id);
     std::thread::sleep(std::time::Duration::from_millis(20));
-    sys.write_back(&copy, &f, id).unwrap();
+    // Written again, or open in a program that may write: it stays as that program has it.
+    std::fs::write(&f, b"new").unwrap();
+    let since = sys.write_back(&copy, &f, id, true);
+    assert_eq!(kind(since), ErrorKind::Changed);
+    let theirs = std::fs::OpenOptions::new().append(true).open(&f).unwrap();
+    let open = sys.write_back(&copy, &f, id, false);
+    assert_eq!(kind(open), ErrorKind::InUse);
+    assert_eq!(std::fs::read(&f).unwrap(), b"new");
+    // A log is emptied under the program that has it open.
+    let now = sys.path_info(&f).unwrap().unwrap();
+    sys.truncate_file(&f, id, &now).unwrap();
+    drop(theirs);
+    sys.write_back(&copy, &f, id, true).unwrap();
     assert_eq!(std::fs::read(&f).unwrap(), b"a long log");
     assert_eq!(id_of(&sys, &f), id);
     assert_eq!(sddl(&sys, &f), rule);
@@ -1013,7 +1033,10 @@ fn a_file_with_another_hard_link_is_never_emptied() {
     assert_eq!(std::fs::read(&f).unwrap(), b"shared");
     let copy = s.path().join("copy");
     std::fs::write(&copy, b"other").unwrap();
-    assert_eq!(kind(sys.write_back(&copy, &f, id)), ErrorKind::Changed);
+    assert_eq!(
+        kind(sys.write_back(&copy, &f, id, false)),
+        ErrorKind::Changed
+    );
     assert_eq!(std::fs::read(&f).unwrap(), b"shared");
 }
 
@@ -1686,9 +1709,9 @@ impl System for Probe {
         self.before("reg_delete_key", Path::new(&key.path));
         self.sys.reg_delete_key(key)
     }
-    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree, new: bool) -> SysResult<()> {
         self.before("reg_import_key", Path::new(&key.path));
-        self.sys.reg_import_key(key, tree)
+        self.sys.reg_import_key(key, tree, new)
     }
     fn reg_flush(&mut self, key: &RegKey) -> SysResult<()> {
         self.before("reg_flush", Path::new(&key.path));
@@ -1787,9 +1810,15 @@ impl System for Probe {
         self.before("truncate_file", path);
         self.sys.truncate_file(path, expected, copied)
     }
-    fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
+    fn write_back(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        empty: bool,
+    ) -> SysResult<()> {
         self.before("write_back", to);
-        self.sys.write_back(from, to, expected)
+        self.sys.write_back(from, to, expected, empty)
     }
     fn service_start(&self, service: &str) -> SysResult<Option<StartType>> {
         self.sys.service_start(service)

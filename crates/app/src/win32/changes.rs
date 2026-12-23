@@ -3360,7 +3360,7 @@ impl System for Win32System {
         delete_key_tree(&h, view_flag(key.view))
     }
 
-    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree, must_make: bool) -> SysResult<()> {
         let sd = tree
             .security
             .as_deref()
@@ -3373,6 +3373,10 @@ impl System for Win32System {
             sd: sd.as_ref(),
         };
         let (h, made) = create_key(key, IMPORT_RIGHTS, &new)?;
+        if must_make && !made {
+            let why = "a key was made there since";
+            return Err(SysError::new(ErrorKind::AlreadyExists, why));
+        }
         let reopen = |access: u32| open_key(key, access)?.ok_or_else(|| changed("the key is gone"));
         import_tree(&h, made, tree, view_flag(key.view), &reopen)
     }
@@ -3635,14 +3639,23 @@ impl System for Win32System {
             .map_err(|e| io_error(&e, "it couldn't be emptied"))
     }
 
-    fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
+    fn write_back(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        empty: bool,
+    ) -> SysResult<()> {
         let (from, to) = (Parts::of(from)?, Parts::of(to)?);
         let copy = reach_file(&from, &READING_DATA)?;
         plain_file(&copy)?;
         let kept = by_handle(&copy)?;
-        let h = reach_file(&to, &WRITING_DATA)?;
-        verify(&h, &to, expected, true)?;
+        let h = reach_file(&to, &WRITING_ALONE)?;
+        let now = verify(&h, &to, expected, true)?;
         plain_file(&h)?;
+        if empty && path_info_of(&now).size != 0 {
+            return Err(changed("written since it was emptied"));
+        }
         copy_content(&copy, &h)?;
         set_basic(
             &h,

@@ -2901,7 +2901,7 @@ impl<S: System> Engine<S> {
             Change::DeleteKey { .. } => Some(self.export((batch, seq), step)?),
             _ => None,
         };
-        Ok(UndoPlan::Revert(Box::new(step.clone()), tree))
+        Ok(UndoPlan::Revert(Box::new(step.clone()), tree, force))
     }
 
     /// Undoes changes of one batch, in the order given (at most [`CHUNK`]): their undo intents
@@ -2961,29 +2961,34 @@ impl<S: System> Engine<S> {
                 let mut partial = false;
                 let result = match plan {
                     UndoPlan::AlreadyBefore => Ok(()),
-                    UndoPlan::Revert(step, tree) => {
+                    UndoPlan::Revert(step, tree, over) => {
                         let guard = &guards[&batch];
                         // Right before it: the same checks as before the change itself, so an
                         // undo never writes through a link made since, outside its root, or
                         // into Mister Cleaner's own or the batch's excluded files.
                         match self.check(&step.change, guard, &mut IdCache::default()) {
                             Err(r) => Err(UndoError::Refused(r)),
+                            // Up to a whole chunk was undone since its place was looked at.
                             Ok(checked) => {
-                                let at = (batch, seq);
-                                let r = self.revert(at, &step, tree.as_ref(), &checked);
-                                if r.is_err() && self.moved(at, &step).is_some() {
-                                    // Still held, whole: it stands, locked down again.
-                                    after.extend(self.lock_again(at, &step));
-                                } else {
-                                    // Did it put part back before failing?
-                                    // An app is back or it isn't: its removal stands.
-                                    partial = r.is_err()
-                                        && !step.change.removes_app()
-                                        && !matches!(self.seen(at, &step), Ok(Seen::New));
-                                }
-                                r.map_err(match step.change.undo(&step.old) {
-                                    Undo::Try => UndoError::NotBack,
-                                    _ => UndoError::System,
+                                self.free_to_undo((batch, seq), &step, over).and_then(|()| {
+                                    let at = (batch, seq);
+                                    let r = self.revert(at, &step, tree.as_ref(), &checked, over);
+                                    if !over && found_taken(&step.change, &r) {
+                                        // Nothing was written: it stands as it was made.
+                                    } else if r.is_err() && self.moved(at, &step).is_some() {
+                                        // Still held, whole: it stands, locked down again.
+                                        after.extend(self.lock_again(at, &step));
+                                    } else {
+                                        // Did it put part back before failing?
+                                        // An app is back or it isn't: its removal stands.
+                                        partial = r.is_err()
+                                            && !step.change.removes_app()
+                                            && !matches!(self.seen(at, &step), Ok(Seen::New));
+                                    }
+                                    r.map_err(match step.change.undo(&step.old) {
+                                        Undo::Try => UndoError::NotBack,
+                                        _ => UndoError::System,
+                                    })
                                 })
                             }
                         }
@@ -3067,14 +3072,29 @@ impl<S: System> Engine<S> {
         }
     }
 
+    /// Looks at a change's place again right before its undo writes there: what another program made
+    /// since is left, unless the person said that it may go (`over`).
+    fn free_to_undo(&self, at: Pos, step: &Step, over: bool) -> Result<(), UndoError> {
+        // An app's undo asks Windows itself.
+        if over || step.change.removes_app() {
+            return Ok(());
+        }
+        match self.seen(at, step).map_err(UndoError::System)? {
+            Seen::Neither(now) => Err(UndoError::Drifted(now)),
+            Seen::New | Seen::Old => Ok(()),
+        }
+    }
+
     /// Writes a step's old state back. `checked` is what the check right before it read: a
-    /// file or folder goes back only into the folder it saw.
+    /// file or folder goes back only into the folder it saw. Without `over`, a key or a file's
+    /// content that is there by then isn't written over: the same call says so.
     fn revert(
         &mut self,
         at: Pos,
         step: &Step,
         tree: Option<&RegTree>,
         checked: &Checked,
+        over: bool,
     ) -> SysResult<()> {
         let old_value = match &step.old {
             State::Value(v) => v.clone(),
@@ -3089,7 +3109,10 @@ impl<S: System> Engine<S> {
                 self.revert_value(&key, &name, old_value.as_ref(), &step.created_keys)
             }
             Change::DeleteKey { key } => match tree {
-                Some(tree) => self.sys.reg_import_key(&real(&self.hives, key)?, tree),
+                Some(tree) => {
+                    let key = real(&self.hives, key)?;
+                    self.sys.reg_import_key(&key, tree, !over)
+                }
                 None => Err(SysError::new(ErrorKind::NotFound, "the key's export")),
             },
             Change::Clean { path, .. }
@@ -3112,7 +3135,8 @@ impl<S: System> Engine<S> {
             Change::Truncate { path, .. } => {
                 let copy = self.held_or_err(at, step)?;
                 // The file the change emptied, and no other.
-                self.sys.write_back(&copy, path, expect_id(step.id)?)?;
+                let id = expect_id(step.id)?;
+                self.sys.write_back(&copy, path, id, !over)?;
                 // The copy isn't needed any more; a purge removes it if this fails.
                 let _ = delete_copy(&mut self.sys, &copy);
                 Ok(())
@@ -3908,8 +3932,19 @@ fn tree_complete(tree: &RegTree) -> bool {
 enum UndoPlan {
     /// The target is already as before the change.
     AlreadyBefore,
-    /// Write the old state back (with the key's export for a key removal).
-    Revert(Box<Step>, Option<RegTree>),
+    /// Write the old state back (with the key's export for a key removal); with `true`, over
+    /// whatever is there.
+    Revert(Box<Step>, Option<RegTree>, bool),
+}
+
+/// Whether an undo that wasn't to write over anything found its place taken, and wrote nothing.
+fn found_taken(change: &Change, undone: &SysResult<()>) -> bool {
+    let Err(e) = undone else { return false };
+    match change {
+        Change::DeleteKey { .. } => e.kind == ErrorKind::AlreadyExists,
+        Change::Truncate { .. } => matches!(e.kind, ErrorKind::Changed | ErrorKind::InUse),
+        _ => false,
+    }
 }
 
 /// The real key the system is handed ([`Hives::real`]); a merged view has none (and was
