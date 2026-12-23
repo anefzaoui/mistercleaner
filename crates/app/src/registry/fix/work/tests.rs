@@ -721,7 +721,6 @@ fn an_entry_behind_the_link_to_the_accounts_classes_goes_and_comes_back() {
     let w = World::new();
     let ending = hkcu(r"Software\Classes\.boat");
     w.fake.put_value(&ending, "", RegValue::sz("Boat.Drawing"));
-    w.fake.ensure_key(&ending.child("Parts"));
     let before = w.fake.snapshot();
     let order = w.order(&[Check::FileExtensions]);
     assert_eq!(order.entries().len(), 1);
