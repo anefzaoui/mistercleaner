@@ -1120,7 +1120,11 @@ impl<S: System> Engine<S> {
         let mut targets = TargetIndex::default();
         // The same places by file identity: two spellings of one (a short 8.3 name) overlap too.
         let mut same_place = IdIndex::default();
+        let mut _kept = self.sys.keep_folders();
         for (i, change) in changes.into_iter().enumerate() {
+            if i > 0 && i % CHUNK == 0 {
+                _kept = self.sys.keep_folders();
+            }
             let seq = i as u32 + 1;
             if room == 0 && change.path().is_some() {
                 rest += 1;
@@ -1638,6 +1642,7 @@ impl<S: System> Engine<S> {
             //    is made. The preview refused overlapping changes, so none affects another's
             //    state, except what empties a folder: its removal compares only "a folder is
             //    there" here and checks that it is empty when it is made.
+            let kept = self.sys.keep_folders();
             let before_chunk = report.done.len();
             let mut before = Vec::new();
             let mut steps = Vec::new();
@@ -1838,6 +1843,8 @@ impl<S: System> Engine<S> {
                     }
                 }
             }
+            // Before anything else is written, and before what was taken is deleted for good.
+            drop(kept);
             // A key gone from the disk before "done" is on it: a power cut leaves no half of it that
             // an undo takes for another program's change.
             for &seq in &report.done[before_chunk..] {
@@ -2915,6 +2922,7 @@ impl<S: System> Engine<S> {
         standing: &mut TargetIndex,
         report: &mut UndoReport,
     ) {
+        let kept = self.sys.keep_folders();
         // The chunk's own changes are undone together, last first: none blocks another.
         let targets: Vec<Option<crate::model::Target>> = chunk
             .iter()
@@ -3016,6 +3024,7 @@ impl<S: System> Engine<S> {
                     }
                 }
             }
+            drop(kept);
             // On the disk before "undone" is, also what was found as it was before: a power cut
             // would take it back, and no later undo or purge would know. All after the last write,
             // since one flush writes every key of a hive.
