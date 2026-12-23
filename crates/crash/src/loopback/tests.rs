@@ -33,11 +33,11 @@ impl Handler for Record {
         let path = self.1.join(format!("test-{n}.dmp"));
         Ok((File::create(&path)?, path))
     }
-    fn on_minidump_created(&self, result: Result<(File, PathBuf), String>) -> LoopAction {
+    fn on_minidump_created(&self, result: Result<(File, PathBuf), NoDump>) -> LoopAction {
         let mut h = self.0.lock().unwrap();
         match result {
             Ok(_) => h.dumps += 1,
-            Err(e) => h.failed.push(e),
+            Err(e) => h.failed.push(e.to_string()),
         }
         LoopAction::Continue
     }
@@ -791,4 +791,104 @@ fn only_the_app_changing_is_a_reason_to_try_again() {
         assert!(!transient(&code(not)), "{not:#x}");
     }
     assert!(!transient(&io::Error::other("no code")));
+}
+
+/// A monitor's side that hangs on each message until the test lets it go on.
+struct Hangs(Mutex<mpsc::Receiver<()>>);
+
+impl Handler for Hangs {
+    fn create_minidump_file(&self) -> io::Result<(File, PathBuf)> {
+        Err(io::Error::other("no dumps are written here"))
+    }
+    fn on_minidump_created(&self, _: Result<(File, PathBuf), NoDump>) -> LoopAction {
+        LoopAction::Continue
+    }
+    fn on_message(&self, _: u32, _: Vec<u8>) {
+        let _ = self.0.lock().unwrap().recv();
+    }
+}
+
+/// A connection to a monitor that hangs on each message, and what lets it go on.
+fn hanging() -> (Client, mpsc::Sender<()>) {
+    let key = new_key().unwrap();
+    let (go, held) = mpsc::channel();
+    let (told, port) = mpsc::channel();
+    std::thread::spawn(move || {
+        serve(
+            key,
+            std::process::id(),
+            None,
+            Box::new(Hangs(Mutex::new(held))),
+            move |p| told.send(p).map_err(io::Error::other),
+        )
+    });
+    let port = port.recv_timeout(Duration::from_secs(30)).unwrap();
+    (Client::connect(port, &key).unwrap(), go)
+}
+
+const BRIEF: Duration = Duration::from_millis(300);
+
+/// The answer of a ping that was given up comes late: it is no later ping's (what was sent since
+/// isn't read yet), nor a dump's, which would end a crashed app before its dump is written.
+#[test]
+fn a_late_answer_is_taken_for_no_other() {
+    let (client, go) = hanging();
+    client.send_message(1, b"").unwrap();
+    assert!(client.ping_for(BRIEF).is_err(), "answered while it hangs");
+    // Told of the session's end meanwhile, it isn't waited for again: no other ping is sent.
+    assert!(client.owes());
+    assert!(client.tell_at_session_end(3, b"").is_err());
+    assert_eq!(client.pings.load(Ordering::Acquire), 1);
+    // The first ping's answer comes now, and the monitor hangs on the next message.
+    client.send_message(2, b"").unwrap();
+    go.send(()).unwrap();
+    assert!(
+        client.ping_for(BRIEF).is_err(),
+        "an earlier ping's answer was taken for this one's"
+    );
+    go.send(()).unwrap();
+    go.send(()).unwrap();
+    // Another process's dump is refused, and answered: after both late answers.
+    client.request_dump(&context(0)).unwrap();
+    client.ping().unwrap();
+    assert!(!client.owes());
+}
+
+/// An answer that never comes to the ping that asked for it (it was lost, or another thread that waits
+/// read it) costs that ping only: the next one's is still known for its own.
+#[test]
+fn a_lost_answer_costs_no_later_ping() {
+    let (client, go) = hanging();
+    client.send_message(1, b"").unwrap();
+    assert!(client.ping_for(BRIEF).is_err(), "answered while it hangs");
+    go.send(()).unwrap();
+    let mut lost = [0u8; 8];
+    let mut stream = &client.stream;
+    stream.set_read_timeout(None).unwrap();
+    stream.read_exact(&mut lost).unwrap();
+    assert_eq!(lost[..4], PONG.to_ne_bytes());
+    for _ in 0..2 {
+        client.ping_for(Duration::from_secs(5)).unwrap();
+    }
+}
+
+/// Two threads that wait at once each get their own answer, whichever of them reads it: one waits for
+/// a ping's, the other for a dump's.
+#[test]
+fn threads_that_wait_at_once_each_get_their_answer() {
+    const WITHIN: Duration = Duration::from_secs(20);
+    let (mut client, go) = hanging();
+    client.dump_within = WITHIN;
+    for _ in 0..20 {
+        client.send_message(1, b"").unwrap();
+        std::thread::scope(|s| {
+            let ping = s.spawn(|| client.ping_for(WITHIN));
+            let dump = s.spawn(|| client.request_dump(&context(0)));
+            // Both wait by now, or will: either way the answers come one after the other.
+            std::thread::sleep(Duration::from_millis(20));
+            go.send(()).unwrap();
+            ping.join().unwrap().unwrap();
+            dump.join().unwrap().unwrap();
+        });
+    }
 }

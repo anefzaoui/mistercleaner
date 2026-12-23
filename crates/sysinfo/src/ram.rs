@@ -630,6 +630,7 @@ pub fn page(f: Got<'_, RamFacts>, now: Option<&Live>) -> Page {
     Page {
         id: "ram".into(),
         title: "RAM".into(),
+        note: None,
         sections,
     }
 }

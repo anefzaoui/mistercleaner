@@ -497,18 +497,62 @@ pub fn set_folder_maker(make: FolderMaker) -> bool {
 
 /// Why a folder wasn't taken ([`take_dir`]), in words for the log; `busy` when it was only because
 /// another program had it open without sharing it (Windows' sharing violation), which passes once
-/// that program lets go of it (#84).
+/// that program lets go of it (#84). `cause`: which reason it is, for a text a person reads (`why`
+/// can hold Windows' own words, in the language of the computer).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refused {
     pub why: String,
     pub busy: bool,
+    pub cause: Cause,
+}
+
+/// The reasons a folder isn't taken ([`Refused::cause`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause {
+    /// It is a link, or is reached through one, that an administrator doesn't keep.
+    Link,
+    /// It is reached through a link that can't be followed, or through too many.
+    LinkNotFollowed,
+    /// A folder on the way was changed while it was walked.
+    Changed,
+    /// A file is where it, or a folder above it, should be.
+    NotAFolder,
+    /// Its owner isn't the Administrators or the system.
+    Owner,
+    /// Programs that aren't elevated can change it.
+    Rights,
+    /// It, or a folder above it, is open in another program that doesn't share it.
+    Busy,
+    /// It can't be opened, or a folder above it can't.
+    NotReached,
+    /// What it is, or who can change it, can't be told.
+    NotChecked,
+    /// It isn't there and can't be made.
+    NotMade,
+    /// Its path isn't one to use (not a full one, `..` in it).
+    Path,
+    /// None of these is known.
+    Other,
+}
+
+impl Refused {
+    /// Refused for `cause`: `why`, in words for the log.
+    pub fn new(cause: Cause, why: impl Into<String>) -> Refused {
+        Refused {
+            why: why.into(),
+            busy: cause == Cause::Busy,
+            cause,
+        }
+    }
 }
 
 impl From<String> for Refused {
     fn from(why: String) -> Refused {
-        Refused { why, busy: false }
+        Refused::new(Cause::Other, why)
     }
 }
+
+impl std::error::Error for Refused {}
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -543,8 +587,8 @@ pub fn take_dir(dir: &Path) -> Result<PathBuf, String> {
     take(dir).map_err(|refused| refused.why)
 }
 
-/// [`take_dir`], saying whether a refusal was only because the folder was busy ([`Refused`]).
-fn take(dir: &Path) -> Result<PathBuf, Refused> {
+/// [`take_dir`], saying which reason a refusal has, and whether it passes ([`Refused`]).
+pub fn take(dir: &Path) -> Result<PathBuf, Refused> {
     trust::trusted(dir)?;
     let Some(hold) = HOLD.get() else {
         return Ok(dir.to_owned());
@@ -565,7 +609,10 @@ pub fn private_dir(dir: &Path) -> std::io::Result<()> {
     let not_a_folder = || {
         std::io::Error::new(
             std::io::ErrorKind::NotADirectory,
-            format!("{} is not a folder", dir.display()),
+            Refused::new(
+                Cause::NotAFolder,
+                format!("{} is not a folder", dir.display()),
+            ),
         )
     };
     trusted()?;

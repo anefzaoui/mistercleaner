@@ -81,7 +81,7 @@ mark on the item; it doesn't decide the page.
 | Kind | How it behaves |
 |---|---|
 | Switch | Its own switch, which shows the current state and has an exact undo |
-| Remove | Removes an app or a component, with a way to get it back. Several apps can be ticked; the preview lists each one |
+| Remove | Removes an app or a component, and says before the click whether and how it can come back. Several apps can be ticked; the preview lists each one |
 | Confirm | A switch or a removal that first asks a question of its own, saying what it breaks |
 | Repair | A protection: shows its state and turns it back on; to turn it off, it only opens Windows' own page |
 | Clean | Cleaning, in Custom Clean: the preview lists what would go |

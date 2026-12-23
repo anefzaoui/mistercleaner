@@ -276,13 +276,16 @@ fn the_keys_of_format_1_keep_their_types() {
   "language": "pt-br",
   "check_updates_at_start": false,
   "last_section": "tools/startup",
-  "theme": "dark"
+  "theme": "dark",
+  "custom_ticks": { "winapp2/Some App": "on:0123456789abcdef", "mcl/system/dns-cache": "off" }
 }"#;
     let s = file::decode::<Settings>(file).expect("a format 1 file reads");
     assert_eq!(s.language.as_deref(), Some("pt-br"));
     assert!(!s.check_updates_at_start);
     assert_eq!(s.last_section.as_deref(), Some("tools/startup"));
     assert_eq!(s.theme.as_deref(), Some("dark"));
+    assert_eq!(s.custom_ticks["winapp2/Some App"], "on:0123456789abcdef");
+    assert_eq!(s.custom_ticks["mcl/system/dns-cache"], "off");
     assert!(s.extra.is_empty(), "a key was renamed: {:?}", s.extra);
     // Written back under the same names, with the same types.
     let written = serde_json::from_slice(&file::encode(&s).unwrap()).unwrap();
