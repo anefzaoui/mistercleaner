@@ -17,6 +17,7 @@ changelog says.
   - ✅ The pages fill a larger window: Custom Clean's and Registry's lists, panels and scroll bars stretch, their buttons keep their distance from the bottom ([#110](https://github.com/anefzaoui/mistercleaner/issues/110))
     - ✅ Checked at a maximized window's size, every page but System Info's in light and dark; System Info's pages by a test of their distances from the edges ([#110](https://github.com/anefzaoui/mistercleaner/issues/110))
   - ✅ System Info, with this PC's facts
+  - ✅ The 32-bit program says what Windows is, not what it is itself: in the header, System Info, the log and crash reports ([#244](https://github.com/anefzaoui/mistercleaner/issues/244))
   - ✅ The bottom bar shows the running version beside Check for updates ([#113](https://github.com/anefzaoui/mistercleaner/issues/113))
   - ✅ Check for updates in the bottom bar is a real link: by mouse, keyboard or screen reader it starts the update check, and the bar says how it goes ([#125](https://github.com/anefzaoui/mistercleaner/issues/125))
     - ✅ Its review follow-ups: a request to this computer never goes through the proxy, tests for the window waking on the answer and for the focus mark, and the development switch asks only servers on this computer ([#125](https://github.com/anefzaoui/mistercleaner/issues/125))
