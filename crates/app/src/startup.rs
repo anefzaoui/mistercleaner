@@ -653,7 +653,8 @@ mod tests {
     }
 
     /// A start as administrator that can't have its place: no other is used, not the person's
-    /// folder nor the temporary one, their options are, and the bar says it.
+    /// folder nor the temporary one, their options are (there is no log then: nothing may hang on a
+    /// log line being written), and the bar says it.
     #[cfg(windows)]
     #[test]
     fn a_start_as_administrator_without_its_place_uses_no_other() {

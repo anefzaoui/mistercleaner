@@ -417,6 +417,13 @@ fn report_to_offer(data: &std::path::Path) -> Option<crashui::Offer> {
 mod tests {
     use super::*;
 
+    /// The two kinds of copy can run side by side: which is which is in the title.
+    #[test]
+    fn the_title_says_which_copy_runs_as_administrator() {
+        assert_eq!(title(false), "Mister Cleaner");
+        assert_eq!(title(true), "Administrator: Mister Cleaner");
+    }
+
     fn line(s: &str) -> Vec<String> {
         std::iter::once("mistercleaner")
             .chain(s.split_whitespace())
