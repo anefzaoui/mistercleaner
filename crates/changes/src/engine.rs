@@ -1474,6 +1474,10 @@ impl<S: System> Engine<S> {
         if items.is_empty() {
             return Ok(report);
         }
+        let files = items.iter().filter(|i| i.change.path().is_some());
+        if files.count() > self.room() {
+            return Err(EngineError::NoRoom);
+        }
         let mut batch = self.batches.keys().next_back().map_or(1, |b| b + 1);
         // The batch's folder in the holding area, made now: a number whose folder is already
         // there (left by batches of a journal lost since) is taken, and nothing is written over.
