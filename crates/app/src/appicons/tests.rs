@@ -737,6 +737,7 @@ fn the_generic_icons_uses_only_shrink() {
             "System Info's built-in devices Windows lists no device for",
             "System Info's network connections Windows lists no device for",
             "System Info's antivirus without a program file",
+            "a startup entry whose program's file can't be read",
         ],
         "the generic icon uses changed: {GENERIC_USES:#?}"
     );

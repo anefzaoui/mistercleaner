@@ -216,6 +216,11 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
         "the shell's shield: Security Center names each product's program, but an old or \
          broken product may name none, or a file that isn't there, leaving no icon to read",
     ),
+    (
+        "a startup entry whose program's file can't be read",
+        "our drawing for a program: its file is gone, is on another computer (never opened), is kept \
+         online only, or Windows didn't answer in time, so there is no icon to read",
+    ),
 ];
 
 // ---- What a page knows, and the sources it gives. ----
