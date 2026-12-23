@@ -403,8 +403,8 @@ fn one_excluded_or_read_only_file_keeps_the_set() {
 
 #[test]
 fn chromiums_indexeddb_is_two_folders_and_one_set() {
-    let l = r"IndexedDB\https_a.example_0.indexeddb.leveldb";
-    let b = r"IndexedDB\https_a.example_0.indexeddb.blob";
+    let l = r"User Data\Default\IndexedDB\https_a.example_0.indexeddb.leveldb";
+    let b = r"User Data\Default\IndexedDB\https_a.example_0.indexeddb.blob";
     let files = [
         format!(r"{l}\CURRENT"),
         format!(r"{l}\LOCK"),
@@ -425,14 +425,16 @@ fn chromiums_indexeddb_is_two_folders_and_one_set() {
 
 #[test]
 fn a_websites_folder_in_firefox_is_one_set() {
-    let s = r"storage\default\https+++a.example";
+    let s = r"p\storage\default\https+++a.example";
     let files = [
         format!(r"{s}\.metadata-v2"),
         format!(r"{s}\idb\1.sqlite=sqlite"),
         format!(r"{s}\idb\1.files\1"),
         format!(r"{s}\ls\data.sqlite=sqlite"),
     ];
-    let p = Place::new(&files.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut made: Vec<&str> = files.iter().map(String::as_str).collect();
+    made.push(r"p\parent.lock");
+    let p = Place::new(&made);
     let all: Vec<&str> = files.iter().map(|f| f.split('=').next().unwrap()).collect();
     let set = p.only_set(&all);
     assert_eq!((set.kind, set.files.len()), (Kind::FirefoxSite, 4));
@@ -513,6 +515,114 @@ fn a_set_stays_while_its_browser_is_open() {
 }
 
 #[test]
+fn a_set_stays_where_it_cant_be_told_whether_the_browser_is_open() {
+    const UNKNOWN: &str = "BrowserUnknown";
+    let told = |files: &[&str], db: &str| Place::new(files).told(&[db])[0].clone();
+    // A program built on Chromium may never make a `lockfile`: that there is none proves nothing.
+    for dir in ["Slack", r"App\EBWebView", "Opera Stable"] {
+        let (state, db) = (format!(r"{dir}\Local State"), format!(r"{dir}\Cookies"));
+        let made = format!("{db}=sqlite");
+        assert_eq!(told(&[&state, &made], &db), format!("stay {db}: {UNKNOWN}"));
+        // One that is there and free shows that it uses them.
+        let lock = format!(r"{dir}\lockfile");
+        assert_eq!(told(&[&state, &made, &lock], &db), format!("set {db}"));
+    }
+    // Chrome's own folder is known by its name too.
+    let p = Place::new(&[r"User Data\Default\History=sqlite"]);
+    let set = p.only_set(&[r"User Data\Default\History"]);
+    assert_eq!(set.locks, [p.at(r"User Data\lockfile")]);
+    // A Chromium profile whose folder above isn't known.
+    let db = r"x\Default\History";
+    let files = [r"x\Default\Preferences", r"x\Default\History=sqlite"];
+    assert_eq!(told(&files, db), format!("stay {db}: {UNKNOWN}"));
+    // Only a browser makes these, and there is no lock file to ask.
+    for f in [
+        r"a.indexeddb.leveldb\1.ldb",
+        r"storage\default\a\.metadata-v2",
+    ] {
+        assert_eq!(told(&[f], f), format!("stay {f}: {UNKNOWN}"));
+    }
+}
+
+#[test]
+fn firefoxs_folder_under_local_asks_the_lock_file_under_roaming() {
+    let db = r"Local\Mozilla\Firefox\Profiles\x\a.sqlite";
+    let made = format!("{db}=sqlite");
+    let lock = r"Roaming\Mozilla\Firefox\Profiles\x\parent.lock";
+    let mut p = Place::new(&[&made, lock]);
+    assert_eq!(p.only_set(&[db]).locks, [p.at(lock)]);
+    p.held.insert(p.at(lock));
+    assert_eq!(p.told(&[db]), [format!("stay {db}: BrowserOpen")]);
+    let p = Place::new(&[&made]);
+    assert_eq!(p.told(&[db]), [format!("stay {db}: BrowserUnknown")]);
+}
+
+#[test]
+fn a_database_of_any_size_is_known_in_a_browsers_profile() {
+    let mut p = Place::new(&[r"p\parent.lock", r"p\cut.sqlite", r"p\small"]);
+    let db = p.at(r"p\cut.sqlite");
+    fs::write(&db, [SQLITE, &[0; 1000]].concat()).unwrap();
+    p.held.insert(p.at(r"p\parent.lock"));
+    let want = [r"one p\small", r"stay p\cut.sqlite: BrowserOpen"];
+    assert_eq!(p.told(&[r"p\cut.sqlite", r"p\small"]), want);
+}
+
+#[test]
+fn a_lone_file_that_cant_be_read_stays() {
+    // Windows holds its web cache open: what it is can't be read, and its logs are beside it.
+    for (files, name) in [
+        (vec!["WebCacheV01.dat", "V01.jrs"], "WebCacheV01.dat"),
+        (vec!["a=sqlite"], "a"),
+        (vec![r"p\parent.lock", r"p\a"], r"p\a"),
+    ] {
+        let mut p = Place::new(&files);
+        p.denied.insert(p.at(name));
+        assert_eq!(p.told(&[name]), [format!("stay {name}: Unreadable")]);
+        let mut p = Place::new(&files);
+        p.cloud.insert(p.at(name));
+        assert_eq!(p.told(&[name]), [format!("stay {name}: CloudOnly")]);
+    }
+}
+
+#[test]
+fn a_part_known_by_its_name_stays_whatever_its_size() {
+    check(&[(
+        &["1.sqlite", r"1.files\1"],
+        &["1.sqlite"],
+        &["stay 1.sqlite: FilesBeside"],
+    )]);
+    // An ESE database of an odd size, in a folder with its logs.
+    let p = Place::new(&["x.dat", "V01.jrs"]);
+    fs::write(p.at("x.dat"), [ESE, &[0; 1001]].concat()).unwrap();
+    assert_eq!(p.told(&["x.dat"]), ["stay x.dat: Ese"]);
+}
+
+#[test]
+fn service_worker_is_one_set_in_any_program() {
+    // Qt's browser part has no `Local State`.
+    let a = r"QtWebEngine\Default\Service Worker\CacheStorage\1";
+    let b = r"QtWebEngine\Default\Service Worker\Database\CURRENT";
+    let p = Place::new(&[a, b]);
+    assert_eq!(p.told(&[a]), [format!("stay {a}: Part")]);
+    let p = Place::new(&[a]);
+    assert_eq!(p.told(&[a]), [format!("stay {a}: BrowserUnknown")]);
+}
+
+#[test]
+fn a_websites_folder_in_firefox_is_known_by_its_place_too() {
+    for kind in ["default", "permanent", "temporary", "private"] {
+        let a = format!(r"p\storage\{kind}\https+++a.example\cache\caches.sqlite");
+        let b = format!(r"p\storage\{kind}\https+++a.example\cache\morgue\1\x.final");
+        let p = Place::new(&[r"p\parent.lock", &format!("{a}=sqlite"), &b]);
+        assert_eq!(p.told(&[&a]), [format!("stay {a}: Part")]);
+        assert_eq!(p.told(&[&b]), [format!("stay {b}: Part")]);
+        let set = p.only_set(&[&a, &b]);
+        assert_eq!((set.kind, set.files.len()), (Kind::FirefoxSite, 2));
+        assert_eq!(set.locks, [p.at(r"p\parent.lock")]);
+    }
+}
+
+#[test]
 fn a_browsers_lock_file_stays() {
     check(&[
         (
@@ -542,7 +652,7 @@ fn a_set_knows_a_file_that_came_later() {
     let p = Place::new(&["s.dat=regf", "s.dat.LOG1"]);
     let set = p.only_set(&["s.dat"]);
     assert!(set.claims(&p.at("s.dat.LOG2")) && !set.claims(&p.at("s.dat.txt")));
-    let p = Place::new(&[r"o\.metadata-v2"]);
+    let p = Place::new(&["parent.lock", r"o\.metadata-v2"]);
     let set = p.only_set(&[r"o\.metadata-v2"]);
     assert!(set.claims(&p.at(r"o\cache\x")) && !set.claims(&p.at(r"o2\x")));
 }
