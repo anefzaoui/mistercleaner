@@ -43,6 +43,7 @@ use mcl_changes::{
 };
 
 mod cancel;
+mod kept;
 mod start;
 mod take;
 
@@ -258,6 +259,9 @@ fn open_in(here: &OwnedHandle, name: &OsStr, how: &Relative<'_>) -> SysResult<Ow
 /// way is [`ErrorKind::Changed`] (a junction swapped in is never entered), a file or a missing
 /// folder [`ErrorKind::NotFound`].
 fn through(parts: &Parts, n: usize) -> SysResult<OwnedHandle> {
+    if let Some(h) = kept::folder(parts, n) {
+        return h;
+    }
     let mut here = open_root(&parts.root)?;
     for name in &parts.names[..n] {
         let next = open_in(&here, name, &STEP)?;
@@ -460,6 +464,9 @@ fn at_place(h: &OwnedHandle, parts: &Parts) -> bool {
     let Ok(real) = super::final_path(h) else {
         return false;
     };
+    if kept::place_of(parts).is_some_and(|place| place == fold(&real)) {
+        return true;
+    }
     let given = long_form(&parts.verbatim());
     let plain = |p: &Path| {
         let wide: Vec<u16> = p.as_os_str().encode_wide().collect();
@@ -1617,6 +1624,9 @@ fn rename_into(h: &OwnedHandle, into: &OwnedHandle, name: &OsStr) -> SysResult<(
     };
     use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+    if super::entry_kind(into).ok() != Some(Kind::Folder) {
+        return Err(changed("the folder it goes to was made a link"));
+    }
     let wide: Vec<u16> = name.encode_wide().collect();
     let names_at = std::mem::offset_of!(FILE_RENAME_INFORMATION, FileName);
     // The structure, the name in place of its one-character array.
@@ -1779,7 +1789,10 @@ const MAKE_FOLDER: Relative<'static> = Relative {
 /// what was made; any difference is [`ErrorKind::Changed`], nothing made left behind.
 fn destination(to: &Parts, into: Option<FileId>) -> SysResult<(OwnedHandle, Made)> {
     let folder = to.parent().ok_or_else(|| invalid("a drive's own folder"))?;
-    let mut here = open_root(&folder.root)?;
+    let (mut here, names) = match kept::folder(&folder, folder.names.len()) {
+        Some(h) => (h?, &[][..]),
+        None => (open_root(&folder.root)?, &folder.names[..]),
+    };
     let mut made = Made::default();
     let checked = |h: &OwnedHandle| -> SysResult<()> {
         match (into, identity(h)?) {
@@ -1789,7 +1802,7 @@ fn destination(to: &Parts, into: Option<FileId>) -> SysResult<(OwnedHandle, Made
         }
     };
     let mut there = true;
-    for name in &folder.names {
+    for name in names {
         if there {
             match open_in(&here, name, &STEP) {
                 Ok(next) => {
@@ -3234,6 +3247,16 @@ fn check_inside(h: &OwnedHandle, parts: &Parts, rules: &Rules) -> Result<(), Not
     Ok(())
 }
 
+/// The entry at `parts` itself, a link at it as the link, for its attributes: in its folder when
+/// that is kept open, else by its text. None when it is missing.
+fn open_itself(parts: &Parts) -> SysResult<Option<OwnedHandle>> {
+    match kept::open_file(parts, &STEP) {
+        Some(Err(e)) if e.kind == ErrorKind::NotFound => Ok(None),
+        Some(h) => h.map(Some),
+        None => open_present(parts, false),
+    }
+}
+
 /// The entry at `parts`, opened by its text (every share mode, attributes only), a link at it
 /// followed only when `follow`; none when it is missing.
 fn open_present(parts: &Parts, follow: bool) -> SysResult<Option<OwnedHandle>> {
@@ -3397,6 +3420,10 @@ impl System for Win32System {
 
     // ---- Files and folders ----
 
+    fn keep_folders(&self) -> Box<dyn std::any::Any> {
+        Box::new(kept::keep())
+    }
+
     fn own_dir(&mut self, path: &Path) -> SysResult<()> {
         // The same walk, but the account is trusted too, and it starts in its profile: its other
         // programs can change what is there anyway, other people can't.
@@ -3430,7 +3457,7 @@ impl System for Win32System {
 
     fn path_info(&self, path: &Path) -> SysResult<Option<PathInfo>> {
         let parts = Parts::of(path)?;
-        let Some(h) = open_present(&parts, false)? else {
+        let Some(h) = open_itself(&parts)? else {
             return Ok(None);
         };
         Ok(Some(path_info_of(&by_handle(&h)?)))
@@ -3448,7 +3475,10 @@ impl System for Win32System {
 
     fn file_id(&self, path: &Path) -> SysResult<Option<FileId>> {
         let parts = Parts::of(path)?;
-        match open_present(&parts, false)? {
+        if let Some(id) = kept::id_of(&parts) {
+            return Ok(Some(id));
+        }
+        match open_itself(&parts)? {
             Some(h) => identity(&h),
             None => Ok(None),
         }
@@ -3456,8 +3486,13 @@ impl System for Win32System {
 
     fn link_on_path(&self, path: &Path) -> SysResult<Option<PathBuf>> {
         let parts = Parts::of(path)?;
-        let mut here = open_root(&parts.root)?;
-        for (i, name) in parts.names.iter().enumerate() {
+        let above = parts.names.len().saturating_sub(1);
+        // One that isn't a plain folder any more is found by the whole walk.
+        let (mut here, walked) = match kept::folder(&parts, above) {
+            Some(Ok(h)) => (h, above),
+            _ => (open_root(&parts.root)?, 0),
+        };
+        for (i, name) in parts.names.iter().enumerate().skip(walked) {
             let next = match open_in(&here, name, &STEP) {
                 Ok(h) => h,
                 Err(e) if e.kind == ErrorKind::NotFound => return Ok(None),
@@ -3536,6 +3571,7 @@ impl System for Win32System {
             ));
         }
         let name = to.name().ok_or_else(|| invalid("a drive's own folder"))?;
+        kept::let_go(expected);
         let h = reach(&from, &MOVING)?;
         verify(&h, &from, expected, false)?;
         let (folder, made) = destination(&to, Some(into))?;
@@ -3551,6 +3587,7 @@ impl System for Win32System {
 
     fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
         let parts = Parts::of(path)?;
+        kept::let_go(expected);
         let (h, kind) = open_doomed(|how| reach(&parts, how))?;
         verify(&h, &parts, expected, false)?;
         if kind == Kind::Folder {
@@ -3562,6 +3599,7 @@ impl System for Win32System {
     fn delete_empty_folder(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
         use windows_sys::Win32::Foundation::ERROR_DIR_NOT_EMPTY;
         let parts = Parts::of(path)?;
+        kept::let_go(expected);
         let (h, kind) = open_doomed(|how| reach(&parts, how))?;
         verify(&h, &parts, expected, false)?;
         if kind != Kind::Folder {
