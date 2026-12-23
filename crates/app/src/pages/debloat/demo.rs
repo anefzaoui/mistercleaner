@@ -2,12 +2,13 @@
 //! builds): the apps of the PC a shot is taken on are nobody else's business.
 //!
 //! `MCL_APPS_DEMO` is `apps`, or a state of the page: `win7` (no Store), `none` (no app),
+//! `account` (another account's apps, two of them unread),
 //! `error`, `reading`. `MCL_APPS_SEARCH` fills the search box. `MCL_APPS_ICONS` is a folder with
 //! an icon for each made-up app (`Paper Boat.ico`).
 
 use std::time::Duration;
 
-use mcl_debloat::apps::{NoList, Package, Part, Signed};
+use mcl_debloat::apps::{Found, NoList, Package, Part, Signed, Size};
 
 use super::read::{ReadList, Source};
 
@@ -22,21 +23,29 @@ fn var(name: &str) -> Option<String> {
 pub fn source() -> Option<Source> {
     let list: ReadList = match var("MCL_APPS_DEMO")?.as_str() {
         "win7" => || Err(NoList::NoStore),
-        "none" => || Ok(Vec::new()),
+        "none" => || Ok(Found::default()),
+        "account" => || {
+            Ok(Found {
+                account: Some(("Office Admin".into(), "Sam".into())),
+                unread: 2,
+                ..packages().into()
+            })
+        },
         "error" => || Err(NoList::Failed("made up".into())),
         "reading" => || {
             std::thread::sleep(Duration::from_secs(3600));
-            Ok(Vec::new())
+            Ok(Found::default())
         },
         // Any other word too: a mistyped one never shows this PC's apps.
-        _ => || Ok(packages()),
+        _ => || Ok(packages().into()),
     };
     Some(Source {
         list,
         // One has no size, as an app whose folder can't be read.
-        size: |p, _| {
-            let of = APPS.iter().find(|a| a.0 == p.name)?;
-            (of.4 > 0).then_some(of.4)
+        size: |p, _| match APPS.iter().find(|a| a.0 == p.name) {
+            Some(&(EDGE, .., n)) => Size::Entry(n),
+            Some(&(.., n)) if n > 0 => Size::Bytes(n),
+            _ => Size::Unknown,
         },
     })
 }
@@ -53,13 +62,17 @@ pub fn icon(name: &str) -> Option<String> {
     Some(format!("{dir}\\{name}.ico"))
 }
 
+/// Only its entry is a package, as on a real PC.
+const EDGE: &str = "Microsoft.MicrosoftEdge.Stable";
+
 const KIB: u64 = 1 << 10;
 const MIB: u64 = 1 << 20;
 
 /// Package name, name shown, publisher, the day installed, size. The package names of the first
 /// ones are real, so that each lands in its group; everything else is invented.
 #[rustfmt::skip]
-const APPS: [(&str, &str, &str, &str, u64); 17] = [
+const APPS: [(&str, &str, &str, &str, u64); 18] = [
+    (EDGE, "Microsoft Edge", "Microsoft Corporation", "2026-12-01", 57 * KIB),
     ("Microsoft.WindowsCalculator", "Calculator", "Microsoft Corporation", "2026-10-02", 11 * MIB + 310 * KIB),
     ("Microsoft.WindowsAlarms", "Clock", "Microsoft Corporation", "2026-09-18", 24 * MIB + 90 * KIB),
     ("Microsoft.Paint", "Paint", "Microsoft Corporation", "2026-11-05", 148 * MIB),

@@ -95,6 +95,7 @@ impl State {
             groups,
             all,
             parts: list.parts,
+            unread: list.unread,
             ..View::default()
         };
         self.view.lay();
@@ -114,6 +115,7 @@ struct View {
     /// The total of every app.
     all: Total,
     parts: usize,
+    unread: usize,
     /// What the table is given: headings and rows by number, their levels, and each row's place.
     ids: Vec<usize>,
     levels: Vec<u8>,
@@ -168,7 +170,7 @@ const COLS: [Col; 5] = [
 impl Rows for View {
     fn cell(&self, id: usize, col: usize) -> String {
         match self.row(id) {
-            Some(row) => row.cells()[col].clone(),
+            Some(row) => row.cell(col),
             None => self.heading(id),
         }
     }
@@ -182,7 +184,11 @@ impl Rows for View {
         let Some(row) = self.row(id) else {
             return self.heading(id);
         };
-        let [name, publisher, version, installed, size] = row.cells();
+        let [name, publisher, version, installed, size] = std::array::from_fn(|col| row.cell(col));
+        let size = match row.size {
+            Size::Entry(n) => format!("{}, {ELSEWHERE}", size_text(n)),
+            _ => size,
+        };
         format!(
             "{name}, publisher: {publisher}, version: {version}, installed: {installed}, size: {size}"
         )
@@ -198,10 +204,18 @@ impl Rows for View {
 
     /// The package's name: what other debloaters and Windows' own commands call the app.
     fn note(&self, id: usize) -> Option<String> {
-        self.row(id)
-            .map(|row| format!("Package: {}", row.app.package.name))
+        self.row(id).map(|row| {
+            let package = format!("Package: {}", row.app.package.name);
+            match row.size {
+                Size::Entry(n) => format!("{package}. {}, {ELSEWHERE}.", size_text(n)),
+                _ => package,
+            }
+        })
     }
 }
+
+/// Said after the size of what is there of an app like that ([`Size::Entry`]).
+const ELSEWHERE: &str = "only its entry in Windows; the program is installed elsewhere";
 
 struct Row {
     id: usize,
@@ -255,20 +269,21 @@ impl Row {
         }
     }
 
-    /// Name, publisher, version, date, size.
-    fn cells(&self) -> [String; 5] {
+    /// The text in column `col`: name, publisher, version, date, size.
+    fn cell(&self, col: usize) -> String {
         let date = self.app.package.installed.as_ref();
-        [
-            self.app.name().to_owned(),
-            self.app.publisher().unwrap_or("Not given").to_owned(),
-            self.app.version(),
-            date.map_or("Not given", |(_, day)| day).to_owned(),
-            match self.size {
+        match col {
+            0 => self.app.name().to_owned(),
+            1 => self.app.publisher().unwrap_or("Not given").to_owned(),
+            2 => self.app.version(),
+            3 => date.map_or("Not given", |(_, day)| day).to_owned(),
+            _ => match self.size {
                 Size::Measuring => "Measuring...".to_owned(),
                 Size::Bytes(n) => size_text(n),
+                Size::Entry(_) => "Elsewhere".to_owned(),
                 Size::Unknown => "Not known".to_owned(),
             },
-        ]
+        }
     }
 }
 
@@ -309,7 +324,12 @@ fn summary(v: &View) -> String {
             count_text(n as u64)
         ),
     };
-    format!("{}{parts}.", total_text(&v.all))
+    let unread = match v.unread {
+        0 => String::new(),
+        1 => ". 1 more couldn't be read".to_owned(),
+        n => format!(". {} more couldn't be read", count_text(n as u64)),
+    };
+    format!("{}{parts}{unread}.", total_text(&v.all))
 }
 
 /// What the page says in place of a list, in lines; none when there is a list to show.
@@ -333,10 +353,30 @@ fn message(now: &Now, view: &View) -> Option<[&'static str; 2]> {
                 "Windows refused to give the list of apps, or couldn't.",
                 "The reason it gave is in Mister Cleaner's log.",
             ],
+            Ok(apps) if apps.apps.is_empty() && apps.unread > 0 => [
+                "Windows has apps for this account, but none could be read.",
+                "The reason it gave is in Mister Cleaner's log.",
+            ],
             Ok(apps) if apps.apps.is_empty() => ["No Store app is installed for this account.", ""],
             Ok(_) if view.rows.is_empty() => ["No app matches the search.", ""],
             Ok(_) => return None,
         },
+    })
+}
+
+/// The line under the list: whose apps these are when that isn't plain, else what the page does.
+fn below(now: &Now) -> Option<String> {
+    let Now::Apps(list) = now else { return None };
+    let list = list.as_ref().as_ref().ok()?;
+    if let Some((ours, desktop)) = &list.account {
+        return Some(format!(
+            "Mister Cleaner runs as {ours}, so these are the apps of {ours}, not of {desktop}, \
+             who is signed in."
+        ));
+    }
+    (!list.apps.is_empty()).then(|| {
+        "This page only shows your apps. Removing them, with a way to get them back, comes next."
+            .to_owned()
     })
 }
 
@@ -481,13 +521,9 @@ fn apps_page(ui: &mut Ui, r: Rect, st: &mut State) {
         let at = frame.min + vec2(13.0, 25.0 + 1.0 + 8.0 + 18.0);
         line(ui, at, more, t.panel_dim);
     }
-    if listed {
-        line(
-            ui,
-            pos2(r.min.x + 16.0, r.max.y - 28.0),
-            "This page only shows your apps. Removing them, with a way to get them back, comes next.",
-            t.text_dim,
-        );
+    if let Some(words) = below(&now) {
+        let at = pos2(r.min.x + 16.0, r.max.y - 28.0);
+        line(ui, at, &words, t.text_dim);
     }
 }
 
@@ -528,7 +564,7 @@ fn search_box(ui: &mut Ui, r: Rect, words: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mcl_debloat::apps::Package;
+    use mcl_debloat::apps::{Found, Package};
 
     fn app(name: &str, publisher: &str) -> Package {
         Package {
@@ -624,7 +660,49 @@ mod tests {
             "Not given",
             "Not known",
         ];
-        assert_eq!(row.cells(), wanted);
+        assert_eq!(std::array::from_fn(|col| row.cell(col)), wanted);
+    }
+
+    /// Edge's package holds 57 KB, Edge itself hundreds of MB: the page never gives the one for
+    /// the other.
+    #[test]
+    fn an_app_installed_elsewhere_has_no_size_of_its_own() {
+        let mut st = State::default();
+        st.look(&list(vec![app("Browser", "Works")]));
+        st.view.rows[0].size = Size::Entry(57 << 10);
+        let (row, id) = (&st.view.rows[0], st.view.rows[0].id);
+        assert_eq!(row.cell(4), "Elsewhere");
+        assert_eq!(row.key(4), SortKey::Missing);
+        let note = st.view.note(id).unwrap();
+        assert!(note.contains("57 KB, only its entry in Windows"), "{note}");
+        assert!(st.view.name(id).contains("installed elsewhere"));
+    }
+
+    #[test]
+    fn what_couldnt_be_read_and_whose_apps_they_are_is_said() {
+        let found = |packages, unread, account| {
+            Arc::new(Ok(Apps::new(Found {
+                packages,
+                unread,
+                account,
+            })))
+        };
+        let mut st = State::default();
+        let some = found(vec![app("Lamp", "Lane")], 2, None);
+        st.look(&some);
+        assert!(summary(&st.view).ends_with(". 2 more couldn't be read."));
+        let mine = below(&Now::Apps(some)).unwrap();
+        assert!(mine.starts_with("This page only shows your apps"));
+        // None could be read: not the same as none installed.
+        let none = Now::Apps(found(vec![], 3, None));
+        assert!(message(&none, &st.view).unwrap()[0].contains("none could be read"));
+        assert_eq!(below(&none), None);
+        let two = Some(("Office Admin".to_owned(), "Sam".to_owned()));
+        let theirs = below(&Now::Apps(found(vec![], 0, two))).unwrap();
+        assert!(
+            theirs.contains("the apps of Office Admin, not of Sam"),
+            "{theirs}"
+        );
     }
 
     #[test]
@@ -655,7 +733,7 @@ mod tests {
     use egui::{Context, Event, Key, Modifiers, RawInput};
     use std::time::{Duration, Instant};
 
-    fn made_up() -> Result<Vec<Package>, NoList> {
+    fn made_up() -> Result<Found, NoList> {
         let games = |name: &str, publisher: &str, minor: u16| Package {
             name: format!("king.com.{name}"),
             full_name: format!("king.com.{name}_1"),
@@ -667,15 +745,16 @@ mod tests {
             games("Zebra Run", "Works", 9),
             app("Boat", "Harbour"),
             games("Ant Hill", "Works", 10),
-        ])
+        ]
+        .into())
     }
 
-    fn bytes(p: &Package, _: Instant) -> Option<u64> {
+    fn bytes(p: &Package, _: Instant) -> Size {
         match p.display_name.as_deref() {
-            Some("Boat") => Some(3 << 20),
-            Some("Ant Hill") => Some(5 << 20),
-            Some("Zebra Run") => Some(40 << 20),
-            _ => None,
+            Some("Boat") => Size::Bytes(3 << 20),
+            Some("Ant Hill") => Size::Bytes(5 << 20),
+            Some("Zebra Run") => Size::Bytes(40 << 20),
+            _ => Size::Unknown,
         }
     }
 
@@ -955,13 +1034,13 @@ mod tests {
                 .find(|s| matches!(s, Source::Bundled(_)) || load(s, 16).is_some());
             let real = matches!(found, Some(Source::Package(_)));
             own += usize::from(real);
-            sized += usize::from(row.size.bytes().is_some());
+            sized += usize::from(matches!(row.size, Size::Bytes(_) | Size::Entry(_)));
             println!(
                 "ROW\t{}\t{}\t{:?}\t{:?}\t{}",
                 row.app.package.full_name,
                 row.app.name(),
                 row.app.group,
-                row.size.bytes(),
+                row.size,
                 if real { "own icon" } else { "our drawing" },
             );
         }
