@@ -157,6 +157,8 @@ pub enum Refusal {
     NotTheirs,
     /// In a folder of the person's own things, which nothing to clean lies in ([`Side::Person`]).
     Personal,
+    /// The rest of its set doesn't fit into this batch ([`MOST_FILES`]): it waits with it.
+    NoRoom,
     /// Its path couldn't be checked (the system's answer).
     Unchecked(String),
 }
@@ -256,6 +258,7 @@ impl fmt::Display for Refusal {
                 "Windows would take another file for it: its name ends with a dot or a space",
             ),
             Refusal::Cloud => f.write_str("the file is kept in the cloud"),
+            Refusal::NoRoom => f.write_str("there is no room for all of its files: the next clean"),
             Refusal::OtherVolume => {
                 f.write_str("it is on another drive than Mister Cleaner's holding area")
             }
