@@ -58,7 +58,10 @@ def anyones(wide: bool) -> re.Pattern[bytes]:
     shared = b"|".join(
         b"".join(re.escape(bytes([c])) + after for c in name.encode()) for name in SHARED
     )
-    name = b"[A-Za-z0-9_.~-]" + after
+    # A name's first letter may be of any alphabet; a sign that no name starts with isn't one.
+    name = rb"[^\x00-\x1f\\/:*?\"<>|%${}\[\]() ]" + after
+    if wide:
+        name = b"(?:" + name + b"|[\x00-\xff][\x01-\xff])"
     drive = b"(?:[A-Za-z]" + after + b":" + after + b"|/" + after + b"[A-Za-z]" + after + b")"
     end = b"(?!" + name + b")"
     return re.compile(
@@ -106,11 +109,16 @@ def of_this_computer() -> dict[str, list[str]]:
     home = str(Path.home())
     homes = {home, os.environ.get("USERPROFILE", home)}
     computer = os.environ.get("COMPUTERNAME") or os.uname().nodename
-    return {
+    ours = {
         "the user's folder": sorted(homes),
         "the computer's name": [computer],
         "the checkout": [str(ROOT)],
     }
+    # Cargo's folders where they were moved: anywhere on the computer.
+    moved = [os.environ.get(name) for name in ("CARGO_TARGET_DIR", "CARGO_HOME")]
+    if folders := [str(Path(folder)) for folder in moved if folder]:
+        ours["a build folder"] = folders
+    return ours
 
 
 def check(paths: list[Path], ours: dict[str, list[str]]) -> int:

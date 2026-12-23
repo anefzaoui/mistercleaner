@@ -10,6 +10,7 @@ import io
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -49,6 +50,11 @@ class Found(unittest.TestCase):
         for text in (r"C:\Users\Someone\.cargo\x", "/c/Users/someone/x", "E:/users/someone/x"):
             self.assertIn("a user's folder", kinds(text.encode(), {}), text)
             self.assertIn("a user's folder", kinds(text.encode("utf-16-le"), {}), text)
+
+    def test_a_user_with_a_name_in_any_letters(self):
+        text = "C:\\Users" + "\\\u00c9lodie\\x"
+        for data in (text.encode(), text.encode("cp1252"), text.encode("utf-16-le")):
+            self.assertIn("a user's folder", kinds(data, {}), data)
 
     def test_one_that_a_list_we_ship_names_itself(self):
         # A comment in a public list that is built in unchanged, of its author's own PC.
@@ -101,9 +107,16 @@ class TheRun(unittest.TestCase):
     def test_no_file_at_all_is_no_pass(self):
         self.assertEqual(self.run_on()[0], 1)
 
+    def test_a_build_folder_elsewhere_is_known_too(self):
+        there = {"CARGO_TARGET_DIR": r"E:\builds\x", "CARGO_HOME": r"E:\cargo"}
+        with unittest.mock.patch.dict("os.environ", there):
+            ours = pp.of_this_computer()
+        self.assertEqual(kinds(rb"E:\builds\x\release\out\a.rs", ours), ["a build folder"])
+        self.assertEqual(kinds(rb"E:\cargo\registry\a.rs", ours), ["a build folder"])
+
     def test_this_computer_is_known(self):
         ours = pp.of_this_computer()
-        self.assertEqual(set(ours), set(OURS))
+        self.assertLessEqual(set(OURS), set(ours))
         for kind, names in ours.items():
             self.assertTrue(names and all(len(n) >= 3 for n in names), kind)
 
