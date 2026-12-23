@@ -188,14 +188,25 @@ fn shared_dll(name: &str, value: &RegValue, judge: &Judge) -> Option<Found> {
     Some((name.to_owned(), doubt))
 }
 
+/// The doubt about a program whose ending isn't written: Windows tries more than `.exe`.
+fn without_ending(named: &Named) -> Vec<Doubt> {
+    let ending = named.has_program_ending();
+    (!ending)
+        .then_some(Doubt::NotUnderstood)
+        .into_iter()
+        .collect()
+}
+
 /// A command line that Windows starts at each sign-in.
 fn startup(value: &RegValue, judge: &Judge) -> Option<Found> {
     let command = text(value)?;
     if !judge.starts_nothing(&command) {
         return None;
     }
+    let named = Named::data(value);
+    let more = without_ending(&named);
     // For `rundll32` the library is missing, and it is there itself.
-    let doubt = judge.decide(&[Named::data(value)], Some(Doubt::InUse), &[]);
+    let doubt = judge.decide(&[named], Some(Doubt::InUse), &more);
     Some((command, doubt.ok()?))
 }
 
@@ -309,7 +320,7 @@ fn app_path(tree: &RegTree, judge: &Judge) -> Option<Found> {
     if !asked.all(|p| judge.missing(p) && judge.missing(&format!("{p}.exe"))) {
         return None;
     }
-    let mut more = Vec::new();
+    let mut more = without_ending(&own);
     if only_path(path).is_none() {
         more.push(Doubt::NotUnderstood);
     }

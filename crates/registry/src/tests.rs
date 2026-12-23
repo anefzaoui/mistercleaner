@@ -336,6 +336,25 @@ fn a_program_started_at_sign_in_that_is_gone() {
     assert_eq!(with_value(&once, "A", value), [], "RunOnce is never read");
 }
 
+/// Windows can start `sync.cmd` for `sync`, which isn't asked for.
+#[test]
+fn a_program_without_its_ending_isnt_ticked() {
+    for path in [r"C:\Tools\sync", r"C:\Tools\sync.v2", r"C:\Tools.exe\sync"] {
+        for written in [path.to_owned(), format!("\"{path}\"")] {
+            let run = with_value(&hkcu(&current("Run")), "A", RegValue::sz(&written));
+            assert_eq!(doubt(&run), Some(Doubt::NotUnderstood), "{written}");
+            let name = app_paths(hklm, &written);
+            assert_eq!(doubt(&name), Some(Doubt::NotUnderstood), "{written}");
+        }
+    }
+    for end in ["exe", "COM", "bat", "cmd", "scr", "pif", "lnk", "msc"] {
+        let path = format!(r"C:\Tools\sync.{end}");
+        let run = with_value(&hkcu(&current("Run")), "A", RegValue::sz(&path));
+        assert_eq!(doubt(&run), None, "{path}");
+        assert_eq!(doubt(&app_paths(hklm, &path)), None, "{path}");
+    }
+}
+
 /// `HKCU\Software\Classes` is a link on every Windows, and no link is followed: what is in it is
 /// read under its own name, and found, told and fixed under the one people know.
 #[test]

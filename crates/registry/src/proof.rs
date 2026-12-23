@@ -24,6 +24,10 @@ const FOR_ALL: [&str; 12] = [
     "public",
 ];
 
+/// The endings of what Windows starts by exactly the name that is written. For another name it may
+/// look for more files than are asked for here: `sync` can be `sync.cmd`.
+const PROGRAMS: [&str; 8] = ["exe", "com", "bat", "cmd", "scr", "pif", "lnk", "msc"];
+
 /// Folders that Windows has or may have, wherever they are, besides those named `Windows...` and
 /// `Microsoft...`.
 const OF_WINDOWS: [&str; 7] = [
@@ -72,6 +76,14 @@ impl Named {
             doubt: Some(Doubt::NotUnderstood),
             ..Named::default()
         }
+    }
+
+    /// Whether it names a program with its ending.
+    pub fn has_program_ending(&self) -> bool {
+        self.paths.iter().any(|path| {
+            path.rsplit_once('.')
+                .is_some_and(|(_, end)| PROGRAMS.iter().any(|p| end.eq_ignore_ascii_case(p)))
+        })
     }
 
     /// What a value holds, whatever its name is.
