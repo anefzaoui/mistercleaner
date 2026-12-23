@@ -250,3 +250,70 @@ fn what_was_made_and_couldnt_be_written_down_is_said() {
     assert!(undo.failed.is_empty(), "{undo:?}");
     assert!((1..=3).all(|n| exists(&env, &file(n))));
 }
+
+/// A deletion for good ends with a rewrite of the journal. One that doesn't fit leaves the old journal as it
+/// is, whole and in use: the engine goes on, and the report says that the old data is still told.
+#[test]
+fn a_rewrite_that_doesnt_fit_stops_nothing() {
+    let env = Env::new();
+    let k = hkcu(r"Software\Large");
+    let large = RegValue::sz(&"x".repeat(30_000));
+    env.fake.put_value(&k, "small", RegValue::dword(1));
+    env.fake.put_value(&k, "large", large.clone());
+    let mut engine = env.open();
+    let delete = |name: &str| Change::DeleteValue {
+        key: k.clone(),
+        name: name.to_owned(),
+    };
+    run(&mut engine, vec![delete("small")]);
+    run(&mut engine, vec![delete("large")]);
+    let full = Drive::left(0);
+    let freed = engine.purge_batch(1).expect("deleted");
+    assert_eq!(freed.purged, vec![(1, 1)]);
+    assert!(freed.still_told);
+    let undo = engine.undo_batch(2, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{undo:?}");
+    assert_eq!(env.fake.value(&k, "large"), Some(large));
+    assert!(matches!(engine.compact(), Err(EngineError::Full)));
+    // As soon as there is room, the rewrite is made.
+    drop(full);
+    assert!(engine.compact().expect("rewritten") > 0);
+    drop(engine);
+    let (_, recovery) = env.reopen();
+    assert!(recovery.found.is_empty(), "{recovery:?}");
+}
+
+/// The room goes in the middle of a deletion for good: the error names what is gone, and the rest is held.
+#[test]
+fn a_deletion_that_runs_out_of_room_says_what_is_gone() {
+    let env = Env::new();
+    let changes = cleaning(&env, 2 * CHUNK);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes);
+    engine.run(&preview, &mut yes).expect("batch runs");
+    no_spare(&env);
+    env.fake
+        .before_op(Op::DeleteTree, 0, |_| room::set(Some(0)));
+    let full = Drive;
+    let result = engine.purge_batch(1);
+    let Err(e @ EngineError::NotAllDeleted { .. }) = result else {
+        panic!("{result:?}");
+    };
+    let said = e.to_string();
+    assert!(
+        said.starts_with(&format!("{CHUNK} items were deleted for good")),
+        "{said}"
+    );
+    let EngineError::NotAllDeleted { report, full: true } = e else {
+        panic!("{said}");
+    };
+    assert_eq!(report.purged.len(), CHUNK);
+    let held = |n: &usize| exists(&env, &engine.holding_dir().join("b1").join(n.to_string()));
+    assert_eq!((1..=2 * CHUNK).filter(held).count(), CHUNK);
+    drop(engine);
+    drop(full);
+    let (mut engine, recovery) = env.reopen();
+    assert_eq!(recovery.found.len(), CHUNK);
+    let rest = engine.purge_batch(1).expect("deleted");
+    assert_eq!(rest.purged.len(), CHUNK);
+}

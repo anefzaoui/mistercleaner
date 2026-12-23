@@ -733,6 +733,12 @@ pub enum EngineError {
         /// The drive is full: the next start needs some room on it first.
         full: bool,
     },
+    /// The same of a deletion for good ([`Engine::purge_batch`]): what `report.purged` names is gone, and
+    /// the rest is still held.
+    NotAllDeleted {
+        report: Box<PurgeReport>,
+        full: bool,
+    },
     /// Other batches took the room since the preview ([`MOST_FILES`]): nothing was started, and a
     /// new preview says what fits now.
     NoRoom,
@@ -784,6 +790,20 @@ impl fmt::Display for EngineError {
                     false => "couldn't be written. Start Mister Cleaner again: ",
                 })?;
                 f.write_str("it finds what was made, and what was kept can be put back")
+            }
+            EngineError::NotAllDeleted { report, full } => {
+                match report.purged.len() {
+                    1 => f.write_str("1 item was deleted for good, but the change journal ")?,
+                    n => write!(
+                        f,
+                        "{n} items were deleted for good, but the change journal "
+                    )?,
+                }
+                f.write_str(match full {
+                    true => "has no room left on the drive. Make some room, then start Mister Cleaner again: ",
+                    false => "couldn't be written. Start Mister Cleaner again: ",
+                })?;
+                f.write_str("what is left can be deleted then")
             }
             EngineError::Poisoned => f.write_str(
                 "the change journal couldn't be written; Mister Cleaner needs to start again \
@@ -1984,8 +2004,13 @@ impl<S: System> Engine<S> {
                     }
                     // Swapped between its check and the call (the system saw another file on the
                     // handle it opened): nothing was done. Of a key too: its removal answers so only
-                    // before the first subkey goes, so its saved copy may be deleted below.
-                    Err(e) if e.kind == ErrorKind::Changed => {
+                    // before the first subkey goes, so its saved copy may be deleted below. Not when it
+                    // is held all the same (it couldn't go back): that has to stay in the journal.
+                    Err(e)
+                        if e.kind == ErrorKind::Changed
+                            && (!step.change.moves()
+                                || matches!(self.held_there(pos, &step), Ok(false))) =>
+                    {
                         tracing::warn!(batch, seq, "change target swapped as it was made");
                         let reason = format!("changed as it was to be made ({e}): left untouched");
                         after.push(self.skipped(pos, reason, Some(Left::Changed), &mut report));
@@ -2001,6 +2026,9 @@ impl<S: System> Engine<S> {
                         after.push(self.skipped(pos, reason, left(Left::of(&e)), &mut report));
                     }
                     Err(e) => {
+                        if self.moved(pos, &step).is_some() {
+                            after.extend(self.lock_again(pos, &step));
+                        }
                         // Did it change anything before failing?
                         let now = self.seen(pos, &step);
                         let partial = !matches!(now, Ok(Seen::Old));
@@ -3709,6 +3737,11 @@ impl<S: System> Engine<S> {
 
     /// Deletes for good what an undo of the batches of this kind, started before `before`, would need,
     /// of the changes that are settled ([`Engine::purge_batch`]).
+    ///
+    /// Nothing in the app may call this yet. It goes by the clock alone, and a clock that stood in the past
+    /// and is put right makes a clean of a minute ago look years old: its undo would end at once. Who
+    /// calls it has to count the days that the app has really seen pass, and to give the batches that are
+    /// old by that count. Until then room is made only when the person asks for it, one batch by its number.
     pub fn purge(
         &mut self,
         kind: BatchKind,
@@ -3844,6 +3877,20 @@ impl<S: System> Engine<S> {
             }
             error.is_none()
         });
+        // Its removal isn't on the disk, so it stays, and with it the rest of its set.
+        let stays: HashSet<(u64, u32)> = report
+            .failed
+            .iter()
+            .filter_map(|(batch, seq, _)| Some((*batch, self.step(*batch, *seq)?.step.set?)))
+            .collect();
+        doomed.retain(|(batch, seq, purging, step)| {
+            let goes = *purging || step.set.is_none_or(|set| !stays.contains(&(*batch, set)));
+            if !goes {
+                unsettled.push(*batch);
+                report.kept.push((*batch, *seq));
+            }
+            goes
+        });
         // As in a run: the lines of a set reach the disk in one write.
         let mut chunks: Vec<&[(u64, u32, bool, Step)]> = Vec::new();
         let mut rest = &doomed[..];
@@ -3885,7 +3932,9 @@ impl<S: System> Engine<S> {
                 }
             }
             // From here on these changes can't be undone, whatever happens next.
-            self.append_intents(intents, true)?;
+            if let Err(e) = self.append_intents(intents, true) {
+                return Err(not_all_deleted(e, report));
+            }
             let mut after = Vec::new();
             for (batch, seq, _, step) in chunk {
                 let _one = progress.one();
@@ -3917,7 +3966,9 @@ impl<S: System> Engine<S> {
                     }
                 }
             }
-            self.append_all(after)?;
+            if let Err(e) = self.append_all(after) {
+                return Err(not_all_deleted(e, report));
+            }
         }
         for batch in batch_ids {
             if !unsettled.contains(&batch) {
@@ -4142,9 +4193,13 @@ impl<S: System> Engine<S> {
             })
             .collect();
         if let Err(e) = self.journal.rewrite(&kept) {
+            tracing::error!(error = %e.error.kind(), whole = e.whole, "change journal rewrite failed");
+            if e.whole {
+                // The old one is in its place and open: everything goes on with it.
+                return Err(e.error.into());
+            }
             // Where the journal stands isn't known for sure: nothing more until it opens again.
             self.poisoned = true;
-            tracing::error!(error = %e.kind(), "change journal rewrite failed");
             return Err(EngineError::Poisoned);
         }
         if let Some(batch) = newest.filter(|b| gone.remove(b)) {
@@ -4409,6 +4464,17 @@ fn unwritten(e: EngineError, report: BatchReport) -> EngineError {
         return e;
     }
     EngineError::NotWritten {
+        full: matches!(e, EngineError::Full),
+        report: Box::new(report),
+    }
+}
+
+/// A deletion's error, with its report when something is gone.
+fn not_all_deleted(e: EngineError, report: PurgeReport) -> EngineError {
+    if report.purged.is_empty() {
+        return e;
+    }
+    EngineError::NotAllDeleted {
         full: matches!(e, EngineError::Full),
         report: Box::new(report),
     }
