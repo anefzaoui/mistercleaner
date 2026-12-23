@@ -31,6 +31,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::{Cause, Refused};
+
 /// Says whether a link is an administrator's, made and kept from the user's programs (see the
 /// module's words): such a link is not refused ([`set_link_check`]).
 pub type LinkCheck = fn(&Path) -> bool;
@@ -47,29 +49,38 @@ pub fn set_link_check(check: LinkCheck) -> bool {
 /// `Ok` when neither `dir` nor any folder above it is a link an administrator doesn't keep; else
 /// why not, in words for the log. The parts not made yet can't be links (they are checked again
 /// once made).
-pub fn trusted(dir: &Path) -> Result<(), String> {
+pub fn trusted(dir: &Path) -> Result<(), Refused> {
     trusted_with(dir, |part| KEPT.get().is_some_and(|made| made(part)))
 }
 
 /// [`trusted`], with `admin_made` telling an administrator's link.
-fn trusted_with(dir: &Path, admin_made: impl Fn(&Path) -> bool) -> Result<(), String> {
+fn trusted_with(dir: &Path, admin_made: impl Fn(&Path) -> bool) -> Result<(), Refused> {
     let full = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
     match link_on_the_way(&full, admin_made) {
         Ok(None) => Ok(()),
-        Ok(Some(at)) if at == full => Err(format!(
-            "{} is a link (a junction, symbolic link or mount point) an administrator doesn't \
+        Ok(Some(at)) if at == full => Err(Refused::new(
+            Cause::Link,
+            format!(
+                "{} is a link (a junction, symbolic link or mount point) an administrator doesn't \
              keep: not used",
-            full.display()
+                full.display()
+            ),
         )),
-        Ok(Some(at)) => Err(format!(
-            "{} passes through a link at {} (a junction, symbolic link or mount point) an \
+        Ok(Some(at)) => Err(Refused::new(
+            Cause::Link,
+            format!(
+                "{} passes through a link at {} (a junction, symbolic link or mount point) an \
              administrator doesn't keep: not used",
-            full.display(),
-            at.display()
+                full.display(),
+                at.display()
+            ),
         )),
-        Err(e) => Err(format!(
-            "{} can't be checked for links ({e}): not used",
-            full.display()
+        Err(e) => Err(Refused::new(
+            Cause::NotChecked,
+            format!(
+                "{} can't be checked for links ({e}): not used",
+                full.display()
+            ),
         )),
     }
 }
@@ -133,15 +144,20 @@ mod tests {
             link_on_the_way(&link, |_| false).unwrap(),
             Some(link.clone())
         );
-        let why = trusted(&link).unwrap_err();
-        assert!(why.contains("is a link"), "{why}");
+        let refused = trusted(&link).unwrap_err();
+        assert!(refused.why.contains("is a link"), "{refused}");
+        assert_eq!(refused.cause, Cause::Link);
         let under = link.join("logs");
         assert_eq!(
             link_on_the_way(&under, |_| false).unwrap(),
             Some(link.clone())
         );
-        let why = trusted(&under).unwrap_err();
-        assert!(why.contains("passes through a link at"), "{why}");
+        let refused = trusted(&under).unwrap_err();
+        assert!(
+            refused.why.contains("passes through a link at"),
+            "{refused}"
+        );
+        assert_eq!(refused.cause, Cause::Link);
         // The folder it points to is a plain folder.
         assert_eq!(trusted(&elsewhere), Ok(()));
         // `..` is worked out first: a path that leaves the junction again is a plain one.
@@ -169,7 +185,7 @@ mod tests {
         let elsewhere = tmp.path().join("elsewhere");
         std::fs::create_dir(&elsewhere).unwrap();
         junction(&user_place.join("MisterCleaner"), &elsewhere);
-        let why = trusted_with(&data.join("logs"), admins).unwrap_err();
+        let why = trusted_with(&data.join("logs"), admins).unwrap_err().why;
         assert!(why.contains("passes through a link at"), "{why}");
         assert!(why.contains("MisterCleaner"), "{why}");
         // Without the app's check (tests, tools), the profile's link is refused too.

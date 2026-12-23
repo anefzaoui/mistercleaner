@@ -5,8 +5,9 @@ use serde_json::Value;
 
 use crate::Object;
 
-/// The most such a settings file may hold, in bytes: many times what one has.
-pub const MOST: u64 = 64 * 1024;
+/// The most such a settings file may hold, in bytes: several times what one has with every box of
+/// Custom Clean set otherwise than it starts (a test of the app holds that).
+pub const MOST: u64 = 1024 * 1024;
 
 /// The keys used. **A new setting is not added here unless its worst value does no harm**:
 /// never one that decides what is cleaned, kept, scheduled, downloaded or sent, nor whether updates

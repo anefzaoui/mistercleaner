@@ -16,10 +16,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use egui::accesskit::{Live, Role};
 use egui::text::CCursor;
 use egui::{
     Align2, Color32, CornerRadius, Event, Galley, Id, Key, Modifiers, Order, Pos2, Rect, Sense,
-    Stroke, StrokeKind, Ui, pos2, vec2,
+    Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use mcl_sysinfo::copy::{self, Piece};
 use mcl_sysinfo::order::{Orders, Picked};
@@ -30,7 +31,10 @@ use crate::list;
 use crate::theme;
 use crate::widgets::{self as w, bold, font};
 
+mod access;
+mod keys;
 mod sorting;
+mod stops;
 
 const PAD: f32 = 16.0;
 /// The page's title band, above the scrolled sections.
@@ -54,12 +58,16 @@ const BAR_ROOM: f32 = BAR_W + 16.0;
 /// A small graph's height (it is as wide as a bar), and how many values fill it.
 const TREND_H: f32 = 16.0;
 const TREND_N: usize = 60;
+/// What the switch for copies does.
+const TOGGLE_HINT: &str = "Copies show [hidden] in place of serial numbers, addresses and other details that identify this PC. The page itself still shows them.";
 /// What a table cell without a fact shows.
 const DASH: &str = "\u{2014}";
 
 /// What the view keeps between frames.
 pub struct View {
     page: String,
+    /// The scrolled page's widget, which has the keyboard focus.
+    id: Option<Id>,
     /// How many pieces of text the page had last frame.
     pieces: usize,
     scroll: f32,
@@ -70,6 +78,13 @@ pub struct View {
     sorts: sorting::Sorts,
     dragging: bool,
     menu: Option<Menu>,
+    /// Where the keys are, and the words a screen reader has for it while they stay there.
+    place: Option<keys::Place>,
+    held: Option<access::Held>,
+    /// The value a screen reader is asked to say again, when (seconds of egui's clock), and how
+    /// many there were.
+    again: Option<(String, f64)>,
+    repeats: u64,
     /// "Copied" and when it was said (seconds of egui's clock).
     flash: Option<(String, f64)>,
     /// Copies mask identifying details (serial numbers, addresses).
@@ -82,6 +97,7 @@ impl Default for View {
     fn default() -> Self {
         View {
             page: String::new(),
+            id: None,
             pieces: 0,
             scroll: 0.0,
             folded: HashSet::new(),
@@ -89,6 +105,10 @@ impl Default for View {
             sorts: sorting::Sorts::default(),
             dragging: false,
             menu: None,
+            place: None,
+            held: None,
+            again: None,
+            repeats: 0,
             flash: None,
             hide_private: true,
             thumb_grab: None,
@@ -97,12 +117,30 @@ impl Default for View {
     }
 }
 
-/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied,mask,gap,open` and
+impl View {
+    /// Folds section `s` of `page`, or opens it.
+    fn turn(&mut self, page: &Page, s: usize) {
+        let key = fold_key(page, s);
+        if !self.folded.remove(&key) {
+            self.folded.insert(key);
+        }
+    }
+}
+
+#[cfg(test)]
+impl View {
+    /// Whether the keys are on a section's heading.
+    fn on_heading(&self) -> bool {
+        self.place.is_some_and(|p| p.is_heading())
+    }
+}
+
+/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied,mask,gap,open,keys` and
 /// `MCL_FACTS_SCROLL=<points>` in debug builds or with the `dev` feature): a test copy is never
 /// given real mouse or keyboard input, so these show what a click, a drag, a hover or the wheel
-/// would. `mask` draws every identifying value as a copy with the switch on has it, for shots
-/// that are published; `storage` gives the Storage page a made-up PC's drives,
-/// `bitlocker` one with a volume for each thing its BitLocker row can say
+/// would (`keys`: the page has the keys, on its first fact). `mask` draws every identifying value
+/// as a copy with the switch on has it, for shots that are published; `storage` gives the Storage
+/// page a made-up PC's drives, `bitlocker` one with a volume for each thing its BitLocker row can say
 /// (pages/storage_demo.rs).
 #[derive(Default, Clone)]
 struct Demo {
@@ -113,6 +151,7 @@ struct Demo {
     hint: bool,
     copied: bool,
     mask: bool,
+    keys: bool,
     /// Every section open, those that start folded too.
     open: bool,
     /// A table row's first cell without a fact, hovered: its reason shows.
@@ -137,6 +176,7 @@ impl Demo {
             hint: has("hint"),
             copied: has("copied"),
             mask: has("mask"),
+            keys: has("keys"),
             open: has("open"),
             gap: has("gap"),
             applied: HashSet::new(),
@@ -164,6 +204,8 @@ struct Menu {
     target: Target,
     /// The frame it opened on: that frame's press doesn't close it.
     frame: u64,
+    /// The item the keys are on.
+    hi: Option<usize>,
 }
 
 /// A piece of text placed on the page (content coordinates: from the scrolled area's top-left).
@@ -814,8 +856,9 @@ pub fn show(
     let pieces = copy::pieces(page);
     // Another page, or this one grown (the CPU read arrived): a selection's places no longer
     // point at the same text.
-    if v.page != page.id || v.pieces != pieces.len() {
-        if v.page != page.id {
+    let other_page = v.page != page.id;
+    if other_page || v.pieces != pieces.len() {
+        if other_page {
             v.scroll = 0.0;
         }
         v.page = page.id.clone();
@@ -823,6 +866,11 @@ pub fn show(
         v.sel = None;
         v.menu = None;
         v.dragging = false;
+    }
+    if other_page {
+        v.place = None;
+        v.held = None;
+        v.again = None;
     }
     w::fill_px(ui, r, t.content_bg);
     let mut asked = None;
@@ -841,7 +889,14 @@ pub fn show(
     );
     let copy_page =
         Rect::from_min_size(pos2(r.max.x - PAD - 90.0, r.min.y + 12.0), vec2(90.0, 24.0));
-    if w::button(ui, copy_page, "Copy page", false, true).clicked() {
+    // Focus marks show only for someone using the keys.
+    let keys_used = list::keyboard_in_use(&ctx);
+    let button = w::button(ui, copy_page, "Copy page", false, true);
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Copy page"));
+    if button.has_focus() && keys_used {
+        list::focus_mark(ui, copy_page.shrink(3.0), t.text);
+    }
+    if button.clicked() {
         let text = copy::page_text(page, v.hide_private);
         copy_to(text, "the page", v);
     }
@@ -870,11 +925,12 @@ pub fn show(
         t.text,
     );
     if tr.hovered() {
-        tooltip(
-            ui,
-            tr.rect.left_bottom() + vec2(0.0, 4.0),
-            "Copies show [hidden] in place of serial numbers, addresses and other details that identify this PC. The page itself still shows them.",
-        );
+        tooltip(ui, tr.rect.left_bottom() + vec2(0.0, 4.0), TOGGLE_HINT);
+    }
+    tr.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, v.hide_private, toggle_text));
+    ctx.accesskit_node_builder(tr.id, |b| b.set_description(TOGGLE_HINT));
+    if tr.has_focus() && keys_used {
+        list::focus_mark(ui, toggle, t.text);
     }
     if v.demo.copied && v.demo.applied.insert(format!("copied:{}", page.id)) {
         v.flash = Some(("Copied the page".into(), now));
@@ -886,6 +942,11 @@ pub fn show(
                 .painter()
                 .layout_no_wrap(msg.clone(), font(TEXT_PX), t.panel_dim);
             let x = boxr.min.x - 20.0 - g.size().x;
+            // A screen reader says it, once: the user copied something.
+            let said = Rect::from_min_size(pos2(x, boxr.min.y), g.size());
+            let said = ui.interact(said, ui.scope_id().with("facts-flash"), Sense::hover());
+            said.widget_info(|| WidgetInfo::labeled(Role::Label, true, msg));
+            ctx.accesskit_node_builder(said.id, |b| b.set_live(Live::Polite));
             ui.painter().galley(
                 pos2(x, (boxr.center().y - g.size().y / 2.0).round()),
                 g,
@@ -937,15 +998,126 @@ pub fn show(
             v.scroll = (v.scroll - wheel).clamp(0.0, max_scroll);
         }
     }
+
+    // The keys, and what a screen reader asks for.
+    let view_id = ui.scope_id().with("facts-view");
+    let mut demo_down = false;
+    v.id = Some(view_id);
+    let reader = access::on(ui);
+    // A press on the page gives it the keys, at the line pressed.
+    let press = ui
+        .input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()))
+        .flatten()
+        .filter(|p| view.contains(*p) && v.menu.is_none())
+        .filter(|p| ctx.layer_id_at(*p).is_none_or(|l| l == ui.layer_id()));
+    if press.is_some() {
+        list::take_keys(ui, view_id);
+    }
+    // Again when the page's facts arrive.
+    let keys_on = format!("keys:{}:{}", page.id, pieces.len());
+    if v.demo.keys && v.demo.applied.insert(keys_on) {
+        v.place = None;
+        list::take_keys(ui, view_id);
+        list::show_focus_marks(&ctx);
+        demo_down = true;
+    }
+    let is_open = |s: usize| !folded_now.contains(&s);
+    let base = ui.scope_id().with(page.id.as_str());
+    let mut stops = Vec::new();
+    let mut act = None;
+    if reader || ui.memory(|m| m.has_focus(view_id)) {
+        stops = stops::stops(base, page, &l, &orders);
+        let asks = if reader {
+            access::asks(ui, &stops, &is_open)
+        } else {
+            access::Asks::default()
+        };
+        if let Some(at) = asks.show {
+            v.scroll = keys::scrolled_to(v.scroll, view.height(), at);
+        }
+        if asks.go.is_some() {
+            v.place = asks.go;
+            list::take_keys(ui, view_id);
+        }
+        act = asks.act;
+        if ui.memory(|m| m.has_focus(view_id)) && !stops.is_empty() {
+            // The arrows and Escape are the page's while it has the keys; Tab moves on.
+            list::keep_keys(ui, view_id);
+            if let Some(p) = press {
+                let p = p - origin(v).to_vec2();
+                if let Some(n) = stops.iter().position(|s| s.rect.contains(p)) {
+                    v.place = Some(keys::Place::new(&stops, n, None));
+                }
+            }
+            let first = || {
+                let shown = |s: &stops::Stop| s.rect.min.y >= v.scroll.round() - 1.0;
+                let n = stops.iter().position(shown).unwrap_or(0);
+                let n = (n + usize::from(demo_down)).min(stops.len() - 1);
+                Some(keys::Place::new(&stops, n, None))
+            };
+            let place = v.place.and_then(|p| p.find(&stops)).or_else(first);
+            v.place = place;
+            // An open menu has the keys.
+            if let Some(place) = place.filter(|_| v.menu.is_none()) {
+                let (to, asked) = keys::pressed(ui, &stops, place, view.height(), &is_open);
+                if let Some(to) = to {
+                    v.place = Some(to);
+                    let at = stops[to.index()].place(to.part);
+                    v.scroll = keys::scrolled_to(v.scroll, view.height(), at);
+                }
+                act = asked.or(act);
+            }
+        }
+        v.scroll = v.scroll.clamp(0.0, max_scroll);
+    }
+    let has_keys = ui.memory(|m| m.has_focus(view_id)) && !stops.is_empty();
+    if reader {
+        v.held = v.place.filter(|_| has_keys).map(|place| {
+            let again = act == Some(keys::Do::Say);
+            let before = v.held.take();
+            let held = access::hold(before.clone(), page, &stops, &place, again, v.hide_private);
+            if again && before.as_ref() == Some(&held) {
+                v.again = Some((held.name().to_string(), now));
+                v.repeats += 1;
+            }
+            held
+        });
+        v.again = v.again.take().filter(|(_, t)| now - t < access::AGAIN);
+    }
     let o = origin(v);
     let to_screen = |p: Pos2| p + o.to_vec2();
+    let to_screen_rect = |r: Rect| r.translate(o.to_vec2());
 
     // Selection by dragging anywhere in the sections (buttons and links take clicks only).
-    let vp = ui.interact(
-        view,
-        ui.scope_id().with("facts-view"),
-        Sense::click_and_drag(),
-    );
+    let had_keys = ui.memory(|m| m.has_focus(view_id));
+    let vp = ui.interact(view, view_id, Sense::click_and_drag());
+    // A click on one of its lines, or on its menu, is a click on the page: it keeps the keys
+    // (egui takes them from a widget when another one, the line, is clicked).
+    let inside = |p: Pos2| view.contains(p) || v.menu.is_some();
+    let clicked_at = ui.input(|i| {
+        let click = i.pointer.any_pressed() || i.pointer.any_click();
+        i.pointer.interact_pos().filter(|_| click)
+    });
+    if had_keys && !vp.has_focus() && clicked_at.is_some_and(inside) {
+        list::take_keys(ui, view_id);
+    }
+    if reader {
+        let tree = access::Tree {
+            view: view_id,
+            page,
+            stops: &stops,
+            area: view,
+            scroll: v.scroll,
+            copies_hide: v.hide_private,
+            held: v.held.as_ref(),
+        };
+        access::expose(ui, &tree, &is_open);
+        if let (Some((name, _)), Some(place)) = (&v.again, v.place.filter(|_| has_keys)) {
+            let at = to_screen_rect(stops[place.index()].place(place.part));
+            access::announce(ui, (view_id.with(("again", v.repeats)), view_id), name, at);
+            ctx.request_repaint_after_secs(access::AGAIN as f32);
+        }
+    }
     let content = |p: Pos2| p - o.to_vec2();
     if vp.drag_started_by(egui::PointerButton::Primary)
         && let Some(start) = ui.input(|i| i.pointer.press_origin())
@@ -1025,6 +1197,58 @@ pub fn show(
     {
         let text = picked.text(page, &orders, v.hide_private);
         copy_to(text, "the selection", v);
+        act = None;
+    }
+    // What the keys or a screen reader asked for.
+    match act {
+        Some(keys::Do::Fold(s)) => {
+            v.turn(page, s);
+            ctx.request_repaint();
+        }
+        Some(keys::Do::Open(s, i)) => {
+            if let Item::Row(r) = &page.sections[s].items[i] {
+                asked = r.link.clone().map(Asked::Open);
+            }
+        }
+        Some(keys::Do::Sort(s, i, c)) => {
+            if let Item::Table(tb) = &page.sections[s].items[i] {
+                v.sorts.turn((s, i), tb, c);
+                ctx.request_repaint();
+            }
+        }
+        Some(keys::Do::Copy(n, part)) => {
+            let (text, what) = stop_text(page, &stops[n], part, v.hide_private);
+            copy_to(text, what, v);
+        }
+        Some(keys::Do::Menu(n, part)) => {
+            let stop = &stops[n];
+            let at = stop.place(part);
+            v.menu = Some(Menu {
+                pos: to_screen(at.left_bottom()) + vec2(20.0, 0.0),
+                target: match stop.at {
+                    stops::At::Head => Target::Section(stop.s),
+                    stops::At::Fact { i } => Target::Item {
+                        piece: stop_piece(stop, part),
+                        s: stop.s,
+                        i,
+                        row: None,
+                    },
+                    stops::At::Row { i, r } => Target::Item {
+                        piece: stop_piece(stop, part).map(|p| orders.own(p)),
+                        s: stop.s,
+                        i,
+                        row: Some(orders.own_row(stop.s, i, r)),
+                    },
+                },
+                frame,
+                hi: Some(0),
+            });
+        }
+        Some(keys::Do::Say) | None => {}
+    }
+    // Tab goes on to what is after the page: its menu doesn't stay behind.
+    if ui.input(|i| i.key_pressed(Key::Tab)) {
+        v.menu = None;
     }
     if ui.input(|i| i.key_pressed(Key::Escape)) {
         if v.menu.is_some() {
@@ -1061,9 +1285,13 @@ pub fn show(
     let mut tables: Vec<(Ui, Vec<list::Cell>)> = Vec::new();
     // The titles on a lit or sorted header, by their pieces.
     let mut lit: HashSet<usize> = HashSet::new();
+    // They take the mouse only: the keys have their own stops (facts/stops.rs).
+    let mouse = Sense::CLICK;
     for (n, h) in l.hots.iter().enumerate() {
         let rect = Rect::from_min_max(to_screen(h.rect.min), to_screen(h.rect.max));
-        if !rect.intersects(view) {
+        // A table's headers are there for a screen reader wherever the table is.
+        let header = reader && matches!(h.kind, HotKind::Table { .. });
+        if !rect.intersects(view) && !header {
             continue;
         }
         let table = |i: usize| match &page.sections[h.s].items[i] {
@@ -1072,11 +1300,8 @@ pub fn show(
         };
         if let HotKind::Table { i, cells, titles } = &h.kind {
             let Some(tb) = table(*i) else { continue };
-            let id = ui
-                .scope_id()
-                .with(("facts-table", page.id.as_str(), h.s, *i));
-            let name = &page.sections[h.s].title;
-            let mut inside = sorting::table_ui(ui, id, rect, name, tb);
+            let id = stops::item_ids(base, page, h.s)[*i];
+            let mut inside = sorting::table_ui(ui, id, rect);
             inside.set_clip_rect(view.intersect(ui.clip_rect()));
             let at: Vec<Rect> = cells.iter().map(|c| c.translate(o.to_vec2())).collect();
             let cells = v.sorts.headers(&mut inside, id, (h.s, *i), tb, &at);
@@ -1111,16 +1336,13 @@ pub fn show(
             ),
             _ => (&*ui, ui.scope_id().with(("facts-hot", n))),
         };
-        let resp = host.interact(rect.intersect(view), id, Sense::click());
+        let resp = host.interact(rect.intersect(view), id, mouse);
         let forced = demo_hover == Some(n);
         let hovered = (resp.hovered() && !v.dragging) || forced;
         match &h.kind {
             HotKind::Header => {
                 if resp.clicked() {
-                    let key = fold_key(page, h.s);
-                    if !v.folded.remove(&key) {
-                        v.folded.insert(key);
-                    }
+                    v.turn(page, h.s);
                 }
                 if resp.secondary_clicked() {
                     context = Some(Target::Section(h.s));
@@ -1131,7 +1353,7 @@ pub fn show(
                     vec2(62.0, 20.0),
                 );
                 if view.contains_rect(b) {
-                    let br = ui.interact(b, id.with("copy"), Sense::click());
+                    let br = ui.interact(b, id.with("copy"), mouse);
                     copy_button(ui, b, Some("Copy"), br.hovered());
                     if br.clicked() {
                         let text = copy::section_text(page, h.s, v.hide_private);
@@ -1152,7 +1374,7 @@ pub fn show(
                         vec2(20.0, 18.0),
                     );
                     if view.contains_rect(b) {
-                        let br = ui.interact(b, id.with("copy"), Sense::click());
+                        let br = ui.interact(b, id.with("copy"), mouse);
                         if br.clicked() {
                             let text = copy::item_text(page, h.s, *i, v.hide_private);
                             copy_to(text, "the line", v);
@@ -1162,7 +1384,7 @@ pub fn show(
                     }
                 }
                 let lab = Rect::from_min_max(to_screen(label.min), to_screen(label.max));
-                let lr = ui.interact(lab, id.with("label"), Sense::click());
+                let lr = ui.interact(lab, id.with("label"), mouse);
                 if let Some(link) = link {
                     if lr.hovered() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1201,9 +1423,6 @@ pub fn show(
                 }
             }
             HotKind::TableRow { i, r, gaps } => {
-                if let Some(tb) = table(*i) {
-                    sorting::describe_row(ui, id, tb, r - 1);
-                }
                 if hovered {
                     hovered_row = Some((n, rect.intersect(view)));
                     // A cell without a fact says why.
@@ -1237,6 +1456,7 @@ pub fn show(
             pos: p,
             target,
             frame,
+            hi: None,
         });
     }
 
@@ -1278,6 +1498,7 @@ pub fn show(
                         row: None,
                     },
                     frame,
+                    hi: None,
                 });
             }
         }
@@ -1427,6 +1648,18 @@ pub fn show(
         copy_button(ui, rect, None, hov);
     }
 
+    // Where the keys are.
+    if let Some(place) = v
+        .place
+        .filter(|_| has_keys && keys_used && v.menu.is_none())
+    {
+        let at = stops[place.index()].place(place.part);
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(view));
+        inside.set_clip_rect(view.intersect(ui.clip_rect()));
+        let at = snap(at.translate(o.to_vec2()));
+        list::focus_mark(&inside, at, t.panel_text);
+    }
+
     // The scroll bar.
     if max_scroll > 0.0 {
         let track = Rect::from_min_max(pos2(view.max.x, view.min.y), pos2(r.max.x, r.max.y));
@@ -1438,7 +1671,7 @@ pub fn show(
         let sr = ui.interact(
             track,
             ui.scope_id().with("facts-sb"),
-            Sense::click_and_drag(),
+            Sense::CLICK | Sense::DRAG,
         );
         if sr.drag_started()
             && let Some(p) = sr.interact_pointer_pos()
@@ -1478,6 +1711,33 @@ pub fn show(
     asked
 }
 
+/// The piece a stop's part is, else a row's value.
+fn stop_piece(stop: &stops::Stop, part: Option<usize>) -> Option<Piece> {
+    match (stop.at, part) {
+        (stops::At::Fact { i }, Some(k)) => Some(Piece::Chip(stop.s, i, k)),
+        (stops::At::Row { i, r }, Some(c)) => Some(Piece::Cell(stop.s, i, r, c)),
+        _ => None,
+    }
+}
+
+/// What a copy of `stop`, or of its part, has, and what it is called: what the mouse's copy
+/// button or menu gives there.
+fn stop_text(
+    page: &Page,
+    stop: &stops::Stop,
+    part: Option<usize>,
+    hide: bool,
+) -> (String, &'static str) {
+    if let Some(piece) = stop_piece(stop, part) {
+        return (copy::piece_text(page, piece, hide), "the value");
+    }
+    match stop.at {
+        stops::At::Head => (copy::section_text(page, stop.s, hide), "the section"),
+        stops::At::Fact { i } => (copy::item_text(page, stop.s, i, hide), "the line"),
+        stops::At::Row { i, r } => (copy::table_row_text(page, stop.s, i, r, hide), "the line"),
+    }
+}
+
 /// `picked` with its end moved to `to`, on the page as shown in `orders`.
 fn extended(picked: &Picked, page: &Page, orders: &Orders, to: Caret) -> Picked {
     let mut out = picked.rebased(page, orders);
@@ -1507,7 +1767,7 @@ fn context_menu(
     page: &Page,
     orders: &Orders,
     texts: &[&str],
-    menu: Menu,
+    mut menu: Menu,
     v: &mut View,
     frame: u64,
 ) -> (Option<Menu>, Copied) {
@@ -1560,11 +1820,43 @@ fn context_menu(
     pos.x = pos.x.min(screen.max.x - iw - 4.0);
     pos.y = pos.y.min(screen.max.y - h - 4.0);
     let rect = Rect::from_min_size(pos, vec2(iw, h));
+    // The keys go through the items that do something, past the line between them.
+    let can: Vec<usize> = (0..items.len()).filter(|n| items[*n].1.is_some()).collect();
+    let (up, down, enter, moved) = ui.input_mut(|i| {
+        let mut key = |k| i.consume_key(Modifiers::NONE, k);
+        let (up, down) = (key(Key::ArrowUp), key(Key::ArrowDown));
+        let enter = key(Key::Enter) | key(Key::Space);
+        (up, down, enter, i.pointer.delta() != egui::Vec2::ZERO)
+    });
+    // By the keys the first one that does something is lit at once.
+    let on = menu
+        .hi
+        .map(|n| can.iter().position(|c| *c >= n).unwrap_or(0));
+    let on = match on {
+        _ if down => Some(on.map_or(0, |k| (k + 1) % can.len())),
+        _ if up => Some(on.map_or(can.len() - 1, |k| (k + can.len() - 1) % can.len())),
+        // The pointer takes over.
+        _ if moved => None,
+        on => on,
+    };
+    menu.hi = on.map(|k| can[k]);
+    let mut picked = menu.hi.filter(|_| enter);
     let mut result: Option<Copied> = None;
     egui::Area::new(Id::unique("facts-menu"))
         .order(Order::Foreground)
         .fixed_pos(pos)
         .show(ui.ctx(), |ui| {
+            let id = Id::unique("facts-menu-items");
+            ui.interact(rect, id, Sense::hover());
+            ui.ctx().accesskit_node_builder(id, |b| {
+                b.set_role(Role::Menu);
+                b.set_label("Copy");
+                b.set_bounds(list::bounds(rect));
+            });
+            let inside = egui::UiBuilder::new()
+                .max_rect(rect)
+                .accessibility_parent(id);
+            let ui = &mut ui.new_child(inside);
             let p = ui.painter();
             p.rect_filled(
                 rect.translate(vec2(2.0, 2.0)),
@@ -1587,9 +1879,15 @@ fn context_menu(
                     continue;
                 }
                 let ir = Rect::from_min_size(pos2(rect.min.x + 1.0, y), vec2(iw - 2.0, ih));
-                let resp = ui.interact(ir, Id::unique(("facts-menu-item", n)), Sense::click());
+                let resp = ui.interact(ir, Id::unique(("facts-menu-item", n)), Sense::CLICK);
                 let on = act.is_some();
-                let hot = on && resp.hovered();
+                resp.widget_info(|| WidgetInfo::labeled(Role::MenuItem, on, *label));
+                let lit = menu.hi == Some(n);
+                if lit {
+                    // The keys stay with the page; a screen reader follows the item.
+                    ui.ctx().set_accesskit_focus(resp.id);
+                }
+                let hot = on && (lit || (menu.hi.is_none() && resp.hovered()));
                 if hot {
                     p.rect_filled(ir, 0.0, t.select);
                 }
@@ -1607,8 +1905,11 @@ fn context_menu(
                     font(TEXT_PX),
                     fg,
                 );
+                if resp.clicked() {
+                    picked = Some(n);
+                }
                 if let Some(act) = act
-                    && resp.clicked()
+                    && picked == Some(n)
                 {
                     result = Some(match act {
                         Do::CopySel => v
@@ -1762,6 +2063,10 @@ fn tooltip(ui: &Ui, at: Pos2, text: &str) {
         });
 }
 
+#[cfg(test)]
+mod access_pages;
+#[cfg(test)]
+mod access_tests;
 #[cfg(test)]
 mod size_tests;
 #[cfg(test)]
