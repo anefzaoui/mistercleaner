@@ -324,6 +324,16 @@ pub trait System {
 
     // ---- Files and folders ----
 
+    /// From now until what it returns is dropped, the implementation may keep open the folders it
+    /// reaches files through, and reach the next file through them. No answer may differ from one
+    /// that walks the path again: a folder is kept only so that nobody can rename, delete or swap
+    /// it or one above it, is asked every time whether it is a link by now, and is closed before
+    /// the engine moves or deletes it. Nothing is remembered of a file. The engine asks for it for
+    /// one group of changes at a time. This one keeps nothing.
+    fn keep_folders(&self) -> Box<dyn std::any::Any> {
+        Box::new(())
+    }
+
     /// Makes sure the engine's own folder (the journal and the holding area) can be written only
     /// by administrators, and stays where it is, before the engine reads anything in it.
     /// This engine's process runs elevated and acts on what the journal says (an undo moves files,
