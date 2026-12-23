@@ -301,13 +301,14 @@ pub(super) enum Listed<'a> {
 }
 
 /// The earlier cleans, under what the last undo or deletion did (`said`), with what can be done
-/// with the selected ones, all of them together.
+/// with the selected ones, all of them together. `deletes`: deleting for good is one of it.
 pub(super) fn list(
     ui: &mut Ui,
     p: Place,
     said: &[String],
     cut: &[CutFile],
     listed: &Listed,
+    deletes: bool,
     st: &mut table::State,
 ) -> Option<Act> {
     let (past, fresh): (&[Past], bool) = match listed {
@@ -332,25 +333,39 @@ pub(super) fn list(
         words::list_unread(why)
     } else if !fresh {
         "Reading the list of cleans...".into()
-    } else if kept.any() {
+    } else if kept.any() && deletes {
         words::deleting_frees(kept)
+    } else if kept.any() {
+        words::still_kept(kept)
     } else if sum(past.iter()).any() {
-        "Select a clean to undo it or to delete its files for good.".into()
-    } else {
+        if deletes {
+            "Select a clean to undo it or to delete its files for good.".into()
+        } else {
+            "Select a clean to undo it.".into()
+        }
+    } else if deletes {
         "No clean has anything that can be put back or deleted.".into()
+    } else {
+        "No clean has anything that can be put back.".into()
     };
     n = say(ui, p, n, &note, false);
     let some = |act: Act| (!picked.is_empty()).then_some(act);
     let mut buttons = vec![
         ("Back", Some(Act::Back)),
         ("Undo", some(Act::Undo(picked.clone()))),
-        ("Delete for good now", some(Act::AskDelete(picked.clone()))),
     ];
+    if deletes {
+        let act = some(Act::AskDelete(picked.clone()));
+        buttons.push(("Delete for good now", act));
+    }
     if !cut.is_empty() {
         let act = Act::AskAnyway(cut.to_vec());
         buttons.push(("Put back anyway", fresh.then_some(act)));
     }
     let act = clean::under(ui, p, n, &buttons);
+    let mut menu = vec![Command::ShowFiles, Command::Undo];
+    menu.extend(deletes.then_some(Command::DeleteForGood));
+    menu.push(Command::Copy);
     let shown = Shown {
         n,
         buttons: true,
@@ -359,12 +374,7 @@ pub(super) fn list(
         cols: &COLS,
         ids: &ids,
         message: (fresh && ids.is_empty()).then_some("No cleans yet."),
-        menu: &[
-            Command::ShowFiles,
-            Command::Undo,
-            Command::DeleteForGood,
-            Command::Copy,
-        ],
+        menu: &menu,
     };
     let rows = PastRows(past);
     let out = clean::table(ui, p, &shown, &rows, st);

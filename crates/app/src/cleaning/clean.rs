@@ -7,6 +7,12 @@
 pub mod demo;
 pub mod words;
 
+/// Deleting for good: "Delete for good now" for a clean that is kept. Off until a deletion has been
+/// through its own power cuts in the test machines (#19). Off, the page doesn't mention it: a clean
+/// is kept, and can be undone. The page takes this once ([`crate::pages::custom::Clean`]), so its
+/// tests have both.
+pub const DELETING_FOR_GOOD: bool = false;
+
 /// What the page orders. Each order returns at once; the answer comes as [`News`], with the number
 /// the order had. One order that changes something at a time: the page gives the next one when the
 /// last has been answered.
@@ -124,6 +130,8 @@ pub enum PastState {
     PartlyUndone(Held),
     #[default]
     Undone,
+    /// A deletion for good left this: it is still kept, and can be undone.
+    PartlyDeleted(Held),
     /// For good, the backup of its registry entries too.
     Deleted,
 }
@@ -131,7 +139,10 @@ pub enum PastState {
 impl PastState {
     /// Something of it is still there: it can be put back or deleted.
     pub fn held(self) -> bool {
-        matches!(self, PastState::Kept | PastState::PartlyUndone(_))
+        matches!(
+            self,
+            PastState::Kept | PastState::PartlyUndone(_) | PastState::PartlyDeleted(_)
+        )
     }
 }
 
@@ -196,14 +207,29 @@ pub enum Kept {
 }
 
 /// What a deletion for good did.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Deleted {
     pub files: u64,
     pub bytes: u64,
     /// Registry entries whose backup is gone.
     pub registry: u64,
-    /// What couldn't be deleted: it is still kept.
-    pub failed: u64,
+    /// What wasn't, files and backups together, and why: it is still kept.
+    pub left: Vec<(NotDeleted, u64)>,
+}
+
+/// Why something kept wasn't deleted for good.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the engine's side tells the others (#19)")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotDeleted {
+    InUse,
+    Denied,
+    /// Windows couldn't say that it is gone for good: trying again may help.
+    Unknown,
+    /// What became of it in a crash isn't known: an undo may still need it.
+    Unsettled,
 }
 
 /// A file of an earlier clean, or a registry key.

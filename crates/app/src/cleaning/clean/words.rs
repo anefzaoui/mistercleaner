@@ -1,6 +1,8 @@
 //! What Custom Clean says about earlier cleans, in words: counts, days and states.
 
-use super::{CutFile, Day, Deleted, Failed, Fate, Held, Kept, Moment, Past, PastState, PutBack};
+use super::{
+    CutFile, Day, Deleted, Failed, Fate, Held, Kept, Moment, NotDeleted, Past, PastState, PutBack,
+};
 use crate::pages::custom::{count_text, size_text};
 
 /// "1 file", "2,000 files".
@@ -67,6 +69,20 @@ pub fn deleting_frees(h: Held) -> String {
     match h.registry {
         0 => frees,
         n => format!("{frees} {}", goes_too(n)),
+    }
+}
+
+/// The same where nothing is deleted for good: what is kept takes its room.
+pub fn still_kept(h: Held) -> String {
+    let takes = match h.files {
+        0 => return format!("The backup of {} is kept.", entries(h.registry)),
+        1 => "The kept file still takes".into(),
+        n => format!("The {} kept files still take", count_text(n)),
+    };
+    let takes = format!("{takes} about {}.", size_text(h.bytes));
+    match h.registry {
+        0 => takes,
+        n => format!("{takes} The backup of {} is kept too.", entries(n)),
     }
 }
 
@@ -149,14 +165,18 @@ pub fn moment(m: Moment) -> String {
 pub fn state(s: PastState) -> String {
     match s {
         PastState::Kept => "can be undone".into(),
-        PastState::PartlyUndone(h) => {
+        PastState::PartlyUndone(h) | PastState::PartlyDeleted(h) => {
+            let how = match s {
+                PastState::PartlyDeleted(_) => "deleted",
+                _ => "undone",
+            };
             let are = if h.files + h.registry == 1 {
                 "is"
             } else {
                 "are"
             };
             format!(
-                "partly undone: {} {are} still kept",
+                "partly {how}: {} {are} still kept",
                 amount(h.files, h.registry)
             )
         }
@@ -277,11 +297,28 @@ pub fn anyway(all: &[CutFile]) -> Vec<String> {
     ]
 }
 
-/// What a deletion for good did.
-pub fn deleted(d: &Deleted) -> String {
-    let failed = match d.failed {
+/// What a deletion for good did: a line, then one for each reason something is still kept.
+pub fn deleted(d: &Deleted) -> Vec<String> {
+    let mut out = vec![deleted_first(d)];
+    out.extend(d.left.iter().filter(|(_, n)| *n > 0).map(|(why, n)| {
+        let why = match why {
+            NotDeleted::InUse => "a program has it open",
+            NotDeleted::Denied => "Windows doesn't allow it",
+            NotDeleted::Unknown => "Windows couldn't say that it is gone for good; try again",
+            NotDeleted::Unsettled => {
+                "what became of it in a crash isn't known, so it isn't deleted"
+            }
+        };
+        format!("{}: {why}.", count_text(*n))
+    }));
+    out
+}
+
+fn deleted_first(d: &Deleted) -> String {
+    let failed = match d.left.iter().map(|(_, n)| n).sum() {
         0 => String::new(),
-        n => format!(" {} couldn't be deleted.", count_text(n)),
+        1 => " 1 is still kept, and can be undone:".into(),
+        n => format!(" {} are still kept, and can be undone:", count_text(n)),
     };
     let what = match (d.files, d.registry) {
         (0, 0) => return format!("Nothing was deleted.{failed}"),
@@ -321,7 +358,7 @@ pub fn delete_question(h: Held, cleans: usize) -> (String, String) {
 /// What is still kept of `past`: what an undo puts back and a deletion takes.
 pub fn held(p: &Past) -> Held {
     match p.state {
-        PastState::PartlyUndone(h) => h,
+        PastState::PartlyUndone(h) | PastState::PartlyDeleted(h) => h,
         PastState::Kept => Held {
             files: p.files,
             bytes: p.bytes,
@@ -425,8 +462,9 @@ mod tests {
                 files: h.files,
                 bytes: h.bytes,
                 registry: h.registry,
-                failed: 0,
+                left: vec![],
             })
+            .concat()
         };
         assert_eq!(gone(only), "Deleted: the backup of 18 registry entries.");
         assert_eq!(
@@ -537,6 +575,27 @@ mod tests {
     }
 
     #[test]
+    fn every_reason_something_is_not_deleted_has_its_own_words() {
+        let all = [
+            NotDeleted::InUse,
+            NotDeleted::Denied,
+            NotDeleted::Unknown,
+            NotDeleted::Unsettled,
+        ];
+        let mut said = deleted(&Deleted {
+            left: all.map(|why| (why, 1)).into(),
+            ..Deleted::default()
+        });
+        assert_eq!(
+            said[0],
+            "Nothing was deleted. 4 are still kept, and can be undone:"
+        );
+        said.sort();
+        said.dedup();
+        assert_eq!(said.len(), all.len() + 1);
+    }
+
+    #[test]
     fn every_reason_has_its_own_words() {
         let all = [
             Kept::Newer,
@@ -591,11 +650,23 @@ mod tests {
             files: 401,
             bytes: 2_180 << 20,
             registry: 0,
-            failed: 2,
+            left: vec![(NotDeleted::InUse, 2)],
         };
         assert_eq!(
             deleted(&d),
-            "Deleted: 401 files, about 2.1 GB freed. 2 couldn't be deleted."
+            [
+                "Deleted: 401 files, about 2.1 GB freed. 2 are still kept, and can be undone:",
+                "2: a program has it open.",
+            ]
+        );
+        assert_eq!(
+            state(PastState::PartlyDeleted(held(2, 4096, 0))),
+            "partly deleted: 2 files are still kept"
+        );
+        assert!(PastState::PartlyDeleted(held(2, 0, 0)).held());
+        assert_eq!(
+            still_kept(held(1, 4096, 3)),
+            "The kept file still takes about 4.0 KB. The backup of 3 registry entries is kept too."
         );
     }
 }

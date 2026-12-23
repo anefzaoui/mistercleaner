@@ -59,16 +59,20 @@ impl Harness {
         h
     }
 
-    /// The page before anything was pressed.
+    /// The page before anything was pressed, with deleting for good.
     fn fresh(state: State) -> Harness {
+        Harness::that(state, true)
+    }
+
+    fn that(state: State, deletes: bool) -> Harness {
         let ctx = Context::default();
         ctx.enable_accesskit();
-        let demo = Rc::new(RefCell::new(Demo::new(state)));
+        let demo = Rc::new(RefCell::new(Demo::new(state, deletes)));
         let mut st = PageState {
             custom_started: true,
             ..PageState::default()
         };
-        st.clean = Clean::with(Box::new(Shared(Rc::clone(&demo))));
+        st.clean = Clean::with(Box::new(Shared(Rc::clone(&demo))), deletes);
         let mut h = Harness {
             ctx,
             st,
@@ -418,6 +422,61 @@ fn a_change_nobody_waited_for_makes_the_list_new() {
         .push((99, News::PutBack(PutBack::default())));
     h.answer(0);
     assert_eq!(lists(&h), before + 1);
+}
+
+/// What a deletion for good had to leave is said with its number and why, and can still be undone.
+#[test]
+fn a_deletion_that_left_files_says_both_numbers() {
+    let mut h = Harness::at(State::DeletePartly);
+    h.says("Deleted: 210 files");
+    h.says("2 are still kept, and can be undone:");
+    h.says("2: a program has it open.");
+    h.says("partly deleted: 2 files are still kept");
+    h.click_text("212");
+    h.click("Undo");
+    h.says("Undone: 2 files are back where they were.");
+}
+
+/// Without deleting for good, as builds are until it has been through its power cuts: in no state
+/// does the page, its menu or a screen reader's text mention it, and an order for it does nothing.
+/// What is kept is said to take its room.
+#[test]
+fn without_deleting_for_good_nothing_mentions_it() {
+    for (name, state) in State::ALL {
+        let mut h = Harness::that(state, false);
+        h.st.clean.show_state(state);
+        h.settle();
+        let quiet = |h: &Harness| {
+            let read = h
+                .nodes
+                .iter()
+                .flat_map(|n| [n.label(), n.value(), n.description()]);
+            let all = read
+                .flatten()
+                .chain(h.drawn.iter().map(|d| d.text.as_str()));
+            for text in all {
+                let text = text.to_lowercase();
+                assert!(
+                    !text.contains("delet") && !text.contains("for good"),
+                    "{name}: {text}"
+                );
+            }
+        };
+        quiet(&h);
+        if state == State::Past {
+            h.says("Select a clean to undo it.");
+            h.click_text("212");
+            h.says("The 212 kept files still take about 96 MB.");
+            assert!(h.button("Undo").is_some());
+            h.press_on("212", PointerButton::Secondary, Modifiers::NONE, 1);
+            h.says("Show files");
+            quiet(&h);
+            h.press(Key::Escape);
+        }
+        h.st.clean.act(Act::AskDelete(vec![5]));
+        let asked = h.st.clean.confirm.as_ref().map(|c| &c.doing);
+        assert!(!matches!(asked, Some(Doing::DeleteForGood(_))), "{name}");
+    }
 }
 
 /// Enter and a double-click on a clean show its files.

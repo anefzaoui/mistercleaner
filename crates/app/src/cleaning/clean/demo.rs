@@ -8,8 +8,8 @@ compile_error!("the stand-in for the clean engine must not be in a release build
 use std::collections::VecDeque;
 
 use super::{
-    Cleaner, CutFile, Day, Deleted, Failed, Fate, File, Held, Kept, Moment, News, Past, PastState,
-    Progress, PutBack,
+    Cleaner, CutFile, Day, Deleted, Failed, Fate, File, Held, Kept, Moment, News, NotDeleted, Past,
+    PastState, Progress, PutBack,
 };
 
 /// The states it can be asked for.
@@ -38,16 +38,19 @@ pub enum State {
     Unfinished,
     /// After an undo or a deletion the list can't be read, until it is asked for again.
     Unread,
+    /// A deletion for good that leaves two files.
+    DeletePartly,
     /// A clean of registry entries only, selected.
     PastRegistry,
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 12] = [
+    pub const ALL: [(&'static str, State); 13] = [
         ("past", State::Past),
         ("past-selected", State::Selected),
         ("files", State::Files),
         ("delete-kept", State::DeleteKept),
+        ("delete-partly", State::DeletePartly),
         ("putting-back", State::PuttingBack),
         ("put-back", State::PutBack),
         ("cut", State::Cut),
@@ -61,6 +64,11 @@ impl State {
     fn named(name: &str) -> Option<State> {
         let found = State::ALL.iter().find(|(n, _)| *n == name.trim());
         found.map(|(_, s)| *s)
+    }
+
+    /// The page with deleting for good, before builds have it: `MCL_CLEAN_DELETES=1`.
+    pub fn deletes() -> bool {
+        std::env::var("MCL_CLEAN_DELETES").is_ok_and(|v| v == "1")
     }
 
     /// The state `MCL_CLEAN_DEMO` asks for, if any.
@@ -92,7 +100,8 @@ pub struct Demo {
 }
 
 impl Demo {
-    pub fn new(state: State) -> Demo {
+    /// `deletes`: some of its earlier cleans were deleted for good.
+    pub fn new(state: State, deletes: bool) -> Demo {
         let at = |month, day, hour, minute| Moment {
             year: 2026,
             day: Day { month, day },
@@ -125,7 +134,11 @@ impl Demo {
                 at(12, 12, 11, 30),
                 2_004,
                 5_330 << 20,
-                PastState::Deleted,
+                if deletes {
+                    PastState::Deleted
+                } else {
+                    PastState::Undone
+                },
             ),
             past(1, at(12, 2, 8, 15), 37, 3 << 20, PastState::Undone),
         ];
@@ -260,11 +273,16 @@ impl Cleaner for Demo {
     fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>) {
         let mut gone = Deleted::default();
         for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
-            let held = super::words::held(p);
+            let mut held = super::words::held(p);
+            p.state = PastState::Deleted;
+            if self.state == State::DeletePartly {
+                held.files -= 2;
+                gone.left = vec![(NotDeleted::InUse, 2)];
+                p.state = PastState::PartlyDeleted(files(2, 1 << 20));
+            }
             gone.files += held.files;
             gone.bytes += held.bytes;
             gone.registry += held.registry;
-            p.state = PastState::Deleted;
         }
         self.orders.push(Order::Delete(cleans));
         self.tell(order, News::Deleted(gone));

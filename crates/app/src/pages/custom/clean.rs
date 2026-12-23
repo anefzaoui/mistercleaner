@@ -9,6 +9,8 @@ use egui::{Id, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 
 use super::past::{self, Confirm, Doing, Listed};
 use super::{PANEL_TEXT_X, RES_BOTTOM, ROW_H, button, button_off, lines, progress_bar};
+#[cfg(debug_assertions)]
+use crate::cleaning::clean::DELETING_FOR_GOOD;
 use crate::cleaning::clean::{Cleaner, CutFile, Failed, File, News, Past, Progress, words};
 use crate::list::{Command, Output, SortKey};
 use crate::metrics::Place;
@@ -60,6 +62,8 @@ struct Files {
 pub struct Clean {
     /// Who cleans; none in a build people get.
     pub(super) cleaner: Option<Box<dyn Cleaner>>,
+    /// It deletes for good too.
+    deletes: bool,
     pub(super) view: View,
     pub(super) past: Vec<Past>,
     pub(super) confirm: Option<Confirm>,
@@ -76,9 +80,11 @@ pub struct Clean {
 }
 
 impl Clean {
-    pub(super) fn with(cleaner: Box<dyn Cleaner>) -> Clean {
+    /// `deletes`: it can delete for good too ([`DELETING_FOR_GOOD`]).
+    pub(super) fn with(cleaner: Box<dyn Cleaner>, deletes: bool) -> Clean {
         let mut clean = Clean {
             cleaner: Some(cleaner),
+            deletes,
             ..Clean::default()
         };
         clean.ask_past();
@@ -110,7 +116,9 @@ impl Clean {
     pub(super) fn start() -> Clean {
         #[cfg(debug_assertions)]
         if let Some(state) = crate::cleaning::clean::demo::State::asked_for() {
-            let mut clean = Clean::with(Box::new(crate::cleaning::clean::demo::Demo::new(state)));
+            use crate::cleaning::clean::demo::{Demo, State};
+            let deletes = DELETING_FOR_GOOD || State::deletes();
+            let mut clean = Clean::with(Box::new(Demo::new(state, deletes)), deletes);
             clean.show_state(state);
             return clean;
         }
@@ -131,6 +139,11 @@ impl Clean {
             S::Selected | S::PastRegistry => self.past_table.list.sel.set(newest as usize),
             S::Files => self.act(Act::Files(newest, words::moment(self.past[0].at))),
             S::DeleteKept => self.act(Act::AskDelete(vec![newest])),
+            S::DeletePartly => {
+                if self.deletes {
+                    self.delete(vec![newest]);
+                }
+            }
             S::PuttingBack
             | S::PutBack
             | S::Cut
@@ -164,7 +177,7 @@ impl Clean {
                     self.after(said, b.cut);
                 }
                 News::Deleted(d) if order == self.work => {
-                    self.after(vec![words::deleted(&d)], Vec::new());
+                    self.after(words::deleted(&d), Vec::new());
                 }
                 News::Past(p) if order == self.past_asked => {
                     self.past_asked = 0;
@@ -257,7 +270,9 @@ impl Clean {
                 self.work = self.order(|c, n| c.undo(n, cleans));
             }
             Act::AskAnyway(files) if free => self.confirm = Some(Confirm::anyway(files)),
-            Act::AskDelete(cleans) if free => self.confirm = Confirm::delete(&self.past, &cleans),
+            Act::AskDelete(cleans) if free && self.deletes => {
+                self.confirm = Confirm::delete(&self.past, &cleans);
+            }
             Act::Undo(_) | Act::AskAnyway(_) | Act::AskDelete(_) => {}
             Act::Files(clean, title) => {
                 let order = self.order(|c, n| c.ask_files(n, clean));
@@ -271,6 +286,12 @@ impl Clean {
         }
     }
 
+    /// The person said yes to it.
+    fn delete(&mut self, cleans: Vec<u64>) {
+        self.view = View::Deleting;
+        self.work = self.order(|c, n| c.delete_for_good(n, cleans));
+    }
+
     /// Asks the question, if there is one, over the whole window.
     pub(super) fn ask(&mut self, ui: &Ui) {
         let Some(yes) = self.confirm.as_mut().and_then(|c| past::confirm(ui, c)) else {
@@ -281,10 +302,7 @@ impl Clean {
         if let Some(c) = asked.filter(|_| yes) {
             self.files = None;
             match c.doing {
-                Doing::DeleteForGood(cleans) => {
-                    self.view = View::Deleting;
-                    self.work = self.order(|c, n| c.delete_for_good(n, cleans));
-                }
+                Doing::DeleteForGood(cleans) => self.delete(cleans),
                 Doing::PutBackAnyway(files) => {
                     self.view = View::PuttingBack;
                     self.work = self.order(|c, n| c.put_back_anyway(n, files));
@@ -323,7 +341,7 @@ impl Clean {
                         Some(why) => Listed::Unread(why),
                         None => Listed::True(&self.past),
                     };
-                    past::list(ui, p, said, cut, &list, &mut self.past_table)
+                    past::list(ui, p, said, cut, &list, self.deletes, &mut self.past_table)
                 }
             }
         };
