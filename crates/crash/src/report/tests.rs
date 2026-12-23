@@ -772,3 +772,55 @@ const NO_FILES: crate::dumpfile::ByHandle = crate::dumpfile::ByHandle {
     going: |_, _| Err(std::io::Error::other("not marked, by the test")),
     rename: |_, _| Err(std::io::Error::other("not renamed, by the test")),
 };
+
+/// A report of `kind` whose snapshot came without the crash's own record, for thread 2.
+fn without_record(kind: Kind, analysis: Option<&Analysis>) -> Input<'_> {
+    Input {
+        kind: Some(kind),
+        notes: Notes {
+            exception_lost: Some(2),
+            ..Default::default()
+        },
+        analysis,
+        ..Default::default()
+    }
+}
+
+/// The stacks are promised only when there are some: the snapshot can be lost as well.
+#[test]
+fn a_crash_without_its_record_promises_stacks_only_when_it_has_them() {
+    let a = frozen();
+    for (analysis, promised) in [(Some(&a), true), (None, false)] {
+        let t = text(&without_record(Kind::Crash, analysis), &nobody());
+        assert!(t.contains("its own record couldn't be read."), "{t}");
+        assert_eq!(t.contains("The stacks below could."), promised, "{t}");
+    }
+}
+
+/// Crashes without their record have one name, not the place in the crash handler where all their
+/// stacks start: that would file different crashes under one issue, as if they were the same.
+#[test]
+fn crashes_without_their_record_are_not_named_after_the_handler() {
+    let a = frozen();
+    for analysis in [Some(&a), None] {
+        assert_eq!(
+            signature(Kind::Crash, &without_record(Kind::Crash, analysis)),
+            "crash without its record"
+        );
+    }
+}
+
+/// A crash during a freeze keeps the freeze's kind: its report says a record was lost all the same,
+/// and so does a panic's.
+#[test]
+fn a_lost_record_is_said_whatever_the_kind() {
+    let a = frozen();
+    let says = "The record sent with this report couldn't be read";
+    for kind in [Kind::Freeze, Kind::Panic] {
+        let lost = without_record(kind, Some(&a));
+        assert!(text(&lost, &nobody()).contains(says), "{kind:?}");
+        let mut whole = lost.clone();
+        whole.notes.exception_lost = None;
+        assert!(!text(&whole, &nobody()).contains(says), "{kind:?}");
+    }
+}
