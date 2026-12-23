@@ -42,7 +42,7 @@ impl Pc for World {
         Ok(classes())
     }
     fn roams(&self) -> bool {
-        false
+        self.files.borrow().roams()
     }
     fn values(&self, key: &RegKey) -> Result<Listed<NamedValue>, Unread> {
         self.told();
@@ -721,6 +721,26 @@ fn a_preview_of_another_value_isnt_run() {
     let fixed = w.fix(&mut engine, &order);
     assert_eq!(fixed.became, [Became::Left(Why::Changed)]);
     assert_eq!(engine.batches().count(), 0);
+}
+
+/// The entry and its data are the same, and its program is still missing, but by now the account's
+/// settings go with it to other PCs, where the program may be: proven at the scan isn't enough.
+#[test]
+fn an_entry_that_got_a_doubt_since_the_scan_stays() {
+    let w = World::new();
+    w.start("One");
+    let order = w.order(&[Check::Startup]);
+    assert_eq!(order.entries()[0].doubt, None);
+    w.when_judged(|_, w| w.files.borrow_mut().roams = true);
+    let mut engine = w.open();
+    let fixed = w.fix(&mut engine, &order);
+    assert_eq!(fixed.became, [Became::Left(Why::Changed)]);
+    assert!(w.started("One"));
+    assert_eq!(engine.batches().count(), 0);
+    // One that is ordered with that doubt known goes.
+    let known = w.order(&[Check::Startup]);
+    assert!(known.entries()[0].doubt.is_some());
+    assert_eq!(w.fix(&mut engine, &known).became, [Became::Fixed]);
 }
 
 /// A key with a part that can't be read can't be kept, so it stays.
