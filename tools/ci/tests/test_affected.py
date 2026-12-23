@@ -529,6 +529,15 @@ class Analyze(unittest.TestCase):
         files = ["CLAUDE.md", ".cursor/rules/project.mdc", ".rules", ".windsurfrules"]
         self.assertFalse(affected.analyze(files, chain()).rust())
 
+    def test_the_guard_builds_nothing_and_its_tests_run_whatever_the_plan(self):
+        files = [".claude/settings.json", ".claude/guard.json", ".claude/hooks/guard.py",
+                 ".claude/hooks/tests/test_guard.py"]
+        self.assertFalse(affected.analyze(files, chain()).rust())
+        ci = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        job = re.search(r"(?ms)^  analyzer:\n(.*?)(?=^  \S)", ci).group(1)
+        self.assertIn("discover -s .claude/hooks/tests", job)
+        self.assertNotRegex(job, r"(?m)^    (if|needs):")
+
     def test_first_full_reason_is_kept(self):
         d = affected.analyze(["Cargo.lock", "zzz/unknown"], chain())
         self.assertEqual(d.reason, "root file Cargo.lock")

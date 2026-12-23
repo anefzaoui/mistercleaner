@@ -83,6 +83,12 @@ tools/win7/cargo.ps1 -Arch x64 build --locked --release -p mcl-app
 python -I tools/ci/win7_imports.py check <target folder>/x86_64-win7-windows-msvc/release
 ```
 
+A change to the guard on Claude Code sessions ([.claude/hooks](../../hooks/README.md)) is run as a
+plain script, never by turning it on in a session where others work:
+`python -I -m unittest discover -s .claude/hooks/tests`, and one command judged with
+`python -I .claude/hooks/guard.py --command "<command>"` (add `--powershell` for PowerShell). It only
+reads the command; nothing runs.
+
 A test that fails now and then is a bug: never rerun it until it passes. Find why, or delete it
 and say why.
 
