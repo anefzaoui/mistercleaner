@@ -758,6 +758,7 @@ fn the_generic_icons_uses_only_shrink() {
             "System Info's network connections Windows lists no device for",
             "System Info's antivirus without a program file",
             "a startup entry with no icon to read",
+            "Debloat's apps without a picture in their package",
         ],
         "the generic icon uses changed: {GENERIC_USES:#?}"
     );
@@ -1025,7 +1026,7 @@ fn an_extensions_icon_loads_at_the_size_asked() {
 /// administrators'); `cmd` opens no window of its own (`CREATE_NO_WINDOW`), so a test never shows
 /// one.
 #[cfg(windows)]
-fn junction(link: &Path, target: &Path) {
+pub(crate) fn junction(link: &Path, target: &Path) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let made = std::process::Command::new("cmd")
