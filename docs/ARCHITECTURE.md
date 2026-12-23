@@ -544,8 +544,10 @@ Windows keeps restore points within a storage limit, and may delete the oldest t
 one, before it shows or a few seconds after (System log, Volsnap event 33). So a cancelled point is
 removed only when every point the helper saw before it asked is still there beside it, and again in a
 look at the list begun thirty seconds later (a slow read isn't time gone by: its answer may date from
-its start); else it stays, in the place of the one it cost. What nothing here prevents: that
-deletion itself, and that Windows, on a slow disk, may drop them all (event 25).
+its start; nor is a standstill, the PC asleep or a disk that hangs, when Windows deletes nothing
+either: the time from one look to the next counts for ten seconds at most); else it stays, in the
+place of the one it cost. What nothing here prevents: that deletion itself, and that Windows, on a
+slow disk, may drop them all (event 25).
 
 Each question to
 WMI runs on a thread of its own with a limit for all of it (connecting, starting the query, its
