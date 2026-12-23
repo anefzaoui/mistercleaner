@@ -855,17 +855,18 @@ fn speed_of_a_page_with_many_facts() {
                 h.press(Key::Tab);
             }
         }
-        let mut times: Vec<f64> = (0..200)
-            .map(|_| {
-                let start = std::time::Instant::now();
-                h.frame(vec![]);
-                start.elapsed().as_secs_f64() * 1000.0
-            })
-            .collect();
-        times.sort_by(f64::total_cmp);
-        println!(
-            "{what}: median {:.2} ms, 90 % under {:.2} ms",
-            times[100], times[180]
-        );
+        // The first frames, and those after a while.
+        for (from, frames) in [("first", 200), ("next", 1000), ("last", 200)] {
+            let mut times: Vec<f64> = (0..frames)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    h.frame(vec![]);
+                    start.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            let median = times[frames / 2];
+            println!("{what}, {from} {frames} frames: median {median:.2} ms");
+        }
     }
 }
