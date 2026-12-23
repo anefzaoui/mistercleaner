@@ -54,3 +54,14 @@ fn copies_saved_before_a_cut_go_at_the_next_start() {
     assert!(engine.compact().is_ok());
     assert!(!copy(&env, "").exists(), "its empty folder goes too");
 }
+
+#[test]
+fn a_copy_whose_key_is_gone_or_different_stays() {
+    let env = cut_while_saving();
+    env.fake.clone().reg_delete_key(&key(1)).expect("goes");
+    env.fake.put_value(&key(2), "number", RegValue::dword(9));
+    let engine = env.reopen().0;
+    assert_eq!(names(&engine), ["1.key.json", "2.key.json"]);
+    drop(engine);
+    assert_eq!(names(&env.reopen().0), ["1.key.json", "2.key.json"]);
+}
