@@ -450,7 +450,9 @@ fails partway is recorded as partly undone: its holding item is kept, and the ne
 `Engine::purge(kind, before)`, for batches of one kind (`BatchKind`: what frees the space of a
 clean never ends a tweak's undo) older than a time whose changes are all settled, by
 `Engine::purge_batch` for one batch the person names, and by a batch that deletes at once; a change cut by a crash, of unknown outcome, partly undone, or of a batch
-that hasn't ended keeps its item. Once a purge's intent is written, the change can't be undone any
+that hasn't ended keeps its item. A file that a crash cut before its move and that its program wrote
+since is `NotApplied`: nothing of it is held, so it never went. One that is neither at its place nor held
+stays unknown, and a purge writes it off, so it doesn't keep its set or its batch for ever. Once a purge's intent is written, the change can't be undone any
 more. An item's place is worked out from its batch and number, never read from the journal's text,
 so an edited journal can't point a purge or an undo elsewhere. Each batch makes its `b<batch>`
 folder when it starts and takes the next number while one is there, so a lost journal never starts
@@ -460,7 +462,9 @@ again over items still held.
 purge marks it like a held file, and ends with a rewrite of the journal without that batch
 (`Engine::compact`). First the removal itself is put on the disk: Windows writes its registry some
 seconds late, and a power cut would bring back what nothing knows of any more. A removal that can't
-be written stays, with its undo. What "for good" doesn't reach:
+be written stays, with its undo. (A clean whose flush Windows refuses goes on, with a line in the log: a power
+cut soon after can leave a part of the key, and its undo then asks for `force`. The saved copy is there.)
+What "for good" doesn't reach:
 
 - the copies kept of a damaged journal (`journal.damaged-*`, `journal.cut-*`): they hold the old data
   of values until the person deletes them;
@@ -486,8 +490,9 @@ A file whose streams can't be listed or opened stays. A program can also close a
 in its memory: one that can write there keeps the file where it is, one that only reads doesn't (it goes
 on reading what it had). A program that opens its file anew for each write, and has it closed at that
 moment, isn't seen; nor is one that has a stream open only for its attributes, or makes a new stream between
-the list and the move. A folder
-to clean and what a tweak removes are still moved in three steps, each checked against the file id.
+the list and the move. A
+folder that took a listed file's place is refused, at the preview (`Refusal::NotAFile`) and as it is moved:
+it would go with all that is in it. What a tweak removes is still moved in three steps, each checked against the file id.
 
 Only what is on the holding area's volume is taken: a move there is a
 rename, which keeps rights, streams, attributes and hard links and can't fill another drive (a
@@ -524,7 +529,8 @@ untouched, when:
 - it is there but its file system gives no file id (FAT, exFAT, a share): nothing above could
   be checked;
 - it is on another volume than the holding area;
-- it isn't inside the root its cleaner declared (`root`, by identity);
+- it isn't inside the root its cleaner declared (`root`, by identity; when neither is there any more,
+  by the names written below it, so an undo makes a cleaned folder again that was removed since);
 - it empties a file with more than one hard link (the others would be emptied too).
 
 The file id the preview read is pinned in the change's step: a target swapped for another
@@ -547,11 +553,19 @@ open a file. Only the files of a real set go without this look, and the caller h
 (`Preview::known_database`): forgetting it keeps a file and never loses one. A browser's other file
 (`Kind::BrowserFile`) is a set of one and is never named so.
 
+**Too recent, asked of the file itself.** An item's limit (24 hours for most) is given to the engine with
+the changes it is for (`Preview::settled_before`), which asks it of what `System::look` read: a file made,
+written or changed in any way after it stays (`Refusal::Recent`), as does one without all three dates. The
+time of any change is the file system's own: an old file that a program put there today has a new one. The
+file that moves must still have the very times the limit was asked of, so the limit holds for it too. A
+folder that was moved in today, with old files in it, isn't seen here: its files keep all their times.
+
 **Written by another program meanwhile.** A chunk is checked together and made one after another, and
 so is its undo, so each place is looked at again right before it is written. A registry value, a
 service or a task that isn't what the undo would bring back is left (`Left::Changed`, `Left::Gone`)
 and the batch goes on. A file to empty must have the size and write time its copy was made at, read
-from the handle that empties it. An undo that finds something new in its place leaves it
+from the handle that empties it. The copy gets that write time last, after its content is on the disk: one
+without it was cut by a crash, before anything was emptied, and is never written back, forced or not. An undo that finds something new in its place leaves it
 (`UndoError::Drifted`; only `force` writes over it), and three calls refuse by themselves at the very
 last moment: a file is never moved onto another, a key has to be newly made, and an emptied file must
 still be empty on a handle that lets no one else write. Two gaps stay, since Windows has no call
@@ -882,8 +896,11 @@ changes. A set can't lie on two volumes: its files are
 in one folder, or in folders side by side, and no link is followed.
 
 **A full drive.** A rename copies nothing, so a set needs no room for its size. The journal does
-need room, on the engine's own drive: when the intents can't be written, nothing has moved, and the
-batch stops with "the drive is full". When a rename fails because the holding folder can't grow,
+need room, on the engine's own drive: when the intents can't be written, what was written of them is
+taken off again, nothing has moved, and the batch stops with "the drive is full" (`EngineError::Full`
+when none of it was begun). An undo and a deletion for good, which make room, and the start after a crash
+need a few lines too: the journal keeps 1 MB for them (`journal.spare`), gives it up when Windows says that
+the drive is full, and keeps what is left of it again. A clean never uses it for what it is about to do. When a rename fails because the holding folder can't grow,
 2 applies: going back needs next to no room. When an outcome
 can't be written after its move, the engine stops, and 3 settles the set at the next start. The
 page must not promise free space for what is only held: it comes with the purge.

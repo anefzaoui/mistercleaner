@@ -626,3 +626,54 @@ fn an_undo_never_moves_through_a_junction_swapped_onto_its_destination() {
         Some(Status::Done)
     ));
 }
+
+/// The program, or the person, removed the cleaned folder itself since: its files still come back, with the
+/// folders they need, and nothing else is taken to be in a folder that is gone.
+#[test]
+fn files_come_back_into_a_cleaned_folder_that_is_gone() {
+    let env = Env::new();
+    let files = [r"D:\App\Cache\1.tmp", r"D:\App\Cache\sub\2.tmp"];
+    env.fake.put_dir(&p(r"D:\App"));
+    env.fake.put_dir(&p(r"D:\App\Cache"));
+    env.fake.put_dir(&p(r"D:\App\Cache\sub"));
+    for file in files {
+        env.fake.put_file(&p(file), 5);
+    }
+    let clean = |file: &str| Change::Clean {
+        path: p(file),
+        root: p(r"D:\App\Cache"),
+    };
+    let mut engine = env.open();
+    let preview = engine.preview("Test", files.map(clean).to_vec());
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1, 2]);
+    assert!(env.fake.take_away(&p(r"D:\App\Cache")));
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    for file in files {
+        assert_eq!(env.fake.file(&p(file)).map(|f| f.size), Some(5), "{file}");
+    }
+}
+
+#[test]
+fn a_missing_root_holds_only_what_is_written_below_it() {
+    let env = Env::new();
+    env.fake.put_dir(&p(r"D:\App"));
+    let engine = env.open();
+    let action = |path: &str| {
+        let preview = engine.preview("Test", vec![in_root(path, r"D:\App\Cache")]);
+        preview.items()[0].action.clone()
+    };
+    for path in [r"D:\App\Cache\1.tmp", r"d:\app\CACHE\sub\1.tmp"] {
+        assert_eq!(action(path), Action::Missing, "{path}");
+    }
+    let outside = [
+        r"D:\App\Cache2\1.tmp",
+        r"D:\App\1.tmp",
+        r"D:\Other\Cache\1.tmp",
+        r"\\?\D:\App\Cache.\1.tmp",
+    ];
+    for path in outside {
+        assert_eq!(action(path), Action::Refused(Refusal::NotInRoot), "{path}");
+    }
+}

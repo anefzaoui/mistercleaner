@@ -1,7 +1,7 @@
 //! Files cleaned away one by one ([`Change::Clean`], #19) on this computer, in a test's own
 //! folder: what "alone" means to Windows, what a move keeps, what counts as changed.
 
-use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::os::windows::fs::{FileTimesExt, MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -748,5 +748,98 @@ fn a_file_whose_start_cant_be_read_is_no_plain_one() {
     assert_eq!(kind(r), ErrorKind::Changed);
     for head in [Head::Unreadable, Head::NotThere, Head::CloudOnly] {
         assert_eq!(kind(no_database(head)), ErrorKind::Other);
+    }
+}
+
+/// A folder that took a listed file's place, by the preview or after it, stays with all that is in it.
+#[test]
+fn a_folder_in_a_files_place_is_left() {
+    for after in [false, true] {
+        let w = world(&["1.tmp"]);
+        let place = w.work().join("1.tmp");
+        let swap = || {
+            std::fs::remove_file(&place).unwrap();
+            std::fs::create_dir(&place).unwrap();
+            std::fs::write(place.join("kept.txt"), b"kept").unwrap();
+        };
+        let mut engine = open(&w);
+        if !after {
+            swap();
+        }
+        let preview = engine.preview("Test", vec![clean(&w, "1.tmp")]);
+        let want = match after {
+            false => Action::Refused(Refusal::NotAFile),
+            true => Action::Apply,
+        };
+        assert_eq!(preview.items()[0].action, want);
+        if after {
+            swap();
+        }
+        let report = engine.run(&preview, &mut yes).expect("batch runs");
+        assert!(report.done.is_empty(), "{report:?}");
+        assert_eq!(std::fs::read(place.join("kept.txt")).unwrap(), b"kept");
+    }
+}
+
+/// The item's limit, asked of real files: one with old dates that came here today is as recent as one
+/// written today, since the file system's own time of any change can't be set back.
+#[test]
+fn a_file_that_only_looks_old_is_left() {
+    let w = world(&["written.tmp", "dated-back.tmp"]);
+    let old = std::time::SystemTime::now() - Duration::from_secs(30 * 86_400);
+    let back = std::fs::File::options()
+        .write(true)
+        .open(w.work().join("dated-back.tmp"))
+        .unwrap();
+    let times = std::fs::FileTimes::new().set_modified(old).set_created(old);
+    back.set_times(times).unwrap();
+    drop(back);
+    let mut engine = open(&w);
+    let changes = || vec![clean(&w, "written.tmp"), clean(&w, "dated-back.tmp")];
+    let limit = std::time::SystemTime::now() - Duration::from_secs(86_400);
+    for item in engine
+        .preview("Test", changes())
+        .settled_before(1, 2, limit)
+        .items()
+    {
+        assert_eq!(
+            item.action,
+            Action::Refused(Refusal::Recent),
+            "{}",
+            item.text()
+        );
+    }
+    // The same two, for an item whose limit they are older than.
+    let later = std::time::SystemTime::now() + Duration::from_secs(60);
+    let preview = engine
+        .preview("Test", changes())
+        .settled_before(1, 2, later);
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1, 2], "{report:?}");
+}
+
+/// The cleaned folder itself was removed since: its files come back all the same, with it.
+#[test]
+fn files_come_back_when_their_folder_is_gone() {
+    let w = World::new();
+    let root = w.work().join("App").join("Cache");
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    let files = [root.join("1.tmp"), root.join("sub").join("2.tmp")];
+    for file in &files {
+        std::fs::write(file, b"content").unwrap();
+    }
+    let clean = |path: &PathBuf| Change::Clean {
+        path: path.clone(),
+        root: root.clone(),
+    };
+    let mut engine = open(&w);
+    let preview = engine.preview("Test", files.iter().map(clean).collect());
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1, 2], "{report:?}");
+    std::fs::remove_dir_all(w.work().join("App")).unwrap();
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    for file in &files {
+        assert_eq!(std::fs::read(file).unwrap(), b"content");
     }
 }

@@ -84,6 +84,8 @@ struct FakeEntry {
 struct Marks {
     /// The time of any change; 0: the time it was written.
     changed: u64,
+    /// Its dates as a program set them (made, written) and the time of any change, until the next one.
+    dates: Option<[SystemTime; 3]>,
     read_only: bool,
     cloud: bool,
     /// A program has it open.
@@ -576,6 +578,7 @@ impl FakeSystem {
         if let Some(e) = st.files.get_mut(&key) {
             e.info.size = size;
             e.info.modified = modified;
+            e.marks.dates = None;
         }
     }
 
@@ -611,6 +614,12 @@ impl FakeSystem {
         }
     }
 
+    /// The file has these dates: made, written, and changed in any way (the file system's own). A drive
+    /// that keeps no such date gives Windows' zero (any time before 1601).
+    pub fn dated(&self, path: &Path, dates: [SystemTime; 3]) {
+        self.mark(path, |m| m.dates = Some(dates));
+    }
+
     /// Another program opens the file, and keeps it open.
     pub fn open_elsewhere(&self, path: &Path) {
         let key = self.key(path);
@@ -628,6 +637,7 @@ impl FakeSystem {
             return;
         };
         for e in st.files.values_mut().filter(|e| e.id == id) {
+            e.marks.dates = None;
             f(&mut e.marks);
             e.marks.changed = now;
         }
@@ -1654,19 +1664,26 @@ impl System for FakeSystem {
         };
         let key = self.key(path);
         let st = self.state.borrow();
-        Ok(st.files.get(&key).map(|e| OnDisk {
-            id,
-            kind: match (e.reparse, e.info.dir) {
-                (true, _) => EntryKind::Link,
-                (_, true) => EntryKind::Folder,
-                _ => EntryKind::File,
-            },
-            size: e.info.size,
-            created: 0,
-            modified: e.info.modified,
-            changed: e.marks.changed.max(e.info.modified),
-            read_only: e.marks.read_only,
-            cloud: e.marks.cloud,
+        Ok(st.files.get(&key).map(|e| {
+            let at = |ticks: u64| UNIX_EPOCH + Duration::from_nanos(ticks * 100);
+            let written = at(e.info.modified);
+            let changed = at(e.marks.changed.max(e.info.modified));
+            let dates = e.marks.dates.unwrap_or([written, written, changed]);
+            let [created, modified, changed] = dates.map(crate::engine::file_time);
+            OnDisk {
+                id,
+                kind: match (e.reparse, e.info.dir) {
+                    (true, _) => EntryKind::Link,
+                    (_, true) => EntryKind::Folder,
+                    _ => EntryKind::File,
+                },
+                size: e.info.size,
+                created,
+                modified,
+                changed,
+                read_only: e.marks.read_only,
+                cloud: e.marks.cloud,
+            }
         }))
     }
 

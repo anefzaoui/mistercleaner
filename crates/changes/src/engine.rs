@@ -3,14 +3,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::hives::Hives;
 use crate::journal::{
     BatchView, Damage, End, Found, Journal, JournalError, Record, RestorePointRecord, Status, Step,
-    StepView, fold, unseen,
+    StepView, fold, is_full, put, unseen,
 };
 use crate::model::{
     BatchKind, Change, Exclusions, PackageInfo, PathInfo, Pos, RegKey, RegRoot, RegTree, State,
@@ -121,7 +121,7 @@ pub enum Refusal {
     Overlaps(u32),
     /// An empty folder's removal names a file.
     NotAFolder,
-    /// A truncation names a folder.
+    /// A file to clean or to empty is a folder (or something else that is no file).
     NotAFile,
     /// It is, is in, or holds something the person excluded.
     Excluded,
@@ -135,6 +135,8 @@ pub enum Refusal {
     HardLinks,
     /// A file to clean that is marked read-only.
     ReadOnly,
+    /// A file to clean that was made or changed after its item's limit ([`Preview::settled_before`]).
+    Recent,
     /// A file to clean that is kept in the cloud: it would go from the person's other devices.
     Cloud,
     /// It isn't on the holding area's volume: moving it there would copy it across drives.
@@ -192,6 +194,8 @@ pub enum Left {
     ReadOnly,
     /// It is kept in the cloud (OneDrive and others).
     Cloud,
+    /// It was made or changed too short a time ago.
+    Recent,
     /// It isn't a place Mister Cleaner takes files from (a link on its way, outside its item's
     /// folder, its own files), or that couldn't be told.
     Refused,
@@ -218,6 +222,7 @@ impl From<&Refusal> for Left {
             Refusal::OtherVolume => Left::OtherDrive,
             Refusal::ReadOnly => Left::ReadOnly,
             Refusal::Cloud => Left::Cloud,
+            Refusal::Recent => Left::Recent,
             Refusal::Needed => Left::Needed,
             _ => Left::Refused,
         }
@@ -226,7 +231,7 @@ impl From<&Refusal> for Left {
 
 /// Windows' ways to say that the drive, or the account's share of it, is full:
 /// `ERROR_HANDLE_DISK_FULL`, `ERROR_DISK_FULL`, `ERROR_DISK_QUOTA_EXCEEDED`.
-const FULL: [i64; 3] = [39, 112, 1295];
+pub(crate) const FULL: [i64; 3] = [39, 112, 1295];
 
 /// A held item that isn't deleted, and why a person has to look at it: only the very file or
 /// folder that was confirmed goes, a folder only while it is empty. None for an error that a later
@@ -266,6 +271,7 @@ impl fmt::Display for Refusal {
                 "Windows would take another file for it: its name ends with a dot or a space",
             ),
             Refusal::Cloud => f.write_str("the file is kept in the cloud"),
+            Refusal::Recent => f.write_str("it was made or changed too short a time ago"),
             Refusal::NoRoom => f.write_str("there is no room for all of its files: the next clean"),
             Refusal::OtherVolume => {
                 f.write_str("it is on another drive than Mister Cleaner's holding area")
@@ -516,6 +522,30 @@ impl Preview {
         self
     }
 
+    /// The same preview, the files to clean of its changes `first` to `last` left alone when they were
+    /// made or changed after `limit`: by their dates and by the time of any change, which programs
+    /// can't set and a move gives anew. One without all three dates counts as changed after it. The
+    /// file that is moved still has the very dates looked at here, or it stays
+    /// ([`crate::System::take_file`]). Each change can have a limit of its own; two for one both hold.
+    pub fn settled_before(mut self, first: u32, last: u32, limit: SystemTime) -> Preview {
+        let limit = file_time(limit);
+        for item in &mut self.items {
+            let settled = |s: &OnDisk| {
+                [s.created, s.modified, s.changed]
+                    .iter()
+                    .all(|at| (1..=limit).contains(at))
+            };
+            if (first..=last).contains(&item.seq)
+                && item.action == Action::Apply
+                && matches!(item.change, Change::Clean { .. })
+                && !item.seen.as_ref().is_some_and(settled)
+            {
+                item.action = Action::Refused(Refusal::Recent);
+            }
+        }
+        self
+    }
+
     fn is_database(&self, seq: u32) -> bool {
         self.databases
             .iter()
@@ -569,7 +599,8 @@ impl Preview {
 
     /// The same preview, its files deleted for good at once: only when the person was asked in so
     /// many words. Each goes the same way, through the holding area, and is deleted from there
-    /// with its chunk. What the registry needs for an undo is kept all the same.
+    /// with its chunk. What the registry needs for an undo is kept all the same. Files and emptied folders
+    /// only: a whole folder's removal takes along what was put deep in it since the preview.
     pub fn deleting_at_once(mut self) -> Preview {
         self.at_once = true;
         self
@@ -691,6 +722,9 @@ pub enum EngineError {
     /// A record couldn't be written after its change was made; the engine stops until it is
     /// opened again (which looks at the system and completes the journal).
     Poisoned,
+    /// The journal's drive is full, its spare room used up. What couldn't be written down wasn't
+    /// begun, or is settled when the engine is opened again.
+    Full,
     /// Other batches took the room since the preview ([`MOST_FILES`]): nothing was started, and a
     /// new preview says what fits now.
     NoRoom,
@@ -728,6 +762,9 @@ impl fmt::Display for EngineError {
                 f,
                 "another program is using the change journal's folder; try again in a moment ({e})"
             ),
+            EngineError::Full => f.write_str(
+                "the drive is full: Mister Cleaner changes nothing until there is some room on it",
+            ),
             EngineError::Poisoned => f.write_str(
                 "the change journal couldn't be written; Mister Cleaner needs to start again \
                  before it changes anything",
@@ -744,13 +781,16 @@ impl std::error::Error for EngineError {}
 
 impl From<JournalError> for EngineError {
     fn from(e: JournalError) -> EngineError {
-        EngineError::Journal(e)
+        match e {
+            JournalError::Io(e) if is_full(&e) => EngineError::Full,
+            e => EngineError::Journal(e),
+        }
     }
 }
 
 impl From<io::Error> for EngineError {
     fn from(e: io::Error) -> EngineError {
-        EngineError::Journal(JournalError::Io(e))
+        JournalError::Io(e).into()
     }
 }
 
@@ -853,7 +893,8 @@ pub struct UndoReport {
 /// What a purge did.
 #[derive(Clone, Debug, Default)]
 pub struct PurgeReport {
-    /// Holding items deleted for good, as (batch, number).
+    /// Holding items deleted for good, as (batch, number). Also a change whose outcome is unknown and
+    /// of which nothing is held: written off, no file deleted for it.
     pub purged: Vec<(u64, u32)>,
     /// Bytes of the files among them.
     pub bytes: u64,
@@ -1031,6 +1072,7 @@ impl<S: System> Engine<S> {
         }
         engine.journal.take_off_cut()?;
         let mut recovery = engine.recover()?;
+        engine.journal.keep_spare();
         for (batch, seq, found) in engine.settle_apps()? {
             // Told once, as what it is now.
             recovery.found.retain(|f| (f.0, f.1) != (batch, seq));
@@ -1104,12 +1146,25 @@ impl<S: System> Engine<S> {
     /// the engine: a record may be cut short on the disk, and nothing is written after it until
     /// the engine is opened again (which drops the cut line and looks at the system).
     fn append_all(&mut self, records: Vec<Record>) -> Result<(), EngineError> {
+        let wrote = self.append_intents(records, true);
+        // What they tell of is done, and isn't written down.
+        self.poisoned |= wrote.is_err();
+        wrote
+    }
+
+    /// [`Engine::append_all`] for what isn't begun yet: when the drive is full nothing was written and
+    /// nothing is begun, so the engine goes on. `spare`: they may use the room kept for the journal,
+    /// which only what makes room again may (an undo, a deletion for good).
+    fn append_intents(&mut self, records: Vec<Record>, spare: bool) -> Result<(), EngineError> {
         if self.poisoned {
             return Err(EngineError::Poisoned);
         }
-        if let Err(e) = self.journal.append_all(&records) {
+        if let Err(e) = self.journal.append_all(&records, spare) {
+            tracing::error!(error = %e.error.kind(), full = e.full, "change journal write failed");
+            if e.full {
+                return Err(EngineError::Full);
+            }
             self.poisoned = true;
-            tracing::error!(error = %e.kind(), "change journal write failed");
             return Err(EngineError::Poisoned);
         }
         for r in &records {
@@ -1243,9 +1298,11 @@ impl<S: System> Engine<S> {
                         } else {
                             match seen {
                                 Err(e) => Action::Unreadable(e.to_string()),
-                                Ok(Some(s)) if s.read_only && s.kind == EntryKind::File => {
-                                    Action::Refused(Refusal::ReadOnly)
+                                // A folder in a listed file's place would go with all that is in it.
+                                Ok(Some(s)) if s.kind != EntryKind::File => {
+                                    Action::Refused(Refusal::NotAFile)
                                 }
+                                Ok(Some(s)) if s.read_only => Action::Refused(Refusal::ReadOnly),
                                 Ok(seen) => {
                                     item.seen = seen;
                                     Action::Apply
@@ -1491,14 +1548,19 @@ impl<S: System> Engine<S> {
             }
         }
         if let Some(root) = root {
-            // By identity. Only when neither is there (the undo of a root's own removal) is a
-            // folder spelled as its root taken to be it: two spellings that read the same can
-            // name two folders (`\\?\D:\Cache.` and `D:\Cache`).
+            // By identity. Only when neither is there is the text asked: a folder spelled as its
+            // root is it (the undo of the root's own removal), and what is written below it is in
+            // it (the undo of a clean whose folder was removed since). Two spellings that read
+            // the same can name two folders (`\\?\D:\Cache.` and `D:\Cache`).
             let in_root = match ids.get(&self.sys, root) {
                 Ok(Some(r)) => {
                     target.is_some_and(|t| t.key() == r.key()) || above.contains(&r.key())
                 }
-                Ok(None) => target.is_none() && protect::normal(path) == protect::normal(root),
+                Ok(None) => {
+                    target.is_none()
+                        && (protect::normal(path) == protect::normal(root)
+                            || self.below_a_missing(root, path, &above, ids))
+                }
                 Err(_) => false,
             };
             if !in_root {
@@ -1515,6 +1577,25 @@ impl<S: System> Engine<S> {
             above,
             parent,
         })
+    }
+
+    /// Whether a path that isn't there lies in a root that isn't there either: it is written below it,
+    /// name for name, and the nearest folder that is there (`above`, nearest first) is above the root
+    /// too.
+    fn below_a_missing(
+        &self,
+        root: &Path,
+        path: &Path,
+        above: &[(u64, u128)],
+        ids: &mut IdCache,
+    ) -> bool {
+        let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        let mut over_root = root.ancestors().skip(1);
+        lower(path).starts_with(lower(root))
+            && above.first().is_some_and(|nearest| {
+                over_root
+                    .any(|a| matches!(ids.get(&self.sys, a), Ok(Some(id)) if id.key() == *nearest))
+            })
     }
 
     /// The checks of a preview or a batch: own folders' and exclusions' identities, read now.
@@ -1618,6 +1699,7 @@ impl<S: System> Engine<S> {
         if files.count() > self.room() {
             return Err(EngineError::NoRoom);
         }
+        self.journal.keep_spare();
         let mut batch = self.batches.keys().next_back().map_or(1, |b| b + 1);
         // The batch's folder in the holding area, made now: a number whose folder is already
         // there (left by batches of a journal lost since) is taken, and nothing is written over.
@@ -1630,7 +1712,7 @@ impl<S: System> Engine<S> {
         }
         report.batch = Some(batch);
         let time = self.now();
-        self.append(Record::Batch {
+        let first = Record::Batch {
             batch,
             time,
             title: preview.title.clone(),
@@ -1640,7 +1722,14 @@ impl<S: System> Engine<S> {
             account: self.hives.account().to_owned(),
             run: preview.run,
             at_once: preview.at_once,
-        })?;
+        };
+        if let Err(e) = self.append_intents(vec![first], false) {
+            if matches!(e, EngineError::Full) {
+                // Empty: the batch never was.
+                let _ = fs::remove_dir(self.holding.join(format!("b{batch}")));
+            }
+            return Err(e);
+        }
         tracing::info!(batch, summary = %preview.summary(), "change batch starts");
 
         // None on the person's side: that takes an administrator.
@@ -1691,6 +1780,7 @@ impl<S: System> Engine<S> {
             let before_chunk = report.done.len();
             let mut before = Vec::new();
             let mut steps = Vec::new();
+            let first = chunk[0].seq;
             for item in chunk {
                 let seq = item.seq;
                 let pos = (batch, seq);
@@ -1755,7 +1845,22 @@ impl<S: System> Engine<S> {
                 }
             }
             // 2. Their intents reach the disk before any of them is made.
-            self.append_all(before)?;
+            if let Err(e) = self.append_intents(before, false) {
+                let EngineError::Full = e else {
+                    return Err(e);
+                };
+                // None of the chunk is begun: the batch ends here, and what it made stays to undo.
+                for (seq, step, _) in &steps {
+                    if let (Change::DeleteKey { .. }, Some(copy)) =
+                        (&step.change, self.held((batch, *seq), step))
+                    {
+                        let _ = fs::remove_file(copy);
+                    }
+                }
+                let at = steps.first().map_or(first, |(seq, ..)| *seq);
+                halted = Some((at, e.to_string()));
+                break;
+            }
             // 3. Made in order; their outcomes reach the disk together.
             let mut after = Vec::new();
             // The saved copy of each key to remove.
@@ -2216,6 +2321,16 @@ impl<S: System> Engine<S> {
         }
     }
 
+    /// Whether the copy an emptying keeps was finished: it gets the file's write time last, after its
+    /// content is on the disk. None for another change, or without a copy.
+    fn copy_is_whole(&self, at: Pos, step: &Step) -> SysResult<Option<bool>> {
+        let (Change::Truncate { .. }, Some(copy)) = (&step.change, self.held(at, step)) else {
+            return Ok(None);
+        };
+        let copy = self.sys.path_info(&copy)?;
+        Ok(copy.map(|c| step.old == State::Path(Some(c))))
+    }
+
     /// The identity of the very file or folder a step moved, when the holding area has it: then
     /// the move was made, whatever is at its old place now.
     fn moved(&self, at: Pos, step: &Step) -> Option<FileId> {
@@ -2370,11 +2485,9 @@ impl<S: System> Engine<S> {
             let seen = seen.ok_or_else(|| {
                 SysError::new(ErrorKind::Changed, "it wasn't there at the preview")
             })?;
-            if seen.kind != EntryKind::Folder {
-                return self.take(at, step, path, seen, database);
-            }
+            return self.take(at, step, path, seen, database);
         }
-        if let Change::Clean { path, .. } | Change::Remove { path, .. } = &step.change {
+        if let Change::Remove { path, .. } = &step.change {
             return self.hold(at, step, path, checked);
         }
         let made = match &step.change {
@@ -2526,6 +2639,9 @@ impl<S: System> Engine<S> {
             // A copy without the emptying is "as before"; the copy is cleaned up by the purge.
             return Ok(match (here, held) {
                 (Some(a), _) if Some(a) == old => Seen::Old,
+                (Some(_), Some(copy)) if Some(copy) != old => {
+                    Seen::Neither("its copy was never finished".to_owned())
+                }
                 (Some(a), Some(_)) if a.size == 0 => Seen::New,
                 (None, _) => Seen::Neither("the file is gone".to_owned()),
                 (Some(_), None) => Seen::Neither("its copy is gone".to_owned()),
@@ -2799,6 +2915,24 @@ impl<S: System> Engine<S> {
                         Found::Unknown("Windows may still be removing it".to_owned())
                     }
                     (Ok(Seen::Old), Status::Pending) => Found::NotApplied,
+                    // A move is one step: nothing held and something at its place is a file that
+                    // never went, and was written, or made anew, by its program since the crash.
+                    (Ok(Seen::Neither(_)), Status::Pending)
+                        if step.change.moves()
+                            && matches!(self.held_there((batch, seq), &step), Ok(false))
+                            && step.change.path().is_some_and(|(path, _)| {
+                                matches!(self.sys.path_info(path), Ok(Some(_)))
+                            }) =>
+                    {
+                        Found::NotApplied
+                    }
+                    // It is emptied only after its copy is whole: what emptied it, or wrote to it, was
+                    // its program.
+                    (Ok(Seen::Neither(_)), Status::Pending)
+                        if matches!(self.copy_is_whole((batch, seq), &step), Ok(Some(false))) =>
+                    {
+                        Found::NotApplied
+                    }
                     (Ok(Seen::Neither(_)), Status::Pending)
                         if matches!(step.change, Change::DeleteKey { .. }) =>
                     {
@@ -2978,6 +3112,13 @@ impl<S: System> Engine<S> {
                     "not in the holding area".to_owned(),
                 ));
             }
+            // Half a copy never goes over a log, force or not.
+            let whole = self.copy_is_whole((batch, seq), step);
+            if whole.map_err(UndoError::System)? == Some(false) {
+                return Err(UndoError::HoldingMissing(
+                    "its copy was never finished".to_owned(),
+                ));
+            }
         }
         let tree = match step.change {
             Change::DeleteKey { .. } => Some(self.export((batch, seq), step)?),
@@ -3033,7 +3174,7 @@ impl<S: System> Engine<S> {
                 Err(e) => results.push(Some(e)),
             }
         }
-        if let Err(e) = self.append_all(intents) {
+        if let Err(e) = self.append_intents(intents, true) {
             for (i, _) in plans {
                 results[i] = Some(UndoError::Journal(e.to_string()));
             }
@@ -3570,9 +3711,17 @@ impl<S: System> Engine<S> {
                     kept_sets.extend(s.step.set.map(|set| (b.id, set)));
                     continue;
                 }
+                // Of unknown outcome, and nothing of it is held: no undo can need it, and it would
+                // keep its batch, and the rest of its set, for ever.
+                let nothing_held = matches!(s.status, Status::Unknown(_))
+                    && s.step.change.path().is_some()
+                    && matches!(self.held_there((b.id, s.seq), &s.step), Ok(false));
                 match s.status {
                     Status::Done | Status::Purging if b.end.is_some() => {
                         doomed.push((b.id, s.seq, s.status == Status::Purging, s.step.clone()));
+                    }
+                    Status::Unknown(_) if nothing_held && b.end.is_some() => {
+                        doomed.push((b.id, s.seq, false, s.step.clone()));
                     }
                     // Its export isn't needed any more (the key is back, or never went).
                     Status::Undone | Status::Failed { partial: false } | Status::Purged => {
@@ -3667,7 +3816,7 @@ impl<S: System> Engine<S> {
                 }
             }
             // From here on these changes can't be undone, whatever happens next.
-            self.append_all(intents)?;
+            self.append_intents(intents, true)?;
             let mut after = Vec::new();
             for (batch, seq, _, step) in chunk {
                 let _one = progress.one();
@@ -3720,6 +3869,7 @@ impl<S: System> Engine<S> {
             let rewritten = self.compact().is_ok();
             report.still_told = !rewritten || told.iter().any(|at| self.step(at.0, at.1).is_some());
         }
+        self.journal.keep_spare();
         tracing::info!(
             purged = report.purged.len(),
             kept = report.kept.len(),
@@ -4305,6 +4455,17 @@ struct SavedKey {
     tree: RegTree,
 }
 
+/// A time as Windows keeps a file's: 100 ns since 1601; 0 for one before.
+pub(crate) fn file_time(at: SystemTime) -> u64 {
+    /// From 1601-01-01 to 1970-01-01.
+    const BEFORE: u128 = 11_644_473_600 * 10_000_000;
+    let ticks = match at.duration_since(UNIX_EPOCH) {
+        Ok(since) => BEFORE + since.as_nanos() / 100,
+        Err(e) => BEFORE.saturating_sub(e.duration().as_nanos().div_ceil(100)),
+    };
+    u64::try_from(ticks).unwrap_or(u64::MAX)
+}
+
 /// The number in the name of a key's saved copy, and whether it has the name of a finished one.
 fn copy_number(name: &str) -> Option<(u32, bool)> {
     let (seq, whole) = match name.strip_suffix(".key.json") {
@@ -4327,10 +4488,15 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         ));
     }
     let tmp = path.with_extension("tmp");
-    {
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
+    let written = fs::File::create(&tmp)
+        .and_then(|mut f| {
+            put(&mut f, bytes)?;
+            f.sync_all()
+        })
+        .and_then(|()| fs::rename(&tmp, path));
+    if written.is_err() {
+        // Nobody would take it away: its batch's folder would never be empty.
+        let _ = fs::remove_file(&tmp);
     }
-    fs::rename(&tmp, path)
+    written
 }
