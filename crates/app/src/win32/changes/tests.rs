@@ -660,7 +660,11 @@ fn links_on_a_path_are_found_and_resolved() {
             .unwrap(),
         None
     );
-    // Its canonical path follows it; a missing path is NotFound.
+    // Its canonical path follows it, a link at the path itself too; a missing path is NotFound.
+    assert_eq!(
+        sys.canonical_path(&j).unwrap(),
+        sys.canonical_path(&real).unwrap()
+    );
     assert_eq!(
         sys.canonical_path(&j.join("in"))
             .unwrap()
