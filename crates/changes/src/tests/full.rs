@@ -1,0 +1,213 @@
+//! A full drive: the journal can't grow, and what is held is what would make room.
+
+use std::fs;
+
+use super::*;
+use crate::engine::CHUNK;
+use crate::fake::Op;
+use crate::journal::room;
+use crate::{EngineError, Left, Outcome, RegValue, UndoError, UndoOptions};
+
+/// The drive with this much room for the engine's files, until the test ends.
+struct Drive;
+
+impl Drive {
+    fn left(bytes: u64) -> Drive {
+        room::set(Some(bytes));
+        Drive
+    }
+}
+
+impl Drop for Drive {
+    fn drop(&mut self) {
+        room::set(None);
+    }
+}
+
+fn file(n: usize) -> PathBuf {
+    p(&format!(r"D:\Junk\{n}.tmp"))
+}
+
+fn cleaning(env: &Env, n: usize) -> Vec<Change> {
+    env.fake.put_dir(&p(r"D:\Junk"));
+    let clean = |n| {
+        env.fake.put_file(&file(n), 5);
+        Change::Clean {
+            path: file(n),
+            root: p(r"D:\Junk"),
+        }
+    };
+    (1..=n).map(clean).collect()
+}
+
+fn no_spare(env: &Env) {
+    fs::remove_file(env.dir().join("journal.spare")).expect("there was spare room");
+}
+
+fn size(env: &Env) -> u64 {
+    fs::metadata(env.dir().join(crate::journal::FILE))
+        .expect("journal")
+        .len()
+}
+
+/// Whatever the drive's state, what is held can be put back or deleted for good, after a crash too, and
+/// again and again.
+#[test]
+fn on_a_full_drive_what_is_held_can_be_put_back_or_deleted() {
+    for back in [true, false] {
+        for crash in [true, false] {
+            let env = Env::new();
+            let changes = cleaning(&env, 3);
+            let mut engine = env.open();
+            let preview = engine.preview("Test", changes);
+            let _full = if crash {
+                env.fake.before_op(Op::Move, 2, |_| panic!("crash"));
+                run_crashing(engine, &preview);
+                Drive::left(7)
+            } else {
+                engine.run(&preview, &mut yes).expect("batch runs");
+                drop(engine);
+                Drive::left(0)
+            };
+            let (mut engine, recovery) = env.reopen();
+            assert_eq!(recovery.found.len(), if crash { 3 } else { 0 });
+            let held = if crash { 2 } else { 3 };
+            if back {
+                for seq in 1..=held {
+                    engine
+                        .undo_change(1, seq, UndoOptions::default())
+                        .expect("undone");
+                }
+                assert!((1..=3).all(|n| exists(&env, &file(n))));
+            } else {
+                let freed = engine.purge_batch(1).expect("deleted");
+                assert_eq!(freed.purged.len(), held as usize, "{freed:?}");
+            }
+            assert_eq!(engine.held_files(), 0);
+            drop(engine);
+            let (_, recovery) = env.reopen();
+            assert!(recovery.found.is_empty(), "{recovery:?}");
+        }
+    }
+}
+
+/// With no spare room either, nothing is done that couldn't be written down, the journal is as it was,
+/// and the engine goes on as soon as there is room.
+#[test]
+fn without_any_room_nothing_is_begun_and_nothing_is_lost() {
+    let env = Env::new();
+    let changes = cleaning(&env, 2);
+    let mut engine = env.open();
+    run(&mut engine, changes);
+    no_spare(&env);
+    let before = size(&env);
+    let full = Drive::left(20);
+    let undo = engine.undo_change(1, 1, UndoOptions::default());
+    assert!(matches!(undo, Err(UndoError::Journal(_))), "{undo:?}");
+    let freed = engine.purge_batch(1);
+    assert!(matches!(freed, Err(EngineError::Full)), "{freed:?}");
+    assert_eq!(size(&env), before);
+    assert!(!exists(&env, &file(1)));
+    drop(full);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert!(exists(&env, &file(1)) && exists(&env, &file(2)));
+}
+
+/// A clean doesn't use the room that its own undo may need.
+#[test]
+fn a_clean_on_a_full_drive_begins_nothing() {
+    let env = Env::new();
+    let changes = cleaning(&env, 2);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes);
+    let full = Drive::left(20);
+    let report = engine.run(&preview, &mut yes);
+    assert!(matches!(report, Err(EngineError::Full)), "{report:?}");
+    assert!(env.dir().join("journal.spare").exists());
+    assert!(!engine.holding_dir().join("b1").exists());
+    assert!(exists(&env, &file(1)) && exists(&env, &file(2)));
+    drop(full);
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!((report.batch, report.done), (Some(1), vec![1, 2]));
+}
+
+/// It gets full as a clean runs: what was moved is written down, the batch ends there, says why and can be
+/// undone.
+#[test]
+fn a_drive_that_gets_full_ends_the_clean_between_two_chunks() {
+    let env = Env::new();
+    let changes = cleaning(&env, CHUNK + 10);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes);
+    env.fake
+        .before_op(Op::Move, CHUNK - 1, |_| room::set(Some(0)));
+    let _full = Drive;
+    let report = engine.run(&preview, &mut yes).expect("a report");
+    assert_eq!(report.done.len(), CHUNK);
+    let Outcome::Halted { at, error } = &report.outcome else {
+        panic!("{:?}", report.outcome);
+    };
+    assert_eq!(*at as usize, CHUNK + 1);
+    assert!(error.contains("the drive is full"), "{error}");
+    assert!((CHUNK + 1..=CHUNK + 10).all(|n| exists(&env, &file(n))));
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert!((1..=CHUNK).all(|n| exists(&env, &file(n))));
+}
+
+/// What a cut write left is saved before it is taken off: with no room for it each start says so, and
+/// leaves no half saved file behind.
+#[test]
+fn a_start_on_a_full_drive_leaves_no_half_saved_files() {
+    let env = Env::new();
+    let changes = cleaning(&env, 1);
+    let mut engine = env.open();
+    run(&mut engine, changes);
+    drop(engine);
+    let journal = env.dir().join(crate::journal::FILE);
+    let mut bytes = fs::read(&journal).expect("journal");
+    bytes.extend([b'x'; 500]);
+    fs::write(&journal, bytes).expect("a cut write");
+    let saved = || {
+        let entries = fs::read_dir(env.dir()).expect("folder");
+        let names = entries.map(|e| e.expect("entry").file_name());
+        names
+            .filter(|n| n.to_string_lossy().starts_with("journal.cut-"))
+            .count()
+    };
+    let spare = fs::read(env.dir().join("journal.spare")).expect("spare room");
+    no_spare(&env);
+    let full = Drive::left(100);
+    for _ in 0..2 {
+        let opened = Engine::open(env.fake.clone(), env.config()).map(|_| ());
+        assert!(matches!(opened, Err(EngineError::Full)), "{opened:?}");
+        assert_eq!(saved(), 0);
+        room::set(Some(100));
+    }
+    fs::write(env.dir().join("journal.spare"), spare).expect("spare room");
+    let (mut engine, _) = env.reopen();
+    assert_eq!(saved(), 1);
+    engine
+        .undo_change(1, 1, UndoOptions::default())
+        .expect("undone");
+    drop(full);
+}
+
+/// A key whose copy doesn't fit stays, and no half written copy keeps its batch's folder for ever.
+#[test]
+fn a_key_whose_copy_doesnt_fit_leaves_nothing_behind() {
+    let env = Env::new();
+    let key = hkcu(r"Software\Large");
+    let large = RegValue::sz(&"x".repeat(200_000));
+    env.fake.put_value(&key, "large", large);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", vec![Change::DeleteKey { key: key.clone() }]);
+    let _full = Drive::left(50_000);
+    let report = engine.run(&preview, &mut yes).expect("a report");
+    assert!(report.done.is_empty(), "{report:?}");
+    assert!(report.left.is_empty() || report.left[0].1 != Left::Gone);
+    assert!(env.fake.key_exists(&key));
+    let folder = engine.holding_dir().join("b1");
+    assert_eq!(fs::read_dir(folder).map_or(0, Iterator::count), 0);
+}
