@@ -605,7 +605,7 @@ fn hive(root: RegRoot) -> SysResult<HKEY> {
 
 /// Whether this Windows is 64-bit, so its registry has a 32-bit view of its own: a 64-bit
 /// program runs only there; a 32-bit one asks whether it runs under WOW64 (`IsWow64Process`).
-fn two_registry_views() -> SysResult<bool> {
+pub(super) fn two_registry_views() -> SysResult<bool> {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, IsWow64Process};
     if cfg!(target_pointer_width = "64") {
         return Ok(true);
@@ -623,7 +623,7 @@ fn two_registry_views() -> SysResult<bool> {
 /// The view every open of a key in `view` asks for, explicitly: the 64-bit one
 /// (`KEY_WOW64_64KEY`, the system's own) or the 32-bit programs' (`KEY_WOW64_32KEY`). 32-bit
 /// Windows has one view and ignores both.
-fn view_flag(view: RegView) -> u32 {
+pub(super) fn view_flag(view: RegView) -> u32 {
     use windows_sys::Win32::System::Registry::{KEY_WOW64_32KEY, KEY_WOW64_64KEY};
     match view {
         RegView::Native => KEY_WOW64_64KEY,
@@ -731,7 +731,7 @@ fn walk_key(key: &RegKey, access: u32) -> SysResult<KeyWalk> {
 
 /// [`walk_key`] for a method that acts on the key: a link on the way is
 /// [`ErrorKind::Changed`]; a missing key `None`.
-fn open_key(key: &RegKey, access: u32) -> SysResult<Option<RegKeyHandle>> {
+pub(super) fn open_key(key: &RegKey, access: u32) -> SysResult<Option<RegKeyHandle>> {
     match walk_key(key, access)? {
         KeyWalk::Key(h) => Ok(Some(h)),
         KeyWalk::Missing => Ok(None),
@@ -1001,16 +1001,38 @@ fn key_info(h: &RegKeyHandle) -> SysResult<(Option<String>, KeyInfo)> {
     }
 }
 
-/// Every value of the key open as `h`, raw as [`query_value`] reads them, in the order Windows
-/// lists them (`NtEnumerateValueKey`). A name that isn't valid Unicode is
+/// What is directly in a key, as far as it was read.
+pub(super) struct Listing<T> {
+    pub items: Vec<T>,
+    /// How many were left out since their name isn't valid Unicode.
+    pub odd: usize,
+    /// There are more than were asked for.
+    pub cut: bool,
+}
+
+/// Every value of the key open as `h` ([`values_up_to`]). A name that isn't valid Unicode is
 /// [`ErrorKind::Invalid`]: what couldn't be written back is never recorded.
 fn all_values(h: &RegKeyHandle) -> SysResult<Vec<NamedValue>> {
+    let listing = values_up_to(h, usize::MAX)?;
+    if listing.odd > 0 {
+        return Err(invalid("a value's name isn't valid Unicode"));
+    }
+    Ok(listing.items)
+}
+
+/// The values of the key open as `h`, `most` at most, raw as [`query_value`] reads them, in the
+/// order Windows lists them (`NtEnumerateValueKey`).
+pub(super) fn values_up_to(h: &RegKeyHandle, most: usize) -> SysResult<Listing<NamedValue>> {
     use windows_sys::Wdk::System::Registry::{KeyValueFullInformation, NtEnumerateValueKey};
     use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
     const NO_MORE: i32 = 0x8000_001A_u32 as i32;
     const OVERFLOW: i32 = 0x8000_0005_u32 as i32;
     const TOO_SMALL: i32 = 0xC000_0023_u32 as i32;
-    let mut out = Vec::new();
+    let mut out = Listing {
+        items: Vec::new(),
+        odd: 0,
+        cut: false,
+    };
     // KEY_VALUE_FULL_INFORMATION: TitleIndex, Type, DataOffset, DataLength, NameLength, Name;
     // the data at DataOffset.
     let mut buf = vec![0u64; 512];
@@ -1041,6 +1063,11 @@ fn all_values(h: &RegKeyHandle) -> SysResult<Vec<NamedValue>> {
             }
             _ => {}
         }
+        if i as usize >= most {
+            out.cut = true;
+            return Ok(out);
+        }
+        i += 1;
         let bytes: Vec<u8> = buf.iter().flat_map(|w| w.to_le_bytes()).collect();
         let word = |at: usize| {
             u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize
@@ -1054,25 +1081,41 @@ fn all_values(h: &RegKeyHandle) -> SysResult<Vec<NamedValue>> {
             .iter()
             .map(|c| u16::from_le_bytes(*c))
             .collect();
-        let name = String::from_utf16(&units)
-            .map_err(|_| invalid("a value's name isn't valid Unicode"))?;
+        let Ok(name) = String::from_utf16(&units) else {
+            out.odd += 1;
+            continue;
+        };
         let data = bytes
             .get(offset..offset + n)
             .ok_or_else(|| invalid("a value's data was cut short"))?
             .to_vec();
-        out.push(NamedValue {
+        out.items.push(NamedValue {
             name,
             value: RegValue { kind, data },
         });
-        i += 1;
     }
 }
 
-/// The names of the subkeys of the key open as `h` (`RegEnumKeyExW`), each in its case.
+/// The names of all subkeys of the key open as `h` ([`keys_up_to`]); one that isn't valid
+/// Unicode is [`ErrorKind::Invalid`].
 fn subkey_names(h: &RegKeyHandle) -> SysResult<Vec<String>> {
+    let listing = keys_up_to(h, usize::MAX)?;
+    if listing.odd > 0 {
+        return Err(invalid("a key's name isn't valid Unicode"));
+    }
+    Ok(listing.items)
+}
+
+/// The names of the subkeys of the key open as `h` (`RegEnumKeyExW`), `most` at most, each in
+/// its case.
+pub(super) fn keys_up_to(h: &RegKeyHandle, most: usize) -> SysResult<Listing<String>> {
     use windows_sys::Win32::Foundation::ERROR_NO_MORE_ITEMS;
     use windows_sys::Win32::System::Registry::RegEnumKeyExW;
-    let mut out = Vec::new();
+    let mut out = Listing {
+        items: Vec::new(),
+        odd: 0,
+        cut: false,
+    };
     // A key's name has 255 characters at most.
     let mut name = [0u16; 512];
     for i in 0.. {
@@ -1091,10 +1134,14 @@ fn subkey_names(h: &RegKeyHandle) -> SysResult<Vec<String>> {
             )
         };
         match r {
-            0 => out.push(
-                String::from_utf16(&name[..len as usize])
-                    .map_err(|_| invalid("a key's name isn't valid Unicode"))?,
-            ),
+            0 if i as usize >= most => {
+                out.cut = true;
+                break;
+            }
+            0 => match String::from_utf16(&name[..len as usize]) {
+                Ok(name) => out.items.push(name),
+                Err(_) => out.odd += 1,
+            },
             ERROR_NO_MORE_ITEMS => break,
             c => return Err(win_error(c, "a key's subkeys couldn't be listed")),
         }
@@ -1199,7 +1246,7 @@ fn stored_name(h: &RegKeyHandle, given: &str) -> String {
 /// relative to its key as itself (`REG_OPTION_OPEN_LINK`): its values raw, its SDDL, class and
 /// volatile flag. Anything that can't be read whole, and a link key met inside, make the whole
 /// export fail ([`ErrorKind::AccessDenied`]): a key is removed only when all of it can come back.
-fn export_tree(h: &RegKeyHandle, name: String, view: u32) -> SysResult<RegTree> {
+pub(super) fn export_tree(h: &RegKeyHandle, name: String, view: u32) -> SysResult<RegTree> {
     use windows_sys::Win32::System::Registry::KEY_READ;
     let denied = |e: SysError| {
         let mut d = SysError::new(ErrorKind::AccessDenied, format!("{name}: {}", e.detail));
