@@ -5,9 +5,11 @@
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
+use windows_sys::Win32::Foundation::ERROR_OPERATION_ABORTED;
 use windows_sys::Win32::System::IO::CancelSynchronousIo;
 use windows_sys::Win32::System::Threading::{GetCurrentThreadId, OpenThread, THREAD_TERMINATE};
 
@@ -24,6 +26,11 @@ pub fn cut_short() -> Vec<&'static str> {
     std::mem::take(&mut lock(&START.spent).cut)
 }
 
+/// Whether `e` is what a wait that was cut short fails with.
+pub fn is_cut(e: &std::io::Error) -> bool {
+    e.raw_os_error() == Some(ERROR_OPERATION_ABORTED as i32)
+}
+
 /// What several steps may take together.
 struct Limit {
     all: Duration,
@@ -35,6 +42,7 @@ struct Limit {
 
 struct Spent {
     time: Duration,
+    /// The steps with a wait that was cancelled: one that was only slow isn't among them.
     cut: Vec<&'static str>,
 }
 
@@ -67,6 +75,8 @@ impl Limit {
         let time = time.max(self.least);
         let began = Instant::now();
         let (done, over) = channel::<()>();
+        let cut = AtomicBool::new(false);
+        let cancelled = &cut;
         // The scope ends once the thread has, so no cancel can come later.
         let got = std::thread::scope(|s| {
             let watch = std::thread::Builder::new().spawn_scoped(s, move || {
@@ -75,7 +85,9 @@ impl Limit {
                 while over.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
                     // Again and again: the step may be between two waits now.
                     // SAFETY: a thread's handle with the right this call asks for.
-                    unsafe { CancelSynchronousIo(me.as_raw_handle()) };
+                    if unsafe { CancelSynchronousIo(me.as_raw_handle()) } != 0 {
+                        cancelled.store(true, Ordering::Relaxed);
+                    }
                     wait = Duration::from_millis(10);
                 }
             });
@@ -85,10 +97,9 @@ impl Limit {
             let _done = done;
             step()
         });
-        let took = began.elapsed();
         let mut spent = lock(&self.spent);
-        spent.time += took;
-        if took >= time {
+        spent.time += began.elapsed();
+        if cut.into_inner() {
             spent.cut.push(what);
         }
         got
@@ -108,8 +119,6 @@ fn this_thread() -> Option<OwnedHandle> {
 mod tests {
     use super::super::tests::{ALL, Oplock, READING};
     use super::*;
-
-    const ABORTED: i32 = windows_sys::Win32::Foundation::ERROR_OPERATION_ABORTED as i32;
 
     /// Every kind of step on a held file ends, the file as it was; the time is one for all of them,
     /// and a file nobody holds is still read once it is used up.
@@ -139,7 +148,7 @@ mod tests {
             let began = Instant::now();
             for (what, step) in steps {
                 let e = limit.within(what, step).expect_err(what);
-                assert_eq!(e.raw_os_error(), Some(ABORTED), "{what}: {e}");
+                assert!(is_cut(&e), "{what}: {e}");
                 assert_eq!(
                     limit.within("free", || std::fs::read(&free)).unwrap(),
                     b"free"
@@ -155,15 +164,39 @@ mod tests {
         assert!(at("new").exists());
     }
 
-    /// Nothing is cancelled after a step, or when it panics.
+    /// A step that takes its time without waiting in Windows isn't said to be cut short.
+    #[test]
+    fn a_slow_step_isnt_cut_short() {
+        let limit = Limit::new(Duration::ZERO, Duration::from_millis(20));
+        let slow = limit.within("slow", || {
+            let began = Instant::now();
+            while began.elapsed() < Duration::from_millis(200) {
+                std::hint::spin_loop();
+            }
+            7
+        });
+        assert_eq!(slow, 7);
+        assert!(lock(&limit.spent).cut.is_empty());
+    }
+
+    /// Nothing is cancelled after a step that panicked: the next one, on a held file, has all the
+    /// time of its own limit.
     #[test]
     fn a_step_that_panics_leaves_no_limit_behind() {
         let limit = Limit::new(Duration::ZERO, Duration::from_millis(1));
         let step = || limit.within("a panic", || panic!("of the test's"));
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(step)).is_err());
         let tmp = tempfile::tempdir().unwrap();
-        for _ in 0..50 {
-            std::fs::write(tmp.path().join("x"), b"x").unwrap();
-        }
+        let held = tmp.path().join("held");
+        std::fs::write(&held, b"old").unwrap();
+        let next = Limit::new(Duration::from_secs(1), Duration::ZERO);
+        let oplock = Oplock::on(&held, READING, ALL, 1 | 2 | 4);
+        let took = oplock.held_while("the next step", || {
+            let began = Instant::now();
+            let e = next.within("next", || std::fs::read(&held)).unwrap_err();
+            assert!(is_cut(&e), "{e}");
+            began.elapsed()
+        });
+        assert!(took >= Duration::from_millis(990), "cut early: {took:?}");
     }
 }
