@@ -192,6 +192,9 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
   - 🔄 Removing them, previewed and with a way back
     - ✅ The change engine removes a Store app for its own account, one by one, each with the way back found for it
     - ✅ An app that may be a part of Windows is never offered: also one whose signature or folder can't be read, and Microsoft's names count only from Microsoft
+    - ✅ An app stays when other packages add to it, or when that can't be read; Gaming Services, the Xbox sign-in and dialogs and the widgets' runtime stay too
+    - ✅ A crash between two apps says nothing of those Windows wasn't asked about; only the account that has an app removes it
+    - ✅ "Put back" tries the files Windows may still have for every app from the Store, and says when it didn't work
     - 📋 Tried on Windows 10 and 11; the page's tick boxes, preview and result
   - 📋 Stopping apps from coming back
   - 📋 Edge, OneDrive and old Teams where they aren't Store apps
