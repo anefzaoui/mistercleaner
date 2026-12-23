@@ -1,0 +1,164 @@
+//! Earlier cleans, as Custom Clean's page has them (#19): what it orders ([`Cleaner`]) and what it
+//! is told ([`News`]). The page never sees the change engine. Until the engine's side is built,
+//! only the stand-in ([`demo`]) answers, with made-up files, in debug builds and tests; no build
+//! can clean anything, and Run Cleaner's button stays off.
+
+#[cfg(any(test, debug_assertions))]
+pub mod demo;
+pub mod words;
+
+/// What the page orders. Each order returns at once; the answer comes as [`News`]. One order at a
+/// time: the page gives the next one when the last has been answered.
+pub trait Cleaner {
+    /// Puts the files of these cleans back.
+    fn undo(&mut self, cleans: Vec<u64>);
+    /// Puts back what [`Kept::Cut`] was told of in these cleans, over what is in its place.
+    fn put_back_anyway(&mut self, cleans: Vec<u64>);
+    /// Deletes the kept files of these cleans.
+    fn delete_for_good(&mut self, cleans: Vec<u64>);
+    /// Asks for the earlier cleans, the newest first.
+    fn ask_past(&mut self);
+    /// Asks for the files of an earlier clean, by its number.
+    fn ask_files(&mut self, clean: u64);
+    /// How far the order under way is; read each frame, never waits.
+    fn progress(&self) -> Option<Progress>;
+    /// What came since the last call.
+    fn news(&mut self) -> Option<News>;
+}
+
+/// What a cleaner tells the page.
+#[derive(Clone, Debug, PartialEq)]
+pub enum News {
+    PutBack(PutBack),
+    Deleted(Deleted),
+    Past(Vec<Past>),
+    Files(Vec<File>),
+}
+
+/// How far an order is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub done: u64,
+    pub of: u64,
+}
+
+impl Progress {
+    pub fn fraction(&self) -> f32 {
+        self.done.min(self.of) as f32 / self.of.max(1) as f32
+    }
+}
+
+/// An earlier clean.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Past {
+    pub clean: u64,
+    pub at: Moment,
+    pub files: u64,
+    pub bytes: u64,
+    pub state: PastState,
+}
+
+/// What can still be done with an earlier clean.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PastState {
+    /// Its files are kept until this day.
+    Kept(Day),
+    /// Undone, but some files are still kept.
+    PartlyUndone {
+        files: u64,
+        bytes: u64,
+    },
+    #[default]
+    Undone,
+    /// Its days are over; it can be undone until it is deleted.
+    Over,
+    Deleted,
+}
+
+impl PastState {
+    /// Its files are still there: they can be put back or deleted.
+    pub fn held(self) -> bool {
+        matches!(
+            self,
+            PastState::Kept(_) | PastState::PartlyUndone { .. } | PastState::Over
+        )
+    }
+}
+
+/// A moment on this PC's clock. In the order of time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Moment {
+    pub year: u16,
+    pub day: Day,
+    pub hour: u8,
+    pub minute: u8,
+    /// Of the day, and of the year, it is now.
+    pub today: bool,
+    pub this_year: bool,
+}
+
+/// What an undo did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PutBack {
+    pub files: u64,
+    /// The files that stay kept, and why.
+    pub left: Vec<(Kept, u64)>,
+    /// The cleans [`Kept::Cut`] is of.
+    pub cut: Vec<u64>,
+}
+
+/// Why a file wasn't put back.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the engine's side tells the others (#19)")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    /// Something newer is in its place.
+    Newer,
+    /// A later clean took the same file.
+    Later,
+    /// The kept copy is gone.
+    Missing,
+    Denied,
+    /// Its folder isn't safe any more.
+    Unsafe,
+    OtherAccount,
+    /// Not known until the next start.
+    Unknown,
+    /// An earlier undo was cut off in the middle of it (a power cut), and the kept copy is whole.
+    /// Told only when both are known for sure: else it is [`Kept::Newer`].
+    Cut,
+}
+
+/// What a deletion for good did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Deleted {
+    pub files: u64,
+    pub bytes: u64,
+    /// Files that couldn't be deleted: they are still kept.
+    pub failed: u64,
+}
+
+/// A file of an earlier clean.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct File {
+    pub path: String,
+    pub bytes: u64,
+    pub fate: Fate,
+}
+
+/// What became of a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fate {
+    Kept,
+    Deleted,
+    Back,
+}
+
+/// A day of this PC's calendar. In the order of time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Day {
+    pub month: u8,
+    pub day: u8,
+}
