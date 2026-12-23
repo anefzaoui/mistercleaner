@@ -99,9 +99,9 @@ Tables start under them and are the shared one (`pages/table.rs`), rows 18 px hi
 With several cleans selected, both buttons are for all of them that still keep files.
 
 "Put back anyway" is there only for a file that an earlier undo was cut off in, when its kept copy
-is whole (`cut`). It asks first, as what was written there since is replaced, and names the files:
-five, then "and 2 more" opens the rest (`cut-many`). Exactly those are ordered, and the engine looks at
-each again right before. Any other newer file stays, and the person can move it away and undo again.
+is whole (`cut`). It asks first, as what was written there since is replaced, and names every file,
+however many (`cut-many`): the box scrolls. Exactly those are ordered, and the engine looks at each
+again right before. Any other newer file stays, and the person can move it away and undo again.
 
 A partly undone clean counts only what it still keeps: that is what a deletion names and frees.
 
