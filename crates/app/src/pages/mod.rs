@@ -9,15 +9,8 @@ use crate::nav::{Page, Section};
 use crate::navlist::NavList;
 use crate::theme;
 
-mod custom;
+pub(crate) mod custom;
 mod debloat;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Startup's switch (#22) and Run Cleaner (#19) ask with it"
-    )
-)]
 pub mod dialog;
 mod health;
 pub(crate) mod options;
@@ -53,6 +46,8 @@ pub struct PageState {
     pub custom_results: ListState,
     /// Whether Custom Clean's development switches were read (its first frame).
     pub custom_started: bool,
+    /// Custom Clean's clean: who does it, and the question before it.
+    pub clean: custom::Clean,
     /// The rows a development switch ticks, once the list has them.
     pub custom_tick: Vec<usize>,
     /// The Windows and Applications tabs' lists: scroll and selection (the first row selected
@@ -88,6 +83,7 @@ impl Default for PageState {
             custom: crate::cleaning::Custom::default(),
             custom_results: ListState::default(),
             custom_started: false,
+            clean: custom::Clean::default(),
             custom_tick: Vec::new(),
             custom_lists: std::array::from_fn(|_| ListState::first_selected()),
             registry: registry::REGISTRY.iter().map(|_| true).collect(),

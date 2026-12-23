@@ -4,6 +4,9 @@
 //! (appicons.rs, #87): a group's in the left column, an item's between its check box and its
 //! name (docs/spec/custom-clean.md says why that differs from the reference).
 
+mod clean;
+mod past;
+
 use std::sync::Arc;
 
 use egui::{Color32, Pos2, Rect, Sense, Ui, pos2, vec2};
@@ -14,6 +17,7 @@ use crate::cleaning::{Kind, Row, Run, Tab, Wake};
 use crate::metrics::Place;
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
+pub use clean::Clean;
 use mcl_cleaners::Stopped;
 
 /// A group's icon: generic drawings (icons.rs), never a program's logo.
@@ -135,6 +139,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     };
     if !st.custom_started {
         st.custom_started = true;
+        st.clean = Clean::start();
         let apps_tab =
             dev_switch("MCL_CUSTOM_TAB").is_some_and(|v| v.eq_ignore_ascii_case("applications"));
         let analyze = dev_switch("MCL_ANALYZE").is_some_and(|v| v == "1");
@@ -216,7 +221,10 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         egui::Stroke::new(1.0, t.panel_border),
         egui::StrokeKind::Inside,
     );
+    st.clean.hear();
+    let cleaning = st.clean.panel(ui, p);
     match &st.custom.run {
+        _ if cleaning => {}
         Run::Idle => empty_state(ui, p),
         Run::Finding => {
             progress_bar(ui, p, 0.0);
@@ -270,11 +278,8 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
 
     let busy = matches!(st.custom.run, Run::Running(_) | Run::Finding);
     // The buttons keep their distance from the bottom; Run Cleaner and its note, from the right.
-    let analyze = Rect::from_min_max(
-        pos2(p.x(330.0), p.bottom(582.0)),
-        pos2(p.x(451.0), p.bottom(614.0)),
-    );
-    if button(ui, analyze, if busy { "Cancel" } else { "Analyze" }) {
+    let analyze = if busy { "Cancel" } else { "Analyze" };
+    if st.clean.buttons(ui, p, analyze, busy) {
         if !busy {
             // A new Analyze: new rows, the same sort.
             st.custom_results = st.custom_results.renewed();
@@ -299,6 +304,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         t.panel_dim,
         t.content_bg,
     );
+    st.clean.ask(ui);
 }
 
 /// The list of a tab (0: Windows, 1: Applications): its keyboard focus is kept by this id.
@@ -601,7 +607,7 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
                 items.dedup();
                 Some((items, *command == Command::CheckGroup))
             }
-            Command::Copy => None,
+            _ => None,
         };
     }
     if let Some((items, on)) = set {
@@ -1034,6 +1040,7 @@ fn plural(n: u64, one: &str, many: &str) -> String {
 pub(super) fn button(ui: &mut Ui, r: Rect, label: &str) -> bool {
     let t = theme::get();
     let resp = ui.interact(r, ui.scope_id().with(("cbtn", label)), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, label));
     let bg = if resp.hovered() {
         t.action_hover
     } else {
