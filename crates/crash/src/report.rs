@@ -1060,42 +1060,88 @@ fn thread_title(t: &Thread) -> String {
 
 fn write_frames(s: &mut String, frames: &[Frame], max: usize) {
     for (i, f) in frames.iter().take(max).enumerate() {
-        let module = f.module.as_deref().unwrap_or("?");
-        match &f.function {
-            Some(func) => {
-                let _ = write!(s, "{i:>3}: {func}");
-                if let Some(file) = &f.file {
-                    let _ = write!(
-                        s,
-                        "\n       at {}:{}",
-                        short_path(file),
-                        f.line.unwrap_or(0)
-                    );
-                }
-                let _ = writeln!(s);
-            }
-            None => {
-                let _ = writeln!(s, "{i:>3}: {module} + {:#x}", f.offset);
-            }
-        }
+        write_frame(s, Some(i), f);
     }
     if frames.len() > max {
         let _ = writeln!(s, "     … {} more", frames.len() - max);
     }
 }
 
-/// A source path from where it means something: `crates/app/src/app.rs` rather than the build
-/// machine's checkout, `library/std/src/…` for the standard library, a crate's own path under
-/// the cargo registry.
-fn short_path(p: &str) -> String {
-    let p = p.replace('\\', "/");
-    for mark in ["/crates/", "/library/", "/registry/src/", "/git/checkouts/"] {
-        if let Some(i) = p.find(mark) {
-            return p[i + 1..].to_owned();
+/// One frame, with its number in the stack; none for a call the frame before was inlined into.
+pub(crate) fn write_frame(s: &mut String, number: Option<usize>, f: &Frame) {
+    match number {
+        Some(i) => _ = write!(s, "{i:>3}: "),
+        None => s.push_str("     "),
+    }
+    match &f.function {
+        Some(func) => {
+            let _ = write!(s, "{func}");
+            if let Some(file) = &f.file {
+                let _ = write!(
+                    s,
+                    "\n       at {}:{}",
+                    short_path(file),
+                    f.line.unwrap_or(0)
+                );
+            }
+            let _ = writeln!(s);
+        }
+        None => {
+            let module = f.module.as_deref().unwrap_or("?");
+            let _ = writeln!(s, "{module} + {:#x}", f.offset);
         }
     }
-    p
 }
+
+/// A source path from the folder that is known: `crates/app/src/app.rs` rather than the build
+/// machine's checkout, `library/std/src/…` for the standard library, a crate's own path under the
+/// cargo registry. Of any other path the file's name only: its folders are the build machine's,
+/// and can name a person.
+fn short_path(p: &str) -> String {
+    let p = p.replace('\\', "/");
+    for mark in ["registry/src/", "git/checkouts/", "library/", "crates/"] {
+        // The last one: the folders before it can have such a name too.
+        for (i, _) in p.rmatch_indices(mark) {
+            let starts = i == 0 || p.as_bytes()[i - 1] == b'/';
+            let rest: Vec<&str> = p[i + mark.len()..].split('/').collect();
+            if starts && is_known(mark, &rest) {
+                return p[i..].to_owned();
+            }
+        }
+    }
+    p.rsplit('/').next().unwrap_or_default().to_owned()
+}
+
+/// Whether what follows `mark` in a source path shows that it is that folder, not another one of
+/// the same name.
+fn is_known(mark: &str, rest: &[&str]) -> bool {
+    match (mark, rest) {
+        ("registry/src/", [index, _, ..]) => index.starts_with("index.crates.io-"),
+        ("git/checkouts/", [_, commit, _, ..]) => {
+            commit.len() >= 7 && commit.bytes().all(|b| b.is_ascii_hexdigit())
+        }
+        ("library/", [name, _, ..]) => RUST.contains(name),
+        ("crates/", [_, "src" | "tests" | "examples" | "benches", _, ..] | [_, "build.rs"]) => true,
+        _ => false,
+    }
+}
+
+/// The standard library's crates, as its sources' folders are called.
+const RUST: &[&str] = &[
+    "alloc",
+    "backtrace",
+    "compiler-builtins",
+    "core",
+    "panic_abort",
+    "panic_unwind",
+    "portable-simd",
+    "proc_macro",
+    "std",
+    "std_detect",
+    "stdarch",
+    "test",
+    "unwind",
+];
 
 fn duration(secs: u64) -> String {
     match secs {

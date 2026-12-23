@@ -230,7 +230,10 @@ Cleaner's own functions on the stack that matters), a freeze's verdict (running,
 starved, over before the snapshot), the stacks named from a release's `.sym` files or the
 program's own PDB (`analyze.rs`), the log's last lines, and every account's folder hidden as in
 the log. `mcl-symbolicate` reads a `.dmp` with a release's symbols zip; it opens the files the
-dump names only with `--native-debug-info`, and only on a local drive.
+dump names only with `--native-debug-info`, and only on a local drive. It also reads a report's
+text with the `.pdb` kept from its program's build (`kept.rs`), for a copy that has no symbols zip. The
+`.pdb` needs line tables, which a plain release build leaves out: such a copy is built with
+`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`.
 
 The app's side is `crash.rs` and `crashui.rs`. Only the running copy starts a monitor, once its log
 has started, with the data folder's `crashes` folder made first with the data folder's own rule;
