@@ -22,6 +22,7 @@ use windows::core::{Error, GUID, HRESULT, HSTRING, Interface, Result, RuntimeNam
 
 use super::{OsWin, icon, system_dir, wide, with_com};
 
+mod linux;
 pub mod removal;
 
 /// `RoGetActivationFactory` (roapi.h): a WinRT class's factory by the class's name.
@@ -80,7 +81,8 @@ fn no_way(version: (u32, u32, u32)) -> NoList {
     }
 }
 
-/// The apps this account has additions to (optional packages), by family name in lower case.
+/// The apps other packages of this account add to (optional packages) or run on, by family name in
+/// lower case.
 #[derive(Debug, Default, PartialEq)]
 struct Added {
     apps: HashSet<String>,
@@ -89,9 +91,11 @@ struct Added {
 }
 
 impl Added {
-    /// One more addition, which needs the packages of these families.
-    fn add(&mut self, needs: Vec<String>) {
-        self.loose |= needs.is_empty();
+    /// One more package, of the family `own`, which needs the packages of these families; whether it
+    /// is an addition, which has to add to something. A part of its own isn't what it needs.
+    fn add(&mut self, own: &str, mut needs: Vec<String>, addition: bool) {
+        needs.retain(|f| !f.eq_ignore_ascii_case(own));
+        self.loose |= addition && needs.is_empty();
         self.apps.extend(needs.iter().map(|f| f.to_lowercase()));
     }
 
@@ -105,32 +109,54 @@ impl Added {
     }
 }
 
-/// The additions Windows has for this account. Its usual list may leave them out, so they are
-/// asked for by their kind (known from Windows 10 1703).
+/// What this account's packages need of each other, libraries and language parts left out. The usual
+/// list may leave additions out, so they are asked for by their kind (known from Windows 10 1703).
+/// One that can't be read may need any app, so nothing is known then.
 fn added(manager: &PackageManager) -> Result<Added> {
     let mut out = Added::default();
-    let found =
-        manager.FindPackagesByUserSecurityIdWithPackageTypes(h!(""), PackageTypes::Optional);
-    let found = match found {
-        Ok(found) => found,
-        Err(e) if e.code().is_ok() => return Ok(out),
-        Err(e) => return Err(e),
-    };
-    let packages = found.First()?;
-    while packages.HasCurrent()? {
-        let mut needs = Vec::new();
-        let all = packages.Current()?.Dependencies()?;
-        for n in 0..all.Size()? {
-            let p = all.GetAt(n)?;
-            // A library isn't what it adds to.
-            if !p.IsFramework()? {
-                needs.push(p.Id()?.FamilyName()?.to_string());
+    for (kind, addition) in [(PackageTypes::Main, false), (PackageTypes::Optional, true)] {
+        let found = manager.FindPackagesByUserSecurityIdWithPackageTypes(h!(""), kind);
+        let found = match found {
+            Ok(found) => found,
+            // No list at all, without a failure: there is none.
+            Err(e) if e.code().is_ok() => continue,
+            Err(e) => return Err(e),
+        };
+        let packages = found.First()?;
+        while packages.HasCurrent()? {
+            let package = packages.Current()?;
+            let all = package.Dependencies()?;
+            let mut needs = Vec::new();
+            for n in 0..all.Size()? {
+                let p = all.GetAt(n)?;
+                if !p.IsFramework()? && !p.IsResourcePackage()? {
+                    needs.push(p.Id()?.FamilyName()?.to_string());
+                }
             }
+            out.add(&package.Id()?.FamilyName()?.to_string(), needs, addition);
+            packages.MoveNext()?;
         }
-        out.add(needs);
-        packages.MoveNext()?;
     }
     Ok(out)
+}
+
+/// What is read once for all of this account's packages.
+struct Around {
+    /// None: it couldn't be read.
+    added: Option<Added>,
+    linux: linux::Systems,
+}
+
+impl Around {
+    fn read(manager: &PackageManager) -> Around {
+        let added = added(manager).inspect_err(|e| {
+            tracing::warn!("Debloat: no list of additions ({:#010x})", e.code().0);
+        });
+        Around {
+            added: added.ok(),
+            linux: linux::Systems::read(),
+        }
+    }
 }
 
 /// The packages installed for the account this program runs as, or, for tests, only those of
@@ -153,12 +179,11 @@ fn list(family: Option<&HSTRING>) -> std::result::Result<Found, NoList> {
             Err(e) if e.code().is_ok() => return Ok(()),
             Err(e) => return Err(e),
         };
-        let added = added(&manager)
-            .inspect_err(|e| {
-                tracing::warn!("Debloat: no list of additions ({:#010x})", e.code().0);
-            })
-            .ok();
         let packages = found.First()?;
+        if !packages.HasCurrent()? {
+            return Ok(());
+        }
+        let around = Around::read(&manager);
         for n in 0.. {
             if !packages.HasCurrent()? {
                 break;
@@ -167,7 +192,7 @@ fn list(family: Option<&HSTRING>) -> std::result::Result<Found, NoList> {
             if n == MAX {
                 return Err(Error::new(E_FAIL, "more packages than an account can have"));
             }
-            match read(&packages.Current()?, windows.as_deref(), added.as_ref()) {
+            match read(&packages.Current()?, windows.as_deref(), &around) {
                 Ok(p) => out.packages.push(p),
                 // Nothing to show of it; the page says how many there are.
                 Err(e) => {
@@ -195,10 +220,11 @@ pub fn packages() -> std::result::Result<Found, NoList> {
 /// systems lack the rest
 /// (display names before Windows 8.1, dates before 10, signatures before 10 1607), and a damaged
 /// package fails some.
-fn read(p: &WinPackage, windows: Option<&Path>, added: Option<&Added>) -> Result<Package> {
+fn read(p: &WinPackage, windows: Option<&Path>, around: &Around) -> Result<Package> {
     let id = p.Id()?;
     let version = id.Version()?;
     let full_name = id.FullName()?.to_string();
+    let family = id.FamilyName()?.to_string();
     let folder = icon::package_folder(&full_name);
     // Windows 8.0 has no resource packages, nor the question; any other failure is one.
     let resource = match p.IsResourcePackage() {
@@ -244,7 +270,8 @@ fn read(p: &WinPackage, windows: Option<&Path>, added: Option<&Added>) -> Result
             Err(_) => Signed::Unread,
         },
         part,
-        additions: Added::of(added, &id.FamilyName()?.to_string()),
+        additions: Added::of(around.added.as_ref(), &family),
+        linux: around.linux.of(&family),
         place: place(folder.as_deref(), windows),
         folder,
         full_name,
@@ -284,13 +311,24 @@ mod tests {
         let of = |a: &Added, f: &str| Added::of(Some(a), f);
         let mut a = Added::default();
         assert_eq!(of(&a, "Some.App_abc"), Additions::None);
-        a.add(vec!["Some.App_ABC".into()]);
+        a.add("Some.App.More_abc", vec!["Some.App_ABC".into()], true);
         assert_eq!(of(&a, "some.app_abc"), Additions::Some);
         assert_eq!(of(&a, "Other.App_abc"), Additions::None);
         // One that names nothing may add to any of them.
-        a.add(Vec::new());
+        a.add("Loose_abc", Vec::new(), true);
         assert_eq!(of(&a, "Some.App_abc"), Additions::Some);
         assert_eq!(of(&a, "Other.App_abc"), Additions::Unread);
+        // Its own language part, of its own family, says nothing of what it adds to.
+        let mut a = Added::default();
+        a.add("More_abc", vec!["more_ABC".into()], true);
+        assert_eq!(of(&a, "Some.App_abc"), Additions::Unread);
+        // An app of its own that needs nothing, and one that runs on another app.
+        let mut a = Added::default();
+        a.add("Plain_abc", Vec::new(), false);
+        assert_eq!(of(&a, "Some.App_abc"), Additions::None);
+        a.add("Guest_abc", vec!["Host_abc".into()], false);
+        assert_eq!(of(&a, "Host_abc"), Additions::Some);
+        assert_eq!(of(&a, "Guest_abc"), Additions::None);
         assert_eq!(Added::of(None, "Some.App_abc"), Additions::Unread);
     }
 

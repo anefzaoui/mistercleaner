@@ -10,6 +10,11 @@
 #
 # `needed`: parts other apps or Windows itself rely on; they are shown and never offered for removal.
 #
+# `linux`: Linux systems, shown with the other apps and never offered for removal: each holds its whole
+# disk in its own data. Names: Microsoft's list of them (github.com/microsoft/WSL, MIT,
+# distributions/DistributionInfo.json); others are known by Windows' own notes (the app's
+# win32/apps/linux.rs).
+#
 # Most names of the other groups come from Win11Debloat's Config/Apps.json (MIT, Copyright (c) 2020
 # Raphire, https://github.com/Raphire/Win11Debloat, commit 4e9da4c913cfa4e1f2bcbce96a9a28a05a58bb77);
 # the groups, `needed` and the rest are ours. ATTRIBUTION.md has its row.
@@ -32,6 +37,15 @@ needed	Microsoft.GamingServices
 needed	Microsoft.XboxIdentityProvider
 needed	Microsoft.Xbox.TCUI
 needed	Microsoft.WidgetsPlatformRuntime
+needed	MicrosoftCorporationII.WindowsSubsystemForLinux
+linux	CanonicalGroupLimited.*
+linux	TheDebianProject.*
+linux	KaliLinux.*
+linux	3810OracleAmericaInc.OracleLinux*
+linux	46932SUSE.*
+linux	*Linux*
+linux	*Ubuntu*
+linux	*Debian*
 windows	Clipchamp.Clipchamp	yxz26nhyzhsrt
 windows	Microsoft.3DBuilder
 windows	Microsoft.549981C3F5F10

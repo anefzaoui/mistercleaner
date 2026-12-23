@@ -42,12 +42,22 @@ pub enum Part {
     Addition,
 }
 
-/// Whether other packages of the account are additions to this one ([`Part::Addition`]).
+/// Whether other packages of the account add to this one ([`Part::Addition`]) or run on it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Additions {
     None,
     Some,
     /// Windows didn't say.
+    #[default]
+    Unread,
+}
+
+/// Whether an app is a Linux system (WSL), with that system's whole disk in its own data.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Linux {
+    No,
+    Yes,
+    /// Windows' notes of them, or the app's own data, couldn't be read.
     #[default]
     Unread,
 }
@@ -70,6 +80,7 @@ pub struct Package {
     pub signed: Signed,
     pub part: Part,
     pub additions: Additions,
+    pub linux: Linux,
     pub place: Place,
     /// Where it is installed: for its size, never shown.
     pub folder: Option<PathBuf>,
@@ -163,6 +174,8 @@ struct Rule {
     text: String,
     open_start: bool,
     open_end: bool,
+    /// Its apps are Linux systems.
+    linux: bool,
     /// The publisher ids it counts from; none given: any.
     by: Vec<&'static str>,
 }
@@ -201,12 +214,17 @@ fn parse(table: &'static str) -> Result<Vec<Rule>, String> {
                 return Err(line.to_owned());
             }
             let microsoft = ["microsoft", "msteams"].iter().any(|m| text.starts_with(m));
-            let group = Group::from_id(group).ok_or(line)?;
+            let linux = group == "linux";
+            let group = match linux {
+                true => Group::Other,
+                false => Group::from_id(group).ok_or(line)?,
+            };
             Ok(Rule {
                 group,
                 text,
                 open_start: name.starts_with('*'),
                 open_end: name.ends_with('*'),
+                linux,
                 by: match by {
                     // Kept whoever made it: an id we don't know makes nothing removable.
                     _ if group == Group::Needed => Vec::new(),
@@ -227,6 +245,19 @@ fn rules() -> &'static [Rule] {
 /// Microsoft's publisher ids: its Store apps', and Windows' own parts'.
 const MICROSOFT: [&str; 2] = ["8wekyb3d8bbwe", "cw5n1h2txyewy"];
 
+fn from_microsoft(p: &Package) -> bool {
+    (MICROSOFT.iter()).any(|id| p.publisher_id.eq_ignore_ascii_case(id))
+}
+
+/// The table's line for `p`.
+fn rule(p: &Package) -> Option<&'static Rule> {
+    let name = p.name.to_ascii_lowercase();
+    rules().iter().find(|r| r.fits(&name, &p.publisher_id))
+}
+
+/// Apps in which the person makes something that is only there, and what it is.
+const WORK: [(&str, &str); 1] = [("Microsoft.MicrosoftStickyNotes", "your notes")];
+
 /// The group `p` is shown in; none for a library or a resource part, which the page only counts.
 pub fn group(p: &Package) -> Option<Group> {
     if matches!(p.part, Part::Library | Part::Resource) {
@@ -236,14 +267,10 @@ pub fn group(p: &Package) -> Option<Group> {
     if p.part == Part::Addition || p.signed == Signed::System || p.place == Place::Windows {
         return Some(Group::Needed);
     }
-    let name = p.name.to_ascii_lowercase();
-    if let Some(rule) = rules().iter().find(|r| r.fits(&name, &p.publisher_id)) {
+    if let Some(rule) = rule(p) {
         return Some(rule.group);
     }
-    let microsoft = MICROSOFT
-        .iter()
-        .any(|id| p.publisher_id.eq_ignore_ascii_case(id));
-    Some(if microsoft {
+    Some(if from_microsoft(p) {
         Group::Microsoft
     } else {
         Group::Other
@@ -286,9 +313,13 @@ pub enum Keep {
     Needed,
     /// Who signed it, or where it is, couldn't be read: it may be a part of Windows.
     Unread,
-    /// It has additions, or whether it has any couldn't be read: what becomes of them when it goes
-    /// isn't known.
+    /// Other packages add to it or run on it, or whether any does couldn't be read: what becomes of
+    /// them when it goes isn't known.
     Additions,
+    /// It is a Linux system: every file in it would be deleted.
+    Linux,
+    /// It may be one.
+    MaybeLinux,
 }
 
 impl Keep {
@@ -298,8 +329,15 @@ impl Keep {
             Keep::Unread => {
                 "Windows didn't say enough about it: it may be a part of Windows, so it stays."
             }
+            Keep::Linux => {
+                "It is a Linux system: removing it here would delete every file in it, so it stays."
+            }
+            Keep::MaybeLinux => {
+                "It may be a Linux system with your files in it: Windows' notes of them couldn't be \
+                 read, so it stays."
+            }
             Keep::Additions => {
-                "Other packages may add to it, and what becomes of them isn't known."
+                "Other packages may add to it or run on it, and what becomes of them isn't known."
             }
         }
     }
@@ -316,6 +354,13 @@ impl App {
         if p.signed == Signed::Unread || p.place == Place::Unread {
             return Err(Keep::Unread);
         }
+        if p.linux == Linux::Yes || rule(p).is_some_and(|r| r.linux) {
+            return Err(Keep::Linux);
+        }
+        // No Linux system is Microsoft's own app.
+        if p.linux == Linux::Unread && !from_microsoft(p) {
+            return Err(Keep::MaybeLinux);
+        }
         if p.additions != Additions::None {
             return Err(Keep::Additions);
         }
@@ -325,6 +370,14 @@ impl App {
     /// The name people see, else the package's.
     pub fn name(&self) -> &str {
         shown(&self.package.display_name).unwrap_or(&self.package.name)
+    }
+
+    /// What the person made in it that is deleted with it, as the question before says it.
+    pub fn work(&self) -> Option<&'static str> {
+        let p = &self.package;
+        let named = |(name, _): &&(&str, &str)| p.name.eq_ignore_ascii_case(name);
+        let own = WORK.iter().find(named)?.1;
+        from_microsoft(p).then_some(own)
     }
 
     /// Who made it, when Windows says.
@@ -526,6 +579,7 @@ mod tests {
             signed: Signed::Other,
             place: Place::Elsewhere,
             additions: Additions::None,
+            linux: Linux::No,
             ..package(name)
         }
     }
@@ -570,6 +624,8 @@ mod tests {
             "Microsoft.WindowsStore",
             "MicrosoftWindows.Client.CBS",
             "Microsoft.WindowsAppRuntime.Singleton",
+            // The Linux systems don't start without it.
+            "MicrosoftCorporationII.WindowsSubsystemForLinux",
             // Games, sign-ins and widgets of other apps stop working without these.
             "Microsoft.GamingServices",
             "Microsoft.XboxIdentityProvider",
@@ -581,6 +637,62 @@ mod tests {
                 assert_eq!(group(&p), Some(Group::Needed), "{name} by {id:?}");
             }
         }
+    }
+
+    /// The systems on Microsoft's own list (github.com/microsoft/WSL, DistributionInfo.json), and
+    /// any other that Windows notes as one.
+    #[test]
+    fn a_linux_system_stays_with_its_files() {
+        let may = |p: Package| {
+            let group = group(&p).expect("an app");
+            App { package: p, group }.removable()
+        };
+        for (name, id) in [
+            ("CanonicalGroupLimited.Ubuntu", "79rhkp1fndgsc"),
+            ("CanonicalGroupLimited.Ubuntu22.04LTS", "79rhkp1fndgsc"),
+            ("CanonicalGroupLimited.UbuntuonWindows", "79rhkp1fndgsc"),
+            ("TheDebianProject.DebianGNULinux", "76v4gfsz19hv4"),
+            ("KaliLinux.54290C8133FEE", "ey8k8hqnwqnmg"),
+            ("3810OracleAmericaInc.OracleLinux9.5", "dm28ctvqnhe9g"),
+            ("46932SUSE.SUSELinuxEnterprise15SP6", "022rs5jcyhyac"),
+            ("46932SUSE.openSUSETumbleweed", "022rs5jcyhyac"),
+        ] {
+            // By its name alone: one never started has no notes yet.
+            let p = whole(name, id);
+            assert_eq!(group(&p), Some(Group::Other), "{name}");
+            assert_eq!(may(p), Err(Keep::Linux), "{name}");
+        }
+        let with = |name: &str, id: &str, linux: Linux| {
+            let mut p = whole(name, id);
+            p.linux = linux;
+            may(p)
+        };
+        let app = "Somebody.TheirApp";
+        assert_eq!(with(app, "abc", Linux::Yes), Err(Keep::Linux));
+        assert_eq!(with(app, "abc", Linux::Unread), Err(Keep::MaybeLinux));
+        // None of the systems is Microsoft's: its apps don't wait for the notes.
+        let weather = "Microsoft.BingWeather";
+        assert_eq!(with(weather, STORE, Linux::Unread), Ok(()));
+        assert_eq!(with(weather, STORE, Linux::Yes), Err(Keep::Linux));
+    }
+
+    #[test]
+    fn an_app_says_what_the_person_made_in_it() {
+        let of = |name: &str, id: &str| {
+            let package = whole(name, id);
+            let group = group(&package).expect("an app");
+            App { package, group }.work()
+        };
+        assert_eq!(
+            of("Microsoft.MicrosoftStickyNotes", STORE),
+            Some("your notes")
+        );
+        assert_eq!(
+            of("microsoft.microsoftstickynotes", STORE),
+            Some("your notes")
+        );
+        assert_eq!(of("Microsoft.MicrosoftStickyNotes", "abc"), None);
+        assert_eq!(of("Microsoft.BingWeather", STORE), None);
     }
 
     /// What Windows does with an app's additions when it goes isn't known.

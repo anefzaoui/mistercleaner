@@ -203,7 +203,8 @@ impl RegValue {
         }
     }
 
-    fn text(&self) -> String {
+    /// The text of a `REG_SZ` or `REG_EXPAND_SZ`.
+    pub fn text(&self) -> String {
         let units: Vec<u16> = self
             .data
             .as_chunks::<2>()

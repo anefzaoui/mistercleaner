@@ -10,7 +10,7 @@ use mcl_debloat::apps::{App, Package, group};
 use windows::Management::Deployment::{DeploymentOptions, PackageManager};
 use windows::core::{HRESULT, HSTRING, Result, h};
 
-use super::{added, get_factory, manager, read, system_dir, with_com};
+use super::{Around, get_factory, manager, read, system_dir, with_com};
 
 /// How long Windows gets to remove an app or give it back: a big one takes a minute on a slow disk.
 /// After it the outcome isn't known yet, and Windows goes on (the request can't be cancelled).
@@ -115,8 +115,7 @@ pub fn installed(full_name: &str) -> SysResult<Option<PackageInfo>> {
         };
         let from_store = package.SignatureKind() == Ok(PackageSignatureKind::Store);
         let kept = kept_here(m, &package.Id()?.FamilyName()?);
-        let added = added(m).ok();
-        let package = read(&package, windows.as_deref(), added.as_ref())?;
+        let package = read(&package, windows.as_deref(), &Around::read(m))?;
         found = Some(info(package, kept, from_store));
         Ok(())
     })?;
@@ -215,7 +214,7 @@ pub fn register(family: &str) -> SysResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mcl_debloat::apps::{Additions, Place, Signed};
+    use mcl_debloat::apps::{Additions, Linux, Place, Signed};
     use windows::core::Error;
 
     fn package() -> Package {
@@ -228,6 +227,7 @@ mod tests {
             signed: Signed::Other,
             place: Place::Elsewhere,
             additions: Additions::None,
+            linux: Linux::No,
             ..Package::default()
         }
     }
@@ -265,6 +265,8 @@ mod tests {
         assert!(with(|p| p.part = Part::Addition));
         assert!(with(|p| p.additions = Additions::Some));
         assert!(with(|p| p.additions = Additions::Unread));
+        assert!(with(|p| p.linux = Linux::Yes));
+        assert!(with(|p| p.linux = Linux::Unread));
     }
 
     #[test]

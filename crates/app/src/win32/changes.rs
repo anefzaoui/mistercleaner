@@ -1079,6 +1079,15 @@ fn all_values(h: &RegKeyHandle) -> SysResult<Vec<NamedValue>> {
     }
 }
 
+/// The names of a key's subkeys; none when the key isn't there.
+pub(super) fn subkeys(key: &RegKey) -> SysResult<Vec<String>> {
+    use windows_sys::Win32::System::Registry::KEY_READ;
+    match open_key(key, KEY_READ)? {
+        Some(h) => subkey_names(&h),
+        None => Ok(Vec::new()),
+    }
+}
+
 /// The names of the subkeys of the key open as `h` (`RegEnumKeyExW`), each in its case.
 fn subkey_names(h: &RegKeyHandle) -> SysResult<Vec<String>> {
     use windows_sys::Win32::Foundation::ERROR_NO_MORE_ITEMS;
@@ -1980,7 +1989,7 @@ pub(super) fn program_data() -> SysResult<PathBuf> {
 }
 
 /// The account's `AppData\Local` as Windows gives it, never from the environment.
-fn local_app_data() -> SysResult<PathBuf> {
+pub(super) fn local_app_data() -> SysResult<PathBuf> {
     use windows_sys::Win32::UI::Shell::CSIDL_LOCAL_APPDATA;
     shell_folder(CSIDL_LOCAL_APPDATA, r"AppData\Local")
 }
