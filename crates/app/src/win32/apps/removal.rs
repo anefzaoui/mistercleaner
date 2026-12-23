@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 use mcl_changes::{Back, ErrorKind, PackageInfo, SysError, SysResult};
 use mcl_debloat::apps::{App, Package, group};
 use windows::Management::Deployment::{DeploymentOptions, PackageManager};
-use windows::core::{Error, HRESULT, HSTRING, Result, h};
+use windows::core::{HRESULT, HSTRING, Result, h};
 
-use super::{get_factory, manager, read, system_dir, with_com};
+use super::{added, get_factory, manager, read, system_dir, with_com};
 
 /// How long Windows gets to remove an app or give it back: a big one takes a minute on a slow disk.
 /// After it the outcome isn't known yet, and Windows goes on (the request can't be cancelled).
@@ -115,7 +115,9 @@ pub fn installed(full_name: &str) -> SysResult<Option<PackageInfo>> {
         };
         let from_store = package.SignatureKind() == Ok(PackageSignatureKind::Store);
         let kept = kept_here(m, &package.Id()?.FamilyName()?);
-        found = Some(info(read(&package, windows.as_deref())?, kept, from_store));
+        let added = added(m).ok();
+        let package = read(&package, windows.as_deref(), added.as_ref())?;
+        found = Some(info(package, kept, from_store));
         Ok(())
     })?;
     Ok(found)
@@ -137,53 +139,55 @@ pub fn has(family: &str) -> SysResult<bool> {
     Ok(any)
 }
 
-/// How Windows' work stands: its `AsyncStatus`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Ended {
-    Well,
-    Badly,
-    /// Not within the limit.
-    NotYet,
-}
-
-/// Asks `status` until Windows' work has ended or `limit` is over.
-fn wait(limit: Duration, mut status: impl FnMut() -> Result<i32>) -> Result<Ended> {
+/// What came of work Windows was asked to do: its `status` (an `AsyncStatus`) until it has ended or
+/// `limit` is over, then its error `code`.
+fn outcome(
+    limit: Duration,
+    mut status: impl FnMut() -> Result<i32>,
+    code: impl FnOnce() -> Result<HRESULT>,
+) -> SysResult<()> {
+    let no_answer = || {
+        Err(SysError::new(
+            ErrorKind::NoAnswer,
+            "Windows hasn't said yet whether it is done",
+        ))
+    };
     let end = Instant::now() + limit;
     loop {
-        match status()? {
-            0 if Instant::now() >= end => return Ok(Ended::NotYet),
-            0 => std::thread::sleep(STEP.min(limit)),
-            1 => return Ok(Ended::Well),
+        match status() {
+            // The question failed, not the work: the app may go all the same.
+            Err(_) => return no_answer(),
+            Ok(0) if Instant::now() >= end => return no_answer(),
+            Ok(0) => std::thread::sleep(STEP.min(limit)),
+            Ok(1) => return Ok(()),
             // Cancelled or failed.
-            _ => return Ok(Ended::Badly),
+            Ok(2 | 3) => {
+                return match code() {
+                    Ok(c) if c.is_err() => Err(error(c)),
+                    Ok(_) => Err(error(windows::Win32::Foundation::E_FAIL)),
+                    Err(_) => no_answer(),
+                };
+            }
+            Ok(_) => return no_answer(),
         }
     }
 }
 
-/// Starts a deployment and waits for it.
+/// Starts a deployment and waits for it. Only a start that failed is a "no": after it, what isn't
+/// an answer is `NoAnswer`.
 macro_rules! deploy {
     ($start:expr) => {{
-        let mut ended = Ended::NotYet;
+        let mut came = None;
         ask(|m| {
             let work = $start(m)?;
-            ended = wait(LIMIT, || work.Status().map(|s| s.0))?;
-            if ended == Ended::Badly {
-                let code = work.ErrorCode()?;
-                return Err(Error::from_hresult(if code.is_err() {
-                    code
-                } else {
-                    windows::Win32::Foundation::E_FAIL
-                }));
-            }
+            came = Some(outcome(
+                LIMIT,
+                || work.Status().map(|s| s.0),
+                || work.ErrorCode(),
+            ));
             Ok(())
         })?;
-        match ended {
-            Ended::NotYet => Err(SysError::new(
-                ErrorKind::NoAnswer,
-                "Windows hasn't said yet whether it is done",
-            )),
-            _ => Ok(()),
-        }
+        came.expect("the work was started")
     }};
 }
 
@@ -211,7 +215,8 @@ pub fn register(family: &str) -> SysResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mcl_debloat::apps::{Place, Signed};
+    use mcl_debloat::apps::{Additions, Place, Signed};
+    use windows::core::Error;
 
     fn package() -> Package {
         Package {
@@ -222,6 +227,7 @@ mod tests {
             version: [1, 2, 3, 0],
             signed: Signed::Other,
             place: Place::Elsewhere,
+            additions: Additions::None,
             ..Package::default()
         }
     }
@@ -256,6 +262,9 @@ mod tests {
         assert!(with(|p| p.place = Place::Unread));
         assert!(with(|p| p.place = Place::Windows));
         assert!(with(|p| p.part = Part::Library));
+        assert!(with(|p| p.part = Part::Addition));
+        assert!(with(|p| p.additions = Additions::Some));
+        assert!(with(|p| p.additions = Additions::Unread));
     }
 
     #[test]
@@ -276,15 +285,46 @@ mod tests {
 
     #[test]
     fn the_wait_ends_with_windows_or_with_its_limit() {
+        let kind = |status: i32, code: u32, limit| {
+            let said = outcome(limit, || Ok(status), || Ok(HRESULT(code as i32)));
+            said.map_err(|e| e.kind)
+        };
         let mut asked = 0;
-        let soon = wait(Duration::from_secs(60), || {
-            asked += 1;
-            Ok(i32::from(asked > 2))
-        });
-        assert_eq!((soon.unwrap(), asked), (Ended::Well, 3));
-        assert_eq!(wait(LIMIT, || Ok(3)).unwrap(), Ended::Badly);
-        assert_eq!(wait(LIMIT, || Ok(2)).unwrap(), Ended::Badly);
-        assert_eq!(wait(Duration::ZERO, || Ok(0)).unwrap(), Ended::NotYet);
+        let soon = outcome(
+            LIMIT,
+            || {
+                asked += 1;
+                Ok(i32::from(asked > 2))
+            },
+            || panic!("nothing failed"),
+        );
+        assert_eq!((soon, asked), (Ok(()), 3));
+        for ended in [2, 3] {
+            assert_eq!(kind(ended, 0x8007_3D02, LIMIT), Err(ErrorKind::InUse));
+            // Failed, without saying why.
+            assert_eq!(kind(ended, 0, LIMIT), Err(ErrorKind::Other));
+        }
+        assert_eq!(kind(0, 0, Duration::ZERO), Err(ErrorKind::NoAnswer));
+    }
+
+    /// Once Windows is at it, an error on the way to its answer isn't its answer: the app may go
+    /// all the same.
+    #[test]
+    fn a_question_that_fails_is_no_answer() {
+        let broken = || Err(Error::from_hresult(HRESULT(0x8007_06BA_u32 as i32)));
+        let no = |r: SysResult<()>| assert_eq!(r.unwrap_err().kind, ErrorKind::NoAnswer);
+        no(outcome(
+            LIMIT,
+            || broken().map(|_: ()| 0),
+            || Ok(HRESULT(0)),
+        ));
+        no(outcome(
+            LIMIT,
+            || Ok(3),
+            || broken().map(|_: ()| HRESULT(0)),
+        ));
+        // Not one of the four states.
+        no(outcome(LIMIT, || Ok(7), || Ok(HRESULT(0))));
     }
 
     /// In a test machine: who is told which apps Windows keeps the files of. Only a question.
