@@ -103,21 +103,30 @@ pub fn start(data: &Path, dark: bool) -> bool {
     true
 }
 
-/// The session's description for the report.
-fn session(dark: Option<bool>) -> Session {
-    let install = if mcl_ipc::is_portable() {
+/// How this copy came here, for the report. A test version (`-pre.N`) is a folder unpacked from a
+/// zip: nothing installed it.
+fn install(portable: bool, debug: bool, test_version: bool) -> &'static str {
+    if portable {
         "A portable copy"
-    } else if cfg!(debug_assertions) {
+    } else if debug {
         "Built from source (debug)"
+    } else if test_version {
+        "Test version"
     } else {
         "Installed"
-    };
+    }
+}
+
+/// The session's description for the report.
+fn session(dark: Option<bool>) -> Session {
+    let version = mcl_version::Version::current();
+    let portable = mcl_ipc::is_portable();
     Session {
-        version: mcl_version::Version::current().display(),
+        version: version.display(),
         commit: option_env!("MCL_COMMIT")
             .unwrap_or("not recorded")
             .to_owned(),
-        install: install.to_owned(),
+        install: install(portable, cfg!(debug_assertions), version.is_pre()).to_owned(),
         os: "Windows".to_owned(),
         os_version: crate::win32::windows_version(),
         arch: std::env::consts::ARCH.to_owned(),
@@ -677,6 +686,18 @@ fn follow(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The report says how the copy came here, and never "installed" of one that wasn't.
+    #[test]
+    fn how_a_copy_came_here() {
+        assert_eq!(install(false, false, false), "Installed");
+        assert_eq!(install(false, false, true), "Test version");
+        for test_version in [false, true] {
+            assert_eq!(install(true, false, test_version), "A portable copy");
+            let built = install(false, true, test_version);
+            assert_eq!(built, "Built from source (debug)");
+        }
+    }
 
     const FREEZE: u64 = FREEZE_AFTER.as_millis() as u64;
     const STEP: u64 = TICK.as_millis() as u64;
