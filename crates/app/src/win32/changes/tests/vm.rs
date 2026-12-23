@@ -490,8 +490,11 @@ fn vm_a_batch_in_the_real_places_round_trips_exactly() {
     }
     for (item, s) in &copies {
         let aces: Vec<&str> = s[s.find("D:").unwrap()..].split('(').skip(1).collect();
-        let admins_only =
-            |a: &&str| a.starts_with("A;ID;") && (a.ends_with(";;;BA)") || a.ends_with(";;;SY)"));
+        // The owner's own line gives less than an owner has without it: reading the rule only.
+        let admins_only = |a: &&str| {
+            *a == "A;ID;RC;;;OW)"
+                || (a.starts_with("A;ID;") && (a.ends_with(";;;BA)") || a.ends_with(";;;SY)")))
+        };
         assert!(
             !aces.is_empty() && aces.iter().all(admins_only),
             "{}: {s}",
