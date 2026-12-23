@@ -246,7 +246,8 @@ fn the_box_says_what_goes_and_what_stays() {
     let firefox = "Firefox is open: its files will be left (23 files, 90 MB). Close it to clean \
                    them too.";
     assert!(said.replace('\n', " ").contains(firefox), "{said}");
-    // One thing can be done with the files: nothing to choose.
+    // One thing can be done with the files: nothing to choose, and no "then" to wait for.
+    assert!(!said.contains("until then"), "{said}");
     assert!(!said.contains(DELETE));
 }
 
