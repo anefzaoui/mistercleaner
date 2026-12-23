@@ -6,8 +6,8 @@ use std::time::Duration;
 use super::*;
 use crate::fake::Op;
 use crate::{
-    Action, MenuHide, Outcome, PackageId, PackageInfo, PackageKind, RegValue, StartType, UndoError,
-    UndoOptions,
+    Action, Back, MenuHide, Outcome, PackageId, PackageInfo, PackageKind, RegValue, StartType,
+    UndoError, UndoOptions,
 };
 
 const CASES: u64 = 48;
@@ -287,11 +287,8 @@ fn menu_entry_round_trips() {
 fn package_removal_says_how_it_comes_back() {
     let env = Env::new();
     let mut engine = env.open();
-    for kind in [
-        PackageKind::Store,
-        PackageKind::Provisioned,
-        PackageKind::Desktop,
-    ] {
+    // A Store app is the account's own side's (tests/apps.rs).
+    for kind in [PackageKind::Provisioned, PackageKind::Desktop] {
         let package = PackageId {
             kind,
             id: format!("Vendor.App.{kind:?}"),
@@ -303,6 +300,9 @@ fn package_removal_says_how_it_comes_back() {
                 publisher: "Vendor".to_owned(),
                 version: "1.2.3".to_owned(),
                 family: (kind != PackageKind::Desktop).then(|| "Vendor.App_abc".to_owned()),
+                back: Back::Store,
+                needed: false,
+                work: None,
             },
         );
         let preview = engine.preview(
@@ -316,11 +316,7 @@ fn package_removal_says_how_it_comes_back() {
             text.contains("App Some App 1.2.3 (Vendor): remove"),
             "{text}"
         );
-        let expected = match kind {
-            PackageKind::Store => "Microsoft Store",
-            _ => "restore point",
-        };
-        assert!(text.contains(expected), "{text}");
+        assert!(text.contains("restore point"), "{text}");
         let report = engine.run(&preview, &mut yes).expect("runs");
         assert_eq!(report.outcome, Outcome::Complete);
         assert!(!env.fake.has_package(&package));
@@ -353,6 +349,9 @@ fn an_uninstaller_registered_for_the_account_is_never_run() {
                 publisher: String::new(),
                 version: String::new(),
                 family: None,
+                back: Back::Nowhere,
+                needed: false,
+                work: None,
             },
         );
         let preview = engine.preview("Apps", vec![Change::RemovePackage { package }]);
@@ -519,6 +518,9 @@ fn a_desktop_programs_id_is_read_strictly() {
         publisher: String::new(),
         version: String::new(),
         family: None,
+        back: Back::Nowhere,
+        needed: false,
+        work: None,
     };
     let preview_of = |id: &str| {
         let package = PackageId {

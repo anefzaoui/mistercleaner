@@ -123,7 +123,7 @@ pub use journal::{
     BatchView, Damage, End, Found, JournalError, RestorePointRecord, Status, Step, StepView,
 };
 pub use model::{
-    BatchKind, Change, DesktopApp, Exclusions, MenuHide, NamedValue, PackageId, PackageInfo,
+    Back, BatchKind, Change, DesktopApp, Exclusions, MenuHide, NamedValue, PackageId, PackageInfo,
     PackageKind, PathInfo, RegKey, RegRoot, RegTree, RegValue, RegView, StartType, State, Undo,
     size,
 };

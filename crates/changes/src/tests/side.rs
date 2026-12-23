@@ -186,7 +186,7 @@ fn only_what_is_the_accounts_own_is_changed() {
         },
         Change::RemovePackage {
             package: PackageId {
-                kind: PackageKind::Store,
+                kind: PackageKind::Provisioned,
                 id: "Some.App".to_owned(),
             },
         },

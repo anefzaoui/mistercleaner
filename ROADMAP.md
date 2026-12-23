@@ -110,6 +110,7 @@ changelog says.
   - ✅ The engine, tested against a simulated Windows (the app doesn't use it yet)
   - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal
   - ✅ The checks the Windows side must keep written as its contract, and the simulated Windows made to refuse what it must refuse: links on the way back of an undo, in a purge and in a registry path; held items for administrators only; the preview's file identity pinned
+    - ✅ The simulated Windows works from any thread, so a page whose engine has a thread of its own can be tested against it
   - ✅ The Windows side: registry, files, the engine's folder and restore points done for real, proved in the Windows 10 and Windows 7 (64- and 32-bit) test machines; services, scheduled tasks and app removal say “not supported yet” until their own steps
   - ✅ The administrators' folder it will keep its journal in: a name nobody can make first, written down where only administrators can write, kept from every program without administrator rights; not used by the app yet ([#177](https://github.com/anefzaoui/mistercleaner/issues/177))
   - ✅ Restore points on a slow disk: a point is waited for up to ten minutes, a slow read of the list no longer fails it, and the list is read on any thread, whatever COM it uses; proved in the Windows 11, Windows 10 and Windows 7 test machines ([#127](https://github.com/anefzaoui/mistercleaner/issues/127))
@@ -163,6 +164,7 @@ Phase E, the classic cleaner's features done properly:
   - ✅ The page: its items from the definitions, the installed applications found and listed, and a read-only Analyze with its progress, cancel and results (Run Cleaner stays off)
   - ✅ Custom Clean takes the shared folders from Windows itself, and the account's own only inside its profile; one that is elsewhere is left out, and the results say so
   - ✅ Each item has a kind: safe, loses something (never ticked by default, says what goes), or not offered (what a person made, such as recordings, saved games and playlists, its backups, and quarantines); all of BleachBit's are sorted by reading them, 1,999 of Winapp2's 4,068 so far; a test fails on a new option nobody has sorted, and on a sorted one that deletes something else since; where only one rule of an entry reaches a person's own files, that rule is left out and the rest is still offered (189 entries), with a sentence saying what stays; no other item takes what one leaves out, and no rule for logs takes half of a database or the logs of a registry hive ([#149](https://github.com/anefzaoui/mistercleaner/issues/149))
+    - ✅ A Store app that records, scans or edits keeps both of its temporary folders; an item that also deletes the tabs a browser would bring back after a crash says so; one program that Winapp2 spells in two ways is one group
     - 📋 Winapp2's other 2,069 entries read one by one: until then an unread one says so and is never ticked, or isn't offered when it may delete a backup, saved passwords or keys, files in Documents, Pictures and the like, everything a Store app keeps, conversations, mail, unfinished downloads or work not saved yet
   - 📋 The registry, read for the account being cleaned: entries found by a registry key, and `RegKey` values in Analyze
   - ✅ The boxes the person ticks or unticks are remembered: saved at the click, only where they differ from how they start; never for an entry nobody has read, for one that loses something else than when it was ticked, nor from an earlier copy of the settings ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
@@ -174,7 +176,7 @@ Phase E, the classic cleaner's features done properly:
     - ✅ Damage of the journal is told at every start until the person has seen it; a held file that a virus scanner took away blocks no earlier one; and a scanner in the engine's folder makes it "in use", to be tried again, not "unsafe"; the journal is read line by line, so a start needs less memory; and a name that Windows reads as another (`a.tmp.` beside `a.tmp`) never sends its twin away
     - ✅ A registry key goes as the preview saw it, or stays: everything in it is compared when its backup is saved and again right before it is removed; and what its undo writes back is put on the disk before the journal says "undone"
     - 🔄 The hard power cut: a program for the test machines that cleans and undoes until its machine is switched off, and one that then looks at every file, every registry key and the journal, for the computer's engine and the person's own
-    - ✅ Which files are one database is told before anything is cleaned: an SQLite database with its journals, a LevelDB folder, what a browser keeps for one website, a registry hive with its logs. All of it goes or all stays, and it stays while its browser is open; a Windows (ESE) database stays for now ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
+    - ✅ Which files are one database is told before anything is cleaned: an SQLite database with its journals, a LevelDB folder, what a browser keeps for one website, a registry hive with its logs. All of it goes or all stays, and it stays while its browser is open, as do the browser's caches and its other files; a Windows (ESE) database stays for now ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
     - 📋 The change engine moves such a set whole or puts it back; until then every database file is refused
     - 📋 A holding folder on each volume, for administrators only: until then nothing on another drive than Windows' can be cleaned, so not a profile that was moved to a second drive either
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze
@@ -204,7 +206,17 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
   - 📋 The Windows versions of each item confirmed; the features the catalog missed worked through
 - 🔄 Apps ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
   - ✅ The Debloat section in the sidebar, and its Apps page: this account's Store apps by group, each with its icon, publisher, version, date and size, with a search (it only shows them)
-  - 📋 Removing them, previewed, each saying whether and how it can come back; stopping apps from coming back
+  - 🔄 Removing them, previewed and with a way back
+    - ✅ The change engine removes a Store app for its own account, one by one, each with the way back found for it
+    - ✅ An app that may be a part of Windows is never offered: also one whose signature or folder can't be read, and Microsoft's names count only from Microsoft
+    - ✅ An app stays when other packages add to it or run on it, or when that can't be read; Gaming Services, the Xbox sign-in and dialogs and the widgets' runtime stay too
+    - ✅ A crash between two apps says nothing of those Windows wasn't asked about; only the account that has an app removes it
+    - ✅ Linux systems stay, by their names and by Windows' own notes of them: removing one would delete every file in it
+    - ✅ "Put back" tries the files Windows may still have for every app from the Store, and says when it didn't work
+    - 📋 Tried on Windows 10 and 11, and measured there: where an app keeps what the person made, and whether it goes with the app
+    - 📋 The page's tick boxes, preview and result
+    - 📋 Before the page can remove an app that may hold what the person made in it (notes, worlds, video projects, alarms, unsaved text, connections, settings, playlists, places, messages, game progress), its question names what may be lost; until then that app can't be removed there. For one that keeps it in an account too: what isn't synced yet is lost. For one that saves files: where they are, and that they stay
+  - 📋 Stopping apps from coming back
   - 📋 Edge, OneDrive and old Teams where they aren't Store apps
 - 📋 Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
 - 📋 Privacy; AI features, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))

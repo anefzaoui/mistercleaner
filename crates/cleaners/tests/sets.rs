@@ -558,12 +558,173 @@ fn firefoxs_folder_under_local_asks_the_lock_file_under_roaming() {
 }
 
 #[test]
+fn a_local_folder_moved_elsewhere_keeps_firefoxs_protection() {
+    // No folder above it is named `Local` or `Roaming`: which lock file counts can't be told.
+    let db = r"Moved\Mozilla\Firefox\Profiles\x\a.sqlite";
+    let p = Place::new(&[&format!("{db}=sqlite")]);
+    assert_eq!(p.told(&[db]), [format!("stay {db}: BrowserUnknown")]);
+}
+
+#[test]
+fn an_accounts_folder_below_profiles_is_no_firefox_profile() {
+    // A PC whose accounts live in `D:\Profiles\<name>` instead of `C:\Users\<name>`.
+    let app = r"Profiles\someone\AppData\Local\App\a.db";
+    let own = r"Profiles\someone\Program\b.db";
+    let firefox = r"Profiles\someone\AppData\Local\Mozilla\Firefox\Profiles\x\c.sqlite";
+    let made: Vec<_> = [app, own, firefox].map(|f| format!("{f}=sqlite")).into();
+    let p = Place::new(&made.iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(p.only_set(&[app]).locks.is_empty());
+    assert!(p.only_set(&[own]).locks.is_empty());
+    let want = [format!("stay {firefox}: BrowserUnknown")];
+    assert_eq!(p.told(&[firefox]), want);
+}
+
+/// A cache of a browser: its lock file, and files of which one tells where the others are.
+type Cache = (&'static str, &'static str, &'static [&'static str]);
+
+const CACHES: &[Cache] = &[
+    // Blocks: `index` and `data_*` find the entries, large ones are files of their own.
+    (
+        r"Google\Chrome\User Data\lockfile",
+        r"Google\Chrome\User Data\Default\Cache\Cache_Data",
+        &["index", "data_0", "data_1", "f_000001"],
+    ),
+    (
+        r"Microsoft\Edge\User Data\lockfile",
+        r"Microsoft\Edge\User Data\Default\GPUCache",
+        &["index", "data_0", "data_1", "f_000001"],
+    ),
+    (
+        r"Microsoft\Edge\User Data\lockfile",
+        r"Microsoft\Edge\User Data\Default\DawnGraphiteCache",
+        &["index", "data_0", "data_1"],
+    ),
+    (
+        r"Microsoft\Edge\User Data\lockfile",
+        r"Microsoft\Edge\User Data\ShaderCache",
+        &["index", "data_0", "data_1"],
+    ),
+    // One file for each entry, and an index of them.
+    (
+        r"Vivaldi\User Data\lockfile",
+        r"Vivaldi\User Data\Default\Code Cache\js",
+        &["index", r"index-dir\the-real-index", "a1_0"],
+    ),
+    (
+        r"BraveSoftware\Brave-Browser\User Data\lockfile",
+        r"BraveSoftware\Brave-Browser\User Data\Default\Code Cache\wasm",
+        &["index", r"index-dir\the-real-index", "a1_0"],
+    ),
+    (
+        r"Roaming\Mozilla\Firefox\Profiles\x\parent.lock",
+        r"Local\Mozilla\Firefox\Profiles\x\cache2",
+        &["index", r"entries\A1", r"doomed\1"],
+    ),
+];
+
+#[test]
+fn a_browsers_cache_stays_while_the_browser_is_open() {
+    for (lock, dir, files) in CACHES {
+        let files: Vec<String> = files.iter().map(|f| format!(r"{dir}\{f}")).collect();
+        let listed: Vec<&str> = files.iter().map(String::as_str).collect();
+        let mut p = Place::new(&[&listed[..], &[lock]].concat());
+        // Closed: each file goes by itself, and names the lock to look at again.
+        let mut gone = 0;
+        for group in p.groups(&listed) {
+            let Group::Set(set) = group else {
+                panic!("{group:?}")
+            };
+            assert_eq!((set.kind, set.files.len()), (Kind::BrowserFile, 1));
+            assert_eq!(set.locks, [p.at(lock)]);
+            gone += 1;
+        }
+        assert_eq!(gone, files.len());
+        // Open: all stay, though nobody holds the files themselves.
+        for (held, why) in [(true, "BrowserOpen"), (false, "BrowserUnknown")] {
+            p.held.clear();
+            p.unknown.clear();
+            if held {
+                p.held.insert(p.at(lock));
+            } else {
+                p.unknown.insert(p.at(lock));
+            }
+            let mut want: Vec<_> = files.iter().map(|f| format!("stay {f}: {why}")).collect();
+            want.sort();
+            assert_eq!(p.told(&listed), want);
+        }
+    }
+}
+
+#[test]
+fn a_cache_with_no_lock_file_asks_its_own_index() {
+    // Opera keeps its cache apart from its profile, and an Electron program may have no lock file.
+    for (dir, more) in [
+        (r"Local\Opera Software\Opera Stable\Cache\Cache_Data", None),
+        (
+            r"Roaming\app\Cache\Cache_Data",
+            Some(r"Roaming\app\Local State"),
+        ),
+    ] {
+        let at = |f: &str| format!(r"{dir}\{f}");
+        let (index, data, large) = (at("index"), at("data_0"), at("f_000001"));
+        let listed = [index.as_str(), data.as_str(), large.as_str()];
+        let mut made = listed.to_vec();
+        made.extend(more);
+        let mut p = Place::new(&made);
+        for file in [&data, &large] {
+            assert!(p.only_set(&[file]).locks.contains(&p.at(&index)), "{file}");
+        }
+        p.held.insert(p.at(&index));
+        let told = p.told(&[&data, &large]);
+        let want = [&data, &large].map(|f| format!("stay {f}: BrowserOpen"));
+        assert_eq!(told, want);
+        // The index itself is opened alone like every file: it isn't its own lock file.
+        for group in p.groups(&[&index]) {
+            if let Group::Set(set) = group {
+                assert!(!set.locks.contains(&p.at(&index)));
+            }
+        }
+    }
+    // With one file for each entry nothing is held: such a program's cache goes as before.
+    let files = [
+        r"app\Local State",
+        r"app\Code Cache\js\index",
+        r"app\Code Cache\js\a1_0",
+    ];
+    let mut p = Place::new(&files);
+    p.held.insert(p.at(files[1]));
+    let told = p.told(&files[2..]);
+    assert!(!told[0].starts_with("stay"), "{told:?}");
+}
+
+#[test]
+fn firefoxs_profile_groups_ask_every_profile() {
+    let db = r"Mozilla\Firefox\Profile Groups\1.sqlite";
+    let made = format!("{db}=sqlite");
+    let locks = ["x", "y"].map(|n| format!(r"Mozilla\Firefox\Profiles\{n}\parent.lock"));
+    let ini = r"Mozilla\Firefox\profiles.ini";
+    let mut p = Place::new(&[&made, &locks[0], &locks[1], ini]);
+    assert_eq!(p.only_set(&[db]).locks, [p.at(&locks[0]), p.at(&locks[1])]);
+    p.held.insert(p.at(&locks[1]));
+    assert_eq!(p.told(&[db]), [format!("stay {db}: BrowserOpen")]);
+    // No profile with a lock file: it can't be told.
+    let p = Place::new(&[&made, ini]);
+    assert_eq!(p.told(&[db]), [format!("stay {db}: BrowserUnknown")]);
+    // The same name in another program.
+    let p = Place::new(&[r"app\Profile Groups\1.db=sqlite"]);
+    assert!(p.only_set(&[r"app\Profile Groups\1.db"]).locks.is_empty());
+}
+
+#[test]
 fn a_database_of_any_size_is_known_in_a_browsers_profile() {
     let mut p = Place::new(&[r"p\parent.lock", r"p\cut.sqlite", r"p\small"]);
     let db = p.at(r"p\cut.sqlite");
     fs::write(&db, [SQLITE, &[0; 1000]].concat()).unwrap();
     p.held.insert(p.at(r"p\parent.lock"));
-    let want = [r"one p\small", r"stay p\cut.sqlite: BrowserOpen"];
+    let want = [
+        r"stay p\cut.sqlite: BrowserOpen",
+        r"stay p\small: BrowserOpen",
+    ];
     assert_eq!(p.told(&[r"p\cut.sqlite", r"p\small"]), want);
 }
 
