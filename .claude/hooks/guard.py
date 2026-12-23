@@ -572,9 +572,9 @@ def parse(text, ps=None):
             end_command(pipe=False)
             i += 1
         elif ch == "{" and (ps or (word is None and (nxt.isspace() or not nxt))):
-            words = {a.lower() for a in cur.argv}
-            if cur.argv and (cur.argv[0].lower() in REMOTE_BLOCKS or
-                             (cur.argv[0].lower() in ("invoke-command", "icm") and words & REMOTE_PARAMS)):
+            argv = [a.lower() for a in unwrap(cur.argv)]  # $r = Invoke-Command ... { ... }
+            start = re.sub(r"^\$[\w:]+\+?=", "", argv[0]) if argv else ""  # $r=Invoke-Command
+            if start in REMOTE_BLOCKS or (start in ("invoke-command", "icm") and set(argv) & REMOTE_PARAMS):
                 i = closing(text, i + 1, "{", "}")
             else:
                 before = cur.piped
