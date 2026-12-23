@@ -1,7 +1,8 @@
 //! Mister Cleaner's settings (`settings.json` in the data folder). A setting the file doesn't have
 //! takes its default; a key this version doesn't know is kept as it came ([`Settings::extra`]).
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{Document, Object};
 
@@ -37,13 +38,12 @@ pub struct Settings {
     /// The theme picked in Options > Settings: `system` (Windows' app mode), `light` or `dark`.
     /// `None`, or one this version doesn't have: Windows' app mode, the default.
     pub theme: Option<String>,
-    /// Custom Clean's check boxes the person set otherwise than they start: each entry's id with a
-    /// word, `off`, or what the entry was when it was ticked (`safe`, `loses`, `unread`). Only
-    /// those, so that a default changed later reaches everybody who never touched its box. The app
-    /// says which count (`crates/app/src/cleaning/ticks.rs`); an id or a value it doesn't know is
-    /// kept as it came. More than [`MOST_TICKS`]: none is used.
-    #[serde(deserialize_with = "ticks")]
-    pub custom_ticks: Object,
+    /// Custom Clean's check boxes the person set otherwise than they start: an object, each entry's
+    /// id with `off`, or `on:` and what the entry was when it was ticked. Only those, so that a
+    /// default changed later reaches everybody who never touched its box. The app says which count
+    /// (`crates/app/src/cleaning/ticks.rs`). Any value, kept as it came, so that a wrong one costs
+    /// no other setting: read it with [`Settings::ticks`].
+    pub custom_ticks: Value,
     /// Settings this version doesn't know, as they were read: a newer Mister Cleaner's, written
     /// back as they came, so they are there again once it is updated.
     #[serde(flatten)]
@@ -58,7 +58,7 @@ impl Default for Settings {
             check_updates_at_start: true,
             last_section: None,
             theme: None,
-            custom_ticks: Object::new(),
+            custom_ticks: Value::Object(Object::new()),
             extra: Object::new(),
         }
     }
@@ -72,15 +72,22 @@ impl Document for Settings {
     const VERSION: u32 = 1;
 }
 
-/// [`Settings::custom_ticks`] as a file has them, or none when there are more than could be ours.
-fn ticks<'de, D: Deserializer<'de>>(file: D) -> Result<Object, D::Error> {
-    let ticks = Object::deserialize(file)?;
-    if ticks.len() > MOST_TICKS {
-        tracing::warn!(
-            "settings: \"custom_ticks\" has {} ids, more than there can be; none is used",
-            ticks.len()
-        );
-        return Ok(Object::new());
+/// Why [`Settings::custom_ticks`] can't be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoTicks {
+    /// It isn't a list of ids at all.
+    NotAList,
+    /// It has this many ids, more than [`MOST_TICKS`].
+    TooMany(usize),
+}
+
+impl Settings {
+    /// Custom Clean's ticks as the file has them, or why none is used.
+    pub fn ticks(&self) -> Result<&Object, NoTicks> {
+        match &self.custom_ticks {
+            Value::Object(ticks) if ticks.len() <= MOST_TICKS => Ok(ticks),
+            Value::Object(ticks) => Err(NoTicks::TooMany(ticks.len())),
+            _ => Err(NoTicks::NotAList),
+        }
     }
-    Ok(ticks)
 }

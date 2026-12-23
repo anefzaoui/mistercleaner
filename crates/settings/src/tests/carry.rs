@@ -51,7 +51,8 @@ fn updates_turned_off_are_told_and_nothing_else_is_taken() {
 /// Custom Clean's ticks decide what is cleaned: told, never handed over.
 #[test]
 fn ticks_are_never_taken() {
-    let got = old(br#"{ "version": 1, "custom_ticks": { "winapp2/Some App": "safe" } }"#);
+    let got =
+        old(br#"{ "version": 1, "custom_ticks": { "winapp2/Some App": "on:0123456789abcdef" } }"#);
     let told = Old {
         others: true,
         ..Old::default()
