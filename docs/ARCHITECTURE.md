@@ -888,6 +888,13 @@ program's) asks its own `index`, when it is built of blocks (`index` with `data_
 holds it while it uses the cache. A cache with one file for each entry holds nothing. There such a
 program's files go, as those of any other program do.
 
+**What came later.** Right before the move the set's folders (`Set::folders`) are searched again for
+files that the set knows (`Set::claims`) and that weren't there at the first look. One of them keeps
+the set. For SQLite these are `-wal`, `-shm`, `-journal`, `-mj*` and a folder `1.files` beside
+`1.sqlite`, for a hive its logs, for LevelDB another of its files, for IndexedDB, `Service Worker` and a
+website's folder in Firefox any file in them, the `.blob` folder's too. A `.log` beside a database that
+is no hive is another program's and keeps nothing.
+
 **A SQLite database** starts with `SQLite format 3` and a zero byte. It may have side files beside
 it, which have its name and
 `-journal`, `-wal`, `-shm` or `-mj` and more after it (`a.db-mj5C2E1A90F`). A journal holds what to
