@@ -39,7 +39,7 @@ use egui::{FontData, FontDefinitions, FontFamily};
 
 /// `--section <id>` or `--section <id>/<page>`: open on that section (verify skill, shots).
 fn start_section() -> Option<(nav::Section, Option<String>)> {
-    let mut args = std::env::args().skip(1);
+    let mut args = args().into_iter().skip(1);
     while let Some(a) = args.next() {
         if a == "--section" {
             return nav::target(&args.next()?);
@@ -159,14 +159,17 @@ fn role(args: &[String]) -> Role {
     }
 }
 
+/// The command line, the program first. Text that isn't valid Unicode is no option of ours: it has
+/// a mark in its place (`std::env::args` would end the program).
+fn args() -> Vec<String> {
+    std::env::args_os()
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect()
+}
+
 /// The desktop program (`main.rs`).
 pub fn main() -> std::process::ExitCode {
-    let words: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    // Text that isn't valid Unicode is no option of ours: it is read with a mark in its place.
-    let args: Vec<String> = words
-        .iter()
-        .map(|word| word.to_string_lossy().into_owned())
-        .collect();
+    let args = args();
     let role = role(&args);
     #[cfg(windows)]
     if matches!(
@@ -211,7 +214,7 @@ pub fn main() -> std::process::ExitCode {
         #[cfg(not(windows))]
         Role::RestorePoint => std::process::ExitCode::FAILURE,
         #[cfg(windows)]
-        Role::AdminJob => win32::adminjob::main(words.into_iter().skip(2).collect()),
+        Role::AdminJob => win32::adminjob::main(std::env::args_os().skip(2).collect()),
         #[cfg(not(windows))]
         Role::AdminJob => std::process::ExitCode::FAILURE,
         Role::App => {
@@ -291,7 +294,7 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
     prefs.save_at_session_end();
     // `--theme light|dark|system`, else MCL_THEME (shots take both), else the theme picked in
     // Options: the theme this run starts with.
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = args().into_iter().skip(1).collect();
     let choice = theme::start_choice(&args, std::env::var("MCL_THEME").ok().as_deref())
         .or_else(|| prefs.theme())
         .unwrap_or_default();

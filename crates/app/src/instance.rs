@@ -41,7 +41,7 @@ pub struct Instance {
 
 /// Become the running copy, or hand this launch's command line to the one that runs.
 pub fn claim() -> Claim {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = crate::args().into_iter().skip(1).collect();
     let cmd = mcl_ipc::parse_args(&args);
     // Every attempt carries one id: the running copy takes the command once, however many
     // attempts reach it.
