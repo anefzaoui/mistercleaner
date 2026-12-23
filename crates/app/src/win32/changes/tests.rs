@@ -1915,31 +1915,40 @@ fn more_rights_than_the_accounts_other_programs() {
 }
 
 /// A startup entry's switch by the real engine, in this test's own key: Windows keeps the 12 bytes
-/// as they are given, and the undo puts back what was there, or nothing.
+/// as they are given, and the undo puts back what was there, or nothing. The person's side does it
+/// as in the app; an elevated run, which that side refuses, does the same with the computer's.
 #[test]
 fn a_startup_switch_is_written_and_undone_in_a_test_key() {
-    use crate::tools::startup::exact::{Exact, Holds};
-    use crate::tools::startup::{Place, switch};
-    use mcl_changes::{Change, Config, Engine, EngineError, Side, UndoOptions};
-    let (key, dir) = (TestKey::new(), tempfile::tempdir().unwrap());
-    let config = Config {
+    use mcl_changes::{Config, Engine, EngineError, Side};
+    let world = engine::World::new();
+    let person = Config {
         side: Side::Person {
             places: Vec::new(),
             personal: Vec::new(),
         },
-        dir: dir.path().join("changes"),
+        dir: world.root().join("changes"),
         protected_paths: Vec::new(),
         protected_keys: Vec::new(),
     };
-    let mut engine = match Engine::open(Win32System::with_person_top(dir.path()), config) {
-        Ok((engine, _)) => engine,
-        // An elevated test run: it never works with a person's journal.
-        Err(EngineError::Raised) => return,
+    match Engine::open(Win32System::with_person_top(world.root()), person) {
+        Ok((engine, _)) => switched_and_undone(engine, &world.key),
+        Err(EngineError::Raised) => {
+            assert!(Win32System::new().raised().unwrap(), "refused without need");
+            let (engine, _) = Engine::open(world.system(), world.config()).unwrap();
+            switched_and_undone(engine, &world.key);
+        }
         Err(e) => panic!("{e}"),
-    };
+    }
+}
+
+/// Off and on, each undone, for an entry with a record and for one without.
+fn switched_and_undone<S: System>(mut engine: mcl_changes::Engine<S>, key: &RegKey) {
+    use crate::tools::startup::exact::{Exact, Holds};
+    use crate::tools::startup::{Place, switch};
+    use mcl_changes::{Change, UndoOptions};
     let old = value(3, &[6, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
     let mut sys = Win32System::new();
-    sys.reg_set_value(&key.0, "Here", &old).unwrap();
+    sys.reg_set_value(key, "Here", &old).unwrap();
     for (name, was) in [("Here", Some(old)), ("New \u{e9}\u{30c6}", None)] {
         let entry = Exact {
             place: Place::AccountRun,
@@ -1947,30 +1956,34 @@ fn a_startup_switch_is_written_and_undone_in_a_test_key() {
             holds: Holds::Value(crate::tools::Stored::TooLong),
             alone: true,
         };
-        let made = switch::change(&entry, false, std::time::SystemTime::now()).unwrap();
-        let Change::SetValue {
-            name, value: off, ..
-        } = made
-        else {
-            panic!("only a value is written");
-        };
-        // The same record, in the test's key.
-        let change = Change::SetValue {
-            key: key.0.clone(),
-            name: name.clone(),
-            value: off.clone(),
-        };
-        let preview = engine.preview("Test", vec![change]);
-        let mut no = |_: &mcl_changes::SysError| false;
-        let report = engine.run(&preview, &mut no).unwrap();
-        assert_eq!(report.done, [1], "{report:?}");
-        assert_eq!(sys.reg_value(&key.0, &name).unwrap(), Some(off.clone()));
-        assert_eq!((off.kind, off.data.len(), off.data[0]), (3, 12, 3));
-        let batch = report.batch.unwrap();
-        engine
-            .undo_change(batch, 1, UndoOptions::default())
-            .unwrap();
-        assert_eq!(sys.reg_value(&key.0, &name).unwrap(), was);
+        for on in [false, true] {
+            let made = switch::change(&entry, on, std::time::SystemTime::now()).unwrap();
+            let Change::SetValue {
+                name, value: new, ..
+            } = made
+            else {
+                panic!("only a value is written");
+            };
+            // The same record, in the test's key.
+            let change = Change::SetValue {
+                key: key.clone(),
+                name: name.clone(),
+                value: new.clone(),
+            };
+            let preview = engine.preview("Test", vec![change]);
+            // No restore point is made here; the computer's side asks to go on without one.
+            let mut go_on = |_: &SysError| true;
+            let report = engine.run(&preview, &mut go_on).unwrap();
+            assert_eq!(report.done, [1], "{report:?}");
+            let first = if on { 2 } else { 3 };
+            assert_eq!((new.kind, new.data.len(), new.data[0]), (3, 12, first));
+            assert_eq!(sys.reg_value(key, &name).unwrap(), Some(new));
+            let batch = report.batch.unwrap();
+            engine
+                .undo_change(batch, 1, UndoOptions::default())
+                .unwrap();
+            assert_eq!(sys.reg_value(key, &name).unwrap(), was, "{name}, on: {on}");
+        }
     }
 }
 
