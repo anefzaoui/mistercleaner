@@ -839,8 +839,7 @@ page must not promise free space for what is only held: it comes with the purge.
 that all ticked items list, and what has to stay (excluded, too recent, Mister Cleaner's own), and
 gives back sets, single files, and files that stay with the reason. A file's first bytes decide, not
 its name alone: `SQLite format 3` and a zero byte, `regf`, or `0x89abcdef` at byte 4 (ESE). It
-opens a file only when it has a side file's name beside it, lies in a browser's profile or beside ESE
-logs, or has a size a database can have (whole 512 bytes), and never one that is only in the cloud.
+opens a file only when it has a side file's name beside it, lies beside ESE logs, or has a size a database can have (whole 512 bytes), and never one that is only in the cloud.
 A file that has a side file's name beside it and doesn't start like a database may still be one
 (encrypted, or empty): if all of them are listed they go together, else all stay. Where the main
 file can't be read or is only in the cloud, all stay, and so does a file by itself that can't be
