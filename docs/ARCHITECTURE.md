@@ -584,6 +584,27 @@ whose list couldn't be read not at all); else it stays, in the
 place of the one it cost. What nothing here prevents: that deletion itself, and that Windows, on a
 slow disk, may drop them all (event 25).
 
+**One job with administrator rights** (`adminjob.rs`, `win32/adminjob.rs`, #217) is for an app that has
+none: a helper run of the app itself (`mistercleaner --admin-job <job> ...`), started through Windows'
+prompt, which does one job of a fixed list and ends. No version has such a job yet: the helper refuses
+each one, and changes nothing. What it is built on:
+
+- It can't know who started it: any program of the account can, with any words. So the words name only
+  a job of the list and, for each entry meant, a fingerprint (a hash of its place, its name, what it
+  starts and its on/off record), never a name, a path or a value. The helper is to read the entries
+  itself and take those that fit; one that changed since the person saw it doesn't.
+- Words that aren't exactly a job (one unknown, missing, doubled or too many, a line cut on its way)
+  are refused whole. With the switch as its first word the program is never the app.
+- Its first act is the rule of the restore point helper, given to itself: only administrators and the
+  system have any right to its process, its first thread and each later one. Windows' prompt can't start
+  it with that rule, so a program of the account may have opened it in the moment before. The job has to
+  stay harmless when it is ended at any point.
+- The app asks only while its own file is held and is the one that runs, so the prompt names the
+  program the person started. A copy that already runs as administrator starts the same helper
+  without a prompt.
+- How it ended is one of its own exit codes. Whoever ends a process chooses its code, so a code is no
+  proof that something was done; any other code means "not known".
+
 Each question to
 WMI runs on a thread of its own with a limit for all of it (connecting, starting the query, its
 rows: under three minutes), as Windows gives starting a query none. A call that never comes back
@@ -611,7 +632,8 @@ The app's own files:
 | File | What it holds |
 |---|---|
 | `main.rs` | the program: calls `lib.rs`'s `main`, nothing else |
-| `lib.rs` | start: the command line picks the role (the app, `--measure`, `--dump-icons`, the `--crash-monitor`); the app's options (`--section`, `--theme`, `MCL_POS`, `MCL_THEME`, and in debug builds `MCL_ZOOM` for high-DPI shots), fonts, window, icon |
+| `lib.rs` | start: the command line picks the role (the app, `--measure`, `--dump-icons`, the `--crash-monitor`, the `--admin-job`); the app's options (`--section`, `--theme`, `MCL_POS`, `MCL_THEME`, and in debug builds `MCL_ZOOM` for high-DPI shots), fonts, window, icon |
+| `adminjob.rs` | one job with administrator rights (#217): the fixed list, its words on the command line and back, the entries' fingerprints, the exit codes |
 | `startup.rs` | the folders' access rule, the link check and the hold, the log's start (its first lines: version, Windows, elevation, the data folder; the temporary folder when there is none) and its end |
 | `instance.rs` | one running copy: a second launch's hand-over, and the commands the window takes at each frame |
 | `nowindow.rs` | the window that can't be made: how it ended, the message's words, and the wait while it is open (the box itself is `win32/message.rs`) |
@@ -635,8 +657,9 @@ The app's own files:
 | `win32.rs` | the only module with `unsafe` (crash test programs aside, see below): Windows calls (the icons of files, the shell's stock icons, devices and packaged apps, as pixels at the size asked, with what Windows 7 lacks looked up at run time; GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward, the session's end, the crash handler, the clipboard, links and folders opened by the desktop's shell, unelevated; System Info's readers, among them `LiveReader`, which `pages/sysinfo.rs` runs on a thread of its own about once a second while the page is on screen, and `OsWin`, `RamWin` and `BoardWin`, read once per visit on threads of their own (Windows Update's times on one more, with a limit of their own, so the other slow facts don't wait for them; a read past its limit is read anew on the next visit), `win32/storage.rs`'s `StorageWin`, asked with the live values while the Storage or the Summary page shows, on threads of its own: `LiveReader` asks no drive, and `win32/network.rs`'s `NetWin`, read once when the Network page opens and then with each live sample while that page is on screen (wlanapi.dll looked up at run time; from Windows 11 24H2 on it never makes the Wi-Fi calls that ask the user for the PC's location, and asks for the connection's quality instead, which needs no permission); WMI goes through its one helper, `wmi`, with COM started per thread, a time limit (its method calls too) and `Win32_Product` refused) |
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
 | `win32/own.rs` | part of `win32.rs`'s module, in a file of its own: the one way the app starts its own helpers (#124), and its tests |
+| `win32/adminjob.rs` | part of `win32.rs`'s module, in a file of its own: the helper with administrator rights and its start (#217; see above), and its tests |
 
-Outside `win32.rs` (with `win32/changes.rs` and `win32/own.rs`, parts of its module) the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
+Outside `win32.rs` (with `win32/changes.rs`, `win32/own.rs` and `win32/adminjob.rs`, parts of its module) the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
 is a test program that has to crash or attach on purpose, such as `crates/crash/examples/crashy.rs`
 (the crash monitor's end-to-end test): it may use `unsafe` in the functions that do it, each
 marked `#[allow(unsafe_code)]` with a comment saying why.
