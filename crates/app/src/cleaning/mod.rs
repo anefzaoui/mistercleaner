@@ -12,6 +12,13 @@
 pub mod account;
 pub mod catalog;
 #[cfg(windows)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Run Cleaner's planner (#19) is the first to use it"
+    )
+)]
 pub mod contents;
 pub mod icons;
 pub mod state;
