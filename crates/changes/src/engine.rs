@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::hives::Hives;
 use crate::journal::{
     BatchView, Damage, End, Found, Journal, JournalError, Record, RestorePointRecord, Status, Step,
-    StepView, fold,
+    StepView, fold, unseen,
 };
 use crate::model::{
     BatchKind, Change, Exclusions, PathInfo, Pos, RegKey, RegRoot, RegTree, State, TargetIndex,
@@ -729,8 +729,9 @@ pub struct Recovery {
     pub found: Vec<(u64, u32, Found)>,
     /// Batches the crash cut, now ended as interrupted.
     pub interrupted: Vec<u64>,
-    /// What [`Engine::open_damaged`] had to leave out.
-    pub damage: Option<Damage>,
+    /// What [`Engine::open_damaged`] had to leave out, now or at an earlier start: told at every
+    /// start until the person has seen it ([`Engine::damage_seen`]).
+    pub damage: Vec<Damage>,
 }
 
 /// Where the system stands for a change, compared with its step.
@@ -797,13 +798,11 @@ impl<S: System> Engine<S> {
                 (Some(places), personal)
             }
         };
-        let (journal, records, damage) = match damaged {
+        let (journal, records) = match damaged {
             true => Journal::open_damaged(&config.dir, ms(sys.now()))?,
-            false => {
-                let (journal, records) = Journal::open(&config.dir)?;
-                (journal, records, None)
-            }
+            false => Journal::open(&config.dir)?,
         };
+        let damage = unseen(&records);
         let holding = config.dir.join(HOLDING);
         fs::create_dir_all(&holding)?;
         // Checked and held as the folder it is in, and with it each batch's folder.
@@ -865,6 +864,12 @@ impl<S: System> Engine<S> {
         let mut recovery = engine.recover()?;
         recovery.damage = damage;
         Ok((engine, recovery))
+    }
+
+    /// The person has seen what [`Recovery::damage`] says: later starts don't tell it again.
+    pub fn damage_seen(&mut self) -> Result<(), EngineError> {
+        let time = self.now();
+        self.append_all(vec![Record::DamageSeen { time }])
     }
 
     pub fn system(&self) -> &S {
@@ -2653,9 +2658,10 @@ impl<S: System> Engine<S> {
     /// Whether a change stands (or may): an undo of an earlier one on its target waits for it.
     fn stands(&self, batch: u64, seq: u32) -> bool {
         self.step(batch, seq).is_some_and(|s| match s.status {
-            // A file nobody knows of any more, and nothing of it is held: no undo of it can come
-            // first, so none is waited for. (What is at its place now is never written over.)
-            Status::Unknown(_) if s.step.change.moves() => {
+            // Nothing of it is held any more (a virus scanner took it, or nobody knows): no undo of
+            // it can come first, so none is waited for. (What is at its place now is never written
+            // over.)
+            Status::Done | Status::Unknown(_) if s.step.change.moves() => {
                 !matches!(self.held_there((batch, seq), &s.step), Ok(false))
             }
             Status::Done
