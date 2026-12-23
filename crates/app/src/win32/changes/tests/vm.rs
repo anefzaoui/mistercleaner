@@ -237,7 +237,8 @@ fn vm_the_engine_folder_in_program_data_is_made_for_administrators_only() {
         assert!(rule.starts_with("O:BA"), "{}: {rule}", made.display());
         let dacl = &rule[rule.find("D:").unwrap()..];
         assert!(
-            dacl.starts_with("D:P") && dacl.ends_with("(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"),
+            dacl.starts_with("D:P")
+                && dacl.ends_with("(A;OICI;RC;;;OW)(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"),
             "{}: {rule}",
             made.display()
         );
