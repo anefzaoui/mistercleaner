@@ -32,6 +32,7 @@ pub enum Op {
     DeleteEmptyKey,
     DeleteKey,
     ImportKey,
+    FlushKey,
     Move,
     DeleteTree,
     DeleteFolder,
