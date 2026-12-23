@@ -909,9 +909,16 @@ in one folder, or in folders side by side, and no link is followed.
 **A full drive.** A rename copies nothing, so a set needs no room for its size. The journal does
 need room, on the engine's own drive: when the intents can't be written, what was written of them is
 taken off again, nothing has moved, and the batch stops with "the drive is full" (`EngineError::Full`
-when none of it was begun). An undo and a deletion for good, which make room, and the start after a crash
-need a few lines too: the journal keeps 1 MB for them (`journal.spare`), gives it up when Windows says that
-the drive is full, and keeps what is left of it again. A clean never uses it for what it is about to do. When a rename fails because the holding folder can't grow,
+when none of it was begun). An undo (which frees no room: its files go back as they came), a deletion for good and the start after a
+crash need lines too, and the drive may be full by then. The journal keeps room for them beforehand
+(`journal.spare`): 1 MB, and 256 bytes for each change that can still be undone, 13.8 MB for the 50,000
+files that can be held at most. A clean whose undo doesn't fit in there is refused before it starts
+(`EngineError::Full`). When Windows says that the drive is full, the lines get of it what they need, and no
+more; it is filled up again at every start and after every batch, undo and deletion, as far as there is room.
+It is filled with bytes that can't be packed, so it takes its place in a compressed folder too. A clean never
+uses it for what it is about to do. What it doesn't cover: the content of an emptied log, which is copied
+back, and what is written back into the registry, need room of their own; without it they fail, are said to
+have failed, and can be tried again. When a rename fails because the holding folder can't grow,
 2 applies: going back needs next to no room. When an outcome
 can't be written after its move, the engine stops, and 3 settles the set at the next start; the error then
 has the batch's report with it (`EngineError::NotWritten`), and says that something was made. The

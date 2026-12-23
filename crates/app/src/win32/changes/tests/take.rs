@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use mcl_changes::{
-    Action, BatchReport, Change, Engine, EngineError, ErrorKind, Left, OnDisk, Outcome, Refusal,
-    SysError, System, Taken, UndoOptions,
+    Action, BatchReport, Change, Engine, EngineError, EntryKind, ErrorKind, Left, OnDisk, Outcome,
+    Refusal, SysError, System, Taken, UndoOptions,
 };
 
 use super::super::super::tests::scratch;
@@ -779,6 +779,104 @@ fn a_folder_in_a_files_place_is_left() {
         assert!(report.done.is_empty(), "{report:?}");
         assert_eq!(std::fs::read(place.join("kept.txt")).unwrap(), b"kept");
     }
+}
+
+/// The same at the move itself, on the system: a folder isn't taken although it is just what was seen, nor
+/// one that was told to be a file; and neither is a read-only file.
+#[test]
+fn only_a_file_is_ever_taken() {
+    let s = scratch();
+    let (into, place) = (s.path().join("into"), s.path().join("place"));
+    std::fs::create_dir(&into).unwrap();
+    std::fs::create_dir(&place).unwrap();
+    std::fs::write(place.join("kept.txt"), b"kept").unwrap();
+    let mut sys = Win32System::new();
+    let folder = id_of(&sys, &into);
+    let seen = sys.look(&place).unwrap().expect("there");
+    assert_eq!(seen.kind, EntryKind::Folder);
+    let as_file = OnDisk {
+        kind: EntryKind::File,
+        ..seen
+    };
+    for told in [seen, as_file] {
+        let r = sys.take_file(&place, &into.join("1"), &told, None, folder, None, false);
+        assert_eq!(kind(r), ErrorKind::Changed);
+        assert_eq!(std::fs::read(place.join("kept.txt")).unwrap(), b"kept");
+    }
+    let file = s.path().join("f");
+    std::fs::write(&file, b"one").unwrap();
+    set_attributes(&file, READ_ONLY);
+    let seen = sys.look(&file).unwrap().expect("there");
+    let r = sys.take_file(&file, &into.join("1"), &seen, None, folder, None, false);
+    assert_eq!(kind(r), ErrorKind::Changed);
+    assert!(file.exists());
+    set_attributes(&file, 0x80);
+}
+
+/// A log that its program opened after it was emptied can't be put back: nothing is written, its copy
+/// stays, also over a restart, and it comes back once the program is done.
+#[test]
+fn an_emptied_log_its_program_has_open_comes_back_later() {
+    for shares in [0, SHARE_ALL] {
+        let w = world(&["app.log"]);
+        let log = w.work().join("app.log");
+        let before = files(&w);
+        let mut engine = open(&w);
+        let change = Change::Truncate {
+            path: log.clone(),
+            root: Some(w.work()),
+        };
+        let preview = engine.preview("Test", vec![change]);
+        let report = engine.run(&preview, &mut yes).expect("batch runs");
+        assert_eq!(report.done, vec![1], "{report:?}");
+        let theirs = std::fs::OpenOptions::new()
+            .append(true)
+            .share_mode(shares)
+            .open(&log)
+            .unwrap();
+        for force in [false, true] {
+            let undo = engine.undo_batch(1, UndoOptions { force });
+            assert_eq!((undo.undone.len(), undo.failed.len()), (0, 1), "{undo:?}");
+            assert_eq!(theirs.metadata().unwrap().len(), 0);
+        }
+        let held = engine.holding_dir().join("b1").join("1");
+        assert_eq!(std::fs::read(&held).unwrap(), b"content of app.log");
+        drop(engine);
+        let mut engine = open(&w);
+        drop(theirs);
+        let undo = engine.undo_batch(1, UndoOptions::default());
+        assert!(undo.failed.is_empty(), "{undo:?}");
+        assert_eq!(files(&w), before);
+        assert!(!held.exists());
+    }
+}
+
+/// In a folder that Windows packs, the journal's spare room takes its place all the same.
+#[test]
+fn the_spare_room_takes_its_place_in_a_packed_folder() {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::Storage::FileSystem::GetCompressedFileSizeW;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const COMPRESSED: u32 = 0x800;
+    let w = world(&[]);
+    let packed = std::process::Command::new("compact.exe")
+        .arg("/c")
+        .arg(w.data())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .unwrap();
+    assert!(packed.status.success(), "{packed:?}");
+    let engine = open(&w);
+    let spare = w.config().dir.join("journal.spare");
+    let meta = std::fs::metadata(&spare).unwrap();
+    assert_ne!(meta.file_attributes() & COMPRESSED, 0, "it isn't packed");
+    let wide = super::super::super::wide(spare.to_str().unwrap());
+    let mut high = 0;
+    // SAFETY: a NUL-terminated path; `high` outlives the call.
+    let low = unsafe { GetCompressedFileSizeW(wide.as_ptr(), &mut high) };
+    let takes = (u64::from(high) << 32) | u64::from(low);
+    assert!(takes >= meta.len(), "{takes} of {}", meta.len());
+    drop(engine);
 }
 
 /// The item's limit, asked of real files: one with old dates that came here today is as recent as one

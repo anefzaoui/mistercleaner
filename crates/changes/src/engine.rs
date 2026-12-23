@@ -722,8 +722,9 @@ pub enum EngineError {
     /// A record couldn't be written after its change was made; the engine stops until it is
     /// opened again (which looks at the system and completes the journal).
     Poisoned,
-    /// The journal's drive is full, its spare room used up. What couldn't be written down wasn't
-    /// begun, or is settled when the engine is opened again.
+    /// The journal's drive is full: no room is left for a change's lines, or for those that a clean's undo
+    /// would need. What couldn't be written down wasn't begun, or is settled when the engine is opened
+    /// again.
     Full,
     /// Changes were made, and couldn't be written down as made: the report says which. They were
     /// written down as begun, so the next start finds them, and they can be undone then (those that
@@ -1112,7 +1113,7 @@ impl<S: System> Engine<S> {
         }
         engine.journal.take_off_cut()?;
         let mut recovery = engine.recover()?;
-        engine.journal.keep_spare();
+        engine.keep_spare_again();
         for (batch, seq, found) in engine.settle_apps()? {
             // Told once, as what it is now.
             recovery.found.retain(|f| (f.0, f.1) != (batch, seq));
@@ -1165,6 +1166,32 @@ impl<S: System> Engine<S> {
         })
     }
 
+    /// How many changes of all batches are made, or may be: each could still be undone.
+    fn not_settled(&self) -> usize {
+        self.batches
+            .values()
+            .flat_map(|b| b.steps.values())
+            .filter(|s| {
+                !matches!(
+                    s.status,
+                    Status::Undone | Status::Purged | Status::Failed { partial: false }
+                )
+            })
+            .count()
+    }
+
+    /// Fits the journal's spare room to what is left to undo. Where there isn't enough room for it now,
+    /// the next start and the next batch try again.
+    fn keep_spare_again(&self) {
+        match self.journal.keep_spare(self.not_settled()) {
+            Ok(true) => {}
+            Ok(false) => tracing::warn!("not enough room for the change journal's spare room"),
+            Err(e) => {
+                tracing::warn!(error = %e.kind(), "no spare room kept for the change journal")
+            }
+        }
+    }
+
     fn files(&self, which: impl Fn(&StepView) -> bool) -> usize {
         self.batches
             .values()
@@ -1194,7 +1221,7 @@ impl<S: System> Engine<S> {
 
     /// [`Engine::append_all`] for what isn't begun yet: when the drive is full nothing was written and
     /// nothing is begun, so the engine goes on. `spare`: they may use the room kept for the journal,
-    /// which only what makes room again may (an undo, a deletion for good).
+    /// which only an undo and a deletion for good may.
     fn append_intents(&mut self, records: Vec<Record>, spare: bool) -> Result<(), EngineError> {
         if self.poisoned {
             return Err(EngineError::Poisoned);
@@ -1735,7 +1762,12 @@ impl<S: System> Engine<S> {
         if files.count() > self.room() {
             return Err(EngineError::NoRoom);
         }
-        self.journal.keep_spare();
+        // What this batch does has to be put back on a drive that is full by then.
+        let undoable = self.not_settled();
+        if !self.journal.keep_spare(undoable + items.len())? {
+            self.keep_spare_again();
+            return Err(EngineError::Full);
+        }
         let mut batch = self.batches.keys().next_back().map_or(1, |b| b + 1);
         // The batch's folder in the holding area, made now: a number whose folder is already
         // there (left by batches of a journal lost since) is taken, and nothing is written over.
@@ -1793,6 +1825,7 @@ impl<S: System> Engine<S> {
                 time,
                 end: End::Cancelled,
             })?;
+            self.keep_spare_again();
             report.outcome = Outcome::Cancelled;
             return Ok(report);
         }
@@ -2135,6 +2168,7 @@ impl<S: System> Engine<S> {
         if let Err(e) = self.append(Record::End { batch, time, end }) {
             return Err(unwritten(e, report));
         }
+        self.keep_spare_again();
         tracing::info!(
             batch,
             done = report.done.len(),
@@ -3596,8 +3630,19 @@ impl<S: System> Engine<S> {
         self.undo_list(&list, options, report, progress);
     }
 
-    /// Undoes changes in the order given, in chunks.
+    /// Undoes changes in the order given.
     fn undo_list(
+        &mut self,
+        list: &[(u64, u32)],
+        options: UndoOptions,
+        report: &mut UndoReport,
+        progress: &RunProgress,
+    ) {
+        self.undo_in_chunks(list, options, report, progress);
+        self.keep_spare_again();
+    }
+
+    fn undo_in_chunks(
         &mut self,
         list: &[(u64, u32)],
         options: UndoOptions,
@@ -3989,7 +4034,7 @@ impl<S: System> Engine<S> {
             let rewritten = self.compact().is_ok();
             report.still_told = !rewritten || told.iter().any(|at| self.step(at.0, at.1).is_some());
         }
-        self.journal.keep_spare();
+        self.keep_spare_again();
         tracing::info!(
             purged = report.purged.len(),
             kept = report.kept.len(),

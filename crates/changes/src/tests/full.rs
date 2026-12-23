@@ -318,3 +318,101 @@ fn a_deletion_that_runs_out_of_room_says_what_is_gone() {
     let rest = engine.purge_batch(1).expect("deleted");
     assert_eq!(rest.purged.len(), CHUNK);
 }
+
+fn spare(env: &Env) -> u64 {
+    fs::metadata(env.dir().join("journal.spare")).map_or(0, |m| m.len())
+}
+
+/// Thousands of files come back on a drive that has no byte left, or go for good, one start after the other.
+#[test]
+fn thousands_come_back_on_a_full_drive() {
+    const MANY: usize = 12_000;
+    let env = Env::new();
+    let changes = cleaning(&env, MANY);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes);
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done.len(), MANY);
+    let _full = Drive::left(0);
+    // One by one takes the most lines at a time.
+    for seq in 1..=300 {
+        engine
+            .undo_change(1, seq, UndoOptions::default())
+            .expect("undone");
+    }
+    drop(engine);
+    let (mut engine, recovery) = env.reopen();
+    assert!(recovery.found.is_empty(), "{recovery:?}");
+    // A crash in the middle, then the rest.
+    env.fake.before_op(Op::Move, 4_000, |_| panic!("crash"));
+    let undo = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        engine.undo_batch(1, UndoOptions::default())
+    }));
+    assert!(undo.is_err());
+    drop(engine);
+    let (mut engine, _) = env.reopen();
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed.first());
+    assert!((1..=MANY).all(|n| exists(&env, &file(n))));
+    drop(engine);
+    env.reopen();
+}
+
+/// The spare room is as large as what is left to undo needs, at every start and after every batch, however
+/// little a crash or a full drive left of it.
+#[test]
+fn the_spare_room_is_filled_up_again() {
+    let env = Env::new();
+    let changes = cleaning(&env, 3_000);
+    let mut engine = env.open();
+    let empty = spare(&env);
+    run(&mut engine, changes);
+    let whole = spare(&env);
+    assert_eq!(whole - empty, 3_000 * 256);
+    drop(engine);
+    let path = env.dir().join("journal.spare");
+    for left in [0, whole / 2] {
+        let f = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        f.set_len(left).unwrap();
+        drop(f);
+        env.reopen();
+        assert_eq!(spare(&env), whole, "{left} left");
+    }
+    // Used on a full drive, and there again once there is room.
+    let (mut engine, _) = env.reopen();
+    let full = Drive::left(0);
+    let undone = |engine: &mut Engine<FakeSystem>, seqs: std::ops::RangeInclusive<u32>| {
+        for seq in seqs {
+            engine
+                .undo_change(1, seq, UndoOptions::default())
+                .expect("undone");
+        }
+    };
+    undone(&mut engine, 1..=50);
+    assert!(spare(&env) < whole);
+    drop(full);
+    undone(&mut engine, 51..=100);
+    assert_eq!(spare(&env), empty + 2_900 * 256);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed.first());
+    assert_eq!(spare(&env), empty);
+}
+
+/// A clean whose undo the spare room couldn't carry isn't begun.
+#[test]
+fn a_clean_that_couldnt_be_undone_on_a_full_drive_isnt_begun() {
+    let env = Env::new();
+    let changes = cleaning(&env, 3_000);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes);
+    let before = (size(&env), spare(&env));
+    let full = Drive::left(3_000 * 256 - 1);
+    let report = engine.run(&preview, &mut yes);
+    assert!(matches!(report, Err(EngineError::Full)), "{report:?}");
+    assert_eq!((size(&env), spare(&env)), before);
+    assert!(!engine.holding_dir().join("b1").exists());
+    assert!((1..=3_000).all(|n| exists(&env, &file(n))));
+    drop(full);
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done.len(), 3_000);
+}

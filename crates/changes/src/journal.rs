@@ -34,7 +34,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -425,8 +425,14 @@ const NEW: &str = "journal.jsonl.new";
 /// Room the journal keeps for itself, given up when the drive is full: without a few lines of it, what is
 /// held could be neither put back nor deleted, and that is what would make room.
 const SPARE: &str = "journal.spare";
-/// More than a cut write saved aside and the lines of several chunks take.
+/// More than a cut write saved aside, the last lines of a clean that ran out of room and the lines of a few
+/// failed tries take.
 const SPARE_SIZE: u64 = 1 << 20;
+/// Beside that, for each change that can still be put back: its undo writes two lines, 164 bytes in all, and
+/// after a crash a third.
+const SPARE_EACH: u64 = 256;
+/// How much of it is written at once.
+const BLOCK: usize = 1 << 16;
 
 /// Lines that couldn't be written.
 pub(crate) struct Unwritten {
@@ -587,11 +593,13 @@ impl Journal {
             return Ok(());
         };
         let dir = self.path.parent().unwrap_or(Path::new(""));
-        let save = || keep(dir, "journal.cut-", ".txt", &cut.bytes);
-        match save() {
-            Err(e) if is_full(&e) && self.give_up_spare().is_some() => save()?,
-            saved => saved?,
-        };
+        let mut more = cut.bytes.len() as u64;
+        loop {
+            match keep(dir, "journal.cut-", ".txt", &cut.bytes) {
+                Err(e) if is_full(&e) && self.give_spare(more) => more = (2 * more).max(4096),
+                saved => break saved?,
+            }
+        }
         let f = OpenOptions::new().write(true).open(&self.path)?;
         f.set_len(cut.good_len)?;
         f.sync_all()?;
@@ -705,8 +713,8 @@ impl Journal {
     }
 
     /// Appends records in one write and flushes them to the disk. On a full drive what a cut write left
-    /// is taken off again, and with `spare` the room kept for this is given up and they are written
-    /// once more.
+    /// is taken off again, and with `spare` they get of the room kept for this what they need: their
+    /// length, then more, until they fit or nothing is left of it.
     pub(crate) fn append_all(&mut self, records: &[Record], spare: bool) -> Result<(), Unwritten> {
         if records.is_empty() {
             return Ok(());
@@ -715,13 +723,11 @@ impl Journal {
         // Nobody else writes it: the lock is ours.
         let end = self.file.metadata()?.len();
         let mut wrote = self.write(&lines, end);
-        if spare
-            && matches!(&wrote, Err(e) if e.full)
-            && let Some(size) = self.give_up_spare()
-        {
+        let mut more = lines.len() as u64;
+        while spare && matches!(&wrote, Err(e) if e.full) && self.give_spare(more) {
+            tracing::warn!("the drive is full: the change journal uses its spare room");
             wrote = self.write(&lines, end);
-            // What they left of it is kept again: the next lines may be no ones that make room.
-            self.keep(size.saturating_sub(lines.len() as u64 + 8192));
+            more = (2 * more).max(4096);
         }
         wrote?;
         self.next += records.len() as u64;
@@ -751,50 +757,103 @@ impl Journal {
         self.path.with_file_name(SPARE)
     }
 
-    /// Keeps the journal's spare room, or on a nearly full drive what there is of it. Without any
-    /// everything goes on as long as the drive has room.
-    pub(crate) fn keep_spare(&self) {
-        self.keep(SPARE_SIZE);
-    }
-
-    fn keep(&self, mut size: u64) {
+    /// Keeps the spare room that putting `changes` changes back takes, or deleting them for good: what is
+    /// missing of it is added, what is too much goes. On a nearly full drive it is what there is room for;
+    /// whether it is all there.
+    pub(crate) fn keep_spare(&self, changes: usize) -> io::Result<bool> {
+        let wanted = SPARE_SIZE + SPARE_EACH * changes as u64;
         let path = self.spare();
-        if fs::symlink_metadata(&path).is_ok() {
-            return;
-        }
-        while size >= SPARE_SIZE / 16 {
-            let made = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-                .and_then(|f| {
-                    #[cfg(test)]
-                    room::grow(size)?;
-                    f.set_len(size)
-                });
-            match made {
-                Ok(()) => return,
-                Err(e) => {
-                    let _ = fs::remove_file(&path);
-                    if !is_full(&e) {
-                        tracing::warn!(error = %e.kind(), "no spare room kept for the change journal");
-                        return;
-                    }
-                }
+        let there = match fs::symlink_metadata(&path) {
+            Ok(m) if m.is_file() => m.len(),
+            Ok(_) => {
+                // Not the journal's file: a link is never followed.
+                fs::remove_file(&path)?;
+                0
             }
-            size /= 2;
+            Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+            Err(e) => return Err(e),
+        };
+        if there >= wanted {
+            if there > wanted {
+                self.give_spare(there - wanted);
+            }
+            return Ok(true);
+        }
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)?;
+        let missing = wanted - there;
+        let mut more = missing;
+        loop {
+            match grow(&mut f, there, more) {
+                Ok(()) => return Ok(more == missing),
+                Err(e) if !is_full(&e) => return Err(e),
+                Err(_) => {}
+            }
+            more /= 2;
+            if more < SPARE_SIZE / 16 {
+                return Ok(false);
+            }
         }
     }
 
-    /// Gives the spare room back to the drive; how much there was.
-    fn give_up_spare(&self) -> Option<u64> {
-        let size = fs::symlink_metadata(self.spare()).ok()?.len();
-        fs::remove_file(self.spare()).ok()?;
+    /// Gives this much of the spare room back to the drive, or what there is of it; false without any.
+    fn give_spare(&self, bytes: u64) -> bool {
+        let path = self.spare();
+        let Some(there) = fs::symlink_metadata(&path)
+            .ok()
+            .filter(|m| m.is_file() && m.len() > 0)
+            .map(|m| m.len())
+        else {
+            return false;
+        };
+        let left = there.saturating_sub(bytes);
+        let cut = OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .and_then(|f| f.set_len(left));
         #[cfg(test)]
-        room::give(size);
-        tracing::warn!("the drive is full: the change journal uses its spare room");
-        Some(size)
+        if cut.is_ok() {
+            room::give(there - left);
+        }
+        cut.is_ok()
     }
+}
+
+/// Makes the spare room `more` bytes longer, or leaves it as it is. Its bytes are written, and are ones that
+/// can't be packed: in a compressed folder a file of nothing takes next to no room.
+fn grow(f: &mut File, there: u64, more: u64) -> io::Result<()> {
+    // The length first: Windows refuses it at once when the drive hasn't that much.
+    #[cfg(test)]
+    room::grow(more)?;
+    let grown = f.set_len(there + more).and_then(|()| {
+        f.seek(SeekFrom::Start(there))?;
+        let mut noise = there | 1;
+        let mut block = Vec::with_capacity(BLOCK);
+        let mut left = more as usize;
+        while left > 0 {
+            block.clear();
+            while block.len() < BLOCK {
+                // Marsaglia's xorshift.
+                noise ^= noise << 13;
+                noise ^= noise >> 7;
+                noise ^= noise << 17;
+                block.extend(noise.to_le_bytes());
+            }
+            let n = left.min(BLOCK);
+            f.write_all(&block[..n])?;
+            left -= n;
+        }
+        f.sync_all()
+    });
+    if grown.is_err() {
+        let _ = f.set_len(there);
+        #[cfg(test)]
+        room::give(more);
+    }
+    grown
 }
 
 /// Sets a journal that can't be opened (damaged, [`JournalError::Corrupt`]) aside, untouched, as

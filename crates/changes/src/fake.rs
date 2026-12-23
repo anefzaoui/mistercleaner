@@ -1723,6 +1723,9 @@ impl System for FakeSystem {
             return Err(e);
         }
         self.check(Op::Move).map_err(|f| f.error)?;
+        if seen.kind != EntryKind::File || seen.read_only || seen.cloud {
+            return Err(SysError::new(ErrorKind::Changed, "not a file to clean"));
+        }
         verify(self, from, seen.id, false)?;
         let key = self.key(from);
         if self
