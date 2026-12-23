@@ -35,12 +35,34 @@ pub fn harden() {
 #[cfg(windows)]
 fn harden_as(elevated: bool) {
     crate::win32::own::settle();
+    mcl_ipc::set_file_limit(|what, step| within(what, step));
     mcl_ipc::set_profile_folder(crate::win32::profile_dir);
     mcl_ipc::set_folder_maker(crate::win32::make_private_dir);
     mcl_ipc::trust::set_link_check(crate::win32::link_kept_by_admin);
     mcl_ipc::set_folder_hold(crate::win32::hold_dir);
     if elevated {
         mcl_ipc::set_elevated_place(elevated_place);
+    }
+}
+
+/// A step of the start on files, within the one time limit they have together
+/// (`win32/limit.rs`): a program that holds one of them keeps no start waiting (#184). The step then
+/// fails, as it does when a file can't be opened.
+pub fn within<T>(what: &'static str, step: impl FnOnce() -> T) -> T {
+    #[cfg(windows)]
+    return crate::win32::limit::within(what, step);
+    #[cfg(not(windows))]
+    {
+        let _ = what;
+        step()
+    }
+}
+
+/// Says in the log which steps [`within`] cut short.
+pub fn tell_cut_short() {
+    #[cfg(windows)]
+    for what in crate::win32::limit::cut_short() {
+        tracing::warn!("{what}: another program kept it too long, so the start went on without it");
     }
 }
 
@@ -97,9 +119,8 @@ pub fn begin(alone: Option<&str>) -> Begun {
 fn begin_log(alone: Option<&str>) -> Option<std::path::PathBuf> {
     let data = mcl_ipc::data_dir();
     let started = match &data {
-        Some(data) => {
-            start_in(data).map_err(|e| format!("the log can't go in {} ({e})", data.display()))
-        }
+        Some(data) => within("the log", || start_in(data))
+            .map_err(|e| format!("the log can't go in {} ({e})", data.display())),
         None => Err("no data folder".to_owned()),
     };
     let without = match started {
@@ -110,8 +131,11 @@ fn begin_log(alone: Option<&str>) -> Option<std::path::PathBuf> {
         }
         Err(why) => {
             let fallback = fallback_dir();
-            let started = mcl_ipc::take_dir(&fallback)
-                .and_then(|held| start_in(&held).map(|()| held).map_err(|e| e.to_string()));
+            let started = mcl_ipc::take_dir(&fallback).and_then(|held| {
+                within("the log", || start_in(&held))
+                    .map(|()| held)
+                    .map_err(|e| e.to_string())
+            });
             match started {
                 Ok(held) => {
                     let _ = LOG_ELSEWHERE.set(held.clone());
@@ -170,23 +194,23 @@ fn log_file(data: &std::path::Path) -> std::path::PathBuf {
 /// administrator the person's for those it has none of ([`Prefs::follow`]); and the note its first
 /// start leaves, in the bar.
 pub fn options(instance: &crate::instance::Instance) -> Prefs {
-    let mut prefs = Prefs::open(instance);
+    let mut prefs = within("the options", || Prefs::open(instance));
     #[cfg(windows)]
     if mcl_ipc::in_elevated_place() {
-        let (from, file) = persons_settings();
+        let (from, file) = within("the person's options", persons_settings);
         let from = from.map_or(String::new(), |dir| format!(" in {}", dir.display()));
         // Not in the log line itself: without a log its arguments are never looked at.
         let found = prefs.follow(&file);
         tracing::info!("the person's own options{from}: {found}");
         if mcl_ipc::data_dir_made()
             && let Some(data) = mcl_ipc::data_dir()
-            && let Err(e) = leave_note(&data, &elevated_note(&data))
+            && let Err(e) = within("the note", || leave_note(&data, &elevated_note(&data)))
         {
             tracing::warn!("the note for the window can't be written ({e})");
         }
     }
     // Not where it couldn't be closed for good: a copy that may write in the folder shows it.
-    if let Some(text) = note_to_show().filter(|_| !instance.denied()) {
+    if let Some(text) = within("the note", note_to_show).filter(|_| !instance.denied()) {
         prefs.bar.put(crate::notice::Notice {
             about: crate::notice::About::DataFolder,
             text,
@@ -494,6 +518,7 @@ mod tests {
         }
         #[cfg(not(windows))]
         harden();
+        let start = std::time::Instant::now();
         let Claim::Runs(instance) = claim() else {
             panic!("another copy runs in a folder of this test's own");
         };
@@ -503,7 +528,13 @@ mod tests {
             println!("the person's options: {:?}", persons_settings());
         }
         let mut prefs = options(&instance);
-        let (report, crashed) = crate::crash_report(&instance, data.as_deref());
+        let _inbox = instance.serve();
+        tell_cut_short();
+        let (report, crashed) = within("the crash reports", || {
+            crate::crash_report(&instance, data.as_deref())
+        });
+        tell_cut_short();
+        println!("@@UP:{}", start.elapsed().as_millis());
         println!("@@THEME:{:?}", prefs.theme());
         println!("@@SECTION:{:?}", prefs.section(false).map(|(s, _)| s.id()));
         println!("@@REPORT:{} {crashed}", report.is_some());
@@ -562,6 +593,105 @@ mod tests {
         let said = String::from_utf8_lossy(&out.stdout).into_owned();
         assert!(out.status.success(), "{said}");
         said
+    }
+
+    /// A program that holds one of the start's files and never answers keeps no window waiting (#184),
+    /// at a normal start or an elevated one.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_file_keeps_no_start_waiting() {
+        let mut waited = Vec::new();
+        for rules in ["1", ELEVATED] {
+            for held in [
+                "instance.lock",
+                "ipc.json",
+                r"logs\mcl.log",
+                NOTE,
+                "settings.json",
+                BACKUP,
+                r"crashes\offered.txt",
+                REPORT,
+            ] {
+                if std::panic::catch_unwind(|| start_without(held, rules)).is_err() {
+                    waited.push((rules, held));
+                }
+            }
+        }
+        assert!(waited.is_empty(), "{waited:?}");
+    }
+
+    /// Read when the settings themselves are missing.
+    #[cfg(windows)]
+    const BACKUP: &str = "settings.json.bak";
+
+    #[cfg(windows)]
+    const REPORT: &str = r"crashes\2026-12-16_08-00-00-crash.txt";
+
+    /// A start while a program holds the file `held` of the data folder: it goes on without that
+    /// file, and leaves it as it was. Options that couldn't be read are not taken for none.
+    #[cfg(windows)]
+    fn start_without(held: &str, rules: &str) {
+        use crate::win32::tests::{ALL, Oplock, READING};
+        let rules = std::path::Path::new(rules);
+        let elevated = rules == std::path::Path::new(ELEVATED);
+        let tmp = tempfile::tempdir().unwrap();
+        let temp = tmp.path().join("temp");
+        std::fs::create_dir(&temp).unwrap();
+        let (var, data) = match elevated {
+            true => ("MCL_PROFILE_DIR", tmp.path().join("Administrator")),
+            false => ("MCL_DATA_DIR", tmp.path().to_owned()),
+        };
+        for (file, text) in [
+            ("instance.lock", ""),
+            ("ipc.json", "{}"),
+            (r"logs\mcl.log", "earlier\r\n"),
+            (NOTE, "a note"),
+            (
+                match held {
+                    BACKUP => BACKUP,
+                    _ => "settings.json",
+                },
+                SAVED,
+            ),
+            (r"crashes\offered.txt", "2026-12-15_08-00-00-crash.txt"),
+            (REPORT, "Mister Cleaner crash report"),
+        ] {
+            let file = data.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let file = data.join(held);
+        let was = std::fs::read(&file).unwrap();
+        let env = [(MADE_UP, rules), (var, tmp.path())];
+        let oplock = Oplock::on(&file, READING, ALL, 1 | 2 | 4);
+        let said = oplock.held_while(held, || start_with_settings(&temp, &env));
+        let what = format!("{held}, {}: {said}", rules.display());
+        let up = said.split_once("@@UP:").unwrap().1.lines().next().unwrap();
+        let up: u32 = up.parse().unwrap();
+        assert!((4900..9000).contains(&up), "{up} ms: {what}");
+        assert_eq!(std::fs::read(&file).unwrap(), was, "{what}");
+
+        let used = !["instance.lock", "settings.json", BACKUP].contains(&held);
+        assert_eq!(said.contains("@@THEME:Some(Dark)"), used, "{what}");
+        assert_eq!(said.contains("@@BAR:a note"), held != NOTE, "{what}");
+        let new = held != REPORT && held != r"crashes\offered.txt";
+        assert_eq!(said.contains("@@REPORT:true true"), new, "{what}");
+        assert_eq!(said.contains("@@REPORT:false false"), !new, "{what}");
+        if held == "settings.json" || held == BACKUP {
+            for word in [
+                "couldn't be read",
+                "another program may have the file open",
+                "aren't kept",
+            ] {
+                assert!(said.contains(word), "{word}: {what}");
+            }
+        }
+        // Said in the log, where there is one.
+        let log = data.join(r"logs\mcl.log");
+        if held != r"logs\mcl.log" {
+            let log = std::fs::read_to_string(log).unwrap();
+            assert!(log.contains("another program kept it too long"), "{log}");
+        }
     }
 
     const SAVED: &str = r#"{ "version": 1, "theme": "dark", "last_section": "registry", "check_updates_at_start": false }"#;

@@ -283,6 +283,7 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
     }
     // Taken by the window once it is made; still here for the message when it isn't.
     let inbox = Rc::new(RefCell::new(Some(instance.serve())));
+    startup::tell_cut_short();
     let asked = start_section().or_else(|| instance.start());
     let zoom = zoom();
     let (size, min) = window_size(size_switch(std::env::var("MCL_SIZE").ok().as_deref()));
@@ -316,7 +317,10 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
             let inbox = for_window.take().ok_or("the window was made twice")?;
             inbox.window_is(&cc.egui_ctx);
             // Asked for only now: a report counts as offered once it is taken.
-            let (report, crashed) = crash_report(running, data.as_deref());
+            let (report, crashed) = startup::within("the crash reports", || {
+                crash_report(running, data.as_deref())
+            });
+            startup::tell_cut_short();
             // Asked for on the command line, else where the person last went (not after a crash).
             let last = prefs.section(crashed);
             let mut app = app::App::new(asked.or(last), choice);
