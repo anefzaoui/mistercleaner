@@ -126,6 +126,20 @@ fn one_of_a_set_that_cant_go_keeps_all_of_it() {
     }
 }
 
+/// The program starts in the middle of the clean: it has its database open and not yet the log it left.
+/// The log holds its newest changes, so it stays with it.
+#[test]
+fn a_database_opened_in_the_last_moment_keeps_its_log() {
+    let (env, changes) = world();
+    env.fake
+        .before_op(Op::OpenSet, 0, |f| f.open_elsewhere(&at(DB[0])));
+    let (_, report) = clean(&env, changes);
+    assert_eq!(report.done, vec![1, 5]);
+    let in_use = |seq| (seq, Left::InUse);
+    assert_eq!(report.left, vec![in_use(2), in_use(3), in_use(4)]);
+    assert_eq!(stand(&env), ALL_HERE);
+}
+
 /// The preview knows already, and says so of each.
 #[test]
 fn one_that_the_preview_refuses_keeps_all_of_it() {
