@@ -21,6 +21,8 @@ const GOES: Part = Part {
     values: 0..10,
     files: 0..300,
 };
+/// The key whose removal the loop halts in the middle of.
+const HALF: usize = 10;
 const STANDS: Part = Part {
     keys: 20..KEYS,
     values: 10..VALUES,
@@ -47,10 +49,6 @@ fn values() -> RegKey {
     key(r"freed\values")
 }
 
-fn before(v: usize) -> RegValue {
-    RegValue::sz(&format!("before {v}"))
-}
-
 /// The keys come first: a saved copy's number tells its key. The values come last, behind all files:
 /// among the first 256 changes, the clean itself would put them on the disk with the keys, and no
 /// round would ask whether the deletion does.
@@ -66,17 +64,7 @@ fn changes(part: &Part) -> Vec<Change> {
         path: file(i),
         root: root(),
     }));
-    all.extend(part.values.clone().map(|v| {
-        let (key, name) = (values(), format!("v{v}"));
-        match v % 2 {
-            0 => Change::SetValue {
-                key,
-                name,
-                value: RegValue::sz("after"),
-            },
-            _ => Change::DeleteValue { key, name },
-        }
-    }));
+    all.extend(part.values.clone().map(|v| value_change(values(), v)));
     all
 }
 
@@ -117,7 +105,10 @@ pub(super) fn work() {
 
     let mut system = system();
     let mut steps = log();
+    let stops = Stops::at(key(&key_name(HALF)));
+    let waits = stops.clone();
     system.hook = Some(Box::new(move |what, path| {
+        waits.before(what, path, &mut steps);
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         say(&mut steps, &format!("  {what} {name}"));
     }));
@@ -136,6 +127,7 @@ pub(super) fn work() {
     let journal = config().dir.join("journal.jsonl");
     let size = || std::fs::metadata(&journal).expect("the journal").len();
     let changes = changes(&GOES);
+    stops.begin();
     for round in 1.. {
         say(&mut log, &format!("round {round}: clean"));
         let preview = engine.preview("Test", changes.clone());
@@ -156,6 +148,7 @@ pub(super) fn work() {
         }
         say(&mut log, &format!("round {round}: delete ({made} made)"));
         let before = size();
+        stops.deletion_begins();
         let freed = engine.purge_batch(batch).expect("deletes");
         assert!(freed.kept.is_empty(), "{:?}", freed.kept);
         // A held file the scanner has open is deleted at the next start; nothing else may fail.
@@ -265,6 +258,22 @@ pub(super) fn check(steps: &str) {
         );
     }
 
+    let changed = |part: &Part| {
+        part.values
+            .clone()
+            .filter(|v| is_changed(&values(), *v))
+            .count()
+    };
+    let (goes, stand) = (changed(&GOES), changed(&STANDS));
+    println!("values as changed: {goes} of 10, and {stand} of the 10 that stand");
+    if phase != "standing" {
+        assert_eq!(
+            stand,
+            STANDS.values.len(),
+            "a value of the clean that stands"
+        );
+    }
+
     let (mut engine, cut) = open_after_the_cut();
     for batch in [stands, last].into_iter().flatten() {
         let known = engine.batch(batch).is_some();
@@ -322,7 +331,15 @@ pub(super) fn check(steps: &str) {
     }
     println!("deleted for good: {freed}, still kept: {waiting}");
 
-    let undone = undo_what_stands(&mut engine, &cut, &holding, &keys);
+    let mut counts = Counts::of(&engine, &cut);
+    let (undone, in_part) = undo_what_stands(&mut engine, &cut, &holding, &keys);
+    counts.back_in_part = in_part;
+    counts.told(
+        steps.lines().last(),
+        HALF,
+        GOES.keys.len(),
+        (goes, GOES.values.len()),
+    );
     for change in &undone {
         assert!(is_back(change, &keys), "undone, not as before: {change:?}");
     }
