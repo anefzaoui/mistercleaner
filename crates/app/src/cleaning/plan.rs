@@ -193,7 +193,7 @@ pub fn plan(ask: &Ask) -> Result<CleanPlan, NotPlanned> {
         stays: planner.stays,
         refused,
         own: checked.own,
-        cut_short: ask.analysis.stopped,
+        cut_short: checked.cut_short,
     })
 }
 
