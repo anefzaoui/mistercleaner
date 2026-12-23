@@ -1,5 +1,5 @@
 use super::*;
-use crate::loopback::{Handler, LoopAction};
+use crate::loopback::{Handler, LoopAction, NoDump};
 use std::io::Read;
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::windows::process::CommandExt;
@@ -42,7 +42,7 @@ impl Handler for Record {
     fn create_minidump_file(&self) -> std::io::Result<(std::fs::File, PathBuf)> {
         Err(std::io::Error::other("no dumps are asked for here"))
     }
-    fn on_minidump_created(&self, _: Result<(std::fs::File, PathBuf), String>) -> LoopAction {
+    fn on_minidump_created(&self, _: Result<(std::fs::File, PathBuf), NoDump>) -> LoopAction {
         LoopAction::Continue
     }
     fn on_message(&self, kind: u32, buffer: Vec<u8>) {
@@ -226,7 +226,7 @@ impl Handler for Hangs {
     fn create_minidump_file(&self) -> std::io::Result<(std::fs::File, PathBuf)> {
         Err(std::io::Error::other("no dumps are asked for here"))
     }
-    fn on_minidump_created(&self, _: Result<(std::fs::File, PathBuf), String>) -> LoopAction {
+    fn on_minidump_created(&self, _: Result<(std::fs::File, PathBuf), NoDump>) -> LoopAction {
         LoopAction::Continue
     }
     fn on_message(&self, kind: u32, _: Vec<u8>) {
