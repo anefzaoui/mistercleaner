@@ -90,6 +90,8 @@ enum Source {
     Command(String),
     /// A file in a Startup folder.
     File(PathBuf),
+    /// One whose name Windows would take for another's: never opened.
+    Misread(PathBuf),
     /// A value longer than what is read.
     TooLong,
 }
@@ -205,8 +207,9 @@ pub fn entries(pc: &dyn Pc) -> Listed {
 }
 
 /// An entry as the list shows it; none for a value that starts nothing.
-fn listed(pc: &dyn Pc, e: &Exact) -> Option<Entry> {
+pub(crate) fn listed(pc: &dyn Pc, e: &Exact) -> Option<Entry> {
     let source = match &e.holds {
+        Holds::File(dir) if e.misread() => Source::Misread(pc.at(dir, &e.name)),
         Holds::File(dir) => Source::File(pc.at(dir, &e.name)),
         Holds::Value(v) => match v.says() {
             Data::Text(t) if !t.trim().is_empty() => Source::Command(t),
@@ -241,7 +244,7 @@ fn entry(place: Place, on: Option<bool>, name: &str, source: Source) -> Entry {
         },
         command: match &source {
             Source::Command(c) => plain(c),
-            Source::File(p) => plain(&p.to_string_lossy()),
+            Source::File(p) | Source::Misread(p) => plain(&p.to_string_lossy()),
             Source::TooLong => String::new(),
         },
         source,
@@ -368,6 +371,7 @@ pub fn details(e: &Entry, pc: &dyn Pc) -> Details {
     } = match &e.source {
         Source::TooLong => Behind::of(String::new(), Found::TooLong),
         Source::Command(c) => Behind::of(e.command.clone(), command::program(c, pc)),
+        Source::Misread(_) => Behind::of(e.command.clone(), Found::Unread),
         Source::File(path) => behind(path, pc),
     };
     let publisher = match &found {

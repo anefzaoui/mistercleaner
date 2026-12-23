@@ -14,7 +14,7 @@
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
-use super::super::{Hive, MOST_ITEMS, Raw, Stored, lnk};
+use super::super::{Hive, MOST_ITEMS, Raw, Stored, is_misread, lnk};
 use super::{APPROVED, Place, RUN, RUN_ONCE};
 
 /// What the exact reading asks of a PC (`win32/programs.rs` answers it).
@@ -33,8 +33,9 @@ pub trait Reader {
     fn raw_names(&self, dir: &Path) -> Result<Vec<Vec<u16>>, String>;
     /// The path of `name` in `dir`.
     fn at(&self, dir: &Path, name: &[u16]) -> PathBuf;
-    /// A plain file's bytes, `cap` at most. A link isn't followed, a folder or a file kept online
-    /// isn't opened: each counts as unread.
+    /// A plain file's bytes, `cap` at most. A link isn't followed, and a file kept online isn't
+    /// read. One with a name that Windows would take for another ([`is_misread`]) isn't opened:
+    /// it is there, and [`Contents::Unread`].
     fn raw_file(&self, path: &Path, cap: u64) -> Contents;
     /// How Windows orders two names when it takes no notice of letter case; `Equal`: one name.
     fn order(&self, a: &[u16], b: &[u16]) -> Ordering;
@@ -46,7 +47,9 @@ pub enum Contents {
     Whole(Vec<u8>),
     /// More than is read.
     TooLong,
-    /// It couldn't be read, or isn't a plain file.
+    /// Surely no plain file is there: nothing, a folder or a link.
+    NoFile,
+    /// It is there or may be, and what it holds isn't known.
     Unread,
 }
 
@@ -216,7 +219,7 @@ pub fn record(pc: &dyn Reader, e: &Exact) -> Result<Option<Stored>, String> {
     pc.raw_value(hive, &format!(r"{APPROVED}\{key}"), &e.name)
 }
 
-/// The bytes of the file an entry is; `Unread` for an entry that is a value.
+/// The bytes of the file an entry is; [`Contents::NoFile`] for an entry that is a value.
 #[cfg_attr(
     not(test),
     expect(
@@ -227,11 +230,18 @@ pub fn record(pc: &dyn Reader, e: &Exact) -> Result<Option<Stored>, String> {
 pub fn contents(pc: &dyn Reader, e: &Exact) -> Contents {
     match &e.holds {
         Holds::File(dir) => pc.raw_file(&pc.at(dir, &e.name), lnk::MOST_BYTES),
-        Holds::Value(_) => Contents::Unread,
+        Holds::Value(_) => Contents::NoFile,
     }
 }
 
 impl Exact {
+    /// Whether it is a file that Windows' ordinary paths take for another ([`is_misread`]). It is
+    /// listed; nothing opens it or does anything to it.
+    pub fn misread(&self) -> bool {
+        matches!(self.holds, Holds::File(_))
+            && is_misread(String::from_utf16_lossy(&self.name).as_ref())
+    }
+
     /// The name as text, when that is the whole of it; none for one with broken UTF-16 or a NUL,
     /// which can't be handed back to Windows as text.
     #[cfg_attr(not(test), expect(dead_code, reason = "for switching an entry (#22)"))]

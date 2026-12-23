@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::startup::FOLDERS;
 use super::startup::exact::{Contents, Reader};
-use super::{Data, Hive, Look, Pc, Raw, Stored, Value, local_dir};
+use super::{Data, Hive, Look, Pc, Raw, Stored, Value, is_misread, local_dir};
 use crate::appicons::{System, is_local};
 
 #[derive(Default)]
@@ -31,6 +31,13 @@ pub struct FakePc {
 
 fn low(p: &Path) -> String {
     p.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
+/// What Windows opens for an ordinary path: a dot or a space at the end of each part is dropped.
+fn opens(p: &Path) -> String {
+    let low = low(p);
+    let parts = low.split('\\').map(|n| n.trim_end_matches(['.', ' ']));
+    parts.collect::<Vec<_>>().join("\\")
 }
 
 pub fn units(s: &str) -> Vec<u16> {
@@ -292,11 +299,16 @@ impl Reader for FakePc {
         dir.join(part(name))
     }
     fn raw_file(&self, path: &Path, cap: u64) -> Contents {
-        if self.look(path) != Look::File {
+        if path.file_name().is_some_and(is_misread) {
             return Contents::Unread;
         }
+        match self.look(path) {
+            Look::File => {}
+            Look::Unknown | Look::Online => return Contents::Unread,
+            Look::Nothing | Look::Dir | Look::Link(_) => return Contents::NoFile,
+        }
         self.opened.borrow_mut().push(path.to_path_buf());
-        match self.bytes.get(&low(path)) {
+        match self.bytes.get(&opens(path)) {
             None => Contents::Unread,
             Some(b) if b.len() as u64 > cap => Contents::TooLong,
             Some(b) => Contents::Whole(b.clone()),
@@ -338,16 +350,16 @@ impl Pc for FakePc {
     }
     fn look(&self, path: &Path) -> Look {
         self.note(path);
-        self.at.get(&low(path)).cloned().unwrap_or(Look::Nothing)
+        self.at.get(&opens(path)).cloned().unwrap_or(Look::Nothing)
     }
     fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
         self.opened.borrow_mut().push(path.to_path_buf());
-        let bytes = self.bytes.get(&low(path))?;
+        let bytes = self.bytes.get(&opens(path))?;
         (bytes.len() as u64 <= cap).then(|| bytes.clone())
     }
     fn company(&self, path: &Path) -> Option<String> {
         self.opened.borrow_mut().push(path.to_path_buf());
-        self.companies.get(&low(path)).cloned()
+        self.companies.get(&opens(path)).cloned()
     }
     fn ansi(&self, bytes: &[u8]) -> String {
         bytes.iter().map(|b| *b as char).collect()
