@@ -834,7 +834,9 @@ fn an_item_that_loses_open_tabs_says_so_for_a_crash_too() {
         .iter()
         .filter(|i| {
             i.loses().is_some_and(|s| {
-                s.contains("closed can") || (s.contains("tabs") && s.contains("workspaces"))
+                // Tabs the person closed (Midori's list of them) have nothing to do with a crash.
+                (s.contains("closed can") && !s.contains("you closed can"))
+                    || (s.contains("tabs") && s.contains("workspaces"))
             })
         })
         .filter(|i| !i.loses().unwrap().contains("crash"))
