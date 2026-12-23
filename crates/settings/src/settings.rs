@@ -1,9 +1,13 @@
 //! Mister Cleaner's settings (`settings.json` in the data folder). A setting the file doesn't have
 //! takes its default; a key this version doesn't know is kept as it came ([`Settings::extra`]).
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{Document, Object};
+
+/// The most ids [`Settings::custom_ticks`] may hold: several times what there is to tick. A longer
+/// list isn't one Mister Cleaner wrote.
+pub const MOST_TICKS: usize = 20_000;
 
 /// **Never change a key's meaning or type in place: add a new key.** People go back to an older
 /// version, and that version reads this file too: a key whose type changed no longer fits it (it
@@ -33,6 +37,13 @@ pub struct Settings {
     /// The theme picked in Options > Settings: `system` (Windows' app mode), `light` or `dark`.
     /// `None`, or one this version doesn't have: Windows' app mode, the default.
     pub theme: Option<String>,
+    /// Custom Clean's check boxes the person set otherwise than they start: each entry's id with a
+    /// word, `off`, or what the entry was when it was ticked (`safe`, `loses`, `unread`). Only
+    /// those, so that a default changed later reaches everybody who never touched its box. The app
+    /// says which count (`crates/app/src/cleaning/ticks.rs`); an id or a value it doesn't know is
+    /// kept as it came. More than [`MOST_TICKS`]: none is used.
+    #[serde(deserialize_with = "ticks")]
+    pub custom_ticks: Object,
     /// Settings this version doesn't know, as they were read: a newer Mister Cleaner's, written
     /// back as they came, so they are there again once it is updated.
     #[serde(flatten)]
@@ -47,6 +58,7 @@ impl Default for Settings {
             check_updates_at_start: true,
             last_section: None,
             theme: None,
+            custom_ticks: Object::new(),
             extra: Object::new(),
         }
     }
@@ -58,4 +70,17 @@ impl Document for Settings {
     /// key filled from an old one) raises it and adds its step to [`Document::migrate`]. Never a
     /// key's type or meaning changed in place (see [`Settings`]).
     const VERSION: u32 = 1;
+}
+
+/// [`Settings::custom_ticks`] as a file has them, or none when there are more than could be ours.
+fn ticks<'de, D: Deserializer<'de>>(file: D) -> Result<Object, D::Error> {
+    let ticks = Object::deserialize(file)?;
+    if ticks.len() > MOST_TICKS {
+        tracing::warn!(
+            "settings: \"custom_ticks\" has {} ids, more than there can be; none is used",
+            ticks.len()
+        );
+        return Ok(Object::new());
+    }
+    Ok(ticks)
 }

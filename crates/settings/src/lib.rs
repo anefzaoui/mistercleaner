@@ -50,7 +50,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 pub use file::GENERATION_EVERY;
-pub use settings::Settings;
+pub use settings::{MOST_TICKS, Settings};
 
 /// A JSON object, as a file holds it before it is read into its type.
 pub type Object = serde_json::Map<String, serde_json::Value>;
