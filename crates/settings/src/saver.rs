@@ -28,6 +28,12 @@ impl Shared {
         s.hurry = true;
         self.cv.notify_all();
         while s.busy() {
+            // A change handed over since the writer took the last one is waited for too. (Only when it
+            // isn't asked for yet: two that wait would wake each other for ever.)
+            if s.waiting.is_some() && !s.hurry {
+                s.hurry = true;
+                self.cv.notify_all();
+            }
             s = match deadline {
                 None => self.cv.wait(s).unwrap_or_else(|e| e.into_inner()),
                 Some(d) => {
