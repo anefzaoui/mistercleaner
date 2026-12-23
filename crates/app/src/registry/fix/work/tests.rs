@@ -455,6 +455,12 @@ fn a_fix_has_a_number_of_its_own() {
     assert!(w.started("One") && !w.started("Two"));
 }
 
+/// The batches of a fix.
+fn batches_of(engine: &Engine<FakeSystem>, run: u64) -> Vec<u64> {
+    let own = engine.batches().filter(|b| b.run == Some(run));
+    own.map(|b| b.id).collect()
+}
+
 fn moment(time: u64) -> Moment {
     Moment {
         year: u16::try_from(time % 1000).unwrap(),
@@ -625,6 +631,22 @@ fn a_key_made_at_the_last_moment_stays() {
     assert_eq!((back.back, back.out), (0, taken));
     let tree = w.fake.export(&boat).unwrap();
     assert_eq!((tree.values.len(), tree.subkeys.len()), (1, 0));
+}
+
+/// The same of a key of which an undo put back a part: that part stays.
+#[test]
+fn without_its_copy_a_part_stays_a_part() {
+    let w = World::new();
+    let mut engine = w.open();
+    let (boat, _, run) = boat_fixed(&w, &mut engine);
+    w.fake.fail_import_partway();
+    undo(&mut engine, &w, run, None);
+    let copy = steps_of(&engine, run)[0].1.step.holding.clone().unwrap();
+    std::fs::remove_file(engine.holding_dir().join(copy)).unwrap();
+    let there = w.fake.snapshot();
+    let back = undo(&mut engine, &w, run, None);
+    assert_eq!(back.out, [(boat.to_string(), StaysOut::NoCopy)]);
+    assert_eq!(w.fake.snapshot(), there);
 }
 
 /// The kept copy of a key is gone, by another program or because it was deleted for good.

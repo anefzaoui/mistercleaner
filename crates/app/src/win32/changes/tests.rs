@@ -478,7 +478,7 @@ fn a_key_with_empty_values_comes_back_exactly() {
     assert_eq!(of(&before), sorted(wanted[0].1.clone()));
     assert_eq!(of(&before.subkeys[0]), sorted(wanted[1].1.clone()));
     sys.reg_delete_key(&made).unwrap();
-    sys.reg_import_key(&made, &before).unwrap();
+    sys.reg_import_key(&made, &before, true).unwrap();
     let after = sys.reg_export_key(&made).unwrap().expect("imported");
     assert_eq!(after, before);
     for (key, values) in &wanted {
