@@ -544,3 +544,52 @@ fn a_cut_change_of_an_unknown_accounts_registry_stays_unsettled() {
     let step = engine.batch(1).and_then(|b| b.steps.get(&1));
     assert_eq!(step.expect("the change").status, Status::Pending);
 }
+
+/// A later clean of the same file whose deletion lines are lost is unknown, and nothing of it is
+/// held: it doesn't keep the earlier one from going back. What is at the place by then stays.
+#[test]
+fn a_lost_deletion_doesnt_block_the_file_held_before_it() {
+    for taken in [false, true] {
+        let env = Env::new();
+        let file = p(r"D:\Junk\cache.tmp");
+        env.fake.put_dir(&p(r"D:\Junk"));
+        let mut engine = env.open();
+        env.fake.put_file(&file, 5);
+        run(&mut engine, vec![Change::remove(file.clone())]);
+        env.fake.put_file(&file, 6);
+        let preview = engine
+            .preview("Test", vec![Change::remove(file.clone())])
+            .deleting_at_once();
+        let report = engine.run(&preview, &mut yes).expect("batch runs");
+        assert_eq!(report.deleted, vec![1]);
+        drop(engine);
+        // Zeros over all from the second batch's deletion on.
+        let mut all = lines(&env);
+        let from = all
+            .iter()
+            .position(|l| String::from_utf8_lossy(l).contains("\"purge_intent\""))
+            .expect("the deletion");
+        for line in &mut all[from..] {
+            line.fill(0);
+        }
+        write(&env, &all.concat());
+        if taken {
+            env.fake.put_file(&file, 7);
+        }
+        let mut engine = repaired(&env);
+        let undo = engine.undo_change(1, 1, UndoOptions { force: true });
+        let size = env.fake.file(&file).expect("a file").size;
+        let held = env.dir().join(crate::HOLDING).join("b1").join("1");
+        if taken {
+            // Never over what is there now: this one stays held, and the answer says why.
+            assert!(
+                matches!(&undo, Err(UndoError::System(e)) if e.kind == ErrorKind::AlreadyExists),
+                "{undo:?}"
+            );
+            assert_eq!((size, exists(&env, &held)), (7, true));
+        } else {
+            assert_eq!(undo, Ok(()));
+            assert_eq!((size, exists(&env, &held)), (5, false));
+        }
+    }
+}
