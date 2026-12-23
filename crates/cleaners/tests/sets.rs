@@ -7,7 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use mcl_cleaners::sets::{Contents, Group, Head, Kind, Lock, Set, Why, group};
+use mcl_cleaners::sets::{
+    Contents, Group, HEAD, Head, Kind, Lock, Set, Why, group, starts_like_a_database,
+};
 use mcl_cleaners::{Definitions, Env, MemoryRegistry, Options, OwnFolders, Target};
 
 const SQLITE: &[u8] = b"SQLite format 3\0";
@@ -942,6 +944,19 @@ fn a_hive_without_logs_is_a_set_of_one() {
     assert_eq!((set.kind, set.files.len()), (Kind::Hive, 1));
     // A log that comes later belongs to it.
     assert!(set.claims(&p.at("s.dat.LOG1")));
+}
+
+#[test]
+fn the_first_bytes_tell_a_database() {
+    for head in [SQLITE, REGF, ESE] {
+        assert!(starts_like_a_database(head), "{head:?}");
+        let mut long = head.to_vec();
+        long.resize(4096, 7);
+        assert!(starts_like_a_database(&long[..HEAD]), "{head:?}");
+    }
+    for head in [&b""[..], b"reg", b"SQLite format 3", b"data", &[0; HEAD]] {
+        assert!(!starts_like_a_database(head), "{head:?}");
+    }
 }
 
 #[test]

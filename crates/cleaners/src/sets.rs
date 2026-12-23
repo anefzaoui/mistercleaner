@@ -802,7 +802,14 @@ impl Area {
 const SQLITE: &[u8] = b"SQLite format 3\0";
 const REGF: &[u8] = b"regf";
 /// As many first bytes as tell all of them.
-const HEAD: usize = 16;
+pub const HEAD: usize = 16;
+
+/// Whether a file that starts with these bytes, [`HEAD`] of them, is a database: SQLite, a registry
+/// hive or ESE. For what goes as a [`Group::Single`] or a [`Kind::BrowserFile`], to look again right
+/// before the move: it was none when [`group`] looked.
+pub fn starts_like_a_database(head: &[u8]) -> bool {
+    head.starts_with(SQLITE) || head.starts_with(REGF) || is_ese_head(head)
+}
 
 /// The most bytes that a `profiles.ini` is read for; Firefox's has a few hundred.
 const INI: usize = 256 * 1024;
