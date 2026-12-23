@@ -239,7 +239,7 @@ fn vm_below_a_folder_kept_in_the_cloud_the_reason_is_the_cloud() {
 }
 
 /// Two thousand files of many sizes, cleaned and brought back, each compared by its content, its
-/// rights, its times, its attributes and its streams. The times are printed.
+/// rights, its last write, its attributes and its streams. How long it took is printed.
 #[test]
 #[ignore = "two thousand files: test machines only"]
 fn vm_two_thousand_files_go_and_come_back_exactly() {
