@@ -11,6 +11,8 @@ use std::ffi::{OsStr, OsString};
 
 use sha2::{Digest, Sha256};
 
+pub mod entries;
+
 /// The first word of its command line. With it the program is never the app, whatever follows.
 pub const SWITCH: &str = "--admin-job";
 

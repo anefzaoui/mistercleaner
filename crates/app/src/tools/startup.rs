@@ -119,9 +119,9 @@ pub struct Details {
     pub icon: Known,
 }
 
-const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const RUN_ONCE: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
-const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
+pub(crate) const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+pub(crate) const RUN_ONCE: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+pub(crate) const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
 pub(super) const FOLDERS: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders";
 const MSCONFIG: &str = r"SOFTWARE\Microsoft\Shared Tools\MSConfig";
