@@ -44,6 +44,8 @@ pub enum Op {
     Truncate,
     WriteBack,
     SetSecurity,
+    /// A file is looked at ([`System::look`]); nothing is changed.
+    Look,
 }
 
 #[derive(Clone, Debug)]
@@ -547,6 +549,15 @@ impl FakeSystem {
                 marks: Marks::default(),
             },
         );
+    }
+
+    /// A folder in a file's place with the file's own number, as a file system may give it again.
+    pub fn turn_into_folder(&self, path: &Path) {
+        let key = self.key(path);
+        if let Some(e) = self.state.borrow_mut().files.get_mut(&key) {
+            e.info.dir = true;
+            e.info.size = 0;
+        }
     }
 
     /// Takes a file or folder (and what is in it) away, as another program would.
@@ -1685,8 +1696,7 @@ impl System for FakeSystem {
             };
         };
         let key = self.key(path);
-        let st = self.state.borrow();
-        Ok(st.files.get(&key).map(|e| {
+        let seen = self.state.borrow().files.get(&key).map(|e| {
             let at = |ticks: u64| UNIX_EPOCH + Duration::from_nanos(ticks * 100);
             let written = at(e.info.modified);
             let changed = at(e.marks.changed.max(e.info.modified));
@@ -1706,7 +1716,10 @@ impl System for FakeSystem {
                 read_only: e.marks.read_only,
                 cloud: e.marks.cloud,
             }
-        }))
+        });
+        // Only looked at: no step that a crash could fall behind.
+        self.hook(Op::Look, When::After);
+        Ok(seen)
     }
 
     fn take_file(

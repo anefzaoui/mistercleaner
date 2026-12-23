@@ -597,7 +597,8 @@ impl Journal {
         loop {
             match keep(dir, "journal.cut-", ".txt", &cut.bytes) {
                 Err(e) if is_full(&e) && self.give_spare(more) => more = (2 * more).max(4096),
-                saved => break saved?,
+                Err(e) => return Err(e),
+                Ok(_) => break,
             }
         }
         let f = OpenOptions::new().write(true).open(&self.path)?;
