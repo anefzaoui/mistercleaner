@@ -2291,6 +2291,7 @@ dependencies = [
  "mcl-crash",
  "mcl-debloat",
  "mcl-ipc",
+ "mcl-registry",
  "mcl-settings",
  "mcl-sysinfo",
  "mcl-update",
