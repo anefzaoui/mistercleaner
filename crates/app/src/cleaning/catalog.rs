@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use mcl_cleaners::mark::{Agreed, State};
 use mcl_cleaners::page::{self, PageItem, Tab};
 use mcl_cleaners::{Item, ItemKind, Source, WinVer};
 
@@ -225,6 +226,39 @@ pub fn app_rows(
         }
     }
     rows
+}
+
+/// The mark a tick of `row` is saved with (`mcl_cleaners::mark`): what the page says goes with it,
+/// and what `defs` have it delete.
+pub fn mark(row: &Row, defs: &[Item]) -> String {
+    mark_with(row, defs, page::own_code)
+}
+
+fn mark_with(row: &Row, defs: &[Item], own_code: fn(&str) -> Option<&'static str>) -> String {
+    let Row::Item {
+        id,
+        loses,
+        note,
+        unread,
+        defs: jobs,
+        ..
+    } = row
+    else {
+        return String::new();
+    };
+    mcl_cleaners::mark::mark(&Agreed {
+        state: match (unread, loses) {
+            (true, _) => State::Unread,
+            (false, Some(_)) => State::Loses,
+            (false, None) => State::Safe,
+        },
+        sentence: loses.as_deref().or(note.as_deref()),
+        own_code: own_code(id),
+        definitions: jobs
+            .iter()
+            .map(|job| defs.iter().find(|d| d.id == *job).ok_or(job.as_str()))
+            .collect(),
+    })
 }
 
 #[cfg(test)]
@@ -484,18 +518,64 @@ mod tests {
     fn the_fullest_list_of_ticks_fits_in_the_settings() {
         let rows = every_row(false);
         let mut ticks = crate::cleaning::ticks::Ticks::default();
-        let starts = ticks.starts(&rows);
+        let mark = |_: &Row| "0123456789abcdef".to_owned();
+        let starts = ticks.starts(&rows, &mark);
         for (row, on) in rows.iter().zip(starts) {
-            ticks.set(row, !on);
+            ticks.set(row, !on, &mark);
         }
         let settings = mcl_settings::Settings {
-            custom_ticks: ticks.unsaved().unwrap(),
+            custom_ticks: ticks.unsaved().unwrap().into(),
             ..Default::default()
         };
-        let n = settings.custom_ticks.len();
+        let n = settings.ticks().unwrap().len();
         assert!(n > 1000 && n * 4 < mcl_settings::MOST_TICKS, "{n}");
         let bytes = serde_json::to_vec_pretty(&settings).unwrap().len() as u64;
         assert!(bytes * 2 < mcl_settings::carry::MOST, "{bytes} bytes");
+    }
+
+    /// An item of the page that does nothing yet: a tick it got doesn't count once our own code, or
+    /// a definition, does its job.
+    #[test]
+    fn a_tick_on_what_does_nothing_yet_is_not_for_what_it_does_later() {
+        let rows = page_rows(page::PAGE_ITEMS, Tab::Windows, None);
+        let defs = &mcl_cleaners::definitions().items;
+        let nothing = rows
+            .iter()
+            .filter(|r| matches!(r, Row::Item { defs, .. } if defs.is_empty()));
+        let mut met = 0;
+        for row in nothing {
+            let today = mark(row, defs);
+            let ours = mark_with(row, defs, |_| Some("deletes them"));
+            let more = mark_with(row, defs, |_| Some("deletes them and their folder"));
+            let mut defined = row.clone();
+            if let Row::Item { defs, .. } = &mut defined {
+                defs.push("bleachbit/microsoft_edge/cache".into());
+            }
+            let all = [today, ours, more, mark(&defined, defs)];
+            assert_eq!(all.iter().collect::<HashSet<_>>().len(), 4, "{row:?}");
+            met += 1;
+        }
+        assert!(met > 10, "{met}");
+        // The list of what our own code does names items of the page, and none that a definition does.
+        for (id, word) in page::OWN_CODE {
+            let item = page::PAGE_ITEMS.iter().find(|p| p.id == *id);
+            assert!(item.is_some_and(|p| p.definitions.is_empty()), "{id}");
+            assert!(!word.is_empty(), "{id}");
+        }
+    }
+
+    /// Each definition the page names is there, so that its rules are in the mark.
+    #[test]
+    fn the_pages_definitions_are_found_for_the_mark() {
+        let defs = &mcl_cleaners::definitions().items;
+        for row in every_row(false) {
+            if let Row::Item { id, defs: jobs, .. } = row {
+                for job in jobs {
+                    let found = defs.iter().any(|d| d.id == job);
+                    assert!(found || id.starts_with("winapp2/"), "{id}: {job}");
+                }
+            }
+        }
     }
 
     /// The owner's decision (#19): browsing history, cookies and the Recycle Bin start unticked,
@@ -512,7 +592,8 @@ mod tests {
         const BIN: &[&str] = &["recycle"];
         for all_on in [false, true] {
             let rows = every_row(all_on);
-            let starts = crate::cleaning::ticks::Ticks::default().starts(&rows);
+            let starts =
+                crate::cleaning::ticks::Ticks::default().starts(&rows, &|_| unreachable!());
             let mut browsers: BTreeMap<&str, [bool; 2]> = BTreeMap::new();
             let mut bins = Vec::new();
             for (row, on) in rows.iter().zip(starts) {
@@ -614,7 +695,7 @@ mod tests {
                 "DNS Cache +",
             ]
         );
-        let starts = crate::cleaning::ticks::Ticks::default().starts(&rows);
+        let starts = crate::cleaning::ticks::Ticks::default().starts(&rows, &|_| unreachable!());
         assert_eq!(starts.iter().filter(|on| **on).count(), 4);
     }
 }
