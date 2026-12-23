@@ -33,7 +33,8 @@ under the rows, the Left and Right keys, or the wheel with Shift. The table is
 | `Startup Common` | the Startup folder for everyone |
 
 - **Enabled** is Windows' own record, the one Task Manager and Settings write. Windows 7 has none:
-  what its System Configuration took out is listed as off. When the record can't be read, the entry
+  what its System Configuration took out is listed as off; when one of those can't be read, the strip
+  says so. When the record can't be read, the entry
   says "Unknown".
 - **A record is asked for by the entry's name**, and Windows says which one that is, by its own rule
   for letter case.
@@ -41,6 +42,9 @@ under the rows, the Left and Right keys, or the wheel with Shift. The table is
 - **File** is the command as written, or where a shortcut leads. When there is nothing to tell about
   the file it says why first: not found, a folder, couldn't be read, not on this PC's drives, kept
   online only. "File not found" stands only where Windows says that nothing is there.
+- **A file with a name that ends in a dot or a space, or that is a device's** (`a.lnk.`, `COM1.lnk`),
+  stays in the list as "couldn't be read". Windows would open another file for it, or the device, so
+  nothing opens it.
 - **The icon** is the shortcut's own when it has one, as Explorer shows it, else the program's.
 - The account is the one Mister Cleaner runs as; the strip names it.
 - Every path is judged right before it is opened: one on another computer isn't opened, not for its
