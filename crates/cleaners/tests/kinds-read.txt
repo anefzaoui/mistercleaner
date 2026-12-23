@@ -390,7 +390,7 @@ a0105865c58207f2 winapp2/Acer Care Center
 b0c0f5038dcd7653 winapp2/Adobe
 7620fe56bb10de1c winapp2/Adobe Acrobat
 99a8af5ed9efd49e winapp2/Adobe Acrobat Distiller
-158c7615a9fa8362 winapp2/Adobe Acrobat Reader
+5e69475bdb295eea winapp2/Adobe Acrobat Reader
 b839ac02f1b100b1 winapp2/Adobe After Effects
 ba0097beaace0b99 winapp2/Adobe Air
 4180edeee8c473da winapp2/Adobe Audition
@@ -401,9 +401,9 @@ e5baf2caa0c7215c winapp2/Adobe Crash Reporter
 b1047fa03fb83355 winapp2/Adobe Creative Cloud
 8a0c257a6ffea16b winapp2/Adobe Dreamweaver
 cff64c9ab7c0ad08 winapp2/Adobe Experience Platform SDK
-b359e45eee7dc899 winapp2/Adobe Express Photos
+a83337c83668a4d1 winapp2/Adobe Express Photos
 ceba02d752587883 winapp2/Adobe Flash Player
-f8fc7c4ca6148976 winapp2/Adobe Fresco
+95213b36681d7f82 winapp2/Adobe Fresco
 29ac506a24e42c12 winapp2/Adobe Illustrator
 def965134c856810 winapp2/Adobe InCopy
 a367c1d572d90cec winapp2/Adobe InDesign
@@ -414,7 +414,7 @@ a367c1d572d90cec winapp2/Adobe InDesign
 f246a839dee4c1cd winapp2/Adobe Premiere Elements
 b31982c6505a5a2f winapp2/Adobe Premiere Pro
 273239acda0fd0f1 winapp2/Adobe Premiere Rush
-7449451bb6bd7faf winapp2/Adobe XD
+d8a79935c7b6f0df winapp2/Adobe XD
 bb7b16fb307ec41a winapp2/AdwCleaner
 42dec4e640d25320 winapp2/Aegisub
 101276484d4e369a winapp2/Aegisub Backups
@@ -660,8 +660,8 @@ d2304a36a61df430 winapp2/CCleaner Browser Web Storage
 caf61c3083c3beef winapp2/CamStudio
 29c7bbf791588d3c winapp2/Camtasia
 f3514c25cb8c66e9 winapp2/Canon Digital Photo Professional 4
-63462956af0d1231 winapp2/Canon PRINT
-76a6f9d63ef12b1c winapp2/Canon Print Assistant
+8f3629f53a3e124e winapp2/Canon PRINT
+29f2db0a812fb6bd winapp2/Canon Print Assistant
 d6a66631f7f5c21b winapp2/Canon Zoom Browser
 de0eac58837e81a7 winapp2/Caprine
 af353c4fb89c84c9 winapp2/CefSharp
@@ -1113,7 +1113,7 @@ adfd203a1c738978 winapp2/HP
 6a29b065a48569f9 winapp2/HP Jumpstart
 06f9ebed82f2929b winapp2/HP MediaSmart Photo
 305c2adba3fa3557 winapp2/HP OMEN Gaming Hub
-07df7f3dc988dd9a winapp2/HP Smart
+a6258ed58300da3b winapp2/HP Smart
 2aff07f27fd4298d winapp2/HP Support Assistant
 dc8cce7835612b37 winapp2/HTC Home Apis
 70928dce2544e19f winapp2/Halls of Torment
@@ -1380,7 +1380,7 @@ b8cf7eeb456bc6bb winapp2/Microsoft Edge Web Browsing Session
 6c3c7867d8e1de61 winapp2/Microsoft Expression Web
 8b977a8acf3699e1 winapp2/Microsoft Garage Mouse Without Borders
 02f8af23a71454dd winapp2/Microsoft HTML Help
-573d4c214daf0b6b winapp2/Microsoft Journal
+a6011c7dce2cf1dc winapp2/Microsoft Journal
 b7cda903fb92fa09 winapp2/Microsoft Management Console
 9fb51d3869cff049 winapp2/Microsoft Messaging
 0f02918d213bff06 winapp2/Microsoft Mixed Reality Portal
@@ -1396,7 +1396,7 @@ f1b6f810b25d272e winapp2/Microsoft Orca
 8cf77c9b25ebf993 winapp2/Microsoft Outlook
 032d571bd51e23e8 winapp2/Microsoft Outlook For Windows
 bf41ede69c013484 winapp2/Microsoft PC Manager
-0ed310d7d64fb9d6 winapp2/Microsoft Paint 3D
+79b7d8238ec0ecaf winapp2/Microsoft Paint 3D
 441981f4b4c0cfe8 winapp2/Microsoft People
 ed652f149cd8f92d winapp2/Microsoft Phone Link
 83d867b91b6472c9 winapp2/Microsoft PlayReady
@@ -1431,16 +1431,16 @@ c0b35a2c08a1da2d winapp2/Microsoft PowerToys Shortcut Guide
 e77226af680fbe4a winapp2/Microsoft PowerToys Text Extractor
 63593b0d9894519f winapp2/Microsoft PowerToys Workspaces
 b8f8e7208a0dcb12 winapp2/Microsoft PowerToys ZoomIt
-978a92737be7de55 winapp2/Microsoft Print 3D
+683cd53361884e1a winapp2/Microsoft Print 3D
 e52bec4497319078 winapp2/Microsoft Project 2010
 368861d787618490 winapp2/Microsoft Robocopy GUI
 205b81e3a6ead571 winapp2/Microsoft SQL Server
 bf727bc88ce83ea3 winapp2/Microsoft Solitaire Collection
-190971605b7cfdfe winapp2/Microsoft Sticky Notes
+391741b13e47f9c4 winapp2/Microsoft Sticky Notes
 a79430c7153c6119 winapp2/Microsoft Store
 2070ab61f73e56fb winapp2/Microsoft Support and Recovery Assistant
 9bc7ac6c0cd703f1 winapp2/Microsoft Surface
-e712f33afd3f5929 winapp2/Microsoft Sway
+e755a71f95fcab2c winapp2/Microsoft Sway
 79f5a73e32782e0e winapp2/Microsoft Teams
 3f33c23da03a1a79 winapp2/Microsoft Tips
 d17d2764f661f06a winapp2/Microsoft To Do
@@ -1786,7 +1786,7 @@ b37759047ef4aed7 winapp2/STDU Viewer
 227bd99d40e66043 winapp2/SUPERAntiSpyware
 00d1ef4100410188 winapp2/SageThumbs
 57f1b93d4e717cac winapp2/Samsung Account
-cc861bc6c5402e88 winapp2/Samsung Air Command
+92e3a932a796f8ef winapp2/Samsung Air Command
 af01e40172fd598e winapp2/Samsung Bixby
 eb1d5b08c36dd050 winapp2/Samsung Cloud
 05f8df709687de08 winapp2/Samsung Device Care
@@ -1796,7 +1796,7 @@ eb1d5b08c36dd050 winapp2/Samsung Cloud
 3b902fe1744b0627 winapp2/Samsung Galaxy Book Settings
 51db785126a84718 winapp2/Samsung Galaxy Book Smart Switch
 25dfa37ca363a05b winapp2/Samsung Galaxy Buds
-c62934e1e5a35483 winapp2/Samsung Gallery
+a5df15ad4497cb51 winapp2/Samsung Gallery
 53cfde67fddba99b winapp2/Samsung Internet Autofill Data & Search Engine Preferences
 cf2b67c37e8a7610 winapp2/Samsung Internet Autoplay Preferences
 92660a55f5185573 winapp2/Samsung Internet Bookmark Backups
@@ -1822,8 +1822,8 @@ c9fdcf84963b660c winapp2/Samsung Kies
 1bc2227395930658 winapp2/Samsung Link Sharing
 f23292b2bffb1283 winapp2/Samsung Live Message
 75699fcba1393be5 winapp2/Samsung Magician
-3856c496b1119da7 winapp2/Samsung Notes
-de936899e500c220 winapp2/Samsung PENUP
+04b351dc6552e58d winapp2/Samsung Notes
+f62f17a8a08af5b2 winapp2/Samsung PENUP
 c942999f7a069736 winapp2/Samsung Parental Controls
 cb94582f44a3ef2a winapp2/Samsung Pass
 22b01a01d99d678d winapp2/Samsung Phone
@@ -1831,13 +1831,13 @@ cb94582f44a3ef2a winapp2/Samsung Pass
 1fd27b9a467f41b4 winapp2/Samsung Quick Search
 cef1eb6441445de9 winapp2/Samsung Quick Share
 bb149c3d4fc563e9 winapp2/Samsung Recovery
-532c89c936f3ffe4 winapp2/Samsung Screen Recorder
+19e0d9f0a9869f31 winapp2/Samsung Screen Recorder
 080d8348da143d98 winapp2/Samsung Second Screen
 f63656d188ebeb01 winapp2/Samsung Settings
 9be5fd2cbbe05979 winapp2/Samsung Smart Switch
 1b400b229039389d winapp2/Samsung SmartThings
-e7ec1faea9e2ec4a winapp2/Samsung Studio
-e517384ea1e7f72c winapp2/Samsung Studio Plus
+a4d9b7ecf4c30e98 winapp2/Samsung Studio
+3bac23d0a4eb2ebc winapp2/Samsung Studio Plus
 7192f97f890dfbc0 winapp2/Samsung Update
 52e78830510540a6 winapp2/Sanctum
 aaa8fbcc4d58bdb3 winapp2/Scooter Software Beyond Compare
@@ -1855,7 +1855,7 @@ a1b50ca219a0e97e winapp2/SeaMonkey Web Browsing Cookies
 e2094bd0fc858768 winapp2/Serato DJ
 19ad43affdb40924 winapp2/Serious Sam
 af2a74e761c6680f winapp2/Serviio
-e3d834193dc73cdc winapp2/ShareX
+76a293fcfde401aa winapp2/ShareX
 691a6ce8d0fb25ad winapp2/Shareaza
 493afddfc9b73c70 winapp2/Shift Web Browsing Cookies
 202dc115df97e18f winapp2/Shift Web Browsing Session
@@ -2154,7 +2154,7 @@ e56c2f6de1fbf76d winapp2/Winaero Tweaker
 e9cf3030354f03f5 winapp2/Windows AutoPlay Devices
 20d65fd9fb94ce1a winapp2/Windows CD Burning Queue
 060884c1752ef872 winapp2/Windows Calculator
-f2bcb5aed74cd23c winapp2/Windows Camera
+ea6cca916be2ac00 winapp2/Windows Camera
 71dd2470c9e5e5c1 winapp2/Windows Clock
 ce5a8b23f0b7ada6 winapp2/Windows Cryptographic Services
 c7d0aab55c1a8fb7 winapp2/Windows Device Manager
@@ -2175,7 +2175,7 @@ aa205d38aaccd111 winapp2/Windows Mail
 b366e484046a844e winapp2/Windows Mail and Calendar
 074238c0deff7dc9 winapp2/Windows Media Extensions
 e5d74c45f4d83327 winapp2/Windows Media Player
-3ce0222cd61fe01c winapp2/Windows Notepad
+267973552e81fecc winapp2/Windows Notepad
 00bafd3a991ced58 winapp2/Windows Notifications
 782d1d3e830bf813 winapp2/Windows Package Manager
 02e8f94ca39b0227 winapp2/Windows Photo Gallery
@@ -2191,7 +2191,7 @@ ac5c8ae4c9d96782 winapp2/Windows Program Compatibility Assistant
 aff3ee4ca22bbf90 winapp2/Windows Registry Editor
 1b7fd53966ede21f winapp2/Windows Remote Desktop Saved Connections
 9daf73744f4e78e4 winapp2/Windows Retail Demo
-b1a4b83c3fc45cb0 winapp2/Windows Scan
+ffee8cdd933702f8 winapp2/Windows Scan
 58f0bc3a559bdc3d winapp2/Windows Search
 a70e035f1b5a9561 winapp2/Windows Settings
 c9902adddb386b21 winapp2/Windows Shell
@@ -2205,7 +2205,7 @@ dab1a58b1c37d877 winapp2/Windows Subsystems
 2426472ea8b87f1b winapp2/Windows Taskbar
 83247566a0edf7a2 winapp2/Windows Temporary Files
 52db9a3358a7977b winapp2/Windows Update
-4585779d8829d0b3 winapp2/Windows Voice Recorder
+1fc9ca929cb64b36 winapp2/Windows Voice Recorder
 a401a1d016ab6f2a winapp2/Windows Volume Mixer
 9c77c939e25434d1 winapp2/Windows Widgets
 34be495d7ac99a60 winapp2/Windscribe VPN
