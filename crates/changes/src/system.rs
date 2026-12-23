@@ -453,7 +453,8 @@ pub trait System {
     ) -> SysResult<()>;
 
     /// What the file system says of the entry at this path, from one handle that follows no link;
-    /// `Ok(None)` when missing. It never fetches a file from the cloud. One without a stable
+    /// `Ok(None)` when missing, except in a synced folder, where nothing is looked at and all is
+    /// said to be in the cloud. It never fetches a file from the cloud. One without a stable
     /// identity is [`ErrorKind::Changed`].
     fn look(&self, path: &Path) -> SysResult<Option<OnDisk>>;
 

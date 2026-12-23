@@ -140,6 +140,7 @@ changelog says.
 
 Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issues/5)):
 - 📋 Installer and zips; one build for Windows 7 SP1 to 11 (x64, x86); signed releases; symbols; code signing ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+  - ✅ The version says what it is before the first release: `0.1.0-pre.1` ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The build for Windows 7 SP1 to 11, 64-bit and 32-bit (Rust's Windows 7 targets), and CI's check that Windows 7 SP1 has every function it imports ([#91](https://github.com/anefzaoui/mistercleaner/issues/91))
     - ✅ CI's Windows 7 checks tightened: the debug and test programs' imports too, the windows-link fork read as Cargo reads it, NASM from its pinned file only ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
       - ✅ The list knows the function a test of the restore points' COM uses; the two changes had passed apart, not together
@@ -166,6 +167,9 @@ Phase E, the classic cleaner's features done properly:
     - ✅ The change engine's journal and outcomes for it, against the simulated Windows: one engine for the person's own files and one for the computer's, a file that can't go is left with why and the rest goes on, files are kept for an undo or deleted at once, a stop, and a held file known by its id after a crash
     - ✅ A damaged journal loses nothing without a word: what a power cut leaves at its end is told from damage and saved, each line has a number and a checksum, and it opens on demand from its good lines, with everything still held shown; files held on Windows 7 are known again after an upgrade
     - ✅ A file goes as the preview saw it, or stays: opened alone, compared whole and moved by that one handle; one that a program has open (also when it is only an extra stream of it), that changed in any way, is read-only or is kept in the cloud is left, with why; a folder that holds Documents, Startup or another of the person's own is refused, wherever it really is
+    - ✅ Damage of the journal is told at every start until the person has seen it; a held file that a virus scanner took away blocks no earlier one; and a scanner in the engine's folder makes it "in use", to be tried again, not "unsafe"; the journal is read line by line, so a start needs less memory; and a name that Windows reads as another (`a.tmp.` beside `a.tmp`) never sends its twin away
+    - ✅ A registry key goes as the preview saw it, or stays: everything in it is compared when its backup is saved and again right before it is removed
+    - 🔄 The hard power cut: a program for the test machines that cleans and undoes until its machine is switched off, and one that then looks at every file and the journal
     - ✅ Which files are one database is told before anything is cleaned: an SQLite database with its journals, a LevelDB folder, what a browser keeps for one website, a registry hive with its logs. All of it goes or all stays, and it stays while its browser is open; a Windows (ESE) database stays for now ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
     - 📋 The change engine moves such a set whole or puts it back; until then every database file is refused
     - 📋 A holding folder on each volume, for administrators only: until then nothing on another drive than Windows' can be cleaned, so not a profile that was moved to a second drive either

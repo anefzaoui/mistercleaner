@@ -273,7 +273,7 @@ and journalled with its old value, and can be undone where the table below names
 | Change | Old state kept | Undo |
 |---|---|---|
 | `SetValue`, `DeleteValue` (registry) | the value's raw type and bytes, or "missing"; the keys a write created | exact: the bytes written back, created keys removed again when empty |
-| `DeleteKey` | the whole key, exported (values, subkeys, SDDL) to the holding area, with a hash | exact: imported back |
+| `DeleteKey` | the whole key, exported (values, subkeys, SDDL) to the holding area, with a hash; it goes only if that is still what the preview saw, looked at when it is saved and again right before | exact: imported back |
 | `Remove` (file or folder), `RemoveEmptyFolder` | kind, size, write time; the item itself in the holding area | exact until the holding area is purged: moved back |
 | `Truncate` (empty a file in place) | size, write time; a copy of the content in the holding area | exact until purged: the copy written back into the same file |
 | `ServiceStart` | the start type (delayed included) | exact |
@@ -343,7 +343,8 @@ moves files, a purge deletes them), so a folder any program could write would le
 `System::secure_dir` creates it owned by Administrators with a protected DACL (SYSTEM and
 Administrators only) and refuses one that others can write, or that has a folder others can write,
 or a junction, anywhere between it and `%ProgramData%`; the engine doesn't open then
-(`EngineError::Insecure`). It keeps the folder and its parents open while the engine lives, so none
+(`EngineError::Insecure`). While another program has something in it open, so that this can't be told, it
+doesn't open either, but says so (`EngineError::InUse`: a later try can work). It keeps the folder and its parents open while the engine lives, so none
 can be swapped while it works. The export hash catches damage, not forgery: the DACL does that.
 
 **The journal** (`journal.jsonl`): one record per line, only appended, every write flushed
@@ -361,6 +362,10 @@ that couldn't be locked down (`lock`). Times are milliseconds since 1970. A fiel
 version doesn't know is ignored, so one that changes what may be undone or deleted needs a new
 format.
 
+**Reading it.** Opening reads one line at a time and gives each record to the batches in memory before
+the next: the file and its lines are never in memory whole. Only a repair and `Engine::compact` keep them, as they write
+them again.
+
 **A damaged journal.** Part of a line at the end, without its line end, is what a cut write leaves: it is
 saved in `journal.cut-<n>.txt` and taken off when the journal is opened. Anything else that doesn't
 read, a line missing or there twice is damage, and so are zero bytes, which a power cut can leave in
@@ -371,7 +376,9 @@ line about a change may be lost, each is looked at again: a file found in the ho
 held, whatever the lines say. Nothing is deleted by that, not even what a purge was about to delete.
 A batch whose first line was lost has no account, and what it changed goes back only when the person
 says that it is theirs (`force`), but never an account's own registry (`HKCU`). A held item whose own line was lost is listed by
-`Engine::stray_items`: where it was isn't known any more. `journal::set_aside` still moves a journal
+`Engine::stray_items`: where it was isn't known any more. The repair is a line of the journal itself:
+`Recovery::damage` tells it at every start until the person has seen it (`Engine::damage_seen`), also when
+the app ended right after the repair. `journal::set_aside` still moves a journal
 aside, untouched, so that a new one can start.
 
 `Engine::compact` rewrites the journal (beside it, flushed, then one rename) without the batches
@@ -428,7 +435,8 @@ moves (a program can have only one of those open); it is moved, locked, and its 
 A file whose streams can't be listed or opened stays. A program can also close a file and keep it mapped
 in its memory: one that can write there keeps the file where it is, one that only reads doesn't (it goes
 on reading what it had). A program that opens its file anew for each write, and has it closed at that
-moment, isn't seen; nor is one that has a stream open only for its attributes. A folder
+moment, isn't seen; nor is one that has a stream open only for its attributes, or makes a new stream between
+the list and the move. A folder
 to clean and what a tweak removes are still moved in three steps, each checked against the file id.
 
 Only what is on the holding area's volume is taken: a move there is a
@@ -453,6 +461,9 @@ target. Every file or folder change is checked in the preview and again right be
 untouched, when:
 
 - a part of its path, or of its declared root, is `.` or `..` (never resolved by text);
+- a part of its path ends with a dot or a space: Windows drops them, so `a.tmp.` would send `a.tmp`
+  beside it away. By its `\\?\` path the very file goes (only the preview refuses it: an undo of what an
+  older journal has goes on);
 - a junction, symbolic link or mount point is anywhere on its path, the target included
   (`System::link_on_path`, each part opened without following it);
 - it is, is inside, or holds the engine's folder or a folder given in `Config` (the data folder:

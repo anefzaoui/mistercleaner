@@ -1655,6 +1655,7 @@ impl System for Probe {
         self.sys.reg_key(key)
     }
     fn reg_set_value(&mut self, key: &RegKey, name: &str, value: &RegValue) -> SysResult<()> {
+        self.before("reg_set_value", Path::new(name));
         self.sys.reg_set_value(key, name, value)
     }
     fn reg_delete_value(&mut self, key: &RegKey, name: &str) -> SysResult<()> {
