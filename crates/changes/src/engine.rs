@@ -887,6 +887,12 @@ impl<S: System> Engine<S> {
             batches,
             poisoned: false,
         };
+        if let Some(line) = engine.journal.zeros_at()
+            && engine.held_without_a_line()
+        {
+            return Err(JournalError::Corrupt { line }.into());
+        }
+        engine.journal.take_off_cut()?;
         let mut recovery = engine.recover()?;
         recovery.damage = damage;
         Ok((engine, recovery))
