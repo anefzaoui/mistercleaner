@@ -49,7 +49,8 @@ fn ends_in(path: &str, extension: &str) -> bool {
 
 #[cfg(feature = "native-symbols")]
 fn named(report: &str, pdb: &str) -> Result<String, String> {
-    mcl_crash::kept::name(report, std::path::Path::new(pdb))
+    let homes = mcl_crash::logs::Homes::of_this_account();
+    mcl_crash::kept::read(report.as_ref(), pdb.as_ref(), &homes)
 }
 
 #[cfg(not(feature = "native-symbols"))]
@@ -70,8 +71,7 @@ fn run() -> Result<(), String> {
         let [_, pdb] = args.as_slice() else {
             return Err(format!("{dump}: a report's text is read with one .pdb"));
         };
-        let text = std::fs::read_to_string(dump).map_err(|e| format!("{dump}: {e}"))?;
-        print!("{}", named(&text, pdb)?);
+        print!("{}", named(dump, pdb)?);
         return Ok(());
     }
     let tmp =
