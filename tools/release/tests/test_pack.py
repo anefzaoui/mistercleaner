@@ -35,7 +35,7 @@ What only reads and shows:
 
 What is empty, or only drawn: its buttons do nothing.
 - Registry.
-- Tools: Wiper.
+- Tools: Drive Wiper.
 
 KNOWN LIMITS
 """
@@ -59,7 +59,7 @@ pub const DEBLOAT: &[Page] = &[
 pub const TOOLS: &[Page] = &[
     p("startup", "Startup"),
     p("uninstall", "Uninstall"),
-    p("wiper", "Wiper"),
+    p("wiper", "Drive Wiper"),
 ];
 '''
 
@@ -83,6 +83,7 @@ def works(readme: str, page: str) -> str:
         "Tools: Startup": "Startup,\n  ",
         "Tools: Uninstall": ",\n  Uninstall",
         "Debloat: Apps": "- Debloat: Apps.\n",
+        "Tools: Drive Wiper": "- Tools: Drive Wiper.\n",
     }[page]
     assert readme.count(was) == 1, page
     return readme.replace(was, "").replace("What works:\n", f"What works:\n- {page}.\n")
@@ -229,13 +230,12 @@ class Packing(unittest.TestCase):
             source.write_text(abilities([act]))
             self.stops(act)
             # The read-me is told so, but has no way back in it, or still says "only looks".
-            page = ": ".join(filter(None, pack.PAGE_OF[act] or ()))
+            page = ": ".join(filter(None, pack.PAGE_OF[act]))
             told = README.replace(sentence, "")
-            if page:
-                # Its page is still listed as one that only shows, or is empty.
-                readme.write_text(told.replace(pack.ONLY_LOOKS, "") + pack.UNDO)
-                self.stops(page)
-                told = works(told, page)
+            # Its page is still listed as one that only shows, or is empty.
+            readme.write_text(told.replace(pack.ONLY_LOOKS, "") + pack.UNDO)
+            self.stops(page)
+            told = works(told, page)
             readme.write_text(told.replace(pack.ONLY_LOOKS, ""))
             self.stops("undo")
             readme.write_text(told + pack.UNDO)
@@ -243,11 +243,10 @@ class Packing(unittest.TestCase):
             readme.write_text(told.replace(pack.ONLY_LOOKS, "") + pack.UNDO)
             self.pack().unlink()
             # The app doesn't do it, and the read-me leaves that out, or lists its page as one that works.
-            if page:
-                source.write_text(abilities())
-                readme.write_text(works(README, page))
-                self.stops(page)
-                readme.write_text(told)
+            source.write_text(abilities())
+            readme.write_text(works(README, page))
+            self.stops(page)
+            readme.write_text(told)
             source.write_text(abilities())
             self.stops(act)
             readme.write_text(README)
@@ -267,7 +266,7 @@ class Packing(unittest.TestCase):
     def test_the_page_of_each_act_is_one_of_the_app(self):
         self.assertEqual(pack.PAGE_OF.keys(), pack.NOT_YET.keys())
         nav = (pack.ROOT / pack.NAV).read_text("utf-8")
-        self.assertLessEqual({p for p in pack.PAGE_OF.values() if p}, pack.pages_of(nav))
+        self.assertLessEqual(set(pack.PAGE_OF.values()), pack.pages_of(nav))
 
     def test_a_program_with_the_test_switches_stops_it(self):
         for switch in pack.SWITCHES:
@@ -313,7 +312,7 @@ class Packing(unittest.TestCase):
 
     def test_a_read_me_that_leaves_out_or_invents_a_page_stops_it(self):
         nav, readme = self.root / pack.NAV, self.root / "tools/release/README.txt"
-        nav.write_text(NAV.replace('"Wiper"),', '"Wiper"),\n    p("new", "New Page"),'))
+        nav.write_text(NAV.replace('"Drive Wiper"),', '"Drive Wiper"),\n    p("new", "New Page"),'))
         self.stops("Tools: New Page")
         nav.write_text(NAV)
         readme.write_text(README + "- Tools: Nothing.\n")

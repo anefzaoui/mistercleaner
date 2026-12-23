@@ -57,7 +57,7 @@ PAGE_OF = {
     "SWITCH_STARTUP": ("Tools", "Startup"),
     "UNINSTALL": ("Tools", "Uninstall"),
     "REMOVE_APPS": ("Debloat", "Apps"),
-    "DELETE_FOR_GOOD": None,
+    "DELETE_FOR_GOOD": ("Tools", "Drive Wiper"),
 }
 WORKS = "\nWhat works:\n"
 # As long as all are false; and what the read-me has to have once one isn't.
@@ -153,7 +153,7 @@ def check_acts(readme: str, abilities: str) -> None:
         raise Stop('README.txt has no list "What works:"')
     works = pages_named(readme.split(WORKS)[1].split("\nWhat ")[0])
     for act, page in PAGE_OF.items():
-        if page and can[act] != (page in works):
+        if can[act] != (page in works):
             name = ": ".join(filter(None, page))
             raise Stop(f'README.txt lists {name} under "What works:", or not, against {act} in the app')
 
