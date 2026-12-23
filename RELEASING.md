@@ -72,7 +72,9 @@ a few people can try it, and it differs from a release in all that makes one:
 - it isn't signed, and its read-me says so and what Windows shows because of it;
 - it gets no tag and no release on GitHub, and the update check never offers it.
 
-Its read-me also says what was tested and what wasn't. Where a test version is offered, and to whom,
+Its read-me (`tools/release/README.txt`) also says what works, what doesn't yet, what was tested and
+what wasn't: it is read again beside the app for every copy, and its open `{places}` are filled from
+the tests of that day; the script makes no zip while one is open. Where a test version is offered, and to whom,
 is the maintainer's decision each time.
 
 ## Opening the next cycle
