@@ -148,6 +148,25 @@ fn a_file_with_only_an_extra_stream_open_is_left() {
     }
 }
 
+/// The mark Windows puts on a downloaded file is a stream too, which nobody has open.
+#[test]
+fn a_file_marked_as_downloaded_goes_and_comes_back_with_its_mark() {
+    let w = world(&["a.tmp"]);
+    let mark = PathBuf::from(format!(
+        "{}:Zone.Identifier",
+        w.work().join("a.tmp").display()
+    ));
+    std::fs::write(&mark, b"[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+    let mut engine = open(&w);
+    assert_eq!(run(&w, &mut engine, &["a.tmp"]).done, vec![1]);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(
+        std::fs::read(&mark).unwrap(),
+        b"[ZoneTransfer]\r\nZoneId=3\r\n"
+    );
+}
+
 /// Windows lets a loaded library be opened to be deleted, and renamed: only asking to write it
 /// too shows that it runs.
 #[test]
