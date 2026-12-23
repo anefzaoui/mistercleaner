@@ -65,7 +65,6 @@ struct Sizes {
 }
 
 /// The page's facts.
-#[derive(Default)]
 pub struct Facts {
     source: Source,
     list: Once<Result<Apps, NoList>>,
@@ -74,6 +73,22 @@ pub struct Facts {
     measured: Option<Arc<Result<Apps, NoList>>>,
     measuring: Arc<AtomicU64>,
     drawn: Option<Instant>,
+    /// Not drawn for this long: the next time is a new visit ([`VISIT_ENDS`]).
+    visit_ends: Duration,
+}
+
+impl Default for Facts {
+    fn default() -> Self {
+        Facts {
+            source: Source::default(),
+            list: Once::default(),
+            sizes: Arc::default(),
+            measured: None,
+            measuring: Arc::default(),
+            drawn: None,
+            visit_ends: VISIT_ENDS,
+        }
+    }
 }
 
 /// The list as the page takes it.
@@ -91,13 +106,15 @@ impl Facts {
     pub fn from(source: Source) -> Facts {
         Facts {
             source,
+            // No visit ends by itself in a test, however long the machine stops for.
+            visit_ends: Duration::MAX,
             ..Facts::default()
         }
     }
 
     /// The page is drawn now: reads what isn't read yet on this visit, and says what is.
     pub fn now(&mut self, ctx: &egui::Context) -> Now {
-        if self.drawn.is_some_and(|t| t.elapsed() > VISIT_ENDS) {
+        if self.drawn.is_some_and(|t| t.elapsed() > self.visit_ends) {
             self.list.forget(LIST_LIMIT);
         }
         self.drawn = Some(Instant::now());
@@ -352,7 +369,11 @@ mod tests {
             unreachable!()
         };
         assert!(Arc::ptr_eq(&first, &same));
-        f.drawn = Instant::now().checked_sub(VISIT_ENDS * 2);
+        // The page wasn't drawn for longer than a visit lasts; one frame begins the new one.
+        f.visit_ends = Duration::ZERO;
+        std::thread::sleep(Duration::from_millis(1));
+        f.now(&egui::Context::default());
+        f.visit_ends = Duration::MAX;
         let again = until(&mut f, "read again", is);
         assert!(matches!(again, Now::Apps(l) if !Arc::ptr_eq(&first, &l)));
     }
