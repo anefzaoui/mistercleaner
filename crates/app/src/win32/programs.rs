@@ -682,4 +682,31 @@ mod tests {
         println!("UNREAD\t{:?}", listed.unread);
         println!("TOOK\t{} ms", began.elapsed().as_millis());
     }
+
+    /// In a test machine: what the Uninstall page lists there, as [`what_starts_here`] does.
+    #[test]
+    #[ignore = "prints what is installed on this PC: in a test machine only"]
+    fn what_is_installed_here() {
+        use crate::tools::uninstall::{icon, programs};
+        assert_eq!(
+            std::env::var("MCL_TEST_MACHINE").as_deref(),
+            Ok("1"),
+            "only in a test machine"
+        );
+        let began = std::time::Instant::now();
+        let listed = programs(&ThisPc);
+        for p in &listed.programs {
+            println!(
+                "ROW\t{}\t{}\t{}\t{}\t{}\t{:?}",
+                p.name,
+                p.publisher.as_deref().unwrap_or_default(),
+                p.version.as_deref().unwrap_or_default(),
+                p.installed.map(|d| d.to_string()).unwrap_or_default(),
+                p.size.unwrap_or_default(),
+                icon(p, &ThisPc).files.first()
+            );
+        }
+        println!("UNREAD\t{:?}\t{:?}", listed.unread, listed.cut);
+        println!("TOOK\t{} ms", began.elapsed().as_millis());
+    }
 }
