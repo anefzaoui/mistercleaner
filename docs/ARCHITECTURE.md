@@ -188,7 +188,8 @@ minidump of every thread from outside (`client.rs`, `monitor.rs`), of the app's 
 two meet on 127.0.0.1 (`loopback.rs`): the app hands the monitor a random key over the monitor's
 standard input, the monitor says its port over its standard output (both pipes only the two
 hold), and each connection proves both sides with that key before anything else is said. The
-standard input also tells the monitor the app has ended: Windows closes it however the app ends.
+standard input carries nothing else but the session's end (below), and it also tells the monitor the app
+has ended: Windows closes it however the app ends.
 The monitor's standard error is always the null device: it never inherits the app's, which can be
 no open handle (in a windowed program started from a command prompt on Windows 7), and then the
 monitor wouldn't start.
@@ -198,7 +199,11 @@ read a word from it (what it sent can be lost with it): the monitor makes that r
 app's process has been gone for 8 s, with the versions it knows itself and the log as it is then. A
 Mister Cleaner started again within those seconds isn't offered that report yet, and its own lines
 can be in it. Windows ending the session is told to the monitor first of all, also when it is
-connected only after that. The monitor holds the app's process open once it has read the
+connected only after that. The window waits for its answer 1 s at most then (`AT_SESSION_END`), and not
+again for a monitor that didn't answer: Windows gives a program about five seconds in all. The word also
+goes over the monitor's standard input (`protocol.rs` `pipe`). What was sent over the connection is lost
+when Windows ends the app before the monitor has read it, but a pipe keeps it, so a monitor that hears it
+late still makes no report. The monitor holds the app's process open once it has read the
 key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
 so it is the app whatever the clock says), so its id names no other process until the monitor
 ends; a dump is tried again only while the app's connection is open, and a report whose dump
