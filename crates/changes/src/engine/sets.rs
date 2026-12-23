@@ -723,9 +723,8 @@ impl<S: System> Engine<S> {
             let guard = self.guard(&exclusions);
             match self.make_whole(batch, set, &guard) {
                 Ok(()) => {}
-                Err(Some(why)) => {
-                    tracing::error!(batch, set, %why, "set stays in two halves");
-                }
+                // The reason names a file, so the log doesn't have it: the undo tells the person.
+                Err(Some(_)) => tracing::error!(batch, set, "set stays in two halves"),
                 Err(None) => return Ok(false),
             }
         }
