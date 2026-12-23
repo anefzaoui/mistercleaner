@@ -1393,6 +1393,28 @@ fn reg_open(view: mcl_sysinfo::os::View, key: &str, access: u32) -> Option<RegKe
     (r == 0).then_some(RegKeyHandle(h))
 }
 
+/// Whether a key in a registry view is there and has no such value; false when that can't be told.
+fn reg_missing(view: mcl_sysinfo::os::View, key: &str, value: &str) -> bool {
+    use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows_sys::Win32::System::Registry::{KEY_QUERY_VALUE, RegQueryValueExW};
+    let Some(h) = reg_open(view, key, KEY_QUERY_VALUE) else {
+        return false;
+    };
+    let name = wide(value);
+    // SAFETY: an open key and a NUL-terminated name; nothing is written.
+    let r = unsafe {
+        RegQueryValueExW(
+            h.0,
+            name.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    r == ERROR_FILE_NOT_FOUND
+}
+
 /// A value of a key in a registry view: text, a list of texts, a number or bytes (64 KB at
 /// most).
 fn reg_in(
@@ -2962,24 +2984,41 @@ pub fn is_elevated() -> Option<bool> {
 /// False when Windows doesn't say.
 pub(crate) fn admin_without_split_token() -> bool {
     const POLICIES: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
-    let number = |name| match reg_in(mcl_sysinfo::os::View::Native, POLICIES, name) {
-        Some(mcl_sysinfo::cpu::RegValue::Dword(n)) => Some(n),
-        _ => None,
-    };
-    let uac = Uac {
-        on: number("EnableLUA"),
-        splits_builtin: number("FilterAdministratorToken"),
-    };
+    const SPLITS: &str = "FilterAdministratorToken";
+    let native = mcl_sysinfo::os::View::Native;
+    let read = |name| reg_in(native, POLICIES, name);
+    let uac = Uac::from(
+        read("EnableLUA"),
+        read(SPLITS),
+        reg_missing(native, POLICIES, SPLITS),
+    );
     all_are_admins(one_token(), uac, user_sid().as_deref())
 }
 
-/// What is set for UAC on this computer, for everyone; None: not set, or it can't be read.
-#[derive(Clone, Copy, Debug)]
+/// What is set for UAC on this computer, for everyone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Uac {
-    /// `EnableLUA`: 0 when UAC is off.
-    on: Option<u32>,
-    /// `FilterAdministratorToken`: 1 when the built-in Administrator gets a split token too.
-    splits_builtin: Option<u32>,
+    /// UAC is off (`EnableLUA` is 0).
+    off: bool,
+    /// The built-in Administrator gets a split token too (`FilterAdministratorToken`).
+    splits_builtin: bool,
+}
+
+impl Uac {
+    /// From the two values as they were read (None: not there, or it can't be read). What isn't known
+    /// counts as the stricter: only a 0 turns UAC off, and only a 0, or a value that is known to be
+    /// missing (`none`), leaves the built-in Administrator unsplit, as Windows does by default.
+    fn from(
+        lua: Option<mcl_sysinfo::cpu::RegValue>,
+        splits: Option<mcl_sysinfo::cpu::RegValue>,
+        none: bool,
+    ) -> Uac {
+        use mcl_sysinfo::cpu::RegValue::Dword;
+        Uac {
+            off: lua == Some(Dword(0)),
+            splits_builtin: !(splits == Some(Dword(0)) || splits.is_none() && none),
+        }
+    }
 }
 
 /// [`admin_without_split_token`], from what Windows says of this process (`one_token`), of UAC and of
@@ -2989,7 +3028,7 @@ struct Uac {
 /// doesn't split unless it is told to.
 fn all_are_admins(one_token: bool, uac: Uac, sid: Option<&str>) -> bool {
     let builtin = sid.is_some_and(|s| s.starts_with("S-1-5-21-") && s.ends_with("-500"));
-    one_token && (uac.on == Some(0) || builtin && uac.splits_builtin != Some(1))
+    one_token && (uac.off || builtin && !uac.splits_builtin)
 }
 
 /// Whether this process is elevated by a token that has no unelevated half
@@ -8218,31 +8257,58 @@ pub(crate) mod tests {
     /// whole computer has to say so.
     #[test]
     fn one_token_alone_is_not_the_whole_account() {
-        let uac = |on, splits_builtin| Uac { on, splits_builtin };
-        let (on, off) = (uac(Some(1), Some(0)), uac(Some(0), None));
+        let uac = |off, splits_builtin| Uac {
+            off,
+            splits_builtin,
+        };
+        let (on, off) = (uac(false, false), uac(true, true));
         let person = Some("S-1-5-21-1-2-3-1001");
         let builtin = Some("S-1-5-21-1-2-3-500");
         // UAC is off, or it is the built-in Administrator.
         assert!(all_are_admins(true, off, person));
         assert!(all_are_admins(true, on, builtin));
-        assert!(all_are_admins(true, uac(None, None), builtin));
         // Elevated with one token, and the account's other programs have fewer rights.
         assert!(!all_are_admins(true, on, person));
-        assert!(
-            !all_are_admins(true, uac(None, None), person),
-            "UAC's default is on"
-        );
         assert!(!all_are_admins(true, on, Some("S-1-5-21-1-2-3-1500")));
         assert!(!all_are_admins(true, on, Some("S-1-5-32-500")));
         assert!(!all_are_admins(true, on, Some("S-1-5-18")));
         assert!(!all_are_admins(true, on, None));
         // The built-in Administrator's programs are split too when Windows is set so.
-        assert!(!all_are_admins(true, uac(Some(1), Some(1)), builtin));
+        assert!(!all_are_admins(true, uac(false, true), builtin));
         // A split token, or not elevated.
         for uac in [on, off] {
             assert!(!all_are_admins(false, uac, person));
             assert!(!all_are_admins(false, uac, builtin));
         }
+    }
+
+    /// What isn't known of UAC counts as the stricter: on, and the built-in Administrator split. Only
+    /// a value that is missing for sure is Windows' default for the second one.
+    #[test]
+    fn what_is_not_known_of_uac_counts_as_the_stricter() {
+        use mcl_sysinfo::cpu::RegValue::{Dword, Qword, Str};
+        let off = |lua| Uac::from(lua, None, true).off;
+        assert!(off(Some(Dword(0))));
+        for lua in [Some(Dword(1)), Some(Dword(2)), Some(Str("0".into())), None] {
+            assert!(!off(lua.clone()), "{lua:?}");
+        }
+        let splits = |value, none| Uac::from(None, value, none).splits_builtin;
+        assert!(!splits(Some(Dword(0)), false));
+        assert!(!splits(None, true));
+        assert!(splits(None, false), "it can't be read");
+        for value in [Dword(1), Dword(2), Qword(0), Str("0".into())] {
+            assert!(splits(Some(value.clone()), false), "{value:?}");
+        }
+        // And Windows' own answers: a value that is there, one that isn't, a key that isn't.
+        let native = mcl_sysinfo::os::View::Native;
+        let key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        assert!(!reg_missing(native, key, "SystemRoot"));
+        assert!(reg_missing(native, key, "Mister Cleaner has no such value"));
+        assert!(!reg_missing(
+            native,
+            r"SOFTWARE\Mister Cleaner has no such key",
+            "x"
+        ));
     }
 
     /// Whose link is an administrator's (#83, found in the review of #96): one the Administrators,
