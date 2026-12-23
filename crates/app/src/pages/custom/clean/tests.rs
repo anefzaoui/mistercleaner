@@ -314,6 +314,16 @@ fn only_cleans_that_keep_files_can_be_undone() {
     assert_eq!(h.st.clean.view, View::Analyze);
 }
 
+/// What can be done with a selected clean is there as buttons, not only in the menu.
+#[test]
+fn a_selected_clean_has_its_buttons() {
+    let h = Harness::at(State::Selected);
+    for name in ["Back", "Undo", "Delete for good now"] {
+        assert!(h.button(name).is_some(), "{name}");
+    }
+    h.says("This frees about 96 MB.");
+}
+
 /// Of a clean that was partly undone, only what is still kept can be deleted, and only that much
 /// is freed.
 #[test]

@@ -131,7 +131,7 @@ impl Clean {
     pub(super) fn show_state(&mut self, state: crate::cleaning::clean::demo::State) {
         use crate::cleaning::clean::demo::State as S;
         self.hear();
-        if state != S::Past {
+        if !matches!(state, S::Past | S::Selected) {
             self.look(Vec::new());
             self.hear();
         }
@@ -159,6 +159,12 @@ impl Clean {
         let last = self.last.as_ref().and_then(|c| c.clean);
         match (state, last) {
             (S::Past, _) => self.act(Act::Past),
+            (S::Selected, _) => {
+                self.act(Act::Past);
+                if let Some(p) = self.past.first() {
+                    self.past_table.list.sel.set(p.clean as usize);
+                }
+            }
             (S::Files, _) => self.act(Act::Files(Of::Item(0), "System - Temporary Files".into())),
             (S::DeleteKept, Some(n)) => self.act(Act::AskDelete(vec![n])),
             (S::PuttingBack | S::PutBack | S::Cut, Some(n)) => self.act(Act::Undo(vec![n])),
