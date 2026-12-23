@@ -150,7 +150,9 @@ The hold on the program's own file (`win32/own.rs`) has the limit at each helper
 that stays held is a file not held. The log names the steps cut short. What a file that couldn't be read means stays the same: options
 are never taken for none, and nothing is saved over them in that run (the bar says so); without the
 list of reports already shown, none is offered (one that can be read and not written: its reports are
-offered again at the next start). **A new file step before the window goes in `within`
+offered again at the next start). One case is outside this limit: a copy of the program that has never
+run, its file held from before its first start. Windows then didn't get as far as our first line until the
+lock was let go (measured twice, 75 s; why isn't proven), so nothing of ours can end that wait. **A new file step before the window goes in `within`
 too.**
 
 ## One running copy
