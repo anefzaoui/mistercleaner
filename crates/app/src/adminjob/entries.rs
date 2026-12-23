@@ -23,29 +23,40 @@ fn numbered(place: Place) -> Option<Numbered> {
     }
 }
 
+/// The entry, or its record, couldn't be read: it may be any of those asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unread;
+
 /// What `entry` is known by. None when it can't be told whole from every other: its name is no
-/// valid text or another's too, or it, or its record, is too long or can't be read. No job can be
-/// asked for it then.
-pub fn known_by(pc: &dyn Reader, entry: &Exact) -> Option<Fingerprint> {
-    let place = numbered(entry.place)?;
-    if !entry.alone || entry.text().is_none() {
-        return None;
+/// valid text, another's too or one Windows takes for another file's, it is no plain file, or it, or
+/// its record, is too long. No job can be asked for it then. [`Unread`] is never the same as none.
+pub fn known_by(pc: &dyn Reader, entry: &Exact) -> Result<Option<Fingerprint>, Unread> {
+    let Some(place) = numbered(entry.place) else {
+        return Ok(None);
+    };
+    if !entry.alone || entry.misread() || entry.text().is_none() {
+        return Ok(None);
     }
-    let record = match record(pc, entry).ok()? {
+    let bytes;
+    let starts = match &entry.holds {
+        Holds::Value(Stored::Whole { kind, data }) => Starts::Value { kind: *kind, data },
+        Holds::Value(Stored::TooLong) => return Ok(None),
+        Holds::File(_) => match contents(pc, entry) {
+            Contents::Whole(read) => {
+                bytes = read;
+                Starts::File(&bytes)
+            }
+            Contents::TooLong | Contents::NoFile => return Ok(None),
+            Contents::Unread => return Err(Unread),
+        },
+    };
+    let record = match record(pc, entry).map_err(|_| Unread)? {
         Some(Stored::Whole { kind, data }) => Some((kind, data)),
-        Some(Stored::TooLong) => return None,
+        Some(Stored::TooLong) => return Ok(None),
         None => None,
     };
     let record = record.as_ref().map(|(kind, data)| (*kind, data.as_slice()));
-    let of = |starts| Some(fingerprint(place, &entry.name, starts, record));
-    match &entry.holds {
-        Holds::Value(Stored::Whole { kind, data }) => of(Starts::Value { kind: *kind, data }),
-        Holds::Value(Stored::TooLong) => None,
-        Holds::File(_) => match contents(pc, entry) {
-            Contents::Whole(bytes) => of(Starts::File(&bytes)),
-            Contents::TooLong | Contents::NoFile | Contents::Unread => None,
-        },
-    }
+    Ok(Some(fingerprint(place, &entry.name, starts, record)))
 }
 
 /// The entries a job means.
@@ -55,19 +66,22 @@ pub struct Meant {
     pub entries: Vec<Exact>,
     /// How many asked for fit nothing.
     pub missing: usize,
-    /// A place couldn't be read, or not whole: a missing one may be there.
+    /// A place or an entry couldn't be read, or a place not whole: a missing one may be there.
     pub unsure: bool,
 }
 
 /// The entries of `asked` as they are now.
 pub fn meant(pc: &dyn Reader, asked: &[Fingerprint]) -> Meant {
     let found = whole_computers(pc);
-    let unsure = !found.unread.is_empty() || !found.cut.is_empty();
-    let known: Vec<(Fingerprint, Exact)> = found
-        .entries
-        .into_iter()
-        .filter_map(|e| Some((known_by(pc, &e)?, e)))
-        .collect();
+    let mut unsure = !found.unread.is_empty() || !found.cut.is_empty();
+    let mut known: Vec<(Fingerprint, Exact)> = Vec::new();
+    for entry in found.entries {
+        match known_by(pc, &entry) {
+            Ok(Some(by)) => known.push((by, entry)),
+            Ok(None) => {}
+            Err(Unread) => unsure = true,
+        }
+    }
     let entries: Vec<Exact> = asked
         .iter()
         .filter_map(|a| known.iter().find(|(k, _)| k == a))

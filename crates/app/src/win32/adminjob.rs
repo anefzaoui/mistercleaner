@@ -86,7 +86,7 @@ pub fn try_out(args: &[String]) -> ExitCode {
     let there = whole_computers(&ThisPc).entries;
     let mut entries: Vec<Fingerprint> = there
         .iter()
-        .filter_map(|e| known_by(&ThisPc, e))
+        .filter_map(|e| known_by(&ThisPc, e).ok().flatten())
         .take(count(2))
         .collect();
     println!(

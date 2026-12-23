@@ -23,9 +23,14 @@ fn bytes(data: &[u8]) -> Stored {
 }
 
 /// What each entry of the whole computer is known by.
-fn known(pc: &FakePc) -> Vec<Option<Fingerprint>> {
+fn read(pc: &FakePc) -> Vec<Result<Option<Fingerprint>, Unread>> {
     let found = whole_computers(pc);
     found.entries.iter().map(|e| known_by(pc, e)).collect()
+}
+
+/// The same, on a PC where each can be read.
+fn known(pc: &FakePc) -> Vec<Option<Fingerprint>> {
+    read(pc).into_iter().map(Result::unwrap).collect()
 }
 
 /// The one entry's.
@@ -93,11 +98,8 @@ fn what_isnt_known_whole_is_known_by_nothing() {
             "its record too long",
             machine(&a, bytes(b"a")).raw(Hive::Machine, &run, &a, Stored::TooLong),
         ),
-        (
-            "its record unread",
-            machine(&a, bytes(b"a")).refuse(Hive::Machine, &run),
-        ),
-        ("a file that can't be read", pc().file(r"C:\Start\a.lnk")),
+        ("a folder", pc().dir(r"C:\Start\a")),
+        ("a link", pc().link(r"C:\Start\a.lnk", r"C:\b.lnk")),
         (
             "a file too long",
             pc().holding(
@@ -133,7 +135,7 @@ fn a_place_no_job_is_for_is_known_by_nothing() {
     for place in places {
         let held = in_key(&pc, place).unwrap().entries;
         assert_eq!(held.len(), 1);
-        assert_eq!(known_by(&pc, &held[0]), None, "{place:?}");
+        assert_eq!(known_by(&pc, &held[0]), Ok(None), "{place:?}");
     }
     assert!(whole_computers(&pc).entries.is_empty());
 }
@@ -177,4 +179,86 @@ fn a_place_not_read_is_said() {
         pc.text(Hive::Machine32, RUN, &format!("{i}"), "x.exe")
     });
     assert!(meant(&full, &seen).unsure);
+}
+
+/// An entry that couldn't be read is never "gone": it may be the missing one.
+#[test]
+fn an_entry_not_read_is_said() {
+    let link = r"C:\Start\a.lnk";
+    let value = || pc().text(Hive::Machine, RUN, "A", "a.exe");
+    let file = || pc().holding(link, b"a".to_vec());
+    let cases = [
+        (
+            "a value's record",
+            value(),
+            value().refuse(Hive::Machine, &record_of("Run")),
+        ),
+        (
+            "a file's record",
+            file(),
+            file().refuse(Hive::Machine, &record_of("StartupFolder")),
+        ),
+        ("a file", file(), pc().file(link)),
+        ("what is there", file(), pc().denied(link)),
+        ("a file kept online", file(), pc().online(link)),
+    ];
+    for (why, seen, now) in cases {
+        let asked = [one(&seen).unwrap()];
+        assert_eq!(read(&now), [Err(Unread)], "{why}");
+        let m = meant(&now, &asked);
+        assert_eq!(
+            (m.entries.len(), m.missing, m.unsure),
+            (0, 1, true),
+            "{why}"
+        );
+        // One that is found is found, whatever else wasn't read.
+        let other = || pc().text(Hive::Machine32, RUN, "C", "c.exe");
+        let both = now.text(Hive::Machine32, RUN, "C", "c.exe");
+        let m = meant(&both, &[one(&other()).unwrap()]);
+        assert_eq!((m.entries.len(), m.missing), (1, 0), "{why}");
+    }
+}
+
+/// What is no plain file was never an entry a job is for, so it leaves no doubt.
+#[test]
+fn what_is_no_file_leaves_no_doubt() {
+    let seen = [one(&pc().holding(r"C:\Start\a.lnk", b"a".to_vec())).unwrap()];
+    let others = pc()
+        .dir(r"C:\Start\Tools")
+        .link(r"C:\Start\b.lnk", r"C:\b.lnk");
+    let m = meant(&others, &seen);
+    assert_eq!((m.entries.len(), m.missing, m.unsure), (0, 1, false));
+}
+
+/// Windows opens another file for such a name: no job can be asked for it, by either file's
+/// content, and nothing opens it. The other file is its own entry all the same.
+#[test]
+fn a_file_windows_takes_for_another_is_known_by_nothing() {
+    let alone = one(&pc().holding(r"C:\Start\a.lnk", b"a".to_vec())).unwrap();
+    for name in ["a.lnk.", "a.lnk ", "a.lnk. .", "nul", "com1.lnk"] {
+        let there = pc()
+            .holding(r"C:\Start\a.lnk", b"a".to_vec())
+            .holding(&format!(r"C:\Start\{name}"), b"b".to_vec());
+        let found = whole_computers(&there);
+        assert_eq!(found.entries.len(), 2, "{name:?}");
+        for e in &found.entries {
+            let want = (e.name == units("a.lnk")).then_some(alone);
+            assert_eq!(known_by(&there, e), Ok(want), "{name:?}: {e:?}");
+        }
+        assert!(
+            there.opened().iter().all(|p| p.ends_with("a.lnk")),
+            "{name:?}: {:?}",
+            there.opened()
+        );
+        // With the ordinary one gone, the odd one isn't taken for it, and leaves no doubt.
+        let odd = pc().holding(&format!(r"C:\Start\{name}"), b"a".to_vec());
+        let m = meant(&odd, &[alone]);
+        assert_eq!(
+            (m.entries.len(), m.missing, m.unsure),
+            (0, 1, false),
+            "{name:?}"
+        );
+    }
+    // A value's name is only a name.
+    assert!(one(&pc().text(Hive::Machine, RUN, "A.", "a.exe")).is_some());
 }
