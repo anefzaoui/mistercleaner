@@ -102,6 +102,7 @@ impl Clean {
         };
         match state {
             S::Past => {}
+            S::Selected => self.past_table.list.sel.set(newest as usize),
             S::Files => self.act(Act::Files(newest, words::moment(self.past[0].at))),
             S::DeleteKept => self.act(Act::AskDelete(vec![newest])),
             S::PuttingBack | S::PutBack | S::Cut => self.act(Act::Undo(vec![newest])),
