@@ -99,6 +99,25 @@ fn a_new_scan_doesnt_wait_for_the_last_ones_thread() {
     assert_eq!(scan.issues.len(), 1);
 }
 
+/// Tests run side by side, each with scans of its own: more at once than the app allows itself.
+#[test]
+fn the_scans_of_other_tests_take_no_place() {
+    let scans = [(); 8].map(|()| {
+        let mut scan = Scan::default();
+        let (go, wait_for) = std::sync::mpsc::channel::<()>();
+        scan.start(Box::new(demo::pc()), vec![Check::Startup], move || {
+            let _ = wait_for.recv();
+        });
+        (scan, go)
+    });
+    for (mut scan, go) in scans {
+        assert_eq!(scan.stand, Stand::Scanning);
+        drop(go);
+        wait(&mut scan);
+        assert_eq!(scan.issues.len(), 1);
+    }
+}
+
 #[test]
 fn a_scan_that_breaks_is_a_failure() {
     let mut scan = Scan::default();
