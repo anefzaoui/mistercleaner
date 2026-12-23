@@ -96,6 +96,7 @@ struct Run {
     /// The files of the crashes folder, by name.
     files: Vec<String>,
     /// The dump, when there is one.
+    #[cfg(feature = "native-symbols")]
     dump: Option<Vec<u8>>,
 }
 
@@ -205,6 +206,7 @@ fn left_in(crashes: &Path, done: impl FnOnce()) -> Run {
         .collect();
     files.sort();
     Run {
+        #[cfg(feature = "native-symbols")]
         dump: std::fs::read(report.with_extension("dmp")).ok(),
         text: std::fs::read_to_string(report).unwrap(),
         files,
