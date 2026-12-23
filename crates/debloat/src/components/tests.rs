@@ -1,0 +1,301 @@
+use super::*;
+
+fn feature(name: &str, state: i64) -> Feature {
+    Feature {
+        name: name.into(),
+        caption: Some(format!("{name} shown")),
+        state: Some(state),
+    }
+}
+
+fn package(name: &str, state: u32) -> Package {
+    Package {
+        name: format!("{name}~31bf3856ad364e35~amd64~~10.0.1.1"),
+        state: Some(state),
+    }
+}
+
+fn found(build: u32, features: Vec<Feature>, packages: Vec<Package>) -> Components {
+    Components::new(Found {
+        build,
+        features: Ok(features),
+        packages: Ok(packages),
+    })
+}
+
+fn item<'a>(c: &'a Components, id: &str) -> &'a Item {
+    let mut fit = c.items.iter().filter(|i| i.id == id);
+    let one = fit.next().unwrap_or_else(|| panic!("{id} isn't listed"));
+    assert!(fit.next().is_none(), "{id} is listed twice");
+    one
+}
+
+const WIN10: u32 = 19045;
+const WIN11: u32 = 26100;
+
+#[test]
+fn a_features_state_is_what_windows_says_and_never_off_by_default() {
+    assert_eq!(State::of_feature(Some(1)), State::On);
+    assert_eq!(State::of_feature(Some(2)), State::Off);
+    assert_eq!(State::of_feature(Some(3)), State::Removed);
+    for other in [Some(4), Some(0), Some(5), Some(-1), None] {
+        assert_eq!(State::of_feature(other), State::NotKnown, "{other:?}");
+    }
+}
+
+#[test]
+fn a_packages_state_follows_microsofts_chart() {
+    let one = |s: u32| State::of_packages(&[Some(s)]);
+    assert_eq!(one(0x70), State::On);
+    assert_eq!(one(0x80), State::On);
+    assert_eq!(one(0x60), State::OnAfterRestart);
+    assert_eq!(one(0x65), State::Partly);
+    assert_eq!(one(0x05), State::OffAfterRestart);
+    assert_eq!(one(0x40), State::Off);
+    assert_eq!(one(0), State::NotAdded);
+    // On its way, two meanings, or none.
+    for s in [0x10, 0x20, 0x30, 0x50, 0x71, u32::MAX] {
+        assert_eq!(one(s), State::NotKnown, "{s:#x}");
+    }
+    assert_eq!(State::of_packages(&[]), State::NotAdded);
+    assert_eq!(State::of_packages(&[None]), State::NotKnown);
+}
+
+/// An update leaves the version before it beside the new one.
+#[test]
+fn several_versions_of_a_package_make_one_state() {
+    let of = |s: &[Option<u32>]| State::of_packages(s);
+    assert_eq!(of(&[Some(0x50), Some(0x70)]), State::On);
+    assert_eq!(of(&[Some(0x05), Some(0x70)]), State::On);
+    assert_eq!(of(&[Some(0x40), Some(0x60)]), State::OnAfterRestart);
+    assert_eq!(of(&[Some(0x40), Some(0)]), State::Off);
+    // One that couldn't be read may be the one that is on.
+    assert_eq!(of(&[Some(0x40), None]), State::NotKnown);
+    assert_eq!(of(&[None, Some(0x70)]), State::On);
+}
+
+#[test]
+fn a_package_belongs_to_a_capability_by_its_whole_name() {
+    let system = "Microsoft-Windows-Notepad-System-FoD-Package";
+    assert!(wanted(&package(system, 0).name));
+    assert!(wanted(&package(&system.to_uppercase(), 0).name));
+    assert!(!wanted("Microsoft-Windows-Notepad"));
+    assert!(!wanted("X-OpenSSH-Client-Package~a"));
+    assert!(!wanted("Package_for_KB5000001~31bf3856ad364e35~amd64~~1.0"));
+    assert!(!wanted(""));
+    assert!(!wanted("-~31bf3856ad364e35"));
+    // Windows 11 has the system's one; the older isn't for it.
+    let c = found(WIN11, vec![], vec![package(system, 0x70)]);
+    assert_eq!(
+        item(&c, "Microsoft.Windows.Notepad.System").state,
+        State::On
+    );
+    assert_eq!(item(&c, "Microsoft.Windows.Notepad").state, State::NotHere);
+}
+
+#[test]
+fn features_are_grouped_and_an_unknown_one_keeps_windows_name() {
+    let c = found(
+        WIN11,
+        vec![
+            feature("TelnetClient", 2),
+            feature("smb1protocol-client", 3),
+            feature("Printing-Something-New", 1),
+            feature("Microsoft-Hyper-V-All", 1),
+            feature("Brand-New-Feature", 1),
+            Feature {
+                name: "No-Caption".into(),
+                caption: Some("  ".into()),
+                state: None,
+            },
+        ],
+        vec![],
+    );
+    let group = |id: &str| item(&c, id).group;
+    assert_eq!(group("TelnetClient"), Group::Optional);
+    assert_eq!(group("smb1protocol-client"), Group::Old);
+    assert_eq!(group("Printing-Something-New"), Group::Print);
+    assert_eq!(group("Microsoft-Hyper-V-All"), Group::Virtual);
+    assert_eq!(group("Brand-New-Feature"), Group::Other);
+    assert_eq!(item(&c, "TelnetClient").name, "TelnetClient shown");
+    assert!(item(&c, "TelnetClient").what.is_some());
+    assert_eq!(item(&c, "Printing-Something-New").what, None);
+    let bare = item(&c, "No-Caption");
+    assert_eq!(
+        (bare.name.as_str(), bare.state),
+        ("No-Caption", State::NotKnown)
+    );
+}
+
+#[test]
+fn a_feature_windows_gives_twice_or_without_a_name_is_not_a_row_more() {
+    let c = found(
+        7601,
+        vec![feature("TFTP", 1), feature("TFTP", 1), feature(" ", 1)],
+        vec![],
+    );
+    assert_eq!(c.items.len(), 1);
+}
+
+#[test]
+fn before_windows_10_there_are_no_capabilities() {
+    for build in [7601, 9600] {
+        let c = Components::new(Found {
+            build,
+            features: Ok(vec![feature("TelnetClient", 2)]),
+            packages: Err(Why::Missing),
+        });
+        assert!(c.items.iter().all(|i| i.kind == Kind::Feature));
+        // Not a failure: there was nothing to ask.
+        assert_eq!(c.no_packages, None);
+    }
+}
+
+#[test]
+fn a_capability_of_another_windows_says_which() {
+    let c = found(WIN11, vec![], vec![]);
+    let pad = item(&c, "Microsoft.Windows.WordPad");
+    assert_eq!((pad.state, pad.group), (State::NotHere, Group::NotHere));
+    assert_eq!(
+        pad.why.as_deref(),
+        Some("Windows no longer has it from Windows 11 version 24H2 on.")
+    );
+    let old = found(17763, vec![], vec![]);
+    let pad = item(&old, "Microsoft.Windows.WordPad");
+    assert_eq!(
+        pad.why.as_deref(),
+        Some("Windows has it as a part of its own from Windows 10 version 2004 on.")
+    );
+    // In its range and not there: not added.
+    let ten = found(WIN10, vec![], vec![]);
+    let pad = item(&ten, "Microsoft.Windows.WordPad");
+    assert_eq!((pad.state, pad.group), (State::NotAdded, Group::Old));
+}
+
+/// Its files are there though Microsoft's list says it isn't for this Windows: Windows is right.
+#[test]
+fn a_capability_that_is_there_is_never_not_for_this_windows() {
+    let pad = "Microsoft-Windows-WordPad-FoD-Package";
+    let c = found(WIN11, vec![], vec![package(pad, 0x70)]);
+    let pad = item(&c, "Microsoft.Windows.WordPad");
+    assert_eq!((pad.state, pad.group), (State::On, Group::Old));
+}
+
+#[test]
+fn a_capability_without_a_version_in_the_list_shows_only_when_there() {
+    let id = "Tpm.TpmDiagnostics";
+    let c = found(WIN11, vec![], vec![]);
+    assert!(c.items.iter().all(|i| i.id != id));
+    let there = package("Microsoft-Windows-TPM-Diagnostics-FOD-Package", 0x70);
+    let c = found(WIN11, vec![], vec![there]);
+    assert_eq!(item(&c, id).state, State::On);
+}
+
+#[test]
+fn a_capability_windows_doesnt_tell_about_is_not_known_with_the_reason() {
+    let c = found(WIN10, vec![], vec![]);
+    let quick = item(&c, "App.Support.QuickAssist");
+    assert_eq!(quick.state, State::NotKnown);
+    assert!(quick.why.as_deref().unwrap().contains("administrator"));
+}
+
+#[test]
+fn needed_is_only_what_microsoft_or_windows_says() {
+    let c = found(
+        WIN10,
+        vec![],
+        vec![
+            package("Microsoft-Windows-UserExperience-Desktop-Package", 0x70),
+            package("OpenSSH-Client-Package", 0x70),
+            package("Microsoft-Windows-WordPad-FoD-Package", 0x80),
+        ],
+    );
+    let needed: Vec<_> = (c.items.iter())
+        .filter(|i| i.group == Group::Needed)
+        .map(|i| i.id.as_str())
+        .collect();
+    assert_eq!(
+        needed,
+        [
+            "Windows.Client.ShellComponents",
+            "Microsoft.Windows.WordPad"
+        ]
+    );
+    assert!(
+        c.items
+            .iter()
+            .all(|i| i.group != Group::Needed || i.why.is_some())
+    );
+    // On Windows 11 the protection can't be removed, whether or not it can be seen.
+    let c = found(WIN11, vec![], vec![]);
+    let sense = item(&c, "Microsoft.Windows.Sense.Client");
+    assert_eq!((sense.group, sense.state), (Group::Needed, State::NotKnown));
+}
+
+#[test]
+fn one_list_that_fails_leaves_the_other_and_nothing_becomes_off() {
+    let c = Components::new(Found {
+        build: WIN11,
+        features: Ok(vec![feature("TelnetClient", 1)]),
+        packages: Err(Why::Denied),
+    });
+    assert_eq!(item(&c, "TelnetClient").state, State::On);
+    assert_eq!((c.no_features, c.no_packages), (None, Some(Why::Denied)));
+    let capabilities = c.items.iter().filter(|i| i.kind == Kind::Capability);
+    let states: Vec<_> = capabilities.map(|i| i.state).collect();
+    assert!(states.len() > 40);
+    assert!(
+        states
+            .iter()
+            .all(|s| matches!(s, State::NotKnown | State::NotHere)),
+        "{states:?}"
+    );
+    let c = Components::new(Found {
+        build: WIN11,
+        features: Err(Why::TimedOut),
+        packages: Ok(vec![package("OpenSSH-Client-Package", 0x70)]),
+    });
+    assert_eq!(c.no_features, Some(Why::TimedOut));
+    assert_eq!(item(&c, "OpenSSH.Client").state, State::On);
+}
+
+#[test]
+fn the_rows_are_in_order_and_the_search_finds_them() {
+    let c = found(WIN10, vec![feature("TelnetClient", 2)], vec![]);
+    let keys: Vec<_> = (c.items.iter())
+        .map(|i| (i.group, i.name.to_lowercase()))
+        .collect();
+    let mut sorted = keys.clone();
+    sorted.sort();
+    assert_eq!(keys, sorted);
+    let telnet = item(&c, "TelnetClient");
+    for words in ["", "TELNET", "shown telnetclient", "command window"] {
+        assert!(telnet.found(words), "{words}");
+    }
+    assert!(!telnet.found("telnet printer"));
+}
+
+/// Every line of both files reads, once each, with a range that makes sense.
+#[test]
+fn the_data_files_are_whole() {
+    let caps = capabilities();
+    assert_eq!(caps.len(), 61);
+    let mut ids: Vec<_> = caps.iter().map(|c| c.id.to_lowercase()).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), caps.len());
+    for c in caps {
+        assert!(c.first >= FIRST_WITH_CAPABILITIES, "{}", c.id);
+        assert!(c.end.is_none_or(|e| e > c.first), "{}", c.id);
+        assert!(c.package.is_none_or(|p| !p.contains('~')), "{}", c.id);
+        assert!(!c.id.contains('~') && !c.what.is_empty(), "{}", c.id);
+        // A build no version is known for would give a reason nobody can read.
+        for b in [Some(c.first), c.end].into_iter().flatten() {
+            assert!(!version(b).contains("build 1"), "{}: {b}", c.id);
+        }
+    }
+    assert!(known_features().len() >= 35);
+    assert!(parse_capabilities("only\ttwo").is_err());
+    assert!(parse_features("a*b\told\t-\t-").is_err());
+    assert!(parse_features("a\tnogroup\t-\t-").is_err());
+}
