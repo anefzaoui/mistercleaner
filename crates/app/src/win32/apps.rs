@@ -19,7 +19,7 @@ use windows::Win32::Foundation::{E_FAIL, E_NOINTERFACE, E_NOTIMPL};
 use windows::Win32::System::WinRT::IActivationFactory;
 use windows::core::{Error, GUID, HRESULT, HSTRING, Interface, Result, RuntimeName, h};
 
-use super::{OsWin, icon, system_dir, wide, with_com};
+use super::{OsWin, icon, system_dir, with_com};
 
 /// `RoGetActivationFactory` (roapi.h): a WinRT class's factory by the class's name.
 type GetFactory = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
@@ -27,14 +27,8 @@ type GetFactory = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut 
 /// [`GetFactory`] from Windows 8's combase.dll; none on Windows 7. The library stays loaded, as
 /// the objects made through it need it.
 fn get_factory() -> Option<GetFactory> {
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-    // By its full path in the system's folder: no other folder is looked in.
-    let dll = wide(&(OsWin.system_dir()? + r"\combase.dll"));
-    // SAFETY: a NUL-terminated path; the library is never unloaded.
-    let lib = unsafe { LoadLibraryW(dll.as_ptr()) };
-    if lib.is_null() {
-        return None;
-    }
+    use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
+    let lib = super::first::windows_own("combase.dll")?;
     // SAFETY: a loaded library and a NUL-terminated name.
     let f = unsafe { GetProcAddress(lib, c"RoGetActivationFactory".as_ptr().cast()) }?;
     // SAFETY: RoGetActivationFactory has this signature (roapi.h).
