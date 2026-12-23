@@ -937,8 +937,8 @@ with a `.log` of the same name.
 program's own `foo.dat`. Beside it are files that have its name and more after it: `.LOG`, `.LOG1`
 and `.LOG2`, and `{<id>}.TM.blf` and `{<id>}.TMContainer<number>.regtrans-ms`. The `.LOG*` files
 hold changes that aren't in the hive yet, as a `-wal` does; the others hold its open transactions.
-Where such files are beside a file that can't be read, it counts as a hive, and the set stays. The
-first letters are read only of a file that has one of them beside it.
+Where such files are beside a file that can't be read, it counts as a hive, and the set stays. A hive
+with none of them is a set of one, known when its size is a whole number of 512 bytes, as a hive's is.
 
 1. The hive is listed: it and every file of its own beside it, listed or not, are the set. The hive
    goes first, then the others: left without a hive, they hold changes to nothing. Going back is
