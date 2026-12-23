@@ -1179,6 +1179,18 @@ impl<S: System> Engine<S> {
             if !above.iter().any(|a| places.contains(a)) {
                 return Err(Refusal::NotTheirs);
             }
+            // Nor what holds one of the person's own folders: it would go along. (By its text too,
+            // for a folder that isn't there now.)
+            let text = protect::normal(path);
+            if target.is_some_and(|t| guard.personal.holders.contains(&t.key()))
+                || guard
+                    .personal
+                    .names
+                    .iter()
+                    .any(|n| protect::within(n, &text))
+            {
+                return Err(Refusal::Personal);
+            }
             // The nearest of the two kinds decides: a cache in Documents may be cleaned,
             // Documents not. By its text too, as the folder may not be there (an undo makes the
             // folders it needs).
@@ -1259,11 +1271,21 @@ impl<S: System> Engine<S> {
             let id = |p: &PathBuf| self.sys.file_id(p).ok().flatten();
             places.iter().filter_map(id).map(|id| id.key()).collect()
         });
-        for p in &self.personal {
-            guard.personal.names.insert(protect::normal(p));
-            match self.sys.file_id(p) {
-                Ok(id) => guard.personal.ids.extend(id.map(|id| id.key())),
-                Err(e) => guard.personal.unknown = Some(e.to_string()),
+        for given in &self.personal {
+            // As it is named, and where it really is (moved behind a link).
+            let real = self.sys.canonical_path(given).ok();
+            for p in std::iter::once(given).chain(&real) {
+                guard.personal.names.insert(protect::normal(p));
+                match self.sys.file_id(p) {
+                    Ok(id) => guard.personal.ids.extend(id.map(|id| id.key())),
+                    Err(e) => guard.personal.unknown = Some(e.to_string()),
+                }
+                for above in p.ancestors().skip(1) {
+                    match self.sys.file_id(above) {
+                        Ok(id) => guard.personal.holders.extend(id.map(|id| id.key())),
+                        Err(e) => guard.personal.unknown = Some(e.to_string()),
+                    }
+                }
             }
         }
         for p in &self.protected_paths {
@@ -3039,6 +3061,8 @@ struct Guard {
 struct Personal {
     names: HashSet<String>,
     ids: HashSet<(u64, u128)>,
+    /// The folders above them, which would take them along.
+    holders: HashSet<(u64, u128)>,
     /// Why one of them couldn't be told: nothing is changed then.
     unknown: Option<String>,
 }
