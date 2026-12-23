@@ -8,11 +8,12 @@ are libraries:
 | `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`changes\journal.jsonl` in the administrators' folder), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), wired into the app by `crash.rs` and `crashui.rs` |
 | `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
-| `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own, a way to start anew with the old files kept) and `Settings`. The app keeps the theme and the last section in it (`prefs.rs`) |
+| `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own, a way to start anew with the old files kept) and `Settings`. A file over 8 MiB counts as damaged. The app keeps the theme, the last section and Custom Clean's ticks in it (`prefs.rs`) |
 | `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests; through the system's proxy, except to this computer itself, which is asked directly), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app runs the release check from the bottom bar's link (`bottom_bar.rs`), and downloads nothing yet; the cleaners must leave `<data>\updates` alone |
 | `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
 | `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app's Custom Clean page uses it through `crates/app/src/cleaning/` |
-| `crates/sysinfo` (`mcl-sysinfo`) | System Info's facts (#77): a category as a `Page` of sections (rows, chips, tables), its plain-text copy and the selection over it (`copy.rs`, `select.rs`), the CPU's own decoding (CPUID, Windows' processor records, the SMBIOS table), the Summary, the Operating System (`os.rs`: the registry, a few calls and WMI's answers, never `Win32_Product`; `os_more.rs` the rest of what Windows says about itself: the licence's time left and KMS server, the antivirus, Defender, the firewall, SmartScreen, Windows Update's last check and install from its own COM object, languages and region, DirectX, WSL, Hyper-V, power and recovery), RAM (`ram.rs`: the SMBIOS memory records, JEDEC makers in `jedec.rs`) and Motherboard (`board.rs`: the firmware's tables and the PCI devices, decoded in `pci.rs`) and Network (`network.rs`: the adapters, routes, neighbours and Wi-Fi of one moment, the rates between two, its field list with each one's source; `network_page.rs` the page) pages, the Storage page (`storage.rs`: its field list, the questions it may ask and its reader, one queue for each drive and the volumes on it, which reads the Summary's drive letters too; `storage_guard.rs`: the program's one record of the drives that failed or still owe an answer, and the gate every question goes through; `storage_decode.rs`: Windows' answers, SMART and NVMe records; `storage_page.rs`), and the live values each second's sample gives (`live.rs`: memory, the kernel's pools and the page files too); Windows behind the `CpuSystem`, `OsSystem`, `RamSystem`, `BoardSystem`, `NetSystem` and `StorageProbe` traits, answered in the app's `win32.rs` (`NetSystem` in `win32/network.rs`, `StorageProbe` in `win32/storage.rs`), so every reader is tested on made-up and random input. Safe Rust, no dependencies |
+| `crates/debloat` (`mcl-debloat`) | the Debloat section's data (#30, #143): the Store apps' groups, by package name (`data/store-apps.tsv`) and publisher, the search and the totals. Plain values only: the app reads Windows (`win32/apps.rs`) |
+| `crates/sysinfo` (`mcl-sysinfo`) | System Info's facts (#77): a category as a `Page` of sections (rows, chips, tables), its plain-text copy and the selection over it (`copy.rs`, `select.rs`), each fact in words for a screen reader (`speak.rs`), the CPU's own decoding (CPUID, Windows' processor records, the SMBIOS table), the Summary, the Operating System (`os.rs`: the registry, a few calls and WMI's answers, never `Win32_Product`; `os_more.rs` the rest of what Windows says about itself: the licence's time left and KMS server, the antivirus, Defender, the firewall, SmartScreen, Windows Update's last check and install from its own COM object, languages and region, DirectX, WSL, Hyper-V, power and recovery), RAM (`ram.rs`: the SMBIOS memory records, JEDEC makers in `jedec.rs`) and Motherboard (`board.rs`: the firmware's tables and the PCI devices, decoded in `pci.rs`) and Network (`network.rs`: the adapters, routes, neighbours and Wi-Fi of one moment, the rates between two, its field list with each one's source; `network_page.rs` the page) pages, the Storage page (`storage.rs`: its field list, the questions it may ask and its reader, one queue for each drive and the volumes on it, which reads the Summary's drive letters too; `storage_guard.rs`: the program's one record of the drives that failed or still owe an answer, and the gate every question goes through; `storage_decode.rs`: Windows' answers, SMART and NVMe records; `storage_page.rs`), and the live values each second's sample gives (`live.rs`: memory, the kernel's pools and the page files too); Windows behind the `CpuSystem`, `OsSystem`, `RamSystem`, `BoardSystem`, `NetSystem` and `StorageProbe` traits, answered in the app's `win32.rs` (`NetSystem` in `win32/network.rs`, `StorageProbe` in `win32/storage.rs`), so every reader is tested on made-up and random input. Safe Rust, no dependencies |
 
 ## The data folder
 
@@ -92,15 +93,16 @@ on instead is saved as this copy's own, so that theirs isn't followed again. Any
 written that file, so it is only read (`win32.rs` `persons_file`): its folder reached through held
 handles as above, with no look at the path before (one would follow a link to another computer), the
 file by its name alone, shared for everything, only when it is a plain file with no other name, at
-most 64 KiB, and never waiting for a program that has it open or holds an oplock on it. Only values
-this version knows are used (`mcl-settings`' `carry.rs`), and whether updates are looked for isn't
-one of them.
+most 1 MiB, and never waiting for a program that has it open or holds an oplock on it. Only values
+this version knows are used (`mcl-settings`' `carry.rs`), and neither whether updates are looked for
+nor Custom Clean's ticks are among them.
 
 The window's title then starts with "Administrator:", as Windows' own command windows do: a normal
 copy and one started as administrator can run side by side, each with its own folder, lock and
 channel. The first start leaves a note in the bar, until it is closed, that says where the folder is
 and names the three options followed: the account's it runs as, which isn't that of the person at the
-screen when another account's password started it.
+screen when another account's password started it. It also says that Custom Clean's ticks aren't
+followed.
 The crash report's window gives that path to copy instead of opening the folder, which the desktop
 can't open. An account's SID in a log line shows as `<account>` (`mcl-crash`' `scrub.rs`).
 
@@ -215,7 +217,10 @@ connected only after that. The monitor holds the app's process open once it has 
 key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
 so it is the app whatever the clock says), so its id names no other process until the monitor
 ends; a dump is tried again only while the app's connection is open, and a report whose dump
-failed says why ("No snapshot"), with no file left of it. A crash whose own
+failed says why ("No snapshot"), with no file left of it. When that is because the `crashes` folder
+was refused, each reason has a plain sentence of its own (`place.rs` `words`, by `mcl_ipc::Cause`), and
+what Windows said, with its number, is on the "Details" line under it; a folder still refused when the
+report is written leaves both in `monitor.log` only, as the report goes in that folder too. A crash whose own
 record can't be read is dumped without it, and its report says so. A dump is written as
 `<name>.dmp.part` and gets its `.dmp` name only once it is whole (`dumpfile.rs`): until then the open
 file is marked to go when it closes (`win32.rs` `DUMP_FILE`), so Windows removes it when the disk
@@ -226,7 +231,15 @@ the app still runs, its standard output closes, and `mcl.log` says that crash re
 then on. The
 `crashes` and `logs` folders follow the data folder's own rule (`place.rs`, through
 `mcl_ipc::take_dir`): reached through held handles, passed through a link only when an
-administrator keeps it, and held until the monitor ends. A report (`report.rs`, in
+administrator keeps it, and held until the monitor ends.
+Programs of the same account can end a Mister Cleaner started as administrator, and its monitor:
+Windows lets them, as it does with any other program started so. It gives them no rights; it costs
+a report. With the app ended, the report says it closed unexpectedly; with both ended there is
+none; with the monitor alone ended a later crash leaves none, and `mcl.log` says so. Once the
+monitor has left, the account can also rename the data folder as a whole, which is in its own
+profile: the next start as administrator uses only a folder that is the administrators' own, and
+sets aside one that another program made.
+A report (`report.rs`, in
 `<data>\crashes\` beside its `.dmp`, both new files) has a stable signature (the first of Mister
 Cleaner's own functions on the stack that matters), a freeze's verdict (running, waiting,
 starved, over before the snapshot), the stacks named from a release's `.sym` files or the
@@ -629,17 +642,19 @@ The app's own files:
 | `list/` | the one list behind every list, tree and table (#112, behaviour from Mister Download Manager's): `mod.rs` the rows, their scrolling, the keys, the focus and the wheel; `selection.rs` the selection, kept by id; `scrollbar.rs` the classic scroll bar; `menu.rs` the context menu; `header.rs` the column headers, which sort (#111); `sort.rs` the sort itself, each key worked out once per sort; `access.rs` the list and its rows for screen readers (AccessKit); `dev.rs` switches that show a state in a screenshot. A page gives it the rows in order and paints each row in its own layout |
 | `caught.rs` | panics Mister Cleaner catches itself (a background task's): marked so the crash reports log them and report nothing |
 | `cleaning/` | Custom Clean's adapter to `mcl-cleaners` (the page never sees where an item comes from): `catalog.rs` the two lists' rows, `icons.rs` what each row's program or Windows item is, for its own icon (a test profile's rows use only the profile's files), `account.rs` the folders, registry and Windows version Detect and Analyze look at, `task.rs` detection and Analyze on threads of their own (progress, cancel), `state.rs` the page's ticks and Analyze's run |
-| `facts.rs` | the one view of System Info's pages: foldable sections (some start folded, each remembered by its key), chips, tables (across the card in a frame, a dim dash with its reason on hover for a missing fact), each listed item's own icon (through `appicons.rs`, from the key `pages/sysinfo.rs` turns into what the icon layer needs), share bars, small graphs of the last minute, hover explanations, copy buttons, the selection, Ctrl+A and Ctrl+C, the context menu; `facts/sorting.rs` its tables' sort (#111): each table's state, by its page and section, on the shared list's headers and sort, and the tables for screen readers. The page is drawn, selected and copied as `mcl-sysinfo`'s `order.rs` puts its rows |
+| `navlist.rs` | what the window's two lists of places, the sections (`app.rs`) and a section's pages (`pages/mod.rs`), have in common for screen readers and the keys (#130): each place's name, state and number, and the focus mark |
+| `facts.rs` | the one view of System Info's pages: foldable sections (some start folded, each remembered by its key), chips, tables (across the card in a frame, a dim dash with its reason on hover for a missing fact), each listed item's own icon (through `appicons.rs`, from the key `pages/sysinfo.rs` turns into what the icon layer needs), share bars, small graphs of the last minute, hover explanations, copy buttons, the selection, Ctrl+A and Ctrl+C, the context menu; `facts/sorting.rs` its tables' sort (#111): each table's state, by its page and section, on the shared list's headers and sort; `facts/stops.rs` the places the keys stop at (a heading, a fact, a table's row, and the chips and cells in them), each known by what it is and not by where it is; `facts/keys.rs` the keys that go through them (one stop for Tab; arrows, Enter, Ctrl+C, the menu), with or without a screen reader; `facts/access.rs` the page for screen readers (#130), made only while one listens: headings, facts, tables with their rows and cells, in words of `mcl-sysinfo`'s `speak.rs`, the focused one keeping its words while the values change, and announced when asked for again. The page is drawn, selected and copied as `mcl-sysinfo`'s `order.rs` puts its rows |
 | `text.rs` | text drawn by GDI (ClearType) and shown 1:1, until the egui fork can (#2) |
 | `bottom_bar.rs` | the bottom bar: the version, and the "Check for updates" link, which runs mcl-update's check on a thread of its own and says in the bar how it goes; debug and `dev` builds read `MCL_UPDATE_FEED`, `_WEB` and `_RAW`, and `MCL_UPDATE_BAR` for screenshots of its states |
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`; the fallback icons by kind of program in `kinds/` drawn by `tools/icon/draw_kind_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
 | `appicons.rs` | the own icons of what MCL lists (#87): where each item's icon comes from (`Source`: a file and index, the shell, a stock icon, a device or its class, a packaged app's logo, a browser extension's icon from its profile's own folder, our own drawing by kind), the resolver that orders an item's sources (what was found for it: its program, its `DetectFile`; then what names it elsewhere: its Uninstall entry's `DisplayIcon`, App Paths, install folder; then a Windows item's stock icon, then ours; local paths only, never a network or device path; a file read from a package's or an extension's folder is opened first and checked where it really is, on the handle it is read from), a loader thread that resolves items and reads icons off the window's thread, holding the window's loader only weakly, and caches by item and by source and size in physical pixels (bounded), drawn one texel per pixel; `GENERIC_USES`, where a generic icon is still shown; `--dump-icons <folder>` (debug and `dev` builds) writes a fixed list's icons as PNG files |
 | `win32.rs` | the only module with `unsafe` (crash test programs aside, see below): Windows calls (the icons of files, the shell's stock icons, devices and packaged apps, as pixels at the size asked, with what Windows 7 lacks looked up at run time; GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward, the session's end, the crash handler, the clipboard, links and folders opened by the desktop's shell, unelevated; System Info's readers, among them `LiveReader`, which `pages/sysinfo.rs` runs on a thread of its own about once a second while the page is on screen, and `OsWin`, `RamWin` and `BoardWin`, read once per visit on threads of their own (Windows Update's times on one more, with a limit of their own, so the other slow facts don't wait for them; a read past its limit is read anew on the next visit), `win32/storage.rs`'s `StorageWin`, asked with the live values while the Storage or the Summary page shows, on threads of its own: `LiveReader` asks no drive, and `win32/network.rs`'s `NetWin`, read once when the Network page opens and then with each live sample while that page is on screen (wlanapi.dll looked up at run time; from Windows 11 24H2 on it never makes the Wi-Fi calls that ask the user for the PC's location, and asks for the connection's quality instead, which needs no permission); WMI goes through its one helper, `wmi`, with COM started per thread, a time limit (its method calls too) and `Win32_Product` refused) |
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
+| `win32/apps.rs` | part of `win32.rs`'s module, in a file of its own: this account's Store apps (#30), from WinRT's `PackageManager`, only read. Its factory is looked up in combase.dll at run time, so that the app still starts on Windows 7, which has no WinRT: windows-rs's own constructors would import it |
 | `win32/own.rs` | part of `win32.rs`'s module, in a file of its own: the one way the app starts its own helpers (#124), and its tests |
 | `win32/admin_home.rs` | part of `win32.rs`'s module, in a file of its own: the administrators' folder (#177), and its tests |
 
-Outside `win32.rs` (with `win32/changes.rs`, `win32/own.rs` and `win32/admin_home.rs`, parts of its module) the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
+Outside `win32.rs` (with the files in `win32/`, parts of its module) the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
 is a test program that has to crash or attach on purpose, such as `crates/crash/examples/crashy.rs`
 (the crash monitor's end-to-end test): it may use `unsafe` in the functions that do it, each
 marked `#[allow(unsafe_code)]` with a comment saying why.
@@ -648,8 +663,10 @@ The window is laid out by measured pixel positions, not by egui's flowing layout
 its reference screens exactly (see [spec/](spec/README.md)). Text is drawn by Windows' GDI, which
 is what makes the exact pixels possible; System Info's pages, which follow our own design, use
 egui's text so every character can be selected (`facts.rs`). Nothing in the app changes the system yet: every page
-shows placeholder or read-only content. The planned Debloat section's pages, and what goes on
-which, are in [debloat.md](debloat.md).
+shows placeholder or read-only content. The Debloat section's pages, and what goes on
+which, are in [debloat.md](debloat.md). Its Apps page (`pages/debloat.rs`) reads the list once per
+visit on a thread of its own (`pages/debloat/read.rs`, through System Info's `Once`), then measures
+each app's folder on another, two minutes at most in all; an app not measured by then has no size.
 
 ## Custom Clean's definitions and Analyze (`crates/cleaners`)
 
@@ -962,8 +979,46 @@ the one the definitions mean). Another account's folders and its
 names a folder inside it, the registry is the list in its `registry.txt`, and the Windows
 version the one its `windows.txt` names (10.0 without it). Its other switches show the page's
 states without a click: `MCL_CUSTOM_TAB=applications`, `MCL_CUSTOM_SCROLL=<row>`,
-`MCL_ANALYZE=1`. The two that start work refuse, and log why, unless `MCL_TEST_PROFILE` names
+`MCL_CUSTOM_TICK=<row>,<row>` (what Space on those rows does), `MCL_ANALYZE=1`. The two that start
+work (the tab and Analyze) refuse, and log why, unless `MCL_TEST_PROFILE` names
 an existing folder: no switch reads the real profile.
+
+**Ticks are remembered** (`crates/app/src/cleaning/ticks.rs`, #19), at the click, in the settings'
+`custom_ticks`: an entry's id with a word, and only where the box differs from how it starts, so a
+default changed later reaches everybody who never touched that box. A Winapp2 entry goes by its
+definition's id, one of the page's own items by the fixed id in `crates/cleaners/src/page.rs`,
+never by its label. Any program of the account can write that file, and an entry can change between
+two versions, so a tick counts only for what it was given to:
+
+| Saved | At the next start |
+|---|---|
+| nothing | the entry's default |
+| `off` | not ticked |
+| `on:` and a mark, and nobody has read the entry | not ticked |
+| `on:` and a mark, and the entry is safe now | ticked, also when its rules changed |
+| `on:` and a mark, and it loses something now | ticked while the mark is the same |
+| `on:nothing`, given while the entry did nothing | ticked while it does nothing; then its default |
+| anything else | not ticked, also where the default is ticked |
+
+The mark (`crates/cleaners/src/mark.rs`, which describes its fixed form) is a short hash of what the
+person agreed to: whether something is lost, the sentence the page says, and every rule and exclusion
+of the definitions. A safe entry keeps its tick when they change: it deletes only what comes back by
+itself, and an update of the definitions would otherwise untick harmless boxes for no reason a person could
+see. An item of the page that does nothing yet has the mark `nothing`; `OWN_CODE` in `page.rs` ends
+that on the day our own code does its job.
+
+What isn't used stays in the file: another word, an id of a newer version, an application that
+isn't on this PC. When the list itself can't be used, the bar above the page says so:
+
+- **An earlier copy of the settings is in use** (the file is damaged or gone): it may have ticks the
+  person has taken away since. Only what it has as unticked counts, and its ticks aren't saved again.
+  A safe box unticked since that copy may be ticked again: it deletes only what comes back by itself.
+- **More than 20,000 ids**: no list of ours. It isn't used and stays in the file; ticks set in that
+  run aren't kept.
+- **No list at all** (`null`, a text): only the ticks are lost, not the other settings.
+
+A copy started as administrator never uses the person's ticks (`carry.rs`): they decide what is
+cleaned. It has its own.
 
 Variables (`%LocalAppData%`, `%ProgramFiles%` with its two values on 64-bit Windows) expand
 through an environment map the caller fills for the account being cleaned, never from the

@@ -39,6 +39,7 @@ pub mod sidebar {
     pub static CUSTOM: Icon = icon!("sidebar" / "custom", true);
     pub static REGISTRY: Icon = icon!("sidebar" / "registry", true);
     pub static TOOLS: Icon = icon!("sidebar" / "tools", true);
+    pub static DEBLOAT: Icon = icon!("sidebar" / "debloat", true);
     pub static SYSINFO: Icon = icon!("sidebar" / "sysinfo", true);
     pub static OPTIONS: Icon = icon!("sidebar" / "options", true);
 }
@@ -86,12 +87,13 @@ pub fn section(s: Section) -> &'static Icon {
         Section::Custom => &sidebar::CUSTOM,
         Section::Registry => &sidebar::REGISTRY,
         Section::Tools => &sidebar::TOOLS,
+        Section::Debloat => &sidebar::DEBLOAT,
         Section::SysInfo => &sidebar::SYSINFO,
         Section::Options => &sidebar::OPTIONS,
     }
 }
 
-/// The 16 px icons of Tools', Options' and System Info's sub-pages, each beside its page's id
+/// The 16 px icons of Tools', Debloat's, Options' and System Info's sub-pages, each beside its page's id
 /// (nav.rs): the pages find their icons by id, never by position.
 static SYSINFO: [(&str, Icon); 11] = [
     ("summary", icon!("sysinfo" / "summary", false)),
@@ -105,6 +107,23 @@ static SYSINFO: [(&str, Icon); 11] = [
     ("audio", icon!("sysinfo" / "audio", false)),
     ("peripherals", icon!("sysinfo" / "peripherals", false)),
     ("network", icon!("sysinfo" / "network", false)),
+];
+
+/// Debloat's, drawn in code by `tools/icon/draw_debloat_icons.py`.
+static DEBLOAT: [(&str, Icon); 13] = [
+    ("apps", icon!("debloat" / "apps", false)),
+    ("components", icon!("debloat" / "components", false)),
+    ("privacy", icon!("debloat" / "privacy", false)),
+    ("ai", icon!("debloat" / "ai", false)),
+    ("programs", icon!("debloat" / "programs", false)),
+    ("updates", icon!("debloat" / "updates", false)),
+    ("performance", icon!("debloat" / "performance", false)),
+    ("services", icon!("debloat" / "services", false)),
+    ("network", icon!("debloat" / "network", false)),
+    ("security", icon!("debloat" / "security", false)),
+    ("taskbar", icon!("debloat" / "taskbar", false)),
+    ("explorer", icon!("debloat" / "explorer", false)),
+    ("desktop", icon!("debloat" / "desktop", false)),
 ];
 
 static TOOLS: [(&str, Icon); 8] = [
@@ -137,6 +156,7 @@ pub fn page(s: Section, id: &str) -> Option<&'static Icon> {
     let table: &'static [(&str, Icon)] = match s {
         Section::SysInfo => &SYSINFO,
         Section::Tools => &TOOLS,
+        Section::Debloat => &DEBLOAT,
         Section::Options => &OPTIONS,
         _ => return None,
     };
@@ -256,7 +276,10 @@ pub fn size_grip(p: &Painter, corner: Pos2, light: Color32, dark: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nav::{OPTIONS as OPTION_PAGES, SYSINFO as SYSINFO_PAGES, TOOLS as TOOL_PAGES};
+    use crate::nav::{
+        DEBLOAT as DEBLOAT_PAGES, OPTIONS as OPTION_PAGES, SYSINFO as SYSINFO_PAGES,
+        TOOLS as TOOL_PAGES,
+    };
 
     fn all() -> Vec<&'static Icon> {
         let mut v: Vec<&'static Icon> = Section::ALL.into_iter().map(section).collect();
@@ -284,6 +307,7 @@ mod tests {
             SYSINFO
                 .iter()
                 .chain(&TOOLS)
+                .chain(&DEBLOAT)
                 .chain(&OPTIONS)
                 .map(|(_, icon)| icon),
         );
@@ -295,6 +319,7 @@ mod tests {
         for (s, pages, table) in [
             (Section::SysInfo, SYSINFO_PAGES, &SYSINFO[..]),
             (Section::Tools, TOOL_PAGES, &TOOLS[..]),
+            (Section::Debloat, DEBLOAT_PAGES, &DEBLOAT[..]),
             (Section::Options, OPTION_PAGES, &OPTIONS[..]),
         ] {
             // Each page finds its icon by its own id, wherever nav.rs lists it...
@@ -320,6 +345,7 @@ mod tests {
         for (s, table) in [
             (Section::SysInfo, &SYSINFO[..]),
             (Section::Tools, &TOOLS[..]),
+            (Section::Debloat, &DEBLOAT[..]),
             (Section::Options, &OPTIONS[..]),
         ] {
             for (id, icon) in table {

@@ -427,9 +427,6 @@ fn a_persons_own_files_are_not_offered() {
         // Its passwords, and the keys of its mail program.
         "winapp2/SeaMonkey Saved Usernames & Passwords",
         "winapp2/SeaMonkey Caches",
-        // Everything a Store app keeps, and nobody has read what that is.
-        "winapp2/Twitter",
-        "winapp2/Cortana",
         "winapp2/EA Games Battlefield 2042 Screenshots",
         "winapp2/Farming Simulator Old AutoSaves",
         "winapp2/Adobe InCopy",
@@ -438,6 +435,18 @@ fn a_persons_own_files_are_not_offered() {
         "winapp2/AIDA64",
         "winapp2/PCMark 10",
         "winapp2/Tencent WeChat Work",
+        "winapp2/Bitcoin",
+        "winapp2/DC++",
+        "winapp2/DVBViewer",
+        "winapp2/EaseUS MobiSaver",
+        "winapp2/EndNote X6",
+        "winapp2/FLEXnet",
+        "winapp2/Hulubulu Advanced Renamer",
+        "winapp2/Microsoft Edge PDF Restore Data",
+        "winapp2/Rage",
+        "winapp2/Xara Photo & Graphic Designer",
+        "winapp2/CyberLink YouCam",
+        "winapp2/Mirrors Edge Catalyst Backup",
     ] {
         if defs.get(id).is_some() || !defs.not_offered.iter().any(|i| i.id == id) {
             bad.push(id);
@@ -549,7 +558,7 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/Microsoft 3D Viewer", "recent files"),
         ("winapp2/Netflix", "searches"),
         ("winapp2/Windows Camera", "searches"),
-        ("winapp2/Windows Scan", "folder for scans"),
+        ("winapp2/Windows Scan", "forgets the folder"),
         ("winapp2/Windows Clock", "alarms"),
         ("winapp2/Microsoft Store", "signed out"),
         ("winapp2/Samsung Notes", "signed out"),
@@ -582,7 +591,7 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/BSPlayer", "stopped"),
         ("winapp2/DVDVideoSoft", "history"),
         ("winapp2/DriverMax", "last scan"),
-        ("winapp2/Jagex Launcher", "settings"),
+        ("winapp2/Jagex Launcher", "your own folder stays"),
         ("winapp2/Resource Hacker", "settings"),
         ("winapp2/TortoiseSVN", "messages"),
         ("winapp2/ABBYY FineReader", "options"),
@@ -595,6 +604,65 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/Maxthon Saved Usernames & Passwords", "password"),
         ("winapp2/Maxthon Web Browsing History", "history"),
         ("winapp2/Maxthon Caches", "web apps"),
+        ("winapp2/Apple Music", "iTunes stays"),
+        ("winapp2/Apple TV", "iTunes stays"),
+        ("winapp2/Cortana", "offline stays"),
+        ("winapp2/Twitter", "offline stays"),
+        ("winapp2/Samsung Gallery", "of your pictures stays"),
+        ("winapp2/Windows Lock Screen", "offline stays"),
+        ("winapp2/Windows Widgets", "widgets you chose stay"),
+        ("winapp2/Microsoft Power Automate", "saved here"),
+        ("winapp2/ABBYY Lingvo", "looked up last"),
+        ("winapp2/AMD", "backup copies"),
+        ("winapp2/Ares", "last search"),
+        ("winapp2/Ashampoo Burning Studio", "Recent projects"),
+        ("winapp2/Bulk Image Downloader", "folders you used last"),
+        ("winapp2/CCleaner", "updates"),
+        ("winapp2/Corel PaintShop Pro", "downloaded to last"),
+        ("winapp2/Counter-Strike", "game server"),
+        ("winapp2/CyberLink Power2Go", "Recent files"),
+        ("winapp2/CyberLink PowerDVD", "looks at your films again"),
+        ("winapp2/dBpoweramp", "converted music"),
+        ("winapp2/DriverEasy", "Drivers it downloaded"),
+        ("winapp2/Duplicate Cleaner", "duplicates it found"),
+        ("winapp2/FastStone Image Viewer", "small pictures"),
+        ("winapp2/K-Lite Codec Pack", "subtitles"),
+        ("winapp2/Kodak", "opened last"),
+        ("winapp2/Lenovo System Update", "Downloaded updates"),
+        ("winapp2/Qt Framework", "opened last"),
+        ("winapp2/The Sims 4", "mods"),
+        ("winapp2/UltraISO", "opened last"),
+        (
+            "winapp2/Wargaming.net World of Tanks",
+            "your account's data",
+        ),
+        ("winapp2/Win Movie Maker", "formats you used"),
+        ("winapp2/Winaero Tweaker", "folder you chose"),
+        ("winapp2/Wise Care 365", "couldn't remove"),
+        ("winapp2/BlackBerry Desktop", "past syncs"),
+        (
+            "winapp2/Famatech Advanced IP Scanner",
+            "addresses you scanned",
+        ),
+        ("winapp2/HyperSnap", "opened last"),
+        ("winapp2/MAGIX Video Pro", "exported with last"),
+        ("winapp2/Western Digital SmartWare", "past backups"),
+        ("winapp2/Ashampoo PDF", "searched for"),
+        ("winapp2/Ashampoo PhotoCommander", "saved pictures in last"),
+        ("winapp2/Babylon", "looked up"),
+        ("winapp2/CloneDVD", "used last"),
+        ("winapp2/DraftSight", "commands"),
+        ("winapp2/DVDx", "used last"),
+        ("winapp2/InstallShield", "opened last"),
+        ("winapp2/McAfee Real Protect", "past scans"),
+        ("winapp2/LG PC Suite", "past backups"),
+        ("winapp2/UltraDefrag", "past defragmentations"),
+        ("winapp2/X-Ways WinHex", "what you did"),
+        ("winapp2/ZoneAlarm Internet", "firewall's logs"),
+        (
+            "winapp2/360 Secure Browser Web Browsing History Backups",
+            "browsing history",
+        ),
     ] {
         let (kind, why) = said(id);
         if kind != ItemKind::Loses || !why.contains(word) {
@@ -610,6 +678,140 @@ fn what_each_of_these_loses_is_said() {
         assert_eq!(kind, ItemKind::Safe, "{id}");
         assert!(why.contains(word), "{id}: {why}");
     }
+}
+
+/// A browser's entries delete the same kind of thing whatever the browser: none of these comes
+/// back by itself, so none that was read is safe.
+#[test]
+fn what_every_browser_loses_is_never_safe() {
+    let mut bad = Vec::new();
+    for part in [
+        "Autofill Data & Search Engine Preferences",
+        "Caches",
+        "Default App Handlers",
+        "Download History",
+        "DRM Data",
+        "Extension Cookies",
+        "Pinned Tabs",
+        "Privacy Sandbox",
+        "Progressive Web Apps",
+        "Saved Usernames & Passwords",
+        "Security & Threat Detection",
+        "Shopping Insights",
+        "Sync Data",
+        "Telemetry",
+        "Web Browsing Cookies",
+        "Web Browsing History",
+        "Web Browsing Session",
+        "Web Storage",
+    ] {
+        let mut read = 0;
+        for item in vendored() {
+            if item.source != Source::Winapp2 || !item.name.ends_with(&format!(" {part}")) {
+                continue;
+            }
+            if let Some(sorted) = kinds::lookup(&item.id) {
+                read += 1;
+                if sorted.kind == ItemKind::Safe {
+                    bad.push(item.id);
+                }
+            }
+        }
+        assert!(read >= 15, "{part}: {read} browsers");
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// The copy of a person's bookmarks is a way back to them in every browser, read or not.
+#[test]
+fn no_browsers_bookmark_backups_are_offered() {
+    let defs = definitions();
+    let part = " Bookmark Backups";
+    let offered: Vec<&str> = defs
+        .items
+        .iter()
+        .filter(|i| i.source == Source::Winapp2 && i.name.ends_with(part))
+        .map(|i| i.id.as_str())
+        .collect();
+    assert!(offered.is_empty(), "{offered:#?}");
+    let kept = defs.not_offered.iter().filter(|i| i.name.ends_with(part));
+    assert!(kept.count() >= 30);
+}
+
+/// A Store app's `AC` folder holds the cookies and the storage of the web pages inside the app:
+/// an item that empties it whole can sign the person out, so it is never safe.
+#[test]
+fn a_store_apps_web_pages_are_never_safe() {
+    let mut whole = 0;
+    let mut bad = Vec::new();
+    for item in &definitions().items {
+        let empties = item.rules.iter().any(|r| match r {
+            Rule::Files(f) => {
+                let folder = f.folder.to_ascii_lowercase();
+                let all = f.names.is_empty() || f.names.iter().any(|n| n == "*" || n == "*.*");
+                folder.contains(r"\packages\") && folder.ends_with(r"\ac") && f.recurse && all
+            }
+            _ => false,
+        });
+        if empties {
+            whole += 1;
+            if item.kind == ItemKind::Safe {
+                bad.push(&item.id);
+            }
+        }
+    }
+    assert!(whole > 100, "{whole} items");
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// A program that records, scans, draws or edits may keep what isn't saved yet in its temporary
+/// folder: no rule for that folder is offered. Windows Shell's two are where Windows keeps snips.
+#[test]
+fn what_recorders_and_editors_have_not_saved_stays() {
+    let defs = definitions();
+    let mut bad = Vec::new();
+    for id in [
+        "winapp2/Adobe Acrobat Reader",
+        "winapp2/Adobe Express Photos",
+        "winapp2/Adobe Fresco",
+        "winapp2/Adobe XD",
+        "winapp2/Arduino LLC Arduino IDE",
+        "winapp2/Be My Eyes",
+        "winapp2/Canon PRINT",
+        "winapp2/Canon Print Assistant",
+        "winapp2/HP Smart",
+        "winapp2/Microsoft Journal",
+        "winapp2/Microsoft Paint 3D",
+        "winapp2/Microsoft Power Automate",
+        "winapp2/Microsoft Print 3D",
+        "winapp2/Microsoft Sticky Notes",
+        "winapp2/Microsoft Sway",
+        "winapp2/Samsung Air Command",
+        "winapp2/Samsung Gallery",
+        "winapp2/Samsung Notes",
+        "winapp2/Samsung PENUP",
+        "winapp2/Samsung Screen Recorder",
+        "winapp2/Samsung Studio Plus",
+        "winapp2/Samsung Studio",
+        "winapp2/ShareX",
+        "winapp2/Windows Camera",
+        "winapp2/Windows Feedback Hub",
+        "winapp2/Windows Notepad",
+        "winapp2/Windows Scan",
+        "winapp2/Windows Shell",
+        "winapp2/Windows Voice Recorder",
+    ] {
+        let item = defs.get(id).unwrap_or_else(|| panic!("{id}"));
+        let empties = item.rules.iter().any(|r| match r {
+            // `InputApp`, one of Windows Shell's, is the touch keyboard.
+            Rule::Files(f) => f.folder.contains("TempState") && !f.folder.contains("InputApp"),
+            _ => false,
+        });
+        if empties || !item.loses().is_some_and(|s| s.contains("stay")) {
+            bad.push(id);
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 
 /// Run Cleaner has to refuse what nobody has read: every item says whether it was.
@@ -1049,8 +1251,8 @@ fn written(folder: &str, glob: &pattern::Glob) -> Option<String> {
         .find(|name| glob.matches(name))
 }
 
-/// What one entry leaves out, no other entry takes: every offered item at once, on an account that
-/// has a file, key or value for each rule left out. Where another rule names its files in the same
+/// What one entry leaves out, no other entry takes, nor a file that a read entry isn't offered for:
+/// every offered item at once, on an account that has a file, key or value for each such rule. Where another rule names its files in the same
 /// folder, those are there too.
 #[test]
 fn no_offered_item_lists_what_another_leaves_out() {
@@ -1060,6 +1262,32 @@ fn no_offered_item_lists_what_another_leaves_out() {
         ("winapp2/GS RichCopy 360", "winapp2/Intuit TurboTax"),
         // Only the database manager's logs; its rule is left out for the `*.old` files.
         ("winapp2/Intuit TurboTax", "winapp2/Intuit QuickBooks"),
+        // The whole session, its copies too: its sentence says that the tabs can't be brought back.
+        (
+            "bleachbit/firefox/session",
+            "winapp2/Mozilla Firefox Web Browsing Session Backups",
+        ),
+        (
+            "bleachbit/librewolf/session",
+            "winapp2/LibreWolf Web Browsing Session Backups",
+        ),
+        (
+            "bleachbit/waterfox/session",
+            "winapp2/Waterfox Web Browsing Session Backups",
+        ),
+        (
+            "bleachbit/zen/session",
+            "winapp2/Zen Web Browsing Session Backups",
+        ),
+        // The list of files opened last, which its sentence names; Office's own files stay.
+        ("bleachbit/microsoft_office/mru", "winapp2/Microsoft Office"),
+        ("winapp2/Windows Taskbar", "winapp2/Microsoft Office"),
+        // Only logs; the databases with the conversations stay.
+        ("bleachbit/zoom/logs", "winapp2/Zoom"),
+        // Only the logs both programs write to; UltraEdit's copies of unsaved files stay.
+        ("winapp2/UltraCompare", "winapp2/UltraEdit"),
+        // The system account's `*.tmp`; what undoes an installation is elsewhere.
+        ("winapp2/Windows Subsystems", "winapp2/Windows Installer"),
     ];
     let defs = definitions();
     let f = laid_out();
@@ -1080,11 +1308,24 @@ fn no_offered_item_lists_what_another_leaves_out() {
     let mut keys: Vec<(RegKey, Option<String>, &str)> = Vec::new();
     for whole in vendored() {
         let left_out = kinds::left_out(&whole.id);
-        let Some(id) = defs.items.iter().find(|i| i.id == whole.id) else {
+        let withheld = |i: &&Item| i.source == Source::Winapp2 && !i.unread;
+        let not_offered = defs.not_offered.iter().filter(withheld);
+        let Some(id) = defs
+            .items
+            .iter()
+            .chain(not_offered)
+            .find(|i| i.id == whole.id)
+        else {
             continue;
         };
+        let withheld = id.kind == ItemKind::NotOffered;
         for (rule, line) in whole.rules.iter().zip(&whole.lines) {
-            if !left_out.contains(&line.as_str()) {
+            let counts = if withheld {
+                matches!(rule, Rule::Files(_))
+            } else {
+                left_out.contains(&line.as_str())
+            };
+            if !counts {
                 continue;
             }
             match rule {

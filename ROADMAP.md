@@ -27,6 +27,7 @@ changelog says.
     - ✅ Review follow-ups: the rows' places for screen readers right at every display scale, and a selection box let go while it scrolls picks only the rows it reached ([#130](https://github.com/anefzaoui/mistercleaner/issues/130))
     - ✅ Sorting by a column's header: ascending, descending, unsorted; numbers by value, text as Windows sorts it in the user's language (case aside, numbers inside names by value), rows without a value last; on Custom Clean's results, Registry's results and the Tools lists ([#111](https://github.com/anefzaoui/mistercleaner/issues/111))
     - ✅ System Info's tables sort by the same headers and the same sort: sizes, speeds, dates and places by value, missing facts last, the selection and Copy following the rows, live values keeping the sort; their headers and rows for screen readers ([#111](https://github.com/anefzaoui/mistercleaner/issues/111))
+    - ✅ System Info for screen readers and for the keys alone: each fact, table cell and heading read out, the sections and every list of pages named and marked where the keys are, one stop for Tab on the page, and all that the mouse copies copied with the keys ([#130](https://github.com/anefzaoui/mistercleaner/issues/130))
     - 📋 System Info's tables on the list's row selection and scrolling
 - 🔄 System Info: one design with the rest of the app, every detail Windows gives without a driver, everything selectable and copyable ([#77](https://github.com/anefzaoui/mistercleaner/issues/77))
   - 🔄 The new design on Summary, Operating System, CPU, RAM and Motherboard: foldable sections, chips, tables, hover explanations, copy buttons, selection, Ctrl+A, a context menu, identifying details hidden from copies (the other categories next)
@@ -63,8 +64,8 @@ changelog says.
   - ✅ Mister Cleaner's own files are never cleaned, and the staging files a killed write leaves are swept at start ([#48](https://github.com/anefzaoui/mistercleaner/issues/48))
     - ✅ Its data, program and change engine folders are left out by Analyze itself, whatever an item says, also through short names, links and hard links to its files, and registry values that name them; when it can't be sure where they are, Analyze doesn't run and the page says why, and the list is checked again when cleaning asks for it
   - ✅ Settings: a newer version's file, or one a migration damaged, never falls back to the defaults: it stays as it is with its backups, what can be read of it is used, and the log says so in plain words and so does the window ([#49](https://github.com/anefzaoui/mistercleaner/issues/49))
-  - 🔄 Crash watcher, dumps and reports: the monitor process, minidumps written from outside, the report with its signature and freeze verdict, every account's folder hidden, and the app's side ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
-    - 📋 Follow-ups of the monitor's review ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
+  - ✅ Crash watcher, dumps and reports: the monitor process, minidumps written from outside, the report with its signature and freeze verdict, every account's folder hidden, and the app's side ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
+    - ✅ Follow-ups of the monitor's review ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
     - ✅ The app and its monitor prove themselves to each other; dumps of the app only; crash files never replace a file or go through a junction
     - ✅ The rule on unsafe code names its one exception: test programs that crash or attach on purpose (`crashy`), per function, each with its reason
     - ✅ Wired into the app: the monitor started beside the running copy, panics and freezes caught, and the next start offers the report (read, copy, open the folder, or report it on GitHub through a pre-filled issue; nothing is sent by itself)
@@ -80,6 +81,9 @@ changelog says.
     - ✅ A snapshot gets its name only once it is whole: one cut short, by a full disk or by the monitor being ended, leaves no file, and the log says when the crash monitor has ended before the app ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
     - ✅ On Windows 7 the crash monitor starts too when Mister Cleaner is started from a command prompt or a batch file ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
     - ✅ An app that ends right after it connected to its crash monitor leaves its report too; what a report can't say on Windows 7 is written down ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
+    - ✅ Started as administrator, the special case, on Windows 11: other programs, of the same account or a standard one, can't move or change the crash monitor's folders; what they still can do is written down ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
+    - ✅ A panic inside the log no longer stops the panic hook for good, and a crash monitor that hangs as Windows ends the session no longer holds Windows' next message back for 10 s more ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
+    - ✅ A crash report without a snapshot says in plain words why its folder was refused, a sentence for each reason; Windows' own message and number are on a details line ([#216](https://github.com/anefzaoui/mistercleaner/issues/216))
     - ✅ A crash whose own record can't be read still gets its snapshot, without that record, and the report says so ([#100](https://github.com/anefzaoui/mistercleaner/issues/100))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
@@ -89,6 +93,7 @@ changelog says.
     - ✅ Whether a link is an administrator's no longer depends on what started the app, and one token alone doesn't make every program of the account an administrator's ([#104](https://github.com/anefzaoui/mistercleaner/issues/104))
   - 🔄 Signed update check and download (crate; the check is wired to the bottom bar's link; window and apply next) ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
   - ✅ The assistants' rules name the AI Rulebook's pages on common rules, checks and enforcement ([#131](https://github.com/anefzaoui/mistercleaner/issues/131))
+    - ✅ A guard refuses what can't be taken back in Claude Code sessions here: lost work, force pushes, secrets, a subagent's merge ([#138](https://github.com/anefzaoui/mistercleaner/issues/138))
   - ✅ CI runs what a change affects: the crates its files reach, with a build cache from main ([#63](https://github.com/anefzaoui/mistercleaner/issues/63))
     - ✅ Its review follow-ups: a patched-in crate runs every crate, more ways of reading a file are found, no failure issue for a cancelled run
     - ✅ Its second round of follow-ups: every failed run on main reaches the issue, Python found by running it, more reads found (a file not there yet, more format! forms, the modules of a file outside its crate), patches in .cargo/config.toml ([#70](https://github.com/anefzaoui/mistercleaner/issues/70))
@@ -98,6 +103,7 @@ changelog says.
     - ✅ A pull request's check reads each of its commits for secrets and paths into user folders, also what a later one takes out ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
     - ✅ That check reads the commits' messages too, and never falls back on the pull request's own copy of the script ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
     - ✅ It reads each commit as git stores it, the author's name included, and every line whatever characters it holds ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
+    - ✅ A file's name can't break up the checks' report or give the runner a command: each finding stays on its own line ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
 - 🔄 The change engine: preview, restore point, journal and exact undo for every change ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
   - ✅ The engine, tested against a simulated Windows (the app doesn't use it yet)
   - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal
@@ -140,6 +146,7 @@ Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issue
     - ✅ The check of the tests' programs fails when it finds none ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
     - ✅ The tests of the app and of System Info's readers check what the code did, not how fast the machine is, and the review asks it of every new test ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
     - ✅ So do the tests of a data folder set aside while another program has it open: the time runs from the rename, or the test says when it is over ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
+    - ✅ So do the timed tests of the log, the settings, the restore point helper and the channel between two copies of the app: they check what the code did, and only a hang reaches their limits ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
   - 🔄 On a PC without OpenGL 2.0 (no graphics driver, some virtual machines): a message instead of no window, then software drawing as Mister Download Manager offers it ([#99](https://github.com/anefzaoui/mistercleaner/issues/99))
     - ✅ The message: a plain Windows one that says what happened and what to do; any other failure to open the window has its own words
     - 📋 Software drawing
@@ -151,9 +158,10 @@ Phase E, the classic cleaner's features done properly:
     - ✅ The test of the vendored files reads the checkout it is run in, also when two checkouts share one build folder, and names the file it can't read ([#119](https://github.com/anefzaoui/mistercleaner/issues/119))
   - ✅ The page: its items from the definitions, the installed applications found and listed, and a read-only Analyze with its progress, cancel and results (Run Cleaner stays off)
   - ✅ Custom Clean takes the shared folders from Windows itself, and the account's own only inside its profile; one that is elsewhere is left out, and the results say so
-  - ✅ Each item has a kind: safe, loses something (never ticked by default, says what goes), or not offered (what a person made, such as recordings, saved games and playlists, its backups, and quarantines); all of BleachBit's are sorted by reading them, 1,786 of Winapp2's 4,068 so far; a test fails on a new option nobody has sorted, and on a sorted one that deletes something else since; where only one rule of an entry reaches a person's own files, that rule is left out and the rest is still offered (155 entries), with a sentence saying what stays; no other item takes what one leaves out, and no rule for logs takes half of a database or the logs of a registry hive ([#149](https://github.com/anefzaoui/mistercleaner/issues/149))
-    - 📋 Winapp2's other 2,282 entries read one by one: until then an unread one says so and is never ticked, or isn't offered when it may delete a backup, saved passwords or keys, files in Documents, Pictures and the like, everything a Store app keeps, conversations, mail, unfinished downloads or work not saved yet
+  - ✅ Each item has a kind: safe, loses something (never ticked by default, says what goes), or not offered (what a person made, such as recordings, saved games and playlists, its backups, and quarantines); all of BleachBit's are sorted by reading them, 1,999 of Winapp2's 4,068 so far; a test fails on a new option nobody has sorted, and on a sorted one that deletes something else since; where only one rule of an entry reaches a person's own files, that rule is left out and the rest is still offered (189 entries), with a sentence saying what stays; no other item takes what one leaves out, and no rule for logs takes half of a database or the logs of a registry hive ([#149](https://github.com/anefzaoui/mistercleaner/issues/149))
+    - 📋 Winapp2's other 2,069 entries read one by one: until then an unread one says so and is never ticked, or isn't offered when it may delete a backup, saved passwords or keys, files in Documents, Pictures and the like, everything a Store app keeps, conversations, mail, unfinished downloads or work not saved yet
   - 📋 The registry, read for the account being cleaned: entries found by a registry key, and `RegKey` values in Analyze
+  - ✅ The boxes the person ticks or unticks are remembered: saved at the click, only where they differ from how they start; never for an entry nobody has read, for one that loses something else than when it was ticked, nor from an earlier copy of the settings ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
   - 📋 Run Cleaner: files and registry values removed through the change engine, previewed, with a registry backup and an exact undo
     - ✅ The change engine's journal and outcomes for it, against the simulated Windows: one engine for the person's own files and one for the computer's, a file that can't go is left with why and the rest goes on, files are kept for an undo or deleted at once, a stop, and a held file known by its id after a crash
     - ✅ A damaged journal loses nothing without a word: what a power cut leaves at its end is told from damage and saved, each line has a number and a checksum, and it opens on demand from its good lines, with everything still held shown; files held on Windows 7 are known again after an upgrade
@@ -179,7 +187,11 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
 - 📋 The Debloat section, its search and its filter for this PC, once the change engine is in use ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
   - ✅ The layout agreed and written down, with where each menu of the other debloaters is planned
   - 📋 The Windows versions of each item confirmed; the features the catalog missed worked through
-- 📋 Apps, Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
+- 🔄 Apps ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
+  - ✅ The Debloat section in the sidebar, and its Apps page: this account's Store apps by group, each with its icon, publisher, version, date and size, with a search (it only shows them)
+  - 📋 Removing them, previewed and with a way back; stopping apps from coming back
+  - 📋 Edge, OneDrive and old Teams where they aren't Store apps
+- 📋 Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
 - 📋 Privacy; AI features, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
 - 📋 Edge and other programs ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
 - 📋 Services and tasks ([#32](https://github.com/anefzaoui/mistercleaner/issues/32))

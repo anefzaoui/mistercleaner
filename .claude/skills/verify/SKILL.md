@@ -21,9 +21,11 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   profile on the maintainer's PC, never at his own folders or registry:
   `MCL_TEST_PROFILE=<folder of fixture files>` (its `registry.txt` lists the registry keys it
   has, its `windows.txt` the Windows version). Its states are shown by switches, never by
-  clicks: `MCL_CUSTOM_TAB=applications`, `MCL_CUSTOM_SCROLL=<row>`, `MCL_ANALYZE=1` (debug
+  clicks: `MCL_CUSTOM_TAB=applications`, `MCL_CUSTOM_SCROLL=<row>`,
+  `MCL_CUSTOM_TICK=<row>,<row>` (what Space on them does), `MCL_ANALYZE=1` (debug
   builds and the `dev` feature only; the ones that start work refuse without a test profile).
-  `tools/dev/shot.ps1 -KeepLog` keeps the copy's log beside the shot.
+  `tools/dev/shot.ps1 -KeepLog` keeps the copy's log beside the shot; `-Data <folder>` gives it a
+  data folder that stays, to close a copy and open it again on what it saved.
 - The settings and the bar above the page: `tools/dev/shot.ps1 -Seed <folder>` puts a
   `settings.json` (or its backups) in the test copy's data folder first; `MCL_SETTINGS_BAR=rights`
   shows a folder this copy may only read, `place` a copy started as administrator without a folder; `MCL_SETTINGS_BAR=unsaved`
@@ -34,14 +36,19 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   all the same). Its Summary and Storage pages ask this PC's drives while
   they show: with `MCL_FACTS_DEMO=storage` a made-up PC's are shown instead (both:
   `mask,storage`); with `bitlocker` that PC has a volume for each thing the BitLocker row can
-  say. A table's sort: `MCL_LIST=sysinfo-<its section's title, in
-  lower case with dashes>` (`sysinfo-cores`, `sysinfo-modules`; `sysinfo-pci-devices-2` is that section's second
+  say. `keys` in that list shows the mark of where the keys are. A table's sort:
+  `MCL_LIST=sysinfo-<its section's title, in lower case with dashes>` (`sysinfo-cores`, `sysinfo-modules`; `sysinfo-pci-devices-2` is that section's second
   table), then `MCL_LIST_SORT=<column>[,desc]` and `MCL_LIST_HEADER=<column>,hot|pressed`, the
   columns counted from 0 as the table first shows them (the cores' Load comes a second later).
 - Tools > Startup (`-Section tools/startup`): `MCL_TOOLS_DEMO=1` lists made-up programs instead of what
   starts on this PC (use it for every shot; a copy on a test profile does so by itself); `none`,
   `reading`, `late`, `failed`, `unread`, `tasks`, `menu` and `services` show its other states. Its list's
   name for `MCL_LIST` is `startup`.
+- Debloat > Apps lists the Store apps of the account it runs in: a shot that is published uses made-up
+  ones, `MCL_APPS_DEMO=apps`, or a state of the page (`win7`, `none`, `account`, `error`, `reading`).
+  `MCL_APPS_SEARCH=<words>` fills the search box, and `MCL_APPS_ICONS=<folder>` holds the made-up
+  apps' icons (`Paper Boat.ico`); debug and `dev` builds. The real list is compared with
+  `Get-AppxPackage` in a test machine (the ignored test `vm_the_real_list` in `win32/apps.rs`).
 - Build with `. tools/dev/env.ps1` first (it applies this machine's `tools/dev/local.ps1`).
 - Test copies are **debug builds**, started through `tools/dev/shot.ps1`. A plain release
   hands its launch to a copy of Mister Cleaner that is already running, whatever
@@ -82,6 +89,12 @@ tools/win7/cargo.ps1 -Arch x86 check --locked --workspace --all-targets
 tools/win7/cargo.ps1 -Arch x64 build --locked --release -p mcl-app
 python -I tools/ci/win7_imports.py check <target folder>/x86_64-win7-windows-msvc/release
 ```
+
+A change to the guard on Claude Code sessions ([.claude/hooks](../../hooks/README.md)) is run as a
+plain script, never by turning it on in a session where others work:
+`python -I -m unittest discover -s .claude/hooks/tests`, and one command judged with
+`python -I .claude/hooks/guard.py --command "<command>"` (add `--powershell` for PowerShell). It only
+reads the command; nothing runs.
 
 A test that fails now and then is a bug: never rerun it until it passes. Find why, or delete it
 and say why.

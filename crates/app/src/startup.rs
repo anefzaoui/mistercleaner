@@ -277,7 +277,7 @@ fn note_text(data: &std::path::Path, left: Option<&std::path::Path>, portable: b
     }
     text + &format!(
         ": {}. The theme, language and last section of this account's normal copy are used until you \
-         change them here.\r\n",
+         change them here. The ticks set there on Custom Clean are not.\r\n",
         data.display()
     )
 }
@@ -1097,6 +1097,8 @@ mod tests {
             let used =
                 "The theme, language and last section of this account's normal copy are used";
             assert!(text.contains(used), "{text}");
+            let not_used = "The ticks set there on Custom Clean are not.";
+            assert!(text.contains(not_used), "{text}");
             assert!(!text.to_lowercase().contains("your own"), "{text}");
             assert_eq!(text.contains(beside), portable, "{text}");
             assert_eq!(text.contains(r"C:\x\old"), left.is_some(), "{text}");

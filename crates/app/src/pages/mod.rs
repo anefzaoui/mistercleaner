@@ -1,19 +1,21 @@
 //! Each section's content, with placeholder data until its feature lands. Positions are pixels
 //! from the content area's top-left.
 
-use egui::{Rect, Sense, Ui, pos2, vec2};
+use egui::{Rect, Ui, pos2, vec2};
 
 use crate::list::ListState;
 use crate::metrics as m;
 use crate::nav::{Page, Section};
+use crate::navlist::NavList;
 use crate::theme;
 
 mod custom;
+mod debloat;
 mod health;
 pub(crate) mod options;
 mod registry;
 #[cfg(any(test, debug_assertions, feature = "dev"))]
-mod storage_demo;
+pub(crate) mod storage_demo;
 pub(crate) mod sysinfo;
 mod table;
 mod tools;
@@ -43,6 +45,8 @@ pub struct PageState {
     pub custom_results: ListState,
     /// Whether Custom Clean's development switches were read (its first frame).
     pub custom_started: bool,
+    /// The rows a development switch ticks, once the list has them.
+    pub custom_tick: Vec<usize>,
     /// The Windows and Applications tabs' lists: scroll and selection (the first row selected
     /// when the page opens, as the reference).
     pub custom_lists: [ListState; 2],
@@ -65,6 +69,8 @@ pub struct PageState {
     pub kept: crate::prefs::Kept,
     /// System Info's facts, read when first needed, and its view's state.
     pub sysinfo: sysinfo::State,
+    /// Debloat's facts, read when its page is first shown.
+    pub debloat: debloat::State,
 }
 
 impl Default for PageState {
@@ -74,6 +80,7 @@ impl Default for PageState {
             custom: crate::cleaning::Custom::default(),
             custom_results: ListState::default(),
             custom_started: false,
+            custom_tick: Vec::new(),
             custom_lists: std::array::from_fn(|_| ListState::first_selected()),
             registry: registry::REGISTRY.iter().map(|_| true).collect(),
             registry_list: ListState::first_selected(),
@@ -85,6 +92,7 @@ impl Default for PageState {
             picked: None,
             kept: crate::prefs::Kept::Yes,
             sysinfo: sysinfo::State::default(),
+            debloat: debloat::State::default(),
         }
     }
 }
@@ -96,6 +104,7 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
         Section::Custom => custom::custom(ui, r, st),
         Section::Registry => registry::registry(ui, r, st),
         Section::SysInfo => return sysinfo::sysinfo(ui, r, page, st),
+        Section::Debloat => return debloat::debloat(ui, r, page, &mut st.debloat),
         Section::Tools | Section::Options => {
             let pages = s.pages();
             let (picked, body) = subnav(ui, r, s, page);
@@ -115,22 +124,25 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
     None
 }
 
-/// The second-level list of Tools, System Info and Options: buttons 150 x 34 px, every 35 px from the content
+/// The second-level list of Tools, Debloat, System Info and Options: buttons 150 x 34 px, every 35 px from the content
 /// area's top (measured). Their colours and insides weren't captured yet: these follow Custom
-/// Clean's column, with each page's 16 px icon (icons.rs) before its label.
-pub(super) fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<usize>, Rect) {
+/// Clean's column, with each page's 16 px icon (icons.rs) before its label. What the keys and a
+/// screen reader have of it is navlist.rs.
+pub(crate) fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<usize>, Rect) {
     let t = theme::get();
     let pages: &[Page] = s.pages();
     let list = Rect::from_min_size(r.min, vec2(150.0, r.height()));
     crate::widgets::fill_px(ui, list, t.left_bg);
     let mut picked = None;
+    let nav = NavList::new(ui, s.label(), pages.len(), list);
     for (i, pg) in pages.iter().enumerate() {
         let item = Rect::from_min_size(r.min + vec2(0.0, 35.0 * i as f32), vec2(150.0, 34.0));
-        let resp = ui.interact(item, ui.scope_id().with(("sub", pg.id)), Sense::click());
+        let resp = nav.place(ui.scope_id().with(("sub", pg.id)), item);
         if resp.clicked() {
             picked = Some(i);
         }
         let on = picked.unwrap_or(sel) == i;
+        nav.tell(&resp, i, pg.label, on);
         let bg = if on {
             t.subnav_sel
         } else if resp.hovered() {
@@ -161,6 +173,8 @@ pub(super) fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<us
             t.subnav_text,
             bg,
         );
+        // Clear of the open page's bar at the left.
+        nav.mark(&resp, item.shrink2(vec2(5.0, 3.0)), t.subnav_text);
     }
     (picked, Rect::from_min_max(pos2(list.max.x, r.min.y), r.max))
 }
