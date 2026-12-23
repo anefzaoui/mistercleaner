@@ -135,7 +135,7 @@ pub enum Why {
 impl Why {
     pub fn text(self) -> &'static str {
         match self {
-            Why::Changed => "It changed since the scan.",
+            Why::Changed => "It, or what is known of it, changed since the scan.",
             Why::Unread => "It couldn't be read again.",
             Why::Excluded => "You excluded it.",
             Why::Own => "It is Mister Cleaner's own.",
