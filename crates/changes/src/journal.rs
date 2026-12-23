@@ -317,6 +317,13 @@ pub enum Record {
     Damaged {
         time: u64,
         lines: usize,
+        /// The file name of the damaged journal, kept beside this one.
+        #[serde(default)]
+        kept: String,
+    },
+    /// The person has seen what was said of the damage before this line.
+    DamageSeen {
+        time: u64,
     },
 }
 
@@ -378,10 +385,29 @@ pub(crate) struct Journal {
 /// What a damaged journal was opened without.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Damage {
-    /// The lines that were left out (from 1).
-    pub lines: Vec<usize>,
-    /// The journal as it was, kept beside the new one.
-    pub kept: std::path::PathBuf,
+    /// When it was opened from its good lines (ms since 1970).
+    pub time: u64,
+    /// How many lines were left out.
+    pub lines: usize,
+    /// The file name of the journal as it was, kept beside the new one.
+    pub kept: String,
+}
+
+/// The damage the person hasn't seen yet, oldest first.
+pub(crate) fn unseen(records: &[Record]) -> Vec<Damage> {
+    let mut found = Vec::new();
+    for record in records {
+        match record {
+            Record::Damaged { time, lines, kept } => found.push(Damage {
+                time: *time,
+                lines: *lines,
+                kept: kept.clone(),
+            }),
+            Record::DamageSeen { .. } => found.clear(),
+            _ => {}
+        }
+    }
+    found
 }
 
 /// Where a rewritten journal is written before it takes the journal's place.
@@ -424,13 +450,13 @@ impl Journal {
     pub(crate) fn open_damaged(
         dir: &Path,
         time: u64,
-    ) -> Result<(Journal, Vec<Record>, Option<Damage>), JournalError> {
+    ) -> Result<(Journal, Vec<Record>), JournalError> {
         let lock = Journal::lock(dir)?;
         let path = dir.join(FILE);
         let read = parse_file(&path)?;
         if read.bad.is_empty() {
             drop(lock);
-            return Journal::open(dir).map(|(journal, records)| (journal, records, None));
+            return Journal::open(dir);
         }
         let kept = keep(dir, "journal.damaged-", ".jsonl", &fs::read(&path)?)?;
         let mut records = read.records;
@@ -440,6 +466,10 @@ impl Journal {
         records.push(Record::Damaged {
             time,
             lines: read.bad.len(),
+            kept: kept
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
         });
         let mut journal = Journal {
             file: OpenOptions::new().append(true).open(&path)?,
@@ -448,11 +478,7 @@ impl Journal {
             _lock: lock,
         };
         journal.rewrite(&records)?;
-        let damage = Damage {
-            lines: read.bad,
-            kept,
-        };
-        Ok((journal, records, Some(damage)))
+        Ok((journal, records))
     }
 
     /// The folder's lock, held while the journal is open.
@@ -484,7 +510,12 @@ impl Journal {
         let new = self.path.with_file_name(NEW);
         let lines = to_lines(1, records)?;
         {
-            let mut f = File::create(&new)?;
+            // Always a file of its own: never one that another program put there meanwhile.
+            match fs::remove_file(&new) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+            let mut f = OpenOptions::new().write(true).create_new(true).open(&new)?;
             f.write_all(&lines)?;
             f.sync_all()?;
         }
@@ -675,7 +706,7 @@ impl Record {
     /// The batch a record is about; none for the header.
     pub fn batch(&self) -> Option<u64> {
         match self {
-            Record::Header { .. } | Record::Damaged { .. } => None,
+            Record::Header { .. } | Record::Damaged { .. } | Record::DamageSeen { .. } => None,
             Record::Batch { batch, .. }
             | Record::RestorePoint { batch, .. }
             | Record::Intent { batch, .. }
@@ -771,7 +802,7 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
         }
     }
     match record {
-        Record::Header { .. } => {}
+        Record::Header { .. } | Record::DamageSeen { .. } => {}
         Record::Damaged { .. } => {
             for s in batches.values_mut().flat_map(|b| b.steps.values_mut()) {
                 s.doubtful = true;

@@ -177,6 +177,40 @@ pub struct FileId {
     pub links: u32,
 }
 
+/// What an entry of a folder is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    File,
+    Folder,
+    /// A junction, a symbolic link or another reparse point that isn't a file kept in the cloud.
+    Link,
+}
+
+/// All that is known of a file from one handle: what the preview saw, and what must be there still
+/// when the file is taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OnDisk {
+    pub id: FileId,
+    pub kind: EntryKind,
+    pub size: u64,
+    /// When it was made, last written, and last changed in any way (its name, its rights, its
+    /// attributes: the file system's own time), 100 ns since 1601.
+    pub created: u64,
+    pub modified: u64,
+    pub changed: u64,
+    pub read_only: bool,
+    /// Kept in the cloud, with its content here or not.
+    pub cloud: bool,
+}
+
+/// How a file was taken ([`System::take_file`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taken {
+    Held,
+    /// Held, but open to those it was open to before: it could be neither locked nor put back.
+    Unlocked,
+}
+
 /// A 128-bit number as hex text in the journal (JSON numbers don't hold it exactly).
 mod hex128 {
     use serde::{Deserialize, Deserializer, Serializer};
@@ -417,6 +451,40 @@ pub trait System {
         expected: FileId,
         into: FileId,
     ) -> SysResult<()>;
+
+    /// What the file system says of the entry at this path, from one handle that follows no link;
+    /// `Ok(None)` when missing, except in a synced folder, where nothing is looked at and all is
+    /// said to be in the cloud. It never fetches a file from the cloud. One without a stable
+    /// identity is [`ErrorKind::Changed`].
+    fn look(&self, path: &Path) -> SysResult<Option<OnDisk>>;
+
+    /// Moves one file to clean from `from` to `to`, with everything done through one handle:
+    ///
+    /// 1. The file is opened alone: no sharing at all, for deletion, reading and writing (neither
+    ///    is done; asking for it finds a running program and a loaded library), and never waiting
+    ///    for a program that holds a lock on it (`FILE_COMPLETE_IF_OPLOCKED`). Anyone who has it
+    ///    open is [`ErrorKind::InUse`].
+    /// 2. It must be what the preview saw in everything an [`OnDisk`] holds, at its place by its real path,
+    ///    and its rights the ones in the journal (`security`, when given). Anything else is
+    ///    [`ErrorKind::Changed`].
+    /// 3. It is moved into the folder of `to` as [`System::move_path`] says (`into`, no link on
+    ///    the way, nothing written over).
+    /// 4. With `lock`, it gets these rights; then its names are counted again, and one that has
+    ///    more now gets `security` back: another name's rights aren't ours to change. If the lock
+    ///    fails it goes back to its place, and if that fails too it is held [`Taken::Unlocked`].
+    ///
+    /// Nothing slow happens while the file is open: no flush, no content read, no path walked that
+    /// could be walked before.
+    #[allow(clippy::too_many_arguments)]
+    fn take_file(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        seen: &OnDisk,
+        security: Option<&str>,
+        into: FileId,
+        lock: Option<&str>,
+    ) -> SysResult<Taken>;
 
     /// Deletes a file or folder and everything in it, for good. The engine calls it only on items
     /// in its own holding area, with the identity the item was held with. Race-free, whatever

@@ -23,6 +23,8 @@
 //!   it; the points together took less than that each (ten stayed within 9 GB with 1000 set).
 
 mod cancel;
+mod power;
+mod take;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
