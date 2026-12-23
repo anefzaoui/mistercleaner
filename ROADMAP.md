@@ -63,8 +63,8 @@ changelog says.
   - ✅ Mister Cleaner's own files are never cleaned, and the staging files a killed write leaves are swept at start ([#48](https://github.com/anefzaoui/mistercleaner/issues/48))
     - ✅ Its data, program and change engine folders are left out by Analyze itself, whatever an item says, also through short names, links and hard links to its files, and registry values that name them; when it can't be sure where they are, Analyze doesn't run and the page says why, and the list is checked again when cleaning asks for it
   - ✅ Settings: a newer version's file, or one a migration damaged, never falls back to the defaults: it stays as it is with its backups, what can be read of it is used, and the log says so in plain words and so does the window ([#49](https://github.com/anefzaoui/mistercleaner/issues/49))
-  - 🔄 Crash watcher, dumps and reports: the monitor process, minidumps written from outside, the report with its signature and freeze verdict, every account's folder hidden, and the app's side ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
-    - 📋 Follow-ups of the monitor's review ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
+  - ✅ Crash watcher, dumps and reports: the monitor process, minidumps written from outside, the report with its signature and freeze verdict, every account's folder hidden, and the app's side ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
+    - ✅ Follow-ups of the monitor's review ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
     - ✅ The app and its monitor prove themselves to each other; dumps of the app only; crash files never replace a file or go through a junction
     - ✅ The rule on unsafe code names its one exception: test programs that crash or attach on purpose (`crashy`), per function, each with its reason
     - ✅ Wired into the app: the monitor started beside the running copy, panics and freezes caught, and the next start offers the report (read, copy, open the folder, or report it on GitHub through a pre-filled issue; nothing is sent by itself)
@@ -80,6 +80,8 @@ changelog says.
     - ✅ A snapshot gets its name only once it is whole: one cut short, by a full disk or by the monitor being ended, leaves no file, and the log says when the crash monitor has ended before the app ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
     - ✅ On Windows 7 the crash monitor starts too when Mister Cleaner is started from a command prompt or a batch file ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
     - ✅ An app that ends right after it connected to its crash monitor leaves its report too; what a report can't say on Windows 7 is written down ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
+    - ✅ Started as administrator, the special case, on Windows 11: other programs, of the same account or a standard one, can't move or change the crash monitor's folders; what they still can do is written down ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
+    - ✅ A panic inside the log no longer stops the panic hook for good, and a crash monitor that hangs as Windows ends the session no longer holds Windows' next message back for 10 s more ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
     - ✅ A crash whose own record can't be read still gets its snapshot, without that record, and the report says so ([#100](https://github.com/anefzaoui/mistercleaner/issues/100))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
@@ -99,6 +101,7 @@ changelog says.
     - ✅ A pull request's check reads each of its commits for secrets and paths into user folders, also what a later one takes out ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
     - ✅ That check reads the commits' messages too, and never falls back on the pull request's own copy of the script ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
     - ✅ It reads each commit as git stores it, the author's name included, and every line whatever characters it holds ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
+    - ✅ A file's name can't break up the checks' report or give the runner a command: each finding stays on its own line ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
 - 🔄 The change engine: preview, restore point, journal and exact undo for every change ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
   - ✅ The engine, tested against a simulated Windows (the app doesn't use it yet)
   - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal
@@ -141,6 +144,7 @@ Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issue
     - ✅ The check of the tests' programs fails when it finds none ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
     - ✅ The tests of the app and of System Info's readers check what the code did, not how fast the machine is, and the review asks it of every new test ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
     - ✅ So do the tests of a data folder set aside while another program has it open: the time runs from the rename, or the test says when it is over ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
+    - ✅ So do the timed tests of the log, the settings, the restore point helper and the channel between two copies of the app: they check what the code did, and only a hang reaches their limits ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
   - 🔄 On a PC without OpenGL 2.0 (no graphics driver, some virtual machines): a message instead of no window, then software drawing as Mister Download Manager offers it ([#99](https://github.com/anefzaoui/mistercleaner/issues/99))
     - ✅ The message: a plain Windows one that says what happened and what to do; any other failure to open the window has its own words
     - 📋 Software drawing
@@ -180,7 +184,11 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
 - 📋 The Debloat section, its search and its filter for this PC, once the change engine is in use ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
   - ✅ The layout agreed and written down, with where each menu of the other debloaters is planned
   - 📋 The Windows versions of each item confirmed; the features the catalog missed worked through
-- 📋 Apps, Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
+- 🔄 Apps ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
+  - ✅ The Debloat section in the sidebar, and its Apps page: this account's Store apps by group, each with its icon, publisher, version, date and size, with a search (it only shows them)
+  - 📋 Removing them, previewed and with a way back; stopping apps from coming back
+  - 📋 Edge, OneDrive and old Teams where they aren't Store apps
+- 📋 Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
 - 📋 Privacy; AI features, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
 - 📋 Edge and other programs ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
 - 📋 Services and tasks ([#32](https://github.com/anefzaoui/mistercleaner/issues/32))
