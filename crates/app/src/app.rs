@@ -1,11 +1,12 @@
 //! The main window: header band, left sidebar, bottom bar, and the selected section's content.
 //! Every position is the measured one (metrics.rs), in pixels from the client area's top-left.
 
-use egui::{Pos2, Rect, Sense, Ui, pos2, vec2};
+use egui::{Pos2, Rect, Ui, pos2, vec2};
 
 use crate::bottom_bar::{self, UpdateCheck};
 use crate::metrics as m;
 use crate::nav::Section;
+use crate::navlist::NavList;
 use crate::pages;
 use crate::text::{self, TITLE, UI};
 use crate::theme;
@@ -205,13 +206,14 @@ impl App {
         ui.painter().rect_filled(side, 0.0, t.sidebar_bg);
         let n = Section::ALL.len();
         let sel_i = Section::ALL.iter().position(|s| *s == self.section);
+        let nav = NavList::new(ui, "Sections", n, side);
         for (i, s) in Section::ALL.into_iter().enumerate() {
             let top = m::sidebar_item(i);
             let item = Rect::from_min_size(
                 o + vec2(1.0, top),
                 vec2(m::SIDEBAR_W - 1.0, m::SIDEBAR_PITCH),
             );
-            let resp = ui.interact(item, ui.scope_id().with(("side", s.id())), Sense::click());
+            let resp = nav.place(ui.scope_id().with(("side", s.id())), item);
             if resp.clicked() {
                 // A press of Enter or Space on the focused item clicks it too.
                 let by_pointer = ui.input(|i| i.pointer.any_click());
@@ -226,6 +228,7 @@ impl App {
                 self.section = s;
             }
             let sel = self.section == s;
+            nav.tell(&resp, i, s.label(), sel);
             let bg = if sel {
                 t.sidebar_sel
             } else if resp.hovered() {
@@ -272,6 +275,7 @@ impl App {
                 t.sidebar_label,
                 bg,
             );
+            nav.mark(&resp, item.shrink(4.0), t.sidebar_label);
         }
     }
 }
@@ -291,6 +295,23 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.prefs.finish();
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// The sections' list and the open section's list of pages, as the window has them (navlist.rs).
+    pub fn nav_lists(&mut self, ui: &mut Ui) {
+        let full = ui.max_rect();
+        self.sidebar(ui, full.min, full.height());
+        let beside = Rect::from_min_max(
+            pos2(full.min.x + m::SIDEBAR_W, full.min.y + m::HEADER_H),
+            full.max,
+        );
+        let page = &mut self.page[self.section as usize];
+        if let (Some(new), _) = pages::subnav(ui, beside, self.section, *page) {
+            *page = new;
+        }
     }
 }
 
