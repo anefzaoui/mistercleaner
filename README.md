@@ -58,7 +58,8 @@ click away.
 The plan goes well beyond a cleaner. Mister Cleaner is to **debloat** Windows, switch off
 **telemetry**, Copilot and Recall, tame **services** and scheduled tasks, control **Windows
 Update**, **harden security** and **tweak the interface**: each tweak its own switch, with a risk
-label and an exact undo, never one "run everything" button.
+label and an exact undo, never one "run everything" button. Before an app is removed, you see
+whether it can come back.
 
 One rule holds for all of it: **nothing changes before you have seen it.** Every clean, fix,
 uninstall or tweak is previewed first, and has a way back wherever there can be one (a registry
