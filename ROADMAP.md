@@ -62,6 +62,7 @@ changelog says.
     - ✅ Its settling test waits for the writer thread instead of the file, which shows a change before the write is counted; a second test pins that order ([#123](https://github.com/anefzaoui/mistercleaner/issues/123))
   - ✅ Mister Cleaner's own files are never cleaned, and the staging files a killed write leaves are swept at start ([#48](https://github.com/anefzaoui/mistercleaner/issues/48))
     - ✅ Its data, program and change engine folders are left out by Analyze itself, whatever an item says, also through short names, links and hard links to its files, and registry values that name them; when it can't be sure where they are, Analyze doesn't run and the page says why, and the list is checked again when cleaning asks for it
+    - ✅ One list of its own places for Analyze and for the change engine, which does the cleaning: this copy's folders, the fixed places every copy of this account's shares and the person's own changes are on it, and a place that can't be told stops both; a second copy's folder somewhere else isn't on it yet ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
   - ✅ Settings: a newer version's file, or one a migration damaged, never falls back to the defaults: it stays as it is with its backups, what can be read of it is used, and the log says so in plain words and so does the window ([#49](https://github.com/anefzaoui/mistercleaner/issues/49))
   - ✅ Crash watcher, dumps and reports: the monitor process, minidumps written from outside, the report with its signature and freeze verdict, every account's folder hidden, and the app's side ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
     - ✅ Follow-ups of the monitor's review ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
@@ -140,6 +141,7 @@ changelog says.
 
 Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issues/5)):
 - 📋 Installer and zips; one build for Windows 7 SP1 to 11 (x64, x86); signed releases; symbols; code signing ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+  - ✅ The version says what it is before the first release: `0.1.0-pre.1` ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The build for Windows 7 SP1 to 11, 64-bit and 32-bit (Rust's Windows 7 targets), and CI's check that Windows 7 SP1 has every function it imports ([#91](https://github.com/anefzaoui/mistercleaner/issues/91))
     - ✅ CI's Windows 7 checks tightened: the debug and test programs' imports too, the windows-link fork read as Cargo reads it, NASM from its pinned file only ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
       - ✅ The list knows the function a test of the restore points' COM uses; the two changes had passed apart, not together
@@ -169,6 +171,8 @@ Phase E, the classic cleaner's features done properly:
     - ✅ Damage of the journal is told at every start until the person has seen it; a held file that a virus scanner took away blocks no earlier one; and a scanner in the engine's folder makes it "in use", to be tried again, not "unsafe"; the journal is read line by line, so a start needs less memory; and a name that Windows reads as another (`a.tmp.` beside `a.tmp`) never sends its twin away
     - ✅ A registry key goes as the preview saw it, or stays: everything in it is compared when its backup is saved and again right before it is removed; and what its undo writes back is put on the disk before the journal says "undone"
     - 🔄 The hard power cut: a program for the test machines that cleans and undoes until its machine is switched off, and one that then looks at every file, every registry key and the journal, for the computer's engine and the person's own
+    - ✅ Which files are one database is told before anything is cleaned: an SQLite database with its journals, a LevelDB folder, what a browser keeps for one website, a registry hive with its logs. All of it goes or all stays, and it stays while its browser is open; a Windows (ESE) database stays for now ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
+    - 📋 The change engine moves such a set whole or puts it back; until then every database file is refused
     - 📋 A holding folder on each volume, for administrators only: until then nothing on another drive than Windows' can be cleaned, so not a profile that was moved to a second drive either
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze
   - 📋 A user's own `winapp2.ini` beside the program, or one chosen in Options, over the built-in one
