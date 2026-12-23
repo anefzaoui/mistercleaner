@@ -9,6 +9,8 @@ use crate::pages::custom::Clean;
 fn start(dir: &Path, state: State) -> Window {
     let mut w = Window::open(dir, (Some("options"), None));
     w.app.state.clean = Clean::with(Box::new(Demo::new(state, true)), true);
+    // The applications are found, and none is there: this PC isn't searched.
+    w.app.state.custom.found(Vec::new());
     w.frame(vec![]);
     w
 }
