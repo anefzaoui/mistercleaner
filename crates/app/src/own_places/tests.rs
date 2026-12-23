@@ -166,7 +166,8 @@ fn this_computers_places_are_told() {
 }
 
 /// Analyze over the whole made-up computer finds the other programs' files and nothing in any of
-/// the places, by their own path, through a junction, a short name or a second name of a file.
+/// the places, by their own path, through a junction, a short name or a second name of a file, nor in a
+/// second copy's data folder.
 #[cfg(windows)]
 #[test]
 fn analyze_finds_nothing_in_any_of_them() {
@@ -178,6 +179,12 @@ fn analyze_finds_nothing_in_any_of_them() {
         let other = root.join("Other");
         std::fs::create_dir(&other).unwrap();
         std::fs::write(other.join("theirs.log"), b"x").unwrap();
+        // A second, portable copy where nobody told of: its marker says so (#239).
+        let second = root.join(r"Temp\unpacked\data\logs");
+        std::fs::create_dir_all(&second).unwrap();
+        std::fs::write(second.join("mcl.log"), b"x").unwrap();
+        let marker = root.join(r"Temp\unpacked").join(mcl_ipc::PORTABLE_MARKER);
+        std::fs::write(marker, b"").unwrap();
         for (i, file) in files.iter().enumerate() {
             junction(&root.join(format!("to{i}")), file.parent().unwrap());
             std::fs::hard_link(file, other.join(format!("second{i}.log"))).unwrap();
