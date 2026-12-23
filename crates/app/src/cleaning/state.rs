@@ -9,6 +9,7 @@ use mcl_cleaners::{Item, NotProtected};
 use super::account::Account;
 use super::catalog::{self, Row};
 use super::task::{Analyzing, Detecting, Polled, Report, Selected};
+use super::ticks::Ticks;
 
 /// What a tab is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +41,8 @@ pub struct Custom {
     /// The Applications tab's rows, once the installed applications are found.
     apps: Option<Vec<Row>>,
     apps_on: Vec<bool>,
+    /// What the person ticked otherwise than it starts, in this run and before.
+    ticks: Ticks,
     detecting: Option<Detecting>,
     /// The last search for the installed applications failed (the log says why); the tab or
     /// Analyze starts it again.
@@ -63,11 +66,13 @@ impl Custom {
             .as_ref()
             .map_or_else(super::account::current_is_own, |a| a.own);
         let windows = catalog::windows_rows(own);
+        let ticks = Ticks::default();
         Custom {
-            windows_on: catalog::defaults(&windows),
+            windows_on: ticks.starts(&windows),
             windows,
             apps: None,
             apps_on: Vec::new(),
+            ticks,
             detecting: None,
             apps_failed: false,
             run: Run::Idle,
@@ -82,6 +87,18 @@ impl Custom {
             .clone()
     }
 
+    /// Start with the ticks saved in an earlier run.
+    pub fn use_saved(&mut self, saved: mcl_settings::Object) {
+        self.ticks = Ticks::saved(saved);
+        self.windows_on = self.ticks.starts(&self.windows);
+        self.apps_on = self.ticks.starts(self.apps.as_deref().unwrap_or(&[]));
+    }
+
+    /// The ticks to save, once after each change of one.
+    pub fn ticks_to_save(&mut self) -> Option<mcl_settings::Object> {
+        self.ticks.to_save()
+    }
+
     /// A tab's rows and their ticks; the Applications tab has none until its applications are
     /// found ([`Custom::find_apps`]).
     pub fn rows(&self, tab: Tab) -> (&[Row], &[bool]) {
@@ -91,15 +108,17 @@ impl Custom {
         }
     }
 
-    /// Ticks or unticks rows `ids` of `tab` (group rows have no tick and are left alone).
+    /// Ticks or unticks rows `ids` of `tab`, for the next runs too (group rows have no tick and
+    /// are left alone).
     pub fn set(&mut self, tab: Tab, ids: &[usize], on: bool) {
         let (rows, ticks) = match tab {
             Tab::Windows => (&self.windows[..], &mut self.windows_on),
             Tab::Applications => (self.apps.as_deref().unwrap_or(&[]), &mut self.apps_on),
         };
         for &i in ids {
-            if let (Some(Row::Item { .. }), Some(t)) = (rows.get(i), ticks.get_mut(i)) {
+            if let (Some(row @ Row::Item { .. }), Some(t)) = (rows.get(i), ticks.get_mut(i)) {
                 *t = on;
+                self.ticks.set(row, on);
             }
         }
     }
@@ -184,7 +203,7 @@ impl Custom {
             None | Some(Polled::Pending) => {}
             Some(Polled::Ready(rows)) => {
                 self.detecting = None;
-                self.apps_on = catalog::defaults(&rows);
+                self.apps_on = self.ticks.starts(&rows);
                 self.apps = Some(rows);
                 if matches!(self.run, Run::Finding) {
                     self.start(wake);
@@ -302,6 +321,49 @@ mod tests {
         let (apps, on) = c.rows(Tab::Applications);
         assert_eq!(apps.len(), 2);
         assert_eq!(on, [false, true]);
+    }
+
+    /// The applications are found after the saved ticks are read: they get theirs then. An entry
+    /// that isn't on this PC, or that nobody has read, is ticked by no saved word (#19).
+    #[test]
+    fn saved_ticks_reach_the_applications_once_they_are_found() {
+        fn read() -> &'static [Item] {
+            static DEFS: OnceLock<Vec<Item>> = OnceLock::new();
+            DEFS.get_or_init(|| {
+                let mut defs = fixture().to_vec();
+                for d in &mut defs {
+                    d.unread = false;
+                }
+                defs
+            })
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        for app in ["Delta", "Epsilon"] {
+            std::fs::create_dir_all(tmp.path().join("Program Files").join(app)).unwrap();
+        }
+        let list = serde_json::json!({
+            "winapp2/Epsilon": "safe", "winapp2/Delta Logs": "off", "winapp2/Not Here": "safe",
+        });
+        let list = list.as_object().unwrap().clone();
+        let w = wake();
+        for (defs, epsilon) in [(read as fn() -> _, true), (fixture, false)] {
+            let mut c = custom_with(tmp.path(), defs);
+            c.use_saved(list.clone());
+            c.find_apps(&w);
+            settle(&mut c, &w);
+            let (rows, on) = c.rows(Tab::Applications);
+            let on: Vec<(&str, bool)> = rows
+                .iter()
+                .zip(on)
+                .filter_map(|(r, on)| match r {
+                    Row::Item { id, .. } => Some((id.as_str(), *on)),
+                    Row::Group { .. } => None,
+                })
+                .collect();
+            let wanted = [("winapp2/Epsilon", epsilon), ("winapp2/Delta Logs", false)];
+            assert_eq!(on, wanted);
+            assert_eq!(c.ticks_to_save(), None, "nobody clicked");
+        }
     }
 
     #[test]
