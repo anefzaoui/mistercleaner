@@ -1329,10 +1329,8 @@ impl System for FakeSystem {
                 .rev()
                 .filter(|k| **k == id || k.starts_with(&prefix));
             for (i, k) in all.enumerate() {
-                let rest = k[id.len()..].split('\\').filter(|part| !part.is_empty());
-                let copy = rest
-                    .into_iter()
-                    .try_fold(saved, |tree, name| tree.subkey(name));
+                let mut rest = k[id.len()..].split('\\').filter(|part| !part.is_empty());
+                let copy = rest.try_fold(saved, |tree, name| tree.subkey(name));
                 {
                     let mut st = self.state.borrow_mut();
                     let inside = format!("{k}\\");
