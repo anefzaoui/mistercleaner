@@ -6,7 +6,10 @@ use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS};
+use windows_sys::Win32::Foundation::{
+    ERROR_BAD_PATHNAME, ERROR_FILE_NOT_FOUND, ERROR_INVALID_NAME, ERROR_MORE_DATA,
+    ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND,
+};
 use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
@@ -19,21 +22,27 @@ use windows_sys::Win32::System::Registry::{
 
 use super::{RegKeyHandle, wide};
 use crate::appicons::{Live, System};
-use crate::tools::{Data, Hive, Look, Pc, Value};
+use crate::tools::{Data, Hive, Look, MOST_ITEMS, Pc, Value};
 
-/// The most values, or keys, read of one key: a list with more than that is not a list any more.
-const MOST_ITEMS: u32 = 5000;
 /// The longest value read, in bytes: a command line has at most 32,767 characters.
 const MOST_DATA: u32 = 64 * 1024;
-/// The most names read of one folder.
-const MOST_NAMES: usize = 5000;
 
 /// This PC, for the lists of the Tools pages.
 pub struct ThisPc;
 
 impl System for ThisPc {
     fn env(&self, name: &str) -> Option<String> {
-        Live.env(name)
+        // A 32-bit program on 64-bit Windows is told the 32-bit programs' folders; an entry is
+        // started by Windows itself, which means the others.
+        let native = match name.to_lowercase().as_str() {
+            "programfiles" => "ProgramW6432",
+            "commonprogramfiles" => "CommonProgramW6432",
+            _ => name,
+        };
+        if cfg!(target_pointer_width = "64") {
+            return Live.env(name);
+        }
+        Live.env(native).or_else(|| Live.env(name))
     }
     fn is_file(&self, p: &Path) -> bool {
         Live.is_file(p)
@@ -98,12 +107,31 @@ fn value(key: &RegKeyHandle, i: u32, data: &mut Vec<u8>) -> Result<Option<Value>
         return match r {
             0 => named(as_data(kind, &data[..(len as usize).min(data.len())])),
             ERROR_NO_MORE_ITEMS => Ok(None),
-            // The data's size is known now; the name's length isn't told in this case.
+            // The data's size is known now. The name may not have been given with it: it is asked for
+            // alone.
             ERROR_MORE_DATA if len > MOST_DATA => {
-                return Ok(Some(Value {
-                    name: until_nul(&name),
-                    data: Data::TooLong,
-                }));
+                let mut n = name.len() as u32;
+                // SAFETY: an open key; `name` holds `n` characters; no data is asked for.
+                let r = unsafe {
+                    RegEnumValueW(
+                        key.0,
+                        i,
+                        name.as_mut_ptr(),
+                        &mut n,
+                        null(),
+                        null_mut(),
+                        null_mut(),
+                        null_mut(),
+                    )
+                };
+                return match r {
+                    0 => Ok(Some(Value {
+                        name: String::from_utf16_lossy(&name[..n as usize]),
+                        data: Data::TooLong,
+                    })),
+                    ERROR_NO_MORE_ITEMS => Ok(None),
+                    e => Err(format!("error {e}")),
+                };
             }
             ERROR_MORE_DATA => {
                 // It may have grown since: a little more than was told.
@@ -143,7 +171,55 @@ fn as_data(kind: u32, data: &[u8]) -> Data {
     }
 }
 
+/// Whether an error says that nothing is at a path: no such file or folder, or a name no file can
+/// have. Any other (no right to look, a drive that isn't ready) says nothing of the kind.
+fn says_nothing_there(e: &std::io::Error) -> bool {
+    let code = e.raw_os_error().and_then(|e| u32::try_from(e).ok());
+    code.is_some_and(|e| {
+        [
+            ERROR_FILE_NOT_FOUND,
+            ERROR_PATH_NOT_FOUND,
+            ERROR_INVALID_NAME,
+            ERROR_BAD_PATHNAME,
+        ]
+        .contains(&e)
+    })
+}
+
+/// `path` as this program has to ask for it. A 32-bit program that asks 64-bit Windows for System32
+/// is given another folder; the real one goes by the name Sysnative there.
+fn asked_as(path: &Path) -> PathBuf {
+    if cfg!(target_pointer_width = "64") || !ThisPc.has_32_bit_view() {
+        return path.to_path_buf();
+    }
+    match super::machine_folders().windows {
+        Some(windows) => native(path, &windows),
+        None => path.to_path_buf(),
+    }
+}
+
+/// `path`, with Windows' System32 folder in it named Sysnative.
+fn native(path: &Path, windows: &Path) -> PathBuf {
+    let mut parts = path.components();
+    let same = |a: Option<std::path::Component>, b: &std::ffi::OsStr| {
+        a.is_some_and(|a| a.as_os_str().eq_ignore_ascii_case(b))
+    };
+    let inside = windows
+        .components()
+        .all(|w| same(parts.next(), w.as_os_str()))
+        && same(parts.next(), "System32".as_ref());
+    if inside {
+        windows.join("Sysnative").join(parts.as_path())
+    } else {
+        path.to_path_buf()
+    }
+}
+
 impl Pc for ThisPc {
+    fn account(&self) -> Option<String> {
+        super::user_name()
+    }
+
     fn has_32_bit_view(&self) -> bool {
         // A 64-bit program runs on 64-bit Windows only; a 32-bit one asks for the folder that
         // only 64-bit Windows has.
@@ -160,7 +236,7 @@ impl Pc for ThisPc {
         };
         let mut out = Vec::new();
         let mut data = vec![0u8; 4096];
-        for i in 0..MOST_ITEMS {
+        for i in 0..MOST_ITEMS as u32 {
             match value(&h, i, &mut data)? {
                 Some(v) => out.push(v),
                 None => break,
@@ -174,7 +250,7 @@ impl Pc for ThisPc {
             return Ok(Vec::new());
         };
         let mut out = Vec::new();
-        for i in 0..MOST_ITEMS {
+        for i in 0..MOST_ITEMS as u32 {
             // A key's name has at most 255 characters.
             let mut name = [0u16; 256];
             let mut n = name.len() as u32;
@@ -201,13 +277,16 @@ impl Pc for ThisPc {
     }
 
     fn look(&self, path: &Path) -> Look {
-        let Ok(md) = std::fs::symlink_metadata(path) else {
-            return Look::Nothing;
+        let path = &asked_as(path);
+        let md = match std::fs::symlink_metadata(path) {
+            Ok(md) => md,
+            Err(e) if says_nothing_there(&e) => return Look::Nothing,
+            Err(_) => return Look::Unknown,
         };
         if md.file_type().is_symlink() {
             return match std::fs::read_link(path) {
                 Ok(to) => link_to(to),
-                Err(_) => Look::Nothing,
+                Err(_) => Look::Unknown,
             };
         }
         if md.is_dir() {
@@ -224,18 +303,20 @@ impl Pc for ThisPc {
     }
 
     fn names_in(&self, dir: &Path) -> Result<Vec<String>, String> {
-        let list = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
-        Ok(list
-            .flatten()
-            .take(MOST_NAMES)
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect())
+        std::fs::read_dir(asked_as(dir))
+            .map_err(|e| e.to_string())?
+            .take(MOST_ITEMS)
+            .map(|e| match e {
+                Ok(e) => Ok(e.file_name().to_string_lossy().into_owned()),
+                Err(e) => Err(e.to_string()),
+            })
+            .collect()
     }
 
     fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
         use std::io::Read;
         let mut out = Vec::new();
-        std::fs::File::open(path)
+        std::fs::File::open(asked_as(path))
             .ok()?
             .take(cap + 1)
             .read_to_end(&mut out)
@@ -244,7 +325,7 @@ impl Pc for ThisPc {
     }
 
     fn company(&self, path: &Path) -> Option<String> {
-        company(path)
+        company(&asked_as(path))
     }
 
     fn ansi(&self, bytes: &[u8]) -> String {
@@ -448,6 +529,20 @@ mod tests {
         assert_eq!(k.values()[6].name, "g longer");
     }
 
+    /// Windows leaves the name out when the first buffer is far too small for the data.
+    #[test]
+    fn a_value_too_long_to_read_keeps_its_name() {
+        let k = TestKey::new("long");
+        k.set("", "Long one", REG_SZ, &bytes(&"x".repeat(40_000)));
+        assert_eq!(
+            k.values(),
+            [Value {
+                name: "Long one".into(),
+                data: Data::TooLong,
+            }]
+        );
+    }
+
     #[test]
     fn keys_are_named_and_a_missing_one_is_empty() {
         let k = TestKey::new("keys");
@@ -484,6 +579,46 @@ mod tests {
         assert_eq!(ThisPc.read(&real.join(r"folder\a.txt"), 0), None);
         // SAFETY of the clean-up: the link itself, not what it leads to.
         std::fs::remove_dir(real.join("link")).unwrap();
+    }
+
+    /// Only what surely isn't there is nothing: each error as Windows gives it.
+    #[test]
+    fn an_error_that_isnt_not_found_doesnt_say_nothing_is_there() {
+        let e = std::io::Error::from_raw_os_error;
+        for (code, nothing) in [
+            (2, true),     // no such file
+            (3, true),     // no such folder on the way
+            (123, true),   // a name no file can have
+            (161, true),   // a path no file can have
+            (5, false),    // access denied
+            (21, false),   // the drive isn't ready
+            (32, false),   // in use
+            (1920, false), // can't be accessed by the system
+        ] {
+            assert_eq!(says_nothing_there(&e(code)), nothing, "{code}");
+        }
+        let dir = scratch();
+        assert_eq!(ThisPc.look(&dir.path().join("gone.exe")), Look::Nothing);
+        assert_eq!(ThisPc.look(&dir.path().join(r"gone\a.exe")), Look::Nothing);
+        assert_eq!(ThisPc.look(&dir.path().join("a\"b")), Look::Nothing);
+        assert_eq!(ThisPc.look(dir.path()), Look::Dir);
+    }
+
+    #[test]
+    fn a_32_bit_programs_system32_is_the_real_one() {
+        let windows = Path::new(r"C:\Windows");
+        let to = |p: &str| native(Path::new(p), windows);
+        assert_eq!(
+            to(r"c:\windows\system32\a.exe"),
+            Path::new(r"C:\Windows\Sysnative\a.exe")
+        );
+        for p in [
+            r"C:\Windows\System32x\a.exe",
+            r"C:\Windows\a.exe",
+            r"D:\System32\a.exe",
+        ] {
+            assert_eq!(to(p), Path::new(p));
+        }
     }
 
     #[test]
@@ -535,7 +670,7 @@ mod tests {
         for e in &listed.entries {
             let d = details(e, &ThisPc);
             println!(
-                "ROW\t{}\t{}\t{}\t{}\t{}\t{}",
+                "ROW\t{:?}\t{}\t{}\t{}\t{}\t{}",
                 e.on,
                 e.place.label(),
                 e.name,
