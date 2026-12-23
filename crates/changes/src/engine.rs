@@ -42,6 +42,10 @@ pub enum Side {
         /// The folders it may change something in, and nothing outside them: also what an undo
         /// is held to, whatever the journal says.
         places: Vec<PathBuf>,
+        /// Folders of their own things (Documents, Desktop, Downloads, …) and the folder Windows
+        /// starts programs from (Startup): left alone though they lie in one of `places`, but for
+        /// a place inside them.
+        personal: Vec<PathBuf>,
     },
 }
 
@@ -136,6 +140,8 @@ pub enum Refusal {
     SystemKey,
     /// Not the person's own, for an engine that changes only that ([`Side::Person`]).
     NotTheirs,
+    /// In a folder of the person's own things, which nothing to clean lies in ([`Side::Person`]).
+    Personal,
     /// Its path couldn't be checked (the system's answer).
     Unchecked(String),
 }
@@ -239,6 +245,9 @@ impl fmt::Display for Refusal {
             Refusal::NotTheirs => {
                 f.write_str("it isn't the account's own: that needs an administrator's rights")
             }
+            Refusal::Personal => f.write_str(
+                "it is in a folder of the person's own things (Documents, Downloads, …)",
+            ),
             Refusal::Unchecked(e) => write!(f, "it couldn't be checked ({e})"),
         }
     }
@@ -728,6 +737,8 @@ pub struct Engine<S: System> {
     protected_paths: Vec<PathBuf>,
     /// The person's own engine: the folders it may change something in ([`Side::Person`]).
     places: Option<Vec<PathBuf>>,
+    /// And those in them it leaves alone.
+    personal: Vec<PathBuf>,
     batches: BTreeMap<u64, BatchView>,
     poisoned: bool,
 }
@@ -755,19 +766,19 @@ impl<S: System> Engine<S> {
         config: Config,
         damaged: bool,
     ) -> Result<(Engine<S>, Recovery), EngineError> {
-        let places = match config.side {
+        let (places, personal) = match config.side {
             // Only administrators may write what the engine will act on.
             Side::Windows => {
                 sys.secure_dir(&config.dir).map_err(EngineError::Insecure)?;
-                None
+                (None, Vec::new())
             }
             // The account's other programs may: never with more rights than theirs.
-            Side::Person { places } => {
+            Side::Person { places, personal } => {
                 if sys.raised().unwrap_or(true) {
                     return Err(EngineError::Raised);
                 }
                 sys.own_dir(&config.dir).map_err(EngineError::Insecure)?;
-                Some(places)
+                (Some(places), personal)
             }
         };
         let (journal, records, damage) = match damaged {
@@ -827,6 +838,7 @@ impl<S: System> Engine<S> {
             hives,
             protected_paths,
             places,
+            personal,
             batches,
             poisoned: false,
         };
@@ -1122,11 +1134,31 @@ impl<S: System> Engine<S> {
         if inside(&guard.excluded_ids) {
             return Err(Refusal::Excluded);
         }
-        // Inside one of its places, never one of them itself.
-        if let Some(places) = &guard.places
-            && !above.iter().any(|a| places.contains(a))
-        {
-            return Err(Refusal::NotTheirs);
+        if let Some(places) = &guard.places {
+            // Inside one of its places, never one of them itself.
+            if !above.iter().any(|a| places.contains(a)) {
+                return Err(Refusal::NotTheirs);
+            }
+            // The nearest of the two kinds decides: a cache in Documents may be cleaned,
+            // Documents not. By its text too, as the folder may not be there (an undo makes the
+            // folders it needs).
+            for a in path.ancestors() {
+                let id = match ids.get(&self.sys, a) {
+                    Ok(id) => id.map(|id| id.key()),
+                    Err(e) => return Err(Refusal::Unchecked(e.to_string())),
+                };
+                if guard.personal.names.contains(&protect::normal(a))
+                    || id.is_some_and(|id| guard.personal.ids.contains(&id))
+                {
+                    return Err(Refusal::Personal);
+                }
+                if a != path && id.is_some_and(|id| places.contains(&id)) {
+                    break;
+                }
+            }
+            if let Some(why) = &guard.personal.unknown {
+                return Err(Refusal::Unchecked(why.clone()));
+            }
         }
         // There without an identity: nothing above can be relied on.
         if target.is_none() && matches!(self.sys.path_info(path), Ok(Some(_))) {
@@ -1187,6 +1219,13 @@ impl<S: System> Engine<S> {
             let id = |p: &PathBuf| self.sys.file_id(p).ok().flatten();
             places.iter().filter_map(id).map(|id| id.key()).collect()
         });
+        for p in &self.personal {
+            guard.personal.names.insert(protect::normal(p));
+            match self.sys.file_id(p) {
+                Ok(id) => guard.personal.ids.extend(id.map(|id| id.key())),
+                Err(e) => guard.personal.unknown = Some(e.to_string()),
+            }
+        }
         for p in &self.protected_paths {
             guard.own.add(&self.sys, p);
         }
@@ -2917,6 +2956,16 @@ struct Guard {
     excluded_ids: Fence,
     /// The person's own engine: the identities of the folders it may change something in.
     places: Option<HashSet<(u64, u128)>>,
+    personal: Personal,
+}
+
+/// The folders of the person's own things, by name and by identity.
+#[derive(Debug, Default)]
+struct Personal {
+    names: HashSet<String>,
+    ids: HashSet<(u64, u128)>,
+    /// Why one of them couldn't be told: nothing is changed then.
+    unknown: Option<String>,
 }
 
 /// File ids read during one preview or one chunk, by path.
