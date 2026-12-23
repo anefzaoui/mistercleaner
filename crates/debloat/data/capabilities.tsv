@@ -1,0 +1,78 @@
+# Capabilities (features on demand) of Windows 10 and 11 that Debloat > Windows components lists
+# (docs/debloat.md, #30). One per line, tab-separated:
+#
+#   capability name (up to its first ~), group, name shown, first build, first build without it
+#   (- for none), package name (up to its first ~; - when Microsoft's list gives none), flags,
+#   program whose icon it has (- for none), what it is.
+#
+# Names, packages and builds: Microsoft's list,
+# https://learn.microsoft.com/windows-hardware/manufacture/desktop/features-on-demand-non-language-fod
+# (read 2026-12-23). The words are ours. Builds: 1607 14393, 1703 15063, 1709 16299, 1803 17134,
+# 1809 17763, 1903 18362, 2004 19041, 22H2 of Windows 11 22621, 24H2 26100.
+#
+# Flags: `critical` (Microsoft: critical to Windows, do not remove), `stays` (Microsoft: can't be
+# uninstalled), `found` (listed only when it is there: the list gives it no version), `-`.
+#
+# Left out: language parts and Windows 11's network drivers (the page says so), and what is a
+# feature too, which Windows tells about directly (.NET Framework 3.5).
+OpenSSH.Client	optional	OpenSSH Client	16299	-	OpenSSH-Client-Package	-	-	Connects to other computers over SSH, from a command window
+OpenSSH.Server	optional	OpenSSH Server	16299	-	OpenSSH-Server-Package	-	-	Lets other computers connect to this one over SSH
+App.WirelessDisplay.Connect	optional	Wireless Display	19041	-	Microsoft-Windows-WirelessDisplay-FOD-Package	-	-	Lets other devices show their screen on this PC
+Accessibility.Braille	optional	Braille support	15063	-	Microsoft-Windows-Accessibility-Braille-Package	-	-	Lets Narrator use a braille display
+Tools.DeveloperMode.Core	optional	Windows Developer Mode	14393	-	Microsoft-OneCore-DeveloperMode-Desktop-Package	-	-	Device Portal and remote installing, for people who write apps
+Tools.Graphics.DirectX	optional	Graphics Tools	14393	-	Microsoft-OneCore-Graphics-Tools-Package	-	-	Tools for people who write Direct3D programs
+Microsoft.WebDriver	optional	Microsoft WebDriver	17763	-	Microsoft-WebDriver-Package	-	-	Automatic testing of web pages
+Msix.PackagingTool.Driver	optional	MSIX Packaging Tool Driver	17763	-	Msix-PackagingTool-Driver-Package	-	-	Watches an installer to make an app package from it
+Network.Irda	optional	IrDA infrared	18362	-	Microsoft-Windows-IRDA-Package	-	-	Support for old infrared adapters
+RasCMAK.Client	optional	Connection Manager Administration Kit	17763	-	Microsoft-Windows-RasCMAK-Client-Package	-	-	Makes connection profiles for a company network
+RIP.Listener	optional	RIP Listener	17763	-	Microsoft-Windows-RasRip-Package	-	-	Listens to the routes that old routers announce
+SNMP.Client	optional	Simple Network Management Protocol (SNMP)	17763	-	Microsoft-Windows-SNMP-Client-Package	-	-	Lets network monitoring software watch this PC
+WMI-SNMP-Provider.Client	optional	SNMP WMI Provider	17763	-	Microsoft-Windows-WMI-SNMP-Provider-Client-Package	-	-	Gives SNMP information to management scripts; needs SNMP
+Microsoft.Windows.StorageManagement	optional	Windows Storage Management	17763	-	Microsoft-Windows-StorageManagement-FoD-Package	-	-	Manages storage arrays
+Microsoft.OneCore.StorageManagement	optional	Windows Storage Management, core part	17763	-	Microsoft-OneCore-StorageManagement-FoD-Package	-	-	The part Windows Storage Management is built on
+OneCoreUAP.OneSync	optional	Mail, contacts and calendar sync	16299	-	Microsoft-OneCore-ApplicationModel-Sync-Desktop-FOD-Package	-	-	The Mail, People and Calendar apps sync through it
+Analog.Holographic.Desktop	optional	Windows Mixed Reality	15063	26100	Microsoft-Windows-Holographic-Desktop-FOD-Package	-	-	Support for mixed reality headsets
+Windows.Desktop.EMS-SAC.Tools	optional	Emergency Management Services and Serial Console	19041	-	Microsoft-Windows-EMS-SAC-Desktop-Tools-FoD-Package	-	-	Repairs a PC through its serial port
+Tpm.TpmDiagnostics	optional	TPM Diagnostics	10240	-	Microsoft-Windows-TPM-Diagnostics-FOD-Package	found	-	Shows details of the security chip
+DirectX.Configuration.Database	optional	DirectX Configuration Database	19041	-	Microsoft-OneCore-DirectX-Database-FOD-Package	-	-	Tells Windows which graphics card suits which game; replaced by a newer one from the internet
+Microsoft.Wallpapers.Extended	optional	Extended theme content	22621	-	Microsoft-Windows-Wallpaper-Content-Extended-FoD-Package	-	-	More wallpapers for the built-in themes
+App.Support.QuickAssist	optional	Quick Assist (the older one)	14393	22572	-	-	%windir%\System32\quickassist.exe	Lets someone you trust see or control your screen to help
+Browser.InternetExplorer	old	Internet Explorer 11	15063	-	Microsoft-Windows-InternetExplorer-Optional-Package	-	%ProgramFiles%\Internet Explorer\iexplore.exe	The old browser; Edge's Internet Explorer mode needs it
+MathRecognizer	old	Math Recognizer	17763	-	Microsoft-Windows-TabletPCMath-Package	-	-	Turns handwritten formulas into text
+App.StepsRecorder	old	Steps Recorder	19041	-	Microsoft-Windows-StepsRecorder-Package	-	%windir%\System32\psr.exe	Records what you do, with pictures, to show someone a problem
+Microsoft.Windows.WordPad	old	WordPad	19041	26100	Microsoft-Windows-WordPad-FoD-Package	-	%ProgramFiles%\Windows NT\Accessories\wordpad.exe	A simple word processor
+Microsoft.Windows.Notepad	old	Notepad	19041	21337	Microsoft-Windows-Notepad-FoD-Package	-	%windir%\System32\notepad.exe	The classic text editor
+Microsoft.Windows.Notepad.System	old	Notepad (system)	21337	-	Microsoft-Windows-Notepad-System-FoD-Package	-	%windir%\System32\notepad.exe	The classic text editor, for when the Notepad app is missing
+Microsoft.Windows.MSPaint	old	Paint	19041	21354	Microsoft-Windows-MSPaint-FoD-Package	-	%windir%\System32\mspaint.exe	The classic drawing program
+Microsoft.Windows.SnippingTool	old	Snipping Tool (the older one)	21354	-	Microsoft-Windows-SnippingTool-FoD-Package	found	%windir%\System32\SnippingTool.exe	Takes pictures of the screen
+Microsoft.Windows.PowerShell.ISE	old	Windows PowerShell ISE	19041	-	Microsoft-Windows-PowerShell-ISE-FOD-Package	-	%windir%\System32\WindowsPowerShell\v1.0\powershell_ise.exe	An editor for PowerShell scripts
+WMIC	old	WMIC	22621	-	Microsoft-Windows-WMIC-FoD-Package	-	-	An old command for asking Windows about the PC; some scripts still use it
+Print.Fax.Scan	print	Windows Fax and Scan	19041	-	Microsoft-Windows-Printing-WFS-FoD-Package	-	%windir%\System32\WFS.exe	Sends faxes and scans paper
+Print.Management.Console	print	Print Management	19041	-	Microsoft-Windows-Printing-PMCPPC-FoD-Package	-	-	Manages printers, drivers and print servers in one window
+XPS.Viewer	print	XPS Viewer	17134	-	Microsoft-Windows-Xps-Xps-Viewer-Opt-Package	-	%windir%\System32\xpsrchvw.exe	Opens XPS documents
+Print.EnterpriseCloudPrint	print	Enterprise Cloud Print	16299	-	Microsoft-Windows-Printing-EnterpriseCloudPrint-Package	-	-	Finds a company's cloud printers
+Print.MopriaCloudService	print	Mopria Cloud Service	16299	-	Microsoft-Windows-Printing-MopriaCloudService-Package	-	-	Printing through a company print server
+Windows.Client.ShellComponents	optional	Windows Feature Experience Pack	19041	22000	Microsoft-Windows-UserExperience-Desktop-Package	critical	-	Parts of the Windows desktop itself
+Microsoft.Windows.Sense.Client	optional	Microsoft Defender for Endpoint client	26100	-	-	stays	-	Protects a company's PCs
+Rsat.ActiveDirectory.DS-LDS.Tools	server	Active Directory Domain Services tools	17763	-	Microsoft-Windows-ActiveDirectory-DS-LDS-Tools-FoD-Package	-	-	Manages the accounts of a company network
+Rsat.AzureStack.HCI.Management.Tools	server	Azure Stack HCI module for PowerShell	17763	-	Microsoft-AzureStack-HCI-Management-Tools-FOD-Package	-	-	Manages Azure Stack HCI
+Rsat.BitLocker.Recovery.Tools	server	BitLocker administration tools	17763	-	Microsoft-Windows-BitLocker-Recovery-Tools-FoD-Package	-	-	Finds the recovery keys of a company's PCs
+Rsat.CertificateServices.Tools	server	Active Directory Certificate Services tools	17763	-	Microsoft-Windows-CertificateServices-Tools-FoD-Package	-	-	Manages a company's certificates
+Rsat.DHCP.Tools	server	DHCP Server tools	17763	-	Microsoft-Windows-DHCP-Tools-FoD-Package	-	-	Manages servers that give out IP addresses
+Rsat.Dns.Tools	server	DNS Server tools	17763	-	Microsoft-Windows-DNS-Tools-FoD-Package	-	-	Manages name servers
+Rsat.FailoverCluster.Management.Tools	server	Failover Clustering tools	17763	-	Microsoft-Windows-FailoverCluster-Management-Tools-FoD-Package	-	-	Manages groups of servers that stand in for each other
+Rsat.FileServices.Tools	server	File Services tools	17763	-	Microsoft-Windows-FileServices-Tools-FoD-Package	-	-	Manages file servers
+Rsat.GroupPolicy.Management.Tools	server	Group Policy Management tools	17763	-	Microsoft-Windows-GroupPolicy-Management-Tools-FoD-Package	-	-	Manages the policies of a company network
+Rsat.IPAM.Client.Tools	server	IP Address Management client	17763	-	Microsoft-Windows-IPAM-Client-FoD-Package	-	-	Manages a company's IP addresses
+Rsat.LLDP.Tools	server	Data Center Bridging LLDP tools	17763	-	Microsoft-Windows-LLDP-Tools-FoD-Package	-	-	Manages servers' network discovery
+Rsat.NetworkController.Tools	server	Network Controller tools	17763	-	Microsoft-Windows-NetworkController-Tools-FoD-Package	-	-	Manages the Network Controller of Windows Server
+Rsat.NetworkLoadBalancing.Tools	server	Network Load Balancing tools	17763	-	Microsoft-Windows-NetworkLoadBalancing-Tools-FoD-Package	-	-	Shares the work between servers
+Rsat.RemoteAccess.Management.Tools	server	Remote Access Management tools	17763	-	Microsoft-Windows-RemoteAccess-Management-Tools-FoD-Package	-	-	Manages VPN and DirectAccess servers
+Rsat.RemoteDesktop.Services.Tools	server	Remote Desktop Services tools	17763	-	Microsoft-Windows-RemoteDesktop-Services-Tools-FoD-Package	-	-	Manages Remote Desktop servers and licences
+Rsat.ServerManager.Tools	server	Server Manager	17763	-	Microsoft-Windows-ServerManager-Tools-FoD-Package	-	%windir%\System32\ServerManager.exe	Manages Windows servers; several other tools need it
+Rsat.Shielded.VM.Tools	server	Shielded VM tools	17763	-	Microsoft-Windows-Shielded-VM-Tools-FoD-Package	-	-	Prepares protected virtual machines
+Rsat.StorageMigrationService.Management.Tools	server	Storage Migration Service tools	17763	-	Microsoft-Windows-StorageMigrationService-Management-Tools-FoD-Package	-	-	Moves file servers to new ones
+Rsat.StorageReplica.Tools	server	Storage Replica module for PowerShell	17763	-	Microsoft-Windows-StorageReplica-Tools-FoD-Package	-	-	Copies volumes between servers
+Rsat.SystemInsights.Management.Tools	server	System Insights module for PowerShell	17763	-	Microsoft-Windows-SystemInsights-Management-Tools-FoD-Package	-	-	Predicts what a server will need
+Rsat.VolumeActivation.Tools	server	Volume Activation tools	17763	-	Microsoft-Windows-VolumeActivation-Tools-FoD-Package	-	-	Manages a company's Windows licences
+Rsat.WSUS.Tools	server	Windows Server Update Services tools	17763	-	Microsoft-Windows-WSUS-Tools-FoD-Package	-	-	Manages a company's update server
