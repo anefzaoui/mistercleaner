@@ -1648,6 +1648,8 @@ pub(super) struct Probe {
     pub(super) sys: Win32System,
     pub(super) hook: Option<Hook>,
     pub(super) points: bool,
+    /// Whether the engine may keep folders open.
+    pub(super) keeps: bool,
     /// What a held item is given in place of [`HELD_SECURITY`] where the tests don't run
     /// elevated (only an administrator may make the Administrators an item's owner): the same
     /// rule, owned by this account.
@@ -1662,6 +1664,7 @@ impl Probe {
             sys,
             hook: None,
             points: false,
+            keeps: true,
             held_as: (!elevated).then(|| {
                 format!("O:{sid}G:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
             }),
@@ -1718,6 +1721,13 @@ impl System for Probe {
     fn reg_flush(&mut self, key: &RegKey) -> SysResult<()> {
         self.before("reg_flush", Path::new(&key.path));
         self.sys.reg_flush(key)
+    }
+    fn keep_folders(&self) -> Box<dyn std::any::Any> {
+        if self.keeps {
+            self.sys.keep_folders()
+        } else {
+            Box::new(())
+        }
     }
     fn secure_dir(&mut self, path: &Path) -> SysResult<()> {
         self.sys.secure_dir(path)

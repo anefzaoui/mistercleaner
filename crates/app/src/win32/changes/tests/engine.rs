@@ -363,6 +363,8 @@ fn a_folder_above_swapped_for_a_junction_during_the_move_is_never_entered() {
     );
     let (work, moved, target) = (w.work(), w.root().join("work-real"), decoy.clone());
     let mut swapped = false;
+    // With the folder above kept open it can't be swapped at all (`tests/kept.rs`): here it isn't.
+    engine.system_mut().keeps = false;
     engine.system_mut().hook = Some(Box::new(move |what: &str, _: &Path| {
         if what == "move_path" && !swapped {
             swapped = true;
