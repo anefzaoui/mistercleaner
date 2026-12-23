@@ -61,6 +61,12 @@ pub enum State {
     DeleteKept,
     /// Files being put back.
     PuttingBack,
+    /// The same, stopped by the person.
+    UndoStopped,
+    /// Kept files being deleted for good.
+    Deleting,
+    /// The same, stopped by the person.
+    DeleteStopped,
     /// An undo that left files kept.
     PutBack,
     /// An undo that finds a file that an earlier one was cut off in.
@@ -96,7 +102,7 @@ pub enum State {
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 37] = [
+    pub const ALL: [(&'static str, State); 40] = [
         ("question", State::Question),
         ("delete-now", State::DeleteNow),
         ("one", State::One),
@@ -120,6 +126,9 @@ impl State {
         ("delete-kept", State::DeleteKept),
         ("delete-partly", State::DeletePartly),
         ("putting-back", State::PuttingBack),
+        ("undo-stopped", State::UndoStopped),
+        ("deleting", State::Deleting),
+        ("delete-stopped", State::DeleteStopped),
         ("put-back", State::PutBack),
         ("cut", State::Cut),
         ("cut-many", State::CutMany),
@@ -201,6 +210,13 @@ pub enum Order {
     DamageSeen,
 }
 
+#[derive(Clone, Debug)]
+enum Running {
+    Clean(How),
+    Undo(Vec<u64>),
+    Delete(Vec<u64>),
+}
+
 pub struct Demo {
     pub state: State,
     news: VecDeque<(u64, News)>,
@@ -212,6 +228,8 @@ pub struct Demo {
     /// The items of each look, by their names.
     pub looked: Vec<Vec<String>>,
     progress: Option<Progress>,
+    /// The order that goes on until it is stopped.
+    running: Option<Running>,
     past: Vec<Past>,
 }
 
@@ -286,6 +304,7 @@ impl Demo {
             wake: None,
             looked: Vec::new(),
             progress: None,
+            running: None,
             past,
         }
     }
@@ -372,6 +391,59 @@ impl Demo {
         }
     }
 
+    /// Tells how a clean ended, and puts it into the list.
+    fn end_clean(&mut self, order: u64, how: How, end: End) {
+        let done = self.cleaned(how, end);
+        self.past.insert(
+            0,
+            Past {
+                clean: NEW,
+                at: Moment {
+                    year: 2026,
+                    day: Day { month: 12, day: 23 },
+                    hour: 10,
+                    minute: 42,
+                    today: true,
+                    this_year: true,
+                },
+                files: done.all.files,
+                bytes: done.all.bytes,
+                registry: done.all.registry,
+                state: match how {
+                    How::Keep => PastState::Kept,
+                    How::DeleteNow if self.state == State::DeletedPartly => {
+                        PastState::PartlyDeleted(files(2, 1 << 20))
+                    }
+                    How::DeleteNow => PastState::Deleted,
+                },
+            },
+        );
+        let news = match self.state {
+            // What it had kept until then is in the list all the same.
+            State::CleanUnfinished => News::Unfinished(Failed::Inside),
+            _ => News::Cleaned(done),
+        };
+        self.tell(order, news);
+    }
+
+    /// Ends the running undo or deletion of these cleans, after `done` files of each: what it did,
+    /// and what it didn't begin. The list has that as still kept.
+    fn part(&mut self, cleans: &[u64], done: u64, left: fn(Held) -> PastState) -> (Held, Held) {
+        let (mut did, mut rest) = (Held::default(), Held::default());
+        for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
+            let held = super::words::held(p);
+            let part = files(done.min(held.files), held.bytes / 2);
+            let still = Held {
+                files: held.files - part.files,
+                bytes: held.bytes - part.bytes,
+                registry: held.registry,
+            };
+            p.state = left(still);
+            (did, rest) = (did.and(part), rest.and(still));
+        }
+        (did, rest)
+    }
+
     fn tell(&mut self, order: u64, news: News) {
         if self.late {
             self.waiting.push((order, news));
@@ -429,7 +501,6 @@ impl Cleaner for Demo {
             self.progress = Some(Progress {
                 done: 740,
                 of: 2_000,
-                left: 0,
                 item: Some("System - Temporary Files".into()),
             });
             return;
@@ -450,68 +521,61 @@ impl Cleaner for Demo {
                 self.progress = Some(Progress {
                     done: 1_204,
                     of: 2_000,
-                    left: 3,
                     item: Some("Google Chrome - Internet Cache".into()),
                 });
+                self.running = Some(Running::Clean(how));
                 return;
             }
-            State::Stopped => End::Stopped(796),
+            State::Stopped => End::Stopped(files(796, 0)),
             State::Broke => End::Broke {
                 why: Failed::NoRoom("C:".into()),
-                rest: 312,
+                rest: files(312, 0),
             },
             State::CleanUnfinished => End::Broke {
                 why: Failed::Inside,
-                rest: 0,
+                rest: Held::default(),
             },
             _ => End::Whole,
         };
-        let done = self.cleaned(how, end);
-        self.past.insert(
-            0,
-            Past {
-                clean: NEW,
-                at: Moment {
-                    year: 2026,
-                    day: Day { month: 12, day: 23 },
-                    hour: 10,
-                    minute: 42,
-                    today: true,
-                    this_year: true,
-                },
-                files: done.all.files,
-                bytes: done.all.bytes,
-                registry: done.all.registry,
-                state: match how {
-                    How::Keep => PastState::Kept,
-                    How::DeleteNow if self.state == State::DeletedPartly => {
-                        PastState::PartlyDeleted(files(2, 1 << 20))
-                    }
-                    How::DeleteNow => PastState::Deleted,
-                },
-            },
-        );
-        let news = match self.state {
-            // What it had kept until then is in the list all the same.
-            State::CleanUnfinished => News::Unfinished(Failed::Inside),
-            _ => News::Cleaned(done),
-        };
-        self.tell(order, news);
+        self.end_clean(order, how, end);
     }
 
     fn stop(&mut self, order: u64) {
         self.orders.push(Order::Stop);
-        // A clean goes on to the end of the file it is at.
-        if self.orders.iter().any(|o| matches!(o, Order::Clean(..))) {
-            return;
-        }
         self.progress = None;
-        self.news.retain(|(n, _)| *n != order);
+        match self.running.take() {
+            // Stopped before it deletes, it deletes nothing.
+            Some(Running::Clean(_)) => {
+                self.end_clean(order, How::Keep, End::Stopped(files(796, 0)));
+            }
+            Some(Running::Undo(cleans)) => {
+                let (did, rest) = self.part(&cleans, 127, PastState::PartlyUndone);
+                let back = PutBack {
+                    files: did.files,
+                    rest,
+                    ..PutBack::default()
+                };
+                self.tell(order, News::PutBack(back));
+            }
+            Some(Running::Delete(cleans)) => {
+                let (did, rest) = self.part(&cleans, 90, PastState::PartlyDeleted);
+                let gone = Deleted {
+                    files: did.files,
+                    bytes: did.bytes,
+                    rest,
+                    ..Deleted::default()
+                };
+                self.tell(order, News::Deleted(gone));
+            }
+            // A look: nothing is told of it.
+            None => (self.news).retain(|(n, news)| *n != order || !matches!(news, News::Looked(_))),
+        }
     }
 
     fn undo(&mut self, order: u64, cleans: Vec<u64>) {
         self.orders.push(Order::Undo(cleans.clone()));
-        if self.state == State::PuttingBack {
+        if matches!(self.state, State::PuttingBack | State::UndoStopped) {
+            self.running = Some(Running::Undo(cleans));
             self.progress = Some(Progress {
                 done: 127,
                 of: 212,
@@ -583,6 +647,16 @@ impl Cleaner for Demo {
     }
 
     fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>) {
+        if matches!(self.state, State::Deleting | State::DeleteStopped) {
+            self.orders.push(Order::Delete(cleans.clone()));
+            self.running = Some(Running::Delete(cleans));
+            self.progress = Some(Progress {
+                done: 90,
+                of: 212,
+                ..Progress::default()
+            });
+            return;
+        }
         let mut gone = Deleted::default();
         for p in self.past.iter_mut().filter(|p| cleans.contains(&p.clean)) {
             let mut held = super::words::held(p);

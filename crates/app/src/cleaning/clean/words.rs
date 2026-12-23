@@ -2,7 +2,7 @@
 
 use super::{
     Cleaned, Counts, CutFile, Cutoff, Day, Deleted, End, Failed, Fate, Found, Held, How,
-    ItemCleaned, Kept, Moment, NotDeleted, OpenProgram, Past, PastState, PutBack, Why,
+    ItemCleaned, Kept, Moment, NotDeleted, OpenProgram, Past, PastState, Progress, PutBack, Why,
 };
 use crate::pages::custom::{count_text, size_text};
 
@@ -45,6 +45,12 @@ pub fn clean_button(c: &Counts, how: How) -> String {
         return format!("{} {}", does(how), counted(c.registry, "entry", "entries"));
     }
     format!("{} {}", does(how), files(c.files))
+}
+
+/// How far an order is: "1,204 of 2,018 done." Files and registry entries are counted together, so
+/// neither is named.
+pub fn progress(p: &Progress) -> String {
+    format!("{} of {} done.", count_text(p.done), count_text(p.of))
 }
 
 /// "403 files", "18 registry entries", or both: never no files where there are entries.
@@ -299,15 +305,37 @@ pub fn cleaned(c: &Cleaned) -> String {
                 c.seconds
             )
         }
-        End::Stopped(n) | End::Broke { rest: n, .. } if *n > 0 => {
-            let not = if *n == 1 { "wasn't" } else { "weren't" };
+        End::Stopped(rest) | End::Broke { rest, .. } if rest.any() => {
             format!(
-                "Stopped. {done_so_far}, {} {not} looked at any more.{stay}",
-                count_text(*n)
+                "Stopped. {done_so_far}, {} looked at any more.{stay}",
+                were_not(*rest)
             )
         }
         End::Stopped(_) | End::Broke { .. } => format!("Stopped. {done_so_far}.{stay}"),
     }
+}
+
+/// "796 files weren't", "1 file wasn't"
+fn were_not(h: Held) -> String {
+    let not = if h.files + h.registry == 1 {
+        "wasn't"
+    } else {
+        "weren't"
+    };
+    format!("{} {not}", amount(h.files, h.registry))
+}
+
+/// What a stopped undo or deletion didn't begin.
+fn not_begun(rest: Held) -> String {
+    let (it, is) = if rest.files + rest.registry == 1 {
+        ("it", "is")
+    } else {
+        ("they", "are")
+    };
+    format!(
+        "{} begun: {it} {is} still kept, and can be undone.",
+        were_not(rest)
+    )
 }
 
 /// What the result says below its first line: what became of the files, why it ended early, and
@@ -552,7 +580,14 @@ fn undone(back: u64, left: &[(Kept, u64)]) -> (u64, u64, u64) {
 pub fn put_back(b: &PutBack) -> Vec<String> {
     let (all, stay, gone) = undone(b.files, &b.left);
     let (all_entries, stay_entries, gone_entries) = undone(b.registry, &b.left_registry);
-    let mut out = vec![if all + all_entries == 0 {
+    let mut out = vec![if b.rest.any() {
+        let back = amount(b.files, b.registry);
+        match b.files + b.registry {
+            0 => "Stopped. Nothing was put back.".into(),
+            1 => format!("Stopped. {back} is back."),
+            _ => format!("Stopped. {back} are back."),
+        }
+    } else if all + all_entries == 0 {
         "There was nothing to put back.".into()
     } else if stay + gone + stay_entries + gone_entries == 0 {
         let (are, they) = if all + all_entries == 1 {
@@ -582,6 +617,7 @@ pub fn put_back(b: &PutBack) -> Vec<String> {
         };
         format!("{back} are back.{kept}")
     }];
+    out.extend(b.rest.any().then(|| not_begun(b.rest)));
     // Those that are gone come last.
     let of = |left: &[(Kept, u64)], registry| -> Vec<(Kept, u64, bool)> {
         let some = left.iter().filter(|(_, n)| *n > 0);
@@ -705,6 +741,10 @@ pub fn found(f: Found) -> String {
 /// What a deletion for good did: a line, then one for each reason something is still kept.
 pub fn deleted(d: &Deleted) -> Vec<String> {
     let mut out = vec![deleted_first(d)];
+    if d.rest.any() {
+        out[0].insert_str(0, "Stopped. ");
+        out.push(not_begun(d.rest));
+    }
     out.extend(d.left.iter().filter(|(_, n)| *n > 0).map(|(why, n)| {
         let why = match why {
             NotDeleted::InUse => "a program has it open",
@@ -1181,8 +1221,19 @@ mod tests {
         }
     }
 
-    fn broke(why: Failed, rest: u64) -> End {
-        End::Broke { why, rest }
+    fn held(files: u64, registry: u64) -> Held {
+        Held {
+            files,
+            bytes: 0,
+            registry,
+        }
+    }
+
+    fn broke(why: Failed, files: u64) -> End {
+        End::Broke {
+            why,
+            rest: held(files, 0),
+        }
     }
 
     /// "Delete them now" that left something says neither that all is deleted nor what was freed.
@@ -1211,7 +1262,10 @@ mod tests {
         c.how = How::DeleteNow;
         assert!(cleaned(&c).starts_with("Deleted: 403 files, 2.1 GB"));
         assert!(cleaned_then(&c)[0].starts_with("About 2.1 GB freed. Mister Cleaner can't undo"));
-        for end in [End::Stopped(796), broke(Failed::NoRoom("C:".into()), 312)] {
+        for end in [
+            End::Stopped(held(796, 0)),
+            broke(Failed::NoRoom("C:".into()), 312),
+        ] {
             let kept = Cleaned {
                 end,
                 how: How::Keep,
@@ -1227,10 +1281,15 @@ mod tests {
     #[test]
     fn a_result_says_how_it_ended() {
         let mut c = done(1204, vec![]);
-        c.end = End::Stopped(796);
+        c.end = End::Stopped(held(796, 0));
         assert_eq!(
             cleaned(&c),
-            "Stopped. 1,204 files were cleaned, 796 weren't looked at any more."
+            "Stopped. 1,204 files were cleaned, 796 files weren't looked at any more."
+        );
+        c.end = End::Stopped(held(0, 1));
+        assert_eq!(
+            cleaned(&c),
+            "Stopped. 1,204 files were cleaned, 1 registry entry wasn't looked at any more."
         );
         // Files went: whatever stopped it, never "nothing was changed".
         c.end = broke(Failed::InUse, 0);
@@ -1240,7 +1299,7 @@ mod tests {
         c.end = broke(Failed::NoRoom("C:".into()), 312);
         assert_eq!(
             cleaned(&c),
-            "Stopped. 1,204 files were cleaned, 312 weren't looked at any more."
+            "Stopped. 1,204 files were cleaned, 312 files weren't looked at any more."
         );
         assert_eq!(
             cleaned_then(&c)[0],
@@ -1256,6 +1315,65 @@ mod tests {
             cleaned_then(&c),
             ["A small backup is kept, so you can undo."]
         );
+    }
+
+    /// Stopped, an undo and a deletion say what they did, and that the rest is as it was; a stop that
+    /// came too late isn't told as one.
+    #[test]
+    fn what_a_stop_left_can_still_be_undone() {
+        let mut b = PutBack {
+            files: 127,
+            rest: held(85, 18),
+            ..PutBack::default()
+        };
+        assert_eq!(
+            put_back(&b),
+            [
+                "Stopped. 127 files are back.",
+                "85 files and 18 registry entries weren't begun: they are still kept, and can be \
+                 undone."
+            ]
+        );
+        b.left = vec![(Kept::Newer, 3)];
+        assert_eq!(
+            put_back(&b)[2],
+            "3 files: a newer file is in its place.",
+            "the reasons stay"
+        );
+        b = PutBack {
+            rest: held(1, 0),
+            ..PutBack::default()
+        };
+        assert_eq!(
+            put_back(&b),
+            [
+                "Stopped. Nothing was put back.",
+                "1 file wasn't begun: it is still kept, and can be undone."
+            ]
+        );
+        b = PutBack {
+            files: 212,
+            ..PutBack::default()
+        };
+        assert_eq!(
+            put_back(&b),
+            ["Undone: 212 files are back where they were."]
+        );
+        let mut d = Deleted {
+            files: 90,
+            bytes: 41 << 20,
+            rest: held(122, 0),
+            ..Deleted::default()
+        };
+        assert_eq!(
+            deleted(&d),
+            [
+                "Stopped. Deleted: 90 files, about 41 MB freed.",
+                "122 files weren't begun: they are still kept, and can be undone."
+            ]
+        );
+        d.rest = held(0, 0);
+        assert!(!deleted(&d).concat().contains("Stopped"));
     }
 
     #[test]

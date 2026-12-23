@@ -36,6 +36,8 @@ page offers and mentions no deletion; `MCL_CLEAN_DELETES=1` shows a development 
   undo or a deletion the old list takes no orders until the new one is there.
 - "Look again" and "Try again" are about what is ticked then, not when it was looked at before.
 - A new Analyze ends the last result.
+- What a stop left is counted, registry entries too, and is as it was: a clean with "Delete them now" that
+  is stopped deletes nothing.
 - "Nothing was changed" is said only of an order that never started.
 - The clean that runs is the one the question was about: the order names the look it came from.
 
@@ -44,8 +46,9 @@ page offers and mentions no deletion; `MCL_CLEAN_DELETES=1` shows a development 
 121 x 32 px, at y 582 at the reference size, and as far from the window's lower edge in a larger
 one. Analyze is at x 330, Past cleans at x 461 once there is an earlier clean, Run Cleaner at x 877,
 which keeps its distance from the right edge. While something is under way Analyze's place has
-Cancel (nothing was changed yet) or Stop (it ends after the file it is at); an undo and a deletion
-can't be stopped. The others are off meanwhile, and the boxes in the list can't be ticked.
+Cancel (nothing was changed yet) or Stop: a clean, an undo and a deletion each end after what they are
+at. Pressed, it is off and the first line says "Stopping..." until the answer is there. The others are
+off meanwhile, and the boxes in the list can't be ticked.
 
 ## The question
 
@@ -78,15 +81,16 @@ Tables start under them and are the shared one (`pages/table.rs`), rows 18 px hi
 |---|---|---|
 | Asking | `question`, `delete-now`, `one`, `registry`, `too-many`, `long`, `background` | the question |
 | Nothing to clean | `nothing`, `only-background`, `full` | why; "Look again" for a running program, "Past cleans" when no more files can be kept. Beside a running program it says that the other ticked items have nothing |
-| Looking | `checking` | the bar, the item, files done of all |
-| Cleaning | `cleaning` | the same, and how many stayed so far |
+| Looking | `checking` | the bar, the item, how many are done of all: files and registry entries together, as the engine counts them, so neither is named |
+| Cleaning | `cleaning` | the same |
 | Not done | `failed` | why, that nothing was changed, and "Try again" where that can help |
 | Result | `result`, `deleted`, `deleted-partly`, `stopped`, `broke`, `background-result` | what went, what stayed, how many files weren't looked at any more, Undo and (with the switch) "Delete for good now", then the items with their icons from the list and the reasons behind their names |
 | Files | `files` | each file, its size, what became of it, its folder |
 | Past cleans | `past`, `past-selected`, `past-registry` | date, files, size, registry entries and state of each. Undo and (with the switch) "Delete for good now" are always above the list, off until a clean that still keeps something is selected; then the line above says what deleting frees, or without it what is still kept |
 | The second question | `delete-kept`, with the switch | the number of files, and of cleans when there are several, what it frees, that it can't be undone |
 | Deleted for good | `delete-partly`, with the switch | how many are gone, and a line for each reason something is still kept |
-| Putting back | `putting-back` | the bar, files done of all |
+| Putting back, deleting | `putting-back`, `deleting` (with the switch) | the bar, how many are done of all |
+| Stopped | `undo-stopped`, `delete-stopped` (with the switch) | what was done, and that the rest wasn't begun: it is still kept, and can be undone |
 | After an undo | `put-back`, `cut`, `cut-many` | how many are back, and a line for each reason a file stays kept |
 | Not undone | `undo-failed` | why, and that nothing was changed; the list stays usable |
 | Not finished | `clean-unfinished`, `undo-unfinished` | that it couldn't be finished, and why, above the list, which is read again. Never that nothing was changed, and no "Try again" |
@@ -95,9 +99,9 @@ Tables start under them and are the shared one (`pages/table.rs`), rows 18 px hi
 With several cleans selected, both buttons are for all of them that still keep files.
 
 "Put back anyway" is there only for a file that an earlier undo was cut off in, when its kept copy
-is whole (`cut`). It asks first, as what was written there since is replaced, and names the files:
-five, then "and 2 more" opens the rest (`cut-many`). Exactly those are ordered, and the engine looks at
-each again right before. Any other newer file stays, and the person can move it away and undo again.
+is whole (`cut`). It asks first, as what was written there since is replaced, and names every file,
+however many (`cut-many`): the box scrolls. Exactly those are ordered, and the engine looks at each
+again right before. Any other newer file stays, and the person can move it away and undo again.
 
 A partly undone clean counts only what it still keeps: that is what a deletion names and frees.
 

@@ -269,8 +269,9 @@ fn every_state_keeps_inside_the_window() {
 #[test]
 fn a_clean_shows_how_far_it_is_and_stops_once() {
     let mut h = Harness::at(State::Cleaning);
+    h.demo.borrow_mut().late = true;
     h.says("Cleaning...");
-    h.says("1,204 of 2,000 files. 3 stayed so far.");
+    h.says("1,204 of 2,000 done.");
     let bar = h.nodes.iter().find(|n| n.role() == Role::ProgressIndicator);
     assert_eq!(bar.expect("a bar").numeric_value(), Some(60.0));
     assert!(h.button("Analyze").is_none(), "Stop is in its place");
@@ -279,6 +280,81 @@ fn a_clean_shows_how_far_it_is_and_stops_once() {
     assert!(h.button("Stop").is_none(), "it can't be pressed twice");
     let stops = h.orders().iter().filter(|o| **o == Order::Stop).count();
     assert_eq!(stops, 1);
+    h.demo.borrow_mut().answer(0);
+    h.settle();
+    h.says("796 files weren't looked at any more.");
+    h.says("Kept, so you can undo.");
+    h.click("Undo");
+    assert!(h.orders().contains(&Order::Undo(vec![9])));
+}
+
+/// An undo and a deletion for good stop as a clean does: once, "Stopping..." until the answer is
+/// there, then what was done and that the rest is still kept, and it can be undone from the list.
+#[test]
+fn an_undo_and_a_deletion_can_be_stopped() {
+    for (state, title, done, rest, left) in [
+        (
+            State::PuttingBack,
+            "Putting files back...",
+            "Stopped. 127 files are back.",
+            "85 files weren't begun: they are still kept, and can be undone.",
+            files(85, 48 << 20),
+        ),
+        (
+            State::Deleting,
+            "Deleting for good...",
+            "Stopped. Deleted: 90 files",
+            "122 files weren't begun: they are still kept, and can be undone.",
+            files(122, 48 << 20),
+        ),
+    ] {
+        let mut h = Harness::at(state);
+        h.says(title);
+        h.demo.borrow_mut().late = true;
+        assert!(h.button("Analyze").is_none(), "Stop is in its place");
+        h.click("Stop");
+        h.says("Stopping...");
+        assert!(h.button("Stop").is_none(), "it can't be pressed twice");
+        assert!(h.button("Past cleans").is_none(), "it isn't over yet");
+        assert!(
+            !h.said().contains("still kept"),
+            "nothing is told before its answer"
+        );
+        assert_eq!(h.orders().iter().filter(|o| **o == Order::Stop).count(), 1);
+        h.demo.borrow_mut().late = false;
+        h.demo.borrow_mut().answer(0);
+        h.settle();
+        h.says(done);
+        h.says(rest);
+        assert!(!h.said().contains("Nothing was changed"));
+        assert_eq!(
+            crate::cleaning::clean::words::held(&h.st.clean.past[0]),
+            left
+        );
+        h.click_text("212");
+        h.click("Undo");
+        let undos = h
+            .orders()
+            .iter()
+            .filter(|o| matches!(o, Order::Undo(_)))
+            .count();
+        assert_eq!(undos, 1 + usize::from(state == State::PuttingBack));
+    }
+}
+
+/// A stop that comes when the order is through already changes nothing of its answer.
+#[test]
+fn a_stop_that_comes_too_late_is_no_stop() {
+    let mut h = Harness::fresh(State::Past);
+    h.demo.borrow_mut().late = true;
+    h.st.clean.act(Act::Undo(vec![5]));
+    h.settle();
+    h.click("Stop");
+    h.demo.borrow_mut().late = false;
+    h.demo.borrow_mut().answer(0);
+    h.settle();
+    h.says("Undone: 212 files are back where they were.");
+    assert!(!h.said().contains("Stopped"));
 }
 
 /// Cancel while it is looked at orders no clean, and Analyze has the panel again.
@@ -439,19 +515,24 @@ fn what_was_cut_off_can_be_put_back_anyway() {
     h.says("partly undone: 11 files are still kept");
 }
 
-/// Five files are named and the others are one press away; exactly those named are ordered.
+/// Each file that would be replaced is named before the answer, however many there are: none is behind
+/// "and 2 more", for a screen reader neither, and the box scrolls to the last.
 #[test]
-fn many_files_that_were_cut_off_can_all_be_read() {
+fn every_file_that_would_be_replaced_is_named() {
     let mut h = Harness::at(State::CutMany);
-    let names = |h: &Harness| {
-        (1..=9)
-            .filter(|n| h.said().contains(&format!("state-{n}.db")))
-            .count()
-    };
-    assert_eq!(names(&h), 5);
-    h.click("and 2 more");
-    assert_eq!(names(&h), 7);
-    assert!(h.button("and 2 more").is_none());
+    let name = |n: u64| format!("state-{n}.db");
+    for n in 1..=7 {
+        let named = |node: &Node| node.label().is_some_and(|l| l.contains(&name(n)));
+        assert!(h.nodes.iter().any(named), "{n} has no node");
+    }
+    let dialog = h.nodes.iter().find(|n| n.role() == Role::Dialog);
+    let told = dialog.and_then(|d| d.description()).expect("a description");
+    assert!((1..=7).all(|n| told.contains(&name(n))), "{told}");
+    assert!(!h.said().contains(" more"), "{}", h.said());
+    for _ in 0..3 {
+        h.press(Key::PageDown);
+    }
+    h.says(&name(7));
     h.click("Put 7 files back");
     assert!(h.orders().contains(&Order::Anyway((1..=7).collect())));
 }
@@ -841,7 +922,7 @@ fn past_cleans_shows_only_when_there_are_any() {
 fn an_undo_shows_how_far_it_is() {
     let h = Harness::at(State::PuttingBack);
     h.says("Putting files back...");
-    h.says("127 of 212 files.");
+    h.says("127 of 212 done.");
     let bar = h.nodes.iter().find(|n| n.role() == Role::ProgressIndicator);
     assert_eq!(bar.expect("a bar").numeric_value(), Some(59.0));
     for name in ["Analyze", "Past cleans", "Run Cleaner"] {
@@ -1216,6 +1297,7 @@ fn what_is_off_says_why() {
         (State::Checking, "Off while it checks."),
         (State::Cleaning, "Off while it cleans."),
         (State::PuttingBack, "Off while files are put back."),
+        (State::Deleting, "Off while files are deleted."),
     ] {
         let h = Harness::at(state);
         assert!(h.off("Run Cleaner"), "{state:?}");
