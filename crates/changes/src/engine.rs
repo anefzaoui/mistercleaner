@@ -1936,9 +1936,11 @@ impl<S: System> Engine<S> {
     fn lock_again(&mut self, at: Pos, step: &Step) -> Option<Record> {
         let id = self.moved(at, step)?;
         let held = self.held(at, step)?;
-        let set = self
-            .lock(&held, id)
-            .and_then(|()| self.unlock_shared(&held, id, step));
+        let set = self.lock(&held, id).and_then(|()| {
+            // Counted anew: another name can be made as it is locked.
+            let now = self.moved(at, step).unwrap_or(id);
+            self.unlock_shared(&held, now, step)
+        });
         let locked = match set {
             Ok(()) => true,
             Err(e) => {
