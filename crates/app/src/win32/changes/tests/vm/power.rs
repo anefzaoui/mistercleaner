@@ -6,7 +6,8 @@
 //! does: `files` (many files go and come back), `emptied` (files are emptied in place and filled
 //! again), `keys` (registry keys are removed and put back, values set and removed), `rewritten`
 //! (small batches, cleared once they are undone, and their lines dropped from the journal by a rewrite,
-//! while a larger batch stands that every rewrite has to keep). After each undo of `keys` it
+//! while a larger batch stands that every rewrite has to keep) or `freed` (each clean is deleted for
+//! good while another one stands: `power/freed.rs`). After each undo of `keys` it
 //! rests for some seconds: a cut then asks whether what the journal calls undone was on the disk.
 //! Windows writes its registry to the disk whenever it likes. In every odd round of `keys` the loop does
 //! it itself, between the cleaning and the undo, so that this moment is certain and not left to chance.
@@ -33,6 +34,8 @@ use mcl_changes::{
 use super::super::super::Win32System;
 use super::super::{Entry, Probe, rules, snapshot};
 use super::elevated;
+
+mod freed;
 
 const FILES: usize = 300;
 const KEYS: usize = 40;
@@ -218,6 +221,9 @@ fn yes(_: &SysError) -> bool {
 fn vm_works_until_the_power_goes() {
     right_account();
     let kind = std::env::var("MCL_CUT_KIND").expect("MCL_CUT_KIND");
+    if kind == "freed" {
+        return freed::work();
+    }
     let before = folder("MCL_CUT_LOG").join("before.txt");
     if !before.exists() {
         std::fs::create_dir_all(data()).unwrap();
@@ -362,6 +368,9 @@ fn vm_nothing_is_lost_after_the_power_went() {
         rewrites().count(),
         rewrites().next_back().unwrap_or(" none")
     );
+    if std::env::var("MCL_CUT_KIND").is_ok_and(|kind| kind == "freed") {
+        return freed::check(&steps);
+    }
     let holding = config().dir.join(HOLDING);
     let held = contents_below(&holding);
     let (mut away, mut lost) = (0, Vec::new());
