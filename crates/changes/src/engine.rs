@@ -3460,6 +3460,15 @@ pub(crate) fn digest(bytes: &[u8]) -> String {
     format!("{h:016x}")
 }
 
+/// A key's saved copy: everything in it, and which key it is, for a copy that no line tells of.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedKey {
+    #[serde(default)]
+    key: Option<RegKey>,
+    #[serde(flatten)]
+    tree: RegTree,
+}
+
 /// Writes a new file whole or not at all: a temporary file, flushed, then renamed. A file that
 /// is already there is never written over.
 fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
