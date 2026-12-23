@@ -20,7 +20,8 @@
 //! - **How much:** a few connections at a time may be proving themselves ([`MAX_PENDING`]; more
 //!   are closed at once), each within [`HELLO_WITHIN`]; a message is at most [`MAX_MESSAGE`],
 //!   checked before anything is allocated for it; the app waits for an answer at most
-//!   [`PING_WITHIN`], or [`DUMP_WITHIN`] for a dump.
+//!   [`PING_WITHIN`], [`DUMP_WITHIN`] for a dump, or [`AT_SESSION_END`] when Windows ends the
+//!   session.
 //!
 //! This is the only way the two meet, on every Windows from 7 on. (Mister Download Manager, which
 //! this is adapted from, uses minidumper's Unix domain socket where Windows has one; a socket's
@@ -28,7 +29,8 @@
 //! long to open.) Adapted from Mister Download Manager's `crates/crash/src/loopback.rs` (its
 //! #2649).
 //!
-//! The messages after the hello are minidumper's (a kind and a length, then the body; a dump
+//! The messages after the hello are minidumper's (a kind and a length, then the body; the answer to a
+//! ping has the ping's number for its length, and no body; a dump
 //! request is the crashed thread's `EXCEPTION_POINTERS` address, process, thread and exception
 //! code, and the monitor writes the dump with minidump-writer as minidumper's server does). A
 //! connection that asked for a dump stays open, as the app may live on after it (a freeze).
@@ -43,7 +45,7 @@ use std::io::{self, IoSlice, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -80,6 +82,11 @@ pub const MAX_MESSAGE: u32 = 1 << 20;
 /// How long the app waits for the monitor to answer a ping (longer in this crate's tests: one that
 /// looks for a wait that shouldn't be there has a limit well below it).
 pub const PING_WITHIN: Duration = Duration::from_secs(if cfg!(test) { 120 } else { 10 });
+/// How long it waits when Windows is ending the session, at the question before it and at the end
+/// itself: Windows gives a window five seconds for each of the two, and the settings are saved in them
+/// too. A monitor that hasn't read the word by then still finds it
+/// on its standard input ([`crate::protocol::pipe`]).
+pub const AT_SESSION_END: Duration = Duration::from_secs(1);
 /// How long the app waits for its dump to be written. A dump of every thread takes a second or
 /// two; a monitor that takes longer is stuck, and the crashed app ends without its report
 /// rather than hanging.
@@ -280,6 +287,12 @@ pub struct Client {
     stream: TcpStream,
     /// How long a dump's answer is waited for ([`DUMP_WITHIN`]; shorter in tests).
     dump_within: Duration,
+    /// The number of the last ping sent, of the last one answered, and of the last one given up.
+    pings: AtomicU32,
+    answered: AtomicU32,
+    given_up: AtomicU32,
+    /// How many dumps' answers came.
+    dumped: AtomicU32,
 }
 
 impl Client {
@@ -323,6 +336,10 @@ impl Client {
         Ok(Client {
             stream,
             dump_within: DUMP_WITHIN,
+            pings: AtomicU32::new(0),
+            answered: AtomicU32::new(0),
+            given_up: AtomicU32::new(0),
+            dumped: AtomicU32::new(0),
         })
     }
 
@@ -347,15 +364,45 @@ impl Client {
         Ok(())
     }
 
-    /// The monitor's answer `want`, within `within`.
-    fn answer(&self, want: u32, within: Duration) -> io::Result<()> {
-        self.stream.set_read_timeout(Some(within))?;
+    /// Wait until `done`, at most until `deadline`, reading the monitor's answers meanwhile. An answer
+    /// is noted for whoever waits for it, not only for the thread that happened to read it.
+    fn wait(&self, done: impl Fn() -> bool, deadline: Instant) -> io::Result<()> {
+        // Another thread may read what this one waits for: it looks again this often.
+        const LOOK: Duration = Duration::from_millis(50);
         let mut stream = &self.stream;
-        let (kind, _) = read_header(&mut stream)?;
-        if kind == want {
-            Ok(())
-        } else {
-            Err(bad("answer from the monitor"))
+        loop {
+            if done() {
+                return Ok(());
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            stream.set_read_timeout(Some(left.min(LOOK)))?;
+            // Looked at first: a wait that ends meanwhile takes nothing.
+            let read = match stream.peek(&mut [0u8; 1]) {
+                Ok(0) => Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(_) => read_header(&mut stream),
+                Err(e) => Err(e),
+            };
+            match read {
+                // An answer has no body: a ping's has its number where a message has its length.
+                Ok((PONG, number)) => {
+                    self.answered.fetch_max(number, Ordering::AcqRel);
+                }
+                Ok((CRASH_ACK, _)) => {
+                    self.dumped.fetch_add(1, Ordering::AcqRel);
+                }
+                Ok(_) => return Err(bad("answer from the monitor")),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::TimedOut
+                            | io::ErrorKind::WouldBlock
+                            | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(e) => return Err(e),
+            }
         }
     }
 
@@ -370,8 +417,47 @@ impl Client {
     /// minidumper's `ping`: answered once the monitor has read everything sent before it, within
     /// [`PING_WITHIN`].
     pub fn ping(&self) -> io::Result<()> {
-        self.send(PING, &[])?;
-        self.answer(PONG, PING_WITHIN)
+        self.ping_for(PING_WITHIN)
+    }
+
+    /// [`Self::ping`], sent and answered within `within`. Each ping has a number, which the monitor
+    /// gives back: a late answer is known for an earlier ping's, and one that was lost costs only its
+    /// own. The answer to a later ping does too, as the monitor reads in order.
+    pub(crate) fn ping_for(&self, within: Duration) -> io::Result<()> {
+        let deadline = Instant::now() + within;
+        let number = self.pings.fetch_add(1, Ordering::AcqRel) + 1;
+        self.send(PING, &number.to_ne_bytes())?;
+        self.wait(|| self.answered.load(Ordering::Acquire) >= number, deadline)
+            .inspect_err(|_| {
+                self.given_up.fetch_max(number, Ordering::AcqRel);
+            })
+    }
+
+    /// Whether the monitor hasn't answered a ping that was given up, nor any since.
+    fn owes(&self) -> bool {
+        self.answered.load(Ordering::Acquire) < self.given_up.load(Ordering::Acquire)
+    }
+
+    /// A message as Windows ends the session: sent and answered within [`AT_SESSION_END`] in all,
+    /// or an error. A monitor that still owes an answer is sent the message and not waited for again.
+    pub fn tell_at_session_end(&self, kind: u32, buf: impl AsRef<[u8]>) -> io::Result<()> {
+        let deadline = Instant::now() + AT_SESSION_END;
+        // What is left of it for the next send (never zero, which is no limit to Windows).
+        let left = || {
+            let left = deadline.saturating_duration_since(Instant::now());
+            left.max(Duration::from_millis(1))
+        };
+        self.stream.set_write_timeout(Some(left()))?;
+        let told = self.send_message(kind, buf).and_then(|()| {
+            if self.owes() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            self.stream.set_write_timeout(Some(left()))?;
+            self.ping_for(left())
+        });
+        // The session may go on after all.
+        self.stream.set_write_timeout(Some(PING_WITHIN))?;
+        told
     }
 
     /// minidumper's `request_dump`: the monitor writes this process's dump at `context`, and
@@ -383,8 +469,10 @@ impl Client {
         req[8..12].copy_from_slice(&context.process_id.to_le_bytes());
         req[12..16].copy_from_slice(&context.thread_id.to_le_bytes());
         req[16..20].copy_from_slice(&context.exception_code.to_le_bytes());
+        let deadline = Instant::now() + self.dump_within;
+        let before = self.dumped.load(Ordering::Acquire);
         self.send(CRASH, &req)?;
-        self.answer(CRASH_ACK, self.dump_within)
+        self.wait(|| self.dumped.load(Ordering::Acquire) != before, deadline)
     }
 }
 
@@ -589,7 +677,9 @@ fn connection(mut stream: TcpStream, pending: Pending) {
                 // closes as its process ends.
             }
             PING => {
-                if stream.write_all(&header(PONG, 0)).is_err() {
+                // Its number, given back.
+                let number = body.try_into().map_or(0, u32::from_ne_bytes);
+                if stream.write_all(&header(PONG, number)).is_err() {
                     break;
                 }
             }
