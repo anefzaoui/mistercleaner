@@ -22,6 +22,7 @@ changelog says.
   - ✅ Check for updates in the bottom bar is a real link: by mouse, keyboard or screen reader it starts the update check, and the bar says how it goes ([#125](https://github.com/anefzaoui/mistercleaner/issues/125))
     - ✅ Its review follow-ups: a request to this computer never goes through the proxy, tests for the window waking on the answer and for the focus mark, and the development switch asks only servers on this computer ([#125](https://github.com/anefzaoui/mistercleaner/issues/125))
   - 📋 Health Check, every Tools and Options page (waiting on reference captures, [#3](https://github.com/anefzaoui/mistercleaner/issues/3))
+    - ✅ Until they are built they say so, and what they will do, in place of a button that does nothing without a word; Options > About names the version, the licence and the source ([#1](https://github.com/anefzaoui/mistercleaner/issues/1))
   - 🔄 One list behind every list, tree and table, its behaviour from Mister Download Manager's ([#112](https://github.com/anefzaoui/mistercleaner/issues/112))
     - ✅ Scrolling as Windows does it (the wheel, the scroll bar's thumb, track and arrows), selection apart from ticking, the keys, keyboard focus, a context menu and Copy: Custom Clean's lists and results, Registry's checks and results, the Tools lists
     - ✅ The selection box with scrolling past the edges, a cut name's tip, the page's Ctrl+A, the lists for screen readers, and the tree's selection kept on its rows when the list changes
