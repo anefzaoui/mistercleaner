@@ -64,7 +64,8 @@ fn program_of<'a>(report: &'a str, id: &str) -> Option<&'a str> {
     modules.lines().find_map(|l| {
         let mut words = l.split_whitespace();
         let name = words.nth(1)?;
-        let last = words.next_back()?;
+        // A module without an id ends in its version: an id is 32 hex digits and the age.
+        let last = words.next_back().filter(|w| w.len() > 32)?;
         last.eq_ignore_ascii_case(id).then_some(name)
     })
 }
