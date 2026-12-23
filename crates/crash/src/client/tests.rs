@@ -262,7 +262,7 @@ fn a_monitor_that_hangs_as_windows_ends_the_session_holds_nothing_back() {
     drop(go);
 }
 
-/// Windows gives a program about five seconds in all when the session ends, and tells it twice: a
+/// Windows asks before it ends the session, then ends it, and gives a window five seconds for each: a
 /// monitor that never answers holds neither up. In this crate's tests an ordinary wait for an
 /// answer is far longer than the limit here.
 #[test]
