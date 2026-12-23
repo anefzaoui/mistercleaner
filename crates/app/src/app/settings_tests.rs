@@ -416,8 +416,8 @@ fn a_start_on_the_saved_section_asks_no_drive() {
             Live::default()
         })
     }
-    fn drives(on: &'static AtomicU32) -> Box<dyn FnMut(storage::Depth) -> storage::Snapshot> {
-        Box::new(move |_| {
+    fn drives(on: &'static AtomicU32) -> Box<dyn FnMut(storage::Depth, bool) -> storage::Snapshot> {
+        Box::new(move |_, _| {
             on.fetch_add(1, Ordering::SeqCst);
             storage::Snapshot {
                 drives: Ok(Vec::new()),
