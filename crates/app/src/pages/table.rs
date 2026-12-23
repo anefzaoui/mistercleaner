@@ -542,7 +542,7 @@ fn titles(ui: &mut Ui, t: &Table, view: Rect, lanes: &[(f32, f32)], st: &mut Lis
         };
         let end = pos2(cell.rect.right() - room, cell.rect.bottom());
         ui.set_clip_rect(Rect::from_min_max(cell.rect.min, end).intersect(clip));
-        let x = x0 + TITLE_X + if n == 0 { 2.0 } else { 0.0 };
+        let x = x0 + TITLE_X + if n == 0 { 2.0 } else { 1.0 };
         let bg = cell.bg(c.content_bg);
         text::draw(ui, pos2(x, ty), col.title, UI, c.panel_text, bg);
         ui.set_clip_rect(clip);
