@@ -3217,28 +3217,45 @@ impl<S: System> Engine<S> {
 
     // ---- Purge ----
 
-    /// Deletes for good the holding items of batches of this kind, started before `before`, whose
-    /// changes are settled. A change cut by a crash, of unknown outcome, or of a batch that hasn't ended
-    /// keeps its holding item: an undo may still need it. A purged change can't be undone.
+    /// Deletes for good what an undo of the batches of this kind, started before `before`, would need,
+    /// of the changes that are settled ([`Engine::purge_batch`]).
     pub fn purge(
         &mut self,
         kind: BatchKind,
         before: SystemTime,
     ) -> Result<PurgeReport, EngineError> {
+        let before = ms(before);
+        let old = |b: &&BatchView| b.kind == kind && b.time < before;
+        let batches = self.batches.values().filter(old).map(|b| b.id).collect();
+        self.free(batches)
+    }
+
+    /// Deletes for good what an undo of this batch would need: the files and folders held for it, the
+    /// saved copies of its keys, and the old data of its registry values, which only the journal has:
+    /// it is rewritten without them ([`PurgeReport::still_told`]). The kept copies of a damaged journal
+    /// aren't touched. A purged change can't be undone. One that a crash cut, of unknown outcome, or of
+    /// a batch that hasn't ended is kept: an undo may still need it. A set goes whole or not at all.
+    /// Of a batch the journal doesn't know, nothing is purged.
+    pub fn purge_batch(&mut self, batch: u64) -> Result<PurgeReport, EngineError> {
+        self.free(
+            self.batches
+                .contains_key(&batch)
+                .then_some(batch)
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    fn free(&mut self, batch_ids: Vec<u64>) -> Result<PurgeReport, EngineError> {
         if self.poisoned {
             return Err(EngineError::Poisoned);
         }
-        let before = ms(before);
         let mut report = PurgeReport::default();
         // (batch, seq, already purging, step) of every item to delete; batches left unsettled.
         let mut doomed: Vec<(u64, u32, bool, Step)> = Vec::new();
         let mut unsettled = Vec::new();
-        let batch_ids: Vec<u64> = self
-            .batches
-            .values()
-            .filter(|b| b.kind == kind && b.time < before)
-            .map(|b| b.id)
-            .collect();
+        // The sets of which something is kept.
+        let mut kept_sets: HashSet<(u64, u32)> = HashSet::new();
         for batch in &batch_ids {
             let b = &self.batches[batch];
             for s in b.steps.values().filter(|s| s.step.holding.is_some()) {
