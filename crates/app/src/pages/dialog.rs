@@ -423,7 +423,11 @@ mod tests {
         let words = ["One.".to_string(), "Two.".to_string()];
         let mut on = Vec::new();
         let mut frames = 0;
-        for key in [None, None, Some(Key::Tab), Some(Key::Tab), Some(Key::Tab)] {
+        let (none, back) = (Modifiers::NONE, Modifiers::SHIFT);
+        let mut steps = vec![(None, none)];
+        steps.extend([(Some(Key::Tab), none); 4]);
+        steps.extend([(Some(Key::Tab), back); 4]);
+        for (key, modifiers) in steps {
             let id = Id::unique("a-test's-box");
             let d = Dialog {
                 id,
@@ -437,7 +441,7 @@ mod tests {
                 physical_key: None,
                 pressed: true,
                 repeat: false,
-                modifiers: Modifiers::NONE,
+                modifiers,
             });
             for events in [events.into_iter().collect(), Vec::new()] {
                 let input = RawInput {
@@ -446,11 +450,15 @@ mod tests {
                     ..Default::default()
                 };
                 let mut out = ctx.run_ui(input, |ui| {
-                    // The page behind it has a button too.
-                    let behind = Rect::from_min_size(pos2(10.0, 10.0), vec2(50.0, 20.0));
-                    let behind = ui.interact(behind, Id::unique("behind"), Sense::click());
-                    behind.widget_info(|| egui::WidgetInfo::labeled(Role::Button, true, "Behind"));
+                    // The page behind it has a button too, and the bottom bar, drawn after it.
+                    let other = |y: f32| {
+                        let at = Rect::from_min_size(pos2(10.0, y), vec2(50.0, 20.0));
+                        let r = ui.interact(at, Id::unique(("behind", y as i32)), Sense::click());
+                        r.widget_info(|| egui::WidgetInfo::labeled(Role::Button, true, "Behind"));
+                    };
+                    other(10.0);
                     show(ui, &d, &mut 0.0, &mut Plain(&words));
+                    other(700.0);
                 });
                 out.textures_delta.clear();
                 // The first frame only lays the box out: it shows from the next one on.
@@ -490,6 +498,7 @@ mod tests {
             ["Turn off Example?", "Turn off", "Cancel"],
             "{on:?}"
         );
+        assert!(on.len() >= 7, "Tab stood still: {on:?}");
         assert!(!on.contains(&"Behind".to_string()), "{on:?}");
     }
 
