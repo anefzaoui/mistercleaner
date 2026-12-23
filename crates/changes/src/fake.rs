@@ -131,6 +131,14 @@ struct FakeState {
     /// Folders [`System::secure_dir`] holds open (normal form): no one can take them away or
     /// put a junction in their place.
     pinned: Vec<String>,
+    /// Whether folders are kept open at all, as a real system does ([`FakeSystem::keep_open`]).
+    keeps: bool,
+    /// The groups that are open ([`System::keep_folders`]), the last one last, with the folders
+    /// (normal form) each keeps.
+    groups: Vec<(u64, Vec<String>)>,
+    last_group: u64,
+    /// How often a folder was reached by walking its whole path.
+    walks: usize,
     /// Folders (normal form) on another volume than their drive letter says, and its serial.
     volumes: Vec<(String, u64)>,
     /// Folders (normal form) on a file system without stable file ids (FAT, exFAT, a share).
@@ -512,7 +520,7 @@ impl FakeSystem {
     pub fn take_away(&self, path: &Path) -> bool {
         let n = self.key(path);
         let mut st = self.state.borrow_mut();
-        if st.pinned.iter().any(|p| within(p, &n)) {
+        if held_open(&st, &n) {
             return false;
         }
         st.files.retain(|k, _| !within(k, &n));
@@ -524,7 +532,7 @@ impl FakeSystem {
     /// Whether it could: not in place of a folder the engine holds open.
     pub fn junction(&self, link: &Path, target: &Path) -> bool {
         let n = self.key(link);
-        if self.state.borrow().pinned.iter().any(|p| within(p, &n)) {
+        if held_open(&self.state.borrow(), &n) {
             return false;
         }
         self.put_entry(link, true, 0);
@@ -666,6 +674,46 @@ impl FakeSystem {
     /// A folder other accounts can write (made by a standard program, or with a loose DACL).
     pub fn make_insecure(&self, path: &Path) {
         self.state.borrow_mut().insecure.push(normal(path));
+    }
+
+    /// From now on the folders files are reached through stay open while the engine asks for it
+    /// ([`System::keep_folders`]): no other program takes them away then. (Otherwise none can be
+    /// kept, and every path is walked each time.)
+    pub fn keep_open(&self) {
+        self.state.borrow_mut().keeps = true;
+    }
+
+    /// How many folders are kept open now, and how many whole paths were walked so far.
+    pub fn kept(&self) -> (usize, usize) {
+        let st = self.state.borrow();
+        (st.groups.iter().map(|g| g.1.len()).sum(), st.walks)
+    }
+
+    /// The folder of `path` is reached: through the open group if that keeps it, else by a walk,
+    /// after which the group keeps it.
+    fn reach(&self, path: &Path) {
+        let Some(folder) = path.parent().map(|p| self.key(p)) else {
+            return;
+        };
+        let mut st = self.state.borrow_mut();
+        if !st.files.get(&folder).is_some_and(|e| e.info.dir) {
+            return;
+        }
+        let keeps = st.keeps;
+        match st.groups.last_mut() {
+            Some((_, kept)) if kept.contains(&folder) => return,
+            Some((_, kept)) if keeps => kept.push(folder),
+            _ => {}
+        }
+        st.walks += 1;
+    }
+
+    /// The engine's own move or deletion of what is at `path`: closed first where it is kept.
+    fn let_go(&self, path: &Path) {
+        let n = self.key(path);
+        for (_, kept) in &mut self.state.borrow_mut().groups {
+            kept.retain(|k| !within(k, &n));
+        }
     }
 
     /// A virus scanner has something in the folder open, or lets it go again.
@@ -966,6 +1014,7 @@ impl FakeSystem {
         expected: FileId,
         into: FileId,
     ) -> SysResult<()> {
+        self.let_go(from);
         verify(self, from, expected, false)?;
         // The destination, as the real system checks it on the handles it opens: no link on
         // its way, and the folder it goes into the one the engine checked.
@@ -1076,6 +1125,21 @@ impl FakeSystem {
     /// and spaces of each part) and the aliases above it.
     fn key(&self, path: &Path) -> String {
         resolve(&self.state.borrow(), path)
+    }
+}
+
+/// Whether the engine has the folder `n` (normal form) open, or one under it.
+fn held_open(st: &FakeState, n: &str) -> bool {
+    let kept = st.groups.iter().flat_map(|g| &g.1);
+    st.pinned.iter().chain(kept).any(|p| within(p, n))
+}
+
+/// A group of [`System::keep_folders`]: dropped, its folders are closed.
+struct Group(FakeSystem, u64);
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        self.0.state.borrow_mut().groups.retain(|g| g.0 != self.1);
     }
 }
 
@@ -1293,6 +1357,15 @@ impl System for FakeSystem {
         Ok(self.state.borrow().raised)
     }
 
+    fn keep_folders(&self) -> Box<dyn std::any::Any> {
+        let mut st = self.state.borrow_mut();
+        st.last_group += 1;
+        let n = st.last_group;
+        st.groups.push((n, Vec::new()));
+        drop(st);
+        Box::new(Group(self.clone(), n))
+    }
+
     fn own_dir(&mut self, path: &Path) -> SysResult<()> {
         // What is refused is the same here: a link on the way, other accounts that can write it.
         self.secure_dir(path)
@@ -1418,6 +1491,7 @@ impl System for FakeSystem {
         if let Some(e) = invalid_path(path) {
             return Err(e);
         }
+        self.reach(path);
         let n = normal(path);
         let parts: Vec<&str> = n.split('\\').collect();
         for end in 1..=parts.len() {
@@ -1632,6 +1706,7 @@ impl System for FakeSystem {
     }
     fn delete_empty_folder(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
         self.check(Op::DeleteFolder).map_err(|f| f.error)?;
+        self.let_go(path);
         if !self.folder_is_empty(path, expected)? {
             return Err(SysError::new(ErrorKind::AlreadyExists, "not empty").with_code(145));
         }
@@ -1650,6 +1725,7 @@ impl System for FakeSystem {
             return Err(e);
         }
         self.check(Op::DeleteTree).map_err(|f| f.error)?;
+        self.let_go(path);
         // The top, on its handle: the item held, by no link.
         verify(self, path, expected, false)?;
         let top = self.key(path);
