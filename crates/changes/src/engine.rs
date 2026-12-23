@@ -18,7 +18,9 @@ use crate::model::{
 };
 use crate::progress::{CancelledPoint, NoRestorePoint, RunProgress};
 use crate::protect::{self, Protected};
-use crate::system::{ErrorKind, FileId, HELD_SECURITY, SysError, SysResult, System};
+use crate::system::{
+    EntryKind, ErrorKind, FileId, HELD_SECURITY, OnDisk, SysError, SysResult, System, Taken,
+};
 
 /// The holding area's folder in the engine's folder.
 pub const HOLDING: &str = "holding";
@@ -122,6 +124,10 @@ pub enum Refusal {
     NotInRoot,
     /// A file with more than one hard link: emptying it would empty the others.
     HardLinks,
+    /// A file to clean that is marked read-only.
+    ReadOnly,
+    /// A file to clean that is kept in the cloud: it would go from the person's other devices.
+    Cloud,
     /// It isn't on the holding area's volume: moving it there would copy it across drives.
     OtherVolume,
     /// It is there but its file system gives no stable identity (FAT, exFAT, a network share),
@@ -166,6 +172,10 @@ pub enum Left {
     Denied,
     /// A folder that isn't empty.
     NotEmpty,
+    /// It is marked read-only.
+    ReadOnly,
+    /// It is kept in the cloud (OneDrive and others).
+    Cloud,
     /// It isn't a place Mister Cleaner takes files from (a link on its way, outside its item's
     /// folder, its own files), or that couldn't be told.
     Refused,
@@ -188,6 +198,8 @@ impl From<&Refusal> for Left {
         match r {
             Refusal::Excluded => Left::Excluded,
             Refusal::OtherVolume => Left::OtherDrive,
+            Refusal::ReadOnly => Left::ReadOnly,
+            Refusal::Cloud => Left::Cloud,
             _ => Left::Refused,
         }
     }
@@ -230,6 +242,8 @@ impl fmt::Display for Refusal {
             Refusal::KeyLink => f.write_str("a registry link is on the key's way"),
             Refusal::NotInRoot => f.write_str("it isn't inside the folder it was found in"),
             Refusal::HardLinks => f.write_str("the file has other hard links"),
+            Refusal::ReadOnly => f.write_str("the file is read-only"),
+            Refusal::Cloud => f.write_str("the file is kept in the cloud"),
             Refusal::OtherVolume => {
                 f.write_str("it is on another drive than Mister Cleaner's holding area")
             }
@@ -267,6 +281,8 @@ pub struct PreviewItem {
     pub undo: Undo,
     /// The identity of the file or folder the preview saw, which the batch requires.
     pub(crate) id: Option<FileId>,
+    /// All the preview saw of a file to clean, which must be the same when it is taken.
+    pub(crate) seen: Option<OnDisk>,
 }
 
 impl PreviewItem {
@@ -931,7 +947,18 @@ impl<S: System> Engine<S> {
                 action: Action::Apply,
                 change,
                 id: None,
+                seen: None,
             };
+            // Before anything else opens it: opening a file that is only in the cloud can fetch it.
+            let seen = match &item.change {
+                Change::Clean { path, .. } => self.sys.look(path),
+                _ => Ok(None),
+            };
+            if matches!(&seen, Ok(Some(s)) if s.cloud) {
+                item.action = Action::Refused(Refusal::Cloud);
+                items.push(item);
+                continue;
+            }
             let checked = self.check(&item.change, &guard, &mut ids);
             let empty_folder = matches!(item.change, Change::RemoveEmptyFolder { .. });
             let by_text = || match empty_folder {
@@ -973,7 +1000,16 @@ impl<S: System> Engine<S> {
                         } else if old == item.new {
                             Action::AlreadyDone
                         } else {
-                            Action::Apply
+                            match seen {
+                                Err(e) => Action::Unreadable(e.to_string()),
+                                Ok(Some(s)) if s.read_only && s.kind == EntryKind::File => {
+                                    Action::Refused(Refusal::ReadOnly)
+                                }
+                                Ok(seen) => {
+                                    item.seen = seen;
+                                    Action::Apply
+                                }
+                            }
                         };
                         item.old = old;
                     }
@@ -1412,7 +1448,7 @@ impl<S: System> Engine<S> {
                             time,
                             step: Box::new(step.clone()),
                         });
-                        steps.push((seq, step));
+                        steps.push((seq, step, item.seen));
                     }
                     Err(Prep::Halt(e)) => {
                         halted = Some((seq, e));
@@ -1426,7 +1462,7 @@ impl<S: System> Engine<S> {
             let mut after = Vec::new();
             let mut failed: Option<(u32, String)> = None;
             let mut in_set = None;
-            for (seq, step) in steps {
+            for (seq, step, seen) in steps {
                 let pos = (batch, seq);
                 let time = self.now();
                 // Between two changes, never inside a set.
@@ -1466,7 +1502,7 @@ impl<S: System> Engine<S> {
                         continue;
                     }
                 };
-                match self.apply(pos, &step, &checked) {
+                match self.apply(pos, &step, &checked, seen.as_ref()) {
                     Ok(made @ (Made::Yes | Made::Unlocked)) => {
                         // Before its outcome: a crash that cuts the line after it finds the
                         // change unsettled, and locks the item then.
@@ -1840,6 +1876,24 @@ impl<S: System> Engine<S> {
         })
     }
 
+    /// One file to clean, taken into the holding area by one handle ([`System::take_file`]).
+    fn take(&mut self, at: Pos, step: &Step, path: &Path, seen: &OnDisk) -> SysResult<Made> {
+        let to = self.held_or_err(at, step)?;
+        let into = self.nearest_folder(&to)?;
+        // One with other names isn't locked: they share its rights.
+        let lock = (self.places.is_none() && seen.id.links <= 1).then_some(HELD_SECURITY);
+        let own = step.security.as_deref();
+        Ok(
+            match self.sys.take_file(path, &to, seen, own, into, lock)? {
+                Taken::Held => Made::Yes,
+                Taken::Unlocked => {
+                    tracing::warn!(batch = at.0, seq = at.1, "held item not locked down");
+                    Made::Unlocked
+                }
+            },
+        )
+    }
+
     /// Moves a file or folder into the holding area and locks it down. One that can't be locked
     /// goes back; if that fails too, it is held all the same ([`Made::Unlocked`]).
     fn hold(&mut self, at: Pos, step: &Step, path: &Path, checked: &Checked) -> SysResult<Made> {
@@ -1861,7 +1915,13 @@ impl<S: System> Engine<S> {
     /// Makes a change (an empty folder's removal leaves a folder that isn't empty). `checked` is
     /// what its check read right before: the system acts only on that file, and an empty folder
     /// found not empty goes back into the folder it saw.
-    fn apply(&mut self, at: Pos, step: &Step, checked: &Checked) -> SysResult<Made> {
+    fn apply(
+        &mut self,
+        at: Pos,
+        step: &Step,
+        checked: &Checked,
+        seen: Option<&OnDisk>,
+    ) -> SysResult<Made> {
         let target = checked.target;
         if let Change::Truncate { path, .. } = &step.change {
             let id = expect_id(target)?;
@@ -1893,6 +1953,14 @@ impl<S: System> Engine<S> {
                 return Ok(Made::NotEmpty);
             }
             return Ok(made);
+        }
+        if let Change::Clean { path, .. } = &step.change {
+            let seen = seen.ok_or_else(|| {
+                SysError::new(ErrorKind::Changed, "it wasn't there at the preview")
+            })?;
+            if seen.kind != EntryKind::Folder {
+                return self.take(at, step, path, seen);
+            }
         }
         if let Change::Clean { path, .. } | Change::Remove { path, .. } = &step.change {
             return self.hold(at, step, path, checked);
