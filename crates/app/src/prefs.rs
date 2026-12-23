@@ -11,8 +11,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use mcl_ipc::OldFile;
-use mcl_settings::{LastCall, Object, Settings, Store, carry};
+use mcl_settings::{Document, LastCall, MOST_TICKS, NoTicks, Object, Settings, Store, carry};
 
+use crate::cleaning::ticks;
 use crate::instance::Instance;
 use crate::nav;
 use crate::notice::{About, Act, Asked, Bar, Notice};
@@ -86,6 +87,8 @@ pub struct Prefs {
     store: Option<Store<Settings>>,
     /// Without a store: the settings as another copy saved them, to use and never to save.
     looked: Option<Settings>,
+    /// Custom Clean's ticks in the file are left as they are, whatever is ticked in this run.
+    ticks_stay: bool,
     /// The bar above the page.
     pub bar: Bar,
     /// The section as last seen: a change of it is the person's.
@@ -127,7 +130,10 @@ impl Prefs {
                 act,
             });
         }
+        let earlier = store.report().source.is_earlier(store.path());
+        let path = store.path().to_path_buf();
         prefs.store = Some(store);
+        prefs.check_ticks(earlier, &path);
         prefs
     }
 
@@ -153,7 +159,11 @@ impl Prefs {
     /// person is told how to have them saved. `from_source`: a developer's copy, for which that
     /// isn't the way.
     fn without_rights(data: &Path, from_source: bool) -> Prefs {
-        let looked = Store::<Settings>::look(data);
+        let path = data.join(Settings::FILE);
+        let (looked, earlier) = match Store::<Settings>::look_where(data) {
+            Some((looked, source)) => (Some(looked), source.is_earlier(&path)),
+            None => (None, false),
+        };
         let used = match looked {
             Some(_) => " Your saved options are safe, and in use.",
             None => "",
@@ -183,6 +193,7 @@ impl Prefs {
             hint: None,
             act: None,
         });
+        prefs.check_ticks(earlier, &path);
         prefs
     }
 
@@ -261,17 +272,87 @@ impl Prefs {
         nav::reopened(store.get().last_section.as_deref()?)
     }
 
-    /// Custom Clean's ticks of the earlier runs ([`crate::cleaning::ticks`]).
-    pub fn ticks(&self) -> Object {
-        let settings = self.store.as_ref().map(Store::get).or(self.looked.as_ref());
-        settings.map_or_else(Object::new, |s| s.custom_ticks.clone())
+    /// The settings to go by: this run's, or those another copy saved.
+    fn own(&self) -> Option<&Settings> {
+        self.store.as_ref().map(Store::get).or(self.looked.as_ref())
     }
 
-    /// Custom Clean's ticks changed: [`Prefs::keep`] saves them, in the same frame.
+    /// Custom Clean's ticks of the earlier runs ([`crate::cleaning::ticks`]): this copy's own.
+    pub fn ticks(&self) -> Object {
+        let ticks = self.own().and_then(|s| s.ticks().ok());
+        ticks.cloned().unwrap_or_default()
+    }
+
+    /// Custom Clean's ticks changed: [`Prefs::keep`] saves them, in the same frame. Not over a list
+    /// that couldn't be used for its length: it stays.
     pub fn keep_ticks(&mut self, ticks: Object) {
-        if let Some(store) = &mut self.store {
-            store.get_mut().custom_ticks = ticks;
+        if self.ticks_stay {
+            return;
         }
+        let Some(store) = &mut self.store else {
+            return;
+        };
+        if ticks.len() > MOST_TICKS {
+            let path = store.path().to_path_buf();
+            self.too_many_ticks(ticks.len(), &path);
+        } else {
+            store.get_mut().custom_ticks = ticks.into();
+        }
+    }
+
+    /// Whether the saved ticks can be used, once at start; the bar says so when not. `earlier`: the
+    /// settings are an earlier copy's, taken as the file at `path` is damaged or gone. The person may
+    /// have taken a tick away since, so none of its ticks is used, nor saved again.
+    fn check_ticks(&mut self, earlier: bool, path: &Path) {
+        let Some(own) = self.own() else {
+            return;
+        };
+        let text = match own.ticks() {
+            Err(NoTicks::TooMany(n)) => return self.too_many_ticks(n, path),
+            Err(NoTicks::NotAList) => {
+                "Custom Clean's ticks couldn't be read from the settings file, so they have to be set \
+                 again. Your other settings are in use."
+            }
+            Ok(_) if !earlier => return,
+            Ok(ticks) => {
+                let left = ticks::of_an_earlier_copy(ticks);
+                let own = match &mut self.store {
+                    Some(store) => Some(store.get_mut()),
+                    None => self.looked.as_mut(),
+                };
+                if let Some(own) = own {
+                    own.custom_ticks = left.into();
+                }
+                let text = "Your ticks on Custom Clean have to be set again: an earlier copy of your \
+                            settings is in use, and you may have taken some away since.";
+                if self.bar.say_first(About::Found, text) {
+                    return;
+                }
+                text
+            }
+        };
+        self.bar.put(Notice {
+            about: About::Ticks,
+            text: text.to_owned(),
+            hint: None,
+            act: None,
+        });
+    }
+
+    /// The `n` ticks in the file at `path` are more than there are boxes: they stay there, unused.
+    fn too_many_ticks(&mut self, n: usize, path: &Path) {
+        self.ticks_stay = true;
+        self.bar.put(Notice {
+            about: About::Ticks,
+            text: format!(
+                "Custom Clean's saved ticks couldn't be used: there are {n}, more than there are boxes, so \
+                 another program may have written them. They stay in the file, and ticks you set now \
+                 aren't kept. To have them kept, close Mister Cleaner and take \"custom_ticks\" out of {}.",
+                path.display()
+            ),
+            hint: None,
+            act: None,
+        });
     }
 
     /// What waits to be saved is saved when Windows ends the session ([`session_ends`]).
@@ -485,7 +566,7 @@ mod tests {
         let old = read(
             r#"{ "version": 1, "theme": "Dark", "language": "pt-br", "last_section": "tools/startup",
                  "check_updates_at_start": false, "exclude": ["x"],
-                 "custom_ticks": { "mcl/edge/cookies": "loses" } }"#,
+                 "custom_ticks": { "mcl/edge/cookies": "on:0" } }"#,
         );
         let wanted = over(&["theme", "language", "last section"], true, true);
         assert_eq!(prefs.carry_over(&old), wanted);
@@ -501,7 +582,8 @@ mod tests {
         assert_eq!(saved.last_section.as_deref(), Some("tools/startup"));
         assert!(saved.check_updates_at_start);
         assert!(saved.extra.is_empty());
-        assert!(saved.custom_ticks.is_empty(), "they decide what is cleaned");
+        let ticks = saved.ticks().unwrap();
+        assert!(ticks.is_empty(), "they decide what is cleaned");
         // The section is the person's, though the window opens on another.
         prefs.begin("health".into());
         prefs.keep(None, "health");
@@ -580,7 +662,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("settings.json");
         let json = r#"{ "version": 1, "theme": "dark", "last_section": "registry",
-                        "custom_ticks": { "mcl/edge/cookies": "loses" } }"#;
+                        "custom_ticks": { "mcl/edge/cookies": "on:0" } }"#;
         std::fs::write(&file, json).unwrap();
         for from_source in [false, true] {
             let mut prefs = Prefs::without_rights(tmp.path(), from_source);
@@ -588,7 +670,7 @@ mod tests {
             let registry = Some((nav::Section::Registry, None));
             assert_eq!(prefs.section(false), registry);
             assert_eq!(prefs.section(true), None, "not after a crash");
-            assert_eq!(prefs.ticks()["mcl/edge/cookies"], "loses");
+            assert_eq!(prefs.ticks()["mcl/edge/cookies"], "on:0");
             assert_eq!(prefs.kept(), Kept::No);
             prefs.keep_ticks(Object::new());
             prefs.begin("registry".into());
@@ -610,5 +692,15 @@ mod tests {
         let prefs = Prefs::without_rights(tmp.path(), false);
         let said = &prefs.bar.waiting()[0].text;
         assert!(!said.contains("saved options"), "none are: {said}");
+        // An earlier copy's ticks aren't used here either.
+        std::fs::write(tmp.path().join("settings.json.bak"), json).unwrap();
+        let prefs = Prefs::without_rights(tmp.path(), false);
+        assert_eq!(prefs.theme(), Some(Choice::Dark));
+        assert!(prefs.ticks().is_empty());
+        let said = &prefs.bar.waiting()[0].text;
+        assert!(
+            said.starts_with("Your ticks on Custom Clean have"),
+            "{said}"
+        );
     }
 }
