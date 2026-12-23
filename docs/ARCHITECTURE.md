@@ -230,7 +230,10 @@ Cleaner's own functions on the stack that matters), a freeze's verdict (running,
 starved, over before the snapshot), the stacks named from a release's `.sym` files or the
 program's own PDB (`analyze.rs`), the log's last lines, and every account's folder hidden as in
 the log. `mcl-symbolicate` reads a `.dmp` with a release's symbols zip; it opens the files the
-dump names only with `--native-debug-info`, and only on a local drive.
+dump names only with `--native-debug-info`, and only on a local drive. It also reads a report's
+text with the `.pdb` kept from its program's build (`kept.rs`), for a copy that has no symbols zip. The
+`.pdb` needs line tables, which a plain release build leaves out: such a copy is built with
+`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`.
 
 The app's side is `crash.rs` and `crashui.rs`. Only the running copy starts a monitor, once its log
 has started, with the data folder's `crashes` folder made first with the data folder's own rule;
@@ -1153,7 +1156,11 @@ folders (the earlier ones too); the change engine's folder for the person's own 
 used when the data folder can't be written; and the folder of a log that had to go elsewhere. A place
 that can't be told is an error, never a shorter list. When the names of the administrators' folders
 can't be read, the whole `%ProgramData%` is on the list. A second copy's folder somewhere else, such
-as a portable one's, isn't on it: nothing tells this copy where it is. What makes the comparison hold:
+as a portable one's, isn't on it: nothing tells this copy where it is. Analyze knows such a
+folder by the file `mistercleaner.portable` in it (`Copies`, #239) and leaves out what a copy brings and
+saves there: that file, `mistercleaner.exe`, the whole `data` folder and the files of the zip. Other files
+beside them are cleaned as anywhere, so neither a copy unpacked straight into Temp nor a false marker
+keeps a whole folder. `Plan::own` names what was met, for the change engine. What makes the comparison hold:
 
 - each own folder counts as it was given and by its real path. One that can't say its real path
   keeps its name under the real path of the nearest folder above it that can: it isn't there yet,

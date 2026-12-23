@@ -25,6 +25,8 @@ pub mod analyze;
 #[cfg(windows)]
 pub mod client;
 pub mod dumpfile;
+#[cfg(feature = "native-symbols")]
+pub mod kept;
 pub mod logs;
 #[cfg(windows)]
 pub mod loopback;
