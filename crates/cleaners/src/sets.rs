@@ -102,7 +102,10 @@ impl Set {
         let name = folded_name(path);
         let dir = path.parent().map(fold_path).unwrap_or_default();
         match &self.area {
-            Area::Under(roots) => roots.iter().any(|r| under(&fold_path(path), r)),
+            Area::Under(roots) => {
+                let path = fold_path(path);
+                roots.iter().any(|r| under(&path, &fold_path(r)))
+            }
             Area::Level(level) => dir == *level && is_leveldb(&name),
             Area::Beside { dir: own, main } => {
                 dir == *own && (name == *main || side_of(&name).is_some_and(|(m, _)| m == main))
@@ -526,7 +529,7 @@ impl Sorter<'_> {
                 }
             }
         }
-        let area = Area::Under(roots.iter().map(|r| fold_path(r)).collect());
+        let area = Area::Under(roots.to_vec());
         self.finish(kind, members, listed, false, area);
     }
 
@@ -608,6 +611,10 @@ impl Sorter<'_> {
             Head::Bytes(b) if b.starts_with(SQLITE) => {
                 self.sqlite(dir, folder, name, vec![entry.clone()], listed);
             }
+            Head::Bytes(b) if b.starts_with(REGF) => {
+                let area = Area::beside(dir, name);
+                self.finish(Kind::Hive, vec![entry.clone()], listed, true, area);
+            }
             Head::Bytes(b) if is_ese_head(&b) => self.stay(listed, Why::Ese),
             Head::Bytes(_) => self.single(listed),
             Head::CloudOnly => self.stay(listed, Why::CloudOnly),
@@ -636,7 +643,7 @@ impl Sorter<'_> {
         };
         let mut members = vec![entry];
         members.extend(sides.sqlite.iter().cloned());
-        if head.starts_with(b"regf") {
+        if head.starts_with(REGF) {
             members.extend(sides.hive);
             let area = Area::beside(dir, main);
             return self.finish(Kind::Hive, members, listed, true, area);
@@ -772,11 +779,11 @@ enum Side {
     Hive,
 }
 
-/// Where a set's files are, to know one that comes later. All folded.
+/// Where a set's files are, to know one that comes later. All folded but the first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Area {
     /// Everything in these folders.
-    Under(Vec<String>),
+    Under(Vec<PathBuf>),
     /// The files of a LevelDB database in this folder.
     Level(String),
     /// This file and those named like its own.
@@ -793,6 +800,7 @@ impl Area {
 }
 
 const SQLITE: &[u8] = b"SQLite format 3\0";
+const REGF: &[u8] = b"regf";
 /// As many first bytes as tell all of them.
 const HEAD: usize = 16;
 

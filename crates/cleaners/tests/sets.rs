@@ -935,6 +935,16 @@ fn a_set_knows_a_file_that_came_later() {
 }
 
 #[test]
+fn a_hive_without_logs_is_a_set_of_one() {
+    let p = Place::new(&["s.dat"]);
+    fs::write(p.at("s.dat"), [REGF, &[0; 4088]].concat()).unwrap();
+    let set = p.only_set(&["s.dat"]);
+    assert_eq!((set.kind, set.files.len()), (Kind::Hive, 1));
+    // A log that comes later belongs to it.
+    assert!(set.claims(&p.at("s.dat.LOG1")));
+}
+
+#[test]
 fn few_files_are_opened_to_read_how_they_start() {
     // A cache holds thousands of files; only one whose size fits a database is opened.
     let p = Place::new(&["f_000001", "f_000002", "x.log", "a.db=sqlite"]);
