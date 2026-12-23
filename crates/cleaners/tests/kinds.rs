@@ -807,11 +807,54 @@ fn what_recorders_and_editors_have_not_saved_stays() {
             Rule::Files(f) => f.folder.contains("TempState") && !f.folder.contains("InputApp"),
             _ => false,
         });
-        if empties || !item.loses().is_some_and(|s| s.contains("stay")) {
+        // A Store app's ordinary temporary folder is `AC\Temp`: it stays as `TempState` does.
+        let ordinary = item.rules.iter().any(|r| match r {
+            Rule::Files(f) if f.folder.ends_with(r"\AC") && !f.folder.contains("InputApp") => {
+                let temp = Exclude::Tree {
+                    folder: format!(r"{}\Temp", f.folder),
+                    names: Vec::new(),
+                };
+                !item.excludes.contains(&temp)
+            }
+            _ => false,
+        });
+        if empties || ordinary || !item.loses().is_some_and(|s| s.contains("stay")) {
             bad.push(id);
         }
     }
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// The files that bring tabs back after closing are those that bring them back after a crash.
+#[test]
+fn an_item_that_loses_open_tabs_says_so_for_a_crash_too() {
+    let defs = definitions();
+    let silent: Vec<_> = defs
+        .items
+        .iter()
+        .filter(|i| {
+            i.loses().is_some_and(|s| {
+                s.contains("closed can") || (s.contains("tabs") && s.contains("workspaces"))
+            })
+        })
+        .filter(|i| !i.loses().unwrap().contains("crash"))
+        .map(|i| &i.id)
+        .collect();
+    assert!(silent.is_empty(), "{silent:#?}");
+}
+
+/// Two groups that differ only by a mark or a space would be one program shown twice.
+#[test]
+fn no_program_is_shown_as_two_groups() {
+    let defs = definitions();
+    let mut groups: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    for item in &defs.items {
+        let plain = item.application.to_lowercase();
+        let plain = plain.chars().filter(|c| c.is_alphanumeric()).collect();
+        groups.entry(plain).or_default().insert(&item.application);
+    }
+    groups.retain(|_, names| names.len() > 1);
+    assert!(groups.is_empty(), "{groups:#?}");
 }
 
 /// Run Cleaner has to refuse what nobody has read: every item says whether it was.
