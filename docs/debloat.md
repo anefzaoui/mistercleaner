@@ -1,6 +1,7 @@
 # Debloat: where everything goes
 
-**Planned, not built yet.** This is the layout agreed on
+**Being built.** Apps lists the Store apps and removes none yet ([below](#the-apps-page-today)); the
+other pages only say what they will hold. This is the layout agreed on
 [#143](https://github.com/anefzaoui/mistercleaner/issues/143). Whoever builds a page follows it; a
 change to it is agreed there first. Building starts once the change engine is in use
 ([#18](https://github.com/anefzaoui/mistercleaner/issues/18),
@@ -29,6 +30,22 @@ Debloat is one new section in the sidebar, with 13 pages:
 | Desktop and input | Icons and wallpaper, window snapping, mouse, keyboard and touch, lock and sign-in screen, sounds, messages | [#37](https://github.com/anefzaoui/mistercleaner/issues/37) |
 
 A search covers all 13 pages, and a filter shows what applies to this PC. There is no "apply all".
+
+## The Apps page today
+
+- It lists the Store apps installed for the account Mister Cleaner runs as, in the groups of the
+  table above, and two more: **Other apps**, which fit no other group, and **Needed by Windows**,
+  the parts of Windows and what other apps rely on. Those are shown and will never be offered for
+  removal.
+- Each app has its icon, name, publisher, version, the day it was installed or last updated
+  (Windows 10 and later give it) and the size of its files. A fact Windows doesn't give is said to
+  be missing.
+- Libraries and language parts are only counted.
+- The group comes from the app's package name, which is the same in every language
+  (`crates/debloat/data/store-apps.tsv`); a name that isn't there goes by its publisher.
+- The search on the page finds apps by name, publisher or package name. The search over all pages,
+  and the filter for this PC, come with the pages whose items have a range of Windows versions.
+- Windows 7 has no Store apps: the page says so.
 
 ## What lives elsewhere
 
