@@ -81,6 +81,10 @@ pub struct View {
     /// Where the keys are, and the words a screen reader has for it while they stay there.
     place: Option<keys::Place>,
     held: Option<access::Held>,
+    /// The value a screen reader is asked to say again, when (seconds of egui's clock), and how
+    /// many there were.
+    again: Option<(String, f64)>,
+    agains: u64,
     /// "Copied" and when it was said (seconds of egui's clock).
     flash: Option<(String, f64)>,
     /// Copies mask identifying details (serial numbers, addresses).
@@ -103,6 +107,8 @@ impl Default for View {
             menu: None,
             place: None,
             held: None,
+            again: None,
+            agains: 0,
             flash: None,
             hide_private: true,
             thumb_grab: None,
@@ -864,6 +870,7 @@ pub fn show(
     if other_page {
         v.place = None;
         v.held = None;
+        v.again = None;
     }
     w::fill_px(ui, r, t.content_bg);
     let mut asked = None;
@@ -1067,11 +1074,19 @@ pub fn show(
     if reader {
         v.held = v.place.filter(|_| has_keys).map(|place| {
             let again = act == Some(keys::Do::Say);
-            access::hold(v.held.take(), page, &stops, &place, again, v.hide_private)
+            let before = v.held.take();
+            let held = access::hold(before.clone(), page, &stops, &place, again, v.hide_private);
+            if again && before.as_ref() == Some(&held) {
+                v.again = Some((held.name().to_string(), now));
+                v.agains += 1;
+            }
+            held
         });
+        v.again = v.again.take().filter(|(_, t)| now - t < access::AGAIN);
     }
     let o = origin(v);
     let to_screen = |p: Pos2| p + o.to_vec2();
+    let to_screen_rect = |r: Rect| r.translate(o.to_vec2());
 
     // Selection by dragging anywhere in the sections (buttons and links take clicks only).
     let had_keys = ui.memory(|m| m.has_focus(view_id));
@@ -1097,6 +1112,11 @@ pub fn show(
             held: v.held.as_ref(),
         };
         access::expose(ui, &tree, &is_open);
+        if let (Some((name, _)), Some(place)) = (&v.again, v.place.filter(|_| has_keys)) {
+            let at = to_screen_rect(stops[place.index()].place(place.part));
+            access::announce(ui, (view_id.with(("again", v.agains)), view_id), name, at);
+            ctx.request_repaint_after_secs(access::AGAIN as f32);
+        }
     }
     let content = |p: Pos2| p - o.to_vec2();
     if vp.drag_started_by(egui::PointerButton::Primary)

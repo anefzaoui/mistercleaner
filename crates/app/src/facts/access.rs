@@ -4,13 +4,13 @@
 //! their sort) and its rows, each with its cells. What each says is mcl-sysinfo's speak.rs. Facts
 //! out of view are told too; of a long table, the rows around the view.
 //!
-//! Nothing is announced by itself but what the user did (a copy). The values change every
+//! Nothing is announced by itself but what the user did (a copy, a value asked for again). The values change every
 //! second, and some readers speak each change of the thing that has the focus, so that one keeps
-//! the words it had when the user came to it ([`Held`]).
+//! the words it had when the user came to it ([`Held`]), or asked for them again ([`announce`]).
 //!
 //! All of it is made only while a reader listens ([`on`]).
 
-use egui::accesskit::{Action, Node, NodeId, Role};
+use egui::accesskit::{Action, Live, Node, NodeId, Role};
 use egui::{Event, Id, Rect, Ui};
 use mcl_sysinfo::speak::{self, Spoken};
 use mcl_sysinfo::{Item, Page, Table};
@@ -25,7 +25,7 @@ pub fn on(ui: &Ui) -> bool {
 }
 
 /// The words of the thing that has the focus, as they were when it got it.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Held {
     id: Id,
     part: Option<usize>,
@@ -99,6 +99,30 @@ pub fn hold(
             words: words(page, stop, part, copies_hide),
         },
     }
+}
+
+impl Held {
+    /// What it is called: all of it in one sentence.
+    pub fn name(&self) -> &str {
+        &self.words.name
+    }
+}
+
+/// How long a sentence said again stays in the tree (seconds): long enough for a reader to fetch.
+pub const AGAIN: f64 = 1.0;
+
+/// The value asked for again that is the same as before: its words didn't change, so a reader has
+/// nothing new to say. It is announced instead, by a node that wasn't there before and is gone
+/// soon after; `id` is another one each time.
+pub fn announce(ui: &Ui, (id, view): (Id, Id), name: &str, at: Rect) {
+    ui.ctx().register_accesskit_parent(id, view);
+    ui.ctx().accesskit_node_builder(id, |b| {
+        b.set_role(Role::Label);
+        // A label's name is its value.
+        b.set_value(name);
+        b.set_live(Live::Polite);
+        b.set_bounds(list::bounds(at));
+    });
 }
 
 /// What a reader asked for this frame: to go somewhere (and take the keys there), to show a

@@ -793,6 +793,42 @@ fn the_menu_opens_and_works_with_the_keys() {
     }
 }
 
+/// Space on a value that is still the same: its words stay, so it is announced, each time anew,
+/// and only for a moment. One that changed has new words, and isn't said twice.
+#[test]
+fn space_says_a_value_again() {
+    let load = |n: u32| {
+        page(vec![
+            Section::new("Live").row(Row::new("Load", format!("{n} %"))),
+        ])
+    };
+    let announced = |h: &Harness| -> Vec<(NodeId, String)> {
+        let live = h.nodes.iter().filter(|(_, n)| n.live().is_some());
+        live.map(|(id, n)| (*id, n.value().unwrap_or_default().to_string()))
+            .collect()
+    };
+    let mut h = Harness::new(load(10));
+    h.tab_to_page();
+    h.press(Key::ArrowDown);
+    assert!(announced(&h).is_empty());
+    h.press(Key::Space);
+    let first = announced(&h);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].1, "Load: 10 %");
+    h.press(Key::Space);
+    let second = announced(&h);
+    assert_eq!(second.len(), 1);
+    assert_ne!(second[0].0, first[0].0, "a new one, which a reader says");
+    for _ in 0..90 {
+        h.frame(vec![]);
+    }
+    assert!(announced(&h).is_empty(), "gone after a moment");
+    h.page = load(11);
+    h.press(Key::Space);
+    assert_eq!(h.said(), "Load: 11 %");
+    assert!(announced(&h).is_empty(), "its new words say it");
+}
+
 /// The wheel and a selection made by dragging work as before while the page has the keys, and
 /// Ctrl+C copies the selection first.
 #[test]
