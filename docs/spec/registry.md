@@ -27,8 +27,8 @@ buttons keep their distance from the bottom and the right ([A larger window](res
 | MUI Cache | the program whose name is kept isn't there |
 
 "Isn't there" stands only where Windows says so. A file on another computer, on a drive that isn't
-plugged in, kept online only or in a folder that can't be opened is not missing, and its entry isn't
-listed. The rules are in `crates/registry`.
+plugged in, behind a folder that is a link to another drive, kept online only or in a folder that
+can't be opened is not missing, and its entry isn't listed. The rules are in `crates/registry`.
 
 ## The list
 
