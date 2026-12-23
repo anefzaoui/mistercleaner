@@ -1,10 +1,13 @@
 //! A made-up PC for the tests, which keeps every path it was asked for.
 
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::{Data, Hive, Look, Pc, Value};
+use super::startup::FOLDERS;
+use super::startup::exact::{Contents, Reader};
+use super::{Data, Hive, Look, Pc, Raw, Stored, Value, local_dir};
 use crate::appicons::{System, is_local};
 
 #[derive(Default)]
@@ -12,7 +15,9 @@ pub struct FakePc {
     at: BTreeMap<String, Look>,
     bytes: BTreeMap<String, Vec<u8>>,
     companies: BTreeMap<String, String>,
-    values: Vec<(Hive, String, Value)>,
+    values: Vec<(Hive, String, Raw)>,
+    /// Names in a folder that a text can't tell apart, or can't hold.
+    names: Vec<(String, Vec<u16>)>,
     refused: Vec<(Hive, String)>,
     app_paths: BTreeMap<String, String>,
     network: Vec<char>,
@@ -25,6 +30,36 @@ pub struct FakePc {
 
 fn low(p: &Path) -> String {
     p.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
+pub fn units(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+/// A name as part of this PC's paths: what isn't valid text in it is written out.
+fn part(name: &[u16]) -> String {
+    char::decode_utf16(name.iter().copied())
+        .map(|c| match c {
+            Ok(c) => c.to_string(),
+            Err(e) => format!("<{:04x}>", e.unpaired_surrogate()),
+        })
+        .collect()
+}
+
+/// `name` by Windows' rule for letter case: each UTF-16 unit by itself, to its one capital. Not
+/// Rust's: `ß` has no single capital, and the Kelvin sign is one already.
+fn capitals(name: &[u16]) -> Vec<u16> {
+    name.iter()
+        .map(|&u| {
+            let mut up = char::from_u32(u.into())
+                .into_iter()
+                .flat_map(char::to_uppercase);
+            match (up.next(), up.next()) {
+                (Some(c), None) => u16::try_from(u32::from(c)).unwrap_or(u),
+                _ => u,
+            }
+        })
+        .collect()
 }
 
 impl FakePc {
@@ -79,10 +114,39 @@ impl FakePc {
         pc
     }
 
-    pub fn value(mut self, hive: Hive, key: &str, name: &str, data: Data) -> FakePc {
-        let name = name.into();
-        self.values.push((hive, key.into(), Value { name, data }));
+    pub fn value(self, hive: Hive, key: &str, name: &str, data: Data) -> FakePc {
+        let whole = |kind, data| Stored::Whole { kind, data };
+        let data = match data {
+            Data::Text(t) => {
+                let units = t.encode_utf16().chain(Some(0));
+                whole(Stored::TEXT, units.flat_map(u16::to_le_bytes).collect())
+            }
+            Data::Bytes(b) => whole(Stored::BINARY, b),
+            Data::Number(n) => whole(Stored::NUMBER, n.to_le_bytes().to_vec()),
+            Data::TooLong => Stored::TooLong,
+            // A number of 64 bits, which no list reads.
+            Data::Other => whole(11, vec![0; 8]),
+        };
+        self.raw(hive, key, &units(name), data)
+    }
+
+    /// A value exactly as Windows has it.
+    pub fn raw(mut self, hive: Hive, key: &str, name: &[u16], data: Stored) -> FakePc {
+        let name = name.to_vec();
+        self.values.push((hive, key.into(), Raw { name, data }));
         self
+    }
+
+    /// A file whose name a text can't tell from another's, or can't hold.
+    pub fn raw_name(mut self, dir: &str, name: &[u16]) -> FakePc {
+        self.names.push((low(Path::new(dir)), name.to_vec()));
+        self.file(&format!("{dir}\\{}", part(name)))
+    }
+
+    /// Everyone's Startup folder, empty.
+    pub fn everyone(self, dir: &str) -> FakePc {
+        self.text(Hive::Machine, FOLDERS, "Common Startup", dir)
+            .dir(dir)
     }
 
     pub fn text(self, hive: Hive, key: &str, name: &str, text: &str) -> FakePc {
@@ -102,6 +166,18 @@ impl FakePc {
     pub fn network_drive(mut self, letter: char) -> FakePc {
         self.network.push(letter);
         self
+    }
+
+    /// The names of what is in a folder.
+    fn names_in(&self, dir: &Path) -> Vec<String> {
+        self.note(dir);
+        let under = format!("{}\\", low(dir));
+        self.at
+            .keys()
+            .filter_map(|p| p.strip_prefix(&under))
+            .filter(|n| !n.contains('\\'))
+            .map(str::to_string)
+            .collect()
     }
 
     pub fn asked(&self) -> Vec<PathBuf> {
@@ -154,7 +230,7 @@ impl System for FakePc {
         self.app_paths.get(&exe.to_lowercase()).cloned()
     }
     fn exes_in(&self, dir: &Path) -> Vec<(PathBuf, u64)> {
-        let names = self.names_in(dir).unwrap_or_default();
+        let names = self.names_in(dir);
         names
             .into_iter()
             .filter(|n| n.ends_with(".exe"))
@@ -166,27 +242,74 @@ impl System for FakePc {
     }
 }
 
-impl Pc for FakePc {
-    fn account(&self) -> Option<String> {
-        Some("someone".into())
-    }
+impl Reader for FakePc {
     fn has_32_bit_view(&self) -> bool {
         !self.only_32_bit
     }
-    fn windows(&self) -> (u32, u32) {
-        if self.seven { (6, 1) } else { (10, 0) }
-    }
-    fn values(&self, hive: Hive, key: &str) -> Result<Vec<Value>, String> {
+    fn raw_values(&self, hive: Hive, key: &str) -> Result<Vec<Raw>, String> {
         if self.refused.iter().any(|(h, k)| *h == hive && k == key) {
             return Err("access denied".into());
         }
-        let here = |(h, k, _): &&(Hive, String, Value)| *h == hive && k.eq_ignore_ascii_case(key);
+        let here = |(h, k, _): &&(Hive, String, Raw)| *h == hive && k.eq_ignore_ascii_case(key);
         Ok(self
             .values
             .iter()
             .filter(here)
             .map(|v| v.2.clone())
             .collect())
+    }
+    fn raw_value(&self, hive: Hive, key: &str, name: &[u16]) -> Result<Option<Stored>, String> {
+        assert!(!name.contains(&0), "Windows would stop at the NUL");
+        let values = self.raw_values(hive, key)?;
+        let found = values
+            .into_iter()
+            .find(|v| self.order(&v.name, name).is_eq());
+        Ok(found.map(|v| v.data))
+    }
+    fn everyones_folder(&self) -> Option<PathBuf> {
+        let name = units("Common Startup");
+        match self.raw_value(Hive::Machine, FOLDERS, &name).ok()??.says() {
+            Data::Text(dir) => local_dir(Path::new(&dir), self),
+            _ => None,
+        }
+    }
+    fn raw_names(&self, dir: &Path) -> Result<Vec<Vec<u16>>, String> {
+        let raw = self.names.iter().filter(|(d, _)| *d == low(dir));
+        let raw: Vec<Vec<u16>> = raw.map(|(_, n)| n.clone()).collect();
+        let written: Vec<String> = raw.iter().map(|n| part(n).to_lowercase()).collect();
+        let others = self.names_in(dir).into_iter();
+        let others = others.filter(|n| !written.contains(n)).map(|n| units(&n));
+        Ok(others.chain(raw.iter().cloned()).collect())
+    }
+    fn at(&self, dir: &Path, name: &[u16]) -> PathBuf {
+        dir.join(part(name))
+    }
+    fn raw_file(&self, path: &Path, cap: u64) -> Contents {
+        if self.look(path) != Look::File {
+            return Contents::Unread;
+        }
+        self.opened.borrow_mut().push(path.to_path_buf());
+        match self.bytes.get(&low(path)) {
+            None => Contents::Unread,
+            Some(b) if b.len() as u64 > cap => Contents::TooLong,
+            Some(b) => Contents::Whole(b.clone()),
+        }
+    }
+    fn order(&self, a: &[u16], b: &[u16]) -> Ordering {
+        capitals(a).cmp(&capitals(b))
+    }
+}
+
+impl Pc for FakePc {
+    fn account(&self) -> Option<String> {
+        Some("someone".into())
+    }
+    fn windows(&self) -> (u32, u32) {
+        if self.seven { (6, 1) } else { (10, 0) }
+    }
+    fn values(&self, hive: Hive, key: &str) -> Result<Vec<Value>, String> {
+        let raw = self.raw_values(hive, key)?;
+        Ok(raw.into_iter().map(Value::from).collect())
     }
     fn keys(&self, hive: Hive, key: &str) -> Result<Vec<String>, String> {
         if self.refused.iter().any(|(h, k)| *h == hive && k == key) {
@@ -208,17 +331,6 @@ impl Pc for FakePc {
     fn look(&self, path: &Path) -> Look {
         self.note(path);
         self.at.get(&low(path)).cloned().unwrap_or(Look::Nothing)
-    }
-    fn names_in(&self, dir: &Path) -> Result<Vec<String>, String> {
-        self.note(dir);
-        let under = format!("{}\\", low(dir));
-        Ok(self
-            .at
-            .keys()
-            .filter_map(|p| p.strip_prefix(&under))
-            .filter(|n| !n.contains('\\'))
-            .map(str::to_string)
-            .collect())
     }
     fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
         self.opened.borrow_mut().push(path.to_path_buf());

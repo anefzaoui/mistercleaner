@@ -17,8 +17,14 @@ use std::path::{Path, PathBuf};
 use super::command;
 use super::lnk;
 use super::plain::plain;
-use super::{Data, Found, Hive, MOST_COMMAND, MOST_ITEMS, Pc, local_dir, local_file, variables};
+use super::{
+    Data, Found, Hive, MOST_COMMAND, MOST_ITEMS, Pc, Stored, local_dir, local_file, variables,
+};
 use crate::appicons::Known;
+
+pub mod exact;
+
+use exact::{Exact, Holds};
 
 /// Where an entry starts from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -83,7 +89,7 @@ pub struct Entry {
 enum Source {
     Command(String),
     /// A file in a Startup folder.
-    File(String),
+    File(PathBuf),
     /// A value longer than what is read.
     TooLong,
 }
@@ -116,7 +122,8 @@ pub struct Details {
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_ONCE: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
-const FOLDERS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders";
+pub(super) const FOLDERS: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders";
 const MSCONFIG: &str = r"SOFTWARE\Microsoft\Shared Tools\MSConfig";
 
 /// Everything found, and the places that couldn't be read, by name.
@@ -130,34 +137,16 @@ pub struct Listed {
     pub account: Option<String>,
 }
 
-/// The records of what is switched off, by name in lower case: one of `StartupApproved`'s keys.
-struct Records {
-    off: HashMap<String, bool>,
-    /// All of them were read: an entry without one is on.
-    whole: bool,
-}
-
-impl Records {
-    fn read(pc: &dyn Pc, hive: Hive, key: &str) -> Records {
-        let values = pc.values(hive, &format!(r"{APPROVED}\{key}"));
-        let whole = values.as_ref().is_ok_and(|v| v.len() < MOST_ITEMS);
-        let off = values
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|v| match v.data {
-                Data::Bytes(b) => Some((v.name.to_lowercase(), is_off(&b))),
-                _ => None,
-            })
-            .collect();
-        Records { off, whole }
-    }
-
-    /// Whether the entry `name` is on, as far as is known.
-    fn on(&self, name: &str) -> Option<bool> {
-        match self.off.get(&name.to_lowercase()) {
-            Some(off) => Some(!off),
-            None => self.whole.then_some(true),
-        }
+/// Whether an entry is on, by Windows' own record of it; none when that isn't known.
+fn is_on(pc: &dyn Pc, e: &Exact) -> Option<bool> {
+    match exact::record(pc, e).ok()? {
+        None => Some(true),
+        Some(Stored::TooLong) => None,
+        Some(record) => match record.says() {
+            Data::Bytes(b) => Some(!is_off(&b)),
+            // Not a record of Windows' kind.
+            _ => Some(true),
+        },
     }
 }
 
@@ -173,60 +162,30 @@ pub fn entries(pc: &dyn Pc) -> Listed {
         account: pc.account().map(|a| plain(&a)).filter(|a| !a.is_empty()),
         ..Listed::default()
     };
-    let wide = pc.has_32_bit_view();
-    let keys = [
-        (Place::AccountRun, Hive::Account, RUN, Some("Run")),
-        (Place::AccountRunOnce, Hive::Account, RUN_ONCE, None),
-        (Place::MachineRun, Hive::Machine, RUN, Some("Run")),
-        (Place::MachineRunOnce, Hive::Machine, RUN_ONCE, None),
-        (Place::MachineRun32, Hive::Machine32, RUN, Some("Run32")),
-        (Place::MachineRunOnce32, Hive::Machine32, RUN_ONCE, None),
-    ];
-    for (place, hive, key, record) in keys {
-        if hive == Hive::Machine32 && !wide {
+    for place in [
+        Place::AccountRun,
+        Place::AccountRunOnce,
+        Place::MachineRun,
+        Place::MachineRunOnce,
+        Place::MachineRun32,
+        Place::MachineRunOnce32,
+        Place::AccountFolder,
+        Place::EveryonesFolder,
+    ] {
+        let held = match place {
+            Place::AccountFolder => folder(pc, place, accounts_folder(pc)),
+            Place::EveryonesFolder => folder(pc, place, pc.everyones_folder()),
+            _ => exact::in_key(pc, place),
+        };
+        let Ok(held) = held else {
+            out.unread.push(place.label());
             continue;
-        }
-        // The records of 32-bit entries are kept with the 64-bit ones.
-        let records = if hive == Hive::Account {
-            Hive::Account
-        } else {
-            Hive::Machine
         };
-        let records = record.map(|r| Records::read(pc, records, r));
-        let values = match pc.values(hive, key) {
-            Ok(values) => values,
-            Err(_) => {
-                out.unread.push(place.label());
-                continue;
-            }
-        };
-        if values.len() >= MOST_ITEMS {
+        if held.cut {
             out.cut.push(place.label());
         }
-        for v in values {
-            let source = match v.data {
-                Data::Text(t) if !t.trim().is_empty() => Source::Command(t),
-                Data::TooLong => Source::TooLong,
-                // Windows starts nothing for these.
-                _ => continue,
-            };
-            let on = records.as_ref().map_or(Some(true), |r| r.on(&v.name));
-            out.entries.push(entry(place, on, &v.name, source));
-        }
-    }
-    for (place, hive, folder) in [
-        (Place::AccountFolder, Hive::Account, "Startup"),
-        (Place::EveryonesFolder, Hive::Machine, "Common Startup"),
-    ] {
-        match in_folder(pc, place, hive, folder) {
-            Ok(found) => {
-                if found.len() >= MOST_ITEMS {
-                    out.cut.push(place.label());
-                }
-                out.entries.extend(found);
-            }
-            Err(()) => out.unread.push(place.label()),
-        }
+        out.entries
+            .extend(held.entries.iter().filter_map(|e| listed(pc, e)));
     }
     if pc.windows() < (6, 2) {
         taken_out(pc, &mut out);
@@ -245,10 +204,33 @@ pub fn entries(pc: &dyn Pc) -> Listed {
     out
 }
 
+/// An entry as the list shows it; none for a value that starts nothing.
+fn listed(pc: &dyn Pc, e: &Exact) -> Option<Entry> {
+    let source = match &e.holds {
+        Holds::File(dir) => Source::File(pc.at(dir, &e.name)),
+        Holds::Value(v) => match v.says() {
+            Data::Text(t) if !t.trim().is_empty() => Source::Command(t),
+            Data::TooLong => Source::TooLong,
+            _ => return None,
+        },
+    };
+    let mut shown = entry(
+        e.place,
+        is_on(pc, e),
+        &String::from_utf16_lossy(&e.name),
+        source,
+    );
+    shown.id = e.id();
+    if matches!(e.holds, Holds::File(_)) {
+        without_lnk(&mut shown.name);
+    }
+    Some(shown)
+}
+
 fn entry(place: Place, on: Option<bool>, name: &str, source: Source) -> Entry {
     let shown = plain(name);
     Entry {
-        id: format!("{}\n{}", place.label(), name.to_lowercase()),
+        id: format!("{}\n{name}", place.label()),
         place,
         on,
         // A key's unnamed value starts a program as well.
@@ -258,38 +240,32 @@ fn entry(place: Place, on: Option<bool>, name: &str, source: Source) -> Entry {
             shown
         },
         command: match &source {
-            Source::Command(c) | Source::File(c) => plain(c),
+            Source::Command(c) => plain(c),
+            Source::File(p) => plain(&p.to_string_lossy()),
             Source::TooLong => String::new(),
         },
         source,
     }
 }
 
-/// What a Startup folder holds. The folder is where the registry says; one that isn't on this PC
-/// (a profile kept on a server) isn't opened, and counts as not read.
-fn in_folder(pc: &dyn Pc, place: Place, hive: Hive, folder: &str) -> Result<Vec<Entry>, ()> {
+/// What the Startup folder `dir` holds. One that isn't on this PC (a profile kept on a server)
+/// isn't opened, and counts as not read.
+fn folder(pc: &dyn Pc, place: Place, dir: Option<PathBuf>) -> Result<exact::Held, String> {
+    let dir = dir.ok_or("it isn't on this PC")?;
+    exact::in_folder(pc, place, &dir)
+}
+
+/// The account's Startup folder, where its registry says it is.
+fn accounts_folder(pc: &dyn Pc) -> Option<PathBuf> {
     let dir = pc
-        .values(hive, FOLDERS)
-        .unwrap_or_default()
+        .values(Hive::Account, FOLDERS)
+        .ok()?
         .into_iter()
-        .find(|v| v.name.eq_ignore_ascii_case(folder));
-    let Some(Data::Text(dir)) = dir.map(|v| v.data) else {
-        return Err(());
+        .find(|v| v.name.eq_ignore_ascii_case("Startup"))?;
+    let Data::Text(dir) = dir.data else {
+        return None;
     };
-    let dir = variables(&dir, pc).ok_or(())?;
-    let dir = local_dir(Path::new(&dir), pc).ok_or(())?;
-    let records = Records::read(pc, hive, "StartupFolder");
-    let names = pc.names_in(&dir).map_err(|_| ())?;
-    Ok(names
-        .into_iter()
-        .filter(|n| !n.eq_ignore_ascii_case("desktop.ini"))
-        .map(|n| {
-            let path = dir.join(&n).to_string_lossy().into_owned();
-            let mut e = entry(place, records.on(&n), &n, Source::File(path));
-            without_lnk(&mut e.name);
-            e
-        })
-        .collect())
+    local_dir(Path::new(&variables(&dir, pc)?), pc)
 }
 
 /// A shortcut goes by its name, as Explorer shows it.
@@ -429,17 +405,18 @@ impl Behind {
 }
 
 /// What a file in a Startup folder starts: a shortcut's target, else the file itself.
-fn behind(path: &str, pc: &dyn Pc) -> Behind {
-    let here = local_file(Path::new(path), pc);
+fn behind(path: &Path, pc: &dyn Pc) -> Behind {
+    let as_text = plain(&path.to_string_lossy());
+    let here = local_file(path, pc);
     let p = match &here {
         Found::File(p) if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) => p,
-        _ => return Behind::of(plain(path), here),
+        _ => return Behind::of(as_text, here),
     };
     let shortcut = pc
         .read(p, lnk::MOST_BYTES)
         .and_then(|b| lnk::parse(&b, &|t| pc.ansi(t)));
     let Some(shortcut) = shortcut else {
-        return Behind::of(plain(path), Found::Unread);
+        return Behind::of(as_text, Found::Unread);
     };
     let icon = shortcut
         .icon
@@ -455,7 +432,7 @@ fn behind(path: &str, pc: &dyn Pc) -> Behind {
     };
     let (file, found) = match shortcut.target {
         // Windows Installer's own, a page of Settings.
-        None => (plain(path), Found::NoFile),
+        None => (as_text, Found::NoFile),
         Some(target) => {
             let target = if shortcut.variables {
                 variables(&target, pc)
@@ -463,7 +440,7 @@ fn behind(path: &str, pc: &dyn Pc) -> Behind {
                 Some(target).filter(|t| t.chars().count() <= MOST_COMMAND)
             };
             match target {
-                None => (plain(path), Found::TooLong),
+                None => (as_text, Found::TooLong),
                 Some(target) => (
                     plain(&format!("{target} {}", shortcut.arguments)),
                     command::of_shortcut(&target, &shortcut.arguments, pc),
@@ -648,7 +625,7 @@ mod tests {
         assert_eq!(entries(&pc).unread, ["System Configuration's list"]);
     }
 
-    /// Windows' record can't be read, or not all of it: an entry isn't called on for that.
+    /// Windows' record can't be read: an entry isn't called on for that.
     #[test]
     fn without_windows_record_on_or_off_is_unknown() {
         let mut pc = pc()
@@ -674,7 +651,8 @@ mod tests {
                 ("Chat".to_string(), None),
                 ("Once".to_string(), Some(true)),
                 ("Off".to_string(), Some(false)),
-                ("Past the end".to_string(), None),
+                // Asked for by its name, so found out however many there are.
+                ("Past the end".to_string(), Some(true)),
                 ("notes".to_string(), None),
             ]
         );

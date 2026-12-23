@@ -35,6 +35,8 @@ under the rows, the Left and Right keys, or the wheel with Shift. The table is
 - **Enabled** is Windows' own record, the one Task Manager and Settings write. Windows 7 has none:
   what its System Configuration took out is listed as off. When the record can't be read, the entry
   says "Unknown".
+- **A record is asked for by the entry's name**, and Windows says which one that is, by its own rule
+  for letter case.
 - **Publisher** is the company the file names. It isn't a check of the file's signature.
 - **File** is the command as written, or where a shortcut leads. When there is nothing to tell about
   the file it says why first: not found, a folder, couldn't be read, not on this PC's drives, kept
