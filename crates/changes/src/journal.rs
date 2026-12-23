@@ -44,7 +44,7 @@ use crate::system::RestorePoint;
 
 /// The journal's format; a journal of a newer format is opened by nothing older, and one of an
 /// older one (none was released) by nothing.
-pub const FORMAT: u32 = 3;
+pub const FORMAT: u32 = 4;
 /// The journal's file name in the engine's folder.
 pub const FILE: &str = "journal.jsonl";
 /// The file one engine at a time holds locked.

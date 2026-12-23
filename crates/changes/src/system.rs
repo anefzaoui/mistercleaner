@@ -105,6 +105,8 @@ pub enum ErrorKind {
     /// The target isn't the one the engine checked: another file id, a link on its path, a
     /// final path that differs (it was swapped since). Nothing was done.
     Changed,
+    /// Windows was asked and hasn't answered in time: it may still do it.
+    NoAnswer,
     /// Anything else, with its code.
     Other,
 }
@@ -563,7 +565,17 @@ pub trait System {
     /// none is [`ErrorKind::Unsupported`]. The command line is split by `CommandLineToArgvW`
     /// rules and its program must be an absolute path that exists; it is never handed to a
     /// shell.
+    ///
+    /// A Store app that Windows hasn't said it removed in time is [`ErrorKind::NoAnswer`].
     fn remove_package(&mut self, package: &PackageId) -> SysResult<()>;
+
+    /// Whether this account has a Store app in any version, by its family name.
+    fn has_app(&self, family: &str) -> SysResult<bool>;
+
+    /// Gives this account a Store app back from the files Windows keeps
+    /// (`RegisterPackageByFamilyNameAsync`), waiting for it to finish; [`ErrorKind::NotFound`]
+    /// when it keeps none.
+    fn register_app(&mut self, family: &str) -> SysResult<()>;
 
     // ---- Restore points ----
 

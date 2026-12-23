@@ -930,7 +930,7 @@ fn a_journal_of_an_unreleased_format_isnt_read() {
     let env = Env::new();
     let dir = env.dir();
     std::fs::create_dir_all(&dir).expect("folder");
-    for format in [1, 2] {
+    for format in [1, 2, 3] {
         let old = format!("{{\"t\":\"header\",\"format\":{format}}}\n");
         let path = dir.join(crate::journal::FILE);
         std::fs::write(&path, &old).expect("journal");

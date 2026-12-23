@@ -408,7 +408,7 @@ fn a_changed_format_digit_is_damage() {
             .position(|&b| b == b'}')
             .expect("the header's end")
             - 1;
-        assert_eq!(all[at], b'3');
+        assert_eq!(all[at], b'0' + crate::journal::FORMAT as u8);
         all[at] = digit;
         write(&env, &all);
         assert_eq!(damaged_line(&env), 1);
@@ -424,6 +424,8 @@ fn a_changed_format_digit_is_damage() {
 /// other lines are never read as this format's.
 #[test]
 fn a_newer_formats_lines_are_never_read_as_ours() {
+    use crate::journal::FORMAT;
+    let newer = FORMAT + 1;
     for lost in [false, true] {
         let env = three_held();
         let mut all = Vec::new();
@@ -432,8 +434,11 @@ fn a_newer_formats_lines_are_never_read_as_ours() {
             let mut parts = text.trim_end().splitn(3, ' ');
             let (n, _, json) = (parts.next(), parts.next(), parts.next());
             let (n, json) = (n.expect("number"), json.expect("record"));
-            let json = json.replace("\"format\":3", "\"format\":4");
-            let sum = crate::engine::digest(format!("4 {n} {json}").as_bytes());
+            let json = json.replace(
+                &format!("\"format\":{FORMAT}"),
+                &format!("\"format\":{newer}"),
+            );
+            let sum = crate::engine::digest(format!("{newer} {n} {json}").as_bytes());
             all.push(format!("{n} {sum} {json}\n").into_bytes());
         }
         if lost {
@@ -447,7 +452,7 @@ fn a_newer_formats_lines_are_never_read_as_ours() {
                 true => Engine::open_damaged(env.fake.clone(), env.config()),
             };
             match opened {
-                Err(EngineError::Journal(JournalError::NewerFormat(4))) => {}
+                Err(EngineError::Journal(JournalError::NewerFormat(n))) if n == newer => {}
                 Err(e) => panic!("header lost: {lost}: {e}"),
                 Ok(_) => panic!("header lost: {lost}: opened a newer journal"),
             }

@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use super::*;
 use crate::{
-    Action, MenuHide, Outcome, PackageId, PackageInfo, PackageKind, RegValue, StartType, UndoError,
-    UndoOptions,
+    Action, Back, MenuHide, Outcome, PackageId, PackageInfo, PackageKind, RegValue, StartType,
+    UndoError, UndoOptions,
 };
 
 const CASES: u64 = 48;
@@ -243,6 +243,8 @@ fn package_removal_says_how_it_comes_back() {
                 publisher: "Vendor".to_owned(),
                 version: "1.2.3".to_owned(),
                 family: (kind != PackageKind::Desktop).then(|| "Vendor.App_abc".to_owned()),
+                back: Back::Store,
+                needed: false,
             },
         );
         let preview = engine.preview(
@@ -293,6 +295,8 @@ fn an_uninstaller_registered_for_the_account_is_never_run() {
                 publisher: String::new(),
                 version: String::new(),
                 family: None,
+                back: Back::Nowhere,
+                needed: false,
             },
         );
         let preview = engine.preview("Apps", vec![Change::RemovePackage { package }]);
@@ -459,6 +463,8 @@ fn a_desktop_programs_id_is_read_strictly() {
         publisher: String::new(),
         version: String::new(),
         family: None,
+        back: Back::Nowhere,
+        needed: false,
     };
     let preview_of = |id: &str| {
         let package = PackageId {
