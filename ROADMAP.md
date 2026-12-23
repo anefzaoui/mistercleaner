@@ -97,6 +97,7 @@ changelog says.
     - ✅ A pull request's check reads each of its commits for secrets and paths into user folders, also what a later one takes out ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
     - ✅ That check reads the commits' messages too, and never falls back on the pull request's own copy of the script ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
     - ✅ It reads each commit as git stores it, the author's name included, and every line whatever characters it holds ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
+    - ✅ A file's name can't break up the checks' report or give the runner a command: each finding stays on its own line ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
 - 🔄 The change engine: preview, restore point, journal and exact undo for every change ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
   - ✅ The engine, tested against a simulated Windows (the app doesn't use it yet)
   - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal
