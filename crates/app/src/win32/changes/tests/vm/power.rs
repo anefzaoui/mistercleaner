@@ -407,6 +407,19 @@ fn vm_nothing_is_lost_after_the_power_went() {
         }
         Err(e) => panic!("{e}"),
     };
+    // A journal that is gone or empty opens as a new one, and everything in its place would look right.
+    // The newest batch always stays in it.
+    let last = steps.lines().rev().find_map(|l| {
+        let made = l.strip_prefix("  batch ")?.strip_suffix(" made")?;
+        made.parse::<u64>().ok()
+    });
+    if let Some(last) = last {
+        assert!(
+            engine.batch(last).is_some(),
+            "the journal doesn't know batch {last}"
+        );
+        println!("the journal knows batch {last}");
+    }
     let open: Vec<(u64, u32, Change)> = engine
         .batches()
         .flat_map(|b| b.steps.values().map(move |s| (b.id, s)))
