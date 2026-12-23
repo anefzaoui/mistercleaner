@@ -282,10 +282,12 @@ class BranchScan(unittest.TestCase):
         # The second name would start a line of its own in the log, and there a runner's command.
         blob = self.git("hash-object", "-w", "--stdin", input=PATH + "\n")
         tree = self.git("mktree", input=f"100644 blob {blob}\t\"a\\\"b.rs\"\n"
-                                        f"100644 blob {blob}\t\"c\\n::error::d.rs\"\n")
+                                        f"100644 blob {blob}\t\"c\\n::error::d.rs\"\n"
+                                        f"100644 blob {blob}\t\"e##[error]f.rs\"\n")
         commit = self.git("commit-tree", "-p", "main", "-m", "a step", tree)
         self.git("update-ref", "refs/heads/topic", commit)
-        self.finds(f"{commit[:12]}:a\"b.rs:1: {KIND}", f"{commit[:12]}:c\\n::error::d.rs:1: {KIND}")
+        self.finds(f"{commit[:12]}:a\"b.rs:1: {KIND}", f"{commit[:12]}:c\\n::error::d.rs:1: {KIND}",
+                   f"{commit[:12]}:e##\\[error]f.rs:1: {KIND}")
 
     def test_only_a_line_feed_ends_a_line_of_a_file(self):
         marks = "\r", "\f", "\v", "\x1c", "\x85", "\u2028"
