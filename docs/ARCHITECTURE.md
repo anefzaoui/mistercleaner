@@ -200,7 +200,8 @@ app's process has been gone for 8 s, with the versions it knows itself and the l
 Mister Cleaner started again within those seconds isn't offered that report yet, and its own lines
 can be in it. Windows ending the session is told to the monitor first of all, also when it is
 connected only after that. The window waits for its answer 1 s at most then (`AT_SESSION_END`), and not
-again for a monitor that didn't answer: Windows gives a program about five seconds in all. The word also
+again for a monitor that didn't answer: Windows gives a window five seconds for its question before the
+end and five for the end itself, and the settings are saved in them too. The word also
 goes over the monitor's standard input (`protocol.rs` `pipe`). What was sent over the connection is lost
 when Windows ends the app before the monitor has read it, but a pipe keeps it, so a monitor that hears it
 late still makes no report. The monitor holds the app's process open once it has read the
