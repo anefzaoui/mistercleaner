@@ -235,6 +235,32 @@ fn a_file_mapped_to_be_written_is_left_after_its_handle_was_closed() {
     assert_eq!(run(&w, &mut engine, &["written.tmp"]).done, vec![1]);
 }
 
+/// The process ends between the lock and the count of the file's names, with another name made
+/// just then: the next start opens that one to its owner again.
+#[test]
+fn the_next_start_gives_another_names_rights_back() {
+    let w = world(&["a.tmp"]);
+    let sys = Win32System::new();
+    let rule = sddl(&sys, &w.work().join("a.tmp"));
+    let other = w.root().join("kept.txt");
+    let mut system = w.system();
+    let made = other.clone();
+    system.hook = Some(Box::new(move |what, held| {
+        if what == "take_file is done" {
+            std::fs::hard_link(held, &made).unwrap();
+            panic!("the process ends here");
+        }
+    }));
+    let mut engine = Engine::open(system, w.config()).expect("engine opens").0;
+    let preview = engine.preview("Test", vec![clean(&w, "a.tmp")]);
+    let ended = std::panic::AssertUnwindSafe(|| engine.run(&preview, &mut yes));
+    assert!(std::panic::catch_unwind(ended).is_err());
+    drop(engine);
+    assert_ne!(sddl(&sys, &other), rule);
+    let _engine = open(&w);
+    assert_eq!(sddl(&sys, &other), rule);
+}
+
 /// Windows lets a loaded library be opened to be deleted, and renamed: only asking to write it
 /// too shows that it runs.
 #[test]
