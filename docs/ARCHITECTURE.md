@@ -930,20 +930,34 @@ an existing folder: no switch reads the real profile.
 `custom_ticks`: an entry's id with a word, and only where the box differs from how it starts, so a
 default changed later reaches everybody who never touched that box. A Winapp2 entry goes by its
 definition's id, one of the page's own items by the fixed id in `crates/cleaners/src/page.rs`,
-never by its label. The word is `off`, or what the entry was when it was ticked: `safe`, `loses`,
-`unread`. Any program of the account can write that file, and an entry can change between two
-versions, so a tick counts only for what it was given to:
+never by its label. Any program of the account can write that file, and an entry can change between
+two versions, so a tick counts only for what it was given to:
 
-| Saved | The entry is safe now | It loses something now | Nobody has read it |
-|---|---|---|---|
-| `off` | not ticked | not ticked | not ticked |
-| `safe`, `unread` | ticked | not ticked | not ticked |
-| `loses` | ticked | ticked | not ticked |
-| nothing, or anything else | its default | not ticked | not ticked |
+| Saved | At the next start |
+|---|---|
+| nothing | the entry's default |
+| `off` | not ticked |
+| `on:` and the entry's mark, the mark being the same now | ticked, unless nobody has read the entry |
+| `on:` and another mark; anything else | not ticked, also where the default is ticked |
+
+The mark (`crates/cleaners/src/mark.rs`, which describes its fixed form) is a short hash of what the
+person agreed to: whether something is lost, the sentence the page says, and every rule and exclusion
+of the definitions. So a safe entry whose rules change starts unticked too. An item of the page that
+does nothing yet has a mark that says so; `OWN_CODE` in `page.rs` changes it on the day our own code
+does its job.
 
 What isn't used stays in the file: another word, an id of a newer version, an application that
-isn't on this PC. More than 20,000 ids are no list of ours, and none is used. A copy started as
-administrator never takes the person's ticks over (`carry.rs`): they decide what is cleaned.
+isn't on this PC. When the list itself can't be used, the bar above the page says so:
+
+- **An earlier copy of the settings is in use** (the file is damaged or gone): it may have ticks the
+  person has taken away since. Only what it has as unticked counts, and its ticks aren't saved again.
+  A safe box unticked since that copy may be ticked again: it deletes only what comes back by itself.
+- **More than 20,000 ids**: no list of ours. It isn't used and stays in the file; ticks set in that
+  run aren't kept.
+- **No list at all** (`null`, a text): only the ticks are lost, not the other settings.
+
+A copy started as administrator never takes the person's ticks over (`carry.rs`): they decide what
+is cleaned.
 
 Variables (`%LocalAppData%`, `%ProgramFiles%` with its two values on 64-bit Windows) expand
 through an environment map the caller fills for the account being cleaned, never from the
