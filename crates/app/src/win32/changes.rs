@@ -1992,7 +1992,7 @@ fn delete_in(h: &OwnedHandle) -> SysResult<u64> {
 fn room_of(h: &OwnedHandle, kind: Kind) -> u64 {
     match by_handle(h) {
         Ok(info) if kind == Kind::File && info.nNumberOfLinks <= 1 => {
-            u64::from(info.nFileSizeHigh) << 32 | u64::from(info.nFileSizeLow)
+            (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow)
         }
         _ => 0,
     }
