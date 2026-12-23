@@ -7,13 +7,19 @@ palette, light and dark. Code: `crates/app/src/pages/custom/` (`question.rs`, `c
 
 No build people get can clean yet: there Run Cleaner is off and says so, and Past cleans isn't
 shown. A development build shows each state below with made-up files when `MCL_CLEAN_DEMO` has its
-name.
+name. Deleting for good is behind one switch, `DELETING_FOR_GOOD` in
+`crates/app/src/cleaning/clean.rs`, off until a deletion has been through its own power cuts. Off, the
+page offers and mentions no deletion; `MCL_CLEAN_DELETES=1` shows a development build with it.
 
 ## Rules
 
 - Run Cleaner always looks first and always asks. No setting takes the question away.
 - The number in the title and on the button is what will be tried, and "You lose" comes from the
   same plan. What stays is in neither.
+- Everything the person loses is named, never "and 4 more". The box scrolls for it.
+- Keeping is chosen first in every question; no answer is remembered. With "Delete them now" the title
+  and the button say "Delete 412 files", and nothing in the box promises a backup.
+- Registry entries are counted wherever files are: "0 files" never stands alone when entries changed.
 - "Freed" is said only of files that are deleted. Kept files are "kept": no space is free yet.
 - What stayed adds up: the first line of a result has the files left for running programs and those
   its rows name, together.
@@ -23,8 +29,13 @@ name.
 - What can't be undone asks every time, names the number of files, and isn't done by Enter alone.
 - No day or date says how long a clean can be undone, until the engine ends that time by the person's
   own setting.
-- Every order has a number, and so has its answer: one that nobody waits for is dropped. After an undo
-  or a deletion the old list takes no orders until the new one is there.
+- One order at a time for the whole page. While one runs or a question is open the others are off, and
+  a dim line beside Run Cleaner says why.
+- Every order has a number, and so has its answer. One that nobody waits for is dropped when it only
+  looked; when something was changed it goes to the log and the list of cleans is read anew. After an
+  undo or a deletion the old list takes no orders until the new one is there.
+- "Look again" and "Try again" are about what is ticked then, not when it was looked at before.
+- A new Analyze ends the last result.
 - "Nothing was changed" is said only of an order that never started.
 - The clean that runs is the one the question was about: the order names the look it came from.
 
@@ -44,13 +55,15 @@ The window behind it is dimmed. It is closed in the same frame as its answer.
 
 | Line | When |
 |---|---|
-| Keep them, so you can undo. | always, "it" for one file; a choice only when the engine can also delete at once |
-| Delete them now. | only then, with "Remember my choice", which sets the answer chosen beforehand |
-| You lose | the first two by name, "and 4 more" opens the rest |
+| Keep them, so you can undo. | always, "it" for one file; a choice only with deleting for good |
+| Delete them now. | only then, never chosen beforehand |
+| You lose | everything, by its name |
 | Stays | one for each running program, with its files and their size; "Look again" makes the question new |
 | Stays | one for each reason, four at most, "and 2 more reasons" opens the rest |
 | Later | more files than can be kept at once: how many go now |
+| Later | the look ended before it had seen everything: there may be more |
 | Also | registry entries, whose backup is kept |
+| Goes | the same with "Delete them now": no backup stays |
 
 A choice's circle or box has an outline of at least 3:1 (`choice_border`).
 
@@ -68,10 +81,11 @@ Tables start under them and are the shared one (`pages/table.rs`), rows 18 px hi
 | Looking | `checking` | the bar, the item, files done of all |
 | Cleaning | `cleaning` | the same, and how many stayed so far |
 | Not done | `failed` | why, that nothing was changed, and "Try again" where that can help |
-| Result | `result`, `deleted`, `stopped`, `broke`, `background-result` | what went, what stayed, Undo and "Delete for good now", then the items with the reasons behind their names |
+| Result | `result`, `deleted`, `deleted-partly`, `stopped`, `broke`, `background-result` | what went, what stayed, how many files weren't looked at any more, Undo and (with the switch) "Delete for good now", then the items with their icons from the list and the reasons behind their names |
 | Files | `files` | each file, its size, what became of it, its folder |
-| Past cleans | `past`, `past-selected` | date, files, size and state of each. Undo and "Delete for good now" are always above the list, off until a clean that still keeps files is selected; then the line above says what deleting frees |
-| The second question | `delete-kept` | the number of files, and of cleans when there are several, what it frees, that it can't be undone |
+| Past cleans | `past`, `past-selected`, `past-registry` | date, files, size, registry entries and state of each. Undo and (with the switch) "Delete for good now" are always above the list, off until a clean that still keeps something is selected; then the line above says what deleting frees, or without it what is still kept |
+| The second question | `delete-kept`, with the switch | the number of files, and of cleans when there are several, what it frees, that it can't be undone |
+| Deleted for good | `delete-partly`, with the switch | how many are gone, and a line for each reason something is still kept |
 | Putting back | `putting-back` | the bar, files done of all |
 | After an undo | `put-back`, `cut`, `cut-many` | how many are back, and a line for each reason a file stays kept |
 | Not undone | `undo-failed` | why, and that nothing was changed; the list stays usable |
@@ -94,4 +108,6 @@ A partly undone clean counts only what it still keeps: that is what a deletion n
 - Enter or a double-click opens an item's or a clean's files. Backspace and Alt+Left go back.
 - The panel's first line is read when it changes. Progress is a progress bar with its value, read at
   each quarter, never for each file.
-- Every button and row has its words as its name.
+- Each answer's words are a paragraph of their own under its circle, as a description reaches no
+  reader on Windows 7 and 8.1.
+- Every button and row has its words as its name; one that is off is found, as off.
