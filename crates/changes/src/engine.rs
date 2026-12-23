@@ -1649,6 +1649,9 @@ impl<S: System> Engine<S> {
                 })
                 .collect();
             self.append_all(after)?;
+            for copy in unused {
+                let _ = fs::remove_file(copy);
+            }
             // Stopped before this chunk's deletion was written down: it stays held.
             stopped |= preview.at_once && progress.is_stopping();
             if preview.at_once && !stopped {
@@ -2550,6 +2553,7 @@ impl<S: System> Engine<S> {
             }
         } else {
             let mut after = Vec::new();
+            let mut undone = Vec::new();
             for (i, plan) in plans {
                 let (batch, seq) = chunk[i];
                 let mut partial = false;
@@ -2581,7 +2585,7 @@ impl<S: System> Engine<S> {
                 match result {
                     Ok(()) => undone.push(i),
                     Err(e) => {
-            let mut undone = Vec::new();
+                        let time = self.now();
                         let log = match &e {
                             UndoError::System(e) => e.log_form(),
                             _ => "refused".to_owned(),
@@ -2598,39 +2602,6 @@ impl<S: System> Engine<S> {
                     }
                 }
             }
-            if let Err(e) = self.append_all(after) {
-                // The undos happened; the next open finds them so.
-                tracing::error!("undo outcomes not journalled: {e}");
-            }
-        }
-        for ((&(batch, seq), result), t) in chunk.iter().zip(results).zip(targets) {
-            match result {
-                None => report.undone.push((batch, seq)),
-                Some(e) => {
-                    // Still standing: it blocks earlier changes on the same target.
-                    if let (Some(t), true) = (t, self.stands(batch, seq)) {
-                        standing.insert(&t, (batch, seq));
-                    }
-                    report.failed.push((batch, seq, e));
-                }
-            }
-                        let time = self.now();
-        }
-        tracing::info!(
-            undone = report.undone.len(),
-            failed = report.failed.len(),
-            "changes undone"
-        );
-    }
-
-    /// Writes a step's old state back. `checked` is what the check right before it read: a
-    /// file or folder goes back only into the folder it saw.
-    fn revert(
-        &mut self,
-        at: Pos,
-        step: &Step,
-        tree: Option<&RegTree>,
-        checked: &Checked,
             // On the disk before "undone" is, also what was found as it was before: a power cut
             // would take it back, and no later undo or purge would know. All after the last write,
             // since one flush writes every key of a hive.
@@ -2656,6 +2627,47 @@ impl<S: System> Engine<S> {
                     }
                 });
             }
+            if let Err(e) = self.append_all(after) {
+                // The undos happened; the next open finds them so.
+                tracing::error!("undo outcomes not journalled: {e}");
+            }
+        }
+        for ((&(batch, seq), result), t) in chunk.iter().zip(results).zip(targets) {
+            match result {
+                None => report.undone.push((batch, seq)),
+                Some(e) => {
+                    // Still standing: it blocks earlier changes on the same target.
+                    if let (Some(t), true) = (t, self.stands(batch, seq)) {
+                        standing.insert(&t, (batch, seq));
+                    }
+                    report.failed.push((batch, seq, e));
+                }
+            }
+        }
+        tracing::info!(
+            undone = report.undone.len(),
+            failed = report.failed.len(),
+            "changes undone"
+        );
+    }
+
+    /// Puts on the disk what a change, or its undo, wrote in the registry; nothing for the others.
+    fn flush_registry(&mut self, (batch, seq): Pos) -> SysResult<()> {
+        let key = self.step(batch, seq).and_then(|s| s.step.change.key());
+        match key {
+            Some(key) => self.sys.reg_flush(&real(&self.hives, &key)?),
+            None => Ok(()),
+        }
+    }
+
+    /// Writes a step's old state back. `checked` is what the check right before it read: a
+    /// file or folder goes back only into the folder it saw.
+    fn revert(
+        &mut self,
+        at: Pos,
+        step: &Step,
+        tree: Option<&RegTree>,
+        checked: &Checked,
     ) -> SysResult<()> {
         let old_value = match &step.old {
             State::Value(v) => v.clone(),
@@ -2706,15 +2718,6 @@ impl<S: System> Engine<S> {
                 State::Task(Some(on)) => self.sys.set_task_enabled(task, on),
                 _ => Err(SysError::new(ErrorKind::NotFound, "no old task state")),
             },
-    /// Puts on the disk what a change, or its undo, wrote in the registry; nothing for the others.
-    fn flush_registry(&mut self, (batch, seq): Pos) -> SysResult<()> {
-        let key = self.step(batch, seq).and_then(|s| s.step.change.key());
-        match key {
-            Some(key) => self.sys.reg_flush(&real(&self.hives, &key)?),
-            None => Ok(()),
-        }
-    }
-
             Change::RemovePackage { .. } => Err(SysError::new(
                 ErrorKind::Unsupported,
                 "an app removal isn't undone by Mister Cleaner",
