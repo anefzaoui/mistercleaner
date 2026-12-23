@@ -47,6 +47,26 @@ A search covers all 13 pages, and a filter shows what applies to this PC. There 
   and the filter for this PC, come with the pages whose items have a range of Windows versions.
 - Windows 7 has no Store apps: the page says so.
 
+## The Windows components page today
+
+- It lists this PC's optional features (Windows 7 SP1 to 11) and capabilities (Windows 10 and 11), in
+  the groups of the table above, and three more: **Other features**, which Mister Cleaner knows
+  nothing about beyond what Windows says; **Needed by Windows**; and **Not for this Windows**, the
+  capabilities of another version, with the version.
+- Everything is read without administrator rights. The features come from Windows' own list
+  (`Win32_OptionalFeature`), so one Mister Cleaner doesn't know is listed too, by Windows' name. The
+  capabilities are those of Microsoft's list, and their states come from the package states Windows
+  keeps in its registry.
+- The states are Windows' own: on, off, removed from this PC (a feature whose files are gone), not
+  added (a capability this PC doesn't have), and on, off or partly on after a restart. What couldn't
+  be read is **not known**, never off, and a line says why.
+- A part is needed only when Microsoft or Windows says so: Microsoft calls it critical or lets
+  nobody uninstall it, or Windows marks its package as permanent.
+- Windows gives a component's size only to administrators, so none is shown.
+- Not listed, and the page says so: language parts, which Windows manages for each language in its
+  Settings, and Windows 11's own network drivers, where removing the wrong one cuts the connection.
+- What each part is, and its group, is in `crates/debloat/data/capabilities.tsv` and `features.tsv`.
+
 ## What lives elsewhere
 
 | Place | What lives there | What it only links to |
