@@ -119,6 +119,35 @@ fn a_file_another_program_has_open_is_left_whatever_it_shares() {
     assert_eq!(run(&w, &mut engine, &names[1..3]).done, vec![1, 2]);
 }
 
+/// A program can have only an extra stream of the file open: with deletion shared, Windows opens
+/// the file itself alone all the same, and that program would go on writing into a moved file.
+#[test]
+fn a_file_with_only_an_extra_stream_open_is_left() {
+    for share in [0, SHARE_READ_WRITE, SHARE_ALL] {
+        for write in [false, true] {
+            let w = world(&["a.tmp"]);
+            let note = |n: &str| PathBuf::from(format!("{}:{n}", w.work().join("a.tmp").display()));
+            // More than one, and enough of them that their list is long.
+            for i in 0..40 {
+                std::fs::write(note(&format!("{i}{}", "n".repeat(200))), b"kept").unwrap();
+            }
+            std::fs::write(note("z note"), b"note").unwrap();
+            let mut engine = open(&w);
+            let theirs = std::fs::OpenOptions::new()
+                .read(!write)
+                .write(write)
+                .share_mode(share)
+                .open(note("z note"))
+                .unwrap();
+            let report = run(&w, &mut engine, &["a.tmp"]);
+            let what = format!("share {share}, write {write}: {report:?}");
+            assert_eq!(report.left, vec![(1, Left::InUse)], "{what}");
+            drop(theirs);
+            assert_eq!(run(&w, &mut engine, &["a.tmp"]).done, vec![1], "{what}");
+        }
+    }
+}
+
 /// Windows lets a loaded library be opened to be deleted, and renamed: only asking to write it
 /// too shows that it runs.
 #[test]
