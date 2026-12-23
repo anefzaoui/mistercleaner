@@ -151,6 +151,17 @@ pub fn sorted(p: &PageItem) -> Sorted {
         .unwrap_or_else(|| of(&own_id(p)))
 }
 
+/// The page's items whose job Mister Cleaner's own code does, by id, each with a word for what that
+/// code deletes. None does yet. **An item is added here in the same change that makes it do
+/// something, and its word changes whenever it deletes more**: a saved tick counts only for what
+/// it was given to ([`crate::mark`]), so one set while the item did nothing doesn't count then.
+pub const OWN_CODE: &[(&str, &str)] = &[];
+
+/// The word of [`OWN_CODE`] for the item `id`; none while no code of ours does its job.
+pub fn own_code(id: &str) -> Option<&'static str> {
+    OWN_CODE.iter().find(|(own, _)| *own == id).map(|(_, w)| *w)
+}
+
 /// The Applications tab's own groups, each with the definitions' heading whose entries tell
 /// whether its application is installed. The group shows only when one of those entries is
 /// detected; the heading's entries themselves aren't listed again (the group covers them).
