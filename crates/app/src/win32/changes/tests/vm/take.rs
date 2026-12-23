@@ -29,14 +29,22 @@ fn clean(w: &World, name: &str) -> Change {
 #[test]
 #[ignore = "encrypts a file (makes the account's certificate): test machines only"]
 fn vm_an_encrypted_file_stays_encrypted() {
-    use windows_sys::Win32::Storage::FileSystem::EncryptFileW;
+    /// Looked up while the test runs, not imported: the list of what Windows 7 has
+    /// (`tools/ci/win7-imports.tsv`) is for what the app imports. Microsoft's page says "Minimum
+    /// supported client: Windows XP Professional"
+    /// (<https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-encryptfilew>).
+    type EncryptFileW = unsafe extern "system" fn(*const u16) -> i32;
     const ENCRYPTED: u32 = 0x4000;
     elevated();
     let w = World::new();
     let file = w.work().join("secret.tmp");
     std::fs::write(&file, b"for this account only").unwrap();
+    let f = system_function("advapi32.dll", c"EncryptFileW").expect("advapi32.dll");
+    // SAFETY: the function by that name has this signature.
+    let encrypt =
+        unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, EncryptFileW>(f) };
     // SAFETY: a NUL-terminated path in the test's own folder.
-    let ok = unsafe { EncryptFileW(wide(&file).as_ptr()) };
+    let ok = unsafe { encrypt(wide(&file).as_ptr()) };
     if ok == 0 {
         // Windows' Home editions can't.
         eprintln!("not encrypted: {}", std::io::Error::last_os_error());

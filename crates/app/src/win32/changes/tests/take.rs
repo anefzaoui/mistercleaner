@@ -12,7 +12,7 @@ use mcl_changes::{
 };
 
 use super::super::super::tests::scratch;
-use super::super::Win32System;
+use super::super::{Win32System, system_function};
 use super::engine::World;
 use super::{Probe, id_of, kind, sddl, snapshot};
 
@@ -402,8 +402,17 @@ fn set_attributes(path: &Path, attributes: u32) {
 /// attributes: such a file isn't in the cloud.
 #[test]
 fn a_file_with_an_extended_attribute_isnt_called_cloud() {
-    use windows_sys::Wdk::Storage::FileSystem::NtSetEaFile;
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+    /// Looked up while the test runs, not imported: the list of what Windows 7 has
+    /// (`tools/ci/win7-imports.tsv`) is for what the app imports. Microsoft documents it under its
+    /// kernel name, `ZwSetEaFile`: "Minimum supported client: Windows 2000"
+    /// (<https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-zwseteafile>).
+    type NtSetEaFile = unsafe extern "system" fn(
+        *mut std::ffi::c_void,
+        *mut IO_STATUS_BLOCK,
+        *const std::ffi::c_void,
+        u32,
+    ) -> i32;
     let w = world(&["ea.tmp"]);
     let file = std::fs::OpenOptions::new()
         .write(true)
@@ -415,10 +424,14 @@ fn a_file_with_an_extended_attribute_isnt_called_cloud() {
     for (word, four) in ea.iter_mut().zip(bytes.as_chunks::<4>().0) {
         *word = u32::from_ne_bytes(*four);
     }
+    let f = system_function("ntdll.dll", c"NtSetEaFile").expect("ntdll.dll");
+    // SAFETY: the function by that name has this signature.
+    let set_ea =
+        unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, NtSetEaFile>(f) };
     // SAFETY: a plain structure, all zeros until the call fills it.
     let mut status: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
     // SAFETY: an open file of the test's own; `ea` is one whole structure of 16 bytes.
-    let r = unsafe { NtSetEaFile(file.as_raw_handle(), &mut status, ea.as_ptr().cast(), 16) };
+    let r = unsafe { set_ea(file.as_raw_handle(), &mut status, ea.as_ptr().cast(), 16) };
     assert_eq!(r, 0, "{r:#x}");
     drop(file);
     let mut engine = open(&w);
