@@ -12,6 +12,7 @@
 //! administrator: none of them is trusted. A path is looked at only when it is on a drive of this
 //! PC ([`local_file`]), a shortcut is read by us and never handed to the shell.
 
+pub mod plain;
 
 use std::path::{Component, Path, PathBuf};
 
