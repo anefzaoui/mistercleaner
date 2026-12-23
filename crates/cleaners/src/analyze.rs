@@ -12,6 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::hash::{BuildHasher, RandomState};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -52,9 +53,11 @@ pub enum Target {
 /// When Analyze stops early.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// Folder entries looked at, across every item.
+    /// Folder entries looked at, across every item; each once, however many rules list its folder
+    /// (what listing one again costs is time, which has its own limit).
     pub max_entries: u64,
-    /// Targets listed, across every item.
+    /// Targets listed, across every item, one that several rules list each time: what bounds the
+    /// memory.
     pub max_targets: usize,
     /// Folders below an item's folder.
     pub max_depth: usize,
@@ -66,7 +69,7 @@ impl Default for Limits {
     fn default() -> Limits {
         Limits {
             max_entries: 500_000,
-            max_targets: 200_000,
+            max_targets: 300_000,
             max_depth: 64,
             max_time: Duration::from_secs(60),
         }
@@ -158,6 +161,8 @@ pub struct ItemReport {
     pub unresolved: Vec<String>,
     /// In-file edits it names but doesn't measure (`chrome.history: <path>`).
     pub in_file: Vec<String>,
+    /// Analyze stopped before it was through with this item: there may be more than is listed.
+    pub cut_short: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -186,6 +191,9 @@ pub struct Plan {
     /// Mister Cleaner's own folders, and what other copies met keep ([`crate::Copies`]): the change
     /// engine protects these too.
     pub own: Vec<PathBuf>,
+    /// Why Analyze stopped early, if it did ([`Analysis::stopped`]): then this isn't all there is, and
+    /// a clean of it must not be said to be complete.
+    pub cut_short: Option<Stopped>,
 }
 
 impl Analysis {
@@ -248,6 +256,7 @@ impl Analysis {
             targets,
             left_out,
             own: protect,
+            cut_short: self.stopped,
         })
     }
 }
@@ -354,6 +363,7 @@ pub fn analyze(
                 }
             }
         }
+        report.cut_short = walk.stopped.is_some();
         out.items.push(report);
     }
     out.copies = walk.own.as_ref().map_or(vec![], |own| own.found().to_vec());
@@ -415,8 +425,10 @@ fn registry_target(
     walk.push(report, target);
 }
 
-/// An item's exclusions, expanded.
-struct Excludes {
+/// An item's exclusions on this computer: what Analyze leaves out, and what cleaning has to leave
+/// alone. They are the item's own: another ticked item may take the same file.
+#[derive(Clone, Debug)]
+pub struct Excludes {
     files: Vec<(PathPattern, Vec<Glob>)>,
     trees: Vec<(PathPattern, Vec<Glob>)>,
     registry: Vec<(RegKey, Option<String>)>,
@@ -425,6 +437,29 @@ struct Excludes {
 }
 
 impl Excludes {
+    /// The exclusions of `item`, or why some can't be placed (a variable this computer doesn't
+    /// have): Analyze lists nothing for such an item, and nothing of it may be cleaned.
+    pub fn of(item: &Item, env: &Env) -> Result<Excludes, Vec<String>> {
+        let mut report = ItemReport::default();
+        let excludes = Excludes::new(item, env, &mut Disk::default(), &mut report);
+        if excludes.unknown {
+            Err(report.unresolved)
+        } else {
+            Ok(excludes)
+        }
+    }
+
+    /// Whether the item leaves this file alone. A real path, as Analyze lists it.
+    pub fn keeps(&self, path: &Path) -> bool {
+        self.path(path)
+    }
+
+    /// Whether the item leaves this value alone, or, without one, this key: also when something in
+    /// or below the key is excluded, as the key goes whole.
+    pub fn keeps_key(&self, key: &RegKey, value: Option<&str>) -> bool {
+        self.registry(key, value) || (value.is_none() && self.registry_inside(key).is_some())
+    }
+
     fn new(item: &Item, env: &Env, disk: &mut Disk, report: &mut ItemReport) -> Excludes {
         let mut x = Excludes {
             files: Vec::new(),
@@ -562,6 +597,22 @@ fn path_names(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Paths met before, whatever their case. Only a number is kept of each, as there can be hundreds of
+/// thousands: two paths with the same number would be taken for one (one chance in a hundred
+/// million with 500,000 paths), so nothing but a count may go by it.
+#[derive(Default)]
+struct Paths {
+    keys: RandomState,
+    met: HashSet<u64>,
+}
+
+impl Paths {
+    /// Whether `path` is met for the first time.
+    fn insert(&mut self, path: &Path) -> bool {
+        self.met.insert(self.keys.hash_one(fold_path(path)))
+    }
+}
+
 struct Walk<'a> {
     env: &'a Env,
     disk: Disk,
@@ -574,7 +625,9 @@ struct Walk<'a> {
     stopped: Option<Stopped>,
     progress: Option<Arc<Progress>>,
     /// Files already counted in an earlier item's bytes.
-    counted: HashSet<String>,
+    counted: Paths,
+    /// The folders whose entries are already counted ([`Limits::max_entries`]).
+    listed: Paths,
     /// Places this item already left out, so two rules meeting one count it once.
     skipped_at: HashSet<String>,
     /// This item leaves out what was made or changed after this time.
@@ -661,11 +714,12 @@ impl Disk {
         fs::symlink_metadata(path).ok().map(|m| kind_of(&m))
     }
 
-    /// Whether `path` is a file, or can't be told not to be: anything but a missing one counts.
+    /// Whether `path` is a file, or can't be told not to be: anything but a folder or a missing one
+    /// counts, a link too.
     pub(crate) fn may_be_file(&mut self, path: &Path) -> bool {
         self.questions += 1;
         match fs::symlink_metadata(path) {
-            Ok(m) => matches!(kind_of(&m), Kind::File(_)),
+            Ok(m) => !matches!(kind_of(&m), Kind::Folder),
             Err(e) => !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
         }
     }
@@ -776,7 +830,7 @@ impl Walk<'_> {
         }
         if let Target::File { path, size, .. } = &target {
             report.files += 1;
-            if self.counted.insert(fold_path(path)) {
+            if self.counted.insert(path) {
                 report.bytes += size;
             }
         }
@@ -958,11 +1012,12 @@ impl Walk<'_> {
                             self.skip(&mut report.skipped.unreadable, &dir.path);
                             continue;
                         };
+                        let new = u64::from(self.listed.insert(&dir.path));
                         for entry in read {
                             if self.over() {
                                 break;
                             }
-                            self.entries += 1;
+                            self.entries += new;
                             let Ok(entry) = entry else {
                                 report.skipped.unreadable += 1;
                                 continue;
@@ -1020,6 +1075,7 @@ impl Walk<'_> {
             self.skip(&mut report.skipped.unreadable, folder);
             return false;
         };
+        let new = u64::from(self.listed.insert(folder));
         let mut keeps = false;
         let name_ok = |name: &str| names.is_empty() || names.iter().any(|g| g.matches(name));
         // Each entry is handled as the listing gives it, so a huge folder costs no memory; NTFS
@@ -1028,7 +1084,7 @@ impl Walk<'_> {
             if self.over() {
                 return true;
             }
-            self.entries += 1;
+            self.entries += new;
             let Ok(entry) = entry else {
                 report.skipped.unreadable += 1;
                 continue;
@@ -1247,7 +1303,8 @@ impl<'a> Walk<'a> {
             targets: 0,
             stopped: None,
             progress: None,
-            counted: HashSet::new(),
+            counted: Paths::default(),
+            listed: Paths::default(),
             skipped_at: HashSet::new(),
             settled: None,
             seen: HashMap::new(),
@@ -1326,6 +1383,21 @@ mod tests {
         walk.settled = Some(day(10));
         assert!(walk.is_recent(later(zero, day(3))));
         assert!(!walk.is_recent(later(day(3), day(3))));
+    }
+
+    /// Only what is missing or a folder is surely no file; a path Windows refuses to look at isn't.
+    #[test]
+    fn what_cannot_be_looked_at_may_be_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("folder")).unwrap();
+        fs::write(dir.path().join("file"), "").unwrap();
+        let may = |name: &str| Disk::default().may_be_file(&dir.path().join(name));
+        assert!(may("file"));
+        #[cfg(windows)]
+        assert!(may("refused?"));
+        assert!(!may("folder"));
+        assert!(!may("missing"));
+        assert!(!may(r"missing\file"));
     }
 
     /// A letter that stands for a folder of another drive: nothing is listed through it. (The

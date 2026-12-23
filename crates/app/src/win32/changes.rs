@@ -1085,7 +1085,7 @@ pub(super) fn values_up_to(h: &RegKeyHandle, most: usize) -> SysResult<Listing<N
             out.odd += 1;
             continue;
         };
-        // Without data the offset can lead anywhere (Windows gives -1).
+        // Without data the offset leads nowhere (Windows gives -1).
         let data = match n {
             0 => Vec::new(),
             _ => bytes
