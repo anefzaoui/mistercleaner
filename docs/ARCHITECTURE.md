@@ -461,6 +461,9 @@ target. Every file or folder change is checked in the preview and again right be
 untouched, when:
 
 - a part of its path, or of its declared root, is `.` or `..` (never resolved by text);
+- a part of its path ends with a dot or a space: Windows drops them, so `a.tmp.` would send `a.tmp`
+  beside it away. By its `\\?\` path the very file goes (only the preview refuses it: an undo of what an
+  older journal has goes on);
 - a junction, symbolic link or mount point is anywhere on its path, the target included
   (`System::link_on_path`, each part opened without following it);
 - it is, is inside, or holds the engine's folder or a folder given in `Config` (the data folder:
