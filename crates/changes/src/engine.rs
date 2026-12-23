@@ -415,6 +415,8 @@ pub struct Preview {
     at_once: bool,
     /// The first and last change of each set.
     sets: Vec<(u32, u32)>,
+    /// How many changes to files didn't fit.
+    rest: usize,
 }
 
 impl Preview {
@@ -425,6 +427,12 @@ impl Preview {
     /// Each change, in order, with what will happen to it.
     pub fn items(&self) -> &[PreviewItem] {
         &self.items
+    }
+
+    /// How many files and folders didn't fit into this batch ([`MOST_FILES`]): they aren't among
+    /// its changes, and the next clean can take them. Not looked at, so some may not go then either.
+    pub fn rest(&self) -> usize {
+        self.rest
     }
 
     /// What the batch leaves alone.
@@ -1014,12 +1022,17 @@ impl<S: System> Engine<S> {
     ) -> Preview {
         let guard = self.guard(&exclusions);
         let mut ids = IdCache::default();
-        let mut items: Vec<PreviewItem> = Vec::with_capacity(changes.len());
+        let mut items: Vec<PreviewItem> = Vec::new();
+        let (mut room, mut rest) = (self.room(), 0);
         let mut targets = TargetIndex::default();
         // The same places by file identity: two spellings of one (a short 8.3 name) overlap too.
         let mut same_place = IdIndex::default();
         for (i, change) in changes.into_iter().enumerate() {
             let seq = i as u32 + 1;
+            if room == 0 && change.path().is_some() {
+                rest += 1;
+                continue;
+            }
             let new = new_state(&change);
             let undo = change.undo();
             let mut item = PreviewItem {
@@ -1106,6 +1119,7 @@ impl<S: System> Engine<S> {
                 }
             }
             if item.action == Action::Apply {
+                room -= usize::from(item.change.path().is_some());
                 targets.insert(&item.change.target(&self.hives), (0, seq));
                 if let Ok(c) = &checked {
                     same_place.insert(c, seq);
@@ -1126,6 +1140,7 @@ impl<S: System> Engine<S> {
             run: None,
             at_once: false,
             sets: Vec::new(),
+            rest,
         }
     }
 
