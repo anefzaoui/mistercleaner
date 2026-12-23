@@ -19,8 +19,6 @@ pub mod changes;
 
 /// The administrators' folder, for what no other program may change or read (#177, #19), in a file
 /// of its own.
-// Taken by nothing but its tests until the elevated copy's settings and the engine move there.
-#[cfg_attr(not(test), expect(dead_code))]
 pub mod admin_home;
 
 /// This program held for the run and started safely as its own helper (#124), in a file of its
@@ -36,6 +34,8 @@ pub mod network;
 pub mod programs;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
+
+use crate::prefs::PersonsFile;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -3071,7 +3071,7 @@ unsafe fn take_local_string(p: *mut u16) -> String {
 
 /// The account this process runs as, as a SID ("S-1-5-21-..."): the owner in the access rule
 /// of the folders MCL makes. Not logged.
-fn user_sid() -> Option<String> {
+pub fn user_sid() -> Option<String> {
     use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
     use windows_sys::Win32::Security::{TOKEN_USER, TokenUser};
     let buf = Token::open()?.info(TokenUser)?;
@@ -3234,17 +3234,17 @@ fn expand_system(raw: &str, system: &std::path::Path) -> Result<std::path::PathB
 /// the Administrators and the system, passed on to what the folder holds; no one else but this
 /// account, whose part depends on how MCL runs:
 ///
-/// - `elevated` (as it always runs once installed): read only. Windows runs the user's other
-///   programs unelevated, under the same account, so an access for the account is theirs too:
-///   read, they can't add, change or remove anything in the folder (ipc.json rewritten, a file
-///   swapped, a link put inside). The owner's own rights, which would let them rewrite the rule,
-///   are cut to reading as well (`OW`, the owner's entry). The folder itself can still be renamed
-///   through the folder above it, which is theirs: the data folder's hold ([`hold_dir`]) keeps
-///   it in place while the app runs, and refuses one that isn't the app's at the next start.
-/// - not elevated (development and test copies): full control, as nothing more is MCL's then.
+/// - `elevated`: none, not to read either. Windows runs the person's other programs under the same
+///   account, so an access for the account is theirs too, and a program may open a file by its whole
+///   path though it can't open the folder above. The owner's own rights, which would let them
+///   rewrite the rule of what an elevated program made as the account's, are cut to reading the
+///   rule (`OW`, the owner's entry). The folder itself can still be renamed when the folder above
+///   it is theirs (`MCL_DATA_DIR`): the data folder's hold ([`hold_dir`]) keeps it in place while the
+///   app runs, and refuses one that isn't the app's at the next start.
+/// - not elevated: full control, as nothing more is MCL's then.
 fn private_rule(sid: &str, elevated: bool) -> String {
     if elevated {
-        format!("D:P(A;OICI;FRFX;;;{sid})(A;OICI;FRFX;;;OW)(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)")
+        "D:P(A;OICI;RC;;;OW)(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)".to_owned()
     } else {
         format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)")
     }
@@ -4147,6 +4147,17 @@ fn walk(
     make: Option<&str>,
     step: &mut dyn FnMut(&std::path::Path),
 ) -> Result<std::os::windows::io::OwnedHandle, mcl_ipc::Refused> {
+    walk_or_missing(dir, make, step).map_err(|(refused, _)| refused)
+}
+
+/// [`walk`], and when it is refused, whether only because the folder, or one on its way, isn't
+/// there. Told by the walk itself: a look at the path first would follow every link on it, to
+/// another computer too, before any was judged.
+fn walk_or_missing(
+    dir: &std::path::Path,
+    make: Option<&str>,
+    step: &mut dyn FnMut(&std::path::Path),
+) -> Result<std::os::windows::io::OwnedHandle, (mcl_ipc::Refused, bool)> {
     let full = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
     let mut walk = Walk {
         full: &full,
@@ -4154,12 +4165,14 @@ fn walk(
         step,
         way: Vec::new(),
         links: 0,
+        missing: false,
     };
-    walk.rule = make
-        .map(Descriptor::of)
-        .transpose()
-        .map_err(|e| walk.refused(format!("can't be made (its access rule: {e})")))?;
+    walk.rule = make.map(Descriptor::of).transpose().map_err(|e| {
+        let why = format!("can't be made (its access rule: {e})");
+        (walk.refused(why), false)
+    })?;
     walk.to(&full, true)
+        .map_err(|refused| (refused, walk.missing))
 }
 
 /// The most links a walk follows, one leading to another included (a data folder needs one at
@@ -4177,6 +4190,8 @@ struct Walk<'a> {
     way: Vec<std::os::windows::io::OwnedHandle>,
     /// The links followed so far.
     links: u32,
+    /// It ended at a folder that isn't there.
+    missing: bool,
 }
 
 impl Walk<'_> {
@@ -4187,7 +4202,13 @@ impl Walk<'_> {
         }
     }
 
-    fn reached(&self, at: &std::path::Path, last: bool, e: &std::io::Error) -> mcl_ipc::Refused {
+    fn reached(
+        &mut self,
+        at: &std::path::Path,
+        last: bool,
+        e: &std::io::Error,
+    ) -> mcl_ipc::Refused {
+        self.missing = missing(e);
         mcl_ipc::Refused {
             why: if last {
                 format!("{} {}: not used", self.full.display(), not_opened(e))
@@ -4375,8 +4396,7 @@ fn hold(
 /// - when `elevated` (an elevated copy, or one that can't tell), one the account's unelevated
 ///   programs neither made nor can change ([`kept_from_user_programs`]). One they made beforehand
 ///   (waiting where Mister Cleaner's goes, or left by a copy that wasn't elevated) is refused:
-///   giving it the app's rule now would keep whatever they put or linked in it. A profile's data
-///   folder refused so is then set aside and made new ([`set_aside`], through mcl-ipc).
+///   giving it the app's rule now would keep whatever they put or linked in it.
 ///
 /// With the handle: the folder's own path, links resolved (`\\?\` taken off), or `dir` as it is
 /// when Windows can't give one with a drive letter (a disk mounted in a folder only). Refused: why,
@@ -4472,35 +4492,25 @@ fn rename_in_place_with(
     Ok(())
 }
 
-/// The most `<name>.refused-<n>` [`set_aside`] tries before it gives up.
-const SET_ASIDE_NAMES: u32 = 99;
-
-/// mcl-ipc's set-aside (`set_folder_set_aside`, startup.rs, in an elevated copy): the data folder
-/// `dir` the hold refused, renamed aside when it was refused only for who made it or who can
-/// change it ([`set_aside`]); its path now, and its settings file ([`read_old`]).
-pub fn set_aside_dir(dir: &std::path::Path) -> Result<mcl_ipc::Aside, String> {
-    set_aside_within(SET_ASIDE_LIMIT, dir, is_elevated() == Some(true))
-}
-
-/// How long a set-aside may take: the window waits for it, and a program that holds an oplock on
-/// the folder or on a file in it could keep the rename waiting for ever.
-const SET_ASIDE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// [`set_aside_dir`] for a copy that is `elevated` or not.
-fn set_aside_within(
-    limit: std::time::Duration,
-    dir: &std::path::Path,
-    elevated: bool,
-) -> Result<mcl_ipc::Aside, String> {
-    let (h, now) = rename_within(limit, dir, elevated, || {}, &rename_in_place)?;
-    let settings = read_old(&h, <mcl_settings::Settings as mcl_settings::Document>::FILE);
-    Ok(mcl_ipc::Aside { now, settings })
+/// The person's own file `name` in the folder `dir`, for a copy started as administrator: only read
+/// (#177). The folder is reached as the data folder is, through held handles and never through a link
+/// an administrator doesn't keep ([`walk`]), and nothing is made, renamed or waited for. The folders
+/// can't be moved meanwhile, for the moment it takes; the file is shared for everything.
+pub fn persons_file(dir: &std::path::Path, name: &str) -> PersonsFile {
+    let folder = match walk_or_missing(dir, None, &mut |_| {}) {
+        Ok(folder) => folder,
+        Err((_, true)) => return PersonsFile::None,
+        Err((refused, _)) => return PersonsFile::Left(refused.why),
+    };
+    match plain_folder(&folder) {
+        Ok(()) => read_theirs(&folder, name),
+        Err(why) => PersonsFile::Left(format!("{} {why}", dir.display())),
+    }
 }
 
 /// The file `name` in the folder open as `folder`, which any of the account's programs may have
 /// made and may be changing now: read as bytes nobody vouches for.
-fn read_old(folder: &std::os::windows::io::OwnedHandle, name: &str) -> mcl_ipc::OldFile {
-    use mcl_ipc::OldFile;
+fn read_theirs(folder: &std::os::windows::io::OwnedHandle, name: &str) -> PersonsFile {
     use std::io::Read;
     use windows_sys::Wdk::Storage::FileSystem::{
         FILE_COMPLETE_IF_OPLOCKED, FILE_OPEN, FILE_OPEN_NO_RECALL,
@@ -4508,7 +4518,7 @@ fn read_old(folder: &std::os::windows::io::OwnedHandle, name: &str) -> mcl_ipc::
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
-    let left = |why: &str| OldFile::Left(why.to_owned());
+    let left = |why: &str| PersonsFile::Left(why.to_owned());
     // By its name in that very folder, a link opened as the link, nothing fetched from a cloud, and
     // no wait for a program that holds an oplock on it.
     let how = Relative {
@@ -4532,15 +4542,15 @@ fn read_old(folder: &std::os::windows::io::OwnedHandle, name: &str) -> mcl_ipc::
     };
     let file = match opened {
         Ok(file) => file,
-        Err(e) if missing(&e) => return OldFile::None,
+        Err(e) if missing(&e) => return PersonsFile::None,
         Err(e) if busy(&e) => return left("another program has the file open"),
-        Err(e) => return OldFile::Left(format!("the file can't be opened: {e}")),
+        Err(e) => return PersonsFile::Left(format!("the file can't be opened: {e}")),
     };
     match entry_kind(&file) {
         Ok(Kind::File) => {}
         Ok(Kind::Link) => return left("the file is a link"),
         Ok(Kind::Folder) => return left("it isn't a file"),
-        Err(e) => return OldFile::Left(format!("the file can't be looked at: {e}")),
+        Err(e) => return PersonsFile::Left(format!("the file can't be looked at: {e}")),
     }
     // A second name: a file of another place, which may be one that isn't theirs to read.
     if file_names(&file) != Some(1) {
@@ -4554,8 +4564,8 @@ fn read_old(folder: &std::os::windows::io::OwnedHandle, name: &str) -> mcl_ipc::
         .read_to_end(&mut bytes)
     {
         Ok(_) if bytes.len() as u64 > most => left("the file is too large"),
-        Ok(_) => OldFile::Read(bytes.into()),
-        Err(e) => OldFile::Left(format!("the file can't be read: {e}")),
+        Ok(_) => PersonsFile::Read(bytes),
+        Err(e) => PersonsFile::Left(format!("the file can't be read: {e}")),
     }
 }
 
@@ -4570,268 +4580,6 @@ fn file_names(h: &std::os::windows::io::OwnedHandle) -> Option<u32> {
     // SAFETY: an open handle; `info` outlives the call.
     let ok = unsafe { GetFileInformationByHandle(h.as_raw_handle(), &mut info) };
     (ok != 0).then_some(info.nNumberOfLinks)
-}
-
-/// The folder `dir`, renamed `<name>.refused-<n>` in the folder it is in (the first `n` from 1
-/// that is free), when this copy is `elevated` and the folder, checked through the very handle it
-/// is renamed by, is a plain folder (not a link, not a file) that is refused only for who made it
-/// or who can change it ([`NotKept::judged`]: never one whose owner or rule can't be read), and
-/// neither it nor a folder above it is a link an administrator doesn't keep. Its new path; else
-/// why it was left as it is, in words for the log. Nothing in it is moved, changed or removed.
-///
-/// It renames nothing the account's own unelevated programs couldn't rename there themselves
-/// ([`theirs_to_rename`], asked through the handle): what they could try, and why it fails:
-/// - send the open elsewhere, by a link higher on the way (one put there before the open, or taken
-///   away after it, or the profile's folders pointed at another place in the registry, which is
-///   theirs): whatever was opened is renamed only when it is this account's or the
-///   administrators' and they could rename it in the folder it is really in, so the rename gives
-///   them nothing; another account's folder, or one in a folder they can't change, is left;
-/// - put something else in its place after the check: the handle, opened with the link not
-///   followed and without sharing delete (no one else can rename or remove it while it is open),
-///   is the one checked and the one renamed;
-/// - wait under the new name (a link, a file, a folder): the rename never replaces anything, that
-///   name is passed for the next, and the new name is a name alone, in the renamed folder's own
-///   folder, never a path that leads elsewhere.
-///
-/// The way to it is checked for links too ([`mcl_ipc::trust::trusted`]), but by its text: a check
-/// a race can pass, so not the one that keeps the rename safe.
-#[cfg(test)]
-fn set_aside(dir: &std::path::Path, elevated: bool) -> Result<std::path::PathBuf, String> {
-    set_aside_with(dir, elevated, || {})
-}
-
-/// [`set_aside`], with `opened` called once the folder is open (a link taken away then).
-#[cfg(test)]
-fn set_aside_with(
-    dir: &std::path::Path,
-    elevated: bool,
-    opened: impl FnOnce() + Send,
-) -> Result<std::path::PathBuf, String> {
-    rename_aside(dir, elevated, opened).map(|(_, now)| now)
-}
-
-/// What `work` gives, on a thread of its own. Once no time is `left` it is told to stop (`work`'s
-/// argument says so) and whatever it then waits for in Windows is cancelled, until it has ended:
-/// this comes back only once the thread has, so nothing of it happens later. A cancelled step may
-/// have been done all the same: the caller looks.
-fn cancelled_after<T: Send>(
-    left: Left<'_>,
-    work: impl FnOnce(&dyn Fn() -> bool) -> T + Send,
-) -> std::io::Result<T> {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use windows_sys::Win32::System::IO::CancelSynchronousIo;
-    use windows_sys::Win32::System::Threading::{GetCurrentThreadId, OpenThread, THREAD_TERMINATE};
-    let stop = AtomicBool::new(false);
-    let (tell, told) = std::sync::mpsc::channel::<OwnedHandle>();
-    std::thread::scope(|s| {
-        let work = std::thread::Builder::new().spawn_scoped(s, || {
-            // SAFETY: this thread's own id; the handle is checked, then owned once.
-            let me = unsafe { OpenThread(THREAD_TERMINATE, 0, GetCurrentThreadId()) };
-            if me.is_null() {
-                return Err(std::io::Error::last_os_error());
-            }
-            // SAFETY: as above.
-            let _ = tell.send(unsafe { OwnedHandle::from_raw_handle(me) });
-            // Dropped when the work is done: what the wait below ends on.
-            let _tell = tell;
-            Ok(work(&|| stop.load(Ordering::SeqCst)))
-        })?;
-        if let Ok(thread) = told.recv() {
-            let _ = told.recv_timeout(left());
-            while !work.is_finished() {
-                if left().is_zero() {
-                    stop.store(true, Ordering::SeqCst);
-                    // Again and again: a step may start between the look at `stop` and this.
-                    // SAFETY: a thread's handle with the right this call asks for.
-                    unsafe { CancelSynchronousIo(thread.as_raw_handle()) };
-                }
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
-        }
-        work.join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-    })
-}
-
-/// How much of its time a set-aside has left: by the clock ([`rename_within`]), or as a test says.
-type Left<'a> = &'a dyn Fn() -> std::time::Duration;
-
-/// [`rename_in_place`], or a test's in its place.
-type Rename<'a> = &'a (
-        dyn Fn(&std::os::windows::io::OwnedHandle, &std::ffi::OsStr) -> std::io::Result<()> + Sync
-    );
-
-/// [`set_aside`]'s work, with the folder's handle: it stays the folder that was renamed, whatever is
-/// done to its name. With more time than the app takes: no test of what is done depends on the clock.
-#[cfg(test)]
-fn rename_aside(
-    dir: &std::path::Path,
-    elevated: bool,
-    opened: impl FnOnce() + Send,
-) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
-    let limit = std::time::Duration::from_secs(60);
-    rename_within(limit, dir, elevated, opened, &rename_in_place)
-}
-
-/// [`rename_aside`] within `limit` in all. When it is over, what it waits for is cancelled
-/// ([`cancelled_after`]) and the folder's own name, asked of its handle, says whether it was
-/// renamed: Windows may have done it at the last moment.
-fn rename_within(
-    limit: std::time::Duration,
-    dir: &std::path::Path,
-    elevated: bool,
-    opened: impl FnOnce() + Send,
-    rename: Rename<'_>,
-) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
-    let until = std::time::Instant::now() + limit;
-    let left = || until.saturating_duration_since(std::time::Instant::now());
-    rename_while(&left, dir, elevated, opened, rename)
-}
-
-/// [`rename_within`], while there is `time` left.
-fn rename_while(
-    time: Left<'_>,
-    dir: &std::path::Path,
-    elevated: bool,
-    opened: impl FnOnce() + Send,
-    rename: Rename<'_>,
-) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
-    let left = |why: &str| format!("{} {why}: not set aside", dir.display());
-    let no_thread = |e: std::io::Error| left(&format!("can't be renamed (no thread for it: {e})"));
-    let h = cancelled_after(time, |_| open_aside(dir, elevated, opened)).map_err(no_thread)??;
-    // No one else can rename it while it is open so: another name is this rename's doing.
-    let was = final_path(&h).map_err(|e| left(&format!("has no path Windows can give ({e})")))?;
-    let done =
-        cancelled_after(time, |stop| name_aside(&h, dir, stop, rename)).map_err(no_thread)?;
-    match (done, final_path(&h)) {
-        (_, Ok(now)) if now.file_name() != was.file_name() => Ok((h, now)),
-        (Ok(new), _) => Ok((h, dir.with_file_name(new))),
-        (Err(why), _) => Err(left(&why)),
-    }
-}
-
-/// The folder `dir` opened to be renamed, once it is found to be one to set aside
-/// ([`set_aside`]).
-fn open_aside(
-    dir: &std::path::Path,
-    elevated: bool,
-    opened: impl FnOnce(),
-) -> Result<std::os::windows::io::OwnedHandle, String> {
-    use windows_sys::Win32::Storage::FileSystem::{
-        DELETE, FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    };
-    let left = |why: &str| format!("{} {why}: not set aside", dir.display());
-    if !elevated {
-        return Err(left("is judged only by an elevated copy"));
-    }
-    let h = open_entry_for(
-        dir,
-        DELETE | FILE_LIST_DIRECTORY,
-        FILE_SHARE_READ | FILE_SHARE_WRITE,
-    )
-    .map_err(|e| left(&format!("can't be opened to be renamed ({e})")))?;
-    opened();
-    plain_folder(&h).map_err(|why| left(&why))?;
-    match kept_from_user_programs(&h) {
-        Ok(()) => {
-            return Err(left(
-                "is kept from the account's programs (nothing to set aside)",
-            ));
-        }
-        Err(n) if !n.judged() => return Err(left(n.why())),
-        Err(_) => {}
-    }
-    theirs_to_rename(&h).map_err(|why| left(&why))?;
-    mcl_ipc::trust::trusted(dir).map_err(|why| format!("{why} (not set aside)"))?;
-    Ok(h)
-}
-
-/// The folder `dir`, open as `h`, given the first free `.refused-<n>` name; that name, or why not.
-/// `stop`: no other name is tried.
-fn name_aside(
-    h: &std::os::windows::io::OwnedHandle,
-    dir: &std::path::Path,
-    stop: &dyn Fn() -> bool,
-    rename: Rename<'_>,
-) -> Result<std::ffi::OsString, String> {
-    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS};
-    let name = dir.file_name().ok_or("has no name")?;
-    let over =
-        "can't be renamed: a program that has it, or a file in it, open didn't let go in time";
-    for n in 1..=SET_ASIDE_NAMES {
-        if stop() {
-            return Err(over.into());
-        }
-        let mut new = name.to_os_string();
-        new.push(format!(".refused-{n}"));
-        match rename(h, &new) {
-            Ok(()) => return Ok(new),
-            Err(e)
-                if [ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS]
-                    .map(|c| Some(c as i32))
-                    .contains(&e.raw_os_error()) => {}
-            Err(_) if stop() => return Err(over.into()),
-            Err(e) => return Err(format!("can't be renamed ({e})")),
-        }
-    }
-    Err(format!(
-        "can't be renamed: every name from .refused-1 to .refused-{SET_ASIDE_NAMES} is taken"
-    ))
-}
-
-/// Whether the account's own unelevated programs could already rename the folder open as `h` in
-/// the folder it is in, so that [`set_aside`] does nothing they couldn't: it is this account's
-/// (never another account's) or the administrators', and, asked of their token
-/// ([`user_programs_rights`]) through `h` and through the folder it is really in (its final path's
-/// folder, which can't be moved while `h` is open, opened by that path and checked to be it), they
-/// may remove it (DELETE on it, or FILE_DELETE_CHILD on its folder) and add a folder in its folder
-/// (FILE_ADD_SUBDIRECTORY), or rewrite the rules that would let them (WRITE_DAC: an owner can).
-/// Else why not, in words for the log.
-fn theirs_to_rename(h: &std::os::windows::io::OwnedHandle) -> Result<(), String> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        DELETE, FILE_ADD_SUBDIRECTORY, FILE_DELETE_CHILD, VOLUME_NAME_DOS, WRITE_DAC,
-    };
-    let owner = owner_of(h).ok_or("has an owner that can't be read")?;
-    let own = user_sid().ok_or("can't be told this account's (its SID wasn't given)")?;
-    if owner != own && !ADMIN_OWNERS.contains(&owner.as_str()) {
-        return Err("belongs to another account".into());
-    }
-    let here = final_path_as(h, VOLUME_NAME_DOS)
-        .map_err(|e| format!("has no path Windows can give ({e})"))?;
-    let cut = here
-        .iter()
-        .rposition(|&c| c == u16::from(b'\\'))
-        .ok_or("has a path that names no folder")?;
-    let mut above: Vec<u16> = here[..cut].to_vec();
-    // A drive's own folder is named with its `\`.
-    if above.last() == Some(&u16::from(b':')) {
-        above.push(u16::from(b'\\'));
-    }
-    let folder = open_entry(
-        &std::path::PathBuf::from(std::ffi::OsString::from_wide(&above)),
-        SHARE_ALL,
-    )
-    .map_err(|e| format!("is in a folder that can't be opened ({e})"))?;
-    // The folder opened is the one it is in: both paths as Windows gives them, in one form.
-    let folder_here = final_path_as(&folder, VOLUME_NAME_DOS)
-        .map_err(|e| format!("is in a folder with no path Windows can give ({e})"))?;
-    if folder_here != above {
-        return Err("is in a folder that moved while it was checked".into());
-    }
-    let it = user_programs_rights(h).ok_or("has an access rule that can't be checked")?;
-    let there =
-        user_programs_rights(&folder).ok_or("is in a folder whose access rule can't be checked")?;
-    let may = |granted: u32, right: u32| granted & (right | WRITE_DAC) != 0;
-    if !(may(it, DELETE) || may(there, FILE_DELETE_CHILD)) || !may(there, FILE_ADD_SUBDIRECTORY) {
-        return Err(
-            "couldn't be renamed by the account's own programs (Mister Cleaner renames nothing \
-             they couldn't)"
-                .into(),
-        );
-    }
-    Ok(())
 }
 
 /// Whether `e` says that another program has the entry open, which passes once it lets go: without
@@ -4909,11 +4657,6 @@ impl NotKept {
             NotKept::Rights => "can be changed by the account's programs that aren't elevated",
             NotKept::Unknown(why) => why,
         }
-    }
-
-    /// Told for sure, from its owner or its rule as read: not a folder that couldn't be judged.
-    fn judged(self) -> bool {
-        matches!(self, NotKept::Owner | NotKept::Rights)
     }
 }
 
@@ -7432,13 +7175,73 @@ pub(crate) mod tests {
             }
             return std::fs::remove_file(path);
         }
-        // Where it can't be rewritten (an elevated copy's rule cuts its owner's rights), the
-        // folder above lets it be removed once empty.
-        let _ = set_rule(path, &full_control(sid));
+        // Where it can't be rewritten (an elevated copy's rule cuts its owner's rights), it can't be
+        // listed either; the folder above lets it be removed when it is empty.
+        if set_rule(path, &full_control(sid)).is_err() && remove_closed(path).is_ok() {
+            return Ok(());
+        }
         for entry in std::fs::read_dir(path)? {
             clear(&entry?.path(), sid)?;
         }
         std::fs::remove_dir(path)
+    }
+
+    /// The empty folder `dir` removed with the right to delete alone, which the folder above gives
+    /// (NtDeleteFile): `remove_dir` also asks to wait on it, which only the folder's own rule could
+    /// give, and so does every Win32 open. An error too when it is still there, as one that isn't
+    /// empty is. Looked up when needed: only this clean-up calls it, so no program of ours imports it.
+    fn remove_closed(dir: &std::path::Path) -> std::io::Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+        use windows_sys::Win32::Foundation::{
+            NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
+        };
+        use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+        type DeleteFile = unsafe extern "system" fn(*const OBJECT_ATTRIBUTES) -> NTSTATUS;
+        let ntdll: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
+        // SAFETY: ntdll stays loaded in every process; both names end with a zero.
+        let found = unsafe {
+            GetProcAddress(
+                GetModuleHandleW(ntdll.as_ptr()),
+                c"NtDeleteFile".as_ptr().cast(),
+            )
+        };
+        let Some(found) = found else {
+            return Err(std::io::Error::other("this Windows has no NtDeleteFile"));
+        };
+        // SAFETY: NtDeleteFile's documented signature (ZwDeleteFile in the driver documentation).
+        let delete_file = unsafe {
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, DeleteFile>(found)
+        };
+        let mut wide: Vec<u16> = r"\??\"
+            .encode_utf16()
+            .chain(dir.as_os_str().encode_wide())
+            .collect();
+        let bytes = u16::try_from(wide.len() * 2).unwrap();
+        let object = UNICODE_STRING {
+            Length: bytes,
+            MaximumLength: bytes,
+            Buffer: wide.as_mut_ptr(),
+        };
+        let attributes = OBJECT_ATTRIBUTES {
+            Length: std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32,
+            RootDirectory: std::ptr::null_mut(),
+            ObjectName: &object,
+            Attributes: OBJ_CASE_INSENSITIVE,
+            SecurityDescriptor: std::ptr::null(),
+            SecurityQualityOfService: std::ptr::null(),
+        };
+        // SAFETY: `attributes` and the full path it points to outlive the call.
+        let status = unsafe { delete_file(&attributes) };
+        if status < 0 {
+            // SAFETY: converts a status code, nothing else.
+            let code = unsafe { RtlNtStatusToDosError(status) };
+            return Err(std::io::Error::from_raw_os_error(code as i32));
+        }
+        match std::fs::symlink_metadata(dir) {
+            Err(e) if missing(&e) => Ok(()),
+            _ => Err(std::io::Error::other("it is still there")),
+        }
     }
 
     /// The scratch folder goes when its test fails too, with what only an administrator could
@@ -7649,7 +7452,7 @@ pub(crate) mod tests {
         let wanted = canonical_rule(&private_rule(&user_sid().unwrap(), elevated)).unwrap();
         let entries = rule_entries(&wanted);
         let n = entries.len();
-        assert_eq!(n, if elevated { 4 } else { 3 }, "{wanted}");
+        assert_eq!(n, 3, "{wanted}");
         assert!(
             entries[n - 2].ends_with(";;;BA)") && entries[n - 1].ends_with(";;;SY)"),
             "{wanted}"
@@ -7682,11 +7485,11 @@ pub(crate) mod tests {
     }
 
     /// The rule of an elevated copy's folders: the account's unelevated programs (a token without
-    /// the Administrators, as Windows gives them) read in them but can't add, change or remove
+    /// the Administrators, as Windows gives them) can't look in them, add, change or remove
     /// anything, nor rewrite the rule. The same programs can write in a folder with the rule of a
     /// copy that isn't elevated (the test's own check).
     #[test]
-    fn folders_of_an_elevated_copy_are_read_only_to_the_users_other_programs() {
+    fn folders_of_an_elevated_copy_are_closed_to_the_users_other_programs() {
         let tmp = scratch();
         let theirs = tmp.path().join("not elevated");
         make_private_dir_as(&theirs, false).unwrap();
@@ -7701,7 +7504,6 @@ pub(crate) mod tests {
         assert!(rule.contains(";;;OW)"), "the owner's rights cut: {rule}");
         as_unelevated(|| {
             std::fs::write(theirs.join("x"), b"x").expect("the check's own folder takes a file");
-            std::fs::read_dir(&mine).expect("read");
             let denied = |r: std::io::Result<()>, what: &str| {
                 let e = r.expect_err(what);
                 assert_eq!(
@@ -7714,12 +7516,14 @@ pub(crate) mod tests {
                 std::fs::write(admins.join("x"), b"x"),
                 "not an administrator",
             );
+            denied(std::fs::read_dir(&mine).map(drop), "a look");
             denied(std::fs::write(mine.join("ipc.json"), b"{}"), "a file");
             denied(std::fs::create_dir(mine.join("sub")), "a folder");
             denied(set_open_rule(&mine), "the rule rewritten");
         });
         assert_eq!(folder_rule(&mine).unwrap(), rule);
-        assert_eq!(std::fs::read_dir(&mine).unwrap().count(), 0);
+        // Only an empty folder is removed (the folder above lets the account): nothing got in.
+        remove_closed(&mine).unwrap();
     }
 
     /// A link is passed only when an administrator made it and keeps it. A junction the account
@@ -8480,98 +8284,11 @@ pub(crate) mod tests {
         );
     }
 
-    /// Only a judged refusal (who made it, who can change it) lets a folder be set aside, never
-    /// one whose owner or rule can't be read.
+    /// The person's settings (#177) are read for a copy started as administrator: a plain file with
+    /// one name, as large as one can be and no more. Never a link, a folder, a file that is another
+    /// one too, or one reached through a link; and nothing is changed by it, nor made.
     #[test]
-    fn only_a_judged_refusal_sets_a_folder_aside() {
-        assert!(NotKept::Owner.judged());
-        assert!(NotKept::Rights.judged());
-        assert!(!NotKept::Unknown("has an access rule that can't be checked").judged());
-    }
-
-    /// An elevated copy sets aside a data folder the account's unelevated programs made (left
-    /// by a copy that wasn't elevated, a profile copied back): renamed `<name>.refused-<n>`
-    /// beside it, with all it holds, the first free `n`. Never a link, a file, a folder through a
-    /// link, or one a copy that isn't elevated judged; never over what waits under the new name.
-    #[test]
-    fn an_elevated_copy_sets_aside_a_folder_the_users_programs_made() {
-        let tmp = scratch();
-        let roaming = tmp.path().join("Roaming");
-        std::fs::create_dir(&roaming).unwrap();
-        let dir = roaming.join("MisterCleaner");
-        let theirs = || {
-            as_unelevated(|| {
-                std::fs::create_dir(&dir).expect("their folder");
-                std::fs::write(dir.join("settings.json"), b"{}").expect("their file");
-            })
-        };
-        theirs();
-        assert_eq!(link_owner(&dir), user_sid());
-        // Judged only by an elevated copy.
-        let why = set_aside(&dir, false).unwrap_err();
-        assert!(why.contains("only by an elevated copy"), "{why}");
-        assert!(dir.is_dir());
-        let aside = set_aside(&dir, true).unwrap();
-        assert_eq!(aside, canonical(&roaming.join("MisterCleaner.refused-1")));
-        assert!(!dir.exists());
-        assert_eq!(std::fs::read(aside.join("settings.json")).unwrap(), b"{}");
-        // Again: the next free name. A link waiting under a name is passed, and left as it is.
-        theirs();
-        let target = tmp.path().join("target");
-        std::fs::create_dir(&target).unwrap();
-        std::fs::write(target.join("x"), b"x").unwrap();
-        junction(&roaming.join("MisterCleaner.refused-2"), &target);
-        let aside = set_aside(&dir, true).unwrap();
-        assert_eq!(aside, canonical(&roaming.join("MisterCleaner.refused-3")));
-        assert!(!dir.exists());
-        assert_eq!(
-            link_owner(&roaming.join("MisterCleaner.refused-2")),
-            link_owner(&target)
-        );
-        let names: Vec<_> = std::fs::read_dir(&target)
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(names, ["x"], "nothing moved into the link's target");
-        // A link where the folder goes: left as it is, and what it leads to.
-        junction(&dir, &target);
-        let why = set_aside(&dir, true).unwrap_err();
-        assert!(why.contains("is a link"), "{why}");
-        std::fs::remove_dir(&dir).unwrap();
-        // A file.
-        std::fs::write(&dir, b"x").unwrap();
-        let why = set_aside(&dir, true).unwrap_err();
-        assert!(why.contains("is not a folder"), "{why}");
-        std::fs::remove_file(&dir).unwrap();
-        // Their folder, reached through a link on the way (the app's link check isn't set in
-        // tests: every link is refused): left as it is.
-        theirs();
-        let linked = tmp.path().join("linked");
-        junction(&linked, &roaming);
-        let why = set_aside(&linked.join("MisterCleaner"), true).unwrap_err();
-        assert!(why.contains("passes through a link"), "{why}");
-        assert!(dir.is_dir());
-        // Open in one of their programs that doesn't share it: left as it is.
-        let held = as_unelevated(|| {
-            open_entry_for(
-                &dir,
-                windows_sys::Win32::Storage::FileSystem::FILE_LIST_DIRECTORY,
-                0,
-            )
-            .expect("opened by their program")
-        });
-        let why = set_aside(&dir, true).unwrap_err();
-        assert!(why.contains("can't be opened"), "{why}");
-        drop(held);
-        assert!(dir.is_dir());
-    }
-
-    /// The settings of a folder set aside (#177) are read through the handle it is renamed by: a
-    /// plain file with one name, as large as one can be and no more. Never a link, a folder, a
-    /// file that is another one too; and nothing in the folder is changed by it.
-    #[test]
-    fn a_folder_set_asides_settings_are_read_and_left_as_they_are() {
-        use mcl_ipc::OldFile;
+    fn a_persons_file_is_read_and_left_as_it_is() {
         const FILE: &str = "settings.json";
         let tmp = scratch();
         let secret = tmp.path().join("secret");
@@ -8586,25 +8303,21 @@ pub(crate) mod tests {
                 std::fs::create_dir(&dir).expect("their folder");
                 make(&dir.join(FILE));
             });
-            let (h, now) = rename_aside(&dir, true, || {}).unwrap();
-            // Something else under the old name since: not what is read.
-            std::fs::create_dir(&dir).unwrap();
-            std::fs::write(dir.join(FILE), b"put there since").unwrap();
-            (read_old(&h, FILE), now.join(FILE))
+            (persons_file(&dir, FILE), dir.join(FILE))
         };
-        let left = |got: OldFile, why: &str| match got {
-            OldFile::Left(said) => assert!(said.contains(why), "{said}"),
+        let left = |got: PersonsFile, why: &str| match got {
+            PersonsFile::Left(said) => assert!(said.contains(why), "{said}"),
             other => panic!("{why}: {other:?}"),
         };
-        assert_eq!(read(&|_| {}).0, OldFile::None);
+        assert_eq!(read(&|_| {}).0, PersonsFile::None);
         let (got, there) = read(&|f| std::fs::write(f, b"{}").unwrap());
-        assert_eq!(got, OldFile::Read(b"{}".as_slice().into()));
+        assert_eq!(got, PersonsFile::Read(b"{}".to_vec()));
         assert_eq!(std::fs::read(&there).unwrap(), b"{}");
         let names = std::fs::read_dir(there.parent().unwrap()).unwrap().count();
         assert_eq!(names, 1, "nothing added");
         let full = vec![b' '; most];
         let (got, _) = read(&|f| std::fs::write(f, &full).unwrap());
-        assert_eq!(got, OldFile::Read(full.as_slice().into()));
+        assert_eq!(got, PersonsFile::Read(full.clone()));
         let (got, there) = read(&|f| std::fs::write(f, vec![b' '; most + 1]).unwrap());
         left(got, "too large");
         assert_eq!(std::fs::metadata(there).unwrap().len(), most as u64 + 1);
@@ -8613,13 +8326,44 @@ pub(crate) mod tests {
         let two = |f: &std::path::Path| std::fs::hard_link(secret.join("x"), f).unwrap();
         left(read(&two).0, "another name");
         assert_eq!(std::fs::read(secret.join("x")).unwrap(), b"another file");
-        // Opened, since the rename, by a program that shares nothing of it.
+        // The folder itself: not there, a link, one through a link, a file.
+        let missing = tmp.path().join("none").join("MisterCleaner");
+        assert_eq!(persons_file(&missing, FILE), PersonsFile::None);
+        assert!(!tmp.path().join("none").exists());
+        let theirs = tmp.path().join("theirs");
+        std::fs::create_dir_all(theirs.join("MisterCleaner")).unwrap();
+        std::fs::write(theirs.join("MisterCleaner").join(FILE), b"{}").unwrap();
+        let link = tmp.path().join("link");
+        as_unelevated(|| junction(&link, &theirs));
+        if !admin_without_split_token() {
+            left(persons_file(&link, FILE), "link");
+            left(persons_file(&link.join("MisterCleaner"), FILE), "link");
+            // Not looked for past the link either, which could lead to another computer.
+            left(persons_file(&link.join("nothing"), FILE), "link");
+        }
+        left(persons_file(&secret.join("x"), FILE), "not a folder");
+        // Open in a program that shares nothing of it.
         use std::os::windows::fs::OpenOptionsExt;
         let mut alone = std::fs::File::options();
         alone.write(true).create(true).share_mode(0);
         let _open = alone.open(secret.join(FILE)).unwrap();
-        let h = open_dir(&secret, false).unwrap();
-        left(read_old(&h, FILE), "another program");
+        left(persons_file(&secret, FILE), "another program");
+    }
+
+    /// Reading their settings is in nobody's way: the person's own copy, which holds that folder
+    /// and saves in it, and the reader go together, in either order.
+    #[test]
+    fn a_persons_file_is_read_beside_their_own_copy() {
+        let tmp = scratch();
+        let dir = tmp.path().join("MisterCleaner");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), b"{}").unwrap();
+        let read = || persons_file(&dir, "settings.json");
+        let _held = hold(&dir, false).unwrap();
+        assert_eq!(read(), PersonsFile::Read(b"{}".to_vec()));
+        std::fs::write(dir.join("new"), b"{ }").unwrap();
+        std::fs::rename(dir.join("new"), dir.join("settings.json")).unwrap();
+        assert_eq!(read(), PersonsFile::Read(b"{ }".to_vec()));
     }
 
     /// A program's oplock on a file or a folder, never given up while this lives: Windows makes
@@ -8724,189 +8468,31 @@ pub(crate) mod tests {
     const ALL: u32 = 7;
     const READING: u32 = 0x8000_0000;
 
-    /// A program that keeps an oplock on the old settings file can't make the start wait: the file
-    /// is said to be open elsewhere, and the options are the defaults.
+    /// A program that keeps an oplock on the person's settings can't make a start as administrator
+    /// wait: the file is said to be open elsewhere.
     #[test]
-    fn an_oplock_on_the_old_settings_makes_no_start_wait() {
+    fn an_oplock_on_the_persons_settings_makes_no_start_wait() {
         let tmp = scratch();
         let file = tmp.path().join("settings.json");
         std::fs::write(&file, b"{}").unwrap();
         for level in [1 | 2 | 4, 1 | 2, 1] {
-            let folder = open_dir(tmp.path(), false).unwrap();
             let held = Oplock::on(&file, READING, ALL, level);
-            let got = held.held_while("reading", || read_old(&folder, "settings.json"));
+            let got = held.held_while("reading", || persons_file(tmp.path(), "settings.json"));
             match got {
-                mcl_ipc::OldFile::Left(why) if level & 4 != 0 => {
+                PersonsFile::Left(why) if level & 4 != 0 => {
                     assert!(why.contains("another program has the file open"), "{why}");
                 }
                 // Reading breaks no oplock that lets others read.
-                mcl_ipc::OldFile::Read(bytes) if level & 4 == 0 => assert_eq!(*bytes, *b"{}"),
+                PersonsFile::Read(bytes) if level & 4 == 0 => assert_eq!(*bytes, *b"{}"),
                 got => panic!("{level}: {got:?}"),
             }
         }
         // Given up: read as ever.
-        let folder = open_dir(tmp.path(), false).unwrap();
-        let got = read_old(&folder, "settings.json");
-        assert_eq!(got, mcl_ipc::OldFile::Read(b"{}".as_slice().into()));
+        let got = persons_file(tmp.path(), "settings.json");
+        assert_eq!(got, PersonsFile::Read(b"{}".to_vec()));
     }
 
-    /// Nor can one kept on a file in the folder, or on the folder, which the rename would break:
-    /// the folder stays as it is, and the start goes on. The time runs from the rename, so that it is
-    /// the rename that waits however slow the PC is; where the opening does, from the start.
-    #[test]
-    fn an_oplock_in_the_folder_makes_no_set_aside_wait() {
-        use std::time::{Duration, Instant};
-        let limit = Duration::from_millis(500);
-        for (what, on_the_folder, share) in [
-            ("a file in it", false, ALL),
-            ("the folder", true, ALL),
-            ("the folder, not shared", true, 3),
-        ] {
-            if on_the_folder && !folders_have_oplocks() {
-                continue;
-            }
-            let tmp = scratch();
-            let dir = tmp.path().join("MisterCleaner");
-            as_unelevated(|| {
-                std::fs::create_dir(&dir).unwrap();
-                std::fs::write(dir.join("settings.json"), b"{}").unwrap();
-            });
-            let held = match on_the_folder {
-                true => Oplock::on(&dir, 1, share, 1 | 2),
-                false => Oplock::on(&dir.join("settings.json"), READING, share, 1 | 2 | 4),
-            };
-            let opens = share == ALL;
-            let begun = std::sync::OnceLock::new();
-            if !opens {
-                begun.set(Instant::now()).unwrap();
-            }
-            let got = held.held_while(what, || {
-                let time = || {
-                    let gone = begun.get().map_or(Duration::ZERO, Instant::elapsed);
-                    // Asked again soon: it may begin at any moment.
-                    limit.saturating_sub(gone).min(Duration::from_millis(5))
-                };
-                rename_while(&time, &dir, true, || {}, &|h, new| {
-                    assert!(opens, "{what}: open all the same");
-                    let _ = begun.set(Instant::now());
-                    rename_in_place(h, new)
-                })
-            });
-            let why = got.unwrap_err();
-            assert!(why.contains("not set aside"), "{what}: {why}");
-            assert_eq!(
-                why.contains("didn't let go in time"),
-                opens,
-                "{what}: {why}"
-            );
-            assert!(begun.get().is_some(), "{what}: the rename was tried");
-            assert!(dir.join("settings.json").is_file(), "{what}: left as it is");
-            assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1, "{what}");
-            // Given up: set aside, with its settings.
-            let aside = set_aside_within(Duration::from_secs(60), &dir, true).unwrap();
-            let read = mcl_ipc::OldFile::Read(b"{}".as_slice().into());
-            assert_eq!(aside.settings, read, "{what}");
-        }
-    }
-
-    /// A rename that Windows had done when it was cancelled counts as done: what the start goes by is
-    /// the folder's own name after it, not the answer. Made up: the rename is done, and said to be
-    /// cancelled. The time is over when the rename says so, not by the clock: however long the
-    /// folder takes to be opened and checked, the rename is tried.
-    #[test]
-    fn a_rename_done_as_it_is_cancelled_is_taken_as_done() {
-        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
-        use std::time::{Duration, Instant};
-        use windows_sys::Win32::Foundation::ERROR_OPERATION_ABORTED;
-        let cancelled = || std::io::Error::from_raw_os_error(ERROR_OPERATION_ABORTED as i32);
-        for done in [true, false] {
-            let tmp = scratch();
-            let dir = tmp.path().join("MisterCleaner");
-            as_unelevated(|| std::fs::create_dir(&dir).unwrap());
-            let (tries, looks) = (AtomicU32::new(0), AtomicU32::new(0));
-            let over = AtomicBool::new(false);
-            let time = || match over.load(SeqCst) {
-                false => Duration::from_millis(1),
-                true => {
-                    looks.fetch_add(1, SeqCst);
-                    Duration::ZERO
-                }
-            };
-            let got = rename_while(&time, &dir, true, || {}, &|h, new| {
-                tries.fetch_add(1, SeqCst);
-                if done {
-                    rename_in_place(h, new)?;
-                }
-                over.store(true, SeqCst);
-                // The first look at the time that finds it over may be the one before the wait; the
-                // second tells the work to stop, which is done when the third comes.
-                let start = Instant::now();
-                while looks.load(SeqCst) < 3 {
-                    assert!(start.elapsed().as_secs() < 60, "never told to stop");
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                Err(cancelled())
-            });
-            let aside = tmp.path().join("MisterCleaner.refused-1");
-            match got {
-                Ok((_, now)) if done => assert_eq!(canonical(&now), canonical(&aside)),
-                Err(why) if !done => assert!(why.contains("didn't let go in time"), "{why}"),
-                got => panic!("{done}: {got:?}"),
-            }
-            assert_eq!((dir.exists(), aside.exists()), (!done, done));
-            assert_eq!(
-                tries.into_inner(),
-                1,
-                "no other name is tried after the limit"
-            );
-        }
-    }
-
-    /// The same with Windows' own rename, let go of around the limit: whatever comes of it, what
-    /// is said is what is there, and it stays so (no thread renames later).
-    #[test]
-    fn a_rename_let_go_of_around_the_limit_is_told_as_it_is() {
-        let limit = std::time::Duration::from_millis(40);
-        let mut seen = [0, 0];
-        for round in 0..40_u64 {
-            let tmp = scratch();
-            let dir = tmp.path().join("MisterCleaner");
-            as_unelevated(|| {
-                std::fs::create_dir(&dir).unwrap();
-                std::fs::write(dir.join("settings.json"), b"{}").unwrap();
-            });
-            let mut held = Oplock::on(&dir.join("settings.json"), READING, ALL, 1 | 2 | 4);
-            let start = std::time::Instant::now();
-            let got = std::thread::scope(|s| {
-                let work = s.spawn(|| set_aside_within(limit, &dir, true));
-                // From well before the limit to well after it.
-                let at = std::time::Duration::from_micros(20_000 + round * 1_000);
-                std::thread::sleep(at.saturating_sub(start.elapsed()));
-                held.0 = None;
-                work.join().unwrap()
-            });
-            let there = || {
-                (
-                    dir.exists(),
-                    tmp.path().join("MisterCleaner.refused-1").exists(),
-                )
-            };
-            let now = there();
-            assert_eq!(now, (got.is_err(), got.is_ok()), "round {round}: {got:?}");
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            assert_eq!(there(), now, "round {round}: nothing happens later");
-            seen[usize::from(got.is_ok())] += 1;
-        }
-        use std::io::Write;
-        let _ = writeln!(
-            std::io::stderr(),
-            "note: a rename let go of around the limit: {} done, {} cancelled",
-            seen[1],
-            seen[0]
-        );
-    }
-
-    /// The hold of the data folder, which comes before a set-aside and after it, doesn't wait for a
+    /// The hold of the data folder doesn't wait for a
     /// program that keeps the folder to itself either: the folder is busy.
     #[test]
     fn an_oplock_on_the_folder_makes_no_hold_wait() {
@@ -8923,88 +8509,6 @@ pub(crate) mod tests {
         assert!(hold(&dir, false).is_ok(), "given up: held");
     }
 
-    /// Two copies starting at the same moment (#84): while one sets the folder aside (open to be
-    /// renamed, without sharing delete), the other's hold meets it busy, which mcl-ipc waits for;
-    /// once the set-aside is over, the place made new is held. The moment is a hook of the
-    /// set-aside's, so nothing depends on timing.
-    #[test]
-    fn a_hold_meets_a_set_aside_in_progress_as_busy() {
-        let tmp = scratch();
-        let dir = tmp.path().join("Roaming").join("MisterCleaner");
-        std::fs::create_dir(tmp.path().join("Roaming")).unwrap();
-        as_unelevated(|| std::fs::create_dir(&dir).expect("their folder"));
-        let meanwhile = std::sync::Mutex::new(None);
-        let aside = set_aside_with(&dir, true, || {
-            *meanwhile.lock().unwrap() = Some(hold(&dir, false).map(|(_, path)| path));
-        })
-        .unwrap();
-        let refused = meanwhile
-            .into_inner()
-            .unwrap()
-            .expect("held meanwhile")
-            .unwrap_err();
-        assert!(refused.busy, "{refused}");
-        assert!(aside.ends_with("MisterCleaner.refused-1"), "{aside:?}");
-        make_private_dir(&dir).unwrap();
-        let (_, path) = hold(&dir, false).unwrap();
-        assert_eq!(path, canonical(&dir));
-    }
-
-    /// A folder the Administrators own but whose rule lets the account's programs change it is
-    /// set aside too; the app's own, made by an elevated copy, never. Elevated runs only (CI): a
-    /// run that isn't elevated can neither give the Administrators a folder nor make the app's.
-    #[test]
-    fn an_elevated_copy_sets_aside_a_folder_they_can_change_but_never_its_own() {
-        if is_elevated() != Some(true) {
-            return;
-        }
-        let tmp = scratch();
-        let open = tmp.path().join("open").join("MisterCleaner");
-        let sid = user_sid().unwrap();
-        make_dirs_ruled(
-            &open,
-            &format!("O:BAD:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"),
-        )
-        .unwrap();
-        assert_eq!(link_owner(&open).as_deref(), Some("S-1-5-32-544"));
-        let aside = set_aside(&open, true).unwrap();
-        assert!(aside.ends_with("MisterCleaner.refused-1"), "{aside:?}");
-        let mine = tmp.path().join("mine").join("MisterCleaner");
-        make_private_dir(&mine).unwrap();
-        let why = set_aside(&mine, true).unwrap_err();
-        assert!(why.contains("is kept from the account's programs"), "{why}");
-        assert!(mine.is_dir());
-    }
-
-    /// The way the data folder goes for real, as mcl-ipc takes it: the hold refuses the folder the
-    /// account's programs made, it is set aside with what it holds, the place is made new with
-    /// nothing in it, and an elevated copy (CI) holds the new one. A run that isn't elevated
-    /// makes a folder of the account's, which the elevated judgement refuses in turn.
-    #[test]
-    fn a_refused_data_folder_is_set_aside_and_made_new() {
-        let tmp = scratch();
-        let dir = tmp.path().join("Roaming").join("MisterCleaner");
-        std::fs::create_dir(tmp.path().join("Roaming")).unwrap();
-        as_unelevated(|| {
-            std::fs::create_dir(&dir).expect("their folder");
-            std::fs::write(dir.join("settings.json"), b"{}").expect("their file");
-        });
-        let why = hold(&dir, true).unwrap_err().why;
-        assert!(why.contains("wasn't elevated"), "{why}");
-        let aside = set_aside(&dir, true).unwrap();
-        assert!(aside.join("settings.json").is_file());
-        make_private_dir(&dir).unwrap();
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "nothing taken");
-        let elevated = is_elevated() == Some(true);
-        match hold(&dir, true) {
-            Ok((_, path)) => {
-                assert!(elevated);
-                assert_eq!(path, canonical(&dir));
-            }
-            Err(why) => assert!(!elevated, "{why}"),
-        }
-    }
-
     /// The places for backups and tools are taken as the data folder is (#73): one the account's
     /// programs made is refused by an elevated copy, and nothing is written in it.
     #[test]
@@ -9016,97 +8520,6 @@ pub(crate) mod tests {
         let why = mcl_ipc::writable::take_writable_with(&backups, held).unwrap_err();
         assert!(why.contains("wasn't elevated"), "{why}");
         assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 0);
-    }
-
-    /// A folder that was reached through a link higher on the way, the link taken away once it
-    /// was open (a race the check of the path's text can lose): it is set aside only when the
-    /// account's own programs could have renamed it where it is, and here they can't (its folder
-    /// lets them only read). Never renamed; in an elevated run (CI) refused by that check.
-    #[test]
-    fn a_folder_reached_through_a_link_taken_away_isnt_set_aside() {
-        let tmp = scratch();
-        let elsewhere = tmp.path().join("elsewhere");
-        std::fs::create_dir(&elsewhere).unwrap();
-        let found = elsewhere.join("MisterCleaner");
-        as_unelevated(|| std::fs::create_dir(&found).expect("their folder"));
-        // The folder it is in: only read for the account's programs (and owned by the
-        // Administrators when elevated, so they can't rewrite that); kept below.
-        let sid = user_sid().unwrap();
-        let elevated = is_elevated() == Some(true);
-        let head = if elevated { "O:BAD:P" } else { "D:P" };
-        let close = format!("{head}(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1200a9;;;{sid})");
-        set_rule(&elsewhere, &close).unwrap();
-        let roaming = tmp.path().join("Roaming");
-        junction(&roaming, &elsewhere);
-        let dir = roaming.join("MisterCleaner");
-        let taken_away = std::sync::OnceLock::new();
-        let why = set_aside_with(&dir, true, || {
-            std::fs::remove_dir(&roaming).unwrap();
-            taken_away.set(()).unwrap();
-        })
-        .unwrap_err();
-        // A run that isn't elevated can't even open it to rename it (its folder lets this account
-        // only read): the link is taken away here instead.
-        if taken_away.get().is_none() {
-            assert!(!elevated, "{why}");
-            std::fs::remove_dir(&roaming).unwrap();
-        }
-        if elevated {
-            assert!(taken_away.get().is_some());
-            assert!(
-                why.contains("couldn't be renamed by the account's own programs"),
-                "{why}"
-            );
-        }
-        assert!(why.ends_with("not set aside"), "{why}");
-        assert!(found.is_dir(), "left where it is");
-        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 1);
-        // Opened again for the temporary folder's removal.
-        set_rule(
-            &elsewhere,
-            &format!("D:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;{sid})"),
-        )
-        .unwrap();
-    }
-
-    /// A folder another account owns (here the Users group, given by an administrator restoring
-    /// files) is never set aside, whoever can rename it. Elevated runs only (CI): a run that isn't
-    /// can't give a folder another owner.
-    #[test]
-    fn a_folder_another_account_owns_isnt_set_aside() {
-        if is_elevated() != Some(true) {
-            return;
-        }
-        let tmp = scratch();
-        let dir = tmp.path().join("Roaming").join("MisterCleaner");
-        std::fs::create_dir_all(&dir).unwrap();
-        let sid = user_sid().unwrap();
-        set_rule(
-            &dir,
-            &format!("D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;{sid})"),
-        )
-        .unwrap();
-        set_owner_restoring(&dir, "S-1-5-32-545").unwrap();
-        assert_eq!(link_owner(&dir).as_deref(), Some("S-1-5-32-545"));
-        let why = set_aside(&dir, true).unwrap_err();
-        assert!(why.contains("belongs to another account"), "{why}");
-        assert!(dir.is_dir());
-    }
-
-    /// What the account's own programs could rename themselves: a folder of theirs in a folder of
-    /// theirs (the temporary folder), yes; Windows' own folder, no.
-    #[test]
-    fn what_the_accounts_programs_could_rename_themselves() {
-        let tmp = scratch();
-        let theirs = tmp.path().join("theirs");
-        as_unelevated(|| std::fs::create_dir(&theirs).expect("their folder"));
-        assert_eq!(
-            theirs_to_rename(&open_entry(&theirs, SHARE_ALL).unwrap()),
-            Ok(())
-        );
-        let windows = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap());
-        let why = theirs_to_rename(&open_entry(&windows, SHARE_ALL).unwrap()).unwrap_err();
-        assert!(why.contains("couldn't be renamed"), "{why}");
     }
 
     /// CI runs these tests elevated (the workflow sets `MCL_EXPECT_ELEVATED=1`), so the checks

@@ -1947,9 +1947,13 @@ impl Default for Rules {
 }
 
 /// A missing folder of the engine's: owned by the Administrators, with a protected DACL (nothing
-/// inherited) granting full control to them and the system only. (SIDs written out:
-/// `S-1-5-32-544` is the Administrators, `S-1-5-18` the system.)
-const ADMIN_FOLDER: &str = "O:S-1-5-32-544D:P(A;OICI;FA;;;S-1-5-32-544)(A;OICI;FA;;;S-1-5-18)";
+/// inherited) granting full control to them and the system only. What is written in it may be the
+/// account's own, where Windows makes the account the owner of what it creates as administrator. An
+/// owner may always change the rule, so the account's other programs could: the first entry, for the
+/// owner whoever that is, leaves an owner only the reading of the rule. (SIDs written out:
+/// `S-1-3-4` is the owner's rights, `S-1-5-32-544` the Administrators, `S-1-5-18` the system.)
+const ADMIN_FOLDER: &str =
+    "O:S-1-5-32-544D:P(A;OICI;RC;;;S-1-3-4)(A;OICI;FA;;;S-1-5-32-544)(A;OICI;FA;;;S-1-5-18)";
 
 /// The engine's holding area in the administrators' folder `home` ([`super::admin_home`]): what
 /// cleaning moved away, kept for an undo.
@@ -2951,13 +2955,24 @@ pub(super) fn secure_folder(path: &Path, rules: &Rules) -> Result<Vec<OwnedHandl
     secure_walk(&Parts::of(path)?, rules)
 }
 
-/// A new folder `name` in the folder `top`, made with its rule in the same call; whatever has the name
+/// The folder the checks start at (`%ProgramData%`) and those above it, checked and held as
+/// [`secure_walk`] does, before anything is made in it: in a link, what is made would be where the link
+/// leads. The last handle is its own.
+pub(super) fn secure_top(rules: &Rules) -> Result<Vec<OwnedHandle>, NotSecure> {
+    let top = Parts::of(&rules.top()?)?;
+    if top.names.is_empty() {
+        let why = "%ProgramData% is a drive, not a folder";
+        return Err(NotSecure::Above(why.to_owned()));
+    }
+    walk_checked(&top, &top, rules)
+}
+
+/// A new folder `name` in the folder open as `top` ([`secure_top`]), made with its rule in the same call; whatever has the name
 /// already is [`ErrorKind::AlreadyExists`].
-pub(super) fn make_new(top: &Path, name: &str, rules: &Rules) -> SysResult<()> {
+pub(super) fn make_new(top: &OwnedHandle, name: &str, rules: &Rules) -> SysResult<()> {
     let what = "the folder couldn't be made";
     let rule = super::Descriptor::of(&rules.make).map_err(|e| io_error(&e, what))?;
-    let top = super::open_dir(top, false).map_err(|e| io_error(&e, what))?;
-    super::open_beneath(&top, OsStr::new(name), Some(&rule))
+    super::open_beneath(top, OsStr::new(name), Some(&rule))
         .map(drop)
         .map_err(|e| io_error(&e, what))
 }
@@ -3031,12 +3046,22 @@ impl std::fmt::Display for NotSecure {
 /// The engine's folder and the ones above it walked, checked and made as
 /// [`System::secure_dir`] says; the handles to hold.
 fn secure_walk(parts: &Parts, rules: &Rules) -> Result<Vec<OwnedHandle>, NotSecure> {
-    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND};
     let top = Parts::of(&rules.top()?)?;
     if top.names.is_empty() || !within(parts, &top) || parts.names.len() == top.names.len() {
         let why = "the engine's folder must be inside %ProgramData%";
         return Err(NotSecure::Above(why.to_owned()));
     }
+    let held = walk_checked(parts, &top, rules)?;
+    if let Some(folder) = held.last() {
+        check_inside(folder, parts, rules)?;
+    }
+    Ok(held)
+}
+
+/// [`secure_walk`]'s way down to `parts`, which is `top` or in it: each folder on it from `top` on
+/// judged, one missing below `top` made. The handles to hold, the last one its own.
+fn walk_checked(parts: &Parts, top: &Parts, rules: &Rules) -> Result<Vec<OwnedHandle>, NotSecure> {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND};
     let make = super::Descriptor::of(&rules.make)
         .map_err(|e| io_error(&e, "the new folder's access rule isn't valid"))?;
     let mut held = Vec::new();
@@ -3104,7 +3129,6 @@ fn secure_walk(parts: &Parts, rules: &Rules) -> Result<Vec<OwnedHandle>, NotSecu
         );
         here = next;
     }
-    check_inside(&here, parts, rules)?;
     Ok(held)
 }
 
