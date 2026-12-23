@@ -344,13 +344,14 @@ pub fn tell_crash_reports(
     closable: bool,
 ) {
     use crate::notice::{About, Notice};
+    const CLOSED: &str = "the closed notice about crash reports";
     let closed = data.join(CRASH_NOTE);
     let why = match started {
         Ok(()) => {
             bar.reword(About::DataFolder, KEPT, KEPT_WITH_REPORTS);
             // On again: the next time they are off is said, whatever the reason.
             if closable
-                && let Err(e) = std::fs::remove_file(&closed)
+                && let Err(e) = within(CLOSED, || std::fs::remove_file(&closed))
                 && e.kind() != std::io::ErrorKind::NotFound
             {
                 tracing::warn!("the closed notice about crash reports stays ({e})");
@@ -363,7 +364,8 @@ pub fn tell_crash_reports(
         "Crash reports are off in this run: {why}. If Mister Cleaner crashes now, there will be no \
          report of it."
     );
-    if closable && std::fs::read_to_string(&closed).ok().as_deref() != Some(&*text) {
+    let said = || within(CLOSED, || std::fs::read_to_string(&closed));
+    if closable && said().ok().as_deref() != Some(&*text) {
         bar.put(Notice {
             about: About::CrashReports,
             text,
