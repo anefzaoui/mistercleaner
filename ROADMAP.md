@@ -126,8 +126,8 @@ changelog says.
     - ✅ In Custom Clean, an item's own icon sits between its check box and its name; group headings keep theirs in the left column (a deliberate difference from the reference, in docs/spec)
     - ✅ The icon loader's thread and Custom Clean's search and Analyze threads fail quietly on a drive with no media, never with Windows' "No Disk" box ([#101](https://github.com/anefzaoui/mistercleaner/issues/101))
     - ✅ Windows' own icons come out also when several are asked for at once at the start: the first request, which makes the shell's lists, goes alone ([#154](https://github.com/anefzaoui/mistercleaner/issues/154))
-    - ✅ Startup's list: each program's own icon
-    - 📋 Uninstall, System Info's lists and the rest
+    - ✅ Startup's and Uninstall's lists: each program's own icon
+    - 📋 System Info's lists and the rest
 
 ## Later
 
