@@ -8,8 +8,8 @@ use egui::{Event, Key, Modifiers, PointerButton};
 use mcl_settings::{Store, Timing};
 
 use super::*;
-use crate::notice::{Act, button_id};
 use crate::nav::Section;
+use crate::notice::{Act, button_id};
 use crate::pages::options::{NOT_KEPT, NOT_YET, theme_id};
 use crate::pages::soon::NOT_BUILT;
 use crate::prefs::Prefs;
@@ -856,17 +856,17 @@ fn ticks_that_are_no_list_cost_only_the_ticks() {
 }
 
 /// Every page that isn't built yet says so, for a person who meets the app for the first time; the
-/// first page a new copy shows is one of them. Uninstall isn't asked: its page is being built.
+/// first page a new copy shows is one of them.
 #[test]
 fn a_page_that_isnt_built_yet_says_so() {
-    let built = ["uninstall", "startup", "apps", "settings", "about"];
+    let built = ["startup", "apps", "settings", "about"];
     let dir = tempfile::tempdir().unwrap();
     let mut pages = vec!["health".to_owned()];
     for s in [Section::Tools, Section::Debloat, Section::Options] {
         let unbuilt = s.pages().iter().filter(|p| !built.contains(&p.id));
         pages.extend(unbuilt.map(|p| format!("{}/{}", s.id(), p.id)));
     }
-    assert_eq!(pages.len(), 1 + 6 + 12 + 9);
+    assert_eq!(pages.len(), 1 + 7 + 12 + 9);
     for page in pages {
         let drawn = Window::open(dir.path(), (Some(&page), None)).drawn();
         assert!(drawn.contains(NOT_BUILT), "{page}: {drawn}");
@@ -886,7 +886,11 @@ fn health_checks_start_is_off() {
         ..Default::default()
     };
     let out = w.ctx.run_ui(input, |ui| w.app.window(ui));
-    let nodes = out.platform_output.accesskit_update.expect("asked for").nodes;
+    let nodes = out
+        .platform_output
+        .accesskit_update
+        .expect("asked for")
+        .nodes;
     let start: Vec<_> = nodes
         .iter()
         .filter(|(_, n)| n.label() == Some("Start"))
