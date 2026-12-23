@@ -2351,6 +2351,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-debloat"
+version = "0.1.0"
+
+[[package]]
 name = "mcl-ipc"
 version = "0.1.0"
 dependencies = [

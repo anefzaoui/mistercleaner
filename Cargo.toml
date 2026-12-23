@@ -27,6 +27,8 @@ mcl-sysinfo = { path = "crates/sysinfo" }
 mcl-cleaners = { path = "crates/cleaners" }
 # The change engine: preview, journal and undo of every system change (#18).
 mcl-changes = { path = "crates/changes" }
+# The Debloat section: the Store apps, their groups and totals (#30, #143).
+mcl-debloat = { path = "crates/debloat" }
 
 # Atomic file writes (ipc.json, later the settings), the same storytold craft-libs commit as
 # Mister Download Manager uses.
