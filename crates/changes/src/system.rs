@@ -530,7 +530,12 @@ pub trait System {
     /// opened and checked against `expected` as [`System::move_path`] says, its link count read
     /// from the same handle: more than one is [`ErrorKind::Changed`] (emptying it would empty
     /// the others). The file, its identity, rights and attributes stay.
-    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()>;
+    ///
+    /// Its size and last write time, read from the same handle, must be `copied`'s, else it is
+    /// [`ErrorKind::Changed`]: what was written since its copy is in no copy. No other program can
+    /// write it meanwhile, but for one that has it open for writing already (a program's own log):
+    /// what that one writes between this look and the emptying is lost.
+    fn truncate_file(&mut self, path: &Path, expected: FileId, copied: &PathInfo) -> SysResult<()>;
 
     /// Writes a copy's content back into the file at `to` (the same file: identity, rights and
     /// links stay), then sets its length and last write time to the copy's: the undo of a

@@ -1457,9 +1457,12 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+    fn truncate_file(&mut self, path: &Path, expected: FileId, copied: &PathInfo) -> SysResult<()> {
         self.check(Op::Truncate).map_err(|f| f.error)?;
         verify(self, path, expected, true)?;
+        if self.path_info(path)?.as_ref() != Some(copied) {
+            return Err(SysError::new(ErrorKind::Changed, "written since its copy"));
+        }
         let key = self.key(path);
         {
             let mut st = self.state.borrow_mut();

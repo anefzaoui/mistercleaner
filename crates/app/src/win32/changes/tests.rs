@@ -960,7 +960,16 @@ fn a_truncation_round_trips_through_its_copy() {
     let kept = std::fs::metadata(&copy).unwrap();
     assert_eq!(kept.last_write_time(), meta.last_write_time());
     assert_eq!(kept.creation_time(), meta.creation_time());
-    sys.truncate_file(&f, id).unwrap();
+    // Written since its copy: nothing is emptied.
+    let seen = sys.path_info(&f).unwrap().unwrap();
+    let older = mcl_changes::PathInfo {
+        size: seen.size - 1,
+        ..seen
+    };
+    let since = sys.truncate_file(&f, id, &older);
+    assert_eq!(kind(since), ErrorKind::Changed);
+    assert_eq!(std::fs::read(&f).unwrap(), b"a long log");
+    sys.truncate_file(&f, id, &seen).unwrap();
     assert_eq!(std::fs::metadata(&f).unwrap().len(), 0);
     assert_eq!(id_of(&sys, &f), id);
     std::thread::sleep(std::time::Duration::from_millis(20));
@@ -984,7 +993,10 @@ fn a_truncation_round_trips_through_its_copy() {
     // A folder isn't a file to copy or empty.
     let dir = f.parent().unwrap();
     let dir_id = id_of(&sys, dir);
-    assert_eq!(kind(sys.truncate_file(dir, dir_id)), ErrorKind::Invalid);
+    assert_eq!(
+        kind(sys.truncate_file(dir, dir_id, &seen)),
+        ErrorKind::Invalid
+    );
 }
 
 #[test]
@@ -995,7 +1007,9 @@ fn a_file_with_another_hard_link_is_never_emptied() {
     std::fs::write(&f, b"shared").unwrap();
     std::fs::hard_link(&f, s.path().join("g.txt")).unwrap();
     let id = id_of(&sys, &f);
-    assert_eq!(kind(sys.truncate_file(&f, id)), ErrorKind::Changed);
+    let seen = sys.path_info(&f).unwrap().unwrap();
+    let linked = sys.truncate_file(&f, id, &seen);
+    assert_eq!(kind(linked), ErrorKind::Changed);
     assert_eq!(std::fs::read(&f).unwrap(), b"shared");
     let copy = s.path().join("copy");
     std::fs::write(&copy, b"other").unwrap();
@@ -1764,9 +1778,14 @@ impl System for Probe {
         self.before("copy_file", from);
         self.sys.copy_file(from, to, expected)
     }
-    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+    fn truncate_file(
+        &mut self,
+        path: &Path,
+        expected: FileId,
+        copied: &mcl_changes::PathInfo,
+    ) -> SysResult<()> {
         self.before("truncate_file", path);
-        self.sys.truncate_file(path, expected)
+        self.sys.truncate_file(path, expected, copied)
     }
     fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
         self.before("write_back", to);

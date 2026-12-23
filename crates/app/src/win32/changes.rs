@@ -2943,6 +2943,13 @@ const WRITING_DATA: Relative<'static> = Relative {
     ..LISTING
 };
 
+/// The same, with no other program able to write meanwhile: in use when one has it open for that.
+const WRITING_ALONE: Relative<'static> = Relative {
+    share: windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ
+        | windows_sys::Win32::Storage::FileSystem::FILE_SHARE_DELETE,
+    ..WRITING_DATA
+};
+
 /// How a copy is made: a new file (never one that is there), written by this handle alone, with
 /// the security its folder passes on; held to be deleted again if the copy fails.
 const NEW_FILE: Relative<'static> = Relative {
@@ -3608,11 +3615,18 @@ impl System for Win32System {
         Ok(())
     }
 
-    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+    fn truncate_file(&mut self, path: &Path, expected: FileId, copied: &PathInfo) -> SysResult<()> {
         let parts = Parts::of(path)?;
-        let h = reach_file(&parts, &WRITING_DATA)?;
-        verify(&h, &parts, expected, true)?;
+        let h = match reach_file(&parts, &WRITING_ALONE) {
+            // A log its program has open: emptied under it.
+            Err(e) if e.kind == ErrorKind::InUse => reach_file(&parts, &WRITING_DATA)?,
+            h => h?,
+        };
+        let info = verify(&h, &parts, expected, true)?;
         plain_file(&h)?;
+        if path_info_of(&info) != *copied {
+            return Err(changed("written since its copy was made"));
+        }
         let file = std::fs::File::from(
             h.try_clone()
                 .map_err(|e| io_error(&e, "its handle couldn't be copied"))?,

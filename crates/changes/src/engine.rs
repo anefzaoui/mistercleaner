@@ -2260,8 +2260,11 @@ impl<S: System> Engine<S> {
         if let Change::Truncate { path, .. } = &step.change {
             let id = expect_id(target)?;
             let copy = self.held_or_err(at, step)?;
+            let State::Path(Some(old)) = &step.old else {
+                return Err(SysError::new(ErrorKind::Changed, "it wasn't there"));
+            };
             self.sys.copy_file(path, &copy, id)?;
-            if let Err(e) = self.sys.truncate_file(path, id) {
+            if let Err(e) = self.sys.truncate_file(path, id, old) {
                 // The file is as it was: its copy isn't needed (a skipped change has no step
                 // for a purge to find it by).
                 let _ = delete_copy(&mut self.sys, &copy);
