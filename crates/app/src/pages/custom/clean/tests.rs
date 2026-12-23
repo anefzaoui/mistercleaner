@@ -1267,6 +1267,44 @@ fn without_the_applications_nothing_is_looked_at() {
     assert!(h.orders().contains(&Order::Look));
 }
 
+/// While the page works, no box can be ticked, by the mouse or the keys: a clean is of what was asked
+/// about. Before and after, they can.
+#[test]
+fn ticks_are_locked_while_it_works() {
+    for state in [
+        State::Finding,
+        State::Checking,
+        State::Cleaning,
+        State::PuttingBack,
+        State::Deleting,
+        State::Past,
+    ] {
+        let mut h = Harness::fresh(state);
+        if state == State::Finding {
+            h.st.custom = crate::cleaning::state::Custom::default();
+        }
+        h.st.clean.show_state(state);
+        h.settle();
+        let ticks = |h: &Harness| h.st.custom.rows(Tab::Windows).1.to_vec();
+        let (rows, on) = h.st.custom.rows(Tab::Windows);
+        let row = rows.iter().zip(on).find_map(|(r, on)| match r {
+            Row::Item { label, .. } if *on => Some(label.clone()),
+            _ => None,
+        });
+        let name = row.expect("a ticked row");
+        let before = ticks(&h);
+        let drawn = h.drawn.iter().find(|d| d.text == name && d.pos.x < 326.0);
+        let y = drawn.expect("the row").pos.y + 6.0;
+        let works = h.st.clean.at_work();
+        assert_eq!(works, state != State::Past, "{state:?}");
+        h.click_at(pos2(super::super::CHECK_X + 6.0, y));
+        assert_eq!(ticks(&h) == before, works, "{state:?}: the mouse");
+        let before = ticks(&h);
+        h.press(Key::Space);
+        assert_eq!(ticks(&h) == before, works, "{state:?}: the keys");
+    }
+}
+
 /// A clean of registry entries only: counted in the result, in the list and by its undo, and never
 /// told as one of no files.
 #[test]
