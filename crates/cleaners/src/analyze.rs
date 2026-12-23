@@ -1329,6 +1329,20 @@ mod tests {
         assert!(!walk.is_recent(later(day(3), day(3))));
     }
 
+    /// Only what is missing or a folder is surely no file; a path Windows refuses to look at isn't.
+    #[test]
+    fn what_cannot_be_looked_at_may_be_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("folder")).unwrap();
+        fs::write(dir.path().join("file"), "").unwrap();
+        let may = |name: &str| Disk::default().may_be_file(&dir.path().join(name));
+        assert!(may("file"));
+        assert!(may("refused?"));
+        assert!(!may("folder"));
+        assert!(!may("missing"));
+        assert!(!may(r"missing\file"));
+    }
+
     /// A letter that stands for a folder of another drive: nothing is listed through it. (The
     /// letter is made up: `subst` would add one to the whole account.)
     #[test]
