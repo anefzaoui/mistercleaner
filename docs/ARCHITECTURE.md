@@ -937,14 +937,18 @@ two versions, so a tick counts only for what it was given to:
 |---|---|
 | nothing | the entry's default |
 | `off` | not ticked |
-| `on:` and the entry's mark, the mark being the same now | ticked, unless nobody has read the entry |
-| `on:` and another mark; anything else | not ticked, also where the default is ticked |
+| `on:` and a mark, and nobody has read the entry | not ticked |
+| `on:` and a mark, and the entry is safe now | ticked, also when its rules changed |
+| `on:` and a mark, and it loses something now | ticked while the mark is the same |
+| `on:nothing`, given while the entry did nothing | ticked while it does nothing; then its default |
+| anything else | not ticked, also where the default is ticked |
 
 The mark (`crates/cleaners/src/mark.rs`, which describes its fixed form) is a short hash of what the
 person agreed to: whether something is lost, the sentence the page says, and every rule and exclusion
-of the definitions. So a safe entry whose rules change starts unticked too. An item of the page that
-does nothing yet has a mark that says so; `OWN_CODE` in `page.rs` changes it on the day our own code
-does its job.
+of the definitions. A safe entry keeps its tick when they change: it deletes only what comes back by
+itself, and an update of the definitions would else untick harmless boxes for no reason a person could
+see. An item of the page that does nothing yet has the mark `nothing`; `OWN_CODE` in `page.rs` ends
+that on the day our own code does its job.
 
 What isn't used stays in the file: another word, an id of a newer version, an application that
 isn't on this PC. When the list itself can't be used, the bar above the page says so:

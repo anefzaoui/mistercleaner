@@ -382,8 +382,9 @@ mod tests {
         }
     }
 
-    /// A tick is for what the entry deletes and what the page says goes with it: when either
-    /// changes in a later version, it starts unticked. The same in another order is the same.
+    /// A tick on an entry that loses something is for what it deletes and what the page says goes
+    /// with it: when either changes in a later version, it starts unticked. The same in another
+    /// order is the same. A safe entry keeps its tick through every such change.
     #[test]
     fn a_tick_counts_only_while_the_entry_does_the_same() {
         const HEAD: &str = "[Delta *]\nLangSecRef=3024\nDetectFile=%ProgramFiles%\\Delta\n";
@@ -450,9 +451,17 @@ mod tests {
         c.set(Tab::Applications, &[1], true);
         let saved = c.ticks_to_save().expect("a click");
         for (what, items, counts) in versions {
-            use_defs(items);
+            use_defs(items.clone());
             let c = start(saved.clone());
             assert_eq!(c.rows(Tab::Applications).1[1], counts, "{what}");
+            let safe = items.into_iter().map(|d| Item {
+                kind: mcl_cleaners::ItemKind::Safe,
+                ..d
+            });
+            use_defs(safe.collect());
+            let mut c = start(saved.clone());
+            assert!(c.rows(Tab::Applications).1[1], "{what}, safe");
+            assert_eq!(c.ticks_to_save(), None);
         }
     }
 

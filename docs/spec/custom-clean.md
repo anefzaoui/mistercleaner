@@ -52,8 +52,8 @@ them all, also those that lose something, as the shared list does everywhere (be
 A box the person sets stays as they set it, at the next start too
 ([#19](https://github.com/anefzaoui/mistercleaner/issues/19)): it is saved at the click, each entry
 by itself when a heading's icon ticks its group. Three kinds start unticked again: an entry that
-nobody has checked yet; one that deletes something else, or says something else, than when it was
-ticked; and every one when an earlier copy of the settings had to be used, which the bar says.
+nobody has checked yet; one that loses something, and deletes or says something else than when it
+was ticked; and every one when an earlier copy of the settings had to be used, which the bar says.
 
 ## Checking it against the reference
 

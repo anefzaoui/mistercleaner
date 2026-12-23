@@ -3,10 +3,12 @@
 //!
 //! Any program of the account can write that file, and an entry can change between two versions,
 //! so a saved tick counts only for what it was given to: it has the entry's mark (what the page
-//! said goes with it, and what it deletes: `mcl_cleaners::mark`), and never counts for an entry
-//! nobody has read. Any other value is no tick, also where the box starts ticked. Whatever isn't
-//! used stays in the file.
+//! said goes with it, and what it deletes: `mcl_cleaners::mark`). Another mark counts for a safe
+//! entry only, which deletes what comes back by itself: an update of the definitions doesn't untick
+//! it. For an entry nobody has read no tick counts. Any other value is no tick, also where the box
+//! starts ticked. Whatever isn't used stays in the file.
 
+use mcl_cleaners::mark::{NOTHING, is_mark};
 use mcl_settings::Object;
 
 use super::catalog::Row;
@@ -41,15 +43,21 @@ impl Ticks {
     }
 
     fn on(&self, row: &Row, mark: Mark) -> bool {
-        let Row::Item { id, unread, .. } = row else {
+        let Row::Item {
+            id, unread, loses, ..
+        } = row
+        else {
             return false;
         };
-        match self.list.get(id) {
-            None => by_default(row),
-            Some(word) => {
-                let given_to = word.as_str().and_then(|word| word.strip_prefix(ON));
-                !unread && given_to.is_some_and(|given_to| given_to == mark(row))
-            }
+        let Some(word) = self.list.get(id) else {
+            return by_default(row);
+        };
+        match word.as_str().and_then(|word| word.strip_prefix(ON)) {
+            _ if *unread => false,
+            // Ticked while it did nothing: as if never touched, once it does something.
+            Some(NOTHING) => mark(row) == NOTHING || by_default(row),
+            Some(given_to) if is_mark(given_to) => loses.is_none() || given_to == mark(row),
+            _ => false,
         }
     }
 
@@ -104,52 +112,90 @@ mod tests {
     use super::*;
     use crate::cleaning::Kind;
 
-    fn row(id: &str, default_on: bool, unread: bool) -> Row {
+    /// An entry in some version.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Is {
+        Safe,
+        /// Safe, and it starts ticked.
+        On,
+        Loses,
+        Unread,
+    }
+
+    fn row(id: &str, is: Is) -> Row {
         Row::Item {
             id: id.into(),
             group: "Utilities".into(),
             label: "A label".into(),
-            default_on,
-            loses: unread.then(|| "It is gone.".into()),
+            default_on: is == Is::On,
+            loses: matches!(is, Is::Loses | Is::Unread).then(|| "It is gone.".into()),
             note: None,
-            unread,
+            unread: is == Is::Unread,
             defs: Vec::new(),
             icon: None,
         }
     }
 
-    fn starts(list: &Object, row: Row, mark: &str) -> bool {
-        Ticks::saved(list.clone()).starts(&[row], &|_| mark.to_owned())[0]
-    }
+    const M: &str = "0123456789abcdef";
+    const N: &str = "fedcba9876543210";
 
-    /// Ticked as `m`: it counts for that, and for nothing else; what isn't used isn't lost.
+    /// What a saved word gives, by what the entry is now and by its mark now.
     #[test]
     fn a_saved_tick_counts_for_what_it_was_given_to() {
-        let mut ticks = Ticks::default();
-        ticks.set(&row("a", false, false), true, &|_| "m".into());
-        let list = ticks.unsaved().expect("changed");
-        assert_eq!(serde_json::json!(list), serde_json::json!({ "a": "on:m" }));
-        assert!(starts(&list, row("a", false, false), "m"));
-        assert!(!starts(&list, row("a", false, false), "n"));
-        assert!(!starts(&list, row("a", false, false), ""));
-        // Not even where it would start ticked by itself now.
-        assert!(!starts(&list, row("a", true, false), "n"));
-        assert!(!starts(&list, row("a", false, true), "m"), "nobody read it");
-        assert!(!starts(&list, row("b", false, false), "m"), "another entry");
-        assert_eq!(Ticks::saved(list.clone()).list, list);
-        // Unticked is unticked, whatever it has become.
-        let mut ticks = Ticks::default();
-        ticks.set(&row("a", true, false), false, &|_| unreachable!());
-        let list = ticks.unsaved().unwrap();
-        assert_eq!(serde_json::json!(list), serde_json::json!({ "a": "off" }));
-        assert!(!starts(&list, row("a", true, false), "m"));
+        use Is::*;
+        let on = |mark: &str| format!("on:{mark}");
+        // Saved; the mark now; then for safe, safe and on by default, a loss, unread.
+        for (saved, now, wanted) in [
+            (on(M), M, [true, true, true, false]),
+            // Its rules or its sentence changed: a safe one keeps its tick, a loss doesn't.
+            (on(M), N, [true, true, false, false]),
+            (on(NOTHING), NOTHING, [true, true, true, false]),
+            // It does something now: as if never touched.
+            (on(NOTHING), M, [false, true, false, false]),
+            ("off".into(), M, [false; 4]),
+            ("off".into(), N, [false; 4]),
+            // Not a word of ours.
+            (on("m"), M, [false; 4]),
+            (on(""), M, [false; 4]),
+            (on(&M.to_uppercase()), M, [false; 4]),
+            (M.into(), M, [false; 4]),
+        ] {
+            let list = serde_json::json!({ "a": saved });
+            let list = list.as_object().unwrap();
+            let ticks = Ticks::saved(list.clone());
+            let got = [Safe, On, Loses, Unread]
+                .map(|is| ticks.starts(&[row("a", is)], &|_| now.to_owned())[0]);
+            assert_eq!(got, wanted, "{saved} when it is {now}");
+            // Another entry isn't touched, and what isn't used isn't lost.
+            assert!(!ticks.starts(&[row("b", Safe)], &|_| now.to_owned())[0]);
+            assert_eq!(ticks.list, *list);
+        }
+    }
+
+    /// What a click saves.
+    #[test]
+    fn a_click_saves_what_the_tick_is_for() {
+        for (is, on, wanted) in [
+            (Is::Safe, true, Some(format!("on:{M}"))),
+            (Is::Loses, true, Some(format!("on:{M}"))),
+            (Is::On, false, Some("off".into())),
+            (Is::On, true, None),
+            (Is::Loses, false, None),
+        ] {
+            let mut ticks = Ticks::default();
+            ticks.set(&row("a", is), on, &|_| M.into());
+            let saved = ticks.unsaved().expect("changed");
+            let word = saved.get("a").and_then(|w| w.as_str().map(str::to_owned));
+            assert_eq!(word, wanted, "{is:?} {on}");
+        }
     }
 
     /// Back to how it starts: nothing is saved, so a later default counts again.
     #[test]
     fn only_a_difference_is_saved() {
-        for default_on in [false, true] {
-            let row = row("a", default_on, false);
+        for is in [Is::Safe, Is::On] {
+            let default_on = is == Is::On;
+            let row = row("a", is);
             let mut ticks = Ticks::default();
             assert_eq!(ticks.unsaved(), None);
             for on in [true, false, true, false, default_on] {
@@ -181,14 +227,14 @@ mod tests {
         });
         let list = list.as_object().unwrap().clone();
         let mut ticks = Ticks::saved(list.clone());
-        for default_on in [false, true] {
+        for is in [Is::Safe, Is::On, Is::Loses] {
             let rows: Vec<Row> = "abcdefghi"
                 .chars()
-                .map(|c| row(&c.to_string(), default_on, false))
+                .map(|c| row(&c.to_string(), is))
                 .collect();
             assert_eq!(ticks.starts(&rows, &|_| unreachable!()), [false; 9]);
         }
-        ticks.set(&row("z", false, false), true, &|_| "m".into());
+        ticks.set(&row("z", Is::Safe), true, &|_| "m".into());
         let mut wanted = list;
         wanted.insert("z".into(), "on:m".into());
         assert_eq!(ticks.unsaved(), Some(wanted));

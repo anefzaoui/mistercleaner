@@ -1,11 +1,13 @@
 //! A mark of what a person agreed to when they ticked an item of Custom Clean: what the page said
-//! goes with it, and what it deletes. A saved tick counts only while the mark is the same (#19), so
-//! an item that comes to delete more, or to lose something else, starts unticked.
+//! goes with it, and what it deletes. A saved tick on an item that loses something counts only while
+//! the mark is the same (#19), so one that comes to delete more, or to lose something else, starts
+//! unticked.
 //!
 //! **The form is fixed.** It doesn't depend on the order of rules or names, on Mister Cleaner's
 //! version, or on how Rust hashes or prints. Changing it unticks everybody's boxes. It is the first
 //! 8 bytes of the SHA-256, in lower-case hex, of this text (UTF-8), its parts one after the other
-//! with nothing between them:
+//! with nothing between them. An item that does nothing yet (no definition, no code of ours) has the
+//! word [`NOTHING`] for a mark instead.
 //!
 //! - a *text* is its length in bytes, `:`, then itself (`4:MRUs`); one that isn't there is `-`;
 //! - a *set* is how many there are, `(`, each of them sorted by its bytes, `)`;
@@ -51,10 +53,21 @@ pub struct Agreed<'a> {
     pub definitions: Vec<Result<&'a Item, &'a str>>,
 }
 
-/// The mark: 16 characters.
+/// The mark of an item that does nothing yet: a tick it gets is for nothing it may do later.
+pub const NOTHING: &str = "nothing";
+
+/// The mark: 16 characters, or [`NOTHING`].
 pub fn mark(agreed: &Agreed) -> String {
+    if agreed.definitions.is_empty() && agreed.own_code.is_none() {
+        return NOTHING.to_owned();
+    }
     let hash = Sha256::digest(whole(agreed));
     hash.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+/// Whether `text` can be the mark of an item that does something.
+pub fn is_mark(text: &str) -> bool {
+    text.len() == 16 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn whole(agreed: &Agreed) -> String {
@@ -226,6 +239,7 @@ mod tests {
             definitions: vec![],
         };
         assert_eq!(whole(&nothing), "mcl-tick 14:safe--0()");
+        assert_eq!(mark(&nothing), NOTHING);
     }
 
     /// Whatever is deleted, or left alone, or said, is in the mark.
@@ -297,7 +311,9 @@ mod tests {
         say(&|a| a.definitions.push(Err("gone")));
         let different: std::collections::HashSet<&String> = all.iter().collect();
         assert_eq!(different.len(), all.len());
-        assert!(all.iter().all(|m| m.len() == 16), "{all:?}");
+        assert!(all.iter().all(|m| is_mark(m) || m == NOTHING), "{all:?}");
+        assert_eq!(all.iter().filter(|m| *m == NOTHING).count(), 1);
+        assert!(!is_mark(NOTHING) && !is_mark("0123456789ABCDEF") && !is_mark(""));
     }
 
     /// The order definitions, rules, names and exclusions stand in says nothing.
