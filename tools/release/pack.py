@@ -1,0 +1,168 @@
+"""Packs a built Mister Cleaner into the zip people unpack and start (#44), with its read-me and the
+licences of all that is in it; tools/release/build-zip.ps1 runs it after each build.
+
+    python -I tools/release/pack.py --exe <file> --arch x64|x86 --version <X.Y.Z-pre.N>
+        --commit <sha> --lists <folder of third_party.py's files> --out <folder>
+    python -I tools/release/pack.py --sums --out <folder>
+
+It stops, and leaves no zip, when a text is missing or empty, a list built into the program has no
+licence here, the program is of another version or kind than the zip says, a file still holds a
+folder or the name of this computer, or the zip read again isn't what went in.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import re
+import struct
+import sys
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import private_paths
+
+ROOT = Path(__file__).resolve().parents[2]
+MACHINE = {"x64": 0x8664, "x86": 0x014C}
+BITS = {"x64": "64", "x86": "32"}
+
+# The lists built into the program (a folder each), with their licence and its name in the zip.
+DATA = "crates/cleaners/data"
+LISTS = {
+    "bleachbit": ("COPYING", "licences/BleachBit-COPYING.txt"),
+    "cleanerml": ("COPYING", "licences/CleanerML-COPYING.txt"),
+    "winapp2": ("License.md", "licences/Winapp2-License.txt"),
+}
+
+
+class Stop(Exception):
+    """Why there is no zip."""
+
+
+def for_notepad(text: str) -> bytes:
+    """As Windows 7's Notepad reads it: \\r\\n, and a mark in front of what isn't plain ASCII."""
+    text = "\r\n".join(text.removeprefix("\ufeff").splitlines()) + "\r\n"
+    return text.encode("ascii" if text.isascii() else "utf-8-sig")
+
+
+def kind(exe: bytes) -> int:
+    at = struct.unpack_from("<I", exe, 0x3C)[0] if exe[:2] == b"MZ" else 0
+    if exe[at:at + 4] != b"PE\0\0":
+        raise Stop("the program is no Windows program")
+    return struct.unpack_from("<H", exe, at + 4)[0]
+
+
+def says_version(exe: bytes) -> str:
+    """The ProductVersion of the program's properties."""
+    name = "ProductVersion\0".encode("utf-16-le")
+    at = exe.find(name)
+    if at < 0:
+        return ""
+    value = exe[at + len(name):][:200].decode("utf-16-le", "replace").lstrip("\0")
+    return value.split("\0", 1)[0]
+
+
+def texts(root: Path, lists: Path) -> dict[str, Path]:
+    """Every text of the zip: its name there and where it comes from."""
+    files = {
+        "README.txt": root / "tools/release/README.txt",
+        "LICENSE.txt": root / "LICENSE",
+        "ATTRIBUTION.txt": root / "ATTRIBUTION.md",
+        "THIRD-PARTY.txt": lists / "THIRD-PARTY.txt",
+        "licences/RUST-STANDARD-LIBRARY.html": lists / "RUST-STANDARD-LIBRARY.html",
+    }
+    for folder in sorted(p.name for p in (root / DATA).iterdir() if p.is_dir()):
+        if folder not in LISTS:
+            raise Stop(f"{DATA}/{folder} is built in, and pack.py knows no licence of it")
+    for folder, (file, name) in LISTS.items():
+        files[name] = root / DATA / folder / file
+    return files
+
+
+def pack(
+    exe: Path, arch: str, version: str, commit: str, lists: Path, out: Path,
+    root: Path = ROOT, ours: dict[str, list[str]] | None = None, draft: bool = False,
+) -> Path:
+    """The zip for `arch`, in `out`. `ours`: what no file may hold (this computer's, if not given).
+    A `draft` may have a read-me that isn't finished, and says so."""
+    ours = private_paths.of_this_computer() if ours is None else ours
+    data = exe.read_bytes()
+    if kind(data) != MACHINE[arch]:
+        raise Stop(f"the program isn't an {arch} one")
+    if (said := says_version(data)) != version:
+        raise Stop(f"the program says it is version {said or '(none)'}, not {version}")
+    contents = {"mistercleaner.exe": data}
+    for name, path in texts(root, lists).items():
+        text = path.read_text("utf-8") if path.is_file() else ""
+        if not text.strip():
+            raise Stop(f"{path.name} is missing or empty ({name} of the zip)")
+        if name == "README.txt":
+            for place, value in (("version", version), ("commit", commit), ("bits", BITS[arch])):
+                text = text.replace("{" + place + "}", value)
+            if draft:
+                text = "A DRAFT, NOT FOR USE\n\n" + text
+            elif left := re.findall(r"\{\w*\}", text):
+                raise Stop(f"README.txt still has {', '.join(left)}")
+        contents[name] = for_notepad(text)
+    known = private_paths.known_in(root / DATA)
+    for name, content in contents.items():
+        if hits := private_paths.found(content, ours, known):
+            raise Stop(f"{name} holds {hits[0][0]} ({len(hits)} places, first at byte {hits[0][1]})")
+
+    base = f"MisterCleaner-{version}-{arch}"
+    contents = {f"{base}/{name}": content for name, content in contents.items()}
+    out.mkdir(parents=True, exist_ok=True)
+    part = out / f"{base}.zip.part"
+    try:
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+            for name, content in contents.items():
+                # No time of this computer: the same files make the same zip.
+                info = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                z.writestr(info, content, compresslevel=9)
+        with zipfile.ZipFile(part) as z:
+            if {n: z.read(n) for n in z.namelist()} != contents:
+                raise Stop("the zip read again isn't what went in")
+        return part.replace(out / f"{base}.zip")
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def sums(out: Path) -> Path:
+    """SHA256SUMS.txt beside the zips, one line each, as sha256sum writes them."""
+    zips = sorted(out.glob("*.zip"))
+    if not zips:
+        raise Stop("no zip to sum")
+    file = out / "SHA256SUMS.txt"
+    lines = [f"{hashlib.sha256(z.read_bytes()).hexdigest()}  {z.name}\n" for z in zips]
+    file.write_text("".join(lines), encoding="ascii", newline="\n")
+    return file
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Pack Mister Cleaner's zip.")
+    parser.add_argument("--exe", type=Path)
+    parser.add_argument("--arch", choices=MACHINE)
+    parser.add_argument("--version")
+    parser.add_argument("--commit")
+    parser.add_argument("--lists", type=Path)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--sums", action="store_true")
+    parser.add_argument("--draft", action="store_true")
+    a = parser.parse_args()
+    if not a.sums and not all((a.exe, a.arch, a.version, a.commit, a.lists)):
+        parser.error("--exe, --arch, --version, --commit and --lists go together")
+    try:
+        made = sums(a.out) if a.sums else pack(
+            a.exe, a.arch, a.version, a.commit, a.lists, a.out, draft=a.draft
+        )
+    except Stop as why:
+        print(f"No {'sums' if a.sums else 'zip'}: {why}", file=sys.stderr)
+        return 1
+    print(f"{made.name}: {made.stat().st_size} bytes")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

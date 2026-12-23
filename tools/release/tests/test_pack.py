@@ -1,0 +1,136 @@
+"""Tests of tools/release/pack.py, on a made-up repository and program, standard library only:
+
+    python -I -m unittest discover -s tools/release/tests
+"""
+
+from __future__ import annotations
+
+import hashlib
+import struct
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import pack
+
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+VERSION = "0.1.0-pre.1"
+README = "Mister Cleaner {version}, {bits}-bit\nBuilt from {commit}\n"
+
+
+def program(machine=0x8664, version=VERSION, rest=b"") -> bytes:
+    """A file with the parts of a Windows program that are read."""
+    head = b"MZ".ljust(0x3C, b"\0") + struct.pack("<I", 0x40) + b"PE\0\0" + struct.pack("<H", machine)
+    said = "ProductVersion\0".encode("utf-16-le") + b"\0\0" + (version + "\0").encode("utf-16-le")
+    return head + bytes(20) + said + rest
+
+
+class Packing(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root, self.lists, self.out = (Path(tmp.name) / n for n in ("repo", "lists", "out"))
+        for name, text in {
+            "repo/LICENSE": "GPL\n",
+            "repo/ATTRIBUTION.md": "| What | Author |\n",
+            "repo/tools/release/README.txt": README,
+            "repo/crates/cleaners/data/bleachbit/COPYING": "GPL of BleachBit\n",
+            "repo/crates/cleaners/data/cleanerml/COPYING": "GPL of CleanerML\n",
+            "repo/crates/cleaners/data/winapp2/License.md": "CC BY-SA\n",
+            "lists/THIRD-PARTY.txt": "crates\n",
+            "lists/RUST-STANDARD-LIBRARY.html": "<p>std\n",
+        }.items():
+            path = Path(tmp.name) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, newline="\n")
+        self.exe = Path(tmp.name) / "mistercleaner.exe"
+        self.exe.write_bytes(program())
+
+    def pack(self, arch="x64", ours=None):
+        return pack.pack(self.exe, arch, VERSION, COMMIT, self.lists, self.out, self.root, ours or {})
+
+    def stops(self, *words, **options):
+        with self.assertRaises(pack.Stop) as stopped:
+            self.pack(**options)
+        for word in words:
+            self.assertIn(word, str(stopped.exception))
+        self.assertEqual(list(self.out.glob("*")) if self.out.exists() else [], [], "something is left")
+
+    def test_what_is_in_it(self):
+        file = self.pack()
+        self.assertEqual(file.name, "MisterCleaner-0.1.0-pre.1-x64.zip")
+        folder = "MisterCleaner-0.1.0-pre.1-x64/"
+        with zipfile.ZipFile(file) as z:
+            self.assertEqual(sorted(z.namelist()), sorted(folder + n for n in (
+                "mistercleaner.exe", "README.txt", "LICENSE.txt", "ATTRIBUTION.txt", "THIRD-PARTY.txt",
+                "licences/BleachBit-COPYING.txt", "licences/CleanerML-COPYING.txt",
+                "licences/Winapp2-License.txt", "licences/RUST-STANDARD-LIBRARY.html",
+            )))
+            self.assertEqual(z.read(folder + "mistercleaner.exe"), self.exe.read_bytes())
+            readme = z.read(folder + "README.txt").decode()
+            # Windows 7's Notepad shows a file without \r as one line.
+            self.assertEqual(readme, f"Mister Cleaner {VERSION}, 64-bit\r\nBuilt from {COMMIT}\r\n")
+
+    def test_text_that_isnt_plain_ascii_is_marked_for_notepad(self):
+        (self.root / "LICENSE").write_text("Größe\n", encoding="utf-8")
+        with zipfile.ZipFile(self.pack()) as z:
+            text = z.read("MisterCleaner-0.1.0-pre.1-x64/LICENSE.txt")
+        self.assertEqual(text, "\ufeffGröße\r\n".encode())
+
+    def test_the_same_each_time(self):
+        first = self.pack().read_bytes()
+        self.assertEqual(first, self.pack().read_bytes())
+
+    def test_a_missing_or_empty_text_stops_it(self):
+        for name in ("LICENSE", "ATTRIBUTION.md", "crates/cleaners/data/winapp2/License.md",
+                     "crates/cleaners/data/bleachbit/COPYING"):
+            path = self.root / name
+            kept = path.read_bytes()
+            path.write_bytes(b" \n")
+            self.stops(path.name)
+            path.unlink()
+            self.stops(path.name)
+            path.write_bytes(kept)
+        (self.lists / "THIRD-PARTY.txt").unlink()
+        self.stops("THIRD-PARTY.txt")
+
+    def test_a_list_added_without_its_licence_stops_it(self):
+        (self.root / "crates/cleaners/data/newlist").mkdir()
+        self.stops("newlist")
+
+    def test_a_program_of_the_other_kind_stops_it(self):
+        self.stops("x86", arch="x86")
+        self.exe.write_bytes(program(machine=0x014C))
+        self.assertTrue(self.pack(arch="x86").name.endswith("-x86.zip"))
+
+    def test_a_program_of_another_version_stops_it(self):
+        self.exe.write_bytes(program(version="0.1.0"))
+        self.stops("0.1.0-pre.1")
+
+    def test_a_folder_of_this_computer_stops_it(self):
+        self.exe.write_bytes(program(rest=rb"D:\Work\mistercleaner\x.rs"))
+        self.stops("the checkout", ours={"the checkout": [r"D:\Work\mistercleaner"]})
+
+    def test_a_read_me_with_an_open_place_stops_it(self):
+        (self.root / "tools/release/README.txt").write_text(README + "Tested on {todo}\n")
+        self.stops("todo")
+        file = pack.pack(self.exe, "x64", VERSION, COMMIT, self.lists, self.out, self.root, {}, draft=True)
+        with zipfile.ZipFile(file) as z:
+            readme = z.read("MisterCleaner-0.1.0-pre.1-x64/README.txt").decode()
+        self.assertTrue(readme.startswith("A DRAFT"))
+
+    def test_the_sums_are_of_every_zip_there(self):
+        first = self.pack()
+        self.exe.write_bytes(program(machine=0x014C))
+        second = self.pack(arch="x86")
+        lines = pack.sums(self.out).read_text().splitlines()
+        self.assertEqual(lines, [
+            f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}" for f in (first, second)
+        ])
+
+
+if __name__ == "__main__":
+    unittest.main()
