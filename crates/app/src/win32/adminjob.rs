@@ -20,8 +20,11 @@ use windows_sys::Win32::Security::{
 };
 
 use super::changes::start::{ADMINS_ONLY, ruled};
+use super::programs::ThisPc;
 use super::{Descriptor, is_elevated, own, wide};
-use crate::adminjob::{Asked, Code, Job, SWITCH, read};
+use crate::adminjob::entries::meant;
+use crate::adminjob::{Asked, Code, Fingerprint, Job, SWITCH, read};
+use crate::tools::startup::exact::Reader;
 
 /// The helper: `words` follow its switch. It has no window, starts no crash monitor and writes
 /// nothing; how it ended is its exit code.
@@ -31,14 +34,14 @@ pub fn main(words: Vec<OsString>) -> ExitCode {
     let code = std::panic::catch_unwind(|| {
         // First of all: only administrators and the system may change or end this process.
         let ready = only_for(ADMINS_ONLY);
-        answer(words, is_elevated(), ready.is_ok())
+        answer(words, is_elevated(), ready.is_ok(), &ThisPc)
     });
     ExitCode::from(code.unwrap_or(Code::Failed) as u8)
 }
 
 /// What the helper does with `words`: it is `elevated` or not (`None`: Windows doesn't say), and
-/// `ready` once only administrators can change it.
-fn answer(words: Vec<OsString>, elevated: Option<bool>, ready: bool) -> Code {
+/// `ready` once only administrators can change it. The entries are read from `pc`.
+fn answer(words: Vec<OsString>, elevated: Option<bool>, ready: bool, pc: &dyn Reader) -> Code {
     if elevated != Some(true) {
         return Code::NoRights;
     }
@@ -47,11 +50,24 @@ fn answer(words: Vec<OsString>, elevated: Option<bool>, ready: bool) -> Code {
     }
     match read(words) {
         Err(_) => Code::Refused,
-        // No version does a job yet.
-        Ok(Asked {
-            job: Job::Startup { .. } | Job::StartupUndo { .. } | Job::Look { .. },
-            ..
-        }) => Code::NotHere,
+        Ok(Asked { job, .. }) => match job {
+            Job::Look { entries } => look(pc, &entries),
+            // No version changes anything yet.
+            Job::Startup { .. } | Job::StartupUndo { .. } => Code::NotHere,
+        },
+    }
+}
+
+/// The counting job: whether all of the entries `asked` for, some or none are there, exactly as
+/// they were seen.
+fn look(pc: &dyn Reader, asked: &[Fingerprint]) -> Code {
+    let meant = meant(pc, asked);
+    match (meant.missing, meant.entries.len()) {
+        (0, _) => Code::Done,
+        // It may be in what wasn't read.
+        _ if meant.unsure => Code::Unread,
+        (_, 0) => Code::NothingFits,
+        _ => Code::SomeFit,
     }
 }
 

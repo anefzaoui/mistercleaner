@@ -4,7 +4,10 @@ use std::process::{Command, Stdio};
 use super::super::as_unelevated;
 use super::super::changes::tests::start::rule_of;
 use super::*;
-use crate::adminjob::{Fingerprint, Number, Place, Starts, fingerprint};
+use crate::adminjob::{Fingerprint, Number, Place, Starts, entries::known_by, fingerprint};
+use crate::tools::fake::FakePc;
+use crate::tools::startup::exact::whole_computers;
+use crate::tools::{Hive, startup::RUN};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -30,6 +33,7 @@ fn words(asked: &Asked) -> Vec<OsString> {
 #[test]
 fn it_answers_only_as_administrator_and_ready() {
     let job = words(&asked());
+    let answer = |words, elevated, ready| answer(words, elevated, ready, &FakePc::new());
     for words in [job.clone(), Vec::new(), vec!["--section".into()]] {
         assert_eq!(answer(words.clone(), Some(false), true), Code::NoRights);
         assert_eq!(answer(words.clone(), None, true), Code::NoRights);
@@ -37,6 +41,37 @@ fn it_answers_only_as_administrator_and_ready() {
     }
     assert_eq!(answer(Vec::new(), Some(true), true), Code::Refused);
     assert_eq!(answer(job, Some(true), true), Code::NotHere);
+}
+
+/// The counting job says how many are there, exactly as they were seen, and changes nothing.
+#[test]
+fn it_counts_the_entries_that_fit() {
+    let pc = FakePc::new()
+        .everyone(r"C:\Start")
+        .text(Hive::Machine, RUN, "A", "a.exe")
+        .text(Hive::Machine, RUN, "B", "b.exe");
+    let there: Vec<Fingerprint> = whole_computers(&pc)
+        .entries
+        .iter()
+        .map(|e| known_by(&pc, e).unwrap())
+        .collect();
+    assert_eq!(there.len(), 2);
+    let ends = |pc: &FakePc, entries: &[Fingerprint]| {
+        let look = Asked {
+            number: Number::of([7; 16]),
+            job: Job::Look {
+                entries: entries.to_vec(),
+            },
+        };
+        answer(words(&look), Some(true), true, pc)
+    };
+    assert_eq!(ends(&pc, &there), Code::Done);
+    assert_eq!(ends(&pc, &[there[0], entry()]), Code::SomeFit);
+    assert_eq!(ends(&pc, &[entry()]), Code::NothingFits);
+    // What wasn't read may hold the one that is missing.
+    let half = pc.refuse(Hive::Machine32, RUN);
+    assert_eq!(ends(&half, &[there[0], entry()]), Code::Unread);
+    assert_eq!(ends(&half, &there), Code::Done);
 }
 
 /// What the app is told for each way a start can end.

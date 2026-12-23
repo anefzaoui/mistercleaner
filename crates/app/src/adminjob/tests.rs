@@ -156,3 +156,16 @@ fn the_codes_are_its_own() {
         assert_eq!(Code::of(other), None, "{other}");
     }
 }
+
+/// The counting job is in no plain release: its words are no job there.
+#[test]
+fn a_plain_release_doesnt_count() {
+    let entries = vec![fingerprint(Place::Run, &[65], Starts::File(b"a"), None)];
+    let look = Asked {
+        number: Number::of([7; 16]),
+        job: Job::Look { entries },
+    };
+    let words = || look.words().into_iter().map(OsString::from);
+    assert_eq!(read_as(words(), false), Err(Refused::Job));
+    assert_eq!(read_as(words(), true), Ok(look.clone()));
+}

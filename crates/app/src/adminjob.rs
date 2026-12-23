@@ -13,6 +13,9 @@ use sha2::{Digest, Sha256};
 
 pub mod entries;
 
+/// Whether this build has what is for tests only: debug and `dev` builds, never a plain release.
+pub const FOR_TESTS: bool = cfg!(any(debug_assertions, feature = "dev"));
+
 /// The first word of its command line. With it the program is never the app, whatever follows.
 pub const SWITCH: &str = "--admin-job";
 
@@ -95,10 +98,12 @@ pub enum Code {
     Unread = 45,
     /// The helper itself failed.
     Failed = 46,
+    /// Some of the entries fit, not all of them (the counting job).
+    SomeFit = 47,
 }
 
 impl Code {
-    const ALL: [Code; 7] = [
+    const ALL: [Code; 8] = [
         Code::Done,
         Code::Refused,
         Code::NoRights,
@@ -106,6 +111,7 @@ impl Code {
         Code::NothingFits,
         Code::Unread,
         Code::Failed,
+        Code::SomeFit,
     ];
 
     /// The code of a process that ended; None when it isn't one of ours.
@@ -116,6 +122,11 @@ impl Code {
 
 /// `words`, as they follow [`SWITCH`]: exactly a job, or nothing.
 pub fn read(words: impl IntoIterator<Item = OsString>) -> Result<Asked, Refused> {
+    read_as(words, FOR_TESTS)
+}
+
+/// [`read`], by a build that has the counting job (`for_tests`) or one that hasn't.
+fn read_as(words: impl IntoIterator<Item = OsString>, for_tests: bool) -> Result<Asked, Refused> {
     let mut words = words.into_iter();
     let mut next = || words.next();
     let name = next().ok_or(Refused::Job)?;
@@ -123,7 +134,7 @@ pub fn read(words: impl IntoIterator<Item = OsString>) -> Result<Asked, Refused>
     let of_entries: fn(Vec<Fingerprint>) -> Job = match name {
         ON => |entries| Job::Startup { on: true, entries },
         OFF => |entries| Job::Startup { on: false, entries },
-        LOOK if cfg!(any(debug_assertions, feature = "dev")) => |entries| Job::Look { entries },
+        LOOK if for_tests => |entries| Job::Look { entries },
         UNDO => {
             let number = read_number(next())?;
             let of = read_number(next())?;
