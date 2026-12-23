@@ -34,8 +34,8 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   all the same). Its Summary and Storage pages ask this PC's drives while
   they show: with `MCL_FACTS_DEMO=storage` a made-up PC's are shown instead (both:
   `mask,storage`); with `bitlocker` that PC has a volume for each thing the BitLocker row can
-  say. A table's sort: `MCL_LIST=sysinfo-<its section's title, in
-  lower case with dashes>` (`sysinfo-cores`, `sysinfo-modules`; `sysinfo-pci-devices-2` is that section's second
+  say. `keys` in that list shows the mark of where the keys are. A table's sort:
+  `MCL_LIST=sysinfo-<its section's title, in lower case with dashes>` (`sysinfo-cores`, `sysinfo-modules`; `sysinfo-pci-devices-2` is that section's second
   table), then `MCL_LIST_SORT=<column>[,desc]` and `MCL_LIST_HEADER=<column>,hot|pressed`, the
   columns counted from 0 as the table first shows them (the cores' Load comes a second later).
 - Tools > Startup (`-Section tools/startup`): `MCL_TOOLS_DEMO=1` lists made-up programs instead of what
