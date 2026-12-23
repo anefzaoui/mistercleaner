@@ -105,6 +105,8 @@ struct Failure {
 #[derive(Debug, Default)]
 struct FakeState {
     keys: BTreeMap<String, FakeKey>,
+    /// The keys as they are on the disk: what a power cut leaves ([`FakeSystem::power_cut`]).
+    keys_on_disk: BTreeMap<String, FakeKey>,
     /// Link keys a test made, as (link, target) ids; Windows' own are in [`links`].
     key_links: Vec<(String, String)>,
     files: BTreeMap<String, FakeEntry>,
