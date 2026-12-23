@@ -2594,9 +2594,13 @@ pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
         wait: REMOVED_WITHIN,
         given_up: GIVEN_UP,
         settle: SETTLED,
+        step: SETTLED_STEP,
+        look: LOOK,
         pause: PAUSE,
     };
-    let orders = cancel::Orders::read(std::io::stdin(), move || cancel::end_after(limits.given_up));
+    let orders = cancel::Orders::read(std::io::stdin(), move |over| {
+        cancel::end_after(limits.given_up, limits.look, over);
+    });
     let Some(windows) = SystemRestore::start() else {
         say(Helper::Missing);
         return std::process::ExitCode::from(1);
@@ -2626,6 +2630,12 @@ const REMOVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(3 * 6
 /// machines); the rest is room for slower ones.
 const SETTLED: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// What the time between two looks counts for in [`SETTLED`], at most: several times a usual
+/// [`PAUSE`] and read, so only a slow disk needs more looks. One standstill, however long, leaves
+/// twenty seconds in which Windows works, over three times the longest it took: reads that fail
+/// meanwhile count for nothing.
+const SETTLED_STEP: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// How long Windows is given to make a point, wherever a limit has to leave room for it. A slow
 /// test machine took nine minutes once (Windows 10); the rest is room for slower ones.
 const MAKING: std::time::Duration = std::time::Duration::from_secs(12 * 60);
@@ -2636,14 +2646,15 @@ const SHOWN: std::time::Duration = std::time::Duration::from_secs(150);
 
 /// How long a helper has left once it was told to give its point up, or let go, or the app is
 /// gone: for Windows to finish the point ([`MAKING`]), then to find it, and remove a cancelled one.
-/// Then it ends whatever Windows does: Windows drops a point that isn't whole. That must not come
-/// too early: the unfinished point may have cost the last older one, and then none is left.
+/// Then it ends whatever Windows does; one that isn't stuck ends by itself, the time of a last look
+/// ([`LOOK`]) earlier. That must not come too early: Windows then drops a point that isn't whole,
+/// which may have cost the last older one, and none is left. So the time the PC sleeps doesn't
+/// count.
 const GIVEN_UP: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
 // Finding the point, the last read of the list included, leaves Windows its time to finish it.
 const _: () = assert!(
-    GIVEN_UP.as_secs()
-        >= MAKING.as_secs() + SHOWN.as_secs() + SETTLED.as_secs() + SLOW_READ.as_secs()
+    GIVEN_UP.as_secs() >= MAKING.as_secs() + SHOWN.as_secs() + SETTLED.as_secs() + LOOK.as_secs()
 );
 
 /// How long a helper waits for its turn, while an earlier one finishes (a point nobody waits for
@@ -2653,6 +2664,10 @@ const TURN: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 // An earlier point is made, listed, settled and removed.
 const _: () = assert!(TURN.as_secs() >= MAKING.as_secs() + SHOWN.as_secs() + SETTLED.as_secs());
+
+/// The longest one look at System Restore's list can take, with the pause before it.
+const LOOK: std::time::Duration =
+    std::time::Duration::from_secs(SLOW_READ.as_secs() + PAUSE.as_secs());
 
 /// Between two looks at System Restore's list.
 const PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
@@ -3194,13 +3209,10 @@ fn key_names(key: &RegKey) -> SysResult<Vec<&str>> {
     Ok(names)
 }
 
-/// [`System::raised`], from what Windows says of this process and its account. `one_token`: the
-/// process has the only token of its session. That alone isn't enough: a start by a scheduled
-/// task or from another computer can look so too, on an account whose other programs have fewer
-/// rights. So UAC must be off for the whole computer, or the account be the built-in Administrator.
-fn raised(elevated: Option<bool>, one_token: bool, uac_off: bool, sid: Option<&str>) -> bool {
-    let builtin = sid.is_some_and(|s| s.starts_with("S-1-5-21-") && s.ends_with("-500"));
-    elevated != Some(false) && !(one_token && (uac_off || builtin))
+/// [`System::raised`], from what Windows says of this process. `all_admins`: every program of its
+/// account is an administrator's ([`super::admin_without_split_token`]).
+fn raised(elevated: Option<bool>, all_admins: bool) -> bool {
+    elevated != Some(false) && !all_admins
 }
 
 impl System for Win32System {
@@ -3329,19 +3341,9 @@ impl System for Win32System {
     }
 
     fn raised(&self) -> SysResult<bool> {
-        let uac = RegKey::new(
-            RegRoot::LocalMachine,
-            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
-        );
-        let uac_off = matches!(
-            self.reg_value(&uac, "EnableLUA"),
-            Ok(Some(v)) if v.kind == RegValue::DWORD && v.data == [0; 4]
-        );
         Ok(raised(
             super::is_elevated(),
             super::admin_without_split_token(),
-            uac_off,
-            super::user_sid().as_deref(),
         ))
     }
 
