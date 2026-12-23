@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::fake::{Op, PLAIN_SDDL};
-use crate::{Action, Left, Outcome, Refusal, UndoOptions};
+use crate::{Action, Left, Outcome, Refusal, Status, UndoOptions};
 
 const FILE: &str = r"D:\Junk\1.tmp";
 
@@ -125,4 +125,28 @@ fn a_name_made_during_the_lock_keeps_its_rights() {
     let undo = engine.undo_batch(1, UndoOptions::default());
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
     assert_eq!(env.fake.security(&p(FILE)).as_deref(), Some(PLAIN_SDDL));
+}
+
+/// The same, and the rights can't be given back: the change says that it is half made, and its
+/// undo gives both names their rights.
+#[test]
+fn rights_that_cant_be_given_back_come_with_the_undo() {
+    let env = with_file();
+    let mut engine = env.open();
+    let (from, other) = (held(&env), p(r"D:\Junk\other.tmp"));
+    let made = other.clone();
+    env.fake
+        .before_op(Op::SetSecurity, 0, move |f| f.hard_link(&from, &made));
+    let denied = SysError::new(crate::ErrorKind::AccessDenied, "access denied").with_code(5);
+    env.fake.fail(Op::SetSecurity, 1, denied);
+    let report = run(&mut engine, vec![clean()]);
+    assert!(report.done.is_empty(), "{report:?}");
+    let status = engine.batch(1).expect("batch").steps[&1].status.clone();
+    assert_eq!(status, Status::Failed { partial: true });
+    engine
+        .undo_change(1, 1, UndoOptions::default())
+        .expect("undo");
+    for name in [p(FILE), other] {
+        assert_eq!(env.fake.security(&name).as_deref(), Some(PLAIN_SDDL));
+    }
 }
