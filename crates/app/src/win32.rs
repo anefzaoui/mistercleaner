@@ -4065,6 +4065,17 @@ fn walk(
     make: Option<&str>,
     step: &mut dyn FnMut(&std::path::Path),
 ) -> Result<std::os::windows::io::OwnedHandle, mcl_ipc::Refused> {
+    walk_or_missing(dir, make, step).map_err(|(refused, _)| refused)
+}
+
+/// [`walk`], and when it is refused, whether only because the folder, or one on its way, isn't
+/// there. Told by the walk itself: a look at the path first would follow every link on it, to
+/// another computer too, before any was judged.
+fn walk_or_missing(
+    dir: &std::path::Path,
+    make: Option<&str>,
+    step: &mut dyn FnMut(&std::path::Path),
+) -> Result<std::os::windows::io::OwnedHandle, (mcl_ipc::Refused, bool)> {
     let full = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
     let mut walk = Walk {
         full: &full,
@@ -4072,12 +4083,14 @@ fn walk(
         step,
         way: Vec::new(),
         links: 0,
+        missing: false,
     };
-    walk.rule = make
-        .map(Descriptor::of)
-        .transpose()
-        .map_err(|e| walk.refused(format!("can't be made (its access rule: {e})")))?;
+    walk.rule = make.map(Descriptor::of).transpose().map_err(|e| {
+        let why = format!("can't be made (its access rule: {e})");
+        (walk.refused(why), false)
+    })?;
     walk.to(&full, true)
+        .map_err(|refused| (refused, walk.missing))
 }
 
 /// The most links a walk follows, one leading to another included (a data folder needs one at
@@ -4095,6 +4108,8 @@ struct Walk<'a> {
     way: Vec<std::os::windows::io::OwnedHandle>,
     /// The links followed so far.
     links: u32,
+    /// It ended at a folder that isn't there.
+    missing: bool,
 }
 
 impl Walk<'_> {
@@ -4105,7 +4120,13 @@ impl Walk<'_> {
         }
     }
 
-    fn reached(&self, at: &std::path::Path, last: bool, e: &std::io::Error) -> mcl_ipc::Refused {
+    fn reached(
+        &mut self,
+        at: &std::path::Path,
+        last: bool,
+        e: &std::io::Error,
+    ) -> mcl_ipc::Refused {
+        self.missing = missing(e);
         mcl_ipc::Refused {
             why: if last {
                 format!("{} {}: not used", self.full.display(), not_opened(e))
@@ -4394,14 +4415,10 @@ fn rename_in_place_with(
 /// an administrator doesn't keep ([`walk`]), and nothing is made, renamed or waited for. The folders
 /// can't be moved meanwhile, for the moment it takes; the file is shared for everything.
 pub fn persons_file(dir: &std::path::Path, name: &str) -> PersonsFile {
-    if let Err(e) = std::fs::symlink_metadata(dir)
-        && missing(&e)
-    {
-        return PersonsFile::None;
-    }
-    let folder = match walk(dir, None, &mut |_| {}) {
+    let folder = match walk_or_missing(dir, None, &mut |_| {}) {
         Ok(folder) => folder,
-        Err(refused) => return PersonsFile::Left(refused.why),
+        Err((_, true)) => return PersonsFile::None,
+        Err((refused, _)) => return PersonsFile::Left(refused.why),
     };
     match plain_folder(&folder) {
         Ok(()) => read_theirs(&folder, name),
@@ -8145,6 +8162,8 @@ pub(crate) mod tests {
         if !admin_without_split_token() {
             left(persons_file(&link, FILE), "link");
             left(persons_file(&link.join("MisterCleaner"), FILE), "link");
+            // Not looked for past the link either, which could lead to another computer.
+            left(persons_file(&link.join("nothing"), FILE), "link");
         }
         left(persons_file(&secret.join("x"), FILE), "not a folder");
         // Open in a program that shares nothing of it.
