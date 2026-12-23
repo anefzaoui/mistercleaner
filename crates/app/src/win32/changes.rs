@@ -1982,10 +1982,11 @@ pub(super) fn program_data() -> SysResult<PathBuf> {
     shell_folder(CSIDL_COMMON_APPDATA, "%ProgramData%")
 }
 
-/// The account's `AppData\Local` as Windows gives it, never from the environment.
+/// The account's `AppData\Local`, from the one function that asks Windows for it: the list of our
+/// own places (`own_places.rs`) goes by the same answer.
 fn local_app_data() -> SysResult<PathBuf> {
-    use windows_sys::Win32::UI::Shell::CSIDL_LOCAL_APPDATA;
-    shell_folder(CSIDL_LOCAL_APPDATA, r"AppData\Local")
+    super::local_app_data()
+        .ok_or_else(|| SysError::new(ErrorKind::Other, r"AppData\Local wasn't given"))
 }
 
 /// One of Windows' own folders by its number; `name` is for the error.
