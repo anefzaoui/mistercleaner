@@ -140,6 +140,7 @@ changelog says.
 
 Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issues/5)):
 - 📋 Installer and zips; one build for Windows 7 SP1 to 11 (x64, x86); signed releases; symbols; code signing ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+  - ✅ The version says what it is before the first release: `0.1.0-pre.1` ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The build for Windows 7 SP1 to 11, 64-bit and 32-bit (Rust's Windows 7 targets), and CI's check that Windows 7 SP1 has every function it imports ([#91](https://github.com/anefzaoui/mistercleaner/issues/91))
     - ✅ CI's Windows 7 checks tightened: the debug and test programs' imports too, the windows-link fork read as Cargo reads it, NASM from its pinned file only ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
       - ✅ The list knows the function a test of the restore points' COM uses; the two changes had passed apart, not together
@@ -167,6 +168,9 @@ Phase E, the classic cleaner's features done properly:
     - ✅ A damaged journal loses nothing without a word: what a power cut leaves at its end is told from damage and saved, each line has a number and a checksum, and it opens on demand from its good lines, with everything still held shown; files held on Windows 7 are known again after an upgrade
     - ✅ A file goes as the preview saw it, or stays: opened alone, compared whole and moved by that one handle; one that a program has open (also when it is only an extra stream of it), that changed in any way, is read-only or is kept in the cloud is left, with why; a folder that holds Documents, Startup or another of the person's own is refused, wherever it really is
     - ✅ A shared box that asks before something is done, worked with the keys and named for screen readers; no page opens it yet ([#19](https://github.com/anefzaoui/mistercleaner/issues/19), [#22](https://github.com/anefzaoui/mistercleaner/issues/22))
+    - ✅ Damage of the journal is told at every start until the person has seen it; a held file that a virus scanner took away blocks no earlier one; and a scanner in the engine's folder makes it "in use", to be tried again, not "unsafe"; the journal is read line by line, so a start needs less memory; and a name that Windows reads as another (`a.tmp.` beside `a.tmp`) never sends its twin away
+    - ✅ A registry key goes as the preview saw it, or stays: everything in it is compared when its backup is saved and again right before it is removed
+    - 🔄 The hard power cut: a program for the test machines that cleans and undoes until its machine is switched off, and one that then looks at every file and the journal
     - 📋 A holding folder on each volume, for administrators only: until then nothing on another drive than Windows' can be cleaned, so not a profile that was moved to a second drive either
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze
   - 📋 A user's own `winapp2.ini` beside the program, or one chosen in Options, over the built-in one

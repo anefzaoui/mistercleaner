@@ -114,7 +114,7 @@ fn the_declared_root_is_checked_by_identity() {
             in_root(r"D:\Root\b.tmp", r"D:\Other"),
             // Other spellings of the same root: a short name, a trailing dot.
             in_root(r"D:\Root\c.tmp", r"D:\ROOT~1"),
-            in_root(r"D:\Root.\d.tmp", r"D:\Root"),
+            in_root(r"D:\Root\d.tmp", r"D:\Root."),
         ],
     );
     let actions: Vec<Action> = preview.items().iter().map(|i| i.action.clone()).collect();
