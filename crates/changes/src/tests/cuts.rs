@@ -321,3 +321,10 @@ fn every_cut_of_a_loop_over_files_is_told_right() {
     println!("files: {cuts} cuts");
     assert!(cuts > 50, "{cuts}");
 }
+
+#[test]
+fn every_cut_of_a_loop_that_empties_files_is_told_right() {
+    let cuts = walk(Kind::Emptied, false);
+    println!("emptied: {cuts} cuts");
+    assert!(cuts > 50, "{cuts}");
+}
