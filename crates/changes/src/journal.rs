@@ -498,7 +498,8 @@ impl Journal {
         // All of them at once here: they are written again.
         let mut records = Vec::new();
         let read = parse_file(&path, &mut |r| records.push(r))?;
-        if read.bad.is_empty() {
+        // Zeros at the end are damage here: who asks for this was told so ([`Journal::zeros_at`]).
+        if read.bad.is_empty() && !read.cut.contains(&0) {
             drop((lock, records));
             return Journal::open(dir, each);
         }
