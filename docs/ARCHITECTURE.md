@@ -845,6 +845,22 @@ Where a lock file can't tell, the set stays:
   a browser's profile, and doesn't count.
 - IndexedDB, `Service Worker`, `File System` and a website's folder in Firefox are only a browser's:
   they stay when there is no lock file at all.
+- Firefox's `Profile Groups` lies beside `Profiles` and belongs to all of them: it names every
+  profile's `parent.lock`, and stays when there is none.
+
+**The other files of a browser** need no other file, but they need the browser closed. In a cache
+one file tells where the others are (Chromium's `index` and `data_*` for its `f_*`, the `index` of
+`Code Cache` and of Firefox's `cache2`), and a cache that nobody has open now may be opened a moment
+later: of the same caches, Chrome held some that Edge didn't when both were looked at (#19). So each
+of them is a set of one file (`Kind::BrowserFile`) with the browser's lock files, stays while one is
+held or can't be judged, and is looked at again before its move. It goes when the browser is closed,
+whatever becomes of the others. This takes every file in a browser's profile, not a list of cache
+folders, which would age.
+
+A cache with no lock file that can tell (Opera's, which lies apart from its profile, or an Electron
+program's) asks its own `index`, when it is built of blocks (`index` with `data_0` beside it): a program
+holds it while it uses the cache. A cache with one file for each entry holds nothing. There such a
+program's files go, as those of any other program do.
 
 **A SQLite database** starts with `SQLite format 3` and a zero byte. It may have side files beside
 it, which have its name and
@@ -978,6 +994,10 @@ every case with "gone" is undone in the test, after which all is as before):
 | `a.db` or `settings.dat` that can't be read, a side file | any | all there |
 | `cookies.sqlite`, `parent.lock` held | `cookies.sqlite` | both there |
 | `Cookies` below a `Local State`, no `lockfile`, not in `User Data` | `Cookies` | there |
+| `index`, `data_0`, `f_000001` of a browser's cache, `lockfile` held | all three | all there |
+| the same in a program without a lock file, `index` held | `f_000001` | all there |
+| `cache2\index`, `cache2\entries\A1`, `parent.lock` under `Roaming` held | both | both there |
+| Firefox's `Profile Groups\1.sqlite`, one profile's `parent.lock` held | the database | there |
 | a database in Firefox's folder under `Local`, `parent.lock` under `Roaming` held | the database | there |
 | `X.indexeddb.leveldb`, `X.indexeddb.blob` | one of the two folders | all there |
 | a website's folder in Firefox | all but one file | all there |
