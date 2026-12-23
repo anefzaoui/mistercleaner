@@ -254,3 +254,34 @@ fn an_engine_works_on_another_thread_against_the_same_made_up_system() {
     assert_eq!(value("v"), None);
     assert_eq!(value("seen"), Some(RegValue::sz("after")));
 }
+
+/// The page looks at files while its engine moves them away.
+#[test]
+fn files_can_be_looked_at_while_an_engine_on_another_thread_moves_them() {
+    let env = Env::new();
+    let files: Vec<PathBuf> = (0..40).map(|n| p(&format!(r"D:\Cache\{n}.tmp"))).collect();
+    env.fake.put_dir(&p(r"D:\Cache"));
+    for f in &files {
+        env.fake.put_file(f, 10);
+    }
+    let mut engine = env.open();
+    let away = files
+        .iter()
+        .map(|f| Change::Remove {
+            path: f.clone(),
+            root: None,
+        })
+        .collect();
+    let work = std::thread::spawn(move || super::run(&mut engine, away));
+    for _ in 0..200 {
+        for f in &files {
+            if let Some(info) = env.fake.file(f) {
+                assert_eq!(info.size, 10);
+            }
+            env.fake.security(f);
+        }
+    }
+    let report = work.join().expect("the thread ends");
+    assert_eq!(report.done.len(), files.len(), "{report:?}");
+    assert!(files.iter().all(|f| env.fake.file(f).is_none()));
+}

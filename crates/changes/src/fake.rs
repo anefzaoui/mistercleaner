@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::hives::Hives;
@@ -147,8 +147,10 @@ struct FakeState {
 }
 
 /// What clones share, from one thread to another too: a page's engine works on its own thread.
+/// Never borrowed twice at once on one thread, to read either: the second waits forever. (A lock
+/// for one at a time, so that this shows in every run and not now and then.)
 #[derive(Debug, Default)]
-struct Shared<T>(Arc<RwLock<T>>);
+struct Shared<T>(Arc<Mutex<T>>);
 
 impl<T> Clone for Shared<T> {
     fn clone(&self) -> Self {
@@ -158,12 +160,12 @@ impl<T> Clone for Shared<T> {
 
 /// A made-up crash panics on purpose: what it leaves is what the next engine finds.
 impl<T> Shared<T> {
-    fn borrow(&self) -> RwLockReadGuard<'_, T> {
-        self.0.read().unwrap_or_else(PoisonError::into_inner)
+    fn borrow(&self) -> MutexGuard<'_, T> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn borrow_mut(&self) -> RwLockWriteGuard<'_, T> {
-        self.0.write().unwrap_or_else(PoisonError::into_inner)
+    fn borrow_mut(&self) -> MutexGuard<'_, T> {
+        self.borrow()
     }
 }
 
@@ -833,20 +835,15 @@ impl FakeSystem {
     }
 
     pub fn file(&self, path: &Path) -> Option<PathInfo> {
-        self.state
-            .borrow()
-            .files
-            .get(&self.key(path))
-            .map(|e| e.info)
+        let key = self.key(path);
+        self.state.borrow().files.get(&key).map(|e| e.info)
     }
 
     /// A file or folder's own security descriptor.
     pub fn security(&self, path: &Path) -> Option<String> {
-        self.state
-            .borrow()
-            .files
-            .get(&self.key(path))
-            .map(|e| e.security.clone())
+        let key = self.key(path);
+        let st = self.state.borrow();
+        st.files.get(&key).map(|e| e.security.clone())
     }
 
     /// Every file and folder path, as given.
