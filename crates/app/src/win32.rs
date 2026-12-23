@@ -337,9 +337,10 @@ unsafe extern "system" fn keep_title_bar(
         WNDPROC,
     };
     match msg {
-        WM_QUERYENDSESSION => session_ending(true),
-        // Called off, or going through (once more: something may have changed since the question).
-        WM_ENDSESSION => session_ending(wp != 0),
+        WM_QUERYENDSESSION => session_ending(SessionEnd::Asked),
+        // Something may have changed since the question.
+        WM_ENDSESSION if wp != 0 => session_ending(SessionEnd::Now),
+        WM_ENDSESSION => session_ending(SessionEnd::CalledOff),
         _ => {}
     }
     let prev = WINDOW_PROC.load(Ordering::Relaxed);
@@ -358,28 +359,38 @@ unsafe extern "system" fn keep_title_bar(
     r
 }
 
-/// Who hears that Windows is ending the session (`true`) or called it off (`false`).
-static SESSION_END: std::sync::Mutex<Vec<fn(bool)>> = std::sync::Mutex::new(Vec::new());
+/// What Windows says about the session's end (log off, restart, shut down).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionEnd {
+    /// It asks first: another program may still refuse.
+    Asked,
+    /// It ends now; the process may be gone once the window has answered.
+    Now,
+    /// It goes on after all.
+    CalledOff,
+}
 
-/// Tell `told` when Windows is about to end the session (log off, restart, shut down: `true`)
-/// and when that was called off (`false`), from the main window's procedure. The crash monitor
-/// then takes the app's end for the session's, not for an unexplained exit; the settings save what
-/// waits. In the order they asked to be told. `true` comes twice, before the end and at it.
-pub fn on_session_end(told: fn(bool)) {
+/// Who hears of the session's end.
+static SESSION_END: std::sync::Mutex<Vec<fn(SessionEnd)>> = std::sync::Mutex::new(Vec::new());
+
+/// Tell `told` what Windows says about the session's end, from the main window's procedure. The
+/// crash monitor then takes the app's end for the session's, not for an unexplained exit; the
+/// settings save what waits. In the order they asked to be told.
+pub fn on_session_end(told: fn(SessionEnd)) {
     let mut all = SESSION_END.lock().unwrap_or_else(|e| e.into_inner());
     if !all.iter().any(|t| std::ptr::fn_addr_eq(*t, told)) {
         all.push(told);
     }
 }
 
-fn session_ending(ending: bool) {
+fn session_ending(said: SessionEnd) {
     // Not held while they run: one may take a moment.
     let all = SESSION_END
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     for told in all {
-        told(ending);
+        told(said);
     }
 }
 

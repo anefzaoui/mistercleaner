@@ -702,7 +702,7 @@ The app's own files:
 | `app.rs` | the main window: header, sidebar, the selected section, bottom bar; picks the theme each frame (the user's choice or Windows' app mode) |
 | `nav.rs` | the sections and their sub-pages, with their ids and labels |
 | `metrics.rs` | every measured size and position of the window's frame |
-| `prefs.rs` | the settings kept between runs: opens mcl-settings' store, only in the copy that holds the single instance's lock; hands over what the person changed at each frame (never what the command line asked for); says what is wrong with the file or a save in the notice bar; saves at the end, before the lock goes, and when Windows ends the session (for a second at most). A start doesn't reopen a section whose pages ask devices (`Section::asks_devices` in `nav.rs`: System Info), nor any after a crash or a freeze |
+| `prefs.rs` | the settings kept between runs: opens mcl-settings' store, only in the copy that holds the single instance's lock; hands over what the person changed at each frame (never what the command line asked for); says what is wrong with the file or a save in the notice bar; saves at the end, before the lock goes, and when Windows ends the session (a second at most at its question, three at the end itself). A start doesn't reopen a section whose pages ask devices (`Section::asks_devices` in `nav.rs`: System Info), nor any after a crash or a freeze |
 | `notice.rs` | the bar above the page for what the person has to know about Mister Cleaner's own data ([docs/spec/notice-bar.md](spec/notice-bar.md)); debug and `dev` builds read `MCL_SETTINGS_BAR` for screenshots |
 | `theme.rs` | every colour, one table per theme: light (the measured colours of the reference screens) and our own dark palette |
 | `pages/` | one file per section (`custom.rs`, `registry.rs`, `sysinfo.rs`, ...) |
@@ -869,8 +869,7 @@ page must not promise free space for what is only held: it comes with the purge.
 that all ticked items list, and what has to stay (excluded, too recent, Mister Cleaner's own), and
 gives back sets, single files, and files that stay with the reason. A file's first bytes decide, not
 its name alone: `SQLite format 3` and a zero byte, `regf`, or `0x89abcdef` at byte 4 (ESE). It
-opens a file only when it has a side file's name beside it, lies in a browser's profile or beside ESE
-logs, or has a size a database can have (whole 512 bytes), and never one that is only in the cloud.
+opens a file only when it has a side file's name beside it, lies beside ESE logs, or has a size a database can have (whole 512 bytes), and never one that is only in the cloud.
 A file that has a side file's name beside it and doesn't start like a database may still be one
 (encrypted, or empty): if all of them are listed they go together, else all stay. Where the main
 file can't be read or is only in the cloud, all stay, and so does a file by itself that can't be
@@ -880,8 +879,9 @@ read.
 that nobody has a file open proves nothing. A set inside a browser's profile names the profile's
 lock file, and stays while it is held or can't be judged: Firefox's `parent.lock`, which stays on
 disk and can't be opened while Firefox runs, and Chromium's `lockfile`, there only while it runs. It
-has to be looked at again right before the move. The lock files themselves always stay. A `lockfile`
-counts only where a Chromium browser keeps its profiles: a folder named `User Data`, or one with a
+has to be looked at again right before the move. The lock files themselves stay where they are
+recognised. One that isn't (its folder has no `Local State`, and its only profile isn't named `Default`)
+is held while the browser runs, and only a leftover after. A `lockfile` counts only where a Chromium browser keeps its profiles: a folder named `User Data`, or one with a
 `Local State`, or with a profile's `Preferences` in it, in its `Default`, or on the way to the file.
 Another program's `lockfile` in a folder above says nothing.
 
@@ -899,8 +899,8 @@ Where a lock file can't tell, the set stays:
   they stay when there is no lock file at all.
 - Firefox's `Profile Groups` lies beside `Profiles` and belongs to all of them: it names every
   profile's `parent.lock`, and stays when there is none. `profiles.ini` can name profiles elsewhere:
-  theirs count too. It stays when one of those has no `parent.lock`, isn't on a drive of this PC, or
-  when `profiles.ini` can't be read or understood.
+  theirs count too. It stays when one of those has no `parent.lock` or is a network path
+  (`\\server\...`), or when `profiles.ini` can't be read or understood.
 
 **The other files of a browser** need no other file, but they need the browser closed. In a cache
 one file tells where the others are (Chromium's `index` and `data_*` for its `f_*`, the `index` of
@@ -916,6 +916,13 @@ A cache with no lock file that can tell (Opera's, which lies apart from its prof
 program's) asks its own `index`, when it is built of blocks (`index` with `data_0` beside it): a program
 holds it while it uses the cache. A cache with one file for each entry holds nothing. There such a
 program's files go, as those of any other program do.
+
+**What came later.** Right before the move the set's folders (`Set::folders`) are searched again for
+files that the set knows (`Set::claims`) and that weren't there at the first look. One of them keeps
+the set. For SQLite these are `-wal`, `-shm`, `-journal`, `-mj*` and a folder `1.files` beside
+`1.sqlite`, for a hive its logs, for LevelDB another of its files, for IndexedDB, `Service Worker` and a
+website's folder in Firefox any file in them, the `.blob` folder's too. A `.log` beside a database that
+is no hive is another program's and keeps nothing.
 
 **A SQLite database** starts with `SQLite format 3` and a zero byte. It may have side files beside
 it, which have its name and
@@ -984,8 +991,8 @@ with a `.log` of the same name.
 program's own `foo.dat`. Beside it are files that have its name and more after it: `.LOG`, `.LOG1`
 and `.LOG2`, and `{<id>}.TM.blf` and `{<id>}.TMContainer<number>.regtrans-ms`. The `.LOG*` files
 hold changes that aren't in the hive yet, as a `-wal` does; the others hold its open transactions.
-Where such files are beside a file that can't be read, it counts as a hive, and the set stays. The
-first letters are read only of a file that has one of them beside it.
+Where such files are beside a file that can't be read, it counts as a hive, and the set stays. A hive
+with none of them is a set of one, known when its size is a whole number of 512 bytes, as a hive's is.
 
 1. The hive is listed: it and every file of its own beside it, listed or not, are the set. The hive
    goes first, then the others: left without a hive, they hold changes to nothing. Going back is

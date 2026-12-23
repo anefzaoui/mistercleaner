@@ -415,8 +415,10 @@ fn registry_target(
     walk.push(report, target);
 }
 
-/// An item's exclusions, expanded.
-struct Excludes {
+/// An item's exclusions on this computer: what Analyze leaves out, and what cleaning has to leave
+/// alone. They are the item's own: another ticked item may take the same file.
+#[derive(Clone, Debug)]
+pub struct Excludes {
     files: Vec<(PathPattern, Vec<Glob>)>,
     trees: Vec<(PathPattern, Vec<Glob>)>,
     registry: Vec<(RegKey, Option<String>)>,
@@ -425,6 +427,29 @@ struct Excludes {
 }
 
 impl Excludes {
+    /// The exclusions of `item`, or why some can't be placed (a variable this computer doesn't
+    /// have): Analyze lists nothing for such an item, and nothing of it may be cleaned.
+    pub fn of(item: &Item, env: &Env) -> Result<Excludes, Vec<String>> {
+        let mut report = ItemReport::default();
+        let excludes = Excludes::new(item, env, &mut Disk::default(), &mut report);
+        if excludes.unknown {
+            Err(report.unresolved)
+        } else {
+            Ok(excludes)
+        }
+    }
+
+    /// Whether the item leaves this file alone. A real path, as Analyze lists it.
+    pub fn keeps(&self, path: &Path) -> bool {
+        self.path(path)
+    }
+
+    /// Whether the item leaves this value alone, or, without one, this key: also when something in
+    /// or below the key is excluded, as the key goes whole.
+    pub fn keeps_key(&self, key: &RegKey, value: Option<&str>) -> bool {
+        self.registry(key, value) || (value.is_none() && self.registry_inside(key).is_some())
+    }
+
     fn new(item: &Item, env: &Env, disk: &mut Disk, report: &mut ItemReport) -> Excludes {
         let mut x = Excludes {
             files: Vec::new(),
@@ -661,11 +686,12 @@ impl Disk {
         fs::symlink_metadata(path).ok().map(|m| kind_of(&m))
     }
 
-    /// Whether `path` is a file, or can't be told not to be: anything but a missing one counts.
+    /// Whether `path` is a file, or can't be told not to be: anything but a folder or a missing one
+    /// counts, a link too.
     pub(crate) fn may_be_file(&mut self, path: &Path) -> bool {
         self.questions += 1;
         match fs::symlink_metadata(path) {
-            Ok(m) => matches!(kind_of(&m), Kind::File(_)),
+            Ok(m) => !matches!(kind_of(&m), Kind::Folder),
             Err(e) => !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
         }
     }
@@ -1326,6 +1352,20 @@ mod tests {
         walk.settled = Some(day(10));
         assert!(walk.is_recent(later(zero, day(3))));
         assert!(!walk.is_recent(later(day(3), day(3))));
+    }
+
+    /// Only what is missing or a folder is surely no file; a path Windows refuses to look at isn't.
+    #[test]
+    fn what_cannot_be_looked_at_may_be_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("folder")).unwrap();
+        fs::write(dir.path().join("file"), "").unwrap();
+        let may = |name: &str| Disk::default().may_be_file(&dir.path().join(name));
+        assert!(may("file"));
+        assert!(may("refused?"));
+        assert!(!may("folder"));
+        assert!(!may("missing"));
+        assert!(!may(r"missing\file"));
     }
 
     /// A letter that stands for a folder of another drive: nothing is listed through it. (The

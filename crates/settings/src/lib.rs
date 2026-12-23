@@ -274,19 +274,34 @@ impl<T: Document> Store<T> {
         Store::open_on(dir, timing, Box::new(craft_atomic::RealFs))
     }
 
+    /// For the app's tests: [`Store::open_timed`] on a disk that `hold` holds up, called on the
+    /// writer thread before each write.
+    #[doc(hidden)]
+    pub fn open_held(dir: &Path, timing: Timing, hold: impl Fn() + Send + Sync + 'static) -> Self {
+        let fs = Box::new(craft_atomic::RealFs);
+        Store::start(dir, timing, fs, Some(Box::new(hold)))
+    }
+
     /// [`Store::open_timed`] writing through `fs` (tests inject faults there).
     fn open_on(
         dir: &Path,
         timing: Timing,
         fs: Box<dyn craft_atomic::AtomicFs + Send + Sync>,
     ) -> Store<T> {
+        Store::start(dir, timing, fs, None)
+    }
+
+    fn start(
+        dir: &Path,
+        timing: Timing,
+        fs: Box<dyn craft_atomic::AtomicFs + Send + Sync>,
+        hold: Option<file::Hold>,
+    ) -> Store<T> {
         let path = dir.join(T::FILE);
         let (value, loaded) = file::load::<T>(&path);
-        let saver = saver::Saver::start(
-            path.clone(),
-            file::Disk::new::<T>(loaded.remembered, loaded.report.read_only, fs),
-            timing,
-        );
+        let mut disk = file::Disk::new::<T>(loaded.remembered, loaded.report.read_only, fs);
+        disk.hold = hold;
+        let saver = saver::Saver::start(path.clone(), disk, timing);
         Store {
             path,
             handed: value.clone(),
@@ -440,7 +455,8 @@ pub struct LastCall(std::sync::Arc<saver::Shared>);
 
 impl LastCall {
     /// Write now what was handed over and isn't written, what a failed save left included, and
-    /// wait for it for `limit` at most. True when nothing is left to write.
+    /// wait for it for `limit` at most. True when nothing is left to write; else it is still
+    /// written as soon as the disk lets it.
     pub fn save(&self, limit: Duration) -> bool {
         self.0.last_call(Instant::now() + limit)
     }

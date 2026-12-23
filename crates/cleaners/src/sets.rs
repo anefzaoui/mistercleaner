@@ -96,16 +96,36 @@ pub struct Set {
 }
 
 impl Set {
-    /// Whether a file found right before the move belongs to this set. One that isn't in `files`
-    /// means that the database changed.
+    /// Whether what is found in [`folders`](Self::folders) right before the move belongs to this
+    /// set. One that isn't in `files` means that the database changed: it came later. Ask about
+    /// every file, and about a folder where the set's folder isn't searched below.
     pub fn claims(&self, path: &Path) -> bool {
         let name = folded_name(path);
         let dir = path.parent().map(fold_path).unwrap_or_default();
         match &self.area {
-            Area::Under(roots) => roots.iter().any(|r| under(&fold_path(path), r)),
+            Area::Under(roots) => {
+                let path = fold_path(path);
+                roots.iter().any(|r| under(&path, &fold_path(r)))
+            }
             Area::Level(level) => dir == *level && is_leveldb(&name),
             Area::Beside { dir: own, main } => {
-                dir == *own && (name == *main || side_of(&name).is_some_and(|(m, _)| m == main))
+                // A log beside a file that is no hive is another program's, and was no part of it.
+                let side =
+                    |(m, side)| m == main && (side == Side::Sqlite || self.kind == Kind::Hive);
+                let values = self.kind != Kind::Hive && is_values_of(&name, main);
+                dir == *own && (name == *main || values || side_of(&name).is_some_and(side))
+            }
+        }
+    }
+
+    /// The folders where a file that [`claims`](Self::claims) knows can be, and whether it can be
+    /// anywhere below too. One of them may not be there (yet).
+    pub fn folders(&self) -> Vec<(PathBuf, bool)> {
+        match &self.area {
+            Area::Under(roots) => roots.iter().map(|r| (r.clone(), true)).collect(),
+            Area::Level(_) | Area::Beside { .. } => {
+                let dir = self.files.first().and_then(|f| f.parent());
+                dir.map(|d| (d.to_path_buf(), false)).into_iter().collect()
             }
         }
     }
@@ -235,12 +255,6 @@ struct Browser {
     /// A program built on Chromium that may have no lock file: its databases stay, and its caches
     /// can still be asked.
     no_lockfile: bool,
-}
-
-impl Browser {
-    fn is_one(&self) -> bool {
-        self.unsure || self.no_lockfile || !self.locks.is_empty()
-    }
 }
 
 impl Sorter<'_> {
@@ -526,7 +540,7 @@ impl Sorter<'_> {
                 }
             }
         }
-        let area = Area::Under(roots.iter().map(|r| fold_path(r)).collect());
+        let area = Area::Under(roots.to_vec());
         self.finish(kind, members, listed, false, area);
     }
 
@@ -599,14 +613,19 @@ impl Sorter<'_> {
         if values_beside(folder, name) {
             return self.stay(listed, Why::FilesBeside);
         }
-        // A database is written in pages of 512 bytes and more: outside a browser's profile, where
-        // no lock file has a say, and without ESE logs beside it, other sizes needn't be opened.
-        if len == 0 || (len % 512 != 0 && !ese && !self.browser_of(dir).is_one()) {
+        // A database is written in pages of 512 bytes and more: without ESE logs beside it, other
+        // sizes needn't be opened, and a cache has thousands of them. What moves a single file
+        // looks at how it starts again ([`starts_like_a_database`]).
+        if len == 0 || (len % 512 != 0 && !ese) {
             return self.single(listed);
         }
         match self.contents.head(&entry.path, HEAD) {
             Head::Bytes(b) if b.starts_with(SQLITE) => {
-                self.sqlite(dir, folder, name, vec![entry.clone()], listed);
+                self.sqlite(dir, name, vec![entry.clone()], listed);
+            }
+            Head::Bytes(b) if b.starts_with(REGF) => {
+                let area = Area::beside(dir, name);
+                self.finish(Kind::Hive, vec![entry.clone()], listed, true, area);
             }
             Head::Bytes(b) if is_ese_head(&b) => self.stay(listed, Why::Ese),
             Head::Bytes(_) => self.single(listed),
@@ -636,7 +655,7 @@ impl Sorter<'_> {
         };
         let mut members = vec![entry];
         members.extend(sides.sqlite.iter().cloned());
-        if head.starts_with(b"regf") {
+        if head.starts_with(REGF) {
             members.extend(sides.hive);
             let area = Area::beside(dir, main);
             return self.finish(Kind::Hive, members, listed, true, area);
@@ -650,8 +669,11 @@ impl Sorter<'_> {
         if listed.is_empty() {
             return;
         }
+        if values_beside(folder, main) {
+            return self.stay(listed, Why::FilesBeside);
+        }
         if head.starts_with(SQLITE) {
-            self.sqlite(dir, folder, main, members, listed);
+            self.sqlite(dir, main, members, listed);
         } else if is_ese_head(&head) {
             self.stay(listed, Why::Ese);
         } else if sides.sqlite.is_empty() {
@@ -662,17 +684,7 @@ impl Sorter<'_> {
         }
     }
 
-    fn sqlite(
-        &mut self,
-        dir: &Path,
-        folder: &Folder,
-        main: &str,
-        members: Vec<Entry>,
-        listed: Vec<PathBuf>,
-    ) {
-        if values_beside(folder, main) {
-            return self.stay(listed, Why::FilesBeside);
-        }
+    fn sqlite(&mut self, dir: &Path, main: &str, members: Vec<Entry>, listed: Vec<PathBuf>) {
         let area = Area::beside(dir, main);
         self.finish(Kind::Sqlite, members, listed, true, area);
     }
@@ -772,11 +784,11 @@ enum Side {
     Hive,
 }
 
-/// Where a set's files are, to know one that comes later. All folded.
+/// Where a set's files are, to know one that comes later. All folded but the first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Area {
     /// Everything in these folders.
-    Under(Vec<String>),
+    Under(Vec<PathBuf>),
     /// The files of a LevelDB database in this folder.
     Level(String),
     /// This file and those named like its own.
@@ -793,14 +805,23 @@ impl Area {
 }
 
 const SQLITE: &[u8] = b"SQLite format 3\0";
+const REGF: &[u8] = b"regf";
 /// As many first bytes as tell all of them.
-const HEAD: usize = 16;
+pub const HEAD: usize = 16;
+
+/// Whether a file that starts with these bytes, [`HEAD`] of them, is a database: SQLite, a registry
+/// hive or ESE. For what goes as a [`Group::Single`] or a [`Kind::BrowserFile`], to look again right
+/// before the move: it was none when [`group`] looked.
+pub fn starts_like_a_database(head: &[u8]) -> bool {
+    head.starts_with(SQLITE) || head.starts_with(REGF) || is_ese_head(head)
+}
 
 /// The most bytes that a `profiles.ini` is read for; Firefox's has a few hundred.
 const INI: usize = 256 * 1024;
 
 /// The profiles' folders that Firefox's `profiles.ini` in `root` names. `None`: a part of it can't
-/// be understood, or names a place that isn't on a drive of this PC.
+/// be understood, or names a network path (`\\server\...`). A `..` is resolved: a lock file whose path
+/// still had one could look missing, and so free.
 /// How Firefox reads it: toolkit/profile/nsToolkitProfileService.cpp.
 fn profile_folders(root: &Path, ini: &[u8]) -> Option<Vec<PathBuf>> {
     let text = std::str::from_utf8(ini).ok()?;
@@ -837,13 +858,31 @@ fn profile_folders(root: &Path, ini: &[u8]) -> Option<Vec<PathBuf>> {
             path.components().next(),
             Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_))
         );
-        folders.push(match relative? {
+        let path = match relative? {
             "1" if !path.has_root() && !on_a_drive => root.join(path),
             "0" if path.is_absolute() && on_a_drive => path,
             _ => return None,
-        });
+        };
+        folders.push(without_dots(&path)?);
     }
     Some(folders)
+}
+
+/// The same place without `.` and `..`, by its parts. `None`: it leads out of its drive.
+fn without_dots(path: &Path) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    return None;
+                }
+            }
+            part => out.push(part),
+        }
+    }
+    Some(out)
 }
 
 fn is_ese_head(head: &[u8]) -> bool {
@@ -852,6 +891,12 @@ fn is_ese_head(head: &[u8]) -> bool {
 
 fn folded_name(path: &Path) -> String {
     fold_path(Path::new(path.file_name().unwrap_or_default()))
+}
+
+/// Whether `name` is the folder of the large values of the database `main`.
+fn is_values_of(name: &str, main: &str) -> bool {
+    let stem = main.strip_suffix(".sqlite");
+    stem.is_some() && name.strip_suffix(".files") == stem
 }
 
 /// Firefox keeps the large values of `1.sqlite` in the folder `1.files` beside it.

@@ -15,6 +15,7 @@ use super::super::tests::{junction, scratch};
 use super::{Parts, Rules, Win32System};
 
 mod apps;
+mod browser_files;
 mod cancel;
 mod engine;
 mod helper;
