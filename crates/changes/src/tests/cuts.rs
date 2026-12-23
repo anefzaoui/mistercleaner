@@ -328,3 +328,12 @@ fn every_cut_of_a_loop_that_empties_files_is_told_right() {
     println!("emptied: {cuts} cuts");
     assert!(cuts > 50, "{cuts}");
 }
+
+#[test]
+fn every_cut_of_a_loop_over_keys_is_told_right() {
+    for power in [false, true] {
+        let cuts = walk(Kind::Keys, power);
+        println!("keys, power {power}: {cuts} cuts");
+        assert!(cuts > 50, "{cuts}");
+    }
+}
