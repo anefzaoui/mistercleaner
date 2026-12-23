@@ -213,6 +213,18 @@ fn log_caught(p: Panic) {
     );
 }
 
+/// A panic of the crash monitor's own: into its log, on the disk before the process can end. Its
+/// standard error is the null device, so nothing else would say why it went.
+fn log_monitor_panic(p: Panic) {
+    tracing::error!(
+        "the crash monitor panicked: {} at {} ({})",
+        p.message,
+        p.location,
+        p.thread
+    );
+    mcl_crash::logs::flush(LOG_FOR_A_REPORT);
+}
+
 /// A panic for the report: logged, its log lines in the file, then its message and backtrace to
 /// the monitor and a dump of every thread, this one asking. Once per run.
 fn report_panic(p: Panic) {
@@ -435,6 +447,8 @@ pub enum Test {
     SpinThenCrash,
     /// The report window, shown at once from a made-up report (`report`): nothing crashes.
     Report,
+    /// The crash monitor itself panics as it starts (`monitor-panic`): its log says why.
+    MonitorPanic,
 }
 
 impl Test {
@@ -446,6 +460,7 @@ impl Test {
             "spin" => Test::Spin,
             "spin-crash" => Test::SpinThenCrash,
             "report" => Test::Report,
+            "monitor-panic" => Test::MonitorPanic,
             _ => return None,
         })
     }
@@ -476,7 +491,7 @@ const CRASH_AFTER_SPIN: u64 = 4_000;
 /// The crash test, once its time came (each frame's logic): the monitor connected and
 /// [`TEST_AFTER`] past the start. Until then the window asks for frames to come back.
 pub fn test_tick(ctx: &egui::Context) {
-    let Some(t) = test().filter(|t| *t != Test::Report) else {
+    let Some(t) = test().filter(|t| !matches!(t, Test::Report | Test::MonitorPanic)) else {
         return;
     };
     if TEST_DONE.load(Ordering::Acquire) {
@@ -515,7 +530,7 @@ pub fn test_tick(ctx: &egui::Context) {
             CRASH_AT.store(now_ms() + CRASH_AFTER_SPIN, Ordering::Release);
             ctx.request_repaint_after(Duration::from_millis(250));
         }
-        Test::Report => {}
+        Test::Report | Test::MonitorPanic => {}
     }
 }
 
@@ -553,6 +568,10 @@ pub fn monitor_main(args: &[String]) -> std::process::ExitCode {
         std::process::id(),
         m.parent
     );
+    std::panic::set_hook(hook(log_monitor_panic, log_caught));
+    if test() == Some(Test::MonitorPanic) {
+        panic!("crash test: the monitor panics on purpose");
+    }
     let symbols = symbol_stores(&m.data);
     let write = |dump: Option<&Path>, kind: Kind, notes: Notes| {
         let made = mcl_crash::report::make(dump, kind, notes, &m.data, &symbols);
@@ -769,6 +788,7 @@ mod tests {
         assert_eq!(Test::parse("spin"), Some(Test::Spin));
         assert_eq!(Test::parse("spin-crash"), Some(Test::SpinThenCrash));
         assert_eq!(Test::parse("report"), Some(Test::Report));
+        assert_eq!(Test::parse("monitor-panic"), Some(Test::MonitorPanic));
         assert_eq!(Test::parse("1"), None);
         assert_eq!(Test::parse(""), None);
     }
