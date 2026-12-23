@@ -109,3 +109,19 @@ fn a_preview_made_when_there_was_more_room_isnt_run() {
     assert_eq!(env.journal(), before);
     assert!(exists(&env, &file(3)) && exists(&env, &file(4)));
 }
+
+/// A clean put back leaves the journal at the next rewrite, without waiting for the end of the days
+/// its files would have been kept: its empty folder in the holding area doesn't hold it.
+#[test]
+fn a_clean_put_back_leaves_the_journal_at_once() {
+    let (env, mut engine) = three_fit(2);
+    for n in [1, 2] {
+        let batch = run(&mut engine, vec![clean(n)]).batch.expect("a batch");
+        let undo = engine.undo_batch(batch, UndoOptions::default());
+        assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    }
+    let before = env.journal().len();
+    assert!(engine.compact().expect("compacts") > 0);
+    assert!(env.journal().len() < before);
+    assert!(engine.batch(1).is_none());
+}
