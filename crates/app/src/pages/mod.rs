@@ -9,6 +9,7 @@ use crate::nav::{Page, Section};
 use crate::theme;
 
 mod custom;
+pub mod dialog;
 mod health;
 pub(crate) mod options;
 mod registry;
