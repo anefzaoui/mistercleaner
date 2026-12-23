@@ -1222,6 +1222,10 @@ pub fn show(
         }
         Some(keys::Do::Say) | None => {}
     }
+    // Tab goes on to what is after the page: its menu doesn't stay behind.
+    if ui.input(|i| i.key_pressed(Key::Tab)) {
+        v.menu = None;
+    }
     if ui.input(|i| i.key_pressed(Key::Escape)) {
         if v.menu.is_some() {
             v.menu = None;

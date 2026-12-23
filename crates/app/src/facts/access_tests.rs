@@ -783,6 +783,13 @@ fn the_menu_opens_and_works_with_the_keys() {
         assert_eq!(h.said(), "Copy page");
         h.press(Key::Escape);
         assert!(h.role(Role::Menu).is_empty());
+        // Tab leaves the page, and its menu goes too.
+        h.key(key, mods);
+        h.frame(vec![]);
+        assert_eq!(h.role(Role::Menu).len(), 1);
+        h.press(Key::Tab);
+        assert!(h.role(Role::Menu).is_empty());
+        assert!(!h.view_has_keys());
     }
 }
 
