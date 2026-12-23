@@ -138,15 +138,17 @@ settings (it uses the saved ones where it may read them, as above).
 **No file keeps the window waiting** (`win32/limit.rs`, #184). A program can hold an opportunistic
 lock on a file and never answer when Windows asks it to let go. Whoever opens, reads, writes or
 replaces that file then waits for ever, and no window would open. So the start's file steps
-(`instance.lock`, `ipc.json`, the log, the options and the person's, the note, the crash reports) run
-in `startup::within`: about five seconds for all of them together, after which whatever the step
+(the program's own file, `instance.lock`, `ipc.json`, the log, the options and the person's, the note,
+the crash reports) run in `startup::within`: about five seconds for all of them together, after which whatever the step
 waits for in Windows is cancelled (`CancelSynchronousIo`) and fails as any file step can. Each step
 still has a quarter of a second once that is used up, so one held file doesn't cost the others.
 Opening without waiting isn't enough: the read after it waits too. `mcl-ipc` gets the limit as a
 function (`set_file_limit`), so that only its file steps are in it, never its waits for another copy.
-The log names the steps cut short. What a file that couldn't be read means stays the same: options
+The hold on the program's own file (`win32/own.rs`) has the limit at each helper's start too; a file
+that stays held is a file not held. The log names the steps cut short. What a file that couldn't be read means stays the same: options
 are never taken for none, and nothing is saved over them in that run (the bar says so); without the
-list of reports already shown, none is offered. **A new file step before the window goes in `within`
+list of reports already shown, none is offered (one that can be read and not written: its reports are
+offered again at the next start). **A new file step before the window goes in `within`
 too.**
 
 ## One running copy
