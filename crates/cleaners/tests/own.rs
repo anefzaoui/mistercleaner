@@ -787,6 +787,20 @@ fn a_false_marker_keeps_only_the_names_of_a_copy() {
     );
 }
 
+/// A marker that is a link: the program follows it and runs as a portable copy, so it counts. (A
+/// junction here, as a link to a file needs a right to be made; both are reparse points.)
+#[test]
+fn a_marker_that_is_a_link_counts() {
+    let f = Fixture::new();
+    unpack(&f, r"Local\Temp\MC");
+    let marker = f.at(r"Local\Temp\MC\ours.portable");
+    fs::remove_file(&marker).unwrap();
+    let elsewhere = f.at("Elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    junction(&marker, &elsewhere);
+    assert_eq!(listed(&analyze_temp(&f, ALL_OF_TEMP)), [] as [PathBuf; 0]);
+}
+
 /// A copy that came after the list was made: what was listed of it stays.
 #[test]
 fn the_plan_leaves_out_a_copy_that_came_since() {
