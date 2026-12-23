@@ -47,8 +47,30 @@ Both turn off every hook. The deny rules in settings.json stay: no setting of yo
 - Claude Code asks whether you trust the folder before it runs any hook. `claude -p` doesn't ask: it
   runs them.
 - It needs Python 3.8 or later and, on Windows, Git Bash. Without Python the calls go ahead, and each
-  session says at its start that the guard is off. Without Git Bash, or if the guard fails, is
-  missing or can't start, the call shows an error and goes ahead. The deny rules hold in each case.
+  session says at its start that the guard is off. Without Git Bash, or if the guard is missing, can't
+  start or fails on every command, the call shows an error and goes ahead: a broken guard must not lock
+  you out of your tools. The deny rules hold in each case.
+- When it works but can't read one call, that call is refused.
+
+## Its limits
+
+A command past one of these is refused, and the refusal says how to write it instead (mostly: put the
+text or the script in a file). The largest real use is from 10,070 different commands that AI sessions
+ran in this project; none came near a limit.
+
+| Of one command | Limit | Largest real use |
+|---|---|---|
+| Length | 500,000 characters | 52,169 |
+| Commands inside commands, as in `$( $( ) )` | 40 levels | 6 |
+| Shells that start shells, as in `bash -c "bash -c ..."` | 5 levels | not measured |
+| Commands, each counted at every level it stands in | 100,000 | 149 |
+| Here-documents and here-strings, counted the same way | 100,000 | 10 |
+| Characters in those texts and in nested commands | 20,000,000 | 104,024 |
+| Turns of the guard's own loops | 1,000,000 | 4,263 |
+| Time | 8 seconds | 2.7 seconds |
+
+If something still holds it up, it ends itself after 12 seconds, as a refusal. The hook's own limit is 15
+seconds, and Claude Code lets a call go ahead after that.
 
 ## What it doesn't do
 
@@ -58,6 +80,9 @@ Both turn off every hook. The deny rules in settings.json stay: no setting of yo
   command that writes or reads a file gets past it: `git apply` and `patch` change a protected file
   unseen. `git worktree remove --force` is allowed, though
   it can drop uncommitted work. The branch rules, CI and the review are for the rest.
+- It reads shell text by its own rules, which are not the shell's in a few rare places. It misses a
+  command glued to the end of a backtick substitution (`` `date`git stash ``), `case x in a)` inside a
+  quoted `$(...)`, and PowerShell's backtick right before a parameter's name.
 - A call counts as the main session's when Claude Code sends no `agent_id` with it. A second session
   that an agent starts is a main session, and Claude Code before 2.1.69 never sends the field, so
   there a subagent counts as one too.

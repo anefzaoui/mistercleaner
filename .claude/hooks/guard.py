@@ -64,6 +64,8 @@ Exit codes: 0 allowed, 2 refused (the reason is on stderr), 1 the guard itself f
 """
 import argparse
 import base64
+import contextlib
+import faulthandler
 import fnmatch
 import functools
 import json
@@ -71,6 +73,7 @@ import os
 import posixpath
 import re
 import sys
+import threading
 import time
 
 HOME = os.path.expanduser("~")
@@ -78,6 +81,17 @@ WINDOWS = os.name == "nt"  # the tests judge as the other system by changing thi
 # Seconds one command may take to judge. Past the hook's own time limit (settings.json, 15 s) Claude
 # Code lets the call go ahead, so the guard refuses before that.
 BUDGET = 8
+HARD_STOP = 12  # seconds until the guard ends itself: a system call may hang where no clock is looked at
+
+# How much one command may ask of the guard: far above what work needs (README.md, "Its limits"), and
+# low enough that no command takes the machine's memory, however it is nested.
+LENGTH = 500_000  # characters
+NESTING = 40  # commands inside commands: $( ... $( ... ) ... )
+STARTED = 5  # shells that start shells: bash -c "bash -c ..."
+STEPS = 1_000_000  # turns of the guard's own loops
+COMMANDS = 100_000  # counted again at each level they stand in, as the next two are
+TEXTS = 100_000  # here-documents and here-strings
+READ = 20_000_000  # characters of nested commands and of those texts
 
 DEFAULT_PROTECTED = [
     "tests/acceptance/**", "scripts/check.sh", ".claude/hooks/**", ".claude/settings*.json",
@@ -188,6 +202,7 @@ def norm(path, cwd):
     if not is_absolute(p):
         base = norm(cwd, None) if cwd else os.getcwd()
         p = base + "/" + p
+    Clock.check()
     windows = WINDOWS or bool(re.match(r"^([A-Za-z]:|\\\\|//[?.]/)", p))
     p = re.sub(r"^//[?.]/(UNC/)?", lambda m: "//" if m.group(1) else "", p.replace("\\", "/"), flags=re.I)
     m = re.match(r"^/([A-Za-z])(/.*)?$", p)  # Git Bash's /c/... form
@@ -358,17 +373,75 @@ class Command:
         self.raw_argv = self.argv  # before wrappers and assignments are taken off
         self.piped = None  # the command whose output this one reads
         self.computed = False  # xargs or find -exec: its files are a computed list
+        self.level = Clock.depth  # how many commands it stands in
+        self.held = set()
+
+    def hold(self, body):
+        """Adds a text it is given, or that a command inside it is given, once: those commands hold
+        the texts of all the commands inside them, so adding each again would double them per level."""
+        Clock.step()
+        if body not in self.held:
+            Clock.add_text(body)
+            self.held.add(body)
+            self.bodies.append(body)
 
 
 class Clock:
-    """When the time for one command is up."""
+    """What judging one command has cost so far. Past a limit the command is refused."""
     end = None
+    steps = commands = texts = read = depth = 0
+
+    @classmethod
+    def start(cls, end):
+        cls.end = end
+        cls.steps = cls.commands = cls.texts = cls.read = cls.depth = 0
 
     @classmethod
     def check(cls):
         if cls.end is not None and time.monotonic() > cls.end:
             raise Refusal("too-long", "this command is too long or too nested to judge in time.",
                           "write the data or the script to a file, or split the command.")
+
+    @classmethod
+    def step(cls):
+        """One turn of a loop. Every loop over a command's text or its commands counts its turns."""
+        cls.steps += 1
+        if not cls.steps % 256:
+            cls.check()
+            cls.limit(cls.steps, STEPS, "it takes too many steps to read", "split the command, or write a script file.")
+
+    @classmethod
+    def limit(cls, value, most, what, instead):
+        if cls.end is not None and value > most:
+            raise Refusal("too-long", f"{what} (the guard's limit is {most:,}).", instead)
+
+    @classmethod
+    def enter(cls, text):
+        """A text, or one inside it, is about to be read."""
+        cls.check()
+        cls.depth += 1
+        cls.limit(cls.depth, NESTING, "commands stand inside commands too many levels deep",
+                  "keep an inner command's answer in a variable, or write a script file.")
+        cls.add_read(len(text))
+
+    @classmethod
+    def add_read(cls, size):
+        cls.read += size
+        cls.limit(cls.read, READ, "its nested commands and texts hold too many characters",
+                  "write the text to a file, and name the file in the command.")
+
+    @classmethod
+    def add_commands(cls, count):
+        cls.commands += count
+        cls.limit(cls.commands, COMMANDS, "it holds too many commands or files",
+                  "split the command, or write a script file.")
+
+    @classmethod
+    def add_text(cls, text):
+        cls.texts += 1
+        cls.limit(cls.texts, TEXTS, "it holds too many here-documents or here-strings",
+                  "write the texts to files, or split the command.")
+        cls.add_read(len(text))
 
 
 PLAIN = re.compile(r"[\w./:,=+%^~!*?\[\]-]*")  # characters with no meaning of their own in a word
@@ -378,7 +451,7 @@ HERE_STRING = re.compile(r"@['\"][ \t]*\r?\n")
 HEREDOC = re.compile(r"<<(-?)[ \t]*(\\|(['\"]))?((?(3)[^\r\n'\"]+|[^\s\d;&|()<>'\"\\`$][^\s;&|()<>'\"\\`$]*))(?(3)\3)")
 REDIRECT = re.compile(r"&?>[>|]?")
 STREAM = re.compile(r"&(\d+|-)")
-CALLED = re.compile(r"(?:[ \t]|`\r?\n|<#.*?#>)*\??\.", re.S)  # after a script block: { ... }.Invoke()
+CALLED = re.compile(r"(?:[ \t]|`\r?\n|<#(?:(?!#>).)*#>)*\??\.", re.S)  # after a script block: { ... }.Invoke()
 GLUED = re.compile(r"[^\s;&|(){}<]<?#")  # a # right after a word
 ENDS = re.compile(r"[ \t]*($|[\r\n;)}#])")
 
@@ -398,12 +471,14 @@ def quote_end(text, i, ps, glued=False):
     if ch == "'":
         j = text.find("'", i + 1)
         while ps and j >= 0 and text.startswith("''", j):
+            Clock.step()
             j = text.find("'", j + 2)
         return j + 1 or -1
     if ch == "$":
         i, ch = i + 1, "'"
     i += 1
     while i < n:
+        Clock.step()
         if ch == '"':
             m = QUOTED.match(text, i)
             i = m.end() if m else i
@@ -433,6 +508,7 @@ def variable_end(text, i, ps, glued=False):
     if ps:
         return text.find("}", i) + 1 or -1
     while i < len(text):
+        Clock.step()
         ch = text[i]
         if ch == "}":
             return i + 1
@@ -477,19 +553,22 @@ def begins_comment(text, i, ps, start, glued):
 
 def heredoc_body(text, i, end, tabs, nested=False):
     """The here-document whose text begins at `i`, the index after it, and whether its last line is
-    there; without one, what looked like a here-document may be (( x << y )). `nested`: it stands in
-    $(...), where Bash also takes a line that begins with the marker and holds a ) for the last one,
-    and runs what follows the marker."""
-    body = []
+    there; without one, what looked like a here-document may be (( x << y )). That line is the marker
+    and nothing else, no space either. `nested`: it stands in $(...), where Bash also takes a line
+    that begins with the marker and holds a ) after it, and runs what follows the marker."""
+    body, crlf = [], text[i - 2:i] == "\r\n"
     while i < len(text):
+        Clock.step()
         j = text.find("\n", i)
         j = len(text) if j < 0 else j
-        begin, line, i = i, text[i:j].rstrip("\r"), j + 1
+        begin, line, i = i, text[i:j], j + 1
+        if crlf and line.endswith("\r"):
+            line = line[:-1]
         bare_line = line.lstrip("\t") if tabs else line
-        if nested and bare_line.startswith(end) and (")" in line or j == len(text)):
-            return "\n".join(body), begin + len(line) - len(bare_line) + len(end), True
-        if bare_line.strip(" ") == end:
+        if bare_line == end:
             return "\n".join(body), min(i, len(text)), True
+        if nested and bare_line.startswith(end) and (")" in bare_line[len(end):] or j == len(text)):
+            return "\n".join(body), begin + len(line) - len(bare_line) + len(end), True
         body.append(line)
     return "\n".join(body), len(text), False
 
@@ -503,11 +582,9 @@ def escapes(text, i, ps, drive):
 
 def closing(text, i, opener, closer, ps, glued=False):
     """The bracket that closes the one before `i`."""
-    depth, heredocs, start, steps = 1, [], i, 0  # start: where the word being read begins
+    depth, heredocs, start = 1, [], i  # start: where the word being read begins
     while i < len(text):
-        steps += 1
-        if steps % 256 == 1:
-            Clock.check()
+        Clock.step()
         j = PLAIN.match(text, i).end()
         if j > i:
             i = j
@@ -560,6 +637,7 @@ def bare(text):
     """A PowerShell text without its comments, and without what stands in its strings (a word stays)."""
     out, i = [], 0
     while i < len(text):
+        Clock.step()
         j = PLAIN.match(text, i).end()
         if j > i:
             out.append(text[i:j])
@@ -596,6 +674,7 @@ def runs_elsewhere(argv, text):
     if set(argv) & REMOTE_PARAMS:
         return True
     for name in (a[1:] for a in argv if re.match(r"^@\w+$", a)):
+        Clock.check()
         tables = re.findall(rf"\${name}\s*=\s*@\{{([^{{}}]*)\}}", bare(text), re.I)
         if len(tables) == 1 and mentions(text, name) == 1 and REMOTE_KEY.search(tables[0]) and \
                 re.search(rf"[$@]{name}\b", text, re.I).group()[0] == "$":
@@ -624,6 +703,7 @@ def parse(text, ps=None, whole=True, glued=False, nested=False):
     all the text, so every use of a variable is in sight. `glued`: in PowerShell a # right after a
     word begins a comment ($x = 1#...) or doesn't (echo a#...); this says which way to read it.
     `nested`: the text stands in $(...)."""
+    Clock.enter(text)
     out, cur, word = [], Command(), None  # word: the parts of the word being read
     want = None  # the next word is a redirection's: "write", "read" or, after <<<, "text"
     heredocs, i, n = [], 0, len(text)
@@ -633,7 +713,8 @@ def parse(text, ps=None, whole=True, glued=False, nested=False):
         nonlocal word, want
         if word is None:
             return
-        {"write": cur.writes, "read": cur.reads, "text": cur.bodies, None: cur.argv}[want].append("".join(word))
+        {"write": cur.writes.append, "read": cur.reads.append, "text": cur.hold,
+         None: cur.argv.append}[want]("".join(word))
         word, want = None, None
 
     def end_command(pipe=False):
@@ -643,6 +724,7 @@ def parse(text, ps=None, whole=True, glued=False, nested=False):
         done = cur
         cur.raw_argv = cur.argv
         if cur.argv or cur.writes or cur.reads:
+            Clock.add_commands(1)
             out.append(cur)
         elif pipe and out:
             done = out[-1]  # (...) | cmd and { ... } | cmd
@@ -658,16 +740,17 @@ def parse(text, ps=None, whole=True, glued=False, nested=False):
 
     def sub(inner, nested=nested):
         found = parse(inner, ps, False, glued, nested)
-        for c in found:
-            out.append(c)
-            cur.bodies.extend(c.bodies)
+        Clock.add_commands(len(found))
+        out.extend(found)
+        for body in (b for c in found for b in c.bodies):
+            cur.hold(body)
         return found
 
     def started_in(body):
         """The commands that $(...) and `...` start in a here-document or here-string; the rest is text."""
         k = 0
         while k < len(body):
-            Clock.check()
+            Clock.step()
             m = PLAIN_TEXT.match(body, k)
             if m:
                 k = m.end()
@@ -689,11 +772,9 @@ def parse(text, ps=None, whole=True, glued=False, nested=False):
         in sight, that is all the rest."""
         return text[start:end - 1 if end >= 0 else n], end if end >= 0 else n
 
-    steps = start = 0  # start: where the word being read begins
+    start = 0  # start: where the word being read begins
     while i < n:
-        steps += 1
-        if steps % 256 == 1:
-            Clock.check()
+        Clock.step()
         start = i if word is None else start
         j = PLAIN.match(text, i).end()
         if j > i:
@@ -704,7 +785,7 @@ def parse(text, ps=None, whole=True, glued=False, nested=False):
         if ps is not False and ch == "@" and nxt in ("'", '"') and HERE_STRING.match(text, i):
             end = here_string_end(text, i)  # a PowerShell here-string
             body = text[i + 2:end - 3 if end >= 0 else n]
-            cur.bodies.append(body)
+            cur.hold(body)
             if nxt == '"' and end >= 0:
                 started_in(body)
             add(body.strip("\r\n"))
@@ -713,7 +794,8 @@ def parse(text, ps=None, whole=True, glued=False, nested=False):
             i = end if end >= 0 else n
         elif ps and ch == "@" and nxt == "(":  # @('a', 'b'): one argument, a list
             inner, i = inside(i + 2, closing(text, i + 2, "(", ")", ps, glued))
-            add(",".join(a.strip(",") for c in sub(inner) for a in c.argv))
+            # Only its own words: a list in it is one of them already.
+            add(",".join(a.strip(",") for c in sub(inner) if c.level == Clock.depth + 1 for a in c.argv))
         elif ch in "'\"" and quote_end(text, i, ps, glued) < 0:  # nothing ends it: it may hide commands
             add(text[i + 1:])
             sub(text[i + 1:])
@@ -732,6 +814,7 @@ def parse(text, ps=None, whole=True, glued=False, nested=False):
             end = quote_end(text, i, ps, glued) - 1
             i += 1
             while i < end:
+                Clock.step()
                 m = QUOTED.match(text, i, end)
                 if m:
                     add(m.group(0))
@@ -785,7 +868,7 @@ def parse(text, ps=None, whole=True, glued=False, nested=False):
             i += 1
             for end, tabs, quoted, owner in heredocs:
                 body, i, ended = heredoc_body(text, i, end, tabs, nested)
-                owner.bodies.append(body)
+                owner.hold(body)
                 if not ended:
                     sub(body)
                 if not quoted:
@@ -857,6 +940,7 @@ def parse(text, ps=None, whole=True, glued=False, nested=False):
             add(ch)
             i += 1
     end_command()
+    Clock.depth -= 1
     return out
 
 
@@ -890,6 +974,7 @@ def after_options(args, valued):
 def unwrap(argv):
     """The command itself, without keywords, assignments and wrappers in front (sudo, timeout 300)."""
     while argv:
+        Clock.step()
         name = base(argv[0])
         if argv[0].lower() in KEYWORDS and name != "time" and len(argv) > 1:
             argv = argv[1:]
@@ -962,7 +1047,7 @@ def expand(c, ps, depth=0):
     Clock.check()
     raw, c.argv = c.argv, unwrap(c.argv)
     yield c
-    if depth >= 5 or not c.argv:
+    if not c.argv:
         return
     name, args = base(c.argv[0]), c.argv[1:]
     texts, inner_ps, starts = [], ps, []
@@ -986,6 +1071,9 @@ def expand(c, ps, depth=0):
                 starts.append(inner)
     elif name in ("start-process", "saps", "start"):
         starts = started(args)
+    if texts or starts:
+        Clock.limit(depth + 1, STARTED, "commands start commands too many levels deep",
+                    "write the inner command to a script file.")
     for t in texts:
         yield from simple_commands(t, inner_ps, depth + 1)
     for inner in starts:
@@ -1188,16 +1276,19 @@ def lists_process_args(name, low, whole, ps):
 def check_command(text, cfg, cwd=None, ps=None, end=None):
     """Raise Refusal for the first broken rule in a shell command line."""
     allow = set(cfg["allow"])
-    Clock.end = end or time.monotonic() + BUDGET
+    Clock.start(end or time.monotonic() + BUDGET)
     try:
+        Clock.limit(len(text), LENGTH, f"this command is {len(text):,} characters long",
+                    "write the data or the script to a file, and name the file in the command.")
         judge_commands(text, cfg, cwd, ps, allow)
     except Refusal as r:
         if ps is not False and MAYBE_REMOTE.search(text):
             r.instead += (" If it is in a block for another machine, write the machine and the block in the "
                           "call: Invoke-Command -VMName <vm> -ScriptBlock { ... }")
         raise
-    except RecursionError:
-        raise Refusal("too-long", "this command is too nested to judge.", "write it to a script file.") from None
+    except (RecursionError, MemoryError):
+        raise Refusal("too-long", "this command is too nested or too big to judge.",
+                      "write it to a script file.") from None
     finally:
         Clock.end = None
 
@@ -1209,7 +1300,7 @@ def judge_commands(text, cfg, cwd, ps, allow):
 
     commands = list(simple_commands(text, ps))
     whole = " ".join(a for c in commands for a in c.argv).lower()
-    bodies = "\n".join(b for c in commands for b in c.bodies)
+    bodies = "\n".join(dict.fromkeys(b for c in commands for b in c.bodies))
     helpers = {c.raw_argv[0][1:].lower() for c in commands
                if len(c.raw_argv) > 2 and c.raw_argv[0].startswith("$") and c.raw_argv[1] == "="
                and any(re.search(r"\.(exe|cmd|bat|ps1)$", a, re.I) for a in c.raw_argv[2:])} & PS_ALIASES
@@ -1322,8 +1413,8 @@ def judge_commands(text, cfg, cwd, ps, allow):
                     refuse("secret-read", "that file holds secrets, and its content would land in "
                            "the transcript.", "use the helper or variable your brief names.")
 
-        for d, whole in destinations(c, name, args, low, ps, cwd):
-            check_dest(d, cfg, cwd, allow, whole)
+        for d, folder in destinations(c, name, args, low, ps, cwd):
+            check_dest(d, cfg, cwd, allow, folder)
 
 
 def check_git(args, bodies, cfg, cwd, allow, refuse):
@@ -1442,9 +1533,11 @@ def destinations(c, name, args, low, ps, cwd):
     free = [p for param, p in files if not param]
     if name in ("cp", "mv", "copy", "move", "copy-item", "move-item", "cpi", "mi", "install", "ln"):
         dest = [p for param, p in files if param == "-destination"] or (free[-1:] if len(files) > 1 else [])
-        sources = [p for _, p in files if p not in dest]
+        there = set(dest)
+        sources = [p for _, p in files if p not in there]
         moves = name in ("mv", "move", "move-item", "mi")
         folders = any(re.match(r"^(-[a-z]*r[a-z]*|-a|--recursive|--archive)$", a) for a in low)
+        Clock.add_commands(len(dest) * len(sources))
         into = [(d.rstrip("\\/") + "/" + re.split(r"[\\/]", s.rstrip("\\/"))[-1], moves or folders)
                 for d in dest for s in sources if s.rstrip("\\/")]
         return [(d, (folders or moves) and spills(d, sources, args, cwd)) for d in dest] + into + ([(s, True) for s in sources] if moves else [])
@@ -1549,6 +1642,45 @@ def check_tool_call(call, cfg):
                       "report the pull request and its full head SHA to the coordinator.")
 
 
+def judge_call(call, cfg):
+    """check_tool_call(). When the guard fails on this call but not on a plain one, the call's own
+    shape is the reason, and it is refused. When it fails on both, the guard is broken: that must not
+    lock a session out of its tools, so the error is shown and the call goes ahead."""
+    try:
+        return check_tool_call(call, cfg)
+    except Refusal:
+        raise
+    except Exception as e:  # noqa: BLE001 - whatever it is, the call was not judged
+        error = type(e).__name__
+    with contextlib.suppress(Refusal):
+        check_tool_call({**call, "tool_input": {"command": "echo a", "file_path": "a.txt"}}, cfg)
+    raise Refusal("unjudged", f"the guard could not read this call ({error}).",
+                  "write it in a plainer form, or put it in a script file.")
+
+
+@contextlib.contextmanager
+def hard_stop(code):
+    """Ends the process in HARD_STOP seconds, as a refusal, also while a system call hangs. Past the
+    hook's own time limit the call would go ahead. Should Python itself be stuck in one step, no thread
+    runs: faulthandler then ends it, as a failure."""
+    said = Refusal("too-long", "this call took too long to judge.",
+                   "write the data or the script to a file, or split the command.").text().encode() + b"\n"
+
+    def stop():
+        os.write(2, said)
+        os._exit(code)
+    timer = threading.Timer(HARD_STOP, stop)
+    timer.daemon = True
+    timer.start()
+    with contextlib.suppress(Exception):  # an error stream that is no file
+        faulthandler.dump_traceback_later(HARD_STOP + 1, exit=True)
+    try:
+        yield
+    finally:
+        timer.cancel()
+        faulthandler.cancel_dump_traceback_later()
+
+
 def hook_answer(cfg):
     """What the hook prints for a call it lets through: a question, a note, or nothing."""
     out = {}
@@ -1583,7 +1715,8 @@ def main(argv=None):
         elif a.hook:
             call = json.loads(sys.stdin.buffer.read().decode("utf-8") if hasattr(sys.stdin, "buffer")
                               else sys.stdin.read())
-            check_tool_call(call, cfg)
+            with hard_stop(a.refusal_code):
+                judge_call(call, cfg)
             answer = hook_answer(cfg)
             if answer:
                 print(answer)

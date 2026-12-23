@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -503,6 +504,62 @@ class Docs(unittest.TestCase):
                     self.assertIsNone(judge(tool, command))
 
 
+def capped(argv, data="", megabytes=1024, seconds=10, env=None):
+    """Runs a program in a child that may take only so much memory and time: (exit code or None when
+    its time was up, its error output). Odd input is judged here, never in the tests' own process:
+    a guard that runs away took a whole PC's memory once."""
+    data = data.encode("utf-8")
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class Basic(ctypes.Structure):
+            _fields_ = [("times", ctypes.c_int64 * 2), ("flags", wintypes.DWORD), ("sets", ctypes.c_size_t * 2),
+                        ("active", wintypes.DWORD), ("affinity", ctypes.c_size_t), ("classes", wintypes.DWORD * 2)]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [("basic", Basic), ("io", ctypes.c_uint64 * 6), ("process", ctypes.c_size_t),
+                        ("job", ctypes.c_size_t), ("peaks", ctypes.c_size_t * 2)]
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateJobObjectW.restype = wintypes.HANDLE
+        job = wintypes.HANDLE(kernel.CreateJobObjectW(None, None))
+        limit = Extended()
+        limit.basic.flags = 0x100 | 0x200 | 0x2000  # memory of each process, of all, and all end with the job
+        limit.process = limit.job = megabytes << 20
+        run = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                               env=env, creationflags=subprocess.CREATE_NO_WINDOW)
+        if not (kernel.SetInformationJobObject(job, 9, ctypes.byref(limit), ctypes.sizeof(limit)) and
+                kernel.AssignProcessToJobObject(job, wintypes.HANDLE(int(run._handle)))):
+            run.kill()  # it has read nothing yet
+            raise OSError("no limit could be set")
+    else:
+        import resource
+        size = megabytes << 20
+        run = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                               env=env, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (size, size)))
+        kernel = job = None
+    try:
+        err = run.communicate(data, timeout=seconds)[1]
+        return run.returncode, err.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        run.kill()
+        run.communicate()
+        return None, ""
+    finally:
+        if job:
+            kernel.CloseHandle(job)
+
+
+def judge_capped(tool, command, **limits):
+    """The id of the rule that refuses it, None when it passes, or what went wrong."""
+    call = {"session_id": "s", "agent_id": "a", "cwd": PROJECT, "tool_name": tool, "tool_input": {"command": command}}
+    code, err = capped([sys.executable, "-I", SCRIPT, "--hook"], json.dumps(call),
+                       env=dict(os.environ, CLAUDE_PROJECT_DIR=str(REPO)), **limits)
+    refused = re.match(r"guard \[([\w-]+)\]", err)
+    return refused.group(1) if code == 2 and refused else None if code == 0 else f"exit {code}: {err[-200:]}"
+
+
 class Size(unittest.TestCase):
     """Past the hook's time limit a call goes ahead, so a long command must be judged, or refused."""
 
@@ -519,7 +576,127 @@ class Size(unittest.TestCase):
                 self.assertLess(time.process_time() - started, 8)
 
     def test_a_deeply_nested_command_is_refused(self):
-        self.assertEqual(judge("Bash", "echo " + "$(" * 5000 + "git stash" + ")" * 5000), "too-long")
+        self.assertEqual(judge_capped("Bash", "echo " + "$(" * 5000 + "git stash" + ")" * 5000), "too-long")
+
+    # What each kind of nesting opens with, holds in the middle, and closes with.
+    NESTED = [
+        ("Bash", "echo ", "$(", "cat <<<a", ")"), ("Bash", "echo ", "$(cat <<'E'\na\nE\n", "date", ")"),
+        ("Bash", "echo ", '"$(', "cat <<<a", ')"'), ("Bash", "echo ", "<(", "cat <<<a", ")"),
+        ("Bash", "cat <<EOF\n", "$(", "cat <<<a", ")", "\nEOF"), ("Bash", "echo ", "${x:-", "$(cat <<<a)", "}"),
+        ("Bash", "cat <<E\n", "$(cat <<E\n", "a", ")"), ("Bash", "echo ", "`", "cat <<<a", "`"),
+        ("Bash", "", "( ", "cat <<<a", " )"), ("Bash", "", "{ ", "cat <<<a;", " }"),
+        ("Bash", "", "bash -c ", "'cat <<<a'", ""), ("Bash", "", "eval ", "cat <<<a", ""),
+        ("PowerShell", "echo ", "$(", "@'\na\n'@\n", ")"), ("PowerShell", "echo ", "$(echo @'\na\n'@\n", "1", ")"),
+        ("PowerShell", "echo ", '"$(', "echo @'\na\n'@\n", ')"'), ("PowerShell", "echo ", "@(", "'a', 'b'", ")"),
+        ("PowerShell", "echo ", '@"\n$(', "echo @'\na\n'@\n", ')\n"@'), ("PowerShell", "", "& { ", "echo a", " }"),
+        ("PowerShell", "", "icm -VMName v -Credential (", "echo @'\na\n'@\n", ") { a }"),
+        ("PowerShell", "$x = 1#a\necho ", "$(", "@'\na\n'@\n", ")"), ("PowerShell", "", "$b = { ", "icm -VMName v $b", " }"),
+        ("PowerShell", "", "iex ", "'echo a'", ""), ("PowerShell", "icm -VMName v { a } ", "<##>", "", ""),
+    ]
+
+    def check_all(self, cases, expected, **limits):
+        with ThreadPoolExecutor(3) as pool:
+            for case, got in zip(cases, pool.map(lambda c: judge_capped(*c[1:], **limits), cases)):
+                with self.subTest(case=case[0]):
+                    self.assertIn(got, expected)
+
+    def test_no_nesting_takes_the_memory_or_the_time(self):
+        # A here-document's text was kept twice for each level it stood in: 28 levels, 232 characters,
+        # took over a gigabyte. The guard then failed, and what followed ran unjudged.
+        cases = [((tool, opens, levels), tool,
+                  before + opens * levels + middle + closes * levels + "".join(after) + "\ngit stash")
+                 for tool, before, opens, middle, closes, *after in self.NESTED for levels in (20, 30, 60, 3000)]
+        self.check_all(cases, ("stash", "too-long"), megabytes=256)
+
+    def test_ordinary_nesting_is_judged(self):
+        for tool, before, opens, middle, closes, *after in self.NESTED:
+            if closes:
+                command = before + opens * 5 + middle + closes * 5 + "".join(after)
+                with self.subTest(tool=tool, opens=opens):
+                    self.assertIsNone(judge_capped(tool, command))
+        self.assertIsNone(judge_capped("Bash", "echo " + "$(" * 30 + "date" + ")" * 30))
+
+    def test_a_wide_command_takes_neither(self):
+        cases = (
+            ("Bash", "echo " + "$(cat <<<a) " * 20000, "stash"),
+            ("Bash", "echo " + "$(" * 15 + "cat <<<a; " * 2000 + ")" * 15, "stash"),
+            ("Bash", "echo " + "$(" * 15 + "cat <<'E'\n" + "x" * 300000 + "\nE\n" + ")" * 15, "stash"),
+            ("Bash", "echo " + "x " * 1500000, "too-long"),
+            ("Bash", "rm " + " ".join(f"E:/a/{i}" for i in range(5000)), "stash"),
+            ("Bash", "A=b " * 100000 + "echo", "stash too-long"),
+            ("Bash", "a&" * 200000, "stash too-long"),
+            ("PowerShell", "copy " + "a," * 50000 + "a -Destination " + "b," * 50000 + "b", "too-long"),
+            ("PowerShell", "{" * 20000, "too-long"))
+        for expected in {c[2] for c in cases}:
+            self.check_all([(c[1][:30], c[0], c[1] + "\ngit stash") for c in cases if c[2] == expected],
+                           expected.split(), megabytes=512)
+
+    def test_each_limit_says_what_to_write_instead(self):
+        for name, small, command in (
+                ("LENGTH", 20, "echo aaaaaaaaaaaaaaaaaaaaaa"), ("NESTING", 2, "echo $(echo $(echo $(date)))"),
+                ("STEPS", 100, "echo a; " * 200), ("COMMANDS", 5, "echo a; " * 9), ("TEXTS", 3, "cat <<<a; cat <<<b; " * 3),
+                ("READ", 50, "echo $(cat <<<aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)")):
+            with self.subTest(limit=name), mock.patch.object(guard, name, small, create=True):
+                with self.assertRaises(guard.Refusal) as refused:
+                    guard.check_command(command, config(), PROJECT, False)
+                self.assertEqual(refused.exception.rule, "too-long")
+                self.assertRegex(refused.exception.instead, "file|split|variable")
+                self.assertLess(len(refused.exception.text()), 300)
+
+    def test_a_written_file_does_not_hide_what_follows(self):
+        # The copy's own answer once took the place of the command's text, and the guard failed.
+        after = "Copy-Item C:/code/a.txt C:/code/b.txt; "
+        for command, expected in (("Get-Process | Select-Object Id", None),
+                                  ("Get-CimInstance Win32_Process | Select-Object CommandLine", "process-args")):
+            with self.subTest(command=command):
+                self.assertEqual(judge("PowerShell", after + command), expected)
+
+    def test_what_the_guard_cannot_judge_is_refused(self):
+        call = {"session_id": "s", "cwd": PROJECT, "tool_name": "Bash", "tool_input": {"command": "echo odd"}}
+
+        def run(error, only_odd=True):
+            def judge_commands(text, *_):
+                if "odd" in text or not only_odd:
+                    raise error
+            out = io.StringIO()
+            stdin = mock.Mock(buffer=io.BytesIO(json.dumps(call).encode()))
+            with mock.patch.object(guard, "judge_commands", judge_commands), \
+                    mock.patch.object(guard.sys, "stdin", stdin), contextlib.redirect_stderr(out):
+                return guard.main(["--hook"]), out.getvalue()
+        for error in (MemoryError(), RecursionError(), IndexError("x"), ValueError("x")):
+            with self.subTest(error=error):
+                code, said = run(error)
+                self.assertEqual(code, 2, said)
+                self.assertIn("Instead:", said)
+        code, said = run(NameError("x"), only_odd=False)  # broken for every command: nobody is locked out
+        self.assertEqual(code, 1)
+        self.assertIn("did not block", said)
+
+    def test_the_guard_ends_by_itself_before_the_hooks_time(self):
+        settings = json.loads((REPO / ".claude/settings.json").read_text(encoding="utf-8"))
+        self.assertLessEqual(guard.HARD_STOP, settings["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] - 3)
+        for hang, expected in (("time.sleep(60)", 2), ("re.match('(a|a)*b', 'a' * 60)", 1)):  # the second can't be refused
+            code = ("import importlib.util, re, sys, time\n"
+                    f"spec = importlib.util.spec_from_file_location('guard', {SCRIPT!r})\n"
+                    "guard = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(guard)\n"
+                    f"guard.HARD_STOP = 1\nguard.check_tool_call = lambda *_: {hang}\nsys.exit(guard.main(['--hook']))")
+            with self.subTest(hang=hang):
+                ended, err = capped([sys.executable, "-I", "-c", code], "{}")
+                self.assertEqual(ended, expected, err)
+                self.assertIn("guard [too-long]" if expected == 2 else "Timeout", err)
+
+    def test_a_here_document_ends_at_its_own_marker_only(self):
+        for command in ("echo \"$(cat <<'E)'\nE) it's\nE)\n)\"; git stash; echo 'a'",
+                        "cat <<'EOF'\n EOF\ndon't\nEOF\ngit stash; echo 'a'",
+                        "cat > x.md <<'EOF'\n  cat <<'X'\n  EOF\nit's\nEOF\ngit stash\necho 'done'",
+                        "echo \"$(cat <<'EOF'\nEOF \ndon't\nEOF)\"; git stash; echo 'a'",
+                        "cat <<'EOF'\nEOF\r\ndon't\nEOF\ngit stash; echo 'a'",
+                        "cat <<'EOF'\r\nit's\r\nEOF\r\ngit stash; echo 'a'"):
+            with self.subTest(command=command):
+                self.assertEqual(judge_capped("Bash", command), "stash")
+        for command in ("cat <<'EOF'\n EOF\ngit stash\nEOF\n", "cat <<'EOF'\r\ngit stash\r\nEOF\r\n"):
+            with self.subTest(command=command):
+                self.assertIsNone(judge_capped("Bash", command))
 
     def test_a_command_that_takes_too_long_is_refused(self):
         clock = iter(range(0, 10**9, 5))  # five seconds pass at each look
