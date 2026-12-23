@@ -334,8 +334,10 @@ impl App {
             .rect_filled(content, 0.0, theme::get().content_bg);
         self.header(ui, o, full.width());
         self.sidebar(ui, o, full.height());
-        self.cleaning_news();
-        let (content, asked) = self.prefs.bar.show(ui, content);
+        self.cleaning_news(ui.ctx());
+        let (clean, busy) = (&self.state.clean, self.state.custom.analyzing());
+        let off = |act| clean.notice_waits(act, busy);
+        let (content, asked) = self.prefs.bar.show(ui, content, off);
         if let Some(asked) = asked {
             self.asked(asked);
             ui.ctx().request_repaint();
@@ -362,7 +364,11 @@ impl App {
     }
 
     /// What cleaning has for the bar.
-    fn cleaning_news(&mut self) {
+    fn cleaning_news(&mut self, ctx: &egui::Context) {
+        self.state.clean.wake_with(|| {
+            let ctx = ctx.clone();
+            std::sync::Arc::new(move || ctx.request_repaint())
+        });
         self.state.clean.hear();
         for n in self.state.clean.for_bar() {
             match n {

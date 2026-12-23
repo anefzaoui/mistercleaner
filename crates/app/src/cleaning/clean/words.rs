@@ -648,26 +648,40 @@ pub fn anyway(all: &[CutFile]) -> Vec<String> {
     ]
 }
 
+/// "30 of 88 files and 2 of 18 registry entries"
+fn back_of(back: Held, of: Held) -> String {
+    let part = |n, all| format!("{} of {all}", count_text(n));
+    let entries = part(back.registry, entries(of.registry));
+    match (of.files, of.registry) {
+        (n, 0) => part(back.files, files(n)),
+        (0, _) => entries,
+        (n, _) => format!("{} and {entries}", part(back.files, files(n))),
+    }
+}
+
 /// What the start found, for the bar above the page.
 pub fn found(f: Found) -> String {
     let said = match f.what {
-        Cutoff::Clean { files: 0, .. } => {
-            "The last clean was cut off (a crash or a power cut) before anything was cleaned."
-                .into()
-        }
-        Cutoff::Clean { files: n, .. } => format!(
-            "The last clean was cut off (a crash or a power cut). {} had been cleaned and can be \
-             undone; the rest wasn't touched.",
-            files(n)
+        Cutoff::Clean {
+            files: 0,
+            registry: 0,
+            ..
+        } => "A clean was cut off (a crash or a power cut) before anything was cleaned.".into(),
+        Cutoff::Clean {
+            files: n, registry, ..
+        } => format!(
+            "A clean was cut off (a crash or a power cut). {} had been cleaned, {} still kept and \
+             can be undone; the rest wasn't touched.",
+            amount(n, registry),
+            if n + registry == 1 { "is" } else { "are" }
         ),
         Cutoff::Undo { back, of, .. } => format!(
-            "An undo was cut off (a crash or a power cut). {} of {} are back.",
-            count_text(back.files),
-            files(of.files)
+            "An undo was cut off (a crash or a power cut). {} are back.",
+            back_of(back, of)
         ),
         Cutoff::Deletion(h) => format!(
             "Mister Cleaner finished the deletion you had confirmed: {}.",
-            files(h.files)
+            gone(h.files, h.registry)
         ),
         Cutoff::Damage => "The list of kept files was damaged, most likely by a power cut. Mister \
                            Cleaner changed nothing and deletes nothing. What can still be read of \
@@ -701,18 +715,27 @@ pub fn deleted(d: &Deleted) -> Vec<String> {
     out
 }
 
+/// "40 files and the backup of 18 registry entries"
+fn gone(n: u64, registry: u64) -> String {
+    match (n, registry) {
+        (n, 0) => files(n),
+        (0, r) => backup(r),
+        (n, r) => format!("{} and {}", files(n), backup(r)),
+    }
+}
+
 fn deleted_first(d: &Deleted) -> String {
     let failed = match d.left.iter().map(|(_, n)| n).sum() {
         0 => String::new(),
         1 => " 1 is still kept, and can be undone:".into(),
         n => format!(" {} are still kept, and can be undone:", count_text(n)),
     };
-    let what = match (d.files, d.registry) {
+    let what = gone(d.files, d.registry);
+    match (d.files, d.registry) {
         (0, 0) => return format!("Nothing was deleted.{failed}"),
-        (0, r) => return format!("Deleted: {}.{failed}", backup(r)),
-        (n, 0) => files(n),
-        (n, r) => format!("{} and {}", files(n), backup(r)),
-    };
+        (0, _) => return format!("Deleted: {what}.{failed}"),
+        _ => {}
+    }
     format!(
         "Deleted: {what}, about {} freed.{failed}",
         size_text(d.bytes)
@@ -1118,8 +1141,8 @@ mod tests {
         };
         assert_eq!(
             say(clean(212), 0),
-            "The last clean was cut off (a crash or a power cut). 212 files had been cleaned and \
-             can be undone; the rest wasn't touched."
+            "A clean was cut off (a crash or a power cut). 212 files had been cleaned, are still \
+             kept and can be undone; the rest wasn't touched."
         );
         assert!(!say(clean(0), 0).contains("undone"), "nothing to undo");
         assert!(

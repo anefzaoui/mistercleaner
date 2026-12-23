@@ -129,6 +129,11 @@ impl Custom {
         }
     }
 
+    /// Analyze runs, or waits for the applications.
+    pub fn analyzing(&self) -> bool {
+        matches!(self.run, Run::Running(_) | Run::Finding)
+    }
+
     /// Whether the installed applications are being looked for.
     pub fn finding_apps(&self) -> bool {
         self.detecting.is_some()

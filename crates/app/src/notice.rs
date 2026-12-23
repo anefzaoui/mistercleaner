@@ -84,12 +84,14 @@ pub enum Asked {
     Do(Act),
 }
 
+type For = (f32, f32, Option<&'static str>);
+
 /// The notices waiting; the first is shown.
 #[derive(Default)]
 pub struct Bar {
     waiting: VecDeque<Notice>,
-    /// The first one's lines, for a width and a scale: measured once, not at each frame.
-    lines: Option<(f32, f32, Vec<String>)>,
+    /// The first one's lines, for a width, a scale and a hint: measured once, not at each frame.
+    lines: Option<(For, Vec<String>)>,
 }
 
 impl Bar {
@@ -126,25 +128,28 @@ impl Bar {
     }
 
     /// Draws the first notice at the top of `content`; what is left for the page, and what was
-    /// asked.
-    pub fn show(&mut self, ui: &mut Ui, content: Rect) -> (Rect, Option<Asked>) {
+    /// asked. `off`: why a button can't be pressed now, said where its hint is; Close always can.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        content: Rect,
+        off: impl Fn(Act) -> Option<&'static str>,
+    ) -> (Rect, Option<Asked>) {
         let Some(n) = self.waiting.front() else {
             return (content, None);
         };
         let room = content.width() - 3.0 * PAD.0 - BUTTON.0;
-        let ppp = ui.ctx().pixels_per_point();
-        if self
-            .lines
-            .as_ref()
-            .is_none_or(|(w, p, _)| (*w, *p) != (room, ppp))
-        {
+        let off = n.act.and_then(off);
+        let hint = off.or(n.hint);
+        let shape = (room, ui.ctx().pixels_per_point(), hint);
+        if self.lines.as_ref().is_none_or(|(f, _)| *f != shape) {
             let width = |s: &str| text::width(ui, s, UI);
-            let hint = n.hint.map_or(vec![], |h| wrap(h, room, MOST_LINES, width));
+            let hint = hint.map_or(vec![], |h| wrap(h, room, MOST_LINES, width));
             let mut lines = wrap(&n.text, room, MOST_LINES - hint.len(), width);
             lines.extend(hint);
-            self.lines = Some((room, ppp, lines));
+            self.lines = Some((shape, lines));
         }
-        let lines = self.lines.as_ref().map_or(&[][..], |(_, _, l)| l);
+        let lines = self.lines.as_ref().map_or(&[][..], |(_, l)| l);
 
         let t = theme::get();
         let buttons = 2.0 * BUTTON.1 + GAP;
@@ -160,7 +165,7 @@ impl Bar {
         // One text for a screen reader, said when it appears.
         let cell = Rect::from_min_size(top_left, vec2(room, LINE * lines.len() as f32));
         let label = ui.interact(cell, Id::unique("mcl-notice"), Sense::hover());
-        let whole = [n.text.as_str(), n.hint.unwrap_or_default()].join(" ");
+        let whole = [n.text.as_str(), hint.unwrap_or_default()].join(" ");
         label.widget_info(|| WidgetInfo::labeled(accesskit::Role::Label, true, whole.trim()));
         ui.ctx().accesskit_node_builder(label.id, |node| {
             node.set_live(accesskit::Live::Polite);
@@ -172,12 +177,12 @@ impl Bar {
             vec2(BUTTON.0, BUTTON.1),
         );
         if let Some(act) = n.act {
-            if button(ui, at, act.label(), true) {
+            if button(ui, at, act.label(), true, off.is_none()) {
                 asked = Some(Asked::Do(act));
             }
             at = at.translate(vec2(0.0, BUTTON.1 + GAP));
         }
-        if button(ui, at, "Close", false) {
+        if button(ui, at, "Close", false, true) {
             asked = Some(Asked::Close(n.about));
         }
         (rest, asked)
@@ -218,13 +223,18 @@ fn wrap(text: &str, room: f32, most: usize, width: impl Fn(&str) -> f32) -> Vec<
         .collect()
 }
 
-/// A button of the bar: `primary` in the action colour. True when clicked, by the mouse or by
-/// Enter or Space on it.
-fn button(ui: &mut Ui, r: Rect, label: &'static str, primary: bool) -> bool {
+/// A button of the bar: `primary` in the action colour, grey when it isn't `on`. True when clicked,
+/// by the mouse or by Enter or Space on it.
+fn button(ui: &mut Ui, r: Rect, label: &'static str, primary: bool, on: bool) -> bool {
     let t = theme::get();
-    let resp = ui.interact(r, button_id(label), Sense::click());
-    resp.widget_info(|| WidgetInfo::labeled(accesskit::Role::Button, true, label));
+    let resp = ui.interact(
+        r,
+        button_id(label),
+        if on { Sense::click() } else { Sense::hover() },
+    );
+    resp.widget_info(|| WidgetInfo::labeled(accesskit::Role::Button, on, label));
     let (bg, fg, border, style) = match (primary, resp.hovered()) {
+        _ if !on => (t.action_off_bg, t.action_off_text, t.action_off_bg, UI_BOLD),
         (true, false) => (t.action, t.action_text, t.action, UI_BOLD),
         (true, true) => (t.action_hover, t.action_text, t.action_hover, UI_BOLD),
         (false, false) => (t.button_bg, t.text, t.button_border, UI),
@@ -236,7 +246,7 @@ fn button(ui: &mut Ui, r: Rect, label: &'static str, primary: bool) -> bool {
     if resp.has_focus() && crate::list::keyboard_in_use(ui.ctx()) {
         crate::list::focus_mark(ui, r.shrink(2.0), fg);
     }
-    resp.clicked()
+    on && resp.clicked()
 }
 
 /// A button's own id (its keyboard focus is kept by it).

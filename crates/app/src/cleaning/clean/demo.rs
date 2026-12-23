@@ -12,6 +12,7 @@ use super::{
     How, ItemCleaned, Kept, Looked, Moment, News, NotDeleted, Of, OpenProgram, Past, PastState,
     Planned, Progress, PutBack, Why,
 };
+use crate::cleaning::state::Wake;
 use crate::cleaning::task::Selected;
 
 /// The states it can be asked for.
@@ -207,6 +208,7 @@ pub struct Demo {
     pub late: bool,
     pub waiting: Vec<(u64, News)>,
     pub orders: Vec<Order>,
+    wake: Option<Wake>,
     /// The items of each look, by their names.
     pub looked: Vec<Vec<String>>,
     progress: Option<Progress>,
@@ -281,6 +283,7 @@ impl Demo {
             late: false,
             waiting: Vec::new(),
             orders: Vec::new(),
+            wake: None,
             looked: Vec::new(),
             progress: None,
             past,
@@ -374,6 +377,13 @@ impl Demo {
             self.waiting.push((order, news));
         } else {
             self.news.push_back((order, news));
+            self.call();
+        }
+    }
+
+    fn call(&self) {
+        if let Some(wake) = &self.wake {
+            wake();
         }
     }
 
@@ -382,6 +392,7 @@ impl Demo {
     pub fn answer(&mut self, n: usize) {
         let news = self.waiting.remove(n);
         self.news.push_back(news);
+        self.call();
     }
 }
 
@@ -406,6 +417,10 @@ fn cut(clean: u64, n: u64) -> Vec<CutFile> {
 }
 
 impl Cleaner for Demo {
+    fn wake_with(&mut self, wake: Wake) {
+        self.wake = Some(wake);
+    }
+
     fn look(&mut self, order: u64, items: Vec<Selected>) {
         self.orders.push(Order::Look);
         self.looked

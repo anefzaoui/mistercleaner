@@ -285,7 +285,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         }
     }
 
-    let busy = matches!(st.custom.run, Run::Running(_) | Run::Finding);
+    let busy = st.custom.analyzing();
     let analyze = if busy { "Cancel" } else { "Analyze" };
     // The buttons keep their distance from the bottom; Run Cleaner and its note, from the right.
     match st.clean.buttons(ui, p, analyze, busy) {

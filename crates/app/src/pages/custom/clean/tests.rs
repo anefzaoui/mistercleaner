@@ -19,6 +19,9 @@ use crate::text::Seen;
 struct Shared(Rc<RefCell<Demo>>);
 
 impl Cleaner for Shared {
+    fn wake_with(&mut self, wake: crate::cleaning::Wake) {
+        self.0.borrow_mut().wake_with(wake);
+    }
     fn look(&mut self, order: u64, items: Vec<Selected>) {
         self.0.borrow_mut().look(order, items);
     }
@@ -1275,6 +1278,27 @@ fn a_cut_off_clean_of_registry_entries_can_be_undone() {
         panic!("{said:?}")
     };
     assert_eq!(n.act, Some(notice::Act::Undo(5)));
+}
+
+/// News from another thread wakes a window that nobody touches; the cleaner is told how once.
+#[test]
+fn news_wakes_the_window() {
+    let mut h = Harness::at(State::Past);
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let count = || calls.load(std::sync::atomic::Ordering::SeqCst);
+    for _ in 0..2 {
+        let calls = std::sync::Arc::clone(&calls);
+        h.st.clean.wake_with(|| {
+            std::sync::Arc::new(move || {
+                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            })
+        });
+    }
+    late(&h);
+    h.st.clean.ask_past();
+    assert_eq!(count(), 0);
+    h.answer(0);
+    assert_eq!(count(), 1);
 }
 
 /// While something else is under way, the bar's button orders nothing and its notice stays.

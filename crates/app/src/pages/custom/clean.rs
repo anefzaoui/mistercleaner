@@ -17,7 +17,7 @@ use crate::cleaning::clean::{
     Cleaned, Cleaner, CutFile, Cutoff, End, Failed, File, Held, How, Looked, News, Of, Past,
     Progress, words,
 };
-use crate::cleaning::state::Custom;
+use crate::cleaning::state::{Custom, Wake};
 use crate::cleaning::task::Selected;
 use crate::list::{Command, Output, SortKey};
 use crate::metrics::Place;
@@ -130,6 +130,8 @@ pub struct Clean {
     /// Why the list of cleans couldn't be read, until there is a new one; the old one is gone.
     unread: Option<Failed>,
     for_bar: Vec<ForBar>,
+    /// The cleaner knows how to wake the window.
+    woken: bool,
     /// The clean that a notice in the bar is about: an order for it makes the notice old.
     noticed: Vec<(About, u64)>,
 }
@@ -398,7 +400,11 @@ impl Clean {
                 }
                 News::Found(f) => {
                     let (about, act) = match f.what {
-                        Cutoff::Clean { files: 0, .. } => (About::CutClean, None),
+                        Cutoff::Clean {
+                            files: 0,
+                            registry: 0,
+                            ..
+                        } => (About::CutClean, None),
                         Cutoff::Clean { clean, .. } => {
                             self.noticed.push((About::CutClean, clean));
                             (About::CutClean, Some(notice::Act::Undo(clean)))
@@ -427,6 +433,32 @@ impl Clean {
         }
     }
 
+    /// Tells the cleaner, once, how to wake the window for its news.
+    pub fn wake_with(&mut self, wake: impl FnOnce() -> Wake) {
+        if let Some(cleaner) = self.cleaner.as_mut().filter(|_| !self.woken) {
+            cleaner.wake_with(wake());
+            self.woken = true;
+        }
+    }
+
+    /// Why the bar's button for `act` has to wait, if it has to; `busy`: Analyze runs. The bar is
+    /// above every section, so it says where the reason is.
+    pub fn notice_waits(&self, act: notice::Act, busy: bool) -> Option<&'static str> {
+        use notice::Act as A;
+        match act {
+            A::StartFresh | A::SaveAgain => None,
+            _ if self.question.is_some() || self.confirm.is_some() => {
+                Some("First answer the question in Custom Clean.")
+            }
+            _ if !self.idle() => Some("The button is off while Custom Clean is at work."),
+            _ if busy => Some("The button is off while Analyze runs."),
+            A::Undo(_) | A::GoOn(_) if self.past_asked > 0 => {
+                Some("The button is off while the list of cleans is read.")
+            }
+            _ => None,
+        }
+    }
+
     /// What the bar is to do, since the last call.
     pub fn for_bar(&mut self) -> Vec<ForBar> {
         std::mem::take(&mut self.for_bar)
@@ -442,11 +474,12 @@ impl Clean {
         }
     }
 
-    /// The person pressed the bar's button. While another order is under way the page only shows
-    /// that one, and the notice stays: there is one order at a time. Without a list that is true it
+    /// The person pressed the bar's button, which is off while something else is under way or asked
+    /// ([`Clean::notice_waits`]): there is one order at a time, and the notice stays. Without a list that is true it
     /// shows the list, asked for again if it couldn't be read, and the notice stays too.
     pub fn notice_asked(&mut self, act: notice::Act) {
-        if self.at_work() {
+        if self.notice_waits(act, false).is_some() {
+            tracing::warn!("cleaning: the bar's button was pressed while it had to wait");
             return;
         }
         match act {
@@ -528,7 +561,7 @@ impl Clean {
 
     /// One order at a time, and none without a list that is true.
     fn free(&self) -> bool {
-        !self.at_work() && self.past_asked == 0 && self.unread.is_none()
+        self.idle() && self.past_asked == 0 && self.unread.is_none()
     }
 
     pub(super) fn act(&mut self, act: Act) {

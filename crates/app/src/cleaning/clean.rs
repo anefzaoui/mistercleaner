@@ -7,6 +7,7 @@
 pub mod demo;
 pub mod words;
 
+use super::state::Wake;
 use super::task::Selected;
 
 /// Deleting for good: "Delete for good now" for a clean that is kept, and "Delete them now" in the
@@ -20,6 +21,9 @@ pub const DELETING_FOR_GOOD: bool = false;
 /// the order had. One order that changes something at a time: the page gives the next one when the
 /// last has been answered.
 pub trait Cleaner {
+    /// What to call when there is news, from any thread: a window that nobody touches draws, and so
+    /// asks for news, only then. Given once, before the first news is fetched.
+    fn wake_with(&mut self, wake: Wake);
     /// Looks at what cleaning `items` would do: nothing is changed, and no program is touched.
     /// Again with the same items, it looks anew.
     fn look(&mut self, order: u64, items: Vec<Selected>);
@@ -96,13 +100,15 @@ pub struct Found {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cutoff {
-    /// A clean: so many files had gone, and can be undone.
+    /// A clean: so much had gone, is kept, and can be undone. Also one with [`How::DeleteNow`]:
+    /// it keeps everything until it is through, and only then deletes. Cut off after that, it is
+    /// told as [`Cutoff::Deletion`].
     Clean {
         clean: u64,
         files: u64,
         registry: u64,
     },
-    /// An undo: so many files are back.
+    /// An undo: so much is back.
     Undo { clean: u64, back: Held, of: Held },
     /// A deletion for good that the person had confirmed: the start finished it.
     Deletion(Held),

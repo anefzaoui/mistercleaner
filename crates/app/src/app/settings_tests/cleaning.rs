@@ -24,7 +24,7 @@ fn bar_says(w: &Window) -> String {
 fn a_clean_cut_off_is_told_and_undone_from_the_bar() {
     let dir = tempfile::tempdir().unwrap();
     let mut w = start(dir.path(), State::StartClean);
-    assert!(w.drawn().contains("The last clean was cut off"));
+    assert!(w.drawn().contains("A clean was cut off"));
     assert_eq!(w.app.section, Section::Options, "it stays where it was");
     w.click_on(button_id("Undo"));
     assert_eq!(w.app.section, Section::Custom);
@@ -63,6 +63,7 @@ fn the_bar_orders_nothing_while_a_question_is_open() {
     assert!(drawn.contains("Clean 412 files, about"), "{drawn}");
     assert!(!drawn.contains("Undone"), "{drawn}");
     assert!(bar_says(&w).contains("cut off"), "the notice stays");
+    assert!(drawn.contains("First answer the question in Custom Clean."));
     w.press(Key::Escape);
     w.click_on(button_id("Undo"));
     assert!(w.drawn().contains("Undone: 212 files"));

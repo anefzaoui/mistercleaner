@@ -21,6 +21,9 @@ struct Counting {
 }
 
 impl Cleaner for Counting {
+    fn wake_with(&mut self, wake: crate::cleaning::Wake) {
+        self.demo.wake_with(wake);
+    }
     fn look(&mut self, order: u64, items: Vec<Selected>) {
         self.looks.set(self.looks.get() + 1);
         self.demo.look(order, items);
