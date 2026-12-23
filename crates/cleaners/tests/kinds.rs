@@ -818,31 +818,46 @@ fn what_recorders_and_editors_have_not_saved_stays() {
             }
             _ => false,
         });
-        if empties || ordinary || !item.loses().is_some_and(|s| s.contains("stay")) {
+        let said =
+            |s: &str| s.contains("stay") && ["temporary", "saved"].iter().any(|w| s.contains(w));
+        if empties || ordinary || !item.loses().is_some_and(said) {
             bad.push(id);
         }
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
-/// The files that bring tabs back after closing are those that bring them back after a crash.
+/// Chromium keeps one set of session files for both. Firefox and those made from it write
+/// `sessionstore` in the profile when they close, and keep the copies for a crash in
+/// `sessionstore-backups`: an item that leaves those alone takes nothing a crash needs.
 #[test]
-fn an_item_that_loses_open_tabs_says_so_for_a_crash_too() {
+fn a_crash_is_named_where_the_tabs_it_needs_go_and_only_there() {
     let defs = definitions();
-    let silent: Vec<_> = defs
-        .items
-        .iter()
-        .filter(|i| {
-            i.loses().is_some_and(|s| {
-                // Tabs the person closed (Midori's list of them) have nothing to do with a crash.
-                (s.contains("closed can") && !s.contains("you closed can"))
-                    || (s.contains("tabs") && s.contains("workspaces"))
-            })
-        })
-        .filter(|i| !i.loses().unwrap().contains("crash"))
-        .map(|i| &i.id)
-        .collect();
-    assert!(silent.is_empty(), "{silent:#?}");
+    let mut wrong = Vec::new();
+    for item in &defs.items {
+        let Some(loses) = item.loses() else { continue };
+        // Tabs the person closed (Midori's list of them) have nothing to do with a crash.
+        let tabs = loses.contains("tabs") && !loses.contains("you closed");
+        let open = tabs
+            && ["brought back", "closed or crashed"]
+                .iter()
+                .any(|w| loses.contains(w));
+        if !open {
+            continue;
+        }
+        let thunderbird = item.id.to_lowercase().contains("thunderbird");
+        let goes = item.rules.iter().any(|r| {
+            let rule = format!("{r:?}").to_lowercase();
+            rule.contains("sessionstore-backups")
+                || rule.contains("\\\\sessions")
+                || rule.contains("last session")
+                || (thunderbird && rule.contains("session"))
+        });
+        if goes != loses.contains("crash") {
+            wrong.push((&item.id, loses));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Two groups that differ only by a mark or a space would be one program shown twice.
