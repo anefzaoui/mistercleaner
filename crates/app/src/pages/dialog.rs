@@ -493,7 +493,7 @@ mod tests {
                 step(&ctx, one, t, None);
             }
             let at = place(&ctx, part);
-            let mut click = |title, from: f64, to: f64| {
+            let click = |title, from: f64, to: f64| {
                 step(&ctx, title, from, Some((at, true))).or(step(
                     &ctx,
                     title,
