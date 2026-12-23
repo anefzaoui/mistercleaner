@@ -1903,10 +1903,19 @@ fn nothing_starts_a_clean_yet() {
         }
     }
     assert!(found.len() > 20, "{} files", found.len());
+    // The plan of a clean names its changes and starts nothing: that one text, in that one file.
+    let plan = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cleaning/plan.rs");
+    let plan = plan.canonicalize().expect("the plan's source");
+    let mut plans = 0;
     for file in found {
-        let source = std::fs::read_to_string(&file).expect("source");
+        let mut source = std::fs::read_to_string(&file).expect("source");
+        if file.canonicalize().expect("source") == plan {
+            source = source.replace("Change::Clean", "");
+            plans += 1;
+        }
         assert_eq!(starts(&source), None, "{}", file.display());
     }
+    assert_eq!(plans, 1);
 }
 
 /// Before Windows 10 1809 a read-only mark has to come off before the deletion: it is there again
