@@ -626,3 +626,29 @@ fn the_filter_variable_overrides_the_default() {
         "one that doesn't parse leaves the default"
     );
 }
+
+/// A thread that logs while it is inside the log (the panic hook, after a panic in there) doesn't
+/// wait for itself: its line is left out, and the log works on once it is out.
+#[test]
+fn a_thread_inside_the_log_does_not_wait_for_itself() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut log = Rolling::new(dir(tmp.path()), APP).unwrap();
+    let (told, over) = std::sync::mpsc::channel();
+    // Of its own, so that one that waits for ever fails the test instead of hanging it.
+    std::thread::spawn(move || {
+        let same = log.clone();
+        let inside = same.hand();
+        log.write_all(b"from inside\n").unwrap();
+        let flushed = log.flush_within(Duration::from_secs(5));
+        let recent = log.recent();
+        drop(inside);
+        log.write_all(b"after it\n").unwrap();
+        told.send((flushed, recent, log.recent())).unwrap();
+    });
+    let (flushed, recent, after) = over
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the thread waits for itself");
+    assert!(!flushed);
+    assert!(recent.is_empty(), "{recent:?}");
+    assert_eq!(after, ["after it"]);
+}
