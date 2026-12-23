@@ -304,7 +304,9 @@ fn taken_out(pc: &dyn Pc, out: &mut Listed) {
             };
             let account = text("hkey").is_some_and(|h| h.eq_ignore_ascii_case("HKCU"));
             let place = if in_folder {
-                if text("location").is_some_and(|l| l.to_lowercase().contains("common")) {
+                // The folder's path is written there too, and names it in no fixed way.
+                let ending = text("backupExtension").or(text("location"));
+                if ending.is_some_and(|e| e.to_lowercase().contains("common")) {
                     Place::EveryonesFolder
                 } else {
                     Place::AccountFolder
@@ -623,6 +625,38 @@ mod tests {
         assert_ne!(listed[0].id, listed[1].id);
         let pc = pc.refuse(Hive::Machine, &reg);
         assert_eq!(entries(&pc).unread, ["System Configuration's list"]);
+    }
+
+    /// The values as System Configuration itself wrote them on Windows 7: an entry's folder is told
+    /// by its path and by the ending of the file it is kept as.
+    #[test]
+    fn windows_7_tells_whose_folder_an_entry_was_in() {
+        let mut pc = pc();
+        for (name, folder, ending) in [
+            ("T everyone.lnk", EVERYONES, ".CommonStartup"),
+            ("T shortcut.lnk", ACCOUNTS, ".Startup"),
+        ] {
+            let kept = format!(r"{folder}\{name}").replace('\\', "^");
+            let key = format!(r"{MSCONFIG}\startupfolder\{kept}");
+            for (value, text) in [
+                ("path", format!(r"{folder}\{name}")),
+                ("backup", format!(r"C:\Windows\pss\{name}{ending}")),
+                ("location", folder.to_string()),
+                ("backupExtension", ending.to_string()),
+                ("command", r"C:\Windows\explorer.exe ".to_string()),
+            ] {
+                pc = pc.text(Hive::Machine, &key, value, &text);
+            }
+        }
+        pc.seven = true;
+        let off = |k, n: &str| (k, false, n.to_string());
+        assert_eq!(
+            rows(&pc),
+            [
+                off("Startup User", "T shortcut"),
+                off("Startup Common", "T everyone"),
+            ]
+        );
     }
 
     /// Windows' record can't be read: an entry isn't called on for that.
