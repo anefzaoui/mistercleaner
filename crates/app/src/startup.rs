@@ -58,11 +58,14 @@ pub fn within<T>(what: &'static str, step: impl FnOnce() -> T) -> T {
     }
 }
 
-/// Says in the log which steps [`within`] cut short.
+/// Says in the log which steps [`within`] cut short. Who holds the file isn't known.
 pub fn tell_cut_short() {
     #[cfg(windows)]
     for what in crate::win32::limit::cut_short() {
-        tracing::warn!("{what}: another program kept it too long, so the start went on without it");
+        tracing::warn!(
+            "{what}: took too long (another program may hold it, or the disk is slow), so the start \
+             went on without it"
+        );
     }
 }
 
@@ -602,6 +605,12 @@ mod tests {
     fn a_held_file_keeps_no_start_waiting() {
         let mut waited = Vec::new();
         for rules in ["1", ELEVATED] {
+            // One that keeps no writing: the file is read, then replacing it waits.
+            for held in ["ipc.json", r"crashes\offered.txt"] {
+                if std::panic::catch_unwind(|| start_without(held, rules, 1 | 2)).is_err() {
+                    waited.push((rules, held, "replaced"));
+                }
+            }
             for held in [
                 "instance.lock",
                 "ipc.json",
@@ -612,8 +621,8 @@ mod tests {
                 r"crashes\offered.txt",
                 REPORT,
             ] {
-                if std::panic::catch_unwind(|| start_without(held, rules)).is_err() {
-                    waited.push((rules, held));
+                if std::panic::catch_unwind(|| start_without(held, rules, 1 | 2 | 4)).is_err() {
+                    waited.push((rules, held, "read"));
                 }
             }
         }
@@ -628,9 +637,10 @@ mod tests {
     const REPORT: &str = r"crashes\2026-12-16_08-00-00-crash.txt";
 
     /// A start while a program holds the file `held` of the data folder: it goes on without that
-    /// file, and leaves it as it was. Options that couldn't be read are not taken for none.
+    /// file, and leaves it as it was. Options that couldn't be read are not taken for none. `level`:
+    /// what the program keeps ([`Oplock::on`](crate::win32::tests::Oplock::on)).
     #[cfg(windows)]
-    fn start_without(held: &str, rules: &str) {
+    fn start_without(held: &str, rules: &str, level: u32) {
         use crate::win32::tests::{ALL, Oplock, READING};
         let rules = std::path::Path::new(rules);
         let elevated = rules == std::path::Path::new(ELEVATED);
@@ -663,7 +673,7 @@ mod tests {
         let file = data.join(held);
         let was = std::fs::read(&file).unwrap();
         let env = [(MADE_UP, rules), (var, tmp.path())];
-        let oplock = Oplock::on(&file, READING, ALL, 1 | 2 | 4);
+        let oplock = Oplock::on(&file, READING, ALL, level);
         let said = oplock.held_while(held, || start_with_settings(&temp, &env));
         let what = format!("{held}, {}: {said}", rules.display());
         let up = said.split_once("@@UP:").unwrap().1.lines().next().unwrap();
@@ -674,7 +684,10 @@ mod tests {
         let used = !["instance.lock", "settings.json", BACKUP].contains(&held);
         assert_eq!(said.contains("@@THEME:Some(Dark)"), used, "{what}");
         assert_eq!(said.contains("@@BAR:a note"), held != NOTE, "{what}");
-        let new = held != REPORT && held != r"crashes\offered.txt";
+        // A report is offered once its list could be read; when the list can't be written then, it is
+        // offered at the next start again.
+        let list_read = held != r"crashes\offered.txt" || level & 4 == 0;
+        let new = held != REPORT && list_read;
         assert_eq!(said.contains("@@REPORT:true true"), new, "{what}");
         assert_eq!(said.contains("@@REPORT:false false"), !new, "{what}");
         if held == "settings.json" || held == BACKUP {
@@ -690,7 +703,10 @@ mod tests {
         let log = data.join(r"logs\mcl.log");
         if held != r"logs\mcl.log" {
             let log = std::fs::read_to_string(log).unwrap();
-            assert!(log.contains("another program kept it too long"), "{log}");
+            assert!(
+                log.contains("took too long (another program may hold it"),
+                "{log}"
+            );
         }
     }
 
