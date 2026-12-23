@@ -170,6 +170,7 @@ Phase E, the classic cleaner's features done properly:
   - 📋 The built-in Winapp2.ini updated from the Winapp2 project between releases, checked before use
 - 📋 Registry: low-risk checks with a backup before every fix ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
 - 📋 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
+  - ✅ Agreed: a program's own uninstaller may be started, which can't be undone by us, with a question before every start ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
 - 🔄 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
   - ✅ The Windows tab as a list that only reads: the Run keys and the Startup folders, on or off by Windows' own record, each program's icon, publisher and command, in the table the next program lists share
   - 📋 The Scheduled Tasks, Context Menu and Windows Services tabs
