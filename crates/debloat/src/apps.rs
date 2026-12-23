@@ -3,6 +3,7 @@
 //! everything here works on those plain values, so tests use made-up ones.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 /// How a package is signed, as far as sorting needs it.
@@ -45,6 +46,17 @@ pub struct Package {
     pub part: Part,
     /// Its folder is inside Windows' own.
     pub in_windows: bool,
+    /// Where it is installed: for its size, never shown.
+    pub folder: Option<PathBuf>,
+}
+
+/// Why there is no list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoList {
+    /// This Windows has no Store apps (Windows 7).
+    NoStore,
+    /// Windows refused or failed: its words and code, for the log.
+    Failed(String),
 }
 
 /// The page's groups, in the order shown.
