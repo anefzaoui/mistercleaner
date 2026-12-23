@@ -5,6 +5,8 @@
 use std::fs::File;
 use std::io::Write;
 
+use mcl_changes::SysError;
+
 use super::super::rules;
 use super::*;
 
@@ -93,7 +95,9 @@ fn vm_on_a_full_drive_nothing_is_lost_and_held_files_come_back() {
     let mut batches = Vec::new();
     for part in 0..2 {
         let preview = engine.preview("Test", clean(part));
-        let report = engine.run(&preview, &mut |_| true).expect("batch runs");
+        let report = engine
+            .run(&preview, &mut |_: &SysError| true)
+            .expect("batch runs");
         assert_eq!(report.done.len(), FILES, "{:?}", report.outcome);
         batches.push(report.batch.expect("a batch"));
     }
@@ -101,7 +105,7 @@ fn vm_on_a_full_drive_nothing_is_lost_and_held_files_come_back() {
     fill(&top, "fill1");
     // A clean begins nothing it can't write down.
     let preview = engine.preview("Test", clean(2));
-    match engine.run(&preview, &mut |_| true) {
+    match engine.run(&preview, &mut |_: &SysError| true) {
         Ok(report) => {
             println!("a clean on the full drive: {:?}", report.outcome);
             assert!(report.done.is_empty(), "{:?}", report.done);
