@@ -439,13 +439,32 @@ fails partway is recorded as partly undone: its holding item is kept, and the ne
 
 **The holding area** (`<dir>\holding\b<batch>\<n>`, and `<n>.key.json` exports) is emptied only by
 `Engine::purge(kind, before)`, for batches of one kind (`BatchKind`: what frees the space of a
-clean never ends a tweak's undo) older than a time whose changes are all settled, and by a batch
-that deletes at once; a change cut by a crash, of unknown outcome, partly undone, or of a batch
+clean never ends a tweak's undo) older than a time whose changes are all settled, by
+`Engine::purge_batch` for one batch the person names, and by a batch that deletes at once; a change cut by a crash, of unknown outcome, partly undone, or of a batch
 that hasn't ended keeps its item. Once a purge's intent is written, the change can't be undone any
 more. An item's place is worked out from its batch and number, never read from the journal's text,
 so an edited journal can't point a purge or an undo elsewhere. Each batch makes its `b<batch>`
 folder when it starts and takes the next number while one is there, so a lost journal never starts
 again over items still held.
+
+**Deleted for good** goes for registry values too. What a value held is only in the journal, so a
+purge marks it like a held file, and ends with a rewrite of the journal without that batch
+(`Engine::compact`). First the removal itself is put on the disk: Windows writes its registry some
+seconds late, and a power cut would bring back what nothing knows of any more. A removal that can't
+be written stays, with its undo. What "for good" doesn't reach:
+
+- the copies kept of a damaged journal (`journal.damaged-*`, `journal.cut-*`): they hold the old data
+  of values until the person deletes them;
+- a batch of which something is left (a held file another program has open, a change that isn't
+  settled): the journal keeps all its lines until the rest is purged, and the report says so
+  (`PurgeReport::still_told`). After a purge that a crash cut and the next start finished, the
+  caller rewrites the journal (`Recovery::found` has `Purged`);
+- the disk itself: a deleted file's content stays on it until Windows writes something there.
+
+Changes with nothing to delete (a service, a task, an app) are reported as kept, never passed over.
+The files of one set go whole or not at all: their lines reach the disk in one write, one of them
+that isn't settled keeps all, and when a cut leaves only the first lines, the next start deletes the
+rest too.
 
 A file to clean (`Change::Clean`) goes as the preview saw it, or stays. The preview keeps all the file
 system says of it (`System::look`: its id, names, size, three times and the time of any change) and refuses
