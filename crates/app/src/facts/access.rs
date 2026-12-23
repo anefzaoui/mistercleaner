@@ -282,14 +282,19 @@ impl Make<'_> {
             name: sec.title.clone(),
             about: None,
         };
-        self.node((list, self.t.view), Role::List, named, all, |_| {});
+        // How many there are is asked of what holds them (Windows' "3 of 7").
+        self.node((list, self.t.view), Role::List, named, all, |b| {
+            b.set_size_of_set(facts.len());
+        });
         for (n, fact) in facts.iter().enumerate() {
             let link = matches!(fact.at, At::Fact { i }
                 if matches!(&sec.items[i], Item::Row(r) if r.link.is_some()));
             self.stop(fact, None, list, Role::ListItem, |b| {
                 // AccessKit counts from 0.
                 b.set_position_in_set(n);
-                b.set_size_of_set(facts.len());
+                if !fact.parts.is_empty() {
+                    b.set_size_of_set(fact.parts.len());
+                }
                 if link {
                     b.add_action(Action::Click);
                 }
@@ -298,7 +303,6 @@ impl Make<'_> {
             for k in 0..fact.parts.len() {
                 self.stop(fact, Some(k), fact.id, Role::ListItem, |b| {
                     b.set_position_in_set(k);
-                    b.set_size_of_set(fact.parts.len());
                 });
             }
         }

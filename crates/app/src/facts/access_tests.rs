@@ -205,10 +205,16 @@ fn sections_are_buttons_that_fold_and_name_the_list_of_their_facts() {
     assert_eq!(h.named(Role::Button, "More").1.is_expanded(), Some(false));
     let (_, list) = h.named(Role::List, "Memory");
     assert_eq!(list.children().len(), 7);
+    // Windows asks the number of what holds them.
+    assert_eq!(list.size_of_set(), Some(7));
     let first = h.node(list.children()[0]);
+    assert_eq!(first.position_in_set(), Some(0));
+    let (_, chips) = h.named(Role::ListItem, "Features: SSE, AVX (off), ID-net");
+    assert_eq!(chips.size_of_set(), Some(3));
+    let last = h.node(chips.children()[2]);
     assert_eq!(
-        (first.position_in_set(), first.size_of_set()),
-        (Some(0), Some(7))
+        (last.position_in_set(), last.size_of_set()),
+        (Some(2), None)
     );
     h.ask(Action::Click, id);
     assert_eq!(h.named(Role::Button, "Memory").1.is_expanded(), Some(false));
