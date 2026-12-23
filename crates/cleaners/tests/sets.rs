@@ -716,6 +716,24 @@ fn firefoxs_profile_groups_ask_every_profile() {
 }
 
 #[test]
+fn firefoxs_cache_stays_when_no_lock_file_of_its_profile_is_found() {
+    // The folder under `Local`, and one that was moved away from it.
+    for root in ["Local", "Moved"] {
+        let dir = format!(r"{root}\Mozilla\Firefox\Profiles\x");
+        let files = [r"cache2\entries\A1", r"cache2\index", r"thumbnails\1.png"];
+        let files = files.map(|f| format!(r"{dir}\{f}"));
+        let listed: Vec<&str> = files.iter().map(String::as_str).collect();
+        let want = files
+            .each_ref()
+            .map(|f| format!("stay {f}: BrowserUnknown"));
+        assert_eq!(Place::new(&listed).told(&listed), want);
+    }
+    // An account's own folder is no profile.
+    let own = r"Profiles\someone\AppData\Local\App\a.tmp";
+    assert_eq!(Place::new(&[own]).told(&[own]), [format!("one {own}")]);
+}
+
+#[test]
 fn a_database_of_any_size_is_known_in_a_browsers_profile() {
     let mut p = Place::new(&[r"p\parent.lock", r"p\cut.sqlite", r"p\small"]);
     let db = p.at(r"p\cut.sqlite");

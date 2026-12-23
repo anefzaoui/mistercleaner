@@ -227,13 +227,16 @@ struct Sorter<'a> {
 #[derive(Clone, Debug, Default)]
 struct Browser {
     locks: Vec<PathBuf>,
-    /// They can't tell whether it is open.
+    /// They can't tell whether it is open: all of it stays.
     unsure: bool,
+    /// A program built on Chromium that may have no lock file: its databases stay, and its caches
+    /// can still be asked.
+    no_lockfile: bool,
 }
 
 impl Browser {
     fn is_one(&self) -> bool {
-        self.unsure || !self.locks.is_empty()
+        self.unsure || self.no_lockfile || !self.locks.is_empty()
     }
 }
 
@@ -274,13 +277,18 @@ impl Sorter<'_> {
     fn single(&mut self, files: Vec<PathBuf>) {
         for path in files {
             let dir = path.parent().unwrap_or(Path::new(""));
-            let Browser { mut locks, unsure } = self.browser_of(dir);
-            if unsure || locks.is_empty() {
+            let Browser {
+                mut locks,
+                unsure,
+                no_lockfile,
+            } = self.browser_of(dir);
+            if no_lockfile || locks.is_empty() {
                 locks.extend(self.index_of(dir));
             }
             // A file isn't its own lock file: it is opened alone like every other.
             locks.retain(|lock| fold_path(lock) != fold_path(&path));
-            match self.open(&locks) {
+            let open = self.open(&locks);
+            match open.or(unsure.then_some(Why::BrowserUnknown)) {
                 Some(why) => self.stay(vec![path], why),
                 None if locks.is_empty() => self.out.push(Group::Single(path)),
                 None => {
@@ -380,12 +388,12 @@ impl Sorter<'_> {
             let there = self.there(&lock);
             if there || self.is_chromium(dir) {
                 // Only Chrome's own code is known to make one: elsewhere its absence says nothing.
-                browser.unsure |= !there && folded_name(dir) != "user data";
+                browser.no_lockfile |= !there && folded_name(dir) != "user data";
                 browser.locks.push(lock);
                 profile = false;
             }
         }
-        browser.unsure |= profile;
+        browser.no_lockfile |= profile;
         browser
     }
 
@@ -677,7 +685,9 @@ impl Sorter<'_> {
         members.sort_by_key(|e| rank(&folded_name(&e.path)));
         let files: Vec<PathBuf> = members.into_iter().map(|e| e.path).collect();
         let dir = files.first().and_then(|f| f.parent());
-        let Browser { locks, unsure } = dir.map(|d| self.browser_of(d)).unwrap_or_default();
+        let browser = dir.map(|d| self.browser_of(d)).unwrap_or_default();
+        let unsure = browser.unsure || browser.no_lockfile;
+        let locks = browser.locks;
         // Only a browser makes these: without a lock file to ask, it may be open.
         let browsers = matches!(
             kind,
