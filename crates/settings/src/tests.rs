@@ -878,6 +878,35 @@ fn a_change_hands_over_at_once_while_the_disk_holds_its_writes() {
     assert!(s.writes() <= 2, "{}", s.writes());
 }
 
+/// A change handed over while a flush waits for the write before it is written with that flush: it
+/// doesn't wait for changes to settle. The settle time is an hour, so the first write starts only
+/// because the flush asked for it, and the second change is made during that write.
+#[test]
+fn a_change_during_a_flush_is_written_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let never = Duration::from_secs(3600);
+    let timing = Timing {
+        settle: never,
+        longest: never,
+    };
+    let (started, has_started) = mpsc::channel();
+    let (go, may_go) = mpsc::channel::<()>();
+    let may_go = Mutex::new(may_go);
+    let mut s: Store<Settings> = Store::open_held(dir.path(), timing, move || {
+        let _ = started.send(());
+        // Once `go` is dropped, a write isn't held any more.
+        let _ = may_go.lock().unwrap().recv();
+    });
+    s.edit(|s| s.last_section = n(1)).unwrap();
+    let last = s.last_call();
+    let flush = std::thread::spawn(move || last.save(Duration::from_secs(60)));
+    has_started.recv_timeout(Duration::from_secs(60)).unwrap();
+    s.edit(|s| s.last_section = n(2)).unwrap();
+    drop(go);
+    assert!(flush.join().unwrap(), "the newer change was left to settle");
+    assert_eq!(section_in(&dir.path().join(Settings::FILE)), n(2));
+}
+
 /// Windows' question before the session's end can't wait for a slow disk: what it asked to be
 /// written is written all the same, without the wait for changes to settle.
 #[test]
