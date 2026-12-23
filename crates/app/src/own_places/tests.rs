@@ -175,7 +175,11 @@ fn the_running_copy_needs_no_marker() {
     let unpacked = root.join(r"Temp\unpacked");
     for name in COPIES.others {
         let at = unpacked.join(name);
-        let file = if name.contains('.') { at } else { at.join("x.txt") };
+        let file = if name.contains('.') {
+            at
+        } else {
+            at.join("x.txt")
+        };
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, b"x").unwrap();
     }
