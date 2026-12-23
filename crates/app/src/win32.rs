@@ -103,11 +103,7 @@ pub fn system_lines() -> (String, String) {
     if build >= 22000 {
         os = os.replacen("Windows 10", "Windows 11", 1);
     }
-    let bits = if cfg!(target_pointer_width = "64") {
-        "64-bit"
-    } else {
-        "32-bit"
-    };
+    let bits = windows_kind(cfg!(target_pointer_width = "64"), windows_is_64_bit().ok());
     let cpu = reg_string(
         r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
         "ProcessorNameString",
@@ -126,7 +122,37 @@ pub fn system_lines() -> (String, String) {
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect();
-    (format!("{os} {bits}"), parts.join(", "))
+    (
+        format!("{os} {bits}").trim_end().to_owned(),
+        parts.join(", "),
+    )
+}
+
+/// Windows' own kind, for its name: "64-bit", "32-bit", or nothing when Windows didn't say. Not this
+/// program's: the 32-bit program runs on both. `on_64_bit`: what Windows answered a 32-bit program.
+fn windows_kind(program_64: bool, on_64_bit: Option<bool>) -> &'static str {
+    match on_64_bit {
+        // A 64-bit program runs on a 64-bit Windows only.
+        _ if program_64 => "64-bit",
+        Some(true) => "64-bit",
+        Some(false) => "32-bit",
+        None => "",
+    }
+}
+
+/// Whether this Windows is 64-bit: a 64-bit program runs only there; a 32-bit one asks whether it
+/// runs under WOW64 (`IsWow64Process`).
+fn windows_is_64_bit() -> std::io::Result<bool> {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, IsWow64Process};
+    if cfg!(target_pointer_width = "64") {
+        return Ok(true);
+    }
+    let mut wow64 = 0;
+    // SAFETY: the current process's pseudo handle and a local for the answer.
+    if unsafe { IsWow64Process(GetCurrentProcess(), &mut wow64) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(wow64 != 0)
 }
 
 // ---- Text drawn by GDI, as classic Win32 controls draw it (ClearType), for exact pixels. ----
@@ -311,9 +337,10 @@ unsafe extern "system" fn keep_title_bar(
         WNDPROC,
     };
     match msg {
-        WM_QUERYENDSESSION => session_ending(true),
-        // Called off, or going through (once more: something may have changed since the question).
-        WM_ENDSESSION => session_ending(wp != 0),
+        WM_QUERYENDSESSION => session_ending(SessionEnd::Asked),
+        // Something may have changed since the question.
+        WM_ENDSESSION if wp != 0 => session_ending(SessionEnd::Now),
+        WM_ENDSESSION => session_ending(SessionEnd::CalledOff),
         _ => {}
     }
     let prev = WINDOW_PROC.load(Ordering::Relaxed);
@@ -332,28 +359,38 @@ unsafe extern "system" fn keep_title_bar(
     r
 }
 
-/// Who hears that Windows is ending the session (`true`) or called it off (`false`).
-static SESSION_END: std::sync::Mutex<Vec<fn(bool)>> = std::sync::Mutex::new(Vec::new());
+/// What Windows says about the session's end (log off, restart, shut down).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionEnd {
+    /// It asks first: another program may still refuse.
+    Asked,
+    /// It ends now; the process may be gone once the window has answered.
+    Now,
+    /// It goes on after all.
+    CalledOff,
+}
 
-/// Tell `told` when Windows is about to end the session (log off, restart, shut down: `true`)
-/// and when that was called off (`false`), from the main window's procedure. The crash monitor
-/// then takes the app's end for the session's, not for an unexplained exit; the settings save what
-/// waits. In the order they asked to be told. `true` comes twice, before the end and at it.
-pub fn on_session_end(told: fn(bool)) {
+/// Who hears of the session's end.
+static SESSION_END: std::sync::Mutex<Vec<fn(SessionEnd)>> = std::sync::Mutex::new(Vec::new());
+
+/// Tell `told` what Windows says about the session's end, from the main window's procedure. The
+/// crash monitor then takes the app's end for the session's, not for an unexplained exit; the
+/// settings save what waits. In the order they asked to be told.
+pub fn on_session_end(told: fn(SessionEnd)) {
     let mut all = SESSION_END.lock().unwrap_or_else(|e| e.into_inner());
     if !all.iter().any(|t| std::ptr::fn_addr_eq(*t, told)) {
         all.push(told);
     }
 }
 
-fn session_ending(ending: bool) {
+fn session_ending(said: SessionEnd) {
     // Not held while they run: one may take a moment.
     let all = SESSION_END
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     for told in all {
-        told(ending);
+        told(said);
     }
 }
 
@@ -3152,6 +3189,30 @@ pub fn local_app_data() -> Option<std::path::PathBuf> {
     // SAFETY: Windows allocated it, also when it failed (null then, which is allowed).
     unsafe { CoTaskMemFree(at.cast()) };
     path.filter(|p| p.is_absolute())
+}
+
+/// The Startup folder for everyone, from what the computer's registry says (`raw`). `%ProgramData%` in it is what
+/// Windows' list of profiles says: a variable of that name belongs to whoever started this program.
+fn common_startup(raw: &str) -> Option<std::path::PathBuf> {
+    let machine = machine_folders();
+    common_startup_in(raw, &machine.program_data?, machine.windows.as_deref()?)
+}
+
+/// `raw` with its variables' values, as [`common_startup`] says.
+fn common_startup_in(
+    raw: &str,
+    program_data: &std::path::Path,
+    windows: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    const START: &str = "%ProgramData%\\";
+    match raw.get(..START.len()) {
+        Some(s) if s.eq_ignore_ascii_case(START) => {
+            // No other variable may follow.
+            let rest = Some(&raw[START.len()..]).filter(|r| !r.contains('%'))?;
+            Some(program_data.join(rest))
+        }
+        _ => expand_system(raw, windows).ok(),
+    }
 }
 
 /// The name of the account this program runs as.
@@ -8664,6 +8725,24 @@ pub(crate) mod tests {
             w(r"\\server\share\x").as_slice()
         );
         assert_eq!(plain(&w(r"C:\x")).as_ref(), w(r"C:\x").as_slice());
+    }
+
+    /// The 32-bit program says of a 64-bit Windows that it is 64-bit (#244).
+    #[test]
+    fn windows_kind_is_not_the_programs() {
+        assert_eq!(windows_kind(false, Some(true)), "64-bit");
+        assert_eq!(windows_kind(false, Some(false)), "32-bit");
+        assert_eq!(windows_kind(false, None), "", "a guess");
+        assert_eq!(windows_kind(true, Some(true)), "64-bit");
+        assert_eq!(windows_kind(true, None), "64-bit");
+        // This Windows, asked by this program: System Info asks it another way.
+        let said = system_lines().0;
+        let kind = match mcl_sysinfo::os::OsSystem::arch(&OsWin).windows {
+            "x86" => "32-bit",
+            _ => "64-bit",
+        };
+        assert!(said.ends_with(kind), "{said}");
+        assert!(windows_version().contains(&said));
     }
 
     #[test]

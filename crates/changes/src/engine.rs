@@ -29,6 +29,11 @@ pub const HOLDING: &str = "holding";
 /// another, so a batch of thousands of files doesn't wait for two disk flushes each.
 pub const CHUNK: usize = 256;
 
+/// How many files the journal tells of at once, in all its batches: each takes about 1.5 KB of
+/// memory as long as the engine is open, and a 32-bit Windows has little. A clean takes what
+/// fits, the rest waits for the next one ([`Preview::rest`]).
+pub const MOST_FILES: usize = 50_000;
+
 /// Whose changes an engine makes. A run that changes both has an engine of each side, in a process
 /// of its own, and two batches that share a number ([`Preview::of_run`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -152,6 +157,8 @@ pub enum Refusal {
     NotTheirs,
     /// In a folder of the person's own things, which nothing to clean lies in ([`Side::Person`]).
     Personal,
+    /// The rest of its set doesn't fit into this batch ([`MOST_FILES`]): it waits with it.
+    NoRoom,
     /// Its path couldn't be checked (the system's answer).
     Unchecked(String),
     /// A Store app Windows or other apps rely on, or that may be one.
@@ -259,6 +266,7 @@ impl fmt::Display for Refusal {
                 "Windows would take another file for it: its name ends with a dot or a space",
             ),
             Refusal::Cloud => f.write_str("the file is kept in the cloud"),
+            Refusal::NoRoom => f.write_str("there is no room for all of its files: the next clean"),
             Refusal::OtherVolume => {
                 f.write_str("it is on another drive than Mister Cleaner's holding area")
             }
@@ -434,6 +442,8 @@ pub struct Preview {
     at_once: bool,
     /// The first and last change of each set.
     sets: Vec<(u32, u32)>,
+    /// How many changes to files didn't fit.
+    rest: usize,
 }
 
 impl Preview {
@@ -444,6 +454,12 @@ impl Preview {
     /// Each change, in order, with what will happen to it.
     pub fn items(&self) -> &[PreviewItem] {
         &self.items
+    }
+
+    /// How many files and folders didn't fit into this batch ([`MOST_FILES`]): they aren't among
+    /// its changes, and the next clean can take them. Not looked at, so some may not go then either.
+    pub fn rest(&self) -> usize {
+        self.rest
     }
 
     /// What the batch leaves alone.
@@ -464,8 +480,20 @@ impl Preview {
     }
 
     /// The same preview, its changes `first` to `last` one set: they are never split by a stop,
-    /// and none is deleted for good before all of them are held.
+    /// and none is deleted for good before all of them are held. When one of them didn't fit, all
+    /// wait for the next clean.
     pub fn together(mut self, first: u32, last: u32) -> Preview {
+        let of_set = |i: &&mut PreviewItem| (first..=last).contains(&i.seq);
+        if self.rest > 0
+            && self.items.iter_mut().filter(of_set).count() < (last - first + 1) as usize
+        {
+            for item in self.items.iter_mut().filter(of_set) {
+                if item.action == Action::Apply {
+                    item.action = Action::Refused(Refusal::NoRoom);
+                    self.rest += 1;
+                }
+            }
+        }
         self.sets.push((first, last));
         self
     }
@@ -638,6 +666,9 @@ pub enum EngineError {
     /// A record couldn't be written after its change was made; the engine stops until it is
     /// opened again (which looks at the system and completes the journal).
     Poisoned,
+    /// Other batches took the room since the preview ([`MOST_FILES`]): nothing was started, and a
+    /// new preview says what fits now.
+    NoRoom,
 }
 
 impl EngineError {
@@ -675,6 +706,10 @@ impl fmt::Display for EngineError {
             EngineError::Poisoned => f.write_str(
                 "the change journal couldn't be written; Mister Cleaner needs to start again \
                  before it changes anything",
+            ),
+            EngineError::NoRoom => f.write_str(
+                "too many files of earlier cleans are still kept: put them back or delete them for \
+                 good first",
             ),
         }
     }
@@ -847,6 +882,8 @@ pub struct Engine<S: System> {
     personal: Vec<PathBuf>,
     batches: BTreeMap<u64, BatchView>,
     poisoned: bool,
+    /// [`MOST_FILES`], fewer in a test.
+    pub(crate) most_files: usize,
 }
 
 impl<S: System> Engine<S> {
@@ -949,12 +986,23 @@ impl<S: System> Engine<S> {
             personal,
             batches,
             poisoned: false,
+            most_files: MOST_FILES,
         };
+        if let Some(line) = engine.journal.zeros_at()
+            && engine.held_without_a_line()
+        {
+            return Err(JournalError::Corrupt { line }.into());
+        }
+        engine.journal.take_off_cut()?;
         let mut recovery = engine.recover()?;
         for (batch, seq, found) in engine.settle_apps()? {
             // Told once, as what it is now.
             recovery.found.retain(|f| (f.0, f.1) != (batch, seq));
             recovery.found.push((batch, seq, found));
+        }
+        // Never from a damaged journal: a line about the key may be among the lost ones.
+        if damage.is_empty() {
+            engine.remove_unused_copies();
         }
         recovery.damage = damage;
         Ok((engine, recovery))
@@ -981,6 +1029,30 @@ impl<S: System> Engine<S> {
 
     pub fn batch(&self, id: u64) -> Option<&BatchView> {
         self.batches.get(&id)
+    }
+
+    /// How many more files a batch can take now ([`MOST_FILES`]). What was put back or freed
+    /// counts until [`Engine::compact`] took it out of the journal.
+    pub fn room(&self) -> usize {
+        self.most_files.saturating_sub(self.files(|_| true))
+    }
+
+    /// How many files and folders are still held, or may be, of all batches.
+    pub fn held_files(&self) -> usize {
+        self.files(|s| {
+            !matches!(
+                s.status,
+                Status::Undone | Status::Purged | Status::Failed { partial: false }
+            )
+        })
+    }
+
+    fn files(&self, which: impl Fn(&StepView) -> bool) -> usize {
+        self.batches
+            .values()
+            .flat_map(|b| b.steps.values())
+            .filter(|s| s.step.change.path().is_some() && which(s))
+            .count()
     }
 
     /// The holding area's folder.
@@ -1030,12 +1102,17 @@ impl<S: System> Engine<S> {
     ) -> Preview {
         let guard = self.guard(&exclusions);
         let mut ids = IdCache::default();
-        let mut items: Vec<PreviewItem> = Vec::with_capacity(changes.len());
+        let mut items: Vec<PreviewItem> = Vec::new();
+        let (mut room, mut rest) = (self.room(), 0);
         let mut targets = TargetIndex::default();
         // The same places by file identity: two spellings of one (a short 8.3 name) overlap too.
         let mut same_place = IdIndex::default();
         for (i, change) in changes.into_iter().enumerate() {
             let seq = i as u32 + 1;
+            if room == 0 && change.path().is_some() {
+                rest += 1;
+                continue;
+            }
             let new = new_state(&change);
             let undo = change.undo(&new);
             let mut item = PreviewItem {
@@ -1123,6 +1200,7 @@ impl<S: System> Engine<S> {
                 }
             }
             if item.action == Action::Apply {
+                room -= usize::from(item.change.path().is_some());
                 targets.insert(&item.change.target(&self.hives), (0, seq));
                 if let Ok(c) = &checked {
                     same_place.insert(c, seq);
@@ -1143,6 +1221,7 @@ impl<S: System> Engine<S> {
             run: None,
             at_once: false,
             sets: Vec::new(),
+            rest,
         }
     }
 
@@ -1475,6 +1554,10 @@ impl<S: System> Engine<S> {
         };
         if items.is_empty() {
             return Ok(report);
+        }
+        let files = items.iter().filter(|i| i.change.path().is_some());
+        if files.count() > self.room() {
+            return Err(EngineError::NoRoom);
         }
         let mut batch = self.batches.keys().next_back().map_or(1, |b| b + 1);
         // The batch's folder in the holding area, made now: a number whose folder is already
@@ -1973,7 +2056,12 @@ impl<S: System> Engine<S> {
                 let path = self
                     .held((batch, item.seq), &step)
                     .ok_or_else(|| Prep::Halt("no place for the key's export".to_owned()))?;
-                write_atomic(&path, &bytes)
+                let saved = SavedKey {
+                    key: Some(key.clone()),
+                    tree,
+                };
+                let saved = serde_json::to_vec(&saved).map_err(Prep::halt)?;
+                write_atomic(&path, &saved)
                     .map_err(|e| Prep::Halt(format!("the key's export couldn't be saved: {e}")))?;
                 step.digest = Some(digest(&bytes));
             }
@@ -2395,13 +2483,14 @@ impl<S: System> Engine<S> {
             .ok_or_else(|| UndoError::HoldingMissing("no export recorded".to_owned()))?;
         let bytes = fs::read(path)
             .map_err(|e| UndoError::HoldingMissing(format!("the key's export: {e}")))?;
-        if step.digest.as_deref() != Some(digest(&bytes).as_str()) {
-            return Err(UndoError::HoldingMissing(
-                "the key's export was changed".to_owned(),
-            ));
-        }
-        serde_json::from_slice(&bytes)
-            .map_err(|e| UndoError::HoldingMissing(format!("the key's export: {e}")))
+        // The digest is of the key alone, as it was compared before it was removed.
+        let tree: Option<RegTree> = serde_json::from_slice(&bytes).ok();
+        let same = |tree: &RegTree| {
+            let bytes = serde_json::to_vec(tree).ok();
+            bytes.is_some_and(|b| step.digest.as_deref() == Some(digest(&b).as_str()))
+        };
+        tree.filter(same)
+            .ok_or_else(|| UndoError::HoldingMissing("the key's export was changed".to_owned()))
     }
 
     // ---- Recovery ----
@@ -3283,6 +3372,83 @@ impl<S: System> Engine<S> {
         found
     }
 
+    /// Whether something is held that no line of the journal tells of, though its line had arrived. A
+    /// key's copy is saved before its line, so one whose key is still there, as it was or changed
+    /// since, tells of no lost line. One whose key is gone does: its removal came after the line.
+    fn held_without_a_line(&self) -> bool {
+        let unowned = self.orphaned().into_iter().flat_map(|b| {
+            let entries = fs::read_dir(self.holding.join(format!("b{b}")));
+            entries.into_iter().flatten().flatten().map(|e| e.path())
+        });
+        self.stray_items()
+            .into_iter()
+            .map(|(_, item)| item)
+            .chain(unowned)
+            .any(|item| {
+                let name = item.file_name().and_then(|n| n.to_str());
+                match name.and_then(copy_number) {
+                    None => true,
+                    // Never finished, so no line and no removal came after it.
+                    Some((_, false)) => false,
+                    // Flushed before it got its name: a cut leaves it whole, with its key's name.
+                    Some((_, true)) => {
+                        let saved = fs::read(&item).ok();
+                        let saved = saved.and_then(|b| serde_json::from_slice::<SavedKey>(&b).ok());
+                        let there = saved.and_then(|s| self.sys.reg_export_key(&s.key?).ok()?);
+                        there.is_none()
+                    }
+                }
+            })
+    }
+
+    /// Removes the copies of keys that a cut left before their lines were written: of a batch that was
+    /// cut, numbered behind everything the journal knows of it, and only when the key is there just as
+    /// the copy has it. One that was never written to its end can't bring anything back, and goes too.
+    /// Any other stays and is shown ([`Engine::stray_items`]).
+    ///
+    /// The folder of a batch is made just before its first line: one that a cut left without any goes
+    /// too, if it is really empty. Never a link.
+    fn remove_unused_copies(&mut self) {
+        // The empty folders of a journal set aside keep its numbers from being given twice.
+        let unowned = match self.journal.has_one_aside() {
+            true => Vec::new(),
+            false => self.orphaned(),
+        };
+        for batch in unowned {
+            let folder = self.holding.join(format!("b{batch}"));
+            if fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_dir()) {
+                // Windows refuses it while anything is in it.
+                let _ = fs::remove_dir(&folder);
+            }
+        }
+        for (batch, item) in self.stray_items() {
+            let Some(view) = self.batches.get(&batch) else {
+                continue;
+            };
+            let known = view.steps.keys().copied();
+            let last = known.chain(view.skipped.iter().map(|(seq, _)| *seq)).max();
+            let name = item.file_name().and_then(|n| n.to_str());
+            let Some((seq, whole)) = name.and_then(copy_number) else {
+                continue;
+            };
+            if view.end != Some(End::Interrupted) || Some(seq) <= last {
+                continue;
+            }
+            let unused = match fs::read(&item).map(|b| serde_json::from_slice::<SavedKey>(&b)) {
+                Ok(Ok(SavedKey {
+                    key: Some(key),
+                    tree,
+                })) => matches!(self.sys.reg_export_key(&key), Ok(Some(now)) if now == tree),
+                Ok(Err(_)) => !whole,
+                _ => false,
+            };
+            if unused {
+                let removed = fs::remove_file(&item).is_ok();
+                tracing::info!(batch, seq, removed, "unused copy of a key");
+            }
+        }
+    }
+
     /// Deletes an orphaned batch folder ([`Engine::orphaned`]) and everything in it, for good:
     /// through [`System::delete_tree`], with the folder's identity read right before (no step
     /// pins one). A batch the journal owns is refused ([`ErrorKind::Invalid`]): its items go by
@@ -3311,19 +3477,19 @@ impl<S: System> Engine<S> {
     // ---- Compaction ----
 
     /// Rewrites the journal without the batches nothing is left to do for: ended, every change
-    /// undone, purged or failed without changing anything, and their holding folder gone (the
-    /// purge removes it once empty). The newest batch stays, so batch numbers go on. The journal
-    /// is otherwise only ever appended to; this keeps it, and what opening and undo read, the
+    /// undone, purged or failed without changing anything, and nothing left in their holding folder,
+    /// which goes too. Of the newest batch the first and last line stay, so batch numbers go on. The
+    /// journal is otherwise only ever appended to; this keeps it, and what opening and undo read, the
     /// size of what can still be undone. Returns how many batches went.
     pub fn compact(&mut self) -> Result<usize, EngineError> {
         if self.poisoned {
             return Err(EngineError::Poisoned);
         }
         let newest = self.batches.keys().next_back().copied();
-        let gone: HashSet<u64> = self
+        let mut gone: HashSet<u64> = self
             .batches
             .values()
-            .filter(|b| Some(b.id) != newest && b.end.is_some())
+            .filter(|b| b.end.is_some())
             .filter(|b| {
                 b.steps.values().all(|s| {
                     matches!(
@@ -3332,7 +3498,17 @@ impl<S: System> Engine<S> {
                     )
                 })
             })
-            .filter(|b| fs::symlink_metadata(self.holding.join(format!("b{}", b.id))).is_err())
+            .filter(|b| {
+                let folder = self.holding.join(format!("b{}", b.id));
+                // Empty after an undo: gone in one step, which Windows refuses while anything is in it.
+                // Never a link, and never one of a batch that isn't settled (left out above).
+                if fs::symlink_metadata(&folder).is_ok_and(|m| m.file_type().is_dir()) {
+                    let _ = fs::remove_dir(&folder);
+                }
+                fs::symlink_metadata(&folder).is_err()
+            })
+            // The newest one, emptied before.
+            .filter(|b| Some(b.id) != newest || !b.steps.is_empty())
             .map(|b| b.id)
             .collect();
         if gone.is_empty() {
@@ -3341,13 +3517,26 @@ impl<S: System> Engine<S> {
         let path = self.holding.with_file_name(crate::journal::FILE);
         let kept: Vec<Record> = crate::journal::read(&path)?
             .into_iter()
-            .filter(|r| r.batch().is_none_or(|b| !gone.contains(&b)))
+            .filter(|r| match r.batch() {
+                Some(b) if gone.contains(&b) => {
+                    Some(b) == newest && matches!(r, Record::Batch { .. } | Record::End { .. })
+                }
+                _ => true,
+            })
             .collect();
         if let Err(e) = self.journal.rewrite(&kept) {
             // Where the journal stands isn't known for sure: nothing more until it opens again.
             self.poisoned = true;
             tracing::error!(error = %e.kind(), "change journal rewrite failed");
             return Err(EngineError::Poisoned);
+        }
+        if let Some(batch) = newest.filter(|b| gone.remove(b)) {
+            self.batches.entry(batch).and_modify(|b| {
+                b.steps.clear();
+                b.skipped.clear();
+                b.left.clear();
+                b.restore_point = None;
+            });
         }
         self.batches.retain(|id, _| !gone.contains(id));
         tracing::info!(batches = gone.len(), "change journal compacted");
@@ -3701,6 +3890,24 @@ pub(crate) fn digest(bytes: &[u8]) -> String {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{h:016x}")
+}
+
+/// A key's saved copy: everything in it, and which key it is, for a copy that no line tells of.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedKey {
+    #[serde(default)]
+    key: Option<RegKey>,
+    #[serde(flatten)]
+    tree: RegTree,
+}
+
+/// The number in the name of a key's saved copy, and whether it has the name of a finished one.
+fn copy_number(name: &str) -> Option<(u32, bool)> {
+    let (seq, whole) = match name.strip_suffix(".key.json") {
+        Some(seq) => (seq, true),
+        None => (name.strip_suffix(".key.tmp")?, false),
+    };
+    Some((seq.parse().ok()?, whole))
 }
 
 /// Writes a new file whole or not at all: a temporary file, flushed, then renamed. A file that

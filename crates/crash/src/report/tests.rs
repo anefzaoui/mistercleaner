@@ -87,6 +87,51 @@ fn a_freeze_names_the_window_threads_own_frame() {
     assert!(t.contains("-- Thread watchdog (2) --"));
 }
 
+/// A source's path is shown from the folder that is known: the repository, a crate, Rust itself. Of
+/// any other only the file's name, whatever folder it lies in.
+#[test]
+fn a_source_path_shows_known_folders_only() {
+    for (path, shown) in [
+        (
+            r"D:\build\mcl\crates\app\src\pages\tools.rs",
+            "crates/app/src/pages/tools.rs",
+        ),
+        // As a build that hides its folders writes it.
+        (r"crates\app\src\crash.rs", "crates/app/src/crash.rs"),
+        (
+            r"D:\crates\work\src\mcl\crates\crash\examples\crashy.rs",
+            "crates/crash/examples/crashy.rs",
+        ),
+        (
+            r"C:\Homes\Ann\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\a-0.1.0\src\lib.rs",
+            "registry/src/index.crates.io-1949cf8c6b5b557f/a-0.1.0/src/lib.rs",
+        ),
+        (
+            r"C:\Homes\Ann\.cargo\git\checkouts\egui-9f\0a1b2c3\crates\egui\src\lib.rs",
+            "git/checkouts/egui-9f/0a1b2c3/crates/egui/src/lib.rs",
+        ),
+        (
+            "/rustc/4a4ef493e3a1488c6e321570238084b38948f6db/library/std/src/rt.rs",
+            "library/std/src/rt.rs",
+        ),
+        // Not known: the name alone.
+        (
+            r"C:\Homes\Ann\target\debug\build\x-1f\out\made.rs",
+            "made.rs",
+        ),
+        (
+            r"D:\a\_work\1\s\src\vctools\crt\exe_common.inl",
+            "exe_common.inl",
+        ),
+        (r"D:\crates\Ann\made.rs", "made.rs"),
+        (r"D:\library\Ann\src\made.rs", "made.rs"),
+        (r"D:\registry\src\Ann\made.rs", "made.rs"),
+        ("made.rs", "made.rs"),
+    ] {
+        assert_eq!(short_path(path), shown, "{path}");
+    }
+}
+
 /// Every account's folder is hidden, wherever the report quotes one (a panic's message, the
 /// log, the program's path): this account's home as `~`, its short (8.3) form too, another
 /// account's name as `<user>`. (Accounts' folders in `C:\Homes`: the log's own tests do the
@@ -188,6 +233,44 @@ fn the_renderer_is_named_at_the_top() {
     assert!(!text(&none, &nobody()).contains("Drawing with"));
     // A session that doesn't say when it started says nothing of how long it ran.
     assert!(!text(&none, &nobody()).contains("Running for"));
+}
+
+/// Windows' own kind and the program's are two facts: the 32-bit program runs on a 64-bit Windows
+/// too (#244).
+#[test]
+fn the_report_says_which_program_it_was_beside_its_own_facts() {
+    let system = "Windows 11 Pro 64-bit (24H2, build 26100)";
+    let said = |arch: &str| {
+        let session = Session {
+            version: "0.1.0".into(),
+            commit: "abc123".into(),
+            os_version: system.into(),
+            arch: arch.into(),
+            ..Default::default()
+        };
+        let notes = Notes {
+            session: Some(session),
+            ..Default::default()
+        };
+        text(
+            &Input {
+                kind: Some(Kind::Exit),
+                notes,
+                ..Default::default()
+            },
+            &nobody(),
+        )
+    };
+    for (arch, program) in [
+        ("x86", "0.1.0 (abc123), 32-bit program (x86)"),
+        ("x86_64", "0.1.0 (abc123), 64-bit program (x86_64)"),
+        ("aarch64", "0.1.0 (abc123), 64-bit program (aarch64)"),
+        ("", "0.1.0 (abc123)"),
+    ] {
+        let t = said(arch);
+        assert!(t.contains(&format!("\nMister Cleaner: {program}\n")), "{t}");
+        assert!(t.contains(&format!("\nSystem: {system}\n")), "{t}");
+    }
 }
 
 /// Mister Cleaner's state is ids and counts only.

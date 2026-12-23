@@ -835,13 +835,18 @@ fn a_crash_is_named_where_the_tabs_it_needs_go_and_only_there() {
     let defs = definitions();
     let mut wrong = Vec::new();
     for item in &defs.items {
-        let Some(loses) = item.loses() else { continue };
+        let Some(loses) = item.loses().map(str::to_lowercase) else {
+            continue;
+        };
         // Tabs the person closed (Midori's list of them) have nothing to do with a crash.
         let tabs = loses.contains("tabs") && !loses.contains("you closed");
-        let open = tabs
-            && ["brought back", "closed or crashed"]
-                .iter()
-                .any(|w| loses.contains(w));
+        let words = [
+            "brought back",
+            "closed or crashed",
+            "come back",
+            "last time",
+        ];
+        let open = tabs && words.iter().any(|w| loses.contains(w));
         if !open {
             continue;
         }

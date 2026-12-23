@@ -15,14 +15,17 @@ use crate::{
 mod apps;
 mod batch;
 mod crash;
+mod cuts;
 mod damage;
 mod guard;
 mod holding;
 mod keys;
 mod kinds;
+mod leftovers;
 mod outcomes;
 mod power;
 mod progress;
+mod room;
 mod side;
 mod take;
 
