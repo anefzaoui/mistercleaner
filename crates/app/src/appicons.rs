@@ -76,7 +76,6 @@ pub enum Stock {
     DriveNet,
     /// A RAM drive's chip: memory.
     DriveRam,
-    #[cfg_attr(not(test), expect(dead_code, reason = "System Info's printers (#87)"))]
     Printer,
     #[cfg_attr(not(test), expect(dead_code, reason = "System Info's network (#87)"))]
     Network,
@@ -215,6 +214,11 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
         "System Info's antivirus without a program file",
         "the shell's shield: Security Center names each product's program, but an old or \
          broken product may name none, or a file that isn't there, leaving no icon to read",
+    ),
+    (
+        "Debloat's Windows components without a program of their own, or whose file isn't there",
+        "the shell's printer for the printing parts, else our drawing for a system tool: Windows \
+         gives its features and capabilities no icon, and most of them are no program",
     ),
     (
         "a startup entry with no icon to read",

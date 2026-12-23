@@ -1,6 +1,7 @@
 //! Debloat (#143, docs/debloat.md): 13 pages. Apps lists this account's Store apps (#30) and
-//! only shows them: nothing here removes or changes anything yet. The other pages say what they
-//! will hold until each is built.
+//! only shows them; Windows components (`debloat/components.rs`, #30) does so for Windows' own
+//! parts. Nothing here removes or changes anything yet. The other pages say what they will hold
+//! until each is built.
 //!
 //! The section follows Mister Cleaner's own design, as System Info does: no reference has it.
 
@@ -20,6 +21,7 @@ use crate::text::{self, UI};
 use crate::theme;
 use crate::widgets as w;
 
+mod components;
 mod demo;
 mod read;
 
@@ -34,6 +36,7 @@ pub struct State {
     search: String,
     view: View,
     table: table::State,
+    components: components::State,
 }
 
 impl Default for State {
@@ -53,6 +56,7 @@ impl State {
             search: demo::search(),
             view: View::default(),
             table: table::State::default(),
+            components: components::State::default(),
         }
     }
 
@@ -385,6 +389,7 @@ pub fn debloat(ui: &mut Ui, r: Rect, page: usize, st: &mut State) -> Option<usiz
     let (picked, body) = subnav(ui, r, Section::Debloat, page);
     let pg = DEBLOAT[picked.unwrap_or(page)];
     match soon(pg.id) {
+        None if pg.id == "components" => components::page(ui, body, &mut st.components),
         None => apps_page(ui, body, st),
         Some(lines) => {
             let t = theme::get();
@@ -415,11 +420,6 @@ fn line(ui: &Ui, at: Pos2, words: &str, ink: Color32) {
 /// What a page that isn't built yet will hold (docs/debloat.md); none for one that is.
 fn soon(id: &str) -> Option<&'static [&'static str]> {
     Some(match id {
-        "components" => &[
-            "Here you will turn parts of Windows on and off:",
-            "optional features, old components, printing and scanning,",
-            "server tools, virtual machines and Linux.",
-        ],
         "privacy" => &[
             "Here you will choose what Windows collects and shows:",
             "diagnostic data, ads and tips, activity history, web search,",
@@ -484,7 +484,7 @@ fn apps_page(ui: &mut Ui, r: Rect, st: &mut State) {
     let listed =
         matches!(&now, Now::Apps(l) if l.as_ref().as_ref().is_ok_and(|a| !a.apps.is_empty()));
     if listed {
-        search_box(ui, search, &mut st.search);
+        search_box(ui, search, HINT, &mut st.search);
     }
     if let Now::Apps(list) = &now {
         st.look(list);
@@ -527,10 +527,10 @@ fn apps_page(ui: &mut Ui, r: Rect, st: &mut State) {
     }
 }
 
-/// The search box: finds apps by name, publisher or package name.
-fn search_box(ui: &mut Ui, r: Rect, words: &mut String) {
+/// A page's search box; `hint` says what it finds, in it while it is empty and to screen readers.
+fn search_box(ui: &mut Ui, r: Rect, hint: &str, words: &mut String) {
     let t = theme::get();
-    let id = egui::Id::unique("debloat-search");
+    let id = egui::Id::unique(("debloat-search", hint));
     ui.painter().rect_filled(r, 0.0, t.box_fill);
     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(vec2(6.0, 3.0))));
     let empty = words.is_empty();
@@ -545,11 +545,11 @@ fn search_box(ui: &mut Ui, r: Rect, words: &mut String) {
     let got = inner.add(edit);
     // Its name for screen readers, beside the text in it, which egui gives.
     ui.ctx()
-        .accesskit_node_builder(got.id, |n| n.set_label(HINT));
+        .accesskit_node_builder(got.id, |n| n.set_label(hint));
     if empty {
         // Drawn here: egui's own hint is faded for its light look, unreadable in the dark theme.
         let at = r.min + vec2(8.0, 5.0);
-        text::draw(ui, at, HINT, UI, t.text_dim, t.box_fill);
+        text::draw(ui, at, hint, UI, t.text_dim, t.box_fill);
     }
     let edge = if got.has_focus() {
         t.accent
@@ -587,7 +587,8 @@ mod tests {
     #[test]
     fn every_page_is_built_or_says_what_it_will_hold() {
         for p in DEBLOAT {
-            assert_eq!(soon(p.id).is_none(), p.id == "apps", "{}", p.id);
+            let built = ["apps", "components"].contains(&p.id);
+            assert_eq!(soon(p.id).is_none(), built, "{}", p.id);
         }
     }
 
@@ -995,7 +996,11 @@ mod tests {
         }));
         let ctx = Context::default();
         let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0));
-        for (i, pg) in DEBLOAT.iter().enumerate().filter(|(_, p)| p.id != "apps") {
+        for (i, pg) in DEBLOAT
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| soon(p.id).is_some())
+        {
             let mut out = ctx.run_ui(RawInput::default(), |ui| {
                 debloat(ui, area, i, &mut st);
             });

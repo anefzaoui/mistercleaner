@@ -12,7 +12,8 @@ use mcl_debloat::apps::{Found, NoList, Package, Part, Signed, Size};
 
 use super::read::{ReadList, Source};
 
-fn var(name: &str) -> Option<String> {
+/// A switch's value, in debug and `dev` builds only.
+pub(super) fn var(name: &str) -> Option<String> {
     if !(cfg!(debug_assertions) || cfg!(feature = "dev")) {
         return None;
     }
