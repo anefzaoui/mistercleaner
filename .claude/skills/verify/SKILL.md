@@ -21,9 +21,11 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   profile on the maintainer's PC, never at his own folders or registry:
   `MCL_TEST_PROFILE=<folder of fixture files>` (its `registry.txt` lists the registry keys it
   has, its `windows.txt` the Windows version). Its states are shown by switches, never by
-  clicks: `MCL_CUSTOM_TAB=applications`, `MCL_CUSTOM_SCROLL=<row>`, `MCL_ANALYZE=1` (debug
+  clicks: `MCL_CUSTOM_TAB=applications`, `MCL_CUSTOM_SCROLL=<row>`,
+  `MCL_CUSTOM_TICK=<row>,<row>` (what Space on them does), `MCL_ANALYZE=1` (debug
   builds and the `dev` feature only; the ones that start work refuse without a test profile).
-  `tools/dev/shot.ps1 -KeepLog` keeps the copy's log beside the shot.
+  `tools/dev/shot.ps1 -KeepLog` keeps the copy's log beside the shot; `-Data <folder>` gives it a
+  data folder that stays, to close a copy and open it again on what it saved.
 - The settings and the bar above the page: `tools/dev/shot.ps1 -Seed <folder>` puts a
   `settings.json` (or its backups) in the test copy's data folder first; `MCL_SETTINGS_BAR=rights` and
   `rights-release` show a folder this copy may only read; `MCL_SETTINGS_BAR=unsaved`
