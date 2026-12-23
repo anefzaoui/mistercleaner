@@ -57,8 +57,9 @@ KNOWN LIMITS
 * Everything is in English.
 * Analyze stops at a limit when there is very much to look at. The page then says so and marks the
   items it didn't finish: tick fewer of them and analyze again.
-* On Windows 7, a copy started as administrator from an ordinary folder makes no crash reports. A bar
-  in the window says so. Start it normally instead.
+* Before Windows 10 version 1607 (so on 7, 8, 8.1 and the first versions of 10), a copy started as
+  administrator from an ordinary folder makes no crash reports. A bar in the window says so. Start it
+  normally instead.
 * Of the screen readers, only Narrator was tried, and only in part. If you use one, we would like to
   hear how it goes.
 {known}
@@ -80,7 +81,9 @@ REMOVE IT
 Close it, delete its folder, and delete %APPDATA%\MisterCleaner (its settings and reports).
 
 IF YOU STARTED IT AS ADMINISTRATOR
-It doesn't ask for that when it starts, and nothing in this version needs it. If you did it yourself
+It doesn't ask for that when it starts, and it starts and works without it. System Info: Storage shows
+two things only then: whether a volume is encrypted with BitLocker, and whether it needs a check. A
+drive may refuse other facts too; the page says so at each. If you did start it that way yourself
 ("Run as administrator"), that copy keeps its settings, log and crash reports in another place, which
 only administrators can open:
 %ProgramData%\Mister Cleaner-<16 letters and digits>
