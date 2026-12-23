@@ -427,7 +427,8 @@ moves (a program can have only one of those open); it is moved, locked, and its 
 A file whose streams can't be listed or opened stays. A program can also close a file and keep it mapped
 in its memory: one that can write there keeps the file where it is, one that only reads doesn't (it goes
 on reading what it had). A program that opens its file anew for each write, and has it closed at that
-moment, isn't seen; nor is one that has a stream open only for its attributes. A folder
+moment, isn't seen; nor is one that has a stream open only for its attributes, or makes a new stream between
+the list and the move. A folder
 to clean and what a tweak removes are still moved in three steps, each checked against the file id.
 
 Only what is on the holding area's volume is taken: a move there is a
