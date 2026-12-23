@@ -2,7 +2,7 @@
 //! the change engine reads them, raw and never through a link key, and files as the Tools pages
 //! judge them. Reading only, and nothing outside this PC is asked.
 
-use mcl_changes::{NamedValue, RegKey, RegTree};
+use mcl_changes::{NamedValue, RegKey, RegRoot, RegTree};
 use mcl_registry::{Listed, Pc, There, Unread};
 use windows_sys::Win32::System::Registry::KEY_READ;
 
@@ -39,6 +39,11 @@ impl Pc for ThisRegistry {
 
     fn expand(&self, text: &str) -> String {
         tools::variables(text, &ThisPc).unwrap_or_else(|| text.to_owned())
+    }
+
+    fn account_classes(&self) -> Result<RegKey, Unread> {
+        let sid = super::user_sid().ok_or(Unread)?;
+        Ok(RegKey::new(RegRoot::Users, &format!("{sid}_Classes")))
     }
 
     fn values(&self, key: &RegKey) -> Result<Listed<NamedValue>, Unread> {
@@ -84,7 +89,17 @@ impl Pc for ThisRegistry {
 mod tests {
     use super::*;
     use crate::win32::tests::{mount_on, scratch, unmount};
-    use mcl_registry::{Check, scan};
+    use mcl_registry::{Check, real_key, scan};
+
+    /// `HKCU\Software\Classes` is Windows' own link, which isn't followed: the key it leads to opens
+    /// by its real name. Only whether it opens is asked.
+    #[test]
+    fn the_accounts_classes_open_by_their_real_name() {
+        let classes = RegKey::new(RegRoot::CurrentUser, r"Software\Classes");
+        assert_eq!(ThisRegistry.key_exists(&classes), Err(Unread), "the link");
+        let real = real_key(&ThisRegistry, &classes).unwrap();
+        assert_eq!(ThisRegistry.key_exists(&real), Ok(true));
+    }
 
     /// A folder another disk is mounted on, that disk not plugged in: Windows says that nothing is
     /// there, which proves nothing. The volume named here never existed.

@@ -3,7 +3,7 @@
 use mcl_changes::{Change, RegKey, RegValue, RegView};
 
 use crate::fake::{FakePc, hkcu, hklm};
-use crate::{Again, Check, Doubt, Finding, Report, again, scan};
+use crate::{Again, Check, Doubt, Finding, Pc, Report, Unread, again, real_key, scan};
 
 const GONE: &str = r"C:\Program Files\Gone\gone.exe";
 
@@ -334,6 +334,36 @@ fn a_program_started_at_sign_in_that_is_gone() {
     let once = hkcu(&current("RunOnce"));
     let value = RegValue::sz(GONE);
     assert_eq!(with_value(&once, "A", value), [], "RunOnce is never read");
+}
+
+/// `HKCU\Software\Classes` is a link on every Windows, and no link is followed: what is in it is
+/// read under its own name, and found, told and fixed under the one people know.
+#[test]
+fn the_accounts_classes_are_read_past_windows_own_link() {
+    let mut pc = FakePc::default();
+    let ext = hkcu(r"Software\Classes\.gone");
+    pc.value(&ext, "", RegValue::sz("Gone.File"));
+    assert_eq!(pc.tree(&ext), Err(Unread), "as Windows' link is refused");
+    assert_eq!(pc.key_exists(&hkcu(r"software\classes")), Err(Unread));
+
+    let findings = found(&pc);
+    assert_eq!(doubt(&findings), Some(Doubt::Harmless));
+    assert_eq!(findings[0].entry.key(), &ext);
+    assert_eq!(findings[0].change(), Change::DeleteKey { key: ext.clone() });
+    assert_eq!(again(&pc, &findings[0]), Again::Same);
+    pc.remove(&ext);
+    assert_eq!(again(&pc, &findings[0]), Again::Gone);
+
+    let classes = pc.account_classes().unwrap();
+    for (key, real) in [
+        (hkcu(r"Software\Classes"), classes.clone()),
+        (hkcu(r"SOFTWARE\classes\.a\b"), classes.child(r".a\b")),
+        (hkcu(r"Software\Classes2"), hkcu(r"Software\Classes2")),
+        (hkcu("Software"), hkcu("Software")),
+        (hklm(r"Software\Classes\.a"), hklm(r"Software\Classes\.a")),
+    ] {
+        assert_eq!(real_key(&pc, &key), Ok(real), "{key}");
+    }
 }
 
 #[test]

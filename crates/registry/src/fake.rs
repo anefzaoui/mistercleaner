@@ -5,11 +5,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use mcl_changes::{NamedValue, RegKey, RegRoot, RegTree, RegValue};
 
 use crate::text::{low, program_paths};
-use crate::{Listed, Pc, There, Unread};
+use crate::{Listed, Pc, There, Unread, real_key};
 
-/// A 64-bit Windows with nothing on it but its own folders.
+/// The made-up account's classes.
+const CLASSES: &str = "S-1-5-21-9-9-9-1001_Classes";
+
+/// A 64-bit Windows with nothing on it but its own folders. As on a real one,
+/// `HKCU\Software\Classes` is a link: what is put there is under `HKU\<SID>_Classes`, and nothing
+/// is read through the link.
 pub struct FakePc {
-    /// By the key's identity: its own name, and its values.
+    /// By the real key's identity: its own name, and its values.
     keys: BTreeMap<String, (RegKey, Vec<NamedValue>)>,
     here: BTreeSet<String>,
     unknown: Vec<String>,
@@ -79,9 +84,14 @@ impl FakePc {
         self.at(path)
     }
 
+    /// The key that `key` is, also behind the link.
+    fn real(&self, key: &RegKey) -> RegKey {
+        real_key(self, key).expect("the account's classes are known")
+    }
+
     /// A key, with the keys above it.
     pub fn key(&mut self, key: &RegKey) {
-        let mut key = Some(key.clone());
+        let mut key = Some(self.real(key));
         while let Some(k) = key {
             key = k.parent();
             self.keys.entry(k.id()).or_insert((k, Vec::new()));
@@ -90,7 +100,8 @@ impl FakePc {
 
     pub fn value(&mut self, key: &RegKey, name: &str, value: RegValue) {
         self.key(key);
-        let (_, values) = self.keys.get_mut(&key.id()).expect("just made");
+        let real = self.real(key);
+        let (_, values) = self.keys.get_mut(&real.id()).expect("just made");
         values.retain(|v| v.name != name);
         values.push(NamedValue {
             name: name.to_owned(),
@@ -100,26 +111,27 @@ impl FakePc {
 
     /// Takes a key away with all under it.
     pub fn remove(&mut self, key: &RegKey) {
-        self.keys.retain(|_, (k, _)| !k.is_within(key));
+        let real = self.real(key);
+        self.keys.retain(|_, (k, _)| !k.is_within(&real));
     }
 
     /// The key can't be read.
     pub fn cant_read(&mut self, key: &RegKey) {
-        self.unread.push(key.id());
+        self.unread.push(self.real(key).id());
     }
 
     /// One entry of the key has a name that isn't valid Unicode.
     pub fn odd_name(&mut self, key: &RegKey) {
-        self.odd.push(key.id());
+        self.odd.push(self.real(key).id());
     }
 
     /// The key has more entries than are read.
     pub fn too_many(&mut self, key: &RegKey) {
-        self.cut.push(key.id());
+        self.cut.push(self.real(key).id());
     }
 
     fn listed<T>(&self, key: &RegKey, items: Vec<T>) -> Result<Listed<T>, Unread> {
-        if self.unread.contains(&key.id()) {
+        if self.real(key) != *key || self.unread.contains(&key.id()) {
             return Err(Unread);
         }
         Ok(Listed {
@@ -163,6 +175,10 @@ impl Pc for FakePc {
             }
         }
         text
+    }
+
+    fn account_classes(&self) -> Result<RegKey, Unread> {
+        Ok(RegKey::new(RegRoot::Users, CLASSES))
     }
 
     fn values(&self, key: &RegKey) -> Result<Listed<NamedValue>, Unread> {

@@ -139,6 +139,9 @@ impl Pc for Broken {
     fn expand(&self, text: &str) -> String {
         text.into()
     }
+    fn account_classes(&self) -> Result<mcl_changes::RegKey, mcl_registry::Unread> {
+        Err(mcl_registry::Unread)
+    }
     fn values(
         &self,
         _: &mcl_changes::RegKey,
