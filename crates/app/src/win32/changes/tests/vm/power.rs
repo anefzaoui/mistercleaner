@@ -5,8 +5,12 @@
 //! disk, where each step is written and flushed before it is made. `MCL_CUT_KIND` says what the loop
 //! does: `files` (many files go and come back), `emptied` (files are emptied in place and filled
 //! again), `keys` (registry keys are removed and put back, values set and removed) or `rewritten`
-//! (small batches, their lines dropped from the journal by a rewrite). After each undo of `keys` it
-//! rests for some seconds: a cut then asks whether what the journal calls undone was on the disk. With `MCL_CUT_SIDE=person`
+//! (small batches, cleared once they are undone, and their lines dropped from the journal by a rewrite,
+//! while a larger batch stands that every rewrite has to keep). After each undo of `keys` it
+//! rests for some seconds: a cut then asks whether what the journal calls undone was on the disk.
+//! Windows writes its registry to the disk whenever it likes. In every odd round of `keys` the loop does
+//! it itself, between the cleaning and the undo, so that this moment is certain and not left to chance.
+//! With `MCL_CUT_SIDE=person`
 //! it is the person's own engine, not elevated: its folder lies in their profile then.
 //!
 //! ```text
