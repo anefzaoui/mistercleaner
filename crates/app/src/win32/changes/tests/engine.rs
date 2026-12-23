@@ -174,7 +174,8 @@ fn registry_changes_and_their_undos_are_put_on_the_disk() {
     assert_eq!(report.done, vec![1, 2], "{report:?}");
     assert_eq!(
         calls.take(),
-        ["reg_set_value v", "reg_delete_key tree", "reg_flush tree"]
+        // Once for the whole hive, by the first key in it.
+        ["reg_set_value v", "reg_delete_key tree", "reg_flush deeper"]
     );
     let undo = engine.undo_batch(1, UndoOptions::default());
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
