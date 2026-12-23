@@ -3,12 +3,19 @@
 //! and an arrow or the track held repeats. Its behaviour is adapted from Mister Download
 //! Manager's `scrollbar.rs` (same owner, GPL-3.0); its look is Mister Cleaner's own.
 
-use egui::{Pos2, Rect, Response, Sense, Ui, pos2, vec2};
+use egui::{Pos2, Rect, Response, Sense, Ui, vec2};
 
 use crate::theme;
 
 /// The bar's width, and each arrow box's height (SM_CXVSCROLL at 96 DPI).
 pub const THICK: f32 = 17.0;
+
+/// Which way a bar runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Axis {
+    Down,
+    Across,
+}
 
 /// A part of the bar, for the one under the pointer or held down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,10 +52,49 @@ pub struct Bar {
 /// dragged). Painted in the theme's colours: the band, the arrows, the thumb, and the part under
 /// the pointer or held down in its own shade.
 pub fn bar(ui: &mut Ui, id: egui::Id, track: Rect, total: f32, page: f32, pos: &mut f32) -> Bar {
-    let len = track.height();
+    run(ui, id, Axis::Down, track, total, page, 1.0, pos)
+}
+
+/// A horizontal scroll bar over `track`, its height [`THICK`], in points: `total` wide, `page` in
+/// view from `pos`; an arrow moves it by `step`. In every other way as [`bar`].
+pub fn across(
+    ui: &mut Ui,
+    id: egui::Id,
+    track: Rect,
+    total: f32,
+    page: f32,
+    step: f32,
+    pos: &mut f32,
+) -> Bar {
+    run(ui, id, Axis::Across, track, total, page, step, pos)
+}
+
+#[expect(clippy::too_many_arguments, reason = "one bar, two ways to lie")]
+fn run(
+    ui: &mut Ui,
+    id: egui::Id,
+    axis: Axis,
+    track: Rect,
+    total: f32,
+    page: f32,
+    step: f32,
+    pos: &mut f32,
+) -> Bar {
+    let len = match axis {
+        Axis::Down => track.height(),
+        Axis::Across => track.width(),
+    };
     let max = (total - page).max(0.0);
     let resp = ui.interact(track, id, Sense::click_and_drag());
-    let along = |q: Pos2| q.y - track.top();
+    let along = |q: Pos2| match axis {
+        Axis::Down => q.y - track.top(),
+        Axis::Across => q.x - track.left(),
+    };
+    // The band's part from `from`, `length` long.
+    let piece = |from: f32, length: f32| match axis {
+        Axis::Down => Rect::from_min_size(track.min + vec2(0.0, from), vec2(THICK, length)),
+        Axis::Across => Rect::from_min_size(track.min + vec2(from, 0.0), vec2(length, THICK)),
+    };
     let part_at = |u: f32, pos: f32| {
         let (length, start) = thumb(len, total, page, pos);
         if u < THICK {
@@ -96,8 +142,8 @@ pub fn bar(ui: &mut Ui, id: egui::Id, track: Rect, total: f32, page: f32, pos: &
         let u = along(q);
         let (_, start) = thumb(len, total, page, *pos);
         *pos += match part_at(u, *pos) {
-            Part::Up => -1.0,
-            Part::Down => 1.0,
+            Part::Up => -step,
+            Part::Down => step,
             Part::Track if u < start => -page,
             Part::Track => page,
             Part::Thumb => 0.0,
@@ -122,18 +168,8 @@ pub fn bar(ui: &mut Ui, id: egui::Id, track: Rect, total: f32, page: f32, pos: &
         .flatten();
     let fill = |r: Rect, c| crate::widgets::fill_px(ui, r, c);
     fill(track, t.track);
-    for (part, tip, up) in [
-        (Part::Up, track.top() + 5.0, true),
-        (Part::Down, track.bottom() - 7.0, false),
-    ] {
-        let boxed = if part == Part::Up {
-            Rect::from_min_size(track.min, vec2(THICK, THICK))
-        } else {
-            Rect::from_min_size(
-                pos2(track.left(), track.bottom() - THICK),
-                vec2(THICK, THICK),
-            )
-        };
+    for (part, from, tip) in [(Part::Up, 0.0, 5.0), (Part::Down, len - THICK, len - 7.0)] {
+        let boxed = piece(from, THICK);
         let ink = if held == Some(part) {
             fill(boxed, t.arrow_press_bg);
             t.arrow_press
@@ -143,7 +179,7 @@ pub fn bar(ui: &mut Ui, id: egui::Id, track: Rect, total: f32, page: f32, pos: &
         } else {
             t.arrow
         };
-        chevron(ui, pos2(track.left() + 8.0, tip), up, ink);
+        chevron(ui, axis, piece(tip, 1.0).min, part == Part::Up, ink);
     }
     let (length, start) = thumb(len, total, page, *pos);
     let ink = if held == Some(Part::Thumb) {
@@ -153,10 +189,7 @@ pub fn bar(ui: &mut Ui, id: egui::Id, track: Rect, total: f32, page: f32, pos: &
     } else {
         t.thumb
     };
-    fill(
-        Rect::from_min_size(pos2(track.left(), track.top() + start), vec2(THICK, length)),
-        ink,
-    );
+    fill(piece(start, length), ink);
     Bar {
         changed: *pos != before,
         pressed,
@@ -176,15 +209,16 @@ const ARROW_RUNS: &[(f32, f32, f32)] = &[
     (3.0, 5.0, 1.0),
 ];
 
-/// A scroll bar arrow with its point at `c`, pointing up or down.
-fn chevron(ui: &Ui, c: Pos2, up: bool, ink: egui::Color32) {
-    for &(dx, dy, len) in ARROW_RUNS {
-        let y = if up { c.y + dy } else { c.y - dy };
-        crate::widgets::fill_px(
-            ui,
-            Rect::from_min_size(pos2(c.x + dx, y), vec2(len, 1.0)),
-            ink,
-        );
+/// A scroll bar arrow whose point's row (column) starts at `at`, across the bar's middle; `back`:
+/// it points up (left), else down (right).
+fn chevron(ui: &Ui, axis: Axis, at: Pos2, back: bool, ink: egui::Color32) {
+    for &(across, along, len) in ARROW_RUNS {
+        let along = if back { along } else { -along };
+        let (min, size) = match axis {
+            Axis::Down => (vec2(8.0 + across, along), vec2(len, 1.0)),
+            Axis::Across => (vec2(along, 8.0 + across), vec2(1.0, len)),
+        };
+        crate::widgets::fill_px(ui, Rect::from_min_size(at + min, size), ink);
     }
 }
 
