@@ -12,12 +12,13 @@
 //! it ([`details`]), which may take longer.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use super::command;
 use super::lnk;
 use super::plain::plain;
-use super::{Data, Found, Hive, Pc, local_dir, local_file};
-use crate::appicons::{Known, expand};
+use super::{Data, Found, Hive, MOST_COMMAND, MOST_ITEMS, Pc, local_dir, local_file, variables};
+use crate::appicons::Known;
 
 /// Where an entry starts from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -70,7 +71,8 @@ pub struct Entry {
     /// The entry's own id: its place and name. It stays with it from one reading to the next.
     pub id: String,
     pub place: Place,
-    pub on: bool,
+    /// Whether it is switched on; none when Windows' record of it couldn't be read.
+    pub on: Option<bool>,
     pub name: String,
     /// What it starts, as written there; for a file in a Startup folder, the file.
     pub command: String,
@@ -94,7 +96,7 @@ impl Entry {
 
     /// An entry that is nowhere, for pictures and tests (demo.rs).
     pub fn made_up(place: Place, on: bool, name: &str, command: &str) -> Entry {
-        entry(place, on, name, Source::Command(command.into()))
+        entry(place, Some(on), name, Source::Command(command.into()))
     }
 }
 
@@ -122,19 +124,41 @@ const MSCONFIG: &str = r"SOFTWARE\Microsoft\Shared Tools\MSConfig";
 pub struct Listed {
     pub entries: Vec<Entry>,
     pub unread: Vec<&'static str>,
+    /// The places that hold more than is read ([`MOST_ITEMS`]).
+    pub cut: Vec<&'static str>,
+    /// Whose entries these are: the account Mister Cleaner runs as.
+    pub account: Option<String>,
 }
 
-/// The records of what is switched off, by name in lower case: one map for each of
-/// `StartupApproved`'s keys.
-fn switched_off(pc: &dyn Pc, hive: Hive, key: &str) -> HashMap<String, bool> {
-    pc.values(hive, &format!(r"{APPROVED}\{key}"))
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|v| match v.data {
-            Data::Bytes(b) => Some((v.name.to_lowercase(), is_off(&b))),
-            _ => None,
-        })
-        .collect()
+/// The records of what is switched off, by name in lower case: one of `StartupApproved`'s keys.
+struct Records {
+    off: HashMap<String, bool>,
+    /// All of them were read: an entry without one is on.
+    whole: bool,
+}
+
+impl Records {
+    fn read(pc: &dyn Pc, hive: Hive, key: &str) -> Records {
+        let values = pc.values(hive, &format!(r"{APPROVED}\{key}"));
+        let whole = values.as_ref().is_ok_and(|v| v.len() < MOST_ITEMS);
+        let off = values
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|v| match v.data {
+                Data::Bytes(b) => Some((v.name.to_lowercase(), is_off(&b))),
+                _ => None,
+            })
+            .collect();
+        Records { off, whole }
+    }
+
+    /// Whether the entry `name` is on, as far as is known.
+    fn on(&self, name: &str) -> Option<bool> {
+        match self.off.get(&name.to_lowercase()) {
+            Some(off) => Some(!off),
+            None => self.whole.then_some(true),
+        }
+    }
 }
 
 /// Whether a `StartupApproved` record says off: its first byte is odd (2 and 6: on; 3 and 7: off).
@@ -145,7 +169,10 @@ fn is_off(record: &[u8]) -> bool {
 /// What starts with Windows, from the registry and the names in the Startup folders; no program's
 /// file is looked at.
 pub fn entries(pc: &dyn Pc) -> Listed {
-    let mut out = Listed::default();
+    let mut out = Listed {
+        account: pc.account().map(|a| plain(&a)).filter(|a| !a.is_empty()),
+        ..Listed::default()
+    };
     let wide = pc.has_32_bit_view();
     let keys = [
         (Place::AccountRun, Hive::Account, RUN, Some("Run")),
@@ -165,7 +192,7 @@ pub fn entries(pc: &dyn Pc) -> Listed {
         } else {
             Hive::Machine
         };
-        let off = record.map(|r| switched_off(pc, records, r));
+        let records = record.map(|r| Records::read(pc, records, r));
         let values = match pc.values(hive, key) {
             Ok(values) => values,
             Err(_) => {
@@ -173,6 +200,9 @@ pub fn entries(pc: &dyn Pc) -> Listed {
                 continue;
             }
         };
+        if values.len() >= MOST_ITEMS {
+            out.cut.push(place.label());
+        }
         for v in values {
             let source = match v.data {
                 Data::Text(t) if !t.trim().is_empty() => Source::Command(t),
@@ -180,9 +210,7 @@ pub fn entries(pc: &dyn Pc) -> Listed {
                 // Windows starts nothing for these.
                 _ => continue,
             };
-            let on = !off
-                .as_ref()
-                .is_some_and(|o| o.get(&v.name.to_lowercase()) == Some(&true));
+            let on = records.as_ref().map_or(Some(true), |r| r.on(&v.name));
             out.entries.push(entry(place, on, &v.name, source));
         }
     }
@@ -191,12 +219,17 @@ pub fn entries(pc: &dyn Pc) -> Listed {
         (Place::EveryonesFolder, Hive::Machine, "Common Startup"),
     ] {
         match in_folder(pc, place, hive, folder) {
-            Ok(found) => out.entries.extend(found),
+            Ok(found) => {
+                if found.len() >= MOST_ITEMS {
+                    out.cut.push(place.label());
+                }
+                out.entries.extend(found);
+            }
             Err(()) => out.unread.push(place.label()),
         }
     }
     if pc.windows() < (6, 2) {
-        out.entries.extend(taken_out(pc));
+        taken_out(pc, &mut out);
     }
     out.entries
         .sort_by_key(|e| (e.place, e.name.to_lowercase()));
@@ -212,7 +245,7 @@ pub fn entries(pc: &dyn Pc) -> Listed {
     out
 }
 
-fn entry(place: Place, on: bool, name: &str, source: Source) -> Entry {
+fn entry(place: Place, on: Option<bool>, name: &str, source: Source) -> Entry {
     let shown = plain(name);
     Entry {
         id: format!("{}\n{}", place.label(), name.to_lowercase()),
@@ -243,38 +276,47 @@ fn in_folder(pc: &dyn Pc, place: Place, hive: Hive, folder: &str) -> Result<Vec<
     let Some(Data::Text(dir)) = dir.map(|v| v.data) else {
         return Err(());
     };
-    let dir = std::path::PathBuf::from(expand(&dir, &|n| pc.env(n)));
-    let dir = local_dir(&dir, pc).ok_or(())?;
-    let off = switched_off(pc, hive, "StartupFolder");
+    let dir = variables(&dir, pc).ok_or(())?;
+    let dir = local_dir(Path::new(&dir), pc).ok_or(())?;
+    let records = Records::read(pc, hive, "StartupFolder");
     let names = pc.names_in(&dir).map_err(|_| ())?;
     Ok(names
         .into_iter()
         .filter(|n| !n.eq_ignore_ascii_case("desktop.ini"))
         .map(|n| {
-            let on = off.get(&n.to_lowercase()) != Some(&true);
             let path = dir.join(&n).to_string_lossy().into_owned();
-            let mut e = entry(place, on, &n, Source::File(path));
-            // A shortcut goes by its name, as Explorer shows it.
-            if let Some(stem) = e.name.get(..e.name.len().saturating_sub(4))
-                && e.name.to_lowercase().ends_with(".lnk")
-                && !stem.is_empty()
-            {
-                e.name = stem.to_string();
-            }
+            let mut e = entry(place, records.on(&n), &n, Source::File(path));
+            without_lnk(&mut e.name);
             e
         })
         .collect())
 }
 
+/// A shortcut goes by its name, as Explorer shows it.
+fn without_lnk(name: &mut String) {
+    if name.len() > 4 && name.to_lowercase().ends_with(".lnk") {
+        name.truncate(name.len() - 4);
+    }
+}
+
+/// The place that is told when what System Configuration took out can't be read.
+const TAKEN_OUT: &str = "System Configuration's list";
+
 /// Windows 7: what System Configuration took out of its place, each kept in a key of its own.
-fn taken_out(pc: &dyn Pc) -> Vec<Entry> {
-    let mut out = Vec::new();
+fn taken_out(pc: &dyn Pc, out: &mut Listed) {
+    let mut unread = false;
     for (kind, in_folder) in [("startupreg", false), ("startupfolder", true)] {
         let key = format!(r"{MSCONFIG}\{kind}");
-        for name in pc.keys(Hive::Machine, &key).unwrap_or_default() {
-            let values = pc
-                .values(Hive::Machine, &format!(r"{key}\{name}"))
-                .unwrap_or_default();
+        let names = pc.keys(Hive::Machine, &key);
+        unread |= names.is_err();
+        let names = names.unwrap_or_default();
+        if names.len() >= MOST_ITEMS {
+            out.cut.push(TAKEN_OUT);
+        }
+        for name in names {
+            let values = pc.values(Hive::Machine, &format!(r"{key}\{name}"));
+            unread |= values.is_err();
+            let values = values.unwrap_or_default();
             let text = |want: &str| {
                 values.iter().find_map(|v| match &v.data {
                     Data::Text(t) if v.name.eq_ignore_ascii_case(want) => Some(t.as_str()),
@@ -305,12 +347,17 @@ fn taken_out(pc: &dyn Pc) -> Vec<Entry> {
             } else {
                 &name
             };
-            let mut e = entry(place, false, shown, Source::Command(command.into()));
+            let mut e = entry(place, Some(false), shown, Source::Command(command.into()));
+            if in_folder {
+                without_lnk(&mut e.name);
+            }
             e.id = format!("taken out\n{kind}\n{}", name.to_lowercase());
-            out.push(e);
+            out.entries.push(e);
         }
     }
-    out
+    if unread {
+        out.unread.push(TAKEN_OUT);
+    }
 }
 
 /// What the File column says of a file there is nothing to tell about.
@@ -318,32 +365,34 @@ fn why(found: &Found) -> Option<&'static str> {
     match found {
         Found::File(_) => None,
         Found::Missing => Some("file not found"),
-        Found::Elsewhere => Some("on another computer, not looked at"),
+        Found::NoSuchName => Some("no program of this name found"),
+        Found::Folder => Some("a folder"),
+        Found::Unread => Some("couldn't be read"),
+        Found::Elsewhere => Some("not on this PC's drives, not looked at"),
         Found::Online => Some("kept online only, not opened"),
         Found::NoFile => Some("names no file"),
+        Found::TooLong => Some("too long to be a command, not read"),
     }
 }
 
 /// What entry `e`'s file tells: read on the reading's thread only.
 pub fn details(e: &Entry, pc: &dyn Pc) -> Details {
-    let (file, found) = match &e.source {
-        Source::TooLong => {
-            return Details {
-                file: String::new(),
-                publisher: None,
-                why: Some("too long to be a command, not read"),
-                icon: Known::default(),
-            };
-        }
-        Source::Command(c) => (e.command.clone(), command::program(c, pc)),
+    let Behind {
+        file,
+        found,
+        icon,
+        index,
+    } = match &e.source {
+        Source::TooLong => Behind::of(String::new(), Found::TooLong),
+        Source::Command(c) => Behind::of(e.command.clone(), command::program(c, pc)),
         Source::File(path) => behind(path, pc),
     };
     let publisher = match &found {
         Found::File(p) => pc.company(p).map(|c| plain(&c)).filter(|c| !c.is_empty()),
         _ => None,
     };
-    let exe = match &found {
-        Found::File(p) => p.to_str().map(str::to_string),
+    let own = match &found {
+        Found::File(p) => Some((p.clone(), index)),
         _ => None,
     };
     Details {
@@ -352,36 +401,81 @@ pub fn details(e: &Entry, pc: &dyn Pc) -> Details {
         why: why(&found),
         icon: Known {
             name: e.name.clone(),
-            exe,
+            files: icon.into_iter().chain(own).collect(),
             ..Known::default()
         },
     }
 }
 
-/// What a file in a Startup folder starts: a shortcut's target, else the file itself.
-fn behind(path: &str, pc: &dyn Pc) -> (String, Found) {
-    let here = local_file(std::path::Path::new(path), pc);
-    let Found::File(p) = &here else {
-        return (plain(path), here);
-    };
-    if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
-        return (plain(path), here);
+/// What is behind an entry.
+struct Behind {
+    /// What the File column shows.
+    file: String,
+    found: Found,
+    /// A shortcut's own icon, and which one of its target's when it has none.
+    icon: Option<(PathBuf, i32)>,
+    index: i32,
+}
+
+impl Behind {
+    fn of(file: String, found: Found) -> Behind {
+        Behind {
+            file,
+            found,
+            icon: None,
+            index: 0,
+        }
     }
+}
+
+/// What a file in a Startup folder starts: a shortcut's target, else the file itself.
+fn behind(path: &str, pc: &dyn Pc) -> Behind {
+    let here = local_file(Path::new(path), pc);
+    let p = match &here {
+        Found::File(p) if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) => p,
+        _ => return Behind::of(plain(path), here),
+    };
     let shortcut = pc
         .read(p, lnk::MOST_BYTES)
         .and_then(|b| lnk::parse(&b, &|t| pc.ansi(t)));
-    match shortcut {
-        Some(lnk::Shortcut {
-            target: Some(target),
-            arguments,
-            ..
-        }) => {
-            let target = expand(&target, &|n| pc.env(n));
-            let found = command::program(&format!("\"{target}\" {arguments}"), pc);
-            (plain(&format!("{target} {arguments}")), found)
+    let Some(shortcut) = shortcut else {
+        return Behind::of(plain(path), Found::Unread);
+    };
+    let icon = shortcut
+        .icon
+        .as_deref()
+        .and_then(|i| variables(i.trim(), pc))
+        .and_then(|i| match local_file(Path::new(&i), pc) {
+            Found::File(p) => Some((p, shortcut.icon_index)),
+            _ => None,
+        });
+    let index = match shortcut.icon {
+        Some(_) => 0,
+        None => shortcut.icon_index,
+    };
+    let (file, found) = match shortcut.target {
+        // Windows Installer's own, a page of Settings.
+        None => (plain(path), Found::NoFile),
+        Some(target) => {
+            let target = if shortcut.variables {
+                variables(&target, pc)
+            } else {
+                Some(target).filter(|t| t.chars().count() <= MOST_COMMAND)
+            };
+            match target {
+                None => (plain(path), Found::TooLong),
+                Some(target) => (
+                    plain(&format!("{target} {}", shortcut.arguments)),
+                    command::of_shortcut(&target, &shortcut.arguments, pc),
+                ),
+            }
         }
-        // No file is named (Windows Installer's own, a page of Settings), or it can't be read.
-        _ => (plain(path), Found::NoFile),
+    };
+    Behind {
+        file,
+        found,
+        icon,
+        index,
     }
 }
 
@@ -406,7 +500,7 @@ mod tests {
         entries(pc)
             .entries
             .into_iter()
-            .map(|e| (e.place.label(), e.on, e.name))
+            .map(|e| (e.place.label(), e.on.unwrap(), e.name))
             .collect()
     }
 
@@ -502,7 +596,7 @@ mod tests {
         let off: Vec<_> = entries(&pc)
             .entries
             .into_iter()
-            .filter(|e| !e.on)
+            .filter(|e| e.on == Some(false))
             .map(|e| (e.place.label(), e.name))
             .collect();
         assert_eq!(
@@ -532,17 +626,159 @@ mod tests {
         let listed = entries(&pc).entries;
         let seen: Vec<_> = listed
             .iter()
-            .map(|e| (e.place.label(), e.on, e.name.as_str(), e.command.as_str()))
+            .map(|e| {
+                (
+                    e.place.label(),
+                    e.on.unwrap(),
+                    e.name.as_str(),
+                    e.command.as_str(),
+                )
+            })
             .collect();
         assert_eq!(
             seen,
             [
                 ("HKCU:Run", true, "Player", r"C:\new\p.exe"),
                 ("HKCU:Run", false, "Player", r"C:\p.exe -t"),
-                ("Startup Common", false, "All.lnk", r"C:\all.exe"),
+                ("Startup Common", false, "All", r"C:\all.exe"),
             ]
         );
         assert_ne!(listed[0].id, listed[1].id);
+        let pc = pc.refuse(Hive::Machine, &reg);
+        assert_eq!(entries(&pc).unread, ["System Configuration's list"]);
+    }
+
+    /// Windows' record can't be read, or not all of it: an entry isn't called on for that.
+    #[test]
+    fn without_windows_record_on_or_off_is_unknown() {
+        let mut pc = pc()
+            .text(Hive::Account, RUN, "Chat", r"C:\c.exe")
+            .text(Hive::Account, RUN_ONCE, "Once", r"C:\c.exe")
+            .file(&format!(r"{EVERYONES}\Notes.lnk"))
+            .text(Hive::Machine, RUN, "Off", r"C:\c.exe")
+            .text(Hive::Machine, RUN, "Past the end", r"C:\c.exe")
+            .value(Hive::Machine, &approved("Run"), "Off", record(3))
+            .refuse(Hive::Account, &approved("Run"))
+            .refuse(Hive::Machine, &approved("StartupFolder"));
+        for i in 0..MOST_ITEMS {
+            pc = pc.value(Hive::Machine, &approved("Run"), &format!("{i}"), record(2));
+        }
+        let got: Vec<_> = entries(&pc)
+            .entries
+            .into_iter()
+            .map(|e| (e.name, e.on))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Chat".to_string(), None),
+                ("Once".to_string(), Some(true)),
+                ("Off".to_string(), Some(false)),
+                ("Past the end".to_string(), None),
+                ("notes".to_string(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_place_with_too_many_entries_is_told_as_cut() {
+        let mut pc = pc().text(Hive::Machine, RUN, "Sound", r"C:\s.exe");
+        for i in 0..MOST_ITEMS {
+            pc = pc.text(Hive::Account, RUN, &format!("{i}"), r"C:\c.exe");
+        }
+        let listed = entries(&pc);
+        assert_eq!(listed.cut, ["HKCU:Run"]);
+        assert_eq!(listed.account.as_deref(), Some("someone"));
+    }
+
+    /// A shortcut's own icon comes before its target's, and only from a drive of this PC.
+    #[test]
+    fn a_shortcuts_own_icon_is_the_rows() {
+        let at = |n: &str| format!(r"{ACCOUNTS}\{n}.lnk");
+        let app = r"C:\100%systemroot%\app.exe";
+        let link = |icon| lnk::made_with(app, false, "", icon);
+        let pc = pc()
+            .program(app, "Example Ltd")
+            .file(r"C:\Windows\web.ico")
+            .holding(&at("a own"), link(Some((r"%SystemRoot%\web.ico", 2))))
+            .holding(&at("b far"), link(Some((r"\\server\share\x.ico", 0))))
+            .holding(&at("c gone"), link(Some((r"C:\gone.ico", 0))))
+            .holding(&at("d none"), link(None));
+        let own = (PathBuf::from(app), 0);
+        let got: Vec<Details> = entries(&pc)
+            .entries
+            .iter()
+            .map(|e| details(e, &pc))
+            .collect();
+        let web = (PathBuf::from(r"C:\Windows\web.ico"), 2);
+        assert_eq!(got[0].icon.files, [web, own.clone()]);
+        for d in &got[1..] {
+            // The % in its path is the path's: found, and not read as a variable.
+            assert_eq!(d.icon.files, std::slice::from_ref(&own));
+            assert_eq!(d.publisher.as_deref(), Some("Example Ltd"));
+        }
+        pc.only_local_paths_were_asked();
+    }
+
+    /// "File not found" is said of nothing that is there or may be.
+    #[test]
+    fn what_is_there_is_not_called_gone() {
+        let at = |n: &str| format!(r"{ACCOUNTS}\{n}");
+        let pc = pc()
+            .dir(&at("a folder"))
+            .dir(r"C:\Music")
+            .holding(&at("b to a folder.lnk"), lnk::made(r"C:\Music", ""))
+            .denied(&at("c locked.exe"))
+            .denied(r"C:\Locked")
+            .holding(
+                &at("d to a locked one.lnk"),
+                lnk::made(r"C:\Locked\a.exe", ""),
+            )
+            // A shortcut that is there but can't be read.
+            .file(&at("e unread.lnk"))
+            .holding(&at("f gone.lnk"), lnk::made(r"C:\gone.exe", ""));
+        let whys: Vec<_> = entries(&pc)
+            .entries
+            .iter()
+            .map(|e| details(e, &pc).why.unwrap())
+            .collect();
+        assert_eq!(
+            whys,
+            [
+                "a folder",
+                "a folder",
+                "couldn't be read",
+                "couldn't be read",
+                "couldn't be read",
+                "file not found",
+            ]
+        );
+    }
+
+    /// Values and shortcuts made to grow without end: each a row that says so.
+    #[test]
+    fn a_few_long_variables_dont_fill_the_memory() {
+        let at = |n: &str| format!(r"{ACCOUNTS}\{n}.lnk");
+        let pc = pc()
+            .variable("v", &"x".repeat(30_000))
+            .text(Hive::Account, RUN, "a", &"%v%".repeat(10_000))
+            .holding(&at("b"), lnk::made(&"%v%".repeat(80), ""))
+            .holding(
+                &at("c"),
+                lnk::made_with(&"%v%".repeat(100_000), false, "", None),
+            );
+        let listed = entries(&pc).entries;
+        assert_eq!(listed.len(), 3);
+        for e in &listed {
+            let d = details(e, &pc);
+            assert_eq!(
+                d.why,
+                Some("too long to be a command, not read"),
+                "{}",
+                e.name
+            );
+            assert!(d.file.chars().count() <= 1001);
+        }
     }
 
     #[test]
@@ -596,13 +832,11 @@ mod tests {
             .collect();
         assert_eq!(got[0].file, r#""C:\Program Files\Chat\chat.exe" -tray"#);
         assert_eq!(got[0].publisher.as_deref(), Some("Example Ltd"));
-        assert_eq!(
-            got[0].icon.exe.as_deref(),
-            Some(r"C:\Program Files\Chat\chat.exe")
-        );
+        let chat = PathBuf::from(r"C:\Program Files\Chat\chat.exe");
+        assert_eq!(got[0].icon.files, [(chat, 0)]);
         assert_eq!(got[1].file, r"C:\Notes\notes.exe /min");
         assert_eq!(got[1].publisher.as_deref(), Some("Notes Inc."));
-        assert_eq!((got[1].why, got[2].why), (None, Some("names no file")));
+        assert_eq!((got[1].why, got[2].why), (None, Some("couldn't be read")));
     }
 
     /// Odd and hostile entries: each a row in plain words, and nothing asked outside this PC.
@@ -620,7 +854,7 @@ mod tests {
             .iter()
             .map(|e| (e.name.clone(), details(e, &pc).why))
             .collect();
-        let away = Some("on another computer, not looked at");
+        let away = Some("not on this PC's drives, not looked at");
         assert_eq!(
             got,
             [
@@ -628,14 +862,17 @@ mod tests {
                     "a long".to_string(),
                     Some("too long to be a command, not read")
                 ),
-                ("b b".to_string(), Some("file not found")),
+                (
+                    "b b".to_string(),
+                    Some("too long to be a command, not read")
+                ),
                 ("c share".to_string(), away),
                 ("d gone".to_string(), Some("file not found")),
                 ("far".to_string(), away),
             ]
         );
         // Nothing on another computer is handed to the icon loader either.
-        assert!(listed.iter().all(|e| details(e, &pc).icon.exe.is_none()));
+        assert!(listed.iter().all(|e| details(e, &pc).icon.files.is_empty()));
         pc.only_local_paths_were_asked();
     }
 }
