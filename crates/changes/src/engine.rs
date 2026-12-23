@@ -2005,6 +2005,7 @@ impl<S: System> Engine<S> {
                     Ok(true) => Some(Found::Unknown(
                         "it was about to be deleted, and another file is in its place".to_owned(),
                     )),
+                    Ok(true) => Some(Found::Unknown("it was about to be deleted".to_owned())),
                     Ok(false) => Some(Found::Purged),
                     // Not known now: it must not be deleted by the next start.
                     Err(e) => Some(Found::Unknown(format!("couldn't be read: {e}"))),
