@@ -37,6 +37,26 @@ after its name: `(for everyone)`, `(for everyone, 32-bit)`, `(for this account)`
 - Store apps aren't listed: they get their own page, Debloat > Apps ([the plan](../debloat.md)).
   From Windows 8 on, the page says that they aren't here; Windows 7 has none.
 
+## What an uninstall starts
+
+Not on the page yet: the rules (`crates/app/src/tools/uninstall/start.rs`) come first.
+
+- **The entry is read again** for the question, and once more after the yes. When it isn't what was shown,
+  nothing starts.
+- **A product of Windows' installer** (`WindowsInstaller` is 1 and the key is a product code) is
+  uninstalled by Windows' own `msiexec.exe` with `/X` and the code. What the entry says isn't used: it
+  often opens "change".
+- **Every other** by its `UninstallString`: the program by its full path, and the arguments as they stand.
+- **Nothing is started**, and the page says why, when the uninstaller is gone, can't be looked at, isn't on
+  this PC's drives, is kept online only or is no program; when the command has no quotes and fits more than
+  one program, or is too long; when a name in the program's path ends in a dot or a space (Windows would
+  start another file); when `NoRemove` is 1.
+- **Mister Cleaner started as administrator** would give the uninstaller the same rights without a
+  question from Windows. So it starts none of the account's entries, and one of the computer only when
+  its command holds no variable, names the program by its full path, and only administrators can change
+  that program. One of Windows' own programs with something else to run isn't started either, except
+  Windows' installer.
+
 ## Deliberate differences
 
 - Dates are written as everywhere in the app: `2026-12-18`.

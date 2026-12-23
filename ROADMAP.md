@@ -163,6 +163,9 @@ Phase E, the classic cleaner's features done properly:
 - 📋 Registry: low-risk checks with a backup before every fix ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
 - 🔄 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
   - ✅ The list, which only reads: the programs from Windows' uninstall keys with their icon, publisher, install date, size and version, the total, and a search box
+  - 🔄 Uninstall starts the selected program's own uninstaller, with a question before every start
+    - ✅ The rules for what is started, and when nothing is: tested, nothing uses them yet
+    - 📋 The question, the start and what is said at the end
 - 🔄 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
   - ✅ The Windows tab as a list that only reads: the Run keys and the Startup folders, on or off by Windows' own record, each program's icon, publisher and command, in the table the next program lists share
   - 📋 The Scheduled Tasks, Context Menu and Windows Services tabs
