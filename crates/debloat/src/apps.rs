@@ -528,6 +528,10 @@ mod tests {
         assert_eq!(clip("yxz26nhyzhsrt"), Some(Group::Windows));
         assert_eq!(clip(STORE), Some(Group::Microsoft));
         assert_eq!(clip("abc"), Some(Group::Other));
+        // So has Skype, though its name says Microsoft (seen on Windows 10).
+        let skype = |id: &str| group(&whole("Microsoft.SkypeApp", id));
+        assert_eq!(skype("kzf8qxf38zg5c"), Some(Group::Microsoft));
+        assert_eq!(skype("abc"), Some(Group::Other));
         // The names of other makers' apps stand as they are.
         let candy = whole("king.com.CandyCrushSaga", "abc");
         assert_eq!(group(&candy), Some(Group::Games));
