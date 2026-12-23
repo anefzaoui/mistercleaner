@@ -282,14 +282,15 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         st.custom.analyze(&wake);
     }
     // Cleaning needs the change engine, which isn't wired to the system yet: Analyze only looks.
-    button_off(
-        ui,
-        Rect::from_min_max(
-            pos2(p.right(877.0), p.bottom(582.0)),
-            pos2(p.right(998.0), p.bottom(614.0)),
-        ),
-        "Run Cleaner",
+    let run = Rect::from_min_max(
+        pos2(p.right(877.0), p.bottom(582.0)),
+        pos2(p.right(998.0), p.bottom(614.0)),
     );
+    if crate::abilities::CLEAN {
+        button(ui, run, "Run Cleaner");
+        return;
+    }
+    button_off(ui, run, "Run Cleaner");
     text::draw_right(
         ui,
         p.right(867.0),

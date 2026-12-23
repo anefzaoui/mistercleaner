@@ -104,6 +104,6 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
         Rect::from_min_size(pos2(bb.max.x - 136.0, bb.min.y + 6.0), vec2(120.0, 30.0)),
         label,
         true,
-        false,
+        pg.id == "uninstall" && crate::abilities::UNINSTALL,
     );
 }
