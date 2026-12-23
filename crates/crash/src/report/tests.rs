@@ -729,7 +729,7 @@ fn joining_a_path_is_no_wait() {
 
 /// `mklink /J link target`, with no window (a junction needs no rights of its own).
 #[cfg(windows)]
-fn junction(link: &std::path::Path, target: &std::path::Path) {
+pub(crate) fn junction(link: &std::path::Path, target: &std::path::Path) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let out = std::process::Command::new("cmd.exe")
@@ -784,6 +784,50 @@ fn without_record(kind: Kind, analysis: Option<&Analysis>) -> Input<'_> {
         analysis,
         ..Default::default()
     }
+}
+
+/// Why there is no snapshot, in plain words, then what the computer says of it (#216), the account's
+/// folder hidden there as everywhere. A report without details, as an older version's, has no such
+/// line.
+#[test]
+fn the_details_of_a_lost_snapshot_are_a_line_of_their_own() {
+    let homes = Homes::from_vars(|k| (k == "USERPROFILE").then(|| r"C:\Users\Ann".into()));
+    let mut old = serde_json::to_value(Notes {
+        no_dump: Some("it can't be made".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(
+        old.as_object_mut()
+            .unwrap()
+            .remove("no_dump_details")
+            .is_some()
+    );
+    let mut notes: Notes = serde_json::from_value(old).unwrap();
+    assert_eq!(notes.no_dump_details, None);
+    let of = |notes: &Notes| {
+        let input = Input {
+            kind: Some(Kind::Crash),
+            notes: notes.clone(),
+            ..Default::default()
+        };
+        text(&input, &homes)
+    };
+    let old = of(&notes);
+    assert!(old.contains("\nNo snapshot: it can't be made\n"), "{old}");
+    assert!(!old.contains("Details:"), "{old}");
+    notes.no_dump_details =
+        Some(r"C:\Users\Ann\x can't be made (Accès refusé. (os error 5))".into());
+    let new = of(&notes);
+    assert!(
+        new.contains("\nNo snapshot: it can't be made\nDetails: "),
+        "{new}"
+    );
+    assert!(
+        new.contains(r"\x can't be made (Accès refusé. (os error 5))"),
+        "{new}"
+    );
+    assert!(!new.contains("Ann"), "{new}");
 }
 
 /// The stacks are promised only when there are some: the snapshot can be lost as well.
