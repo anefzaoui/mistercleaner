@@ -231,3 +231,16 @@ fn a_batch_of_an_unknown_account_is_undone_only_when_told_to() {
         .expect("undo");
     assert!(exists(&env, &p(A)));
 }
+
+/// A held item whose change isn't in the journal is shown, not passed over.
+#[test]
+fn a_held_item_without_a_change_is_shown() {
+    let env = three_held();
+    let folder = env.dir().join(crate::HOLDING).join("b1");
+    let stray = folder.join("7");
+    fs::write(&stray, b"held").expect("item");
+    fs::write(folder.join("1"), b"held").expect("item");
+    let engine = env.open();
+    assert_eq!(engine.stray_items(), vec![(1, stray.clone())]);
+    assert!(stray.exists());
+}
