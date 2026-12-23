@@ -2799,7 +2799,7 @@ impl Win32System {
     /// One whose engine's folder is checked by `rules` (tests: a folder of their own as the top,
     /// the account trusted where tests don't run elevated).
     #[cfg(test)]
-    fn with_rules(rules: Rules) -> Win32System {
+    pub(super) fn with_rules(rules: Rules) -> Win32System {
         Win32System {
             held: Vec::new(),
             rules,

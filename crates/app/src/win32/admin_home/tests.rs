@@ -451,3 +451,56 @@ fn vm_the_accounts_programs_get_neither_in_nor_in_its_place() {
         std::fs::remove_dir(made).unwrap();
     }
 }
+
+/// The change engine, given the list of Mister Cleaner's own places (own_places.rs), refuses a file
+/// in each, whatever asks for it: by its path, in capitals, through a junction. It never empties one by a
+/// second name either (removing that name alone leaves the file as it is). Another program's file
+/// passes.
+#[test]
+fn the_change_engine_refuses_a_file_in_each_own_place() {
+    use super::super::changes::Win32System;
+    use super::super::tests::junction;
+    use mcl_changes::{Action, Change, Config, Engine, Refusal, Side};
+    for portable in [false, true] {
+        let (tmp, engines) = (scratch(), scratch());
+        let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+        let (places, files) = crate::own_places::tests::made_up(&root, portable);
+        let config = Config {
+            side: Side::Windows,
+            dir: engines.path().join("Mister Cleaner").join("changes"),
+            protected_paths: places.paths().to_vec(),
+            protected_keys: Vec::new(),
+        };
+        let sys = Win32System::with_rules(rules(engines.path()));
+        let (engine, _) = Engine::open(sys, config).unwrap();
+        let theirs = root.join("theirs.log");
+        std::fs::write(&theirs, b"x").unwrap();
+        let asked = |change: Change| {
+            engine.preview("a clean", vec![change]).items()[0]
+                .action
+                .clone()
+        };
+        assert_eq!(asked(Change::remove(theirs)), Action::Apply);
+        for (i, file) in files.iter().enumerate() {
+            let link = root.join(format!("to{i}"));
+            junction(&link, file.parent().unwrap());
+            let second = root.join(format!("second{i}.log"));
+            std::fs::hard_link(file, &second).unwrap();
+            let capitals = PathBuf::from(file.display().to_string().to_uppercase());
+            let emptied = Change::Truncate {
+                path: second,
+                root: None,
+            };
+            assert_eq!(asked(emptied), Action::Refused(Refusal::HardLinks));
+            for path in [file.clone(), capitals, link.join("own.log")] {
+                let got = asked(Change::remove(path.clone()));
+                assert_eq!(
+                    got,
+                    Action::Refused(Refusal::OwnFiles),
+                    "{}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
