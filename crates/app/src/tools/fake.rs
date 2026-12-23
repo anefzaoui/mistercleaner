@@ -27,6 +27,13 @@ fn low(p: &Path) -> String {
     p.to_string_lossy().replace('/', "\\").to_lowercase()
 }
 
+/// What Windows opens for an ordinary path: a dot or a space at the end of each part is dropped.
+fn opens(p: &Path) -> String {
+    let low = low(p);
+    let parts = low.split('\\').map(|n| n.trim_end_matches(['.', ' ']));
+    parts.collect::<Vec<_>>().join("\\")
+}
+
 impl FakePc {
     pub fn new() -> FakePc {
         FakePc::default()
@@ -207,7 +214,7 @@ impl Pc for FakePc {
     }
     fn look(&self, path: &Path) -> Look {
         self.note(path);
-        self.at.get(&low(path)).cloned().unwrap_or(Look::Nothing)
+        self.at.get(&opens(path)).cloned().unwrap_or(Look::Nothing)
     }
     fn names_in(&self, dir: &Path) -> Result<Vec<String>, String> {
         self.note(dir);
@@ -222,12 +229,12 @@ impl Pc for FakePc {
     }
     fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
         self.opened.borrow_mut().push(path.to_path_buf());
-        let bytes = self.bytes.get(&low(path))?;
+        let bytes = self.bytes.get(&opens(path))?;
         (bytes.len() as u64 <= cap).then(|| bytes.clone())
     }
     fn company(&self, path: &Path) -> Option<String> {
         self.opened.borrow_mut().push(path.to_path_buf());
-        self.companies.get(&low(path)).cloned()
+        self.companies.get(&opens(path)).cloned()
     }
     fn ansi(&self, bytes: &[u8]) -> String {
         bytes.iter().map(|b| *b as char).collect()
