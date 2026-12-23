@@ -612,7 +612,10 @@ mod tests {
                     bins.push(id.as_str());
                 }
                 if kind_of(group) == Kind::Browser {
-                    let seen = browsers.entry(group).or_default();
+                    // Winapp2 writes one entry's section with a dot in front (`.360 Secure Browser
+                    // Web Browser`): the same browser, whose cookies are under the right name.
+                    let browser = group.strip_prefix('.').unwrap_or(group);
+                    let seen = browsers.entry(browser).or_default();
                     seen[0] |= is[0];
                     seen[1] |= is[1];
                 }
