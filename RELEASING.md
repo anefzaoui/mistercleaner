@@ -64,9 +64,11 @@ Read the section through before merging: it is what users read.
 A test version is not a release. It is a copy of the default branch as it is that day, made so that
 a few people can try it, and it differs from a release in all that makes one:
 
-- its version is an `X.Y.Z-pre.N`, and each new test version gets the next `N`;
-- it is built on a maintainer's computer, from a commit that is on the default branch, and its
-  read-me names that commit;
+- its version is an `X.Y.Z-pre.N`. Every copy handed out has a number of its own: right after one
+  went out, a pull request raises `N` on the default branch, so that nothing built later shows the
+  number of a copy people already have;
+- it is built on a maintainer's computer by `tools/release/build-zip.ps1`, from a commit that is on
+  the default branch; its read-me and its crash reports name that commit;
 - it isn't signed, and its read-me says so and what Windows shows because of it;
 - it gets no tag and no release on GitHub, and the update check never offers it.
 
