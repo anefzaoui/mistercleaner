@@ -170,6 +170,74 @@ fn vm_a_sync_roots_files_are_left() {
     assert!(w.work().join("a.tmp").exists() && below.join("b.tmp").exists());
 }
 
+/// The entry at `path`, in a synced folder, made one that its provider keeps: a placeholder.
+fn keep_in_cloud(path: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    type Convert = unsafe extern "system" fn(
+        windows_sys::Win32::Foundation::HANDLE,
+        *const u8,
+        u32,
+        u32,
+        *mut i64,
+        *mut core::ffi::c_void,
+    ) -> i32;
+    /// FILE_FLAG_BACKUP_SEMANTICS (a folder is opened with it) and FILE_FLAG_OPEN_REPARSE_POINT.
+    const FLAGS: u32 = 0x0220_0000;
+    /// CF_CONVERT_FLAG_MARK_IN_SYNC (cfapi.h).
+    const IN_SYNC: u32 = 1;
+    let entry = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(FLAGS)
+        .open(path)
+        .unwrap();
+    let f = system_function("cldapi.dll", c"CfConvertToPlaceholder").expect("cldapi.dll");
+    // SAFETY: CfConvertToPlaceholder has this signature (cfapi.h).
+    let f = unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, Convert>(f) };
+    let id = b"test";
+    // SAFETY: an open entry of the test's own; the identity outlives the call; neither the change
+    // number nor an overlapped answer is asked for.
+    let r = unsafe {
+        f(
+            entry.as_raw_handle(),
+            id.as_ptr(),
+            id.len() as u32,
+            IN_SYNC,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    assert!(r >= 0, "{}: {r:#x}", path.display());
+}
+
+/// The folders in a synced one carry a mark of their own, which looks like a link's: what is below
+/// them is in the cloud, not behind a link.
+#[test]
+#[ignore = "registers a synced folder with Windows: test machines only"]
+fn vm_below_a_folder_kept_in_the_cloud_the_reason_is_the_cloud() {
+    let w = World::new();
+    let below = w.work().join("below");
+    std::fs::create_dir(&below).unwrap();
+    let names = [r"below\kept.tmp", r"below\plain.tmp"];
+    for name in names {
+        std::fs::write(w.work().join(name), b"content").unwrap();
+    }
+    let Some(root) = SyncRoot::register(&w.work()) else {
+        eprintln!("this Windows has no synced folders of this kind");
+        return;
+    };
+    keep_in_cloud(&w.work().join(names[0]));
+    keep_in_cloud(&below);
+    let engine = Engine::open(w.system(), w.config())
+        .expect("engine opens")
+        .0;
+    let preview = engine.preview("Test", names.map(|n| clean(&w, n)).to_vec());
+    let actions: Vec<_> = preview.items().iter().map(|i| i.action.clone()).collect();
+    drop(root);
+    assert_eq!(actions, vec![Action::Refused(Refusal::Cloud); 2]);
+}
+
 /// Two thousand files of many sizes, cleaned and brought back, each compared by its content, its
 /// rights, its times, its attributes and its streams. The times are printed.
 #[test]
