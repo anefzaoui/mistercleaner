@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use mcl_changes::{
-    Action, BatchReport, Change, Engine, ErrorKind, Left, OnDisk, Outcome, Refusal, SysError,
-    System, Taken, UndoOptions,
+    Action, BatchReport, Change, Engine, EngineError, ErrorKind, Left, OnDisk, Outcome, Refusal,
+    SysError, System, Taken, UndoOptions,
 };
 
 use super::super::super::tests::scratch;
@@ -280,56 +280,90 @@ fn a_file_is_compared_again_on_the_handle_that_moves_it() {
     assert!(!file.exists() && sys.look(&file).unwrap().is_none());
 }
 
-/// A program that holds a lock on a file (an oplock) is told that someone wants it, and Windows
-/// makes the other one wait for its answer. This one never answers: nothing waits.
+/// A program that holds a lock on a file (an oplock): it is told that someone wants the file, and
+/// Windows makes the other one wait for its answer. This one never answers.
+struct Locked {
+    file: std::fs::File,
+    wait: Box<windows_sys::Win32::System::IO::OVERLAPPED>,
+}
+
+impl Locked {
+    fn new(path: &Path) -> Locked {
+        use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, GetLastError};
+        use windows_sys::Win32::System::IO::DeviceIoControl;
+        /// FILE_FLAG_OVERLAPPED; FSCTL_REQUEST_BATCH_OPLOCK (winioctl.h).
+        const OVERLAPPED_FLAG: u32 = 0x4000_0000;
+        const BATCH_OPLOCK: u32 = 0x9_0008;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_ALL)
+            .custom_flags(OVERLAPPED_FLAG)
+            .open(path)
+            .unwrap();
+        // SAFETY: a plain structure, all zeros; it stays where it is until the request has ended.
+        let mut wait = Box::new(unsafe { std::mem::zeroed() });
+        // SAFETY: an open file of the test's own; no data either way; `wait` outlives the request.
+        let ok = unsafe {
+            DeviceIoControl(
+                file.as_raw_handle(),
+                BATCH_OPLOCK,
+                std::ptr::null(),
+                0,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut *wait,
+            )
+        };
+        // SAFETY: reads this thread's last error.
+        let code = unsafe { GetLastError() };
+        assert!(ok == 0 && code == ERROR_IO_PENDING, "no lock: {ok} {code}");
+        Locked { file, wait }
+    }
+
+    /// Lets the file go.
+    fn end(self) {
+        let Locked { file, wait } = self;
+        // SAFETY: this thread's own request on its own file; closing the file ends it for good.
+        unsafe { windows_sys::Win32::System::IO::CancelIo(file.as_raw_handle()) };
+        drop(file);
+        // Windows writes the request's end into `wait` as it cancels: given time, then kept anyway.
+        std::thread::sleep(Duration::from_millis(50));
+        std::mem::forget(wait);
+    }
+}
+
+/// Nothing waits for a program that never gives its lock up.
 #[test]
 fn a_program_that_never_gives_its_lock_up_holds_nothing_up() {
-    use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, GetLastError};
-    use windows_sys::Win32::System::IO::{CancelIo, DeviceIoControl, OVERLAPPED};
-    /// FILE_FLAG_OVERLAPPED; FSCTL_REQUEST_BATCH_OPLOCK (winioctl.h).
-    const OVERLAPPED_FLAG: u32 = 0x4000_0000;
-    const BATCH_OPLOCK: u32 = 0x9_0008;
     let w = world(&["locked.tmp", "z.tmp"]);
     let names = ["locked.tmp", "z.tmp"];
     let mut engine = open(&w);
     let preview = engine.preview("Test", names.map(|n| clean(&w, n)).to_vec());
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(SHARE_ALL)
-        .custom_flags(OVERLAPPED_FLAG)
-        .open(w.work().join("locked.tmp"))
-        .unwrap();
-    // SAFETY: a plain structure, all zeros; it stays where it is until the request has ended.
-    let mut wait: Box<OVERLAPPED> = Box::new(unsafe { std::mem::zeroed() });
-    // SAFETY: an open file of the test's own; no data either way; `wait` outlives the request.
-    let ok = unsafe {
-        DeviceIoControl(
-            file.as_raw_handle(),
-            BATCH_OPLOCK,
-            std::ptr::null(),
-            0,
-            std::ptr::null_mut(),
-            0,
-            std::ptr::null_mut(),
-            &mut *wait,
-        )
-    };
-    // SAFETY: reads this thread's last error.
-    let code = unsafe { GetLastError() };
-    assert!(ok == 0 && code == ERROR_IO_PENDING, "no lock: {ok} {code}");
+    let locked = Locked::new(&w.work().join("locked.tmp"));
     let start = Instant::now();
     let report = engine.run(&preview, &mut yes).expect("batch runs");
     let took = start.elapsed();
-    // SAFETY: this thread's own request on its own file; closing the file ends it for good.
-    unsafe { CancelIo(file.as_raw_handle()) };
-    drop(file);
-    // Windows writes the request's end into `wait` as it cancels: given time, then kept anyway.
-    std::thread::sleep(Duration::from_millis(50));
-    std::mem::forget(wait);
+    locked.end();
     assert_eq!(report.left, vec![(1, Left::InUse)], "{report:?}");
     assert_eq!(report.done, vec![2]);
     // Only a wait without an end gets there: the program never answers.
     assert!(took < Duration::from_secs(60), "{took:?}");
+}
+
+/// A virus scanner that has a file in the engine's own folder locked: the engine says that it is
+/// in use, not that others can write there, and opens once the file is let go.
+#[test]
+fn a_locked_file_in_the_engines_folder_is_in_use() {
+    let w = world(&[]);
+    drop(open(&w));
+    let file = w.config().dir.join("scanned.txt");
+    std::fs::write(&file, b"x").unwrap();
+    let locked = Locked::new(&file);
+    let refused = Engine::open(w.system(), w.config()).map(|_| ());
+    locked.end();
+    assert!(matches!(refused, Err(EngineError::InUse(_))), "{refused:?}");
+    drop(open(&w));
 }
 
 /// Marks a sync program leaves on a file, one that is only in the cloud and one that is kept on
