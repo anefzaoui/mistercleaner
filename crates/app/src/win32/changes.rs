@@ -1056,10 +1056,14 @@ fn all_values(h: &RegKeyHandle) -> SysResult<Vec<NamedValue>> {
             .collect();
         let name = String::from_utf16(&units)
             .map_err(|_| invalid("a value's name isn't valid Unicode"))?;
-        let data = bytes
-            .get(offset..offset + n)
-            .ok_or_else(|| invalid("a value's data was cut short"))?
-            .to_vec();
+        // Without data the offset leads nowhere (Windows gives -1).
+        let data = match n {
+            0 => Vec::new(),
+            _ => bytes
+                .get(offset..offset + n)
+                .ok_or_else(|| invalid("a value's data was cut short"))?
+                .to_vec(),
+        };
         out.push(NamedValue {
             name,
             value: RegValue { kind, data },
