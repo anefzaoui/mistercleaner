@@ -36,8 +36,8 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 pub use analyze::{
-    Analysis, Excludes, ItemReport, Limits, Options, Plan, Progress, Skipped, Stopped, Target,
-    analyze, detect_all, detected_paths, real_path,
+    Analysis, Excludes, ItemReport, Limits, Options, OwnFiles, Plan, Progress, Skipped, Stopped,
+    Target, analyze, detect_all, detected_paths, fold_path, real_path,
 };
 pub use env::Env;
 pub use kinds::ItemKind;

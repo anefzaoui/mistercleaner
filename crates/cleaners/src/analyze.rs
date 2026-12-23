@@ -10,6 +10,7 @@
 //!   the file system has), and the own folders are made real the same way first;
 //! - it stops at the [`Limits`] (entries looked at, targets listed, depth, time) and says so.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
@@ -253,6 +254,37 @@ impl Analysis {
             own: protect,
         })
     }
+
+    /// Mister Cleaner's own files as they are now, to ask about a file that isn't listed: one that
+    /// would go because a listed one does. Refused as [`Analysis::plan`] is.
+    pub fn own_files(&self) -> Result<OwnFiles, NotProtected> {
+        let mut disk = Disk::default();
+        let mut own = self.own.settle(&mut disk)?;
+        own.met(&self.copies);
+        Ok(OwnFiles(RefCell::new((own, disk))))
+    }
+}
+
+/// See [`Analysis::own_files`].
+pub struct OwnFiles(RefCell<(Settled, Disk)>);
+
+impl OwnFiles {
+    /// Whether the file at `path` (a real path) is Mister Cleaner's own or another copy's, or may be.
+    pub fn may_hold(&self, path: &Path) -> bool {
+        let (own, disk) = &mut *self.0.borrow_mut();
+        own.holds(path, false) || own.is_in_a_copy(path, disk) || own.is_other_name(path, disk)
+    }
+}
+
+impl Item {
+    /// Whether the item leaves the file at `path` alone because it was made or changed too short a
+    /// time before `now` ([`Item::min_age`]); one whose dates can't be read counts as recent.
+    pub fn is_too_recent(&self, path: &Path, now: SystemTime) -> bool {
+        self.min_age.is_some_and(|age| {
+            let settled = now.checked_sub(age).unwrap_or(SystemTime::UNIX_EPOCH);
+            Disk::default().touched(path).is_none_or(|at| at > settled)
+        })
+    }
 }
 
 /// Whether a registry value (its name, or the text it holds) names a place in Mister Cleaner's
@@ -285,7 +317,8 @@ fn identity(t: &Target) -> String {
     }
 }
 
-pub(crate) fn fold_path(p: &Path) -> String {
+/// A real path as it is compared: without a difference between large and small letters.
+pub fn fold_path(p: &Path) -> String {
     p.to_string_lossy().replace('/', "\\").to_lowercase()
 }
 

@@ -1137,3 +1137,52 @@ fn a_later_item_sees_the_files_as_they_are_then() {
     assert_eq!(a.items[0].files, 1);
     assert_eq!(a.items[2].targets, []);
 }
+
+/// The change engine is told in which folder a file has to be: one that a rule names, as it is on
+/// this computer, each once, and none that nothing was listed in.
+#[test]
+fn a_report_names_the_folders_its_rules_found_something_in() {
+    let f = Fixture::new();
+    f.file(r"Local\One\deep\1.tmp", 1);
+    f.file(r"Local\Two\2.tmp", 1);
+    f.file(r"Local\Two\2.old", 1);
+    f.file(r"Local\Three\3.txt", 1);
+    let item = winapp2_item(
+        "[Demo *]\nLangSecRef=3021\nFileKey1=%localappdata%\\*|*.tmp|RECURSE\nFileKey2=%LocalAppData%\\Two|*.old\n",
+    );
+    let found = analyze(&[&item], &f.env, &NoRegistry, &Options::default());
+    let local = f.root.join("Local");
+    assert_eq!(found.items[0].files, 3);
+    assert_eq!(found.items[0].roots, [local.join("One"), local.join("Two")]);
+}
+
+/// Asked of one file, the age limit says what Analyze says; without a limit nothing is too recent.
+#[test]
+fn one_file_is_too_recent_as_analyze_has_it() {
+    let f = Fixture::new();
+    let path = f.file(r"Local\1.tmp", 1);
+    let mut item = winapp2_item("[Demo *]\nLangSecRef=3021\nFileKey1=%LocalAppData%|*.tmp\n");
+    let now = std::time::SystemTime::now();
+    let day = Duration::from_secs(24 * 3600);
+    for (limit, now, recent) in [
+        (None, now, false),
+        (Some(day), now, true),
+        (Some(day), now + 2 * day, false),
+        (Some(Duration::MAX), now, true),
+    ] {
+        item.min_age = limit;
+        let options = Options {
+            now: Some(now),
+            ..Options::default()
+        };
+        let found = analyze(&[&item], &f.env, &NoRegistry, &options);
+        assert_eq!(found.items[0].files == 0, recent, "{limit:?}");
+        assert_eq!(item.is_too_recent(&path, now), recent, "{limit:?}");
+    }
+    item.min_age = Some(day);
+    let gone = f.root.join("gone");
+    assert!(
+        item.is_too_recent(&gone, now + 2 * day),
+        "its dates can't be read"
+    );
+}
