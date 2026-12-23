@@ -22,16 +22,20 @@ for 32-bit programs on 64-bit Windows, and the account's. Left out, as Windows' 
 - system components, updates, and parts of another program;
 - entries without a name, or without a way to uninstall.
 
-A program entered twice with the same name, version and publisher is listed once.
+An entry that is in both of the computer's views with the same uninstaller is listed once. Two that
+only look alike are two installations and two rows; when they are for different people, each says so
+after its name: `(for everyone)`, `(for everyone, 32-bit)`, `(for this account)`.
 
 - **Install date, size and version** are what the program's own entry says. An entry that doesn't say
   leaves the cell empty, and the strip tells how many sizes the total is made of.
-- **The icon** is the one the entry names, else the one of the main program in its folder, else its
-  own uninstaller's. Each path is judged before it is opened: none on another computer is.
+- **The icon** is the one the entry names, else the one Windows' installer keeps for the product, else
+  the one of the main program in its folder, else its own uninstaller's. Each path is judged before it
+  is opened: none on another computer is.
 - **What isn't there is told** in the strip: a key or an entry that couldn't be read, and a key with
   more than 5,000 entries, of which only the first are read.
 - **The search box** keeps the programs that have every typed word in their name or publisher.
 - Store apps aren't listed: they get their own page, Debloat > Apps ([the plan](../debloat.md)).
+  From Windows 8 on, the page says that they aren't here; Windows 7 has none.
 
 ## Deliberate differences
 
