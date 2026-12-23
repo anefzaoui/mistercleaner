@@ -103,7 +103,7 @@ changelog says.
     - ✅ That check reads the commits' messages too, and never falls back on the pull request's own copy of the script ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
     - ✅ It reads each commit as git stores it, the author's name included, and every line whatever characters it holds ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
     - ✅ A file's name can't break up the checks' report or give the runner a command: each finding stays on its own line ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
-- 🔄 The change engine: preview, restore point, journal and exact undo for every change ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
+- 🔄 The change engine: preview, restore point, journal, and an exact undo wherever there can be one ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
   - ✅ The engine, tested against a simulated Windows (the app doesn't use it yet)
   - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal
   - ✅ The checks the Windows side must keep written as its contract, and the simulated Windows made to refuse what it must refuse: links on the way back of an undo, in a purge and in a registry path; held items for administrators only; the preview's file identity pinned
@@ -117,6 +117,7 @@ changelog says.
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
   - ✅ Text sharp at every display scale: each string drawn at the display's own pixel size, not stretched ([#78](https://github.com/anefzaoui/mistercleaner/issues/78))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
+  - ✅ It says what can't be undone ([#229](https://github.com/anefzaoui/mistercleaner/issues/229))
   - ✅ Screenshots of the current build, in light and dark, and the features' status brought up to date (again on 2026-12-22, each status checked against the code)
 - 🔄 Dark mode for the whole app (follow Windows, light, dark), kept for the next start ([#39](https://github.com/anefzaoui/mistercleaner/issues/39))
   - ✅ The title bar follows the theme the window shows, also after Windows' settings change ([#67](https://github.com/anefzaoui/mistercleaner/issues/67))
@@ -161,9 +162,10 @@ Phase E, the classic cleaner's features done properly:
     - 📋 Winapp2's other 2,069 entries read one by one: until then an unread one says so and is never ticked, or isn't offered when it may delete a backup, saved passwords or keys, files in Documents, Pictures and the like, everything a Store app keeps, conversations, mail, unfinished downloads or work not saved yet
   - 📋 The registry, read for the account being cleaned: entries found by a registry key, and `RegKey` values in Analyze
   - ✅ The boxes the person ticks or unticks are remembered: saved at the click, only where they differ from how they start; never for an entry nobody has read, for one that loses something else than when it was ticked, nor from an earlier copy of the settings ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
-  - 📋 Run Cleaner: files and registry values removed through the change engine, previewed, with a registry backup and an exact undo
+  - 📋 Run Cleaner: files and registry values removed through the change engine, previewed, with a registry backup and an exact undo for as long as the files are kept
     - ✅ The change engine's journal and outcomes for it, against the simulated Windows: one engine for the person's own files and one for the computer's, a file that can't go is left with why and the rest goes on, files are kept for an undo or deleted at once, a stop, and a held file known by its id after a crash
     - ✅ A damaged journal loses nothing without a word: what a power cut leaves at its end is told from damage and saved, each line has a number and a checksum, and it opens on demand from its good lines, with everything still held shown; files held on Windows 7 are known again after an upgrade
+    - ✅ A file goes as the preview saw it, or stays: opened alone, compared whole and moved by that one handle; one that a program has open (also when it is only an extra stream of it), that changed in any way, is read-only or is kept in the cloud is left, with why; a folder that holds Documents, Startup or another of the person's own is refused, wherever it really is
     - 📋 A holding folder on each volume, for administrators only: until then nothing on another drive than Windows' can be cleaned, so not a profile that was moved to a second drive either
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze
   - 📋 A user's own `winapp2.ini` beside the program, or one chosen in Options, over the built-in one
@@ -183,13 +185,13 @@ Phase E, the classic cleaner's features done properly:
 - 📋 Drive Wiper ([#28](https://github.com/anefzaoui/mistercleaner/issues/28))
 - 📋 Health Check, with repairs for disabled protections ([#29](https://github.com/anefzaoui/mistercleaner/issues/29))
 
-Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout](docs/debloat.md); each tweak its own switch with an exact undo; from the feature catalog, #9):
+Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout](docs/debloat.md); each tweak its own switch with an exact undo, each removal saying whether it can come back; from the feature catalog, #9):
 - 📋 The Debloat section, its search and its filter for this PC, once the change engine is in use ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
   - ✅ The layout agreed and written down, with where each menu of the other debloaters is planned
   - 📋 The Windows versions of each item confirmed; the features the catalog missed worked through
 - 🔄 Apps ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
   - ✅ The Debloat section in the sidebar, and its Apps page: this account's Store apps by group, each with its icon, publisher, version, date and size, with a search (it only shows them)
-  - 📋 Removing them, previewed and with a way back; stopping apps from coming back
+  - 📋 Removing them, previewed, each saying whether and how it can come back; stopping apps from coming back
   - 📋 Edge, OneDrive and old Teams where they aren't Store apps
 - 📋 Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
 - 📋 Privacy; AI features, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
