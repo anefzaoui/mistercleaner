@@ -159,11 +159,11 @@ fn a_very_long_line_is_read_whole() {
     assert_eq!(saved(&env), vec![part.to_vec()]);
 }
 
-/// A power cut can leave a file of the right size that holds only zeros, or zeros from some place
-/// to its end. Nothing tells what stood there, finished lines too, so it is damage: never an empty
-/// journal, and never one that ends there.
+/// A power cut can leave zeros in the place of a write that never arrived, at the very end. Zeros
+/// anywhere else are damage, and so are zeros at the end where finished lines stood: something is
+/// held then that no line tells of. Never an empty journal, and never one that just ends there.
 #[test]
-fn zeros_are_damage_wherever_they_are() {
+fn zeros_are_damage_where_lines_were_lost() {
     let count = lines(&three_held()).len();
     let mut cases = Vec::new();
     for from in 0..count {
@@ -176,6 +176,11 @@ fn zeros_are_damage_wherever_they_are() {
     }
     for (from, n, end) in cases {
         let env = three_held();
+        // What is held is on the fake's disk only; the look for what no line tells of reads the real one.
+        for seq in ["1", "3"] {
+            let item = env.dir().join(crate::HOLDING).join("b1").join(seq);
+            fs::write(item, b"held").expect("item");
+        }
         let mut all = lines(&env);
         for line in &mut all[from..from + n] {
             let kept = line.len() - usize::from(end);
@@ -184,6 +189,16 @@ fn zeros_are_damage_wherever_they_are() {
         let damaged = all.concat();
         write(&env, &damaged);
         let what = format!("{n} from line {from}, line end kept: {end}");
+        // The first six lines tell of all that is held: the rest is outcomes, looked up again.
+        if !end && from + n == count && from >= 6 {
+            let engine = env.reopen().0;
+            for seq in [1, 3] {
+                let step = &engine.batch(1).expect("batch").steps[&seq];
+                assert_eq!(step.status, Status::Done, "{what}, {seq}");
+            }
+            assert_eq!(saved(&env).len(), 1, "{what}");
+            continue;
+        }
         assert_eq!(damaged_line(&env), from + 1, "{what}");
         let before = env.fake.paths();
         let engine = repaired(&env);
@@ -197,11 +212,6 @@ fn zeros_are_damage_wherever_they_are() {
             }
         }
     }
-    // Zeros after the last whole line: a write that never arrived, or finished lines.
-    let env = three_held();
-    let all = [&bytes(&env)[..], &[0; 700]].concat();
-    write(&env, &all);
-    assert_eq!(damaged_line(&env), count + 1);
 }
 
 /// A journal none of whose lines is whole isn't a new one.

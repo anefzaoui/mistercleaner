@@ -103,7 +103,7 @@ copy and one started as administrator can run side by side, each with its own fo
 channel. The first start leaves a note in the bar, until it is closed, that says where the folder is
 and names the three options followed: the account's it runs as, which isn't that of the person at the
 screen when another account's password started it. It also says that Custom Clean's ticks aren't
-followed.
+followed. It names crash reports among what is kept there only in a run that makes them.
 The crash report's window gives that path to copy instead of opening the folder, which the desktop
 can't open. An account's SID in a log line shows as `<account>` (`mcl-crash`' `scrub.rs`).
 
@@ -213,7 +213,11 @@ fills up half way or the monitor is ended, and it is renamed by its handle, neve
 (no hard link needed: FAT too). What a power cut leaves, a dump's or a report's `.part`, the next
 monitor removes when it starts: exactly those names, and nothing else. When the monitor ends while
 the app still runs, its standard output closes, and `mcl.log` says that crash reports are off from
-then on. The
+then on. When a start makes none (the `crashes` folder can't be made, `win32/own.rs` starts no helper, the
+monitor doesn't start), `crash::start` gives the reason and the bar says it (`startup.rs`
+`tell_crash_reports`, #222). Closing it writes what it said to `crash-note.txt` in the data folder: the
+same isn't said again, another reason is, and so is the same one after a run that had crash
+reports. The
 `crashes` and `logs` folders follow the data folder's own rule (`place.rs`, through
 `mcl_ipc::take_dir`): reached through held handles, passed through a link only when an
 administrator keeps it, and held until the monitor ends.
@@ -374,9 +378,11 @@ the next: the file and its lines are never in memory whole. Only a repair and `E
 them again.
 
 **A damaged journal.** Part of a line at the end, without its line end, is what a cut write leaves: it is
-saved in `journal.cut-<n>.txt` and taken off when the journal is opened. Anything else that doesn't
-read, a line missing or there twice is damage, and so are zero bytes, which a power cut can leave in
-the place of a line, of all from there on or of the whole file: the journal doesn't open
+saved in `journal.cut-<n>.txt` and taken off when the journal is opened. So are zeros from there to the very
+end: the disk had made room for the write, and its bytes never arrived. Anything else that doesn't
+read, a line missing or there twice is damage, and so are zeros anywhere else, a file of only zeros, and
+zeros at the end while a file is held, or a key's copy whose key is gone, that no line tells of (lines
+that had arrived were lost then): the journal doesn't open
 (`JournalError::Corrupt`), nothing is changed, and the person is asked. `Engine::open_damaged` then
 opens it from its good lines, with the damaged file kept as `journal.damaged-<n>.jsonl`. As a later
 line about a change may be lost, each is looked at again: a file found in the holding area by its id is
@@ -399,6 +405,15 @@ holding area, whatever is at its old place by then (a program makes its cache fi
 Windows 7 has only the low half of a drive's number, so after an upgrade that half is compared.
 A start never begins a deletion; it finishes the ones that were written down, each only for the
 file with the id that was held. Batches without an end are ended as interrupted.
+
+**What a cut leaves before a line is written.** A batch's folder is made just before its first line, and keys are
+saved just before the lines about them. The next start removes such an empty folder, and such a copy when its batch was cut,
+its number is behind every line of the batch, and the key is there just as the copy has it (each copy says which
+key it is). Any other stays and is listed by `Engine::stray_items`. Nothing of this is done after a repair of the journal.
+
+**What can't be noticed.** If zeros stand where lines about registry values, services or tasks had already arrived, nothing
+in the holding area shows it, and those changes can't be undone any more. That takes a disk that lost what it had
+reported as written; the bytes are kept in `journal.cut-<n>.txt`.
 
 **A file to clean that can't go** (`Clean`, `RemoveEmptyFolder`) is left where it is with why
 (`Left`: in use, excluded, on another drive, changed, gone, denied, not empty, refused), and the
