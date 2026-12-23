@@ -167,6 +167,74 @@ fn a_file_marked_as_downloaded_goes_and_comes_back_with_its_mark() {
     );
 }
 
+/// A file in this process's memory, every handle to it closed.
+struct Mapped(windows_sys::Win32::System::Memory::MEMORY_MAPPED_VIEW_ADDRESS);
+
+impl Mapped {
+    fn new(path: &Path, write: bool) -> Mapped {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::Memory::{
+            CreateFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE, MapViewOfFile, PAGE_READONLY,
+            PAGE_READWRITE,
+        };
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(write)
+            .share_mode(SHARE_ALL)
+            .open(path)
+            .unwrap();
+        let (pages, access) = match write {
+            true => (PAGE_READWRITE, FILE_MAP_WRITE),
+            false => (PAGE_READONLY, FILE_MAP_READ),
+        };
+        // SAFETY: an open file that isn't empty; the mapping's handle is owned once.
+        let mapping = unsafe {
+            let h = CreateFileMappingW(
+                file.as_raw_handle(),
+                std::ptr::null(),
+                pages,
+                0,
+                0,
+                std::ptr::null(),
+            );
+            assert!(!h.is_null());
+            OwnedHandle::from_raw_handle(h)
+        };
+        // SAFETY: the mapping just made, the whole of it.
+        let view = unsafe { MapViewOfFile(mapping.as_raw_handle(), access, 0, 0, 0) };
+        assert!(!view.Value.is_null());
+        Mapped(view)
+    }
+
+    fn first(&self) -> u8 {
+        // SAFETY: the view is mapped until the drop, and holds at least one byte.
+        unsafe { self.0.Value.cast::<u8>().read_volatile() }
+    }
+}
+
+impl Drop for Mapped {
+    fn drop(&mut self) {
+        // SAFETY: the view mapped in `new`, unmapped once.
+        unsafe { windows_sys::Win32::System::Memory::UnmapViewOfFile(self.0) };
+    }
+}
+
+/// A program can close a file and still have it in its memory. One that can write there keeps it
+/// where it is. One that only reads doesn't: the file goes, and what that program reads stays.
+#[test]
+fn a_file_mapped_to_be_written_is_left_after_its_handle_was_closed() {
+    let w = world(&["written.tmp", "read.tmp"]);
+    let written = Mapped::new(&w.work().join("written.tmp"), true);
+    let read = Mapped::new(&w.work().join("read.tmp"), false);
+    let mut engine = open(&w);
+    let report = run(&w, &mut engine, &["written.tmp", "read.tmp"]);
+    assert_eq!(report.left, vec![(1, Left::InUse)], "{report:?}");
+    assert_eq!(report.done, vec![2]);
+    assert_eq!((written.first(), read.first()), (b'c', b'c'));
+    drop((written, read));
+    assert_eq!(run(&w, &mut engine, &["written.tmp"]).done, vec![1]);
+}
+
 /// Windows lets a loaded library be opened to be deleted, and renamed: only asking to write it
 /// too shows that it runs.
 #[test]
