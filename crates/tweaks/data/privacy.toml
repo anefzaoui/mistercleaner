@@ -1893,3 +1893,33 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-email"
+name = "Apps can't read my mail"
+does = "No app from the Store can read and send your mail through Windows. Other programs are not affected."
+loses = "Mail apps from the Store may stop working."
+page = "privacy"
+group = "What apps may use"
+words = ["mail"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-email"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessemail" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessemail", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessEmail"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
