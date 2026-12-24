@@ -575,8 +575,9 @@ fn behind_page(ui: &mut Ui, r: Rect, st: &mut PageState, topic: Topic) -> Option
             let none = "No program was found that starts with Windows.";
             let instead = match &found.startup {
                 Err(why) => Some(why.as_str()),
-                Ok(s) if s.on + s.off + s.unknown == 0 => Some(none),
-                Ok(_) => None,
+                Ok(s) if s.on + s.off + s.unknown > 0 => None,
+                Ok(s) if !s.unread.is_empty() => Some("Windows didn't give the whole list."),
+                Ok(_) => Some(none),
             };
             let at = (table_id(topic), area);
             st.startup.show_table(ui, at, true, instead, own);

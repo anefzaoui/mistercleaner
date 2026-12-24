@@ -144,6 +144,15 @@ fn speed_without_a_list_gives_the_reason() {
     let all = frame(&ctx, &mut st, SIZE, vec![]);
     assert!(has(&all, "didn't answer in time"), "{all:?}");
     assert!(!has(&all, "F5") && !has(&all, "Example Chat"), "{all:?}");
+    // Places that weren't read, and nothing in the others: not "nothing was found".
+    if let Stage::Done(found) = &mut st.health.stage {
+        found.startup = Ok(mcl_health::cards::Startup {
+            unread: vec!["HKCU:Run".into()],
+            ..Default::default()
+        });
+    }
+    let all = frame(&ctx, &mut st, SIZE, vec![]);
+    assert!(has(&all, "didn't give the whole list"), "{all:?}");
 }
 
 /// The antivirus and the firewall have their own program's icon where Windows names one.
