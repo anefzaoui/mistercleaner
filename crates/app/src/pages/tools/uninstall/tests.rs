@@ -252,6 +252,32 @@ fn an_icon_not_read_yet_is_awaited_and_one_not_read_in_time_is_drawn() {
     assert_eq!(st.icon(id).unwrap().name, st.cell(id, 0));
 }
 
+/// Rows that stay after a reading that gave none are told to be older, until one gives them again. A
+/// reading that ended after its list, while the icons were looked at, leaves nothing old.
+#[test]
+fn rows_of_an_earlier_reading_are_told_to_be_older() {
+    const OLDER: &str = ". An older list: it couldn't be read again. Press F5 to try again";
+    let (_, mut st) = shown("1");
+    for stands in [Stands::Late, Stands::Failed] {
+        st.stands = Some(stands);
+        assert!(!st.count().contains("older"), "{stands:?}");
+        st.told = false;
+        assert!(st.count().ends_with(OLDER), "{stands:?}");
+        st.rows(demo::uninstall().0);
+        assert!(!st.count().contains("older"), "{stands:?}");
+    }
+    st.told = false;
+    st.stands = Some(Stands::Reading);
+    assert!(!st.count().contains("older"));
+    // An empty page says it in its own words.
+    st.stands = Some(Stands::Late);
+    st.rows(crate::tools::uninstall::Listed::default());
+    st.told = false;
+    assert!(!st.count().contains("older"));
+    // On the page itself.
+    assert!(shown("old").1.summary.ends_with(OLDER));
+}
+
 /// More than is read, and entries that can't be, are told above the list.
 #[test]
 fn the_strip_tells_what_is_missing() {

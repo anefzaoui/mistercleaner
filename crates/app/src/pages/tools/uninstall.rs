@@ -79,6 +79,8 @@ pub struct State {
     reading: Option<Reading<Listed, Known>>,
     /// How the last reading stands; none before the first.
     stands: Option<Stands>,
+    /// Whether the last reading gave its list; when it ended without, the rows are older.
+    told: bool,
     due: Due,
     /// What the search box holds, and what `shown` was worked out for.
     search: String,
@@ -122,6 +124,7 @@ impl State {
             .enumerate()
             .map(|(place, i)| (i.id, place))
             .collect();
+        self.told = true;
         self.unread = listed.unread;
         self.cut = listed.cut;
         self.narrow();
@@ -165,6 +168,7 @@ impl State {
                 .request_repaint_after(std::time::Duration::from_secs(1));
         } else {
             self.reading = None;
+            self.summary = self.count();
         }
     }
 
@@ -174,6 +178,7 @@ impl State {
             return;
         }
         let ctx = ctx.clone();
+        self.told = false;
         self.reading = Reading::start(&THREADS, Instant::now(), read, move || {
             ctx.request_repaint();
         });
@@ -182,6 +187,7 @@ impl State {
         } else {
             Stands::Late
         });
+        self.summary = self.count();
     }
 
     /// The state `MCL_TOOLS_DEMO` asks for.
@@ -228,6 +234,10 @@ impl State {
             self.news(News::Detail(i, icon));
         }
         self.stands = Some(stands);
+        if which == "old" {
+            (self.told, self.stands) = (false, Some(Stands::Late));
+            self.summary = self.count();
+        }
         if demo::STARTS.contains(&which)
             && let Some(item) = self.items.get(1)
         {
@@ -281,6 +291,10 @@ impl State {
     /// many of them say it.
     fn count(&self) -> String {
         let mut s = self.programs();
+        let ended = matches!(self.stands, Some(Stands::Late | Stands::Failed));
+        if ended && !self.told && !self.items.is_empty() {
+            s += ". An older list: it couldn't be read again. Press F5 to try again";
+        }
         if !self.unread.is_empty() {
             s += &format!(". Not read: {}", self.unread.join(", "));
         }

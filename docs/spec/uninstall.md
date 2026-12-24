@@ -55,6 +55,7 @@ the button stays grey, and the start itself refuses too (`crates/app/src/win32/u
   uninstaller decides what goes, that Mister Cleaner can't undo it, and who gives administrator rights. It
   can't be switched off and its answer isn't kept.
 
+- **Rows of an earlier reading** say so above the list, when it couldn't be read again.
 - **The entry is read again** for the question, and once more after the yes. When it isn't what was shown,
   nothing starts.
 - **A product of Windows' installer** (`WindowsInstaller` is 1 and the key is a product code) is
