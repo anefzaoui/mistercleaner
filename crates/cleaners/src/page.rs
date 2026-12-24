@@ -5,6 +5,10 @@
 //! clipboard, the DNS cache, edits inside a browser's database, and the others. Those are built
 //! with the change engine, never guessed from a definition that does something else.
 
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use crate::Item;
 use crate::kinds::{self, ItemKind, Sorted};
 
 /// A tab of the page.
@@ -163,11 +167,47 @@ pub fn own_code(id: &str) -> Option<&'static str> {
     OWN_CODE.iter().find(|(own, _)| *own == id).map(|(_, w)| *w)
 }
 
-/// Whether an item is built: `definitions` do its job, or code of ours does (`own_code`, its word
-/// in [`OWN_CODE`]). **The one place that says so**: an item that isn't can't be ticked, and the
-/// page says that it isn't built yet.
-pub fn built<T>(definitions: &[T], own_code: Option<&str>) -> bool {
-    !definitions.is_empty() || own_code.is_some()
+/// How much of an item's job Mister Cleaner can do today.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Built {
+    /// Nothing of it: it can't be ticked, and the page says that it isn't built yet.
+    Not,
+    /// Some of it. The parts that nothing does yet, each once: the page names them.
+    Partly(Vec<&'static str>),
+    Whole,
+}
+
+/// How much of an item is built: what the rules of `definitions` can do today, and what code of ours
+/// does (`own_code`, its word in [`OWN_CODE`]). **The one place that says so.** It goes by the rules
+/// ([`crate::Rule::not_built`]), so an item is built by itself once a definition of files or registry
+/// entries does its job, and one whose whole definition is an edit inside a database isn't.
+pub fn built<'a>(definitions: impl IntoIterator<Item = &'a Item>, own_code: Option<&str>) -> Built {
+    let mut some = own_code.is_some();
+    let mut missing = Vec::new();
+    for rule in definitions.into_iter().flat_map(|d| &d.rules) {
+        match rule.not_built() {
+            None => some = true,
+            Some(part) if !missing.contains(&part) => missing.push(part),
+            Some(_) => {}
+        }
+    }
+    match (some, missing.is_empty()) {
+        (false, _) => Built::Not,
+        (true, true) => Built::Whole,
+        (true, false) => Built::Partly(missing),
+    }
+}
+
+/// [`built`] for definitions named by their ids. The vendored ones are read when this is first asked.
+pub fn built_by<T: AsRef<str>>(ids: &[T], own_code: Option<&str>) -> Built {
+    static BY_ID: OnceLock<HashMap<&'static str, &'static Item>> = OnceLock::new();
+    let by_id = BY_ID.get_or_init(|| {
+        let all = crate::definitions();
+        let items = all.items.iter().chain(&all.not_offered);
+        items.map(|d| (d.id.as_str(), d)).collect()
+    });
+    let named = ids.iter().filter_map(|id| by_id.get(id.as_ref()).copied());
+    built(named, own_code)
 }
 
 /// A Winapp2 entry that does the same job as one of the page's items, without being one of its
@@ -193,8 +233,8 @@ pub const REPEATS: &[Repeat] = &[Repeat {
     why: "it deletes the files in the system drive's Recycle Bin; the item empties every drive's",
 }];
 
-/// The entries of [`REPEATS`] to leave out beside the items `page`: those whose item has a
-/// definition, or code of ours (`own_code`, [`own_code`] in the app).
+/// The entries of [`REPEATS`] to leave out beside the items `page`: those whose item does something
+/// ([`built`]; `own_code`: [`own_code`] in the app).
 pub fn repeated(
     page: &[PageItem],
     own_code: fn(&str) -> Option<&'static str>,
@@ -203,7 +243,7 @@ pub fn repeated(
         .iter()
         .filter(move |r| {
             page.iter()
-                .any(|p| p.id == r.item && built(p.definitions, own_code(p.id)))
+                .any(|p| p.id == r.item && built_by(p.definitions, own_code(p.id)) != Built::Not)
         })
         .map(|r| r.entry)
 }

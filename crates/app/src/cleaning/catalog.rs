@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use mcl_cleaners::mark::{Agreed, State};
-use mcl_cleaners::page::{self, PageItem, Tab};
+use mcl_cleaners::page::{self, Built, PageItem, Tab};
 use mcl_cleaners::{Item, ItemKind, Source, WinVer};
 
 use crate::appicons::Known;
@@ -60,10 +60,31 @@ pub enum Row {
 }
 
 impl Row {
-    /// Whether something does this item's job ([`page::built`]); never for a heading. One that
-    /// isn't built can't be ticked: the page says so, and a tick saved for it waits.
+    /// Whether something does this item's job, or a part of it ([`page::built`]); never for a
+    /// heading. One that isn't built can't be ticked: the page says so, and a tick saved for it
+    /// waits.
     pub fn built(&self) -> bool {
-        matches!(self, Row::Item { id, defs, .. } if page::built(defs, page::own_code(id)))
+        self.how_built() != Built::Not
+    }
+
+    /// The parts of its job that nothing does yet, for an item of which some is built.
+    pub fn missing(&self) -> Vec<&'static str> {
+        match self.how_built() {
+            Built::Partly(missing) => missing,
+            Built::Not | Built::Whole => Vec::new(),
+        }
+    }
+
+    fn how_built(&self) -> Built {
+        match self {
+            Row::Group { .. } => Built::Not,
+            // An entry of the Applications tab is there because its definition was found, and a
+            // Winapp2 file knows only files and registry entries.
+            Row::Item { id, defs, .. } if !id.starts_with("mcl/") && !defs.is_empty() => {
+                Built::Whole
+            }
+            Row::Item { id, defs, .. } => page::built_by(defs, page::own_code(id)),
+        }
     }
 }
 
@@ -403,7 +424,10 @@ mod tests {
         let bin = page.iter().position(|p| p.id == ITEM).unwrap();
         page[bin].definitions = &[];
         assert!(listed(&page), "the only one that works");
-        page[bin].definitions = &["bleachbit/made/up"];
+        // An edit inside a database, which nothing does yet, is no job done.
+        page[bin].definitions = &["bleachbit/firefox/vacuum"];
+        assert!(listed(&page), "still the only one that works");
+        page[bin].definitions = &["bleachbit/firefox/cache"];
         assert!(!listed(&page));
         // Our own code counts as well.
         page[bin].definitions = &[];
@@ -864,25 +888,66 @@ mod tests {
         assert_eq!(starts.iter().filter(|on| **on).count(), 3);
     }
 
-    /// An item is built when a definition or code of ours does its job, whichever tab it is on;
-    /// today no code of ours does any, so the others are the page's items without a definition.
+    /// An item is built when a definition that can be carried out, or code of ours, does its job,
+    /// whichever tab it is on. An edit inside a database can't yet: an item that is nothing else
+    /// isn't built, and one that is more says which part isn't.
     #[test]
     fn an_item_is_built_when_something_does_its_job() {
-        assert!(page::built(&["a definition"], None));
-        assert!(page::built::<&str>(&[], Some("deletes them")));
-        assert!(!page::built::<&str>(&[], None));
-        let mut unbuilt = 0;
+        let defs = &mcl_cleaners::definitions().items;
+        let def = |id: &str| defs.iter().find(|d| d.id == id).unwrap();
+        let (files, edits) = (
+            def("bleachbit/firefox/cache"),
+            def("bleachbit/firefox/vacuum"),
+        );
+        assert_eq!(page::built([], None), Built::Not);
+        assert_eq!(page::built([files], None), Built::Whole);
+        assert_eq!(page::built([], Some("deletes them")), Built::Whole);
+        assert_eq!(page::built([edits], None), Built::Not);
+        let smaller = Built::Partly(vec!["making the databases smaller"]);
+        assert_eq!(page::built([files, edits], None), smaller);
+        // Whatever a later version names an item's definition: its rules say it, and no list does.
+        let mut later = files.clone();
+        later.id = "own/windows/later".into();
+        assert_eq!(page::built([&later], None), Built::Whole);
+
+        let (mut not, mut partly) = (Vec::new(), Vec::new());
         for tab in [Tab::Windows, Tab::Applications] {
             for row in page_rows(page::PAGE_ITEMS, tab, None) {
-                let Row::Item { id, defs, .. } = &row else {
+                let Row::Item { id, defs: jobs, .. } = &row else {
                     assert!(!row.built(), "a heading");
                     continue;
                 };
-                let has = !defs.is_empty() || page::OWN_CODE.iter().any(|(own, _)| own == id);
-                assert_eq!(row.built(), has, "{id}");
-                unbuilt += usize::from(!has);
+                if !row.built() && !jobs.is_empty() {
+                    not.push(id.clone());
+                }
+                let nothing = jobs.is_empty() && page::own_code(id).is_none();
+                assert!(!nothing || !row.built(), "{id}");
+                if !row.missing().is_empty() {
+                    partly.push(id.clone());
+                }
             }
         }
-        assert!(unbuilt > 0, "nothing left to say it of: this test can go");
+        assert_eq!(
+            not,
+            [
+                "mcl/edge/saved-form-information",
+                "mcl/edge/compact-databases",
+                "mcl/firefox/compact-databases",
+                "mcl/chrome/saved-form-information",
+                "mcl/chrome/compact-databases",
+            ],
+            "a definition, and nothing of it can be done"
+        );
+        assert_eq!(
+            partly,
+            [
+                "mcl/edge/cookies",
+                "mcl/edge/internet-history",
+                "mcl/firefox/internet-history",
+                "mcl/firefox/cookies",
+                "mcl/chrome/internet-history",
+                "mcl/chrome/cookies",
+            ]
+        );
     }
 }

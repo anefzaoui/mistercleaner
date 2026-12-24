@@ -28,6 +28,7 @@
 use sha2::{Digest, Sha256};
 
 use crate::model::{EntryKind, Exclude, FileRule, FolderPolicy, Item, RegexFilter, Rule};
+use crate::page::Built;
 use crate::pattern::Dialect;
 use crate::registry::RegKey;
 
@@ -59,7 +60,8 @@ pub const NOTHING: &str = "nothing";
 
 /// The mark: 16 characters, or [`NOTHING`].
 pub fn mark(agreed: &Agreed) -> String {
-    if !crate::page::built(&agreed.definitions, agreed.own_code) {
+    let definitions = agreed.definitions.iter().copied().flatten();
+    if crate::page::built(definitions, agreed.own_code) == Built::Not {
         return NOTHING.to_owned();
     }
     let hash = Sha256::digest(whole(agreed));

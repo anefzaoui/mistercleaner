@@ -120,6 +120,26 @@ pub enum Rule {
     },
 }
 
+impl Rule {
+    /// The part of an item's job that nothing does yet, as the page names it; none for a rule that
+    /// can be carried out: files and registry entries. An edit inside a file has no code yet: the
+    /// change that writes the code for one of these commands takes it out of here.
+    pub fn not_built(&self) -> Option<&'static str> {
+        let Rule::InFile { command, .. } = self else {
+            return None;
+        };
+        Some(match command.as_str() {
+            "cookie" => "the cookies themselves",
+            "chrome.history" | "mozilla.url.history" => "the list of pages you visited",
+            "chrome.favicons" | "mozilla.favicons" => "the websites' icons",
+            "chrome.autofill" => "what you typed into forms",
+            "sqlite.vacuum" => "making the databases smaller",
+            "json" => "what is noted among the settings",
+            _ => "what is inside a file it doesn't delete",
+        })
+    }
+}
+
 /// Files (and maybe folders) in one folder pattern.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileRule {
