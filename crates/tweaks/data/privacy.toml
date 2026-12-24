@@ -2785,7 +2785,7 @@ policy = true
 [[tweak]]
 id = "edge-history-ai"
 name = "No AI search of the history in Edge"
-does = "Edge searches your history only for the exact words, not by meaning."
+does = "Edge searches your history only for the exact words, not by meaning. This doesn't work while Edge is signed in with a personal Microsoft account."
 loses = "You have to remember a word of the page's name or address."
 page = "ai"
 group = "AI inside apps"
