@@ -1167,3 +1167,33 @@ on = "not there"
 off = 1
 also-on = [0]
 from = 17134
+
+[[tweak]]
+id = "lsa-protection"
+name = "The sign-in service is protected"
+does = "Only code signed by Microsoft can be loaded into the service that holds your passwords."
+loses = "Some old smart card drivers, password tools and VPN programs may not work."
+warning = "If you sign in with a smart card or a special password program, check first that its maker supports LSA protection."
+page = "security"
+group = "Protections"
+words = ["LSA", "LSASS", "RunAsPPL", "credentials"]
+kind = "protection"
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 22621, proof = "https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/configuring-additional-lsa-protection" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/configuring-additional-lsa-protection", licence = "facts" },
+]
+
+# 2 is without a copy in the firmware (UEFI), which couldn't be taken back from Windows.
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa'
+name = "RunAsPPL"
+kind = "dword"
+on = 2
+off = 0
+also-on = [1]
+also-off = ["not there"]
