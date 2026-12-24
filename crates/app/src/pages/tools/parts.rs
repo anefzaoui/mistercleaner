@@ -140,15 +140,15 @@ pub fn link(ui: &mut Ui, r: Rect, name: &str, y: f32, what: &str) -> bool {
     let id = Id::unique(("tools-link", name));
     let resp = ui.interact(around, id, Sense::click());
     // The bottom bar's own link colours are for its dark ground, in both themes.
-    let ink = if resp.hovered() {
+    let style = if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        c.panel_text
+        UI
     } else {
-        c.group_text
+        LINK
     };
-    text::draw(ui, at, name, LINK, ink, c.page_bg);
+    text::draw(ui, at, name, style, c.panel_text, c.page_bg);
     if resp.has_focus() {
-        crate::list::focus_mark(ui, around, c.group_text);
+        crate::list::focus_mark(ui, around, c.panel_text);
     }
     resp.widget_info(|| WidgetInfo::labeled(accesskit::Role::Button, true, name));
     ui.ctx()

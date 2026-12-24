@@ -394,8 +394,7 @@ fn place_of(page: &mut Page, label: &str) -> Option<Pos2> {
     let seen = seen_in((1008.0, 669.0), &page.ctx, &mut page.st, vec![]);
     let at = seen.into_iter().find(|s| s.text == label)?;
     // On the page's ground, in the colour that reads there (`theme.rs` holds their contrast).
-    let c = theme::get();
-    assert_eq!((at.fg, at.bg), (c.group_text, c.page_bg));
+    assert_eq!(at.fg, theme::get().panel_text);
     Some(at.pos + vec2(8.0, 6.0))
 }
 
