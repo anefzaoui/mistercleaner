@@ -2102,3 +2102,33 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-trusted-devices"
+name = "Apps can't use my connected devices"
+does = "No app from the Store can use devices you connected before, such as a phone or a TV. Other programs are not affected."
+loses = "Apps for these devices stop working."
+page = "privacy"
+group = "What apps may use"
+words = ["USB", "devices"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-customdevices"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesstrusteddevices" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesstrusteddevices", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessTrustedDevices"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
