@@ -149,6 +149,24 @@ fn the_button_asks_then_deletes_what_was_shown() {
     assert_eq!(page.button(), None);
 }
 
+/// A report another program holds isn't taken for none.
+#[test]
+fn a_report_that_cant_be_read_is_said() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = folder(&[1], &[1]);
+    let path = dir.path().join("2026-12-01_00-00-01-crash.txt");
+    let mut alone = std::fs::OpenOptions::new();
+    let held = alone.read(true).share_mode(0).open(path).unwrap();
+    let mut st = State::default();
+    st.keep_in(dir.path().to_owned());
+    let mut page = Page::new(st);
+    let drawn = page.settled();
+    assert!(!drawn.contains("None is kept."), "{drawn}");
+    assert!(drawn.contains("1 report couldn't be read"), "{drawn}");
+    assert_eq!(page.button(), None);
+    drop(held);
+}
+
 /// A run without a folder of its own (a second copy) reads nothing and offers nothing.
 #[test]
 fn without_a_folder_nothing_is_read() {

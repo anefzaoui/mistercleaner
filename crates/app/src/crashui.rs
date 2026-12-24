@@ -967,9 +967,8 @@ mod tests {
         assert!(read <= MAX_OFFERED as usize + line.len(), "{read}");
     }
 
-    /// The newest report not offered before is offered, with how many more wait (offered with
-    /// it, in the folder); each is offered once; half-written files and other files aren't
-    /// reports.
+    /// The newest report not offered before is offered, with how many more wait (the next starts
+    /// offer those); each is offered once; half-written files and other files aren't reports.
     #[test]
     fn each_report_is_offered_once_newest_first() {
         let tmp = tempfile::tempdir().unwrap();
@@ -993,8 +992,11 @@ mod tests {
         assert!(waits(dir));
         let (r, more) = take_offer(dir).expect("a report");
         assert_eq!(r.description, "newest");
-        // The older one is said to be in the folder, and offered with it: not again.
+        // The older one is said to be in the folder, which isn't being shown: the next start does.
         assert_eq!(more, 1);
+        assert_eq!(offered(dir), ["2026-12-17_09-41-07-panic.txt"]);
+        let (r, more) = take_offer(dir).expect("the older report");
+        assert_eq!((r.description.as_str(), more), ("older", 0));
         assert!(take_offer(dir).is_none(), "a report offered twice");
         assert!(!waits(dir));
         // A new one after that is offered; the list keeps only reports still there.
@@ -1006,8 +1008,27 @@ mod tests {
         assert!(!list.contains("2026-12-16"), "{list}");
     }
 
-    /// Reports over the limit stay for the start that offers them, with what it says is in the folder,
-    /// and go at the next one.
+    /// A newest report that can't be read isn't marked as shown, and doesn't hide the older one.
+    #[cfg(windows)]
+    #[test]
+    fn a_report_that_cant_be_read_isnt_taken_for_shown() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let newest = dir.join("2026-12-17_09-41-07-panic.txt");
+        std::fs::write(&newest, "Description: newest\n").unwrap();
+        let older = dir.join("2026-12-16_08-00-00-crash.txt");
+        std::fs::write(older, "Description: older\n").unwrap();
+        let mut alone = std::fs::OpenOptions::new();
+        let held = alone.read(true).share_mode(0).open(&newest).unwrap();
+        let (r, _) = take_offer(dir).expect("the older report");
+        assert_eq!(r.description, "older");
+        drop(held);
+        assert_eq!(take_offer(dir).expect("the newest").0.description, "newest");
+    }
+
+    /// Reports over the limit stay until a start has offered them, and while that one runs; they go at
+    /// the next one.
     #[test]
     fn a_start_keeps_what_it_offers() {
         use mcl_crash::tidy::MOST;
@@ -1022,7 +1043,11 @@ mod tests {
             tidy.expect("a thread").join().unwrap();
             (offer.map(|(_, more)| more), reports_in(dir).len())
         };
-        assert_eq!(start(), (Some(MOST + 1), MOST + 2));
+        for more in (1..MOST + 2).rev() {
+            assert_eq!(start(), (Some(more), MOST + 2));
+        }
+        // The last one is shown now; the one before it was, and is over the limit.
+        assert_eq!(start(), (Some(0), MOST + 1));
         assert_eq!(start(), (None, MOST));
     }
 

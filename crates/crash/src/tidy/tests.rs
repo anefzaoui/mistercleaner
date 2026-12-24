@@ -234,6 +234,56 @@ fn a_report_that_cant_go_keeps_its_dump() {
     assert!(marked().is_empty());
 }
 
+/// A dump alone is no report: it takes no report's place among those kept, nor its room.
+#[test]
+fn a_dump_alone_doesnt_push_a_report_out() {
+    let f = Folder::new();
+    let most = MOST as u32;
+    let seen: Vec<String> = (1..=most).map(|d| f.report(d)).collect();
+    f.put(&format!("{}.dmp", stem(0)), What::Dump.starts(), DAY);
+    assert_eq!(tidy(f.path(), &seen, BY).unwrap(), Gone::default());
+    // The newest report stays whatever it takes, also behind a newer dump.
+    let saved = |days, files: &[What], bytes| Saved {
+        stem: stem(days),
+        files: files.to_vec(),
+        bytes,
+        age: DAY,
+        unseen: false,
+    };
+    let all = [
+        saved(0, &[What::Dump], ROOM),
+        saved(1, &What::ALL, ROOM * 2),
+    ];
+    assert!(over(&all).is_empty(), "{:?}", over(&all));
+}
+
+/// A report that can't be read isn't one that isn't there.
+#[test]
+fn a_report_that_cant_be_read_is_told() {
+    let f = Folder::new();
+    let seen = [f.report(1)];
+    let path = f.path().join(&seen[0]);
+    let held = OpenOptions::new().read(true).share_mode(0).open(path);
+    let held = held.unwrap();
+    assert_ne!(kept(f.path(), &seen).unwrap(), Kept::default());
+    assert_eq!(empty(f.path(), &seen, BY).unwrap().reports, 0);
+    assert!(marked().is_empty());
+    drop(held);
+}
+
+/// A file that isn't what it was when the folder was read is looked at again before it goes, and stays
+/// with the one beside it.
+#[test]
+fn a_file_changed_since_the_folder_was_read_stays() {
+    let f = Folder::new();
+    let seen = [f.report(1), f.report(2)];
+    let saved = f.look(&seen);
+    std::fs::write(f.path().join(&seen[0]), "my own words now").unwrap();
+    let gone = remove(f.path(), &saved, BY);
+    assert_eq!((gone.reports, gone.failed), (1, 1));
+    assert_eq!(marked(), both([2]));
+}
+
 /// The room all of them take has a limit too; the newest stays whatever it takes.
 #[test]
 fn what_takes_too_much_room_goes() {
