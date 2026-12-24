@@ -715,3 +715,32 @@ source = [
 path = '\Microsoft\Windows\DiskDiagnostic\Microsoft-Windows-DiskDiagnosticDataCollector'
 on = "disabled"
 off = "enabled"
+
+[[tweak]]
+id = "feedback-tasks"
+name = "Turn off the feedback tasks"
+does = "The tasks that fetch the questions Windows asks you for feedback no longer run."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Diagnostic data"
+words = ["Siuf"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 10240, proof = "to check: undocumented; on which Windows the tasks are there and on" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Feedback\Siuf\DmClient'
+on = "disabled"
+off = "enabled"
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Feedback\Siuf\DmClientOnScenarioDownload'
+on = "disabled"
+off = "enabled"
