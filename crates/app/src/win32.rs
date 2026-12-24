@@ -7727,6 +7727,20 @@ pub(crate) mod tests {
         assert!(made);
     }
 
+    /// The short (8.3) name of what is at `path`, or `path` itself when the volume makes none.
+    pub(crate) fn short_path(path: &std::path::Path) -> std::path::PathBuf {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut buf = [0u16; 1024];
+        // SAFETY: a NUL-terminated path; `buf` holds its length in characters.
+        let n = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+        match n as usize {
+            0 => path.to_owned(),
+            n => std::ffi::OsString::from_wide(&buf[..n]).into(),
+        }
+    }
+
     /// Gives a file or folder this date everywhere, also as the file system's own last change, which
     /// no other call can set.
     pub(crate) fn set_every_date(path: &std::path::Path, at: std::time::SystemTime) {

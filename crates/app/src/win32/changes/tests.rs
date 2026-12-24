@@ -664,23 +664,12 @@ fn file_ids_name_one_file_whatever_its_spelling() {
 
 #[test]
 fn a_short_name_gives_the_same_id() {
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
     let s = scratch();
     let sys = Win32System::new();
     let f = s.path().join("a rather long file name.text");
     std::fs::write(&f, b"x").unwrap();
-    let wide: Vec<u16> = f.as_os_str().encode_wide().chain(Some(0)).collect();
-    let mut buf = [0u16; 1024];
-    // SAFETY: a NUL-terminated path; `buf` holds its length in characters.
-    let n = unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(
-            wide.as_ptr(),
-            buf.as_mut_ptr(),
-            buf.len() as u32,
-        )
-    } as usize;
-    let short = PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]));
-    if n == 0 || short == f {
+    let short = super::super::tests::short_path(&f);
+    if short == f {
         eprintln!("this volume makes no short names: nothing to compare");
         return;
     }
