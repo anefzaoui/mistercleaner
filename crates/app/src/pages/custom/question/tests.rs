@@ -541,6 +541,17 @@ fn the_old_number_cannot_be_cleaned_while_it_looks() {
     assert!(h.open());
 }
 
+/// Nor can its files be read: they are the old look's.
+#[test]
+fn the_old_files_cannot_be_read_while_it_looks() {
+    let mut h = Harness::new(State::Question);
+    let q = h.st.clean.question.as_mut().unwrap();
+    q.looking = true;
+    assert_eq!(q.act(Does::Files), None);
+    q.looking = false;
+    assert_eq!(q.act(Does::Files), Some(Answer::Files));
+}
+
 #[test]
 fn every_reason_can_be_seen() {
     let mut h = Harness::new(State::Long);

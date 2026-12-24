@@ -280,8 +280,9 @@ impl Question {
                 self.looking = true;
                 return Some(Answer::LookAgain);
             }
-            Does::LookAgain => {}
-            Does::Files => return Some(Answer::Files),
+            // The files of the old look: a new one is on its way.
+            Does::Files if !self.looking => return Some(Answer::Files),
+            Does::LookAgain | Does::Files => {}
         }
         None
     }
@@ -468,7 +469,7 @@ impl dialog::Words for Said<'_> {
             if let (Some(off_words), Some((label, does))) = (l.button, &l.part.button) {
                 let size = vec2(text::width(inside, label, UI), LINE);
                 let b = Rect::from_min_size(pos2(wx, y) + off_words, size);
-                let off = *does == Does::LookAgain && q.looking;
+                let off = matches!(does, Does::LookAgain | Does::Files) && q.looking;
                 let resp = inside.interact(b, box_id().with(does), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::labeled(Role::Button, !off, label));
                 let style = Style {
