@@ -80,7 +80,11 @@ pub trait Pc {
     /// Asks this one program to end, as Windows asks at a sign-out: `RmRegisterResources` with this
     /// process alone (never with the file: whoever has it open by then would be asked too), then
     /// `RmShutdown` with no flag. `RmForceShutdown` is never given, and no other call that ends a
-    /// process is made. False when Windows says that it can't be asked.
+    /// process is made. False when Windows says that it can't be asked, and so nobody was.
+    ///
+    /// `RmShutdown` may return only when the program has ended or its own time is over (30 seconds),
+    /// so Windows' side also has to end that wait when the person stops: `RmCancelCurrentTask`, from
+    /// another thread. [`end`] looks at its `stop` only between two looks.
     fn ask(&mut self, process: Process) -> bool;
 
     fn wait(&mut self, time: Duration);
@@ -116,8 +120,13 @@ pub enum Ended {
     Closed,
     /// A window opened meanwhile, before Edge was asked or after.
     WindowOpened,
-    /// It was asked and still runs, or Windows can't ask it.
+    /// It was asked and still runs.
     Stays,
+    /// Windows can't ask it: nobody was asked.
+    CantAsk,
+    /// It was asked, and at the end it can't be told whether it runs, or another program has its
+    /// files open.
+    Unclear,
     /// It ended, and Edge started a new background part.
     CameBack,
     /// What was asked about isn't what runs now, or it can't be told: nobody was asked.
@@ -180,8 +189,8 @@ fn is_edge(program: &Program) -> bool {
         .all(|want| parts.next().is_some_and(|p| p.eq_ignore_ascii_case(want)))
 }
 
-/// Asks the background part `seen` to end and waits for it, 30 seconds at most. `seen` is what the
-/// person was asked about. `stop` is looked at between two looks.
+/// Asks the background part `seen` to end and waits for it: 30 seconds, and up to three more
+/// when its lock file became free only at the end. `seen` is what the person was asked about. `stop` is looked at between two looks.
 ///
 /// The only way to the act: it asks the ability itself, whoever calls.
 pub fn end(pc: &mut impl Pc, seen: Process, answer: Answer, stop: &dyn Fn() -> bool) -> Ended {
@@ -200,7 +209,7 @@ fn end_it(pc: &mut impl Pc, seen: Process, answer: Answer, stop: &dyn Fn() -> bo
     match look(pc) {
         Found::Background(now) if now == seen => {
             if !pc.ask(seen) {
-                return Ended::Stays;
+                return Ended::CantAsk;
             }
             asked = true;
         }
@@ -210,7 +219,12 @@ fn end_it(pc: &mut impl Pc, seen: Process, answer: Answer, stop: &dyn Fn() -> bo
     }
     let mut free = 0;
     let mut last = Found::Closed;
-    for _ in 0..LOOKS {
+    for n in 0..LOOKS + SETTLED {
+        // After the thirty seconds only a lock file that is free by then is watched further, until
+        // it has been for long enough.
+        if n >= LOOKS && last != Found::Closed {
+            break;
+        }
         if stop() {
             return if asked { Ended::Stopped } else { Ended::Left };
         }
@@ -228,10 +242,9 @@ fn end_it(pc: &mut impl Pc, seen: Process, answer: Answer, stop: &dyn Fn() -> bo
         pc.wait(STEP);
     }
     match last {
-        // Free only since the last looks: the clean's own look decides.
-        Found::Closed => Ended::Closed,
-        _ if asked => Ended::Stays,
-        _ => Ended::NotAsked,
+        _ if !asked => Ended::NotAsked,
+        Found::Background(_) => Ended::Stays,
+        _ => Ended::Unclear,
     }
 }
 
@@ -268,6 +281,9 @@ impl Question {
                 "Until you open Edge again, its web apps show no notifications. Websites that keep \
                  you signed in only while Edge runs may sign you out."
                     .into(),
+                "An Edge that a program uses without a window, for an automated task for example, \
+                 looks the same: its work would end too."
+                    .into(),
                 "Mister Cleaner asks Edge to end and never forces it. No setting of Edge is changed."
                     .into(),
                 "To stop Edge from staying in the background, search Edge's settings for \"startup \
@@ -295,6 +311,15 @@ impl Ended {
                 "Microsoft Edge was asked to end but still runs, so its files stay. Mister Cleaner \
                  doesn't force it. Edge's settings can switch its background part off: search them \
                  for \"startup boost\" and \"background\"."
+            }
+            Ended::CantAsk => {
+                "Windows can't ask Microsoft Edge's background part to end, so its files stay. \
+                 Edge's settings can switch it off: search them for \"startup boost\" and \
+                 \"background\"."
+            }
+            Ended::Unclear => {
+                "Microsoft Edge was asked to end, but Mister Cleaner can't tell whether it did, or \
+                 another program uses its files now. Its files stay. Look again."
             }
             Ended::CameBack => {
                 "Microsoft Edge ended and started again in the background by itself, so its files \
