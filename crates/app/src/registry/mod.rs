@@ -233,8 +233,12 @@ pub fn problem(check: Check) -> &'static str {
     match check {
         Check::SharedDlls => "Missing Shared DLL",
         Check::FileExtensions => "Unused File Extension",
+        Check::Classes => "ActiveX or Class Issue",
+        Check::TypeLibraries => "Missing Type Library",
         Check::Applications => "Removed Application",
+        Check::Fonts => "Missing Font",
         Check::AppPaths => "Application Path",
+        Check::HelpFiles => "Missing Help File",
         Check::Startup => "Run At Startup",
         Check::MuiCache => "MUI Cache",
     }
@@ -245,8 +249,12 @@ pub fn why(check: Check) -> &'static str {
     match check {
         Check::SharedDlls => "The file isn't there any more, only a count of its users.",
         Check::FileExtensions => "It only names a file type that isn't registered.",
+        Check::Classes => "It tells programs of a part whose file isn't there any more.",
+        Check::TypeLibraries => "It describes a program's parts; none of its files is there.",
         Check::Applications => "Its uninstaller and its folder aren't there any more.",
+        Check::Fonts => "The font's file isn't there any more.",
         Check::AppPaths => "The program it leads to isn't there any more.",
+        Check::HelpFiles => "The help file isn't there any more.",
         Check::Startup => "The program it starts isn't there any more.",
         Check::MuiCache => "It keeps the name of a program that isn't there any more.",
     }

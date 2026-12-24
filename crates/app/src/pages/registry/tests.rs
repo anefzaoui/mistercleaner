@@ -73,12 +73,12 @@ const ALL_BOX: Pos2 = pos2(350.0, 133.0);
 #[test]
 fn each_state_says_what_happened() {
     for (which, want) in [
-        ("1", "Scan complete. 14 issues found, 9 ticked."),
+        ("1", "Scan complete. 18 issues found, 11 ticked."),
         ("none", "Scan complete. No issues found."),
-        ("stopped", "Scan stopped. 7 issues found, 3 ticked."),
+        ("stopped", "Scan stopped. 9 issues found, 3 ticked."),
         (
             "unread",
-            "Scan complete. 14 issues found, 9 ticked. 2 places couldn't be read.",
+            "Scan complete. 18 issues found, 11 ticked. 2 places couldn't be read.",
         ),
         (
             "late",
@@ -193,8 +193,8 @@ fn a_check_that_isnt_there_yet_cant_be_ticked() {
     let there = CHECKS.map(|(_, c)| c.is_ok());
     assert_eq!(page.st.ticks, there);
     assert_eq!(there.iter().filter(|t| **t).count(), Check::ALL.len());
-    // ActiveX and Class Issues: the third row under the heading.
-    page.click(pos2(143.0, 68.0 + ROW_H * 3.5));
+    // Installer: the ninth row under the heading.
+    page.click(pos2(143.0, 68.0 + ROW_H * 9.5));
     assert_eq!(page.st.ticks, there);
     // The heading's icon: all off, then all on again.
     page.click(pos2(122.0, 68.0 + ROW_H * 0.5));

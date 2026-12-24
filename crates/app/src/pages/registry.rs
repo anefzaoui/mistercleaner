@@ -22,18 +22,12 @@ use crate::theme;
 const CHECKS: [(&str, Result<Check, &str>); 15] = [
     ("Missing Shared DLLs", Ok(Check::SharedDlls)),
     ("Unused File Extensions", Ok(Check::FileExtensions)),
-    ("ActiveX and Class Issues", Err(CLASSES)),
-    ("Type Libraries", Err(CLASSES)),
+    ("ActiveX and Class Issues", Ok(Check::Classes)),
+    ("Type Libraries", Ok(Check::TypeLibraries)),
     ("Applications", Ok(Check::Applications)),
-    (
-        "Fonts",
-        Err("Not available yet: Windows' own fonts come and go with its optional features."),
-    ),
+    ("Fonts", Ok(Check::Fonts)),
     ("Application Paths", Ok(Check::AppPaths)),
-    (
-        "Help Files",
-        Err("Not available yet. It comes in a later version."),
-    ),
+    ("Help Files", Ok(Check::HelpFiles)),
     (
         "Installer",
         Err("Not available yet: Windows Installer keeps these itself and has to be asked first."),
@@ -57,8 +51,6 @@ const CHECKS: [(&str, Result<Check, &str>); 15] = [
         Err("Not available: a wrong fix here can stop Windows from starting."),
     ),
 ];
-
-const CLASSES: &str = "Not available yet: many of these are Windows' own and name no file.";
 
 /// The issues' columns, the boxes' first.
 const COLS: [Col; 5] = [
