@@ -15,9 +15,41 @@ fn a_build_that_may_not_install_starts_nothing() {
         panic!("a download was started");
     };
     assert_eq!(Err(said.what.as_str()), may_install());
-    assert!(finish::hand_over(&Ready::Files).is_err());
+    assert!(finish::hand_over(Ready::Files).is_err());
     let args = ["/update-undone=full".to_owned()];
     assert_eq!(at_start(true, &args), (None, false));
+}
+
+/// The app closes only once the setup is at work. One that ended before (its question for administrator
+/// rights was refused) leaves the app open, and the window says so.
+#[test]
+fn the_app_stays_open_until_the_setup_is_at_work() {
+    let updater = |ended: bool, works: fn() -> bool| {
+        let mut updater = Updater::default();
+        updater.show_as(crate::bottom_bar::example(), None);
+        let setup = finish::Setup::standing(ended, works);
+        updater.open.as_mut().unwrap().step = Step::Starting(setup);
+        updater
+    };
+    let step = |updater: &Updater| match &updater.open.as_ref().unwrap().step {
+        Step::Starting(_) => "starting".to_owned(),
+        Step::Closing => "closing".to_owned(),
+        Step::Failed(said) => said.what.clone(),
+        _ => "another".to_owned(),
+    };
+    let mut waits = updater(false, || false);
+    assert!(!waits.poll());
+    waits.cancel();
+    assert_eq!(step(&waits), "starting", "it can't be taken back");
+    for ended in [false, true] {
+        let mut works = updater(ended, || true);
+        assert!(works.poll());
+        assert_eq!(step(&works), "closing");
+        assert!(!works.poll(), "once");
+    }
+    let mut refused = updater(true, || false);
+    assert!(!refused.poll());
+    assert!(step(&refused).contains("administrator rights"));
 }
 
 /// What an update may replace is what the app knows as a copy's own files.

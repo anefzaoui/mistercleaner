@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use mcl_ipc::LockError;
 use mcl_update::exchange::{self, PROGRAM, State};
-use mcl_update::job::{Ready, SETUP_ARGS};
+use mcl_update::job::{InstalledFor, Ready, setup_args};
 
 /// The switch that runs the program as the helper.
 pub const FINISH: &str = "--finish-update";
@@ -104,30 +104,131 @@ pub fn told(args: &[String]) -> Option<Why> {
     Why::ALL.into_iter().find(|w| w.word() == word)
 }
 
-/// Start what puts the update in place once this app has ended; else why it wasn't started, in words
-/// for the person. Asks again whether it may ([`super::may_install`]).
-pub fn hand_over(ready: &Ready) -> Result<(), String> {
+/// Which copy the setup would update can't be told.
+const NOT_LISTED: &str = "Windows' list of installed programs doesn't have this copy of Mister Cleaner, so \
+                          the update could reach another one. Install the new version with its setup.";
+
+/// The installed copy in `dir`: who it is there for, as its setup wrote it down.
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn installed_for(dir: &Path) -> Option<InstalledFor> {
+    #[cfg(windows)]
+    {
+        use mcl_sysinfo::os::View;
+        let folders = crate::win32::own::setup_folders;
+        InstalledFor::of(dir, &folders(View::Native), &folders(View::User))
+    }
+    // Only Windows has the setup.
+    #[cfg(not(windows))]
+    None
+}
+
+// Whether Mister Cleaner's setup is at work: it is past Windows' question for administrator rights.
+#[cfg(windows)]
+use crate::win32::setup_runs as setup_works;
+/// Only Windows has the setup.
+#[cfg(not(windows))]
+fn setup_works() -> bool {
+    false
+}
+
+/// A setup that was started and isn't at work yet: Windows may be asking for administrator rights.
+/// The app stays open until then, because a setup that is refused them starts nothing again.
+pub struct Setup {
+    program: Box<dyn Started>,
+    works: fn() -> bool,
+    /// What it runs from, held.
+    file: Option<Ready>,
+}
+
+/// What became of a started setup.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SetupIs {
+    /// Not at work yet.
+    Waiting,
+    /// At work: the app is to close.
+    AtWork,
+    /// It ended before.
+    Over,
+}
+
+impl Setup {
+    pub fn look(&mut self) -> SetupIs {
+        // At work first: whether the program that was started waits for the one with the rights is the
+        // setup's own affair.
+        if (self.works)() {
+            SetupIs::AtWork
+        } else if self.program.ended() {
+            SetupIs::Over
+        } else {
+            SetupIs::Waiting
+        }
+    }
+
+    /// One that stands there: for a screenshot of the window, and its tests.
+    pub fn standing(ended: bool, works: fn() -> bool) -> Setup {
+        struct Standing(bool);
+        impl Started for Standing {
+            fn ended(&mut self) -> bool {
+                self.0
+            }
+        }
+        Setup {
+            program: Box::new(Standing(ended)),
+            works,
+            file: None,
+        }
+    }
+
+    /// The setup is at work: its file stays held until this process ends.
+    pub fn keep(self) {
+        if let Some(file) = self.file {
+            keep(file);
+        }
+    }
+}
+
+/// What the app does once the update was handed over.
+pub enum Handed {
+    /// It closes: the helper waits for that.
+    Close,
+    /// It closes once this is at work.
+    Setup(Setup),
+}
+
+/// Start what puts the update in place; else why it wasn't started, in words for the person. Asks
+/// again whether it may ([`super::may_install`]).
+pub fn hand_over(ready: Ready) -> Result<Handed, String> {
     super::may_install()?;
-    let mut command = match ready {
+    let file = match &ready {
         Ready::Files => {
             #[cfg(windows)]
             let exe = crate::win32::own::to_start()
                 .map_err(|why| format!("The update's helper wasn't started: {why}."))?;
             #[cfg(not(windows))]
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let mut command = Command::new(exe);
-            command.arg(FINISH);
-            command
+            spawn(Command::new(exe).arg(FINISH))?;
+            keep(ready);
+            return Ok(Handed::Close);
         }
-        Ready::Setup(file) => {
-            // The very file that was checked: it is held since, and is read once more.
-            file.check().map_err(|e| mcl_update::say::said(&e).what)?;
-            let mut command = Command::new(file.path());
-            command.args(SETUP_ARGS);
-            command
-        }
+        Ready::Setup(file) => file,
     };
-    quiet(&mut command).spawn().map(drop).map_err(|e| {
+    let (dir, _) = super::program().ok_or(NOT_LISTED)?;
+    let whose = installed_for(&dir).ok_or(NOT_LISTED)?;
+    if setup_works() {
+        return Err("A setup of Mister Cleaner is open already. Finish or close it first.".into());
+    }
+    // The very file that was checked: it is held since, and is read once more.
+    file.check().map_err(|e| mcl_update::say::said(&e).what)?;
+    let program = spawn(Command::new(file.path()).args(setup_args(whose, &dir)))?;
+    Ok(Handed::Setup(Setup {
+        program: Box::new(program),
+        works: setup_works,
+        file: Some(ready),
+    }))
+}
+
+fn spawn(command: &mut Command) -> Result<Child, String> {
+    quiet(command).spawn().map_err(|e| {
         tracing::warn!("update: not handed over ({e})");
         /// ERROR_ELEVATION_REQUIRED.
         const NEEDS_ADMINISTRATOR: i32 = 740;
@@ -142,7 +243,7 @@ pub fn hand_over(ready: &Ready) -> Result<(), String> {
 }
 
 /// What was handed over, held until the process ends.
-pub fn keep(ready: Ready) {
+fn keep(ready: Ready) {
     static HANDED_OVER: Mutex<Option<Ready>> = Mutex::new(None);
     *HANDED_OVER.lock().unwrap_or_else(|e| e.into_inner()) = Some(ready);
 }
@@ -178,7 +279,7 @@ fn start(program: &Path, args: &[String]) -> std::io::Result<Child> {
 }
 
 /// A program that was started.
-trait Started {
+pub trait Started {
     fn ended(&mut self) -> bool;
 }
 

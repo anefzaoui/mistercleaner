@@ -18,6 +18,8 @@ pub enum Asked {
     /// The button.
     GoOn,
     Cancel,
+    /// Nobody asked: the setup is at work, and waits for the app to close.
+    Close,
     /// The release's page, at this address.
     Page(String),
 }
@@ -40,17 +42,17 @@ fn page_of(version: &str) -> String {
 
 /// Draws the window, if one is open.
 pub fn show(ui: &Ui, updater: &mut Updater) -> Option<Asked> {
-    updater.poll();
+    let close = updater.poll();
     let open = updater.open.as_mut()?;
     let (button, on) = match &open.step {
         Step::Offer => ("Update now", open.cannot.is_none()),
         Step::Loading(_) => ("Update now", false),
         Step::Ready(_) => ("Restart and update", true),
-        Step::Closing => ("Restart and update", false),
+        Step::Starting(_) | Step::Closing => ("Restart and update", false),
         Step::Failed(_) => ("Try again", open.cannot.is_none()),
     };
-    if matches!(open.step, Step::Loading(_)) {
-        // The share of it that has arrived grows without an event of its own.
+    if matches!(open.step, Step::Loading(_) | Step::Starting(_)) {
+        // The share of it that has arrived grows without an event of its own, and a setup sends none.
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(200));
     }
@@ -69,6 +71,9 @@ pub fn show(ui: &Ui, updater: &mut Updater) -> Option<Asked> {
     let clicked = words.clicked;
     let page = clicked.then(|| Asked::Page(page_of(&open.release.version)));
     open.scroll = scroll;
+    if close {
+        return Some(Asked::Close);
+    }
     page.or(pressed.map(|p| match p {
         Pressed::Do => Asked::GoOn,
         Pressed::Cancel => Asked::Cancel,
@@ -121,6 +126,10 @@ fn body(open: &Open) -> Body {
         Step::Ready(_) => pieces.push(say(
             "The update is downloaded and checked. Mister Cleaner closes, updates and starts again. \
              Your settings stay as they are.",
+        )),
+        Step::Starting(_) => pieces.push(say(
+            "The setup starts. If Windows asks whether it may change this PC, choose Yes. Mister Cleaner \
+             closes once the setup is at work.",
         )),
         Step::Closing => pieces.push(say("Mister Cleaner closes now, to be updated.")),
         Step::Failed(said) => {
@@ -277,7 +286,7 @@ pub fn link_id() -> Id {
 
 /// Development only (debug and `dev` builds): `MCL_UPDATE_WINDOW` opens the window in a state for a
 /// screenshot, as test copies are never given real mouse or keyboard input: `offer`, `off` (this
-/// copy as it is), `loading`, `ready`, `closing`, `failed`. Nothing is asked or downloaded, and its
+/// copy as it is), `loading`, `ready`, `starting`, `closing`, `failed`. Nothing is asked or downloaded, and its
 /// buttons do nothing real.
 pub fn demo() -> Updater {
     let mut updater = Updater::default();
@@ -304,6 +313,7 @@ fn show_state(updater: &mut Updater, state: &str) {
         "offer" => Step::Offer,
         "loading" => Step::Loading(Job::standing(12_900_000, 31_000_000)),
         "ready" => Step::Ready(Ready::Files),
+        "starting" => Step::Starting(crate::selfupdate::finish::Setup::standing(false, || false)),
         "closing" => Step::Closing,
         "failed" => Step::Failed(mcl_update::say::said(&Error::BadChecksum)),
         _ => return,

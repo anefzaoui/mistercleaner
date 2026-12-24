@@ -25,6 +25,8 @@ pub enum Step {
     Loading(Job),
     /// It waits for "Restart and update".
     Ready(Ready),
+    /// The setup was started, and the app closes once that is at work.
+    Starting(finish::Setup),
     /// Handed over: the app closes.
     Closing,
     Failed(Said),
@@ -148,17 +150,35 @@ impl Updater {
         });
     }
 
-    /// Takes a job's end.
-    pub fn poll(&mut self) {
-        let Some(open) = &mut self.open else { return };
-        let Step::Loading(job) = &open.step else {
-            return;
+    /// Takes a job's end, or a started setup's word; whether the app is to close now.
+    pub fn poll(&mut self) -> bool {
+        use finish::SetupIs;
+        let Some(open) = &mut self.open else {
+            return false;
         };
-        open.step = match job.poll() {
-            None => return,
-            Some(Ok(ready)) => Step::Ready(ready),
-            Some(Err(e)) => Step::Failed(mcl_update::say::said(&e)),
+        open.step = match std::mem::replace(&mut open.step, Step::Offer) {
+            Step::Loading(job) => match job.poll() {
+                None => Step::Loading(job),
+                Some(Ok(ready)) => Step::Ready(ready),
+                Some(Err(e)) => Step::Failed(mcl_update::say::said(&e)),
+            },
+            Step::Starting(mut setup) => match setup.look() {
+                SetupIs::Waiting => Step::Starting(setup),
+                SetupIs::AtWork => {
+                    setup.keep();
+                    open.step = Step::Closing;
+                    return true;
+                }
+                SetupIs::Over => Step::Failed(Said {
+                    what: "The setup ended before it began. Perhaps it wasn't given administrator rights, \
+                           which it needs where Mister Cleaner is installed for everyone."
+                        .to_owned(),
+                    todo: "Nothing was changed. Try again, or get the new version from its page.",
+                }),
+            },
+            step => step,
         };
+        false
     }
 
     /// The window's button was pressed; whether the app is to close now.
@@ -174,12 +194,14 @@ impl Updater {
                 open.step = start(&open.release, ctx);
                 false
             }
-            Step::Ready(ready) => match finish::hand_over(&ready) {
-                Ok(()) => {
-                    // A setup stays held until this copy has ended.
-                    finish::keep(ready);
+            Step::Ready(ready) => match finish::hand_over(ready) {
+                Ok(finish::Handed::Close) => {
                     open.step = Step::Closing;
                     true
+                }
+                Ok(finish::Handed::Setup(setup)) => {
+                    open.step = Step::Starting(setup);
+                    false
                 }
                 Err(what) => {
                     open.step = Step::Failed(Said {
@@ -189,7 +211,7 @@ impl Updater {
                     false
                 }
             },
-            step @ (Step::Loading(_) | Step::Closing) => {
+            step @ (Step::Loading(_) | Step::Starting(_) | Step::Closing) => {
                 open.step = step;
                 false
             }
@@ -197,7 +219,8 @@ impl Updater {
     }
 
     /// Cancel, Escape or the cross: a download stops and the window goes back to what is new; else
-    /// the window closes, and an update that was ready is taken back.
+    /// the window closes, and an update that was ready is taken back. A setup that was started isn't
+    /// ended: the window stays until it is at work or over.
     pub fn cancel(&mut self) {
         let Some(mut open) = self.open.take() else {
             return;
@@ -205,6 +228,10 @@ impl Updater {
         match std::mem::replace(&mut open.step, Step::Offer) {
             Step::Loading(job) => {
                 job.cancel();
+                self.open = Some(open);
+            }
+            step @ Step::Starting(_) => {
+                open.step = step;
                 self.open = Some(open);
             }
             Step::Ready(Ready::Files) => {

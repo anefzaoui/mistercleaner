@@ -79,6 +79,7 @@ fn each_state_says_what_it_is() {
         ("offer", ["Mister Cleaner 9.9.9", "Update now"]),
         ("loading", ["Downloading: 12 MB of 29 MB", "Update now"]),
         ("ready", ["downloaded and checked", "Restart and update"]),
+        ("starting", ["The setup starts", "Restart and update"]),
         ("closing", ["closes now", "Restart and update"]),
         ("failed", ["damaged or changed", "Try again"]),
         ("off", ["Mister Cleaner 9.9.9", "Update now"]),

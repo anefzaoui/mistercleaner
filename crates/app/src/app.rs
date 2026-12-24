@@ -391,10 +391,13 @@ impl App {
         match asked {
             Asked::GoOn => {
                 if self.updater.go_on(ctx) {
-                    tracing::info!("update: closing for it");
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    self.updated(ctx, Asked::Close);
                 }
                 ctx.request_repaint();
+            }
+            Asked::Close => {
+                tracing::info!("update: closing for it");
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Asked::Cancel => {
                 self.updater.cancel();
