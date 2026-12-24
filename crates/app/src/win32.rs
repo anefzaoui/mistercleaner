@@ -5573,6 +5573,74 @@ fn mark_going(file: &std::fs::File, going: bool) -> std::io::Result<()> {
 static CRASH_HANDLER: std::sync::OnceLock<mcl_crash::crash_handler::CrashHandler> =
     std::sync::OnceLock::new();
 
+/// What Windows answered when told to let a crash out of a window's procedure
+/// ([`crashes_leave_callbacks`]).
+#[derive(Debug, PartialEq, Eq)]
+enum LeaveCallbacks {
+    /// It lets them out (now, or did already).
+    Told,
+    /// This Windows has no such setting: what it does by itself stays.
+    NoSetting,
+    /// It refused, with this error code.
+    Refused(u32),
+}
+
+type GetExceptionPolicy = unsafe extern "system" fn(*mut u32) -> i32;
+type SetExceptionPolicy = unsafe extern "system" fn(u32) -> i32;
+
+/// Have a crash inside a window's procedure reach the crash handler. Windows calls the procedure
+/// from its kernel, and 64-bit Windows 7 drops an exception that nothing in a 32-bit program's
+/// procedure handles: the program goes on, half way through what it did, and fails later somewhere
+/// else (#268; the table on Microsoft's page on `WNDPROC`). The setting is each process's own and
+/// on at its start: kernel32's Get- and SetProcessUserModeExceptionPolicy (Microsoft's KB976038, a
+/// hotfix, so not on every Windows 7; Windows 11 has neither and drops nothing), looked up at run
+/// time.
+fn crashes_leave_callbacks() -> LeaveCallbacks {
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    let kernel32 = wide("kernel32.dll");
+    // SAFETY: kernel32 is loaded in every process; the names are NUL-terminated.
+    let (get, set) = unsafe {
+        let module = GetModuleHandleW(kernel32.as_ptr());
+        if module.is_null() {
+            return LeaveCallbacks::NoSetting;
+        }
+        let get = c"GetProcessUserModeExceptionPolicy";
+        let set = c"SetProcessUserModeExceptionPolicy";
+        (
+            GetProcAddress(module, get.as_ptr().cast()),
+            GetProcAddress(module, set.as_ptr().cast()),
+        )
+    };
+    let (Some(get), Some(set)) = (get, set) else {
+        return LeaveCallbacks::NoSetting;
+    };
+    // SAFETY: the two functions' signatures in KB976038: BOOL (LPDWORD) and BOOL (DWORD).
+    let (get, set) = unsafe {
+        (
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, GetExceptionPolicy>(get),
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, SetExceptionPolicy>(set),
+        )
+    };
+    stop_filtering_callbacks(get, set)
+}
+
+/// The one flag of the policy cleared, any other kept as it is.
+fn stop_filtering_callbacks(get: GetExceptionPolicy, set: SetExceptionPolicy) -> LeaveCallbacks {
+    use windows_sys::Win32::Foundation::GetLastError;
+    /// PROCESS_CALLBACK_FILTER_ENABLED (KB976038).
+    const CALLBACK_FILTER: u32 = 0x1;
+    let mut flags = 0;
+    // SAFETY: `get` writes the one DWORD it is given; `set` takes the flags by value.
+    unsafe {
+        if get(&mut flags) == 0
+            || (flags & CALLBACK_FILTER != 0 && set(flags & !CALLBACK_FILTER) == 0)
+        {
+            return LeaveCallbacks::Refused(GetLastError());
+        }
+    }
+    LeaveCallbacks::Told
+}
+
 /// Catch native crashes (access violations, stack overflows: Windows' structured exceptions) and
 /// have `reporter`'s monitor dump this process when one comes. False when it can't attach.
 pub fn attach_crash_handler(reporter: std::sync::Arc<mcl_crash::client::Reporter>) -> bool {
@@ -5582,7 +5650,18 @@ pub fn attach_crash_handler(reporter: std::sync::Arc<mcl_crash::client::Reporter
     // connection is made the dump is refused and the process ends Windows' way.
     let event = unsafe { make_crash_event(move |cc| CrashEventResult::Handled(reporter.dump(cc))) };
     match CrashHandler::attach(event) {
-        Ok(h) => CRASH_HANDLER.set(h).is_ok(),
+        Ok(h) => {
+            match crashes_leave_callbacks() {
+                LeaveCallbacks::Told => {
+                    tracing::info!("crash handler: Windows lets a window's crashes through");
+                }
+                LeaveCallbacks::NoSetting => {}
+                LeaveCallbacks::Refused(code) => {
+                    tracing::warn!("a crash in a window's procedure may go unseen (error {code})");
+                }
+            }
+            CRASH_HANDLER.set(h).is_ok()
+        }
         Err(e) => {
             tracing::warn!("crash handler not attached: {e}");
             false
@@ -9492,6 +9571,132 @@ pub(crate) mod tests {
         assert_eq!(
             started(again.as_handle()).unwrap(),
             started(held.as_handle()).unwrap()
+        );
+    }
+
+    /// Only the callback filter's flag is cleared, and Windows is asked only when it is set; a
+    /// refusal is told.
+    #[test]
+    fn only_the_callback_filter_is_switched_off() {
+        use std::sync::atomic::AtomicU32;
+        /// The policy the stand-ins below keep, and how often it was set.
+        static POLICY: AtomicU32 = AtomicU32::new(0);
+        static SETS: AtomicU32 = AtomicU32::new(0);
+        unsafe extern "system" fn get(flags: *mut u32) -> i32 {
+            // SAFETY: the caller's own DWORD.
+            unsafe { *flags = POLICY.load(Ordering::Relaxed) };
+            1
+        }
+        unsafe extern "system" fn set(flags: u32) -> i32 {
+            POLICY.store(flags, Ordering::Relaxed);
+            SETS.fetch_add(1, Ordering::Relaxed);
+            1
+        }
+        unsafe extern "system" fn no_get(_: *mut u32) -> i32 {
+            0
+        }
+        unsafe extern "system" fn no_set(_: u32) -> i32 {
+            0
+        }
+        POLICY.store(0b101, Ordering::Relaxed);
+        assert_eq!(stop_filtering_callbacks(get, set), LeaveCallbacks::Told);
+        assert_eq!(POLICY.load(Ordering::Relaxed), 0b100);
+        assert_eq!(stop_filtering_callbacks(get, set), LeaveCallbacks::Told);
+        assert_eq!(SETS.load(Ordering::Relaxed), 1);
+        POLICY.store(0b1, Ordering::Relaxed);
+        let refused = |said| matches!(said, LeaveCallbacks::Refused(_));
+        assert!(refused(stop_filtering_callbacks(get, no_set)));
+        assert!(refused(stop_filtering_callbacks(no_get, set)));
+    }
+
+    /// What [`stand_in_window_crash`] says from the filter of last resort, where the crash handler
+    /// listens, and when the crash never got there.
+    const CRASH_SEEN: &str = "stand-in: the crash was seen";
+    const CRASH_LOST: &str = "stand-in: the crash was lost";
+    /// Set for a stand-in that leaves Windows' setting alone.
+    const AS_WINDOWS_HAS_IT: &str = "MCL_TEST_CALLBACK_FILTER";
+
+    /// Crashes in a window's procedure as Windows' kernel calls it (WM_CREATE). The window is a
+    /// message-only one: never on a screen.
+    #[test]
+    #[ignore = "the test below starts it as a process of its own"]
+    fn stand_in_window_crash() {
+        use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            EXCEPTION_POINTERS, SetUnhandledExceptionFilter,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, HWND_MESSAGE, RegisterClassExW, WM_CREATE, WNDCLASSEXW,
+        };
+        unsafe extern "system" fn procedure(w: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            if m == WM_CREATE {
+                crash_now();
+            }
+            // SAFETY: the message as it came.
+            unsafe { DefWindowProcW(w, m, wp, lp) }
+        }
+        unsafe extern "system" fn last_resort(_: *const EXCEPTION_POINTERS) -> i32 {
+            println!("{CRASH_SEEN}");
+            std::process::exit(0);
+        }
+        quiet_errors();
+        if std::env::var_os(AS_WINDOWS_HAS_IT).is_none() {
+            println!("stand-in: {:?}", crashes_leave_callbacks());
+        }
+        let name = wide("MisterCleanerTestWindowCrash");
+        let none = std::ptr::null_mut();
+        // SAFETY: a zeroed class with its size, procedure and NUL-terminated name is a valid one;
+        // the window is this thread's own.
+        unsafe {
+            SetUnhandledExceptionFilter(Some(last_resort));
+            let mut class: WNDCLASSEXW = std::mem::zeroed();
+            class.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
+            class.lpfnWndProc = Some(procedure);
+            class.lpszClassName = name.as_ptr();
+            assert_ne!(RegisterClassExW(&class), 0, "no window class");
+            CreateWindowExW(
+                0,
+                name.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                none,
+                none,
+                std::ptr::null(),
+            );
+        }
+        println!("{CRASH_LOST}");
+    }
+
+    /// A crash inside a window's procedure reaches the crash handler, on every Windows and in the
+    /// 32-bit program on a 64-bit one too: there Windows 7 dropped it (#268; newer Windows doesn't,
+    /// so without the setting this fails on 64-bit Windows 7 only).
+    #[test]
+    fn a_crash_in_a_windows_procedure_is_seen() {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "win32::tests::stand_in_window_crash",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env_remove(AS_WINDOWS_HAS_IT)
+            .stdin(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            said.contains(CRASH_SEEN) && !said.contains(CRASH_LOST),
+            "{}: {said}",
+            out.status
         );
     }
 }

@@ -69,6 +69,8 @@ tracing-subscriber.workspace = true
 [target.'cfg(windows)'.dev-dependencies]
 # The event loop on a test's own thread (win32/message.rs), the version eframe brings.
 winit = { version = "0.30.13", default-features = false }
+# The filter of last resort, for the test that crashes in a window's procedure (win32.rs, #268).
+windows-sys = { workspace = true, features = ["Win32_System_Kernel"] }
 
 [lints]
 workspace = true
