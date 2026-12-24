@@ -70,10 +70,15 @@ pub fn all_of(h: Held) -> String {
     if h.registry > 0 {
         kinds.push(entries(h.registry));
     }
-    let last = kinds.pop().unwrap_or_default();
-    match kinds.len() {
+    listing(kinds)
+}
+
+/// "a", "a and b", "a, b and c"
+fn listing(mut all: Vec<String>) -> String {
+    let last = all.pop().unwrap_or_default();
+    match all.len() {
         0 => last,
-        _ => format!("{} and {last}", kinds.join(", ")),
+        _ => format!("{} and {last}", all.join(", ")),
     }
 }
 
@@ -83,9 +88,17 @@ fn empty_folders(n: u64) -> String {
 
 /// An item's line in the question: "System - Temporary Files: 391 files, 1.9 GB".
 pub fn goes(g: &Goes) -> String {
-    let mut out = format!("{}: {}", g.label, all_of(g.what));
+    let mut out = format!("{}: ", g.label);
+    if g.what.any() || g.shared == 0 {
+        out.push_str(&all_of(g.what));
+    }
     if g.what.files > 0 {
         out.push_str(&format!(", {}", size_text(g.what.bytes)));
+    }
+    if g.shared > 0 {
+        let and = if g.what.any() { ", and " } else { "" };
+        let shared = files(g.shared);
+        out.push_str(&format!("{and}{shared} counted with another item"));
     }
     if !g.missing.is_empty() {
         out.push_str(&format!(", but not {} yet", g.missing.join(" or ")));
@@ -379,7 +392,7 @@ pub fn cleaned(c: &Cleaned) -> String {
         n => format!(" {} stayed.", count_text(n)),
     };
     if c.how == How::DeleteNow && c.kept.any() {
-        let gone = c.all.held().without(c.kept);
+        let gone = c.all.held().without(c.kept.and(c.stuck));
         let gone = match gone.any() {
             true => format!("Deleted for good: {}", all_of(gone)),
             false => "Nothing was deleted for good".into(),
@@ -431,17 +444,20 @@ pub fn cleaned(c: &Cleaned) -> String {
 
 /// "796 files weren't", "1 file wasn't"
 fn were_not(h: Held) -> String {
-    let not = if h.files + h.registry == 1 {
-        "wasn't"
-    } else {
-        "weren't"
-    };
-    format!("{} {not}", amount(h.files, h.registry))
+    let not = if h.one() { "wasn't" } else { "weren't" };
+    format!("{} {not}", all_of(h))
 }
 
 /// What a stopped undo or deletion didn't begin.
 fn not_begun(rest: Held) -> String {
-    let (it, is) = if rest.files + rest.registry == 1 {
+    if !rest.takes_room() {
+        let them = if rest.one() { "it" } else { "them" };
+        return format!(
+            "{} begun: an undo can still make {them} again.",
+            were_not(rest)
+        );
+    }
+    let (it, is) = if rest.one() {
         ("it", "is")
     } else {
         ("they", "are")
@@ -469,8 +485,15 @@ pub fn cleaned_then(c: &Cleaned) -> Vec<String> {
     match c.how {
         _ if !c.all.any() => {}
         How::DeleteNow if c.kept.any() => {
-            let gone = c.all.held().without(c.kept);
+            let gone = c.all.held().without(c.kept.and(c.stuck));
             out.push(format!("About {} freed.", size_text(gone.bytes)));
+            if c.stuck.any() {
+                out.push(format!(
+                    "{} {}.",
+                    all_of(c.stuck),
+                    became(NotDeleted::Unknown, 1)
+                ));
+            }
         }
         How::Keep if c.all.files + c.all.registry == 0 => {
             out.push("An undo makes the folders again.".into());
@@ -799,28 +822,28 @@ fn undone(back: u64, left: &[(Kept, u64)]) -> (u64, u64, u64) {
 pub fn put_back(b: &PutBack) -> Vec<String> {
     let (all, stay, gone) = undone(b.files, &b.left);
     let (all_entries, stay_entries, gone_entries) = undone(b.registry, &b.left_registry);
+    let not_made: u64 = b.left_folders.iter().map(|(_, n)| n).sum();
+    let back = Held {
+        files: b.files,
+        registry: b.registry,
+        folders: b.folders,
+        ..Held::default()
+    };
     let mut out = vec![if b.rest.any() {
-        let back = amount(b.files, b.registry);
-        match b.files + b.registry {
-            0 => "Stopped. Nothing was put back.".into(),
-            1 => format!("Stopped. {back} is back."),
-            _ => format!("Stopped. {back} are back."),
+        match (back.any(), back.one()) {
+            (false, _) => "Stopped. Nothing was put back.".into(),
+            (_, true) => format!("Stopped. {} is back.", all_of(back)),
+            _ => format!("Stopped. {} are back.", all_of(back)),
         }
-    } else if all + all_entries + b.folders == 0 {
+    } else if all + all_entries + b.folders + not_made == 0 {
         "There was nothing to put back.".into()
-    } else if stay + gone + stay_entries + gone_entries == 0 {
-        let all = Held {
-            files: all,
-            registry: all_entries,
-            folders: b.folders,
-            ..Held::default()
-        };
-        let (are, they) = if all.one() {
+    } else if stay + gone + stay_entries + gone_entries + not_made == 0 {
+        let (are, they) = if back.one() {
             ("is", "it was")
         } else {
             ("are", "they were")
         };
-        format!("Undone: {} {are} back where {they}.", all_of(all))
+        format!("Undone: {} {are} back where {they}.", all_of(back))
     } else {
         let kept = match stay + stay_entries {
             0 => String::new(),
@@ -828,15 +851,14 @@ pub fn put_back(b: &PutBack) -> Vec<String> {
             n => format!(" {} stay kept:", count_text(n)),
         };
         let of = |n: u64, all: String| format!("{} of {all}", count_text(n));
-        let back = match (all, all_entries) {
-            (n, 0) => of(b.files, files(n)),
-            (0, r) => of(b.registry, entries(r)),
-            (n, r) => format!(
-                "{} and {}",
-                of(b.files, files(n)),
-                of(b.registry, entries(r))
-            ),
-        };
+        let all_folders = b.folders + not_made;
+        let kinds = [
+            (all, of(b.files, files(all))),
+            (all_folders, of(b.folders, empty_folders(all_folders))),
+            (all_entries, of(b.registry, entries(all_entries))),
+        ];
+        let kinds = kinds.into_iter().filter(|(n, _)| *n > 0);
+        let back = listing(kinds.map(|(_, said)| said).collect());
         format!("{back} are back.{kept}")
     }];
     out.extend(b.rest.any().then(|| not_begun(b.rest)));
@@ -873,7 +895,28 @@ pub fn put_back(b: &PutBack) -> Vec<String> {
         };
         format!("{what}: {why}.")
     }));
+    let folders = b.left_folders.iter().filter(|(_, n)| *n > 0);
+    out.extend(folders.map(|(why, n)| {
+        let its = if *n == 1 { "its" } else { "their" };
+        let what = empty_folders(*n);
+        format!("{what} not made again: {}.", not_made_as(*why, its))
+    }));
     out
+}
+
+/// Why emptied folders couldn't be made again. `its`: or "their".
+fn not_made_as(why: Kept, its: &str) -> String {
+    match why {
+        Kept::Newer => format!("something else has {its} name now"),
+        Kept::Later => format!("a later clean took {its} place: undo that one first"),
+        Kept::Missing => format!("{its} place is gone"),
+        Kept::Denied => "Windows doesn't allow it".into(),
+        Kept::Unsafe => format!("{its} place isn't safe any more"),
+        Kept::OtherAccount => format!("{its} place belongs to another account"),
+        Kept::Unknown | Kept::Cut => {
+            "what became of it when the PC or Mister Cleaner stopped isn't known".into()
+        }
+    }
 }
 
 /// How many of these are files, and how many registry entries.
@@ -1746,6 +1789,67 @@ mod tests {
         );
         d.rest = held(0, 0, 0);
         assert!(!deleted(&d).concat().contains("Stopped"));
+    }
+
+    /// Emptied folders are in every number: what a stop left of a clean or an undo, what an undo made
+    /// again, and what it couldn't.
+    #[test]
+    fn folders_are_told_of_a_stop_and_an_undo() {
+        let folders = |folders| Held {
+            folders,
+            ..Held::default()
+        };
+        let mut c = done(1204, vec![]);
+        c.end = End::Stopped(folders(3));
+        assert_eq!(
+            cleaned(&c),
+            "Stopped. 1,204 files were cleaned, 3 empty folders weren't looked at any more."
+        );
+        let mut b = PutBack {
+            folders: 2,
+            rest: folders(1),
+            ..PutBack::default()
+        };
+        assert_eq!(
+            put_back(&b),
+            [
+                "Stopped. 2 empty folders are back.",
+                "1 empty folder wasn't begun: an undo can still make it again."
+            ]
+        );
+        (b.files, b.rest) = (5, Held::default());
+        b.left_folders = vec![(Kept::Denied, 1), (Kept::Newer, 2)];
+        assert_eq!(
+            put_back(&b),
+            [
+                "5 of 5 files and 2 of 5 empty folders are back.",
+                "1 empty folder not made again: Windows doesn't allow it.",
+                "2 empty folders not made again: something else has their name now."
+            ]
+        );
+        (b.files, b.folders) = (0, 0);
+        assert_eq!(put_back(&b)[0], "0 of 3 empty folders are back.");
+    }
+
+    /// Stopped while it deleted: what was begun on and failed is neither deleted nor kept for an undo.
+    #[test]
+    fn what_could_not_be_deleted_is_not_said_to_be_deleted() {
+        let mut c = done(403, vec![]);
+        c.all.bytes = 400 << 20;
+        (c.how, c.clean) = (How::DeleteNow, Some(9));
+        c.kept = held(200, 100 << 20, 0);
+        c.stuck = held(3, 50 << 20, 0);
+        assert_eq!(
+            cleaned(&c),
+            "Stopped. Deleted for good: 200 files. 200 files are still kept, and they can be undone."
+        );
+        assert_eq!(
+            cleaned_then(&c),
+            [
+                "About 250 MB freed.",
+                "3 files couldn't be deleted yet, and can't be undone any more."
+            ]
+        );
     }
 
     #[test]

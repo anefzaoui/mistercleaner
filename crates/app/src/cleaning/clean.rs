@@ -144,6 +144,9 @@ pub struct Cleaned {
     /// With [`How::DeleteNow`], stopped or ended while it deleted: so much of `all` is still kept,
     /// and can be undone.
     pub kept: Held,
+    /// With [`How::DeleteNow`]: so much of `all` was begun on and couldn't be deleted. It is still
+    /// there, and can only be deleted ([`PastState::PartlyDeleted`]).
+    pub stuck: Held,
     /// [`Looked::databases`], of the look it cleaned.
     pub databases: (u64, u64),
     /// Registry entries that weren't tried, as they had changed since the look. The engine has no
@@ -346,6 +349,8 @@ pub struct PutBack {
     pub left: Vec<(Kept, u64)>,
     /// The registry entries that do.
     pub left_registry: Vec<(Kept, u64)>,
+    /// The emptied folders that couldn't be made again. Nothing is kept of them.
+    pub left_folders: Vec<(Kept, u64)>,
     /// The files that [`Kept::Cut`] counts.
     pub cut: Vec<CutFile>,
     /// Not begun, as the person stopped it: still kept, for a later undo.
@@ -485,6 +490,8 @@ pub struct Looked {
 pub struct Goes {
     pub label: String,
     pub what: Held,
+    /// [`Planned::shared`].
+    pub shared: u64,
     /// [`Planned::missing`].
     pub missing: Vec<&'static str>,
 }
@@ -504,6 +511,10 @@ pub struct Planned {
     pub missing: Vec<&'static str>,
     /// Of its files, those that no item listed ([`Looked::added`]).
     pub added: u64,
+    /// Files that go and that it names too, but that are counted for another ticked item: each file
+    /// counts once. What the person loses with them is still lost, so it is told for this item too.
+    /// The plan has them (`CleanPlan::takers`).
+    pub shared: u64,
 }
 
 impl Looked {
@@ -525,8 +536,9 @@ impl Looked {
             }
             let c = item.counts;
             // One that isn't built as a whole isn't said to have nothing.
-            looked.empty += usize::from(!c.any() && item.missing.is_empty());
-            if c.any() {
+            let goes = c.any() || item.shared > 0;
+            looked.empty += usize::from(!goes && item.missing.is_empty());
+            if goes {
                 let part = !item.missing.is_empty();
                 let what = item.loses.map(|what| match part {
                     true => format!("part of {what}"),
@@ -538,6 +550,7 @@ impl Looked {
                 looked.goes.push(Goes {
                     label: item.label,
                     what: c.held(),
+                    shared: item.shared,
                     missing: item.missing,
                 });
             }
@@ -696,6 +709,7 @@ mod tests {
                 ..Counts::default()
             },
             added: files / 10,
+            shared: 0,
         }
     }
 
@@ -745,6 +759,38 @@ mod tests {
         let names: Vec<&str> = l.goes.iter().map(|g| g.label.as_str()).collect();
         assert_eq!(names, ["Item 20", "Folders"]);
         assert_eq!((l.all.folders, l.empty), (2, 1));
+    }
+
+    /// A file that two ticked items name counts once, and what is lost with it is told for both.
+    #[test]
+    fn what_another_item_counts_is_still_lost() {
+        let shared = Planned {
+            shared: 5,
+            ..item("Chrome sessions", "", 0, vec![])
+        };
+        let l = Looked::of(vec![item("", "", 5, vec![]), shared.clone()], vec![]);
+        assert_eq!((l.all.files, l.empty), (5, 0));
+        assert_eq!(l.loses, ["Chrome sessions"]);
+        assert_eq!(
+            words::goes(&l.goes[1]),
+            "Item 0: 5 files counted with another item."
+        );
+        let own = Planned {
+            shared: 1,
+            ..item("Chrome sessions", "", 2, vec![])
+        };
+        let l = Looked::of(vec![own], vec![]);
+        assert_eq!(
+            words::goes(&l.goes[0]),
+            "Item 2: 2 files, 20 bytes, and 1 file counted with another item."
+        );
+        // Its program runs: nothing of it goes.
+        let open = Planned {
+            program: Some("Chrome".into()),
+            ..shared
+        };
+        let l = Looked::of(vec![open], vec![OpenProgram::new("Chrome", false)]);
+        assert!(l.loses.is_empty() && l.goes.is_empty());
     }
 
     /// Of an item that isn't built as a whole only a part is lost, and it says what stays; one of

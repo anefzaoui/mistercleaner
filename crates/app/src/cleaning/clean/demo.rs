@@ -386,6 +386,10 @@ impl Demo {
                 _ => (0, 0),
             },
             kept,
+            stuck: match self.state {
+                State::DeletedPartly if how == How::DeleteNow => files(2, 1 << 20),
+                _ => Held::default(),
+            },
             clean: listed.then_some(NEW),
             how,
             end,
@@ -426,7 +430,7 @@ impl Demo {
                     How::DeleteNow if self.state == State::DeletedPartly => {
                         PastState::PartlyDeleted {
                             kept: Held::default(),
-                            stuck: files(2, 1 << 20),
+                            stuck: done.stuck,
                         }
                     }
                     How::DeleteNow => PastState::Deleted,
@@ -831,6 +835,7 @@ fn item(label: &str, program: &str, loses: &str, files: u64, bytes: u64) -> Plan
             ..Counts::default()
         },
         added: 0,
+        shared: 0,
     }
 }
 
