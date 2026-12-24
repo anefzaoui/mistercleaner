@@ -1653,3 +1653,33 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "voice-activation-locked"
+name = "Apps don't listen while locked"
+does = "Apps from the Store can no longer be woken by voice while the PC is locked."
+loses = "A voice assistant doesn't answer until you sign in."
+page = "privacy"
+group = "Speech and typing"
+words = ["microphone", "Cortana", "wake word"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-voiceactivation"
+windows = [
+    { from = 18362, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsactivatewithvoiceabovelock" },
+    { from = 18362, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsactivatewithvoiceabovelock", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsActivateWithVoiceAboveLock"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
