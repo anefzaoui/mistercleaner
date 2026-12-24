@@ -108,13 +108,9 @@ pub fn button(ui: &mut Ui, r: Rect, name: &str, y: f32, off: Option<&str>) -> bo
     let c = theme::get();
     let p = Place::new(r);
     let r = Rect::from_min_size(pos2(p.right(879.0), p.y(y)), vec2(119.0, 33.0));
-    // One id whether it is on or off, so that the keys stay on it. Off, it takes no click.
+    // One id whether it is on or off, so that the keys stay on it.
     let id = Id::unique(("tools-button", name));
-    let sense = match off {
-        Some(_) => Sense::focusable_noninteractive(),
-        None => Sense::click(),
-    };
-    let resp = ui.interact(r, id, sense);
+    let resp = ui.interact(r, id, Sense::click());
     let (ink, bg) = match off {
         Some(_) => (c.action_off_text, c.action_off_bg),
         None if resp.hovered() => (c.action_text, c.action_hover),
