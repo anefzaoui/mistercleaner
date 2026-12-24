@@ -55,7 +55,7 @@ fn windows() -> Windows {
     Windows {
         build: 26100,
         edition: Some(Edition::Pro),
-        managed: false,
+        managed: Some(false),
     }
 }
 

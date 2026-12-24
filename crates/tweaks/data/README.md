@@ -73,7 +73,7 @@ off = "enabled"
 | `does` | yes | One plain sentence: what it does. 200 characters at most |
 | `loses` | yes | A sentence on what one loses. If it is nothing, say so: "Nothing you would notice." |
 | `warning` | see below | A sentence or two shown before the switch, 300 characters at most |
-| `page` | yes | `components`, `privacy`, `ai`, `programs`, `updates`, `performance`, `services`, `network`, `security`, `taskbar`, `explorer` or `desktop` |
+| `page` | yes | `privacy`, `ai`, `programs`, `updates`, `performance`, `services`, `network`, `security`, `taskbar`, `explorer` or `desktop` |
 | `group` | yes | One of the page's groups, listed at the end |
 | `words` | no | More words the search finds it by. The name, the sentences and the values' names are searched anyway |
 | `kind` | no | `switch` (when left out), `confirm` (asks its `warning` as a question first) or `protection` |
@@ -83,7 +83,7 @@ off = "enabled"
 | `settings` | no | Windows' own page for it, `ms-settings:...` |
 | `windows` | yes | The Windows it is for, at least one range |
 | `source` | yes | Where it was learned, at least one |
-| `decided-by` | no | Policy values that decide this setting instead while they are there. They are only read: one that is there makes the state "set by an organisation" |
+| `decided-by` | no | Policy values that decide this setting instead while they are there. They are only read: one that is there makes the state "set by a policy". Under a policy key, or Windows' copy of an organisation's (`HKLM\SOFTWARE\Microsoft\PolicyManager\current\...`). Never a value the tweak sets itself |
 
 **On is always the tweak**, not the Windows feature: "Turn off the advertising ID" is on when the
 advertising ID is off.
@@ -129,7 +129,7 @@ when it is only for some of the tweak's Windows: so one tweak can have another d
 | `key` | In full, in single quotes: `'HKLM\...'` or `'HKCU\...'`. Not `HKCR`, not `WOW6432Node`, not `ControlSet001` |
 | `name` | The value's name; `""` is the key's default value |
 | `kind` | `dword`, `qword` (numbers, also `0x1F`), `text`, `expandable` (texts), `list` (a list of texts), `binary` (`"90 12 03"`) |
-| `on`, `off` | The value, or `"not there"`. `off` may also be `"key not there"`: switching off then removes the whole key, only for a class of the person's own (`HKCU\Software\Classes\...\...`) that nothing but the tweak puts there |
+| `on`, `off` | The value, or `"not there"`. `off` may also be `"key not there"`: switching off then removes the whole key, only for a class of the person's own (`HKCU\Software\Classes\...\...`) that nothing but the tweak puts there. No step, of this tweak or another, sets anything else in that key, and on a PC where it holds more it stays |
 | `also-on`, `also-off` | Other values that mean the same, such as the 1 that Windows' own Settings page writes. Without them the state would be "changed by something else" |
 | `policy` | `true` for a key under `Software\Policies` or `...\CurrentVersion\Policies`, else left out. The reader checks it |
 | `view32` | `true` for the 32-bit programs' copy of the key |
@@ -153,7 +153,10 @@ isn't complete: when a tweak makes a PC less safe or delays security updates and
 it is still not offered.
 
 `kind = "protection"` is the other way round: on is the protection being on, `off` is it being turned off.
-The page shows it and can turn it on. It has no way to turn it off.
+The page shows it and can turn it on. It has no way to turn it off. The reader checks the direction: each
+step is one whose safe side `guarded.rs` knows, `on` protects, and every value that protects as well is in
+`also-on`, so that a PC that has more is never brought down. A protection it doesn't know is added there
+first, with its safe side.
 
 ## One owner for each setting
 
@@ -161,9 +164,10 @@ Two tweaks never set the same value, service or task, in any file. If another ar
 
 ## The groups
 
+The pages Apps and Windows Components aren't here: they list what is on the PC, and hold no tweak.
+
 | Page | Groups |
 |---|---|
-| `components` | Optional features; Features on demand; Old components; Printing and scanning; Server tools; Virtual machines and Linux |
 | `privacy` | Diagnostic data; Ads and tips; Activity history; Search and Bing; Location; Speech and typing; What apps may use; Account and sync |
 | `ai` | Copilot; Recall and Click to Do; AI parts of Windows; AI inside apps |
 | `programs` | Microsoft Edge; Other browsers; Office; Developer tools; Graphics drivers |
