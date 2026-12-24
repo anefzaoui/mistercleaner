@@ -553,3 +553,27 @@ source = [
 name = "DiagTrack"
 on = "disabled"
 off = "automatic"
+
+[[tweak]]
+id = "wap-push-service"
+name = "Turn off the WAP push service"
+does = "The service that passes on messages for device management, and also carries diagnostic data, no longer starts."
+loses = "A PC that a company or school manages can stop getting its settings."
+page = "privacy"
+group = "Diagnostic data"
+words = ["dmwappushservice"]
+level = "expert"
+after = "nothing"
+admin = true
+windows = [
+    { from = 10240, proof = "to check: undocumented; how the service starts by default on each Windows" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.service]]
+name = "dmwappushservice"
+on = "disabled"
+off = "manual"
