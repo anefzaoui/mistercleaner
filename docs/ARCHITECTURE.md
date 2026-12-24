@@ -271,12 +271,13 @@ thread, since releasing its error object later could reach a DLL already unloade
 characters (the shell's documented limit for URLs is 2083), each field cut short and the report cut
 at a line, asking for the `.txt` to be attached. Nothing is sent by itself.
 At its start the app also removes the reports over the limits (`mcl-crash`'s `tidy.rs`: 30 days, the 10
-newest, 100 MB; a report goes with its dump), of those an earlier start offered. Options > Privacy
+newest, 100 MB; a report goes with its dump, and a dump alone goes by its age only), of those an earlier
+start offered. Each start offers one report, the newest not offered yet, and marks only that one. Options > Privacy
 (`pages/options/privacy.rs`) counts them and deletes them after a question. Neither removes a report not
 offered yet, a file another program has open, or a dump less than an hour old whose report isn't there
 yet; and only a file with a name the monitor gives, that starts as a report or a dump does, is ever
 touched: opened itself, never what a link leads to, checked and removed through that same handle. Debug
-and `dev` builds show the page's states with `MCL_REPORTS_DEMO=some|unseen|none|reading|failed|off|deleted|ask`.
+and `dev` builds show the page's states with `MCL_REPORTS_DEMO=some|unseen|unread|none|reading|failed|off|deleted|ask`.
 Debug and `dev` builds
 read `MCL_CRASH_TEST=crash|panic|freeze|spin|spin-crash` (the window crashes, panics, deadlocks,
 runs for 12 s, or runs for 12 s and crashes 4 s later, once the monitor is connected, with Windows'
