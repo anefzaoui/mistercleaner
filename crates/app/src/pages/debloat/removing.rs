@@ -235,7 +235,8 @@ impl Removing {
             Command::Uncheck => (picked, false),
             Command::CheckGroup => (whole(), true),
             Command::UncheckGroup => (whole(), false),
-            Command::Copy => return,
+            // Not in this list's menu, and copying is the list's own.
+            Command::Copy | Command::ShowFiles | Command::Undo | Command::DeleteForGood => return,
         };
         self.note = None;
         self.tick(&rows, Some(on));
