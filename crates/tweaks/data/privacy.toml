@@ -797,3 +797,31 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "spotlight-welcome"
+name = "No welcome page after updates by policy"
+does = "Windows no longer opens a page about what's new after an update."
+loses = "You find out about new features yourself."
+page = "privacy"
+group = "Ads and tips"
+words = ["welcome experience"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:notifications"
+windows = [
+    { from = 15063, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowsspotlightwindowswelcomeexperience" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowsspotlightwindowswelcomeexperience", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableWindowsSpotlightWindowsWelcomeExperience"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
