@@ -174,7 +174,8 @@ fn the_engine_protects_what_the_plan_names_as_mister_cleaners_own() {
         panic!("{made:?}")
     };
     assert_eq!(step.change, clean(&other));
-    let config = made.protected(w.config());
+    let mut config = w.config();
+    config.protected_paths.extend_from_slice(&made.own);
     // What was there already stays protected.
     assert!(config.protected_paths.contains(&w.data()));
     let engine = Engine::open(w.system(), config).expect("engine opens").0;
@@ -211,9 +212,9 @@ fn a_database_goes_whole_when_it_can_be_held() {
         .open(work.join("used").join(names[1]))
         .unwrap();
     lock_bytes(&program, 3, 2);
-    let mut engine = Engine::open(w.system(), made.protected(w.config()))
-        .expect("engine opens")
-        .0;
+    let mut config = w.config();
+    config.protected_paths.extend_from_slice(&made.own);
+    let mut engine = Engine::open(w.system(), config).expect("engine opens").0;
     for set in &made.sets {
         let changes = &made.changes[set.first as usize - 1..set.last as usize];
         let used = changes[0]
