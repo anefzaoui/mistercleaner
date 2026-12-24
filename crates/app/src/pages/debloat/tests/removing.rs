@@ -162,8 +162,11 @@ impl Page {
         found.unwrap_or_else(|| panic!("no {name}: {:?}", self.said))
     }
 
-    /// Clicks a button or box by its name for screen readers.
+    /// Clicks a button or box by its name for screen readers, once what is there can have been read:
+    /// a question takes no click before (`dialog.rs`).
     fn press(&mut self, name: &str) {
+        let now = self.ctx.input(|i| i.time);
+        self.frame_at(Some(now + 1.0), vec![]);
         let at = self.node(name).place.center();
         self.click(at);
         self.frame(vec![]);

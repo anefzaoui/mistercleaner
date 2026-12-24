@@ -908,9 +908,15 @@ mod tests {
         }
 
         fn frame(&mut self, events: Vec<Event>) {
+            self.frame_at(None, events);
+        }
+
+        /// One frame at `time`, in seconds; without it the next one of a running window.
+        fn frame_at(&mut self, time: Option<f64>, events: Vec<Event>) {
             let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0));
             let input = RawInput {
                 screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1008.0, 751.0))),
+                time,
                 events,
                 ..RawInput::default()
             };
