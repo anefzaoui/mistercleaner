@@ -51,7 +51,8 @@ when Windows starts.
   with the same file name, as Chrome and Helium have, are both named when both are on the PC.
 - Of a program whose file names aren't known nobody can see whether it runs. The question names those of
   which something goes, and asks the person to close them first; an undo of such files asks the same
-  before it begins. An undo without them isn't asked about.
+  before it begins, with all of the names. An undo without them isn't asked about. The words fit what is no
+  program too, as a shader cache.
 - Registry entries that stay have their reason as files have, each in a line of its own.
 - What can't be undone asks every time, names the number of files, and isn't done by Enter alone.
 - No day or date says how long a clean can be undone, until the engine ends that time by the person's
@@ -101,8 +102,8 @@ a double-click would answer what nobody has read.
 | Goes | first, how many items, and "Show the files"; at the end a line for each item |
 | Keep them, so you can undo. | always, "it" for one file; a choice only with deleting for good |
 | Delete them now. | only then, never chosen beforehand |
-| Close | the programs of what goes that nobody can see running or not, by name: please close them first |
 | You lose | everything, by its name |
+| Close | what goes of which nobody can see whether it is in use, by name: please close what uses it first. Five names at most, "and 2 more" opens the rest |
 | Stays | one for each running program, with its files and their size; "Look again" makes the question new |
 | Stays | one for each reason, four at most, "and 2 more reasons" opens the rest |
 | Also | files that no item listed and that go all the same, as they belong to a database: Analyze doesn't count them |
