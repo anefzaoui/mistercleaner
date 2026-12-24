@@ -758,7 +758,7 @@ fn cells(f: &Finding) -> Vec<String> {
         item.push_str(&format!(" ({} skipped)", count_text(f.skipped)));
     }
     if let Some(why) = no_numbers(f) {
-        return vec![item, why.to_string()];
+        return vec![item, why];
     }
     if f.cut_short {
         item.push_str(&format!(" ({NOT_FINISHED})"));
@@ -818,13 +818,20 @@ const NOT_YET: &str = "needs its own code, not yet";
 const NOT_FINISHED: &str = "not finished";
 
 /// What a row says in place of its numbers: zeros would read as "nothing to clean".
-fn no_numbers(f: &Finding) -> Option<&'static str> {
+fn no_numbers(f: &Finding) -> Option<String> {
     if f.not_yet {
-        Some(NOT_YET)
+        Some(NOT_YET.to_owned())
     } else if f.cut_short && f.files == 0 && f.registry == 0 {
-        Some(NOT_FINISHED)
+        Some(NOT_FINISHED.to_owned())
     } else {
-        None
+        f.counted_in.as_ref().map(|other| {
+            // Under the same heading, the other row's own name is enough.
+            let name = match (f.label.split_once(" - "), other.split_once(" - ")) {
+                (Some((heading, _)), Some((same, name))) if heading == same => name,
+                _ => other,
+            };
+            format!("counted in \"{name}\"")
+        })
     }
 }
 
@@ -1033,7 +1040,7 @@ fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListSta
         if end > o.x + COL_SIZE - shift - 80.0 {
             cut.push((row.id, o + vec2(345.0, y + 2.0)));
         }
-        if let Some(instead) = instead {
+        if let Some(instead) = &instead {
             text::draw_right(
                 ui,
                 o.x + COL_REGISTRY - shift,
@@ -1342,6 +1349,45 @@ mod tests {
                 .collect();
             assert_eq!(row, ["d - not reached", NOT_FINISHED]);
         }
+    }
+
+    /// A row that cleans what a row above it cleans too says where its numbers are, on the page
+    /// and in what is copied and sorted, and never shows zeros as if there were nothing.
+    #[cfg(windows)]
+    #[test]
+    fn a_row_counted_in_another_says_so() {
+        let row = |label: &str, other: Option<&str>| Finding {
+            label: label.into(),
+            counted_in: other.map(str::to_owned),
+            ..Finding::default()
+        };
+        let history = Some("Internet Explorer - History");
+        let shared = row("Internet Explorer - Recently Typed URLs", history);
+        let words = "counted in \"History\"";
+        assert_eq!(cells(&shared), [shared.label.as_str(), words]);
+        assert!(matches!(
+            sort_key(&shared, 1),
+            crate::list::SortKey::Missing
+        ));
+        // Under another heading, the whole name.
+        assert_eq!(
+            cells(&row("Applications - Other", history))[1],
+            "counted in \"Internet Explorer - History\""
+        );
+        // What Analyze didn't finish comes first: there may be more.
+        let unfinished = Finding {
+            cut_short: true,
+            ..shared.clone()
+        };
+        assert_eq!(cells(&unfinished)[1], NOT_FINISHED);
+
+        let ctx = egui::Context::default();
+        let mut st = analyzed();
+        if let Run::Done(report) = &mut st.custom.run {
+            report.findings.push(shared);
+        }
+        frame(&ctx, &mut st, Vec::new());
+        assert!(text::take_drawn().iter().any(|d| d.text == words));
     }
 
     #[test]
@@ -1927,6 +1973,7 @@ mod tests {
             skipped: 0,
             not_yet,
             cut_short: false,
+            counted_in: None,
         };
         let mut st = PageState::default();
         st.custom.run = Run::Done(Report {
@@ -2112,6 +2159,7 @@ mod tests {
             skipped: 0,
             not_yet: false,
             cut_short: false,
+            counted_in: None,
         };
         let ctx = egui::Context::default();
         let mut st = PageState::default();
