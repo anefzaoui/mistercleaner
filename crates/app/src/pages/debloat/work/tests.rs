@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use mcl_changes::SysError;
 use mcl_changes::fake::{FakeSystem, Op};
 use mcl_debloat::apps::{Additions, Linux, Package, Place, Program, Signed, group};
 
@@ -57,12 +58,16 @@ impl Env {
         self.tmp.path().join("changes")
     }
 
-    fn by(&self) -> ByEngine<impl Fn() -> FakeSystem> {
-        let fake = self.fake.clone();
+    fn by(
+        &self,
+    ) -> ByEngine<impl Fn() -> FakeSystem, impl Fn() -> Result<Own<FakeSystem>, door::Failure>>
+    {
+        let (fake, on) = (self.fake.clone(), self.fake.clone());
+        let place = self.tmp.path().to_owned();
         ByEngine {
             system: move || fake.clone(),
+            engine: move || Ok(door::try_there(Act::RemoveApps, &place, on.clone())?.0),
             dir: self.dir(),
-            own: Vec::new(),
         }
     }
 
@@ -80,23 +85,6 @@ impl Env {
 fn states(by: &mut impl Remover) -> Vec<PastState> {
     let past = by.look().expect("the journal");
     past.iter().map(|p| p.state).collect()
-}
-
-#[test]
-fn removing_is_open_for_people_or_in_a_build_for_trying_in_a_test_machine() {
-    let both = [false, true];
-    for (open, trying) in both.into_iter().flat_map(|o| both.map(|t| (o, t))) {
-        for (machine, raised) in both.into_iter().flat_map(|m| both.map(|r| (m, r))) {
-            let closed = closed_for(open, trying, machine, raised);
-            let may = (open || trying && machine) && !raised;
-            assert_eq!(closed.is_none(), may, "{open} {trying} {machine} {raised}");
-        }
-    }
-    // A version people get says so, whatever the machine is.
-    assert_eq!(closed_for(false, false, true, false), Some(Closed::NotYet));
-    assert_eq!(closed_for(false, true, false, false), Some(Closed::NotHere));
-    assert_eq!(closed_for(false, true, true, true), Some(Closed::Raised));
-    assert_eq!(closed_for(true, false, false, true), Some(Closed::Raised));
 }
 
 /// Windows never answered, and the app is still there: it ends as "not removed", in the list too.
@@ -137,19 +125,17 @@ fn an_app_windows_never_answered_for_is_said_to_be_there_in_the_end() {
     assert_eq!(list.summary(), "Just now: 1 not removed.");
 }
 
-/// The second lock, under the page's own.
+/// What the door says is said on the page: nothing is removed, and why.
 #[test]
-fn a_closed_page_leads_to_no_engine() {
-    let never: Make = Arc::new(|| panic!("the engine was asked for"));
-    let make = locked(|| Some(Closed::NotYet), never);
-    assert_eq!(make().err(), Some(Failure::Closed(Closed::NotYet)));
-    let open = locked(|| None, Arc::new(|| Err(Failure::InUse)));
-    assert_eq!(open().err(), Some(Failure::InUse));
-    // This program's own way in has it too. (In a test machine it may be open: then nothing is
-    // asked for here.)
-    if let Some(why) = closed() {
-        assert_eq!(this_pc()().err(), Some(Failure::Closed(why)));
+fn a_door_that_stays_shut_is_told_as_it_is() {
+    let refused = |why| Failure::from(door::Failure::Refused(why));
+    for why in [Closed::NotYet, Closed::NotHere, Closed::Raised] {
+        assert_eq!(refused(Refused::Closed(why)), Failure::Closed(why));
     }
+    assert_eq!(refused(Refused::Busy), Failure::InUse);
+    assert!(matches!(refused(Refused::NotAllowed), Failure::Other(_)));
+    // No test gets to the real engine, in a test machine neither.
+    assert!(matches!(this_pc()().err(), Some(Failure::Closed(_))));
 }
 
 #[test]

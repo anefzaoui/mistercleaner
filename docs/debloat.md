@@ -50,8 +50,8 @@ A search covers all 13 pages, and a filter shows what applies to this PC. There 
 ### Removing apps
 
 Not open yet: in every version people get the button is off and the rows have no boxes. It works in a
-debug or `dev` build inside a virtual machine, until it has been measured there what goes with an
-app (`closed` in `crates/app/src/pages/debloat/work.rs`).
+debug or `dev` build with `MCL_APP_REMOVAL=1` inside a virtual machine, until it has been measured
+there what goes with an app (`closed` in `crates/app/src/own_changes/door.rs`).
 
 - Tick apps, then **Remove...**. Several ticked at once (Space, the menu, a group) takes only apps
   Windows says came from the Microsoft Store; any other is ticked by itself. There is no box for all.

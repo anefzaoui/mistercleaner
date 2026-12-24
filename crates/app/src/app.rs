@@ -296,6 +296,8 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.prefs.finish();
+        // A change at work is finished or stopped cleanly; what is cut is settled at the next start.
+        crate::own_changes::finish(std::time::Duration::from_secs(5));
     }
 }
 

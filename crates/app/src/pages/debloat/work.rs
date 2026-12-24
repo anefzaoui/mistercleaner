@@ -2,60 +2,30 @@
 //! would happen to the apps the person ticked, their removal, and putting one back.
 //!
 //! - Every order runs on a thread of its own ([`Worker`]), one at a time; the window never waits.
-//! - The engine is open only while an order runs, so other pages can use the same journal.
+//! - The engine is open only while an order runs, so other pages can use the same journal. It is
+//!   opened by the one door ([`crate::own_changes::door`]), which lets through store apps only.
 //! - An app is removed only as the question showed it: each is read again, and one that is another
 //!   version by now, gone, or comes back in another way than was said is left alone.
-//! - **Not in a release yet**: while [`crate::abilities::REMOVE_APPS`] is `false`, [`closed`] opens
-//!   this only in a debug or `dev` build that runs in a test machine. It is asked on the page and again right before the engine is opened.
+//! - **Not in a release yet**: while [`crate::abilities::REMOVE_APPS`] is `false`, the door opens
+//!   this only in a debug or `dev` build that was asked for it in a test machine. It is asked for the
+//!   page's button and again by the door itself.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use mcl_changes::{
-    Action, Back, BatchKind, Change, Config, End, Engine, EngineError, ErrorKind, JournalError,
-    Left, PackageId, PackageInfo, PackageKind, Refusal, Side, State, Status, SysError, System,
-    UndoError, UndoOptions,
+    Action, Back, BatchKind, Change, End, ErrorKind, Exclusions, Left, PackageId, PackageInfo,
+    PackageKind, Refusal, RunProgress, State, Status, System, UndoError, UndoOptions,
 };
 use mcl_debloat::apps::App;
 
-/// Why the page removes nothing here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Closed {
-    /// A version people get: not open yet.
-    NotYet,
-    /// A build for trying it, and this is no test machine.
-    NotHere,
-    /// Mister Cleaner runs as administrator: it doesn't use the account's own journal then.
-    Raised,
-}
+pub use crate::own_changes::Closed;
+use crate::own_changes::door::{self, Act, Own, Refused};
 
-/// Whether removing is closed, and why. `open`: it is there for people; else only in a build for
-/// `trying` it, in a test `machine`. Never `raised` above the account's other programs.
-fn closed_for(open: bool, trying: bool, machine: bool, raised: bool) -> Option<Closed> {
-    match (open, trying, machine) {
-        (false, false, _) => Some(Closed::NotYet),
-        (false, true, false) => Some(Closed::NotHere),
-        _ => raised.then_some(Closed::Raised),
-    }
-}
-
-/// [`closed_for`] this program on this computer.
-#[cfg(windows)]
+/// Why the page removes nothing here; none when it can.
 pub fn closed() -> Option<Closed> {
-    let open = crate::abilities::REMOVE_APPS;
-    let trying = cfg!(any(debug_assertions, feature = "dev"));
-    if !open && !trying {
-        return closed_for(false, false, false, true);
-    }
-    let raised = crate::win32::changes::Win32System::new().raised();
-    let machine = crate::win32::in_a_virtual_machine();
-    closed_for(open, trying, machine, raised.unwrap_or(true))
-}
-
-#[cfg(not(windows))]
-pub fn closed() -> Option<Closed> {
-    closed_for(false, false, false, true)
+    door::closed(Act::RemoveApps)
 }
 
 /// Why an order wasn't carried out. Nothing was changed by it.
@@ -73,14 +43,19 @@ pub enum Failure {
     Other(String),
 }
 
-impl From<EngineError> for Failure {
-    fn from(e: EngineError) -> Failure {
-        match e {
-            EngineError::Raised => Failure::Closed(Closed::Raised),
-            EngineError::InUse(_) | EngineError::Journal(JournalError::Busy) => Failure::InUse,
-            EngineError::Journal(JournalError::Corrupt { .. }) => Failure::Damaged,
-            EngineError::Insecure(_) => Failure::Insecure,
-            e => Failure::Other(e.to_string()),
+impl From<door::Failure> for Failure {
+    fn from(why: door::Failure) -> Failure {
+        match why {
+            door::Failure::Refused(Refused::Closed(why)) => Failure::Closed(why),
+            // Another page of this Mister Cleaner has it.
+            door::Failure::Refused(Refused::Busy) | door::Failure::InUse => Failure::InUse,
+            door::Failure::Refused(why) => {
+                Failure::Other(format!("Mister Cleaner refused it ({why:?})"))
+            }
+            door::Failure::Raised => Failure::Closed(Closed::Raised),
+            door::Failure::Damaged(_) => Failure::Damaged,
+            door::Failure::Insecure(_) => Failure::Insecure,
+            door::Failure::Other(why) => Failure::Other(why),
         }
     }
 }
@@ -221,28 +196,18 @@ pub trait Remover {
     fn put_back(&mut self, at: At) -> Result<(), NotBack>;
 }
 
-/// The change engine as a [`Remover`]. `system` gives the Windows it works on, new for each order.
-pub struct ByEngine<F> {
+/// The change engine as a [`Remover`]. `system` gives the Windows it works on, new for each look.
+pub struct ByEngine<F, O> {
     pub system: F,
+    /// Opens the engine, for one order.
+    pub engine: O,
     /// The folder of the person's own journal.
     pub dir: PathBuf,
-    /// Mister Cleaner's own places.
-    pub own: Vec<PathBuf>,
 }
 
-impl<S: System, F: Fn() -> S> ByEngine<F> {
-    fn open(&self) -> Result<Engine<S>, Failure> {
-        let config = Config {
-            side: Side::Person {
-                places: Vec::new(),
-                personal: Vec::new(),
-            },
-            dir: self.dir.clone(),
-            protected_paths: self.own.clone(),
-            protected_keys: Vec::new(),
-        };
-        let (engine, _) = Engine::open((self.system)(), config)?;
-        Ok(engine)
+impl<S: System, F: Fn() -> S, O: Fn() -> Result<Own<S>, door::Failure>> ByEngine<F, O> {
+    fn open(&self) -> Result<Own<S>, Failure> {
+        Ok((self.engine)()?)
     }
 
     /// Why an app isn't as the engine or the question had it: "updated" only when this very version is
@@ -324,7 +289,7 @@ pub fn family(app: &App) -> String {
 /// The batch's title, for the list of changes.
 const TITLE: &str = "Apps removed";
 
-impl<S: System, F: Fn() -> S> Remover for ByEngine<F> {
+impl<S: System, F: Fn() -> S, O: Fn() -> Result<Own<S>, door::Failure>> Remover for ByEngine<F, O> {
     fn look(&mut self) -> Result<Vec<Past>, Failure> {
         // Opening makes the journal's folder: a look alone doesn't.
         match self.dir.try_exists() {
@@ -375,7 +340,9 @@ impl<S: System, F: Fn() -> S> Remover for ByEngine<F> {
         let changes = apps.iter().map(|a| Change::RemovePackage {
             package: package(a),
         });
-        let preview = engine.preview(TITLE, changes.collect());
+        let preview = engine
+            .preview(TITLE, changes.collect(), Exclusions::default())
+            .map_err(door::Failure::from)?;
         let asked = apps.iter().zip(preview.items()).map(|(app, item)| {
             let goes = match (&item.action, &item.old) {
                 _ if app.removable().is_err() => Err(Stay::Needed),
@@ -410,7 +377,8 @@ impl<S: System, F: Fn() -> S> Remover for ByEngine<F> {
                 package: package(&agreed[*n].app),
             });
             let preview = engine
-                .preview(TITLE, changes.collect())
+                .preview(TITLE, changes.collect(), Exclusions::default())
+                .map_err(door::Failure::from)?
                 .made_by(BatchKind::Uninstall);
             let before = going.len();
             let mut items = preview.items().iter();
@@ -433,10 +401,10 @@ impl<S: System, F: Fn() -> S> Remover for ByEngine<F> {
             return Ok(fates);
         }
         let before = engine.batches().map(|b| b.id).max().unwrap_or(0);
-        let report = match engine.run(&preview, &mut |_: &SysError| false) {
+        let report = match engine.run(&preview, &RunProgress::new()) {
             Ok(report) => report,
             Err(e) => {
-                tracing::warn!("Debloat: the removal of apps ended early: {e}");
+                tracing::warn!("Debloat: the removal of apps ended early: {e:?}");
                 // Something may have gone before the journal failed.
                 drop(engine);
                 let found = self.after_error(agreed, &going, before);
@@ -492,36 +460,23 @@ impl<S: System, F: Fn() -> S> Remover for ByEngine<F> {
 /// Makes the one who carries out an order, on the order's own thread.
 pub type Make = Arc<dyn Fn() -> Result<Box<dyn Remover>, Failure> + Send + Sync>;
 
-/// `make`, asked for only while removing isn't `closed`.
-fn locked(closed: fn() -> Option<Closed>, make: Make) -> Make {
-    Arc::new(move || match closed() {
-        Some(why) => Err(Failure::Closed(why)),
-        None => make(),
-    })
-}
-
-/// The change engine on this account's own journal. Asked here too whether it is closed: no way past
-/// the page leads to the engine.
-#[cfg(windows)]
+/// The change engine on this account's own journal, by the one door: closed there as on the page.
+#[cfg(all(windows, not(test)))]
 pub fn this_pc() -> Make {
-    let engine: Make = Arc::new(|| {
+    Arc::new(|| {
         let told = |e: mcl_cleaners::NotProtected| Failure::Other(e.to_string());
         Ok(Box::new(ByEngine {
             system: crate::win32::changes::Win32System::new,
+            engine: || Ok(door::here(Act::RemoveApps)?.0),
             dir: crate::own_places::person_changes_dir().map_err(told)?,
-            own: crate::own_places::own_places()
-                .map_err(told)?
-                .paths()
-                .to_vec(),
         }))
-    });
-    locked(closed, engine)
+    })
 }
 
-#[cfg(not(windows))]
+/// Only Windows has these apps, and no test works on the real ones.
+#[cfg(not(all(windows, not(test))))]
 pub fn this_pc() -> Make {
-    let none: Make = Arc::new(|| Err(Failure::Closed(Closed::NotYet)));
-    locked(closed, none)
+    Arc::new(|| Err(Failure::Closed(closed().unwrap_or(Closed::NotYet))))
 }
 
 pub enum Order {
