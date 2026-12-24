@@ -124,7 +124,6 @@ kernel32.dll	AcquireSRWLockShared	6.0	docs: sdk-api-src/content/synchapi/nf-sync
 kernel32.dll	AddVectoredExceptionHandler	5.1	docs: sdk-api-src/content/errhandlingapi/nf-errhandlingapi-addvectoredexceptionhandler.md (Windows XP [desktop apps only])
 kernel32.dll	CancelIo	5.1	docs: sdk-api-src/content/ioapiset/nf-ioapiset-cancelio.md (Windows XP [desktop apps | UWP apps])
 kernel32.dll	CancelIoEx	6.0	docs: sdk-api-src/content/ioapiset/nf-ioapiset-cancelioex.md (Windows Vista [desktop apps | UWP apps])
-kernel32.dll	CancelSynchronousIo	6.0	docs: sdk-api-src/content/ioapiset/nf-ioapiset-cancelsynchronousio.md (Windows Vista [desktop apps only])
 kernel32.dll	CloseHandle	5.0	docs: sdk-api-src/content/handleapi/nf-handleapi-closehandle.md (Windows 2000 Professional [desktop apps | UWP apps])
 kernel32.dll	CompareStringOrdinal	6.0	docs: sdk-api-src/content/stringapiset/nf-stringapiset-comparestringordinal.md (Windows Vista [desktop apps | UWP apps])
 kernel32.dll	CompareStringW	5.0	docs: sdk-api-src/content/stringapiset/nf-stringapiset-comparestringw.md (Windows 2000 Professional [desktop apps only])
@@ -355,7 +354,6 @@ ntdll.dll	*	3.1	NT's native API, every Windows NT
 ntdll.dll	NtCancelIoFileEx	6.0	NT's native API, CancelIoEx's (Windows Vista). Rust's std for the win7 targets imports it (tested on Windows 7 by the target's maintainer: doc.rust-lang.org/nightly/rustc/platform-support/win7-windows-msvc.html); tokio's mio too
 ntdll.dll	NtCreateFile	5.0	docs: sdk-api winternl/nf-winternl-ntcreatefile.md (no version; NT's native API). Rust's std for the win7 targets imports it (tested on Windows 7 by the target's maintainer: doc.rust-lang.org/nightly/rustc/platform-support/win7-windows-msvc.html)
 ntdll.dll	NtCreateNamedPipeFile	5.0	NT's native API (anonymous pipes). Rust's std for the win7 targets imports it (tested on Windows 7 by the target's maintainer: doc.rust-lang.org/nightly/rustc/platform-support/win7-windows-msvc.html)
-ntdll.dll	NtDeleteFile	5.1	docs: windows-driver-docs-ddi/wdk-ddi-src/content/ntifs/nf-ntifs-zwdeletefile.md (Windows XP; NtDeleteFile in user mode, NT's native API). Only the tests call it
 ntdll.dll	NtDeleteKey	5.0	docs: windows-driver-docs-ddi/wdk-ddi-src/content/wdm/nf-wdm-zwdeletekey.md (no version; NtDeleteKey in user mode, NT's native API). The change engine's tests call it on Windows 7 SP1 (github.com/anefzaoui/mistercleaner/pull/120)
 ntdll.dll	NtDeviceIoControlFile	5.0	docs: sdk-api-src/content/winternl/nf-winternl-ntdeviceiocontrolfile.md (Windows 2000 Professional [desktop apps only])
 ntdll.dll	NtEnumerateValueKey	5.0	docs: windows-driver-docs-ddi/wdk-ddi-src/content/wdm/nf-wdm-zwenumeratevaluekey.md (no version; NtEnumerateValueKey in user mode, NT's native API). The change engine's tests call it on Windows 7 SP1 (github.com/anefzaoui/mistercleaner/pull/120)
