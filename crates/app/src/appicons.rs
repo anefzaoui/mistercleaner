@@ -182,7 +182,7 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
         "Bundled(kind): the system has no icon of the program's own",
     ),
     (
-        "System Info's drive letters",
+        "drive letters (System Info, Drive Wiper)",
         "the shell's stock icon for the kind of drive: a drive's own icon comes from its \
          folder, whose autorun.inf may point anywhere, and the shell is never asked for a \
          folder's icon",
@@ -228,11 +228,6 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
         "Debloat's apps without a picture in their package",
         "Bundled(kind): some hidden parts of Windows (dialogs, first-run pages) name a logo that \
          isn't in their folder, or is an empty picture, so there is none to read",
-    ),
-    (
-        "Drive Wiper's drives",
-        "the shell's stock icon for the kind of drive, for the reason of System Info's drive \
-         letters",
     ),
 ];
 

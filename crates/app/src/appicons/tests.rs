@@ -751,7 +751,7 @@ fn the_generic_icons_uses_only_shrink() {
         places,
         [
             "a program found by a registry key alone, with no file to read",
-            "System Info's drive letters",
+            "drive letters (System Info, Drive Wiper)",
             "System Info's processor",
             "System Info's memory modules",
             "System Info's built-in devices Windows lists no device for",
@@ -759,7 +759,6 @@ fn the_generic_icons_uses_only_shrink() {
             "System Info's antivirus without a program file",
             "a startup entry with no icon to read",
             "Debloat's apps without a picture in their package",
-            "Drive Wiper's drives",
         ],
         "the generic icon uses changed: {GENERIC_USES:#?}"
     );
