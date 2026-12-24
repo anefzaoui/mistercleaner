@@ -108,6 +108,7 @@ fn to_item(file: &'static str, e: &Entry, problems: &mut Vec<String>) -> Option<
         unread: true,
         warning: None,
         min_age: None,
+        only_dead_shortcuts: false,
         close_first: Vec::new(),
         default_on: false,
         windows: WindowsRange::default(),

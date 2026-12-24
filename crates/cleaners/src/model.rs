@@ -30,6 +30,9 @@ pub struct Item {
     pub warning: Option<String>,
     /// Only files and folders nobody made or changed for this long.
     pub min_age: Option<Duration>,
+    /// Of its files, only shortcuts that surely lead nowhere ([`crate::shortcut`]). Asked again
+    /// before anything is cleaned ([`crate::Analysis::plan`]).
+    pub only_dead_shortcuts: bool,
     /// Ticked by default, where its kind allows it ([`Item::starts_ticked`]). Every vendored
     /// definition is off by default; the Custom Clean page's own defaults ([`crate::page`])
     /// decide what starts ticked.

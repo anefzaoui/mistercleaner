@@ -126,6 +126,7 @@ pub fn parse(source: Source, file: &'static str, text: &str) -> Result<Parsed, S
             unread: true,
             warning,
             min_age: None,
+            only_dead_shortcuts: false,
             close_first: close_first.clone(),
             default_on: false,
             windows: WindowsRange::default(),

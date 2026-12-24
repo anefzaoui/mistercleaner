@@ -15,7 +15,7 @@
 //!   sentence the page says, and the word of our own code ([`crate::page::OWN_CODE`]), then the set
 //!   of its definitions;
 //! - a definition: `D`, the text for its least age in seconds, the set of its rules, the set of
-//!   what it leaves alone; or `?` and its id's text when there is none by that id;
+//!   what it leaves alone, and `S` when it takes only shortcuts that lead nowhere; or `?` and its id's text when there is none by that id;
 //! - a rule for files: `F`, the texts for the folder and for how its patterns are read
 //!   (`cleanerml`, `winapp2`), the set of the names' texts, then texts: `recurse` or none; the
 //!   folders that go too (`matching`, `subfolders`, `self`) or none; `file` or `folder` or none;
@@ -125,6 +125,8 @@ fn definition(item: &Item) -> String {
         maybe(age.as_deref()),
         set(item.rules.iter().map(rule)),
         set(item.excludes.iter().map(exclude)),
+        // Nothing otherwise: the marks from before it stay the same.
+        if item.only_dead_shortcuts { "S" } else { "" }.to_owned(),
     ]
     .concat()
 }
