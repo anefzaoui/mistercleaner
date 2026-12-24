@@ -206,7 +206,9 @@ Phase E, the classic cleaner's features done properly:
     - ✅ The entries read exactly as Windows has them, by its own rule for letter case, for the switch to come; the right folder on Windows 7 ([#223](https://github.com/anefzaoui/mistercleaner/issues/223))
   - 📋 The Scheduled Tasks, Context Menu and Windows Services tabs
   - 📋 Switching an entry on or off and deleting it, through the change engine with an exact undo; saving the list to a file
-- 📋 Browser Plugins ([#23](https://github.com/anefzaoui/mistercleaner/issues/23))
+- 🔄 Browser Plugins ([#23](https://github.com/anefzaoui/mistercleaner/issues/23))
+  - ✅ A tab for each browser that lists its extensions for every profile, only reading: Chromium browsers, Firefox and its relatives, Internet Explorer on Windows 7 to 8.1; a button opens the browser for its own page
+  - 📋 Switching Internet Explorer's add-ons, with an exact undo; saving the list to a file; icons that are drawings (SVG)
 - 📋 Software Updater (winget) ([#24](https://github.com/anefzaoui/mistercleaner/issues/24))
 - 📋 System Restore ([#25](https://github.com/anefzaoui/mistercleaner/issues/25))
 - 📋 Disk Analyzer ([#26](https://github.com/anefzaoui/mistercleaner/issues/26))
