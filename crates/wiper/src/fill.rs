@@ -7,13 +7,17 @@ use crate::{Disk, Fault, Note, Notes, tidy};
 pub const BLOCK: u64 = 4 << 20;
 /// The longest file: FAT32 takes no 4 GB, and room is given back a file at a time.
 pub const FILE: u64 = 1 << 30;
+/// What is written before it is waited for until it is on the drive itself. Short: nobody hears a
+/// stop or looks at the room meanwhile.
+pub const FLUSH: u64 = 64 << 20;
 
-/// The two sizes; smaller ones for a made-up drive.
+/// The sizes; smaller ones for a made-up drive.
 #[derive(Clone, Copy, Debug)]
 pub struct Sizes {
     pub block: u64,
-    /// A whole number of blocks.
+    /// A whole number of blocks, both.
     pub file: u64,
+    pub flush: u64,
 }
 
 impl Default for Sizes {
@@ -21,6 +25,7 @@ impl Default for Sizes {
         Sizes {
             block: BLOCK,
             file: FILE,
+            flush: FLUSH,
         }
     }
 }
@@ -70,7 +75,8 @@ pub enum End {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Report {
     pub end: End,
-    /// The bytes that were written over at least once.
+    /// The bytes that were written over at least once, on the drive itself: what was still in
+    /// Windows' memory when it ended isn't counted.
     pub reached: u64,
     /// The bytes written over as often as asked.
     pub finished: u64,
@@ -137,6 +143,11 @@ struct Files<'a> {
     data: Filler,
     /// Each file's length: file 1 first.
     lens: Vec<u64>,
+    /// Bytes written the first time, wherever they are.
+    written: u64,
+    /// Of the last file, the bytes that may not be on the drive itself yet.
+    waiting: u64,
+    /// The bytes that got there ([`Report::reached`]).
     reached: u64,
 }
 
@@ -149,22 +160,33 @@ impl Files<'_> {
             while free < self.work.reserve && !self.lens.is_empty() {
                 self.disk.remove(self.lens.len() as u32)?;
                 self.lens.pop();
+                // What of it wasn't on the drive yet may never have got there.
+                self.waiting = 0;
                 free = self.disk.free()?;
             }
         }
         Ok(free)
     }
 
+    /// Waits until the last file is on the drive itself; only then does it count.
+    fn settle(&mut self) -> Result<(), Fault> {
+        if self.waiting > 0 {
+            self.disk.flush(self.lens.len() as u32)?;
+            self.reached += std::mem::take(&mut self.waiting);
+        }
+        Ok(())
+    }
+
     /// The first time: new files until only the reserve is left, `most` bytes at most. The limit
     /// ends it also on a drive whose free room doesn't get less.
     fn fill(&mut self, most: u64, told: &mut dyn FnMut(Step) -> Go) -> Result<(), Halt> {
-        let Sizes { block, file } = self.work.sizes;
+        let Sizes { block, file, flush } = self.work.sizes;
         let times = self.work.times;
-        while self.reached + block <= most {
+        while self.written + block <= most {
             let step = Step {
                 time: 1,
                 times,
-                done: self.reached,
+                done: self.written,
                 all: most.saturating_mul(times.into()),
             };
             if told(step) == Go::Stop {
@@ -174,9 +196,7 @@ impl Files<'_> {
                 break;
             }
             if self.lens.last().is_none_or(|len| len + block > file) {
-                if !self.lens.is_empty() {
-                    self.disk.flush(self.lens.len() as u32)?;
-                }
+                self.settle()?;
                 match self.disk.create(self.lens.len() as u32 + 1) {
                     Err(Fault::Full) => break,
                     other => other?,
@@ -193,22 +213,23 @@ impl Files<'_> {
                 other => other?,
             }
             *len += block;
-            self.reached += block;
+            self.written += block;
+            self.waiting += block;
+            if self.waiting >= flush {
+                self.settle()?;
+            }
         }
-        if !self.lens.is_empty() {
-            self.disk.flush(self.lens.len() as u32)?;
-        }
-        Ok(())
+        Ok(self.settle()?)
     }
 
     /// Writes over every file once more. Each time is on the drive itself before the next begins:
     /// left in Windows' memory, only the last would ever get there.
     fn again(&mut self, time: u32, told: &mut dyn FnMut(Step) -> Go) -> Result<(), Halt> {
-        let block = self.work.sizes.block;
+        let Sizes { block, flush, .. } = self.work.sizes;
         let mut here = 0;
         let mut i = 0;
         while i < self.lens.len() {
-            let mut at = 0;
+            let (mut at, mut waiting) = (0, 0);
             while self.lens.get(i).is_some_and(|len| at < *len) {
                 let once: u64 = self.lens.iter().sum();
                 let step = Step {
@@ -227,8 +248,13 @@ impl Files<'_> {
                 self.disk.write(i as u32 + 1, at, self.data.next_block())?;
                 at += block;
                 here += block;
+                waiting += block;
+                if waiting >= flush {
+                    self.disk.flush(i as u32 + 1)?;
+                    waiting = 0;
+                }
             }
-            if i < self.lens.len() {
+            if waiting > 0 && i < self.lens.len() {
                 self.disk.flush(i as u32 + 1)?;
             }
             i += 1;
@@ -281,6 +307,8 @@ pub fn wipe(
         work,
         data: Filler::new(work.seed, block),
         lens: Vec::new(),
+        written: 0,
+        waiting: 0,
         reached: 0,
     };
     let mut ended = files.fill(most, told);
