@@ -21,7 +21,8 @@ pub const SWITCH_STARTUP: bool = false;
 pub const UNINSTALL: bool = false;
 
 /// After an uninstall: taking out what the program left (`tools/uninstalled.rs`). No page has a button
-/// for it.
+/// for it. Before it is switched on: an administrator's step has to work on the registry and folders of
+/// the account that asked, not on those of the administrator who said yes.
 pub const REMOVE_LEFTOVERS: bool = false;
 const _: () = assert!(!REMOVE_LEFTOVERS, "no page offers it yet");
 
