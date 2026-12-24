@@ -135,6 +135,8 @@ pub enum Kind {
     Office,
     Developer,
     SystemTool,
+    /// A part of Windows that is no program (a feature, a capability).
+    Component,
     /// Any other program: the generic icon.
     #[default]
     App,
@@ -142,7 +144,7 @@ pub enum Kind {
 
 impl Kind {
     #[cfg(test)]
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 9] = [
         Kind::Browser,
         Kind::GameLauncher,
         Kind::Archiver,
@@ -150,6 +152,7 @@ impl Kind {
         Kind::Office,
         Kind::Developer,
         Kind::SystemTool,
+        Kind::Component,
         Kind::App,
     ];
 
@@ -164,6 +167,7 @@ impl Kind {
             Kind::Office => &k::OFFICE,
             Kind::Developer => &k::DEVELOPER,
             Kind::SystemTool => &k::SYSTEM,
+            Kind::Component => &k::COMPONENT,
             Kind::App => &k::APP,
         }
     }
@@ -214,11 +218,6 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
         "System Info's antivirus without a program file",
         "the shell's shield: Security Center names each product's program, but an old or \
          broken product may name none, or a file that isn't there, leaving no icon to read",
-    ),
-    (
-        "Debloat's Windows components without a program of their own, or whose file isn't there",
-        "the shell's printer for the printing parts, else our drawing for a system tool: Windows \
-         gives its features and capabilities no icon, and most of them are no program",
     ),
     (
         "a startup entry with no icon to read",
