@@ -387,6 +387,7 @@ impl Counts {
             Some(NOT_DELETED | HALF_DELETED | DELETED | REWRITING | REWRITTEN | VALUES_DONE) => {
                 (none, values)
             }
+            Some(super::sets::ASKED | super::sets::BETWEEN) => (none, 0),
             Some(other) => panic!("{other} isn't a stop"),
             None => return,
         };
@@ -487,6 +488,16 @@ fn a_cut_at_each_stop_is_counted_and_all_comes_back() {
             "keys: 19 Applied, 0 Partial, 18 NotApplied, 0 Undone, 0 NotUndone, 3 Unknown, 3 put back",
         ),
         ("values", VALUES_DONE, "values as changed: 20, as before: 0"),
+        (
+            "sets",
+            super::sets::ASKED,
+            "of the set asked about, away: 0",
+        ),
+        (
+            "sets",
+            super::sets::BETWEEN,
+            "of the set under way, away: 1",
+        ),
         (
             "freed",
             HALF_GONE,

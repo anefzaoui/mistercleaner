@@ -11,8 +11,9 @@
 //! (the same, waiting only where a key is removed in part; the check then writes into three keys, as their
 //! program would, before the engine opens), `values` (values alone are set and removed, and the loop
 //! waits once the journal says "done"; neither the loop nor a removed key puts them on the disk),
-//! `values-unflushed` (the same with an engine whose flushes do nothing: its check has to fail) or `freed`
-//! (each clean is deleted for good while another one stands: `power/freed.rs`). After each undo of `keys` it
+//! `values-unflushed` (the same with an engine whose flushes do nothing: its check has to fail), `freed`
+//! (each clean is deleted for good while another one stands: `power/freed.rs`) or `sets` (the files go in
+//! sets of three, whose caller takes its time: `power/sets.rs`). After each undo of `keys` it
 //! rests for some seconds: a cut then asks whether what the journal calls undone was on the disk.
 //! Windows writes its registry to the disk whenever it likes. In every odd round of `keys` the loop does
 //! it itself, between the cleaning and the undo, so that this moment is certain and not left to chance.
@@ -41,6 +42,7 @@ use super::super::{Entry, Probe, rules, snapshot};
 use super::elevated;
 
 mod freed;
+mod sets;
 mod stops;
 
 use stops::{Counts, Stops};
@@ -344,6 +346,7 @@ fn vm_works_until_the_power_goes() {
         false => stops,
     };
     let halfway = kind == "removal" || kind == "written";
+    let in_sets = kind == "sets";
     system.unflushed = kind == "values-unflushed";
     if halfway {
         system.half = Some(stops.half_import());
@@ -352,6 +355,9 @@ fn vm_works_until_the_power_goes() {
     system.hook = Some(Box::new(move |what, path| {
         if halfway {
             stops.before(what, path, &mut steps);
+        }
+        if in_sets {
+            sets::before(what, path, &mut steps);
         }
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         say(&mut steps, &format!("  {what} {name}"));
@@ -364,7 +370,7 @@ fn vm_works_until_the_power_goes() {
         root: root.clone(),
     };
     let changes: Vec<Change> = match kind.as_str() {
-        "files" => (0..FILES).map(clean).collect(),
+        "files" | "sets" => (0..FILES).map(clean).collect(),
         "emptied" => (0..20)
             .map(|i| Change::Truncate {
                 path: file(FILES - 1 - i),
@@ -392,7 +398,11 @@ fn vm_works_until_the_power_goes() {
     for round in 1.. {
         say(&mut log, &format!("round {round}: clean"));
         let preview = engine.preview("Test", changes.clone());
-        let report = engine.run(&preview, &mut yes).expect("batch runs");
+        let report = match in_sets {
+            true => engine.run(&sets::together(preview), &mut sets::Slow),
+            false => engine.run(&preview, &mut yes),
+        };
+        let report = report.expect("batch runs");
         // The machine's virus scanner may have one open for a moment: it stays, whole.
         assert_eq!(
             report.done.len() + report.left.len(),
@@ -484,6 +494,9 @@ fn vm_nothing_is_lost_after_the_power_went() {
     );
     if kind.as_deref() == Ok("freed") {
         return freed::check(&steps);
+    }
+    if kind.as_deref() == Ok("sets") {
+        sets::check(steps.lines().last());
     }
     let holding = config().dir.join(HOLDING);
     let held = contents_below(&holding);
