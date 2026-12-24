@@ -689,3 +689,29 @@ source = [
 path = '\Microsoft\Windows\Autochk\Proxy'
 on = "disabled"
 off = "enabled"
+
+[[tweak]]
+id = "disk-diagnostic-task"
+name = "Turn off the disk diagnostic data task"
+does = "The task that sends general data about your disks to Microsoft no longer runs."
+loses = "Nothing you would notice; Windows still warns about a failing disk by another task."
+page = "privacy"
+group = "Diagnostic data"
+words = ["telemetry"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, proof = "to check: undocumented; on which Windows the task is there and on" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.task]]
+path = '\Microsoft\Windows\DiskDiagnostic\Microsoft-Windows-DiskDiagnosticDataCollector'
+on = "disabled"
+off = "enabled"
