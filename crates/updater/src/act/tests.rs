@@ -349,6 +349,7 @@ fn the_question_names_every_program_and_that_there_is_no_way_back() {
     assert_eq!(says[1], "Program C: a version not known to 3");
     assert!(says[2].starts_with("An update can't be undone"));
     assert!(says.iter().any(|s| s.contains("restart")));
+    assert!(says.iter().any(|s| s.contains("install other programs")));
     let (title, says, button) = Plan::new(&rows[..1]).question();
     assert_eq!((&title[..], &button[..]), ("Update Program A?", "Update"));
     assert!(!says.iter().any(|s| s.contains("one after the other")));

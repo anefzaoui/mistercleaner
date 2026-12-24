@@ -60,6 +60,7 @@ impl Plan {
              ones do."
                 .into(),
         );
+        says.push("winget may install other programs too, when an update needs them.".into());
         if self.wanted.len() > 1 {
             says.push(
                 "They go one after the other. When one fails, the others still go on. Stop works \
