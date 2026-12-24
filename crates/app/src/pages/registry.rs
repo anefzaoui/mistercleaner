@@ -592,6 +592,11 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut State) {
     } else {
         issues(ui, p, st);
     }
+    // After the lists: the checks take the keys when the page opens.
+    if first && demo::asked_for().as_deref() == Some("focus") {
+        ui.memory_mut(|m| m.request_focus(table::all_id(issues_id())));
+        list::show_focus_marks(ui.ctx());
+    }
 
     let scan = Rect::from_min_max(
         pos2(p.x(330.0), p.bottom(582.0)),
@@ -711,11 +716,6 @@ fn issues(ui: &mut Ui, p: Place, st: &mut State) {
     let mut own = std::mem::take(&mut st.issues);
     let out = table::show(ui, &issues, st, &mut own);
     st.issues = own;
-    // After the lists: the checks take the keys when the page opens.
-    if first && demo::asked_for().as_deref() == Some("focus") {
-        ui.memory_mut(|m| m.request_focus(table::all_id(issues_id())));
-        list::show_focus_marks(ui.ctx());
-    }
     if st.issues.all_clicked {
         if ids.is_empty() {
             st.all = !st.all;
