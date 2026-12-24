@@ -38,6 +38,7 @@ pub enum Stands {
 pub struct Reading<R, D> {
     news: Receiver<Option<News<R, D>>>,
     last: Instant,
+    limit: Duration,
 }
 
 /// One of the threads there are, until it ends, by a panic too.
@@ -91,7 +92,17 @@ impl<R: Send + 'static, D: Send + 'static> Reading<R, D> {
             })
             .map_err(|e| tracing::error!("Tools: no thread for the reading: {e}"))
             .ok()?;
-        Some(Reading { news, last: now })
+        Some(Reading {
+            news,
+            last: now,
+            limit: LIMIT,
+        })
+    }
+
+    /// The same, waiting `limit` for each piece of news: for questions Windows itself takes
+    /// longer to give up on.
+    pub fn waiting(self, limit: Duration) -> Reading<R, D> {
+        Reading { limit, ..self }
     }
 
     /// The news since the last look, at `now`, and how the reading stands.
@@ -108,10 +119,10 @@ impl<R: Send + 'static, D: Send + 'static> Reading<R, D> {
                 Err(TryRecvError::Empty) => break,
             }
         }
-        if now.saturating_duration_since(self.last) >= LIMIT {
+        if now.saturating_duration_since(self.last) >= self.limit {
             tracing::warn!(
                 "Tools: no answer in {} s, going on without it",
-                LIMIT.as_secs()
+                self.limit.as_secs()
             );
             return (out, Stands::Late);
         }
@@ -163,6 +174,21 @@ mod tests {
         let now = Instant::now();
         let mut r = R::start(&T, now, |_| panic!("made up"), || {}).unwrap();
         assert_eq!(all(&mut r, now), (vec![], Stands::Failed));
+    }
+
+    #[test]
+    fn a_reading_waits_as_long_as_it_is_given() {
+        static T: AtomicUsize = AtomicUsize::new(0);
+        let now = Instant::now();
+        let (go, wait) = channel::<()>();
+        let work = move |_: &dyn Fn(News<Vec<u8>, char>) -> bool| {
+            let _ = wait.recv();
+        };
+        let r = R::start(&T, now, work, || {}).unwrap();
+        let mut r = r.waiting(LIMIT * 4);
+        assert_eq!(r.look(now + LIMIT * 3).1, Stands::Reading);
+        assert_eq!(r.look(now + LIMIT * 4).1, Stands::Late);
+        drop(go);
     }
 
     /// A reader that never answers: late after the limit, with what it told before; and no
