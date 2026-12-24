@@ -334,3 +334,31 @@ kind = "dword"
 on = 1
 off = "not there"
 also-off = [0]
+
+[[tweak]]
+id = "performance-index-on-battery-off"
+name = "Pause search indexing on battery"
+does = "Windows adds no new files to its search index while the PC runs on battery."
+loses = "New and changed files show up in search only after you plug the PC in."
+page = "performance"
+group = "Background work"
+words = ["Windows Search", "indexer", "PreventIndexOnBattery"]
+level = "safe"
+after = "restart"
+admin = true
+settings = "ms-settings:search"
+windows = [
+    { from = 7601, proof = "to check: Windows' policy file has it, but no page of Microsoft's was found" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-7/dd744697(v=ws.10)", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\Windows Search'
+name = "PreventIndexOnBattery"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
