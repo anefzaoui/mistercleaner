@@ -718,6 +718,10 @@ fn paragraphs(st: &State, running: Option<&Now>) -> Vec<(String, Style)> {
     if let Some(left) = work::still_there() {
         all.push((left, UI_BOLD));
     }
+    if !st.items.is_empty() && matches!(st.stands, Some(Stands::Late | Stands::Failed)) {
+        let some = "Not every drive answered, so one may be missing here. Press F5 to try again.";
+        all.push((some.into(), UI_BOLD));
+    }
     if let (Some(job), Some(now)) = (&st.job, running) {
         all.push((progress(&job.plan, now), UI_BOLD));
         return all;

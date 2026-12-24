@@ -91,6 +91,7 @@ fn each_state_says_what_it_is() {
         ("none", "No drive was found."),
         ("reading", "Reading this PC's drives…"),
         ("late", "Local disk (C:)"),
+        ("late", "Not every drive answered, so one may be missing here."),
         (
             "failed",
             "The drives couldn't be read. Press F5 to try again.",
