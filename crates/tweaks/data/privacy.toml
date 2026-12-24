@@ -2616,3 +2616,30 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "settings-agent"
+name = "Turn off the AI search in Settings"
+does = "The search in Settings no longer uses a language model to understand questions."
+loses = "You have to search for the setting's own name."
+page = "ai"
+group = "AI parts of Windows"
+words = ["agent", "Copilot+"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 26100, proof = "to check: Microsoft's page names only Insider Preview builds, and Enterprise and Education" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disablesettingsagent", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
+name = "DisableSettingsAgent"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
