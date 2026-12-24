@@ -167,11 +167,10 @@ impl State {
         self.look(ui.ctx());
     }
 
-    /// Reads the list as opening the page does, for Health Check (#29), unless it is being read.
+    /// Reads the list anew, for Health Check (#29). A reading still held may have been started
+    /// long ago (a check that was cancelled): nobody listens to it any more.
     pub(in crate::pages) fn read_now(&mut self, ctx: &egui::Context) {
-        if self.reading.is_none() {
-            self.start(ctx);
-        }
+        self.start(ctx);
     }
 
     /// Takes in what the running reading has told; whether it goes on.
@@ -214,19 +213,24 @@ impl State {
             off: count(Some(false)),
             unknown: count(None),
             unread: (self.unread.iter().chain(&self.cut).map(|p| p.to_string())).collect(),
+            account: self.account.clone(),
         })
     }
 
-    /// The table of the entries in `area`, `own` its state there: this page's, or Health Check's.
+    /// The table of the entries in `area`, `own` its state there: this page's, or Health Check's,
+    /// which says `instead` in place of the rows where its check has no list.
     pub(in crate::pages) fn show_table(
         &self,
         ui: &mut Ui,
-        id: Id,
-        area: Rect,
+        (id, area): (Id, Rect),
         take_keys: bool,
+        instead: Option<&str>,
         own: &mut table::State,
     ) {
-        let ids: Vec<usize> = self.items.iter().map(|i| i.id).collect();
+        let ids: Vec<usize> = match instead {
+            Some(_) => Vec::new(),
+            None => self.items.iter().map(|i| i.id).collect(),
+        };
         let table = Table {
             id,
             label: "Startup programs",
@@ -236,7 +240,7 @@ impl State {
             cols: &COLS,
             ids: &ids,
             levels: &[],
-            message: self.message(),
+            message: instead.or(self.message()),
             menu: &[Command::Copy],
             take_keys,
             dev: "startup",
@@ -246,6 +250,7 @@ impl State {
 
     fn start(&mut self, ctx: &egui::Context) {
         self.fresh = false;
+        self.reading = None;
         if let Some(made_up) = demo::asked_for() {
             self.made_up(&made_up);
             return;
@@ -526,7 +531,7 @@ pub fn startup(ui: &mut Ui, r: Rect, st: &mut State) {
     if st.tab == 0 {
         // The table borrows the page's rows while it has its own state.
         let mut own = std::mem::take(&mut st.table);
-        st.show_table(ui, id, area, picked, &mut own);
+        st.show_table(ui, (id, area), picked, None, &mut own);
         st.table = own;
     } else {
         let at = area.min + vec2(12.0, 10.0);
