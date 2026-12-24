@@ -21,7 +21,8 @@ use serde_json::Value;
 use crate::paths::Wrong;
 use crate::{Kept, List, sqlite};
 
-/// A site, as the list has it: lower case, without a dot before it.
+/// A site, as the list has it and as browsers write it: lower case, without a dot before or after it,
+/// other letters than a to z in the form names on the internet have (`xn--bcher-kva.example`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Site(String);
 
@@ -37,15 +38,18 @@ impl Site {
             false => host.split(':').next().unwrap_or(host),
         };
         let host = host.strip_prefix("*.").unwrap_or(host);
-        let host = host.trim_start_matches('.').to_lowercase();
+        let host = host.trim_start_matches('.');
         if host.is_empty() {
             return Err(Wrong::Empty);
         }
-        let fits = host.len() <= 253
+        let host = as_browsers(host).ok_or(Wrong::NotASite)?;
+        let fits = !host.is_empty()
+            && host.len() <= 253
             && !host.contains("..")
-            && host
-                .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '.' | '_' | '[' | ']' | ':'));
+            && !host.ends_with('.')
+            && host.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '[' | ']' | ':')
+            });
         match fits {
             true => Ok(Site(host)),
             false => Err(Wrong::NotASite),
@@ -55,6 +59,23 @@ impl Site {
     pub fn name(&self) -> &str {
         &self.0
     }
+
+    /// The name as a person reads it, in its own letters.
+    pub fn shown(&self) -> String {
+        match idna::domain_to_unicode(&self.0) {
+            (shown, Ok(())) => shown,
+            _ => self.0.clone(),
+        }
+    }
+}
+
+/// `host` as browsers write it: see [`Site`]. None when no site can have the name.
+fn as_browsers(host: &str) -> Option<String> {
+    let host = host.strip_suffix('.').unwrap_or(host);
+    if host.starts_with('[') {
+        return Some(host.to_ascii_lowercase());
+    }
+    idna::domain_to_ascii(host).ok()
 }
 
 impl Kept for Site {
@@ -101,11 +122,14 @@ impl Keep {
         if self.sites.is_empty() {
             return false;
         }
-        let host = host.trim().to_lowercase();
+        let host = host.trim();
         let (name, wide) = match host.strip_prefix('.') {
             Some(rest) => (rest, true),
-            None => (host.as_str(), false),
+            None => (host, false),
         };
+        // A name no site can have is compared as it is.
+        let name = as_browsers(name).unwrap_or_else(|| name.to_lowercase());
+        let name = name.as_str();
         let below = |site: &str, top: &str| {
             site.strip_suffix(top)
                 .is_some_and(|start| start.is_empty() || start.ends_with('.'))

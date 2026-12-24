@@ -2375,6 +2375,7 @@ dependencies = [
 name = "mcl-lists"
 version = "0.1.0-pre.1"
 dependencies = [
+ "idna",
  "mcl-cleaners",
  "serde_json",
  "tempfile",
