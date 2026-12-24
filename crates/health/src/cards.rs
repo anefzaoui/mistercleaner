@@ -327,6 +327,27 @@ mod tests {
         );
     }
 
+    /// Not looked at never reads as fine: neither with every item unticked, nor with some of them,
+    /// nor where there was nothing safe to look at.
+    #[test]
+    fn what_wasnt_looked_at_never_reads_as_nothing_to_clean() {
+        for topic in [Topic::Privacy, Topic::Space] {
+            for (items, unticked) in [(0, 3), (0, 0), (2, 1)] {
+                let f = Files {
+                    items,
+                    unticked,
+                    ..Files::default()
+                };
+                let c = files(topic, &Ok(f), size);
+                assert_ne!(c.counts, "files to clean", "{topic:?} {items} {unticked}");
+                assert_eq!(c.number == "?", items == 0, "{topic:?} {items} {unticked}");
+                // Items that were unticked are there: "none was found" would be untrue.
+                let none = c.looked.contains("found");
+                assert_eq!(none, items == 0 && unticked == 0, "{}", c.looked);
+            }
+        }
+    }
+
     #[test]
     fn registry_entries_alone_are_counted_as_such() {
         let c = found(Files {
