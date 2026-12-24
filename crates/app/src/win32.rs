@@ -6012,6 +6012,16 @@ pub mod icon {
         real.starts_with(root).then(|| std::fs::File::from(h))
     }
 
+    /// The file at `path`, opened to have its icon read, others free to change, rename or remove it
+    /// meanwhile; none for a file kept online only, which reading would download.
+    pub fn open_here(path: &Path) -> Option<std::fs::File> {
+        use std::os::windows::fs::MetadataExt;
+        let file = std::fs::File::open(path).ok()?;
+        let md = file.metadata().ok()?;
+        let away = md.file_attributes() & super::programs::AWAY != 0;
+        (md.is_file() && !away).then_some(file)
+    }
+
     /// Whether the entry open as `h` is a plain file: not a link (a junction, symbolic link or
     /// mount point) nor a folder.
     fn plain_file(h: &std::os::windows::io::OwnedHandle) -> bool {
@@ -6717,6 +6727,19 @@ pub mod icon {
         .find_map(|(root, view)| reg_text(root, view, &key, None))
     }
 
+    /// Where the icon of files that end in `.ending` is, as the computer's own settings have it
+    /// (`%SystemRoot%\system32\imageres.dll,-102`). The account's settings aren't asked: any
+    /// program of its could have written them.
+    pub fn type_icon(ending: &str) -> Option<String> {
+        const CLASSES: &str = r"SOFTWARE\Classes";
+        let text = |key: &str| reg_text(HKEY_LOCAL_MACHINE, 0, &format!(r"{CLASSES}\{key}"), None);
+        let own = format!(".{ending}");
+        text(&own)
+            .filter(|class| class.len() <= 255 && !class.contains('\\'))
+            .and_then(|class| text(&format!(r"{class}\DefaultIcon")))
+            .or_else(|| text(&format!(r"{own}\DefaultIcon")))
+    }
+
     /// The icon facts of one installed program's Uninstall entry.
     #[derive(Clone, Debug, Default, PartialEq)]
     pub struct UninstallIcon {
@@ -7157,6 +7180,62 @@ pub mod icon {
             assert_eq!(Stock::Warning.siid(), SIID_WARNING);
             assert_eq!(Stock::Users.siid(), SIID_USERS);
             assert_eq!(Stock::Settings.siid(), SIID_SETTINGS);
+        }
+
+        /// Our reader and Windows' own agree on a program's icons, pixel for pixel, at the sizes
+        /// it holds, by place and by number, in 32-bit and 64-bit programs.
+        #[test]
+        fn our_reader_and_windows_agree() {
+            use mcl_iconfile::made_up::{bitmap, program};
+            let tmp = tempfile::tempdir().unwrap();
+            let picture = |side: u32, tint: u8| {
+                bitmap(side, 32, &|x, y| {
+                    let a = if x + y < side / 2 { 0 } else { 255 };
+                    [(x * 7) as u8, (y * 5) as u8, tint, a]
+                })
+            };
+            let icon = |tint| vec![picture(16, tint), picture(32, tint), picture(48, tint)];
+            for wide in [false, true] {
+                let path = tmp.path().join(format!("boat-{wide}.exe"));
+                let bytes = program(&[(7, icon(40)), (300, icon(200))], wide);
+                std::fs::write(&path, bytes).unwrap();
+                for index in [0, 1, -7, -300] {
+                    for px in [16, 32, 48] {
+                        let theirs = from_file(&path, index, px).expect("Windows reads it");
+                        let mut file = open_here(&path).unwrap();
+                        let ours = mcl_iconfile::icon(&mut file, index, px).unwrap();
+                        assert_eq!((ours.w, ours.h), (theirs.w, theirs.h));
+                        // Nothing shows of a see-through pixel, whatever its colour.
+                        let seen = |p: &Pixels| -> Vec<[u8; 4]> {
+                            let all = p.rgba.as_chunks::<4>().0.iter();
+                            all.map(|c| if c[3] == 0 { [0; 4] } else { *c }).collect()
+                        };
+                        assert!(seen(&ours) == seen(&theirs), "{index} at {px} px, {wide}");
+                    }
+                }
+            }
+        }
+
+        /// Reading a file that is kept online only would download it.
+        #[test]
+        fn a_file_kept_online_is_not_opened_for_its_icon() {
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_OFFLINE, SetFileAttributesW,
+            };
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("boat.exe");
+            std::fs::write(&path, b"MZ").unwrap();
+            assert!(open_here(&path).is_some());
+            assert!(open_here(tmp.path()).is_none(), "a folder");
+            let p = wide(path.as_os_str());
+            for (attributes, opens) in [
+                (FILE_ATTRIBUTE_OFFLINE, false),
+                (FILE_ATTRIBUTE_NORMAL, true),
+            ] {
+                // SAFETY: a NUL-terminated path of the test's own file.
+                assert_ne!(unsafe { SetFileAttributesW(p.as_ptr(), attributes) }, 0);
+                assert_eq!(open_here(&path).is_some(), opens);
+            }
         }
 
         #[test]
