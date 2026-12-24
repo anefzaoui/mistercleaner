@@ -73,22 +73,32 @@ answers as they came; `crates/app/src/win32/startup_tabs.rs` asks Windows.
 
 - **Enabled:** a task's own switch; a service that isn't "Disabled"; a menu command without
   `LegacyDisable`; a menu handler whose class isn't on Windows' list of blocked ones and wasn't
-  spoiled by another tool. "Unknown" when Windows doesn't let it be read.
+  spoiled by another tool. "Unknown" when Windows doesn't let it be read. A menu entry that the
+  account and the computer both have is one row, as Windows makes one of it: each value is the
+  account's, else the computer's, so a `LegacyDisable` in either switches it off.
 - **File:** what the entry starts first, and how many more. For a class it is the class's library, in
   the 64-bit view, else in the 32-bit one (then only 32-bit programs show the entry); for a
-  .NET class the class's own file; for a service in `svchost` the service's library.
+  .NET class the class's own file; for a service in `svchost` the service's library. A class key that
+  Windows refuses is told as "its class couldn't be read", and later places aren't taken for it.
 - **Windows' own** is hidden only when everything known says so. A task: it stands below
   `\Microsoft\Windows\`, and every file it starts names Microsoft and is in the Windows folder. A menu
   entry: its file names Microsoft and is in the Windows folder. A service: its file names Microsoft. A
   file that is missing or can't be read, or a program that only does what it is told (`cmd`,
-  `powershell`, `rundll32`, `svchost` without a library...), is never Windows' own. The company is
-  what the file says of itself, not a check of its signature.
+  `powershell`, `rundll32`, `dotnet`, `srvany`, .NET's and the script components' loaders, `svchost`
+  without a library...), is never Windows' own. Nor is an entry whose arguments, task data or
+  service parameters name a file outside the Windows folder, or couldn't be read. A bare name or a
+  path without its drive isn't recognised there. The company is what the file says of itself, not a
+  check of its signature.
 - While files are being looked at, an entry that may be Windows' own waits; the others show at once.
+- **A slow PC:** a reading that gets no answer in ten seconds is left behind. The next one looks first
+  at the entries whose files aren't known yet, and at the one that was in the way after those.
 - **Names in resources** are loaded from the file as data, only from this PC's drives. When that
   fails, the entry goes by its key, and says so. No handler's code is loaded: a handler goes by the
   name it is registered with.
 - **Said, not left out:** a damaged task ("damaged, couldn't be read"), a task or a service Windows
-  doesn't let be read, folders and places that were refused, a service marked for deletion. Without
+  doesn't let be read, folders and places that were refused, a service marked for deletion, and what
+  Windows refused to say of a service (its library, its parameters, that mark, a late or a triggered
+  start): never taken for a "no". Without
   an administrator's rights Windows leaves out the tasks the account may not see; the page says that too.
 - **No impact figure:** Windows has none that is documented for these entries, so none is shown.
 - **Not listed:** drivers; the copies Windows makes of one service for each account; menu commands
