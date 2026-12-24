@@ -92,10 +92,16 @@ pub fn target(id: &str) -> Option<(Section, Option<String>)> {
     Some((section, page.map(str::to_owned)))
 }
 
+/// The page of Tools that asks this PC's drives when it is shown (#28), as a whole section does
+/// that [asks devices](Section::asks_devices).
+const ASKS_DRIVES: &str = "wiper";
+
 /// [`target`] for the section saved in the settings, whoever wrote it there: none when it
-/// [asks devices](Section::asks_devices).
+/// [asks devices](Section::asks_devices), and Tools' first page in place of [`ASKS_DRIVES`].
 pub fn reopened(id: &str) -> Option<(Section, Option<String>)> {
-    target(id).filter(|(s, _)| !s.asks_devices())
+    let (s, page) = target(id).filter(|(s, _)| !s.asks_devices())?;
+    let asks = |p: &String| s == Section::Tools && p == ASKS_DRIVES;
+    Some((s, page.filter(|p| !asks(p))))
 }
 
 /// A sub-page of a section: its command-line id and label.
@@ -180,6 +186,12 @@ mod tests {
                 assert_eq!(reopened(&id).is_some(), wanted, "{id}");
             }
         }
+        // One page of a section that doesn't: the section opens on its first page.
+        assert_eq!(reopened("tools/wiper"), Some((Section::Tools, None)));
+        assert_eq!(
+            reopened("tools/startup"),
+            Some((Section::Tools, Some("startup".into())))
+        );
         assert_eq!(reopened("sysinfo/storage"), None);
         assert_eq!(reopened("sysinfo/nothing"), None);
     }
