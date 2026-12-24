@@ -637,6 +637,9 @@ mod tests {
             kbs: vec!["5031234".into()],
             ..update("kb")
         };
+        let mut replaced = installed(driver("d"));
+        let d = replaced.driver.as_mut().unwrap();
+        d.devices[0].provider = Some("Someone Else".into());
         let unused = Update {
             driver: Some(Default::default()),
             ..installed(driver("d"))
@@ -661,6 +664,7 @@ mod tests {
             (Act::RollBack, installed(driver("d")), true),
             (Act::RollBack, driver("d"), false),
             (Act::RollBack, unused, false),
+            (Act::RollBack, replaced, false),
             (Act::RollBack, installed(update("a")), false),
         ] {
             let plan = Plan::new(act, std::slice::from_ref(&u));

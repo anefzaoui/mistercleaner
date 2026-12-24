@@ -22,7 +22,13 @@ pub fn driver(title: &str) -> Update {
                 instance: r"PCI\VEN_0000&DEV_0001\1".into(),
                 name: "Example Network Adapter".into(),
                 version: Some("1.0.0.1".into()),
+                matched: Some(r"PCI\VEN_0000&DEV_0001".into()),
+                provider: Some("Example Devices".into()),
+                date: Some("2026-03-14".into()),
             }],
+            provider: Some("Example Devices".into()),
+            hardware_id: Some(r"pci\ven_0000&dev_0001".into()),
+            date: Some("2026-03-14".into()),
             ..Driver::default()
         }),
         ..update(title)

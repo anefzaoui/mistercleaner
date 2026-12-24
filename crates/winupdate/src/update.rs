@@ -430,6 +430,64 @@ mod tests {
         }
     }
 
+    /// A device whose id matches may run another driver now; only the one it runs is its driver.
+    #[test]
+    fn a_device_runs_a_driver_only_when_everything_known_agrees() {
+        let u = crate::made_up::driver("Example - Net - 1.0.0.1");
+        let device = u.driver.as_ref().unwrap().devices[0].clone();
+        assert!(u.runs_on(&device));
+        let others = [
+            Device {
+                version: Some("2.0.0.0".into()),
+                ..device.clone()
+            },
+            Device {
+                version: None,
+                ..device.clone()
+            },
+            Device {
+                provider: Some("Someone Else".into()),
+                ..device.clone()
+            },
+            Device {
+                provider: None,
+                ..device.clone()
+            },
+            Device {
+                date: Some("2026-05-01".into()),
+                ..device.clone()
+            },
+            Device {
+                date: None,
+                ..device.clone()
+            },
+        ];
+        for other in &others {
+            assert!(!u.runs_on(other), "{other:?}");
+        }
+        // Without a version in the title, the id Windows matched the driver by has to agree.
+        let u = crate::made_up::driver("Example - Net");
+        assert!(u.runs_on(&device));
+        let other = Device {
+            matched: Some("PCI\\OTHER".into()),
+            ..device
+        };
+        assert!(!u.runs_on(&other));
+    }
+
+    /// An extension or a component has a version of its own, not the one of the device's driver.
+    #[test]
+    fn what_adds_to_a_driver_isnt_compared_with_it() {
+        for class in ["Extension", "SoftwareComponent", "software component"] {
+            let mut u = crate::made_up::driver("Example - Extension - 1.0.0.1");
+            let driver = u.driver.as_mut().unwrap();
+            driver.class = Some(class.into());
+            assert_eq!(driver.installed_version(), None, "{class}");
+            let device = driver.devices[0].clone();
+            assert!(!u.runs_on(&device), "{class}");
+        }
+    }
+
     #[test]
     fn only_a_page_of_microsofts_is_opened() {
         let page = |s: &str| Update {
