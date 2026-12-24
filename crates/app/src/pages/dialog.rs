@@ -504,6 +504,8 @@ mod tests {
             };
             assert_eq!(click(one, 1.1, 1.15), None, "{part}: at once");
             assert_eq!(click(one, 1.4, 1.7), None, "{part}: held past its time");
+            // The frame the box asks for itself, without which the buttons stay covered.
+            step(&ctx, one, 1.75, None);
             assert_eq!(click(one, 2.0, 2.05), Some(does), "{part}: later");
             // It asks something else now.
             let two = "Turn off Another?";
