@@ -637,15 +637,44 @@ fn an_app_gone_before_its_key_ends_the_watch_without_a_report() {
 }
 
 /// An app that went before it ever connected (its pipe closed, and no connection came within the
-/// grace): the monitor leaves, with no report.
+/// grace) leaves its report: one that closes normally ends its monitor instead. Not when it had said
+/// that Windows ends the session.
 #[test]
-fn an_app_gone_before_it_connected_ends_the_watch_without_a_report() {
+fn an_app_gone_before_it_connected_is_reported() {
+    for (ending, reported) in [(false, true), (true, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let m = args(dir.path());
+        let (watch, app_end, ..) = listening(&m, None, Duration::from_millis(50));
+        if ending {
+            app_end.send(crate::protocol::pipe::ENDING).unwrap();
+        }
+        drop(app_end);
+        let outcome = watch.join().unwrap();
+        let made = matches!(outcome, Outcome::Exited(_));
+        assert_eq!(made, reported, "{ending}: {outcome:?}");
+        assert_eq!(reports(&m.data).len(), usize::from(reported));
+    }
+}
+
+/// The same for one that went before the monitor listened: there is no one left to tell the port.
+#[test]
+fn an_app_gone_before_the_monitor_listened_is_reported() {
     let dir = tempfile::tempdir().unwrap();
     let m = args(dir.path());
-    let (watch, app_end, ..) = listening(&m, None, Duration::from_millis(50));
-    drop(app_end);
-    assert!(matches!(watch.join().unwrap(), Outcome::Closed));
-    assert!(reports(&m.data).is_empty());
+    let key = loopback::new_key().unwrap();
+    let (said, out) = std::sync::mpsc::channel();
+    drop(out);
+    let outcome = watch_with(
+        &m,
+        holding(None),
+        FILES,
+        std::io::Cursor::new(loopback::key_line(&key).into_bytes()),
+        Out(said),
+        Duration::from_millis(50),
+        Session::default,
+    );
+    assert!(matches!(outcome, Outcome::Exited(_)), "{outcome:?}");
+    assert_eq!(reports(&m.data).len(), 1);
 }
 
 /// What the watch comes to when `events` came in this order, and the reports it left. The monitor
@@ -670,42 +699,44 @@ fn after(events: impl IntoIterator<Item = Event>) -> (Outcome, usize) {
     (outcome, left)
 }
 
-/// An app that ended right after it connected leaves its report, though the monitor never read a
-/// word from it: what it sent can be lost with it. The monitor says the versions in its place, and
-/// nothing it can't know.
+/// An app that ended before it connected, or right after, leaves its report, though the monitor never
+/// read a word from it: what it sent can be lost with it. The monitor says the versions in its place,
+/// and nothing it can't know.
 #[test]
-fn an_app_gone_right_after_it_connected_is_reported() {
-    let (outcome, left) = after([Event::Unheard, Event::ParentGone]);
-    let Outcome::Exited(made) = outcome else {
-        panic!("its end wasn't reported: {outcome:?}");
-    };
-    assert_eq!((made.kind, left), (Kind::Exit, 1));
-    for says in [
-        "Description: Mister Cleaner closed unexpectedly",
-        "Mister Cleaner: 0.1.0",
-        "System: Windows 7",
+fn an_app_gone_before_a_word_from_it_is_reported() {
+    for events in [
+        vec![Event::ParentGone],
+        vec![Event::Unheard, Event::ParentGone],
     ] {
-        assert!(made.text.contains(says), "{says}: {}", made.text);
-    }
-    for unknown in ["Theme:", "Running for:"] {
-        assert!(!made.text.contains(unknown), "{unknown} {}", made.text);
+        let came = format!("{events:?}");
+        let (outcome, left) = after(events);
+        let Outcome::Exited(made) = outcome else {
+            panic!("{came}: its end wasn't reported: {outcome:?}");
+        };
+        assert_eq!((made.kind, left), (Kind::Exit, 1), "{came}");
+        for says in [
+            "Description: Mister Cleaner closed unexpectedly",
+            "Mister Cleaner: 0.1.0",
+            "System: Windows 7",
+        ] {
+            assert!(made.text.contains(says), "{came}, {says}: {}", made.text);
+        }
+        for unknown in ["Theme:", "Running for:"] {
+            assert!(!made.text.contains(unknown), "{unknown} {}", made.text);
+        }
     }
 }
 
-/// An app gone with no connection leaves no report, nor does one whose first try went unheard and
-/// whose next connection closed normally.
+/// An app whose first try went unheard and whose next connection closed normally leaves no report.
 #[test]
-fn an_app_that_never_connected_or_closed_normally_after_a_lost_try_is_not_reported() {
+fn an_app_that_closed_normally_after_a_lost_try_is_not_reported() {
     let closed = Event::Gone {
         clean: true,
         notes: Notes::default(),
     };
-    for events in [vec![Event::ParentGone], vec![Event::Unheard, closed]] {
-        let came = format!("{events:?}");
-        let (outcome, left) = after(events);
-        assert!(matches!(outcome, Outcome::Closed), "{came}: {outcome:?}");
-        assert_eq!(left, 0, "{came}");
-    }
+    let (outcome, left) = after([Event::Unheard, closed]);
+    assert!(matches!(outcome, Outcome::Closed), "{outcome:?}");
+    assert_eq!(left, 0);
 }
 
 /// The pipe's end is an end of file, or an error other than an interruption.

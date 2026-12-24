@@ -459,6 +459,30 @@ fn an_exit_without_the_clean_mark_is_reported() {
     assert!(t.contains("crashy leaves without its clean mark"), "{t}");
 }
 
+/// A crash in the app's first moments, before its monitor listens, has no one to write its dump. It
+/// still leaves a report: the monitor's own, with the log's last lines (#176).
+#[test]
+fn a_crash_before_the_monitor_listens_is_reported() {
+    let r = run(
+        "early-crash",
+        How {
+            late: Some(Duration::from_millis(3000)),
+            ..Default::default()
+        },
+    );
+    assert_eq!(r.files.len(), 1, "{:?}", r.files);
+    assert!(r.files[0].ends_with("-exit.txt"), "{:?}", r.files);
+    let t = &r.text;
+    assert!(
+        t.contains("Description: Mister Cleaner closed unexpectedly"),
+        "{t}"
+    );
+    assert!(
+        t.contains("crashy crashes before its monitor is there"),
+        "{t}"
+    );
+}
+
 /// Every account's folder is hidden in a report: this account's home as `~`, another account's
 /// name as `<user>`. crashy runs as an account whose home is a folder of its own (every variable
 /// the report reads homes from points there), and its panic quotes a path in that home and one

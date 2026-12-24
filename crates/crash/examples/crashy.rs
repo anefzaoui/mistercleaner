@@ -82,6 +82,13 @@ mod windows {
             ..Default::default()
         });
         let handler = Arc::new(attach(reporter.clone()));
+        // Its first moments: no one is connected yet when its monitor is late.
+        if mode == "early-crash" {
+            assert!(!reporter.connected(), "the monitor was there already");
+            tracing::info!(target: APP, "crashy crashes before its monitor is there");
+            logs::flush(Duration::from_secs(2));
+            crashy_crashes_here();
+        }
         // The monitor answers on a thread of its own once the first half second has passed: a
         // crash before then has no one to dump it, as in the app. The tests are about the
         // reports, so they wait for the connection first (a slow CI runner can take seconds to
