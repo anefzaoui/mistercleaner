@@ -389,6 +389,69 @@ mod tests {
         );
     }
 
+    /// As Windows' own list was measured on Windows 7, 10 and 11: an entry that says it is of Windows'
+    /// installer (1, no other number) is listed when the installer knows the product, wherever it
+    /// keeps it, with a command or without. Else it is what an uninstalled program left.
+    #[test]
+    fn a_product_windows_installer_doesnt_know_is_left_out() {
+        const CODE: &str = "{12345678-9ABC-DEF0-1234-56789ABCDEF0}";
+        const KEPT: &str = "87654321CBA90FED21436587A9CBED0F";
+        const COMMAND: &str = r"MsiExec.exe /X{12345678-9ABC-DEF0-1234-56789ABCDEF0}";
+        let computers = r"Software\Classes\Installer\Products";
+        let accounts = r"Software\Microsoft\Installer\Products";
+        let managed = r"Software\Microsoft\Windows\CurrentVersion\Installer\Managed";
+        let managed = format!(r"{managed}\S-1-5-21-1\Installer\Products");
+        let of = |hive, key: &str, installer: Option<u32>, command: &str| {
+            let by = [("DisplayName", "Writer"), ("UninstallString", command)];
+            let pc = with(FakePc::new(), hive, key, &by);
+            let path = format!(r"{UNINSTALL}\{key}");
+            match installer {
+                Some(n) => pc.value(hive, &path, "WindowsInstaller", Data::Number(n)),
+                None => pc,
+            }
+        };
+        let listed = |pc: &FakePc| names(pc) == ["Writer"];
+        for hive in [Hive::Machine, Hive::Machine32, Hive::Account] {
+            for command in [COMMAND, "", r"C:\u.exe"] {
+                for key in [CODE, "Writer"] {
+                    let pc = of(hive, key, Some(1), command);
+                    assert!(names(&pc).is_empty(), "unknown: {hive:?} {key} {command}");
+                }
+                let other = format!(r"{computers}\{}", KEPT.replace('8', "9"));
+                let pc = of(hive, CODE, Some(1), command);
+                let pc = pc.text(Hive::Machine, &other, "ProductName", "Other");
+                assert!(
+                    names(&pc).is_empty(),
+                    "another is known: {hive:?} {command}"
+                );
+                for (at, place) in [
+                    (Hive::Machine, computers),
+                    (Hive::Account, accounts),
+                    (Hive::Machine, &managed),
+                ] {
+                    let product = format!(r"{place}\{KEPT}");
+                    let pc = of(hive, CODE, Some(1), command);
+                    let pc = pc.text(at, &product, "ProductName", "Writer");
+                    assert!(listed(&pc), "known in {place}: {hive:?} {command}");
+                }
+                // What can't be read doesn't say that the product is gone.
+                let pc = of(hive, CODE, Some(1), command);
+                let pc = pc.refuse(Hive::Account, &format!(r"{accounts}\{KEPT}"));
+                assert!(listed(&pc), "can't be read: {hive:?} {command}");
+            }
+            for installer in [None, Some(0), Some(2)] {
+                for (key, command) in [
+                    (CODE, COMMAND),
+                    (CODE, r"C:\u.exe"),
+                    ("Writer", r"C:\u.exe"),
+                ] {
+                    let pc = of(hive, key, installer, command);
+                    assert!(listed(&pc), "{installer:?}: {hive:?} {key} {command}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_place_is_read_and_a_double_is_listed_once() {
         let same = [("DisplayName", "Twice"), ("DisplayVersion", "1.0")];
