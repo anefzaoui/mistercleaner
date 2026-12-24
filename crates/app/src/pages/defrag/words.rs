@@ -1,6 +1,6 @@
 //! What the page says, in one place.
 
-use mcl_defrag::{Drive, Kind, No, Progress, State, Stay, Still, Stop};
+use mcl_defrag::{Drive, Kind, No, Plan, Progress, State, Stay, Still, Stop};
 
 use super::drives::{Done, Why};
 use crate::pages::custom::{count_text, size_text};
@@ -143,35 +143,53 @@ pub fn fate(done: &Done, file: usize) -> &'static str {
     }
 }
 
-/// The two lines on the plan.
+/// The two lines on the plan. They count what the table under them lists: every file in pieces, the
+/// ones that stay where they are too.
 pub fn plan(done: &Done) -> [String; 2] {
     let f = &done.analysis.figures;
+    let listed = &done.analysis.fragmented;
     let unread = match f.unread {
         0 => String::new(),
         n => format!(" Not read: {}.", files(n)),
     };
-    let found = match f.fragmented_files {
-        0 => format!("None of {} is in pieces.{unread}", files(f.files)),
+    let all = files(f.files + f.still);
+    let found = match listed.len() as u64 {
+        0 => format!("None of {all} is in pieces.{unread}"),
         n => format!(
-            "{} of {} {} in pieces, {} pieces in all.{unread}",
+            "{} of {all} {} in pieces, {} pieces in all.{unread}",
             count_text(n),
-            files(f.files),
             if n == 1 { "is" } else { "are" },
-            count_text(f.fragments),
+            count_text(listed.iter().map(|f| f.fragments as u64).sum()),
         ),
     };
     let plan = match &done.plan {
         Err(why) => no(*why).to_owned(),
-        Ok(_) if f.fragmented_files == 0 => "There is nothing to defragment.".into(),
+        Ok(_) if listed.is_empty() => "There is nothing to defragment.".into(),
         Ok(p) => {
-            let no_room = p.stay.iter().filter(|s| s.1 == Stay::NoRoom).count() as u64;
-            let size = size_text(p.clusters * done.analysis.cluster);
-            let mut s = format!(
-                "A defragmentation would put {} in one piece and move {size}.",
-                files(p.moves.len() as u64),
-            );
+            let mut s = if p.moves.is_empty() {
+                "A defragmentation would move nothing.".to_owned()
+            } else {
+                format!(
+                    "A defragmentation would put {} in one piece and move {}.",
+                    files(p.moves.len() as u64),
+                    size_text(p.clusters * done.analysis.cluster),
+                )
+            };
+            let no_room = p.stay.iter().filter(|s| s.1 == Stay::NoRoom).count();
             if no_room > 0 {
-                s += &format!(" No free space is large enough for {}.", files(no_room));
+                s += &format!(
+                    " No free space is large enough for {}.",
+                    files(no_room as u64)
+                );
+            }
+            if p.stay.len() > no_room {
+                let n = (p.stay.len() - no_room) as u64;
+                s += &format!(
+                    " {} {}: {}.",
+                    files(n),
+                    if n == 1 { "stays" } else { "stay" },
+                    held(p)
+                );
             }
             if p.low_space {
                 s += " Under 15 % is free.";
@@ -180,4 +198,18 @@ pub fn plan(done: &Done) -> [String; 2] {
         }
     };
     [found, plan]
+}
+
+/// What holds the files that stay, each reason once: "Windows' page file, restore points".
+fn held(plan: &Plan) -> String {
+    let mut all: Vec<&str> = Vec::new();
+    for (_, why) in &plan.stay {
+        if let Stay::Still(why) = why {
+            let why = still(*why).trim_start_matches("Stays: ");
+            if !all.contains(&why) {
+                all.push(why);
+            }
+        }
+    }
+    all.join(", ")
 }

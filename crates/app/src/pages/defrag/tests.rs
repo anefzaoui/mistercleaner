@@ -18,7 +18,8 @@ impl Page {
     /// The page on drive `name` of the made-up ones, its list there already.
     fn on(name: &str) -> Page {
         let mut st = State::default();
-        st.drives.set(made_up::drives().iter().map(|m| m.drive.clone()).collect());
+        st.drives
+            .set(made_up::drives().iter().map(|m| m.drive.clone()).collect());
         st.news();
         let i = st.drives.list.iter().position(|d| d.name == name).unwrap();
         st.chosen = i;
@@ -92,11 +93,17 @@ impl Page {
 }
 
 fn has(drawn: &[String], want: &str) {
-    assert!(drawn.iter().any(|d| d.contains(want)), "{want:?} in {drawn:?}");
+    assert!(
+        drawn.iter().any(|d| d.contains(want)),
+        "{want:?} in {drawn:?}"
+    );
 }
 
 fn hasnt(drawn: &[String], what: &str) {
-    assert!(!drawn.iter().any(|d| d.contains(what)), "{what:?} in {drawn:?}");
+    assert!(
+        !drawn.iter().any(|d| d.contains(what)),
+        "{what:?} in {drawn:?}"
+    );
 }
 
 /// The first block of the map, in the window.
@@ -148,9 +155,34 @@ fn an_analysed_drive_shows_the_map_the_plan_and_the_files() {
     let Look::Done(done) = p.st.look() else {
         panic!("read");
     };
-    let f = done.analysis.figures;
-    has(&drawn, &f.fragmentation().text());
-    has(&drawn, &format!("{} of ", f.fragmented_files));
+    has(&drawn, &done.analysis.figures.fragmentation().text());
+}
+
+/// The lines count what the table lists, and say which files stay and why: never "nothing" above a
+/// table with a row.
+#[test]
+fn the_lines_and_the_table_count_the_same_files() {
+    let mut p = Page::read("D:");
+    let drawn = p.frame(vec![]);
+    let Look::Done(done) = p.st.look() else {
+        panic!("read");
+    };
+    let listed = &done.analysis.fragmented;
+    assert!(listed.iter().any(|f| f.still.is_some()), "one that stays");
+    has(&drawn, &format!("{} of ", listed.len()));
+    has(&drawn, "1 file stays: Windows' page file.");
+
+    // Only the page file is in pieces.
+    let mut a = done.analysis.clone();
+    a.fragmented.retain(|f| f.still.is_some());
+    a.figures.fragmented_files = 0;
+    let only = Done::new(&p.drive(), a);
+    let [found, plan] = words::plan(&only);
+    assert!(found.starts_with("1 of "), "{found}");
+    assert_eq!(
+        plan,
+        "A defragmentation would move nothing. 1 file stays: Windows' page file."
+    );
 }
 
 #[test]
