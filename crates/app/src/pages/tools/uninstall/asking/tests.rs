@@ -45,6 +45,16 @@ struct Page {
     tell: Option<Sender<News>>,
 }
 
+/// The page of the made-up programs in this state.
+fn made_up(which: &str) -> State {
+    let mut st = State {
+        asking: Asking::on(Arc::new(MadeUp(which.into()))),
+        ..State::default()
+    };
+    st.made_up(which);
+    st
+}
+
 fn pressed(key: Key) -> Event {
     Event::Key {
         key,
@@ -271,9 +281,7 @@ fn one_program_and_one_uninstaller_at_a_time() {
 /// rest scrolls, and only it stands under our words.
 #[test]
 fn an_entry_cant_push_the_command_away_or_pass_for_it() {
-    let mut st = State::default();
-    st.asking = Asking::on(Arc::new(MadeUp("ask-hostile".into())));
-    st.made_up("ask-hostile");
+    let mut st = made_up("ask-hostile");
     let ctx = Context::default();
     // Low enough for the rest to scroll.
     let size = (1008.0, 280.0);
@@ -345,9 +353,7 @@ fn a_command_that_isnt_in_sight_isnt_started() {
 /// For a product of Windows' installer its own name for it is in the question.
 #[test]
 fn a_product_goes_by_windows_installers_name_too() {
-    let mut st = State::default();
-    st.asking = Asking::on(Arc::new(MadeUp("ask-product".into())));
-    st.made_up("ask-product");
+    let mut st = made_up("ask-product");
     let ctx = Context::default();
     frame(&ctx, &mut st, vec![]);
     let drawn = frame(&ctx, &mut st, vec![]).join(" ");
@@ -468,9 +474,7 @@ fn each_picture_shows_its_state() {
         ("refused", "answered with"),
     ] {
         assert!(demo::STARTS.contains(&which));
-        let mut st = State::default();
-        st.asking = Asking::on(Arc::new(MadeUp(which.into())));
-        st.made_up(which);
+        let mut st = made_up(which);
         let ctx = Context::default();
         frame(&ctx, &mut st, vec![]);
         let drawn = frame(&ctx, &mut st, vec![]).join(" ");
