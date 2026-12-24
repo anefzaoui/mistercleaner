@@ -2292,6 +2292,7 @@ dependencies = [
  "mcl-debloat",
  "mcl-ipc",
  "mcl-registry",
+ "mcl-restore",
  "mcl-settings",
  "mcl-sysinfo",
  "mcl-update",
@@ -2374,6 +2375,14 @@ name = "mcl-registry"
 version = "0.1.0-pre.1"
 dependencies = [
  "mcl-changes",
+]
+
+[[package]]
+name = "mcl-restore"
+version = "0.1.0-pre.1"
+dependencies = [
+ "mcl-changes",
+ "mcl-sysinfo",
 ]
 
 [[package]]
