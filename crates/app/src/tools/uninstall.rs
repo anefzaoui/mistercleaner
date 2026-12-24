@@ -12,6 +12,7 @@ use super::plain::plain;
 use super::{Data, Found, Hive, MOST_ITEMS, Pc, Value, command, local_dir, local_file, variables};
 use crate::appicons::{Known, main_program, parse_icon_location};
 
+pub mod run;
 pub mod start;
 
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
