@@ -1,29 +1,36 @@
-//! How a file is rated. The first line that fits decides, and [`Why`] says which it was:
+//! How a file is rated. **The best grade needs a proof of the content;** without one the grade is
+//! lower and says why. The first line that fits decides, and [`Why`] says which it was:
 //!
-//! 1. **Still in the Recycle Bin:** excellent. Its clusters are its own.
-//! 2. **Lost**, when nothing of it can be there any more:
+//! 1. **Still in the Recycle Bin:** excellent, its clusters are its own; poor when Windows had packed
+//!    it, which can't be unpacked yet.
+//! 2. **Its record says it was empty,** and the record is sound: excellent.
+//! 3. **Its place is only a guess** (FAT32 loses half of the number on large drives) and its content
+//!    doesn't bear it out: poor. Never lost: nothing is known of the real place.
+//! 4. **Lost**, when nothing of it can be there any more:
 //!    - no place is recorded, or the place isn't on the drive;
 //!    - every one of its clusters is in use again;
-//!    - only zeros are left at its start, as an SSD leaves what it erased.
-//! 3. **Poor**, when a part is surely gone or nobody can tell:
+//!    - only zeros are left at its place, as an SSD leaves what it erased.
+//! 5. **Poor**, when a part is surely gone, or something speaks against it:
 //!    - some of its clusters are in use again;
-//!    - Windows had compressed or encrypted it, which can't be unpacked yet;
-//!    - its record is damaged or incomplete;
+//!    - Windows had compressed or encrypted it;
+//!    - its record is damaged or incomplete, or its place can't be read;
 //!    - its start doesn't look like the kind of file its name says;
-//!    - another deleted file was at the same place, and only one of them can still be there;
-//!    - its place is only assumed (FAT32 and exFAT forget the order of a file's clusters), it is
-//!      longer than one cluster, and its structure doesn't lead to its recorded end.
-//! 4. **Excellent:** everything else. [`Content`] says whether the content was compared: for a kind of
-//!    file without a known start, "free" is all that is known.
+//!    - another deleted file was at the same place, also at exactly the same;
+//!    - the order of its clusters is only assumed (FAT32 and exFAT forget it), it has more than one,
+//!      and its start and end don't fit together;
+//!    - its structure breaks off, or parts of it are zeros.
+//! 6. **Excellent**, when its content is proven: it lies inside its own record, which has marks
+//!    against half-written ones, or the checksums the file itself carries hold for all of it (PNG).
+//! 7. **Fair:** everything else. No other file uses its place now, but one may have in between.
 //!
 //! "In use" is the file system's own account at the time of the search. A cluster that was used
-//! again and then freed again looks free: that is what comparing the content is for, and why it
-//! can't be left out of what the page says.
+//! again and then freed again looks free: that is why a free place alone is never excellent.
 
 /// How much of a file is left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum State {
     Excellent,
+    Fair,
     Poor,
     Lost,
 }
@@ -32,6 +39,7 @@ impl State {
     pub fn label(self) -> &'static str {
         match self {
             State::Excellent => "Excellent",
+            State::Fair => "Fair",
             State::Poor => "Poor",
             State::Lost => "Lost",
         }
@@ -48,11 +56,17 @@ pub enum Content {
     NoKnownKind,
     /// Its start is that kind's.
     Start,
-    /// Its structure leads from its start to its recorded end.
-    Whole,
+    /// Its start and its recorded end fit together; what is between them isn't proven.
+    Fits,
+    /// Its own checksums hold for all of it.
+    Proven,
+    /// Its structure breaks off before its end.
+    Broken,
+    /// Its start is right, and further on there are blocks of nothing but zeros.
+    PartZeros,
     /// Its start is another kind's, or none.
     Other,
-    /// Only zeros at its start.
+    /// Only zeros.
     Zeros,
     Unreadable,
 }
@@ -73,8 +87,12 @@ pub enum Why {
     Unreadable,
     SamePlace,
     Assumed,
+    Guess,
+    Broken,
+    PartZeros,
     InRecord,
-    Free,
+    Proven,
+    Unproven,
 }
 
 /// What is known of a file when it is rated.
@@ -94,16 +112,26 @@ pub struct Facts {
     pub shared: bool,
     /// The order of its clusters was recorded.
     pub sure: bool,
+    /// The place itself may be a wrong one.
+    pub guess: bool,
     pub content: Content,
 }
 
 /// The rule above.
 pub fn rate(f: &Facts) -> (State, Why) {
+    let fits = matches!(f.content, Content::Fits | Content::Proven);
     if f.in_bin {
-        return (State::Excellent, Why::InBin);
+        return if f.packed {
+            (State::Poor, Why::Packed)
+        } else {
+            (State::Excellent, Why::InBin)
+        };
     }
     if f.size == 0 && !f.damaged {
         return (State::Excellent, Why::Empty);
+    }
+    if f.guess && !fits {
+        return (State::Poor, Why::Guess);
     }
     if !f.placed {
         return (State::Lost, Why::NoPlace);
@@ -120,18 +148,25 @@ pub fn rate(f: &Facts) -> (State, Why) {
         Why::Packed
     } else if f.damaged {
         Why::Damaged
+    } else if f.in_record {
+        return (State::Excellent, Why::InRecord);
     } else if f.content == Content::Unreadable {
         Why::Unreadable
     } else if f.content == Content::Other {
         Why::OtherContent
     } else if f.shared {
+        // Also when the content is proven: whose it is, isn't.
         Why::SamePlace
-    } else if !f.sure && f.clusters > 1 && f.content != Content::Whole {
+    } else if !f.sure && f.clusters > 1 && !fits {
         Why::Assumed
-    } else if f.in_record {
-        return (State::Excellent, Why::InRecord);
+    } else if f.content == Content::Broken {
+        Why::Broken
+    } else if f.content == Content::PartZeros {
+        Why::PartZeros
+    } else if f.content == Content::Proven {
+        return (State::Excellent, Why::Proven);
     } else {
-        return (State::Excellent, Why::Free);
+        return (State::Fair, Why::Unproven);
     };
     (State::Poor, poor)
 }
@@ -162,14 +197,27 @@ impl Why {
             }
             Why::Unreadable => "Its place on the drive couldn't be read.".into(),
             Why::SamePlace => {
-                "Another deleted file was at the same place. Only one of them can still be there."
+                "Another deleted file was at the same place. Unless it is the same one under \
+                 another name, only one of them can still be there."
                     .into()
             }
             Why::Assumed => {
                 "The order of its parts is gone. They are taken to lie one after another.".into()
             }
             Why::InRecord => "It is so small that the drive's file list still holds it.".into(),
-            Why::Free => "No other file has used its place since.".into(),
+            Why::Guess => {
+                "The drive forgot a part of where it was: this place is only a guess.".into()
+            }
+            Why::Broken => "Its content breaks off before its end.".into(),
+            Why::PartZeros => {
+                "Parts of its place hold only zeros: erased, or never written.".into()
+            }
+            Why::Proven => "Its content passes its own checksums from start to end.".into(),
+            Why::Unproven => {
+                "No other file uses its place now. One may have in between: nothing proves that all \
+                 of its content is still its own."
+                    .into()
+            }
         }
     }
 }
@@ -183,8 +231,14 @@ impl Content {
             }
             Content::NotCompared => Some("Its content wasn't checked."),
             Content::Start => Some("It starts as this kind of file does."),
-            Content::Whole => Some("Its content is complete from start to end."),
-            Content::Other | Content::Zeros | Content::Unreadable => None,
+            Content::Fits => Some("Its start and its end fit together."),
+            // The state's reason says it already.
+            Content::Proven
+            | Content::Broken
+            | Content::PartZeros
+            | Content::Other
+            | Content::Zeros
+            | Content::Unreadable => None,
         }
     }
 }
@@ -204,7 +258,8 @@ mod tests {
         damaged: false,
         shared: false,
         sure: true,
-        content: Content::Start,
+        guess: false,
+        content: Content::Proven,
     };
 
     /// The rule, line by line: each case differs from a good file in what its line names.
@@ -213,9 +268,12 @@ mod tests {
         use State::*;
         let g = GOOD;
         for (f, wanted) in [
-            (g, (Excellent, Why::Free)),
+            (g, (Excellent, Why::Proven)),
             (Facts { in_bin: true, used: 3, ..g }, (Excellent, Why::InBin)),
+            (Facts { in_bin: true, packed: true, ..g }, (Poor, Why::Packed)),
             (Facts { size: 0, placed: false, ..g }, (Excellent, Why::Empty)),
+            // What a damaged record says of a size is no size.
+            (Facts { size: 0, placed: false, damaged: true, ..g }, (Lost, Why::NoPlace)),
             (Facts { placed: false, ..g }, (Lost, Why::NoPlace)),
             (Facts { used: 3, ..g }, (Lost, Why::AllUsed)),
             (Facts { content: Content::Zeros, ..g }, (Lost, Why::Zeros)),
@@ -224,16 +282,36 @@ mod tests {
             (Facts { damaged: true, ..g }, (Poor, Why::Damaged)),
             (Facts { content: Content::Other, ..g }, (Poor, Why::OtherContent)),
             (Facts { content: Content::Unreadable, ..g }, (Poor, Why::Unreadable)),
+            (Facts { content: Content::Broken, ..g }, (Poor, Why::Broken)),
+            (Facts { content: Content::PartZeros, ..g }, (Poor, Why::PartZeros)),
             (Facts { shared: true, ..g }, (Poor, Why::SamePlace)),
-            (Facts { sure: false, ..g }, (Poor, Why::Assumed)),
-            // One cluster has no order to forget; a file that is whole proves its place.
-            (Facts { sure: false, clusters: 1, ..g }, (Excellent, Why::Free)),
-            (Facts { sure: false, content: Content::Whole, ..g }, (Excellent, Why::Free)),
+            // A guessed place is borne out by its content, or says nothing: not even "lost".
+            (Facts { guess: true, ..g }, (Excellent, Why::Proven)),
+            (Facts { guess: true, content: Content::Start, ..g }, (Poor, Why::Guess)),
+            (Facts { guess: true, used: 3, content: Content::NotCompared, ..g }, (Poor, Why::Guess)),
+            (Facts { guess: true, content: Content::Zeros, ..g }, (Poor, Why::Guess)),
+            (Facts { sure: false, content: Content::Start, ..g }, (Poor, Why::Assumed)),
+            // One cluster has no order to forget.
+            (Facts { sure: false, clusters: 1, content: Content::Start, ..g }, (Fair, Why::Unproven)),
+            (Facts { sure: false, content: Content::Fits, ..g }, (Fair, Why::Unproven)),
+            (Facts { sure: false, ..g }, (Excellent, Why::Proven)),
             (Facts { in_record: true, clusters: 0, ..g }, (Excellent, Why::InRecord)),
-            (Facts { content: Content::NoKnownKind, ..g }, (Excellent, Why::Free)),
-            (Facts { content: Content::NotCompared, ..g }, (Excellent, Why::Free)),
         ] {
             assert_eq!(rate(&f), wanted, "{f:?}");
+        }
+    }
+
+    /// The best grade needs a proof of the content, whatever else is right.
+    #[test]
+    fn nothing_unproven_is_excellent() {
+        for content in [
+            Content::NotCompared,
+            Content::NoKnownKind,
+            Content::Start,
+            Content::Fits,
+        ] {
+            let f = Facts { content, ..GOOD };
+            assert_eq!(rate(&f), (State::Fair, Why::Unproven), "{content:?}");
         }
     }
 
@@ -248,7 +326,7 @@ mod tests {
                 shared: bit(2),
                 sure: !bit(3),
                 used: u64::from(bit(4)),
-                content: if bit(5) { Content::Other } else { Content::Start },
+                content: if bit(5) { Content::Other } else { Content::Proven },
                 ..GOOD
             };
             let state = rate(&f).0;
