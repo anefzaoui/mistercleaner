@@ -28,6 +28,8 @@ pub mod own;
 /// A plain message box, for when there is no window (#99), in a file of its own too.
 pub mod message;
 
+/// Windows' contrast themes (#39), in a file of its own too.
+pub mod contrast;
 /// What System Info's Network page asks Windows (#77), in a file of its own too.
 pub mod network;
 /// What the Tools pages' lists ask Windows (#22), in a file of its own too.
@@ -321,7 +323,8 @@ type KeepTitleBar = unsafe extern "system" fn(
 /// The main window's procedure in front of winit's: after winit has handled a change of Windows'
 /// settings (`WM_SETTINGCHANGE`, sent for many settings, not only the theme), where it themes the
 /// window as Windows' app mode again and asks for no new frame, the title bar is set back to the
-/// app's theme. A real change of Windows' theme then reaches the app as a new frame (app.rs).
+/// app's theme. The app then draws a frame, in which it reads Windows' app mode and contrast theme
+/// again (win32/contrast.rs, app.rs).
 ///
 /// It also hears the session's end for the settings and the crash monitor ([`on_session_end`]):
 /// Windows asks (`WM_QUERYENDSESSION`) before it logs off or shuts down, and says when that was called off
@@ -356,6 +359,7 @@ unsafe extern "system" fn keep_title_bar(
     if msg == WM_SETTINGCHANGE {
         set_title_bar(w, TITLE_BAR_DARK.load(Ordering::Relaxed));
     }
+    contrast::hear(w, msg);
     r
 }
 
