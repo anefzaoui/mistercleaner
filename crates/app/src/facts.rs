@@ -953,17 +953,27 @@ pub fn show(
     // "Copied..." has the place for its moment.
     if let Some(note) = page.note.as_ref().filter(|_| v.flash.is_none()) {
         let left = title.max.x + NOTE_GAP;
-        let room = tx - 18.0 - NOTE_GAP - left;
+        // The switch starts 20 before its words.
+        let room = tx - 20.0 - NOTE_GAP - 6.0 - left;
         let whole = |s: &str| {
             ui.painter()
                 .layout_no_wrap(s.to_string(), font(TEXT_PX), t.panel_dim)
         };
-        // Without room for all of it, the age alone.
+        // Without room for all of it, the age alone, then only how long ago, and in the end as
+        // much of that as fits: never into the switch.
+        let age = note.split_once(". ").map_or(note.as_str(), |(age, _)| age);
+        let ago = age.strip_prefix("Values from ").unwrap_or(age);
         let mut g = whole(note);
-        if g.size().x > room
-            && let Some((age, _)) = note.split_once(". ")
-        {
-            g = whole(age);
+        for shorter in [age, ago] {
+            if g.size().x > room {
+                g = whole(shorter);
+            }
+        }
+        if g.size().x > room {
+            let mut job =
+                egui::text::LayoutJob::simple_singleline(ago.into(), font(TEXT_PX), t.panel_dim);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(0.0));
+            g = ui.painter().layout_job(job);
         }
         let y = (r.min.y + 24.0 - g.size().y / 2.0).round();
         let at = Rect::from_min_size(pos2(left, y), g.size());
