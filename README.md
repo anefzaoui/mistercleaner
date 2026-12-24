@@ -266,6 +266,7 @@ A Cargo workspace; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the
 | [`mcl-changes`](crates/changes) | The change engine: preview, restore point, journal, and an exact undo wherever there can be one (not used by the app yet) |
 | [`mcl-cleaners`](crates/cleaners) | Custom Clean's items, read from BleachBit's CleanerML and Winapp2, and a read-only Analyze of what each would remove |
 | [`mcl-crash`](crates/crash) | The log, and the crash watcher with its reports |
+| [`mcl-disk`](crates/disk) | Disk Analyzer's walk: what takes the space, by kind of file, by file and by folder |
 | [`mcl-ipc`](crates/ipc) | The data folder, the single instance, and the commands a second launch hands to the running copy |
 | [`mcl-settings`](crates/settings) | The settings file: backups, damaged files set aside, migrations, written on its own thread |
 | [`mcl-sysinfo`](crates/sysinfo) | System Info's facts: each category's readers, pages and copies |
