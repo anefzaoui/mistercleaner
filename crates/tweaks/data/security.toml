@@ -23,7 +23,8 @@ level = "careful"
 after = "nothing"
 admin = true
 windows = [
-    { from = 18362, proof = "https://learn.microsoft.com/en-us/defender-endpoint/attack-surface-reduction-rules-reference" },
+    { from = 18362, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/defender-endpoint/attack-surface-reduction-rules-reference" },
+    { from = 18362, editions = ["home"], proof = "to check: whether Home reads these policy values" },
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/defender-endpoint/attack-surface-reduction-rules-reference", licence = "facts" },
