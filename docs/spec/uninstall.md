@@ -19,8 +19,11 @@ The installed programs, as `crates/app/src/pages/tools/uninstall.rs` draws them
 Programs with an uninstaller of their own, from Windows' uninstall keys: the computer's, the computer's
 for 32-bit programs on 64-bit Windows, and the account's. Left out, as Windows' own list does:
 
-- system components, updates, and parts of another program;
+- system components, and parts of another program;
 - entries without a name, or without a way to uninstall.
+
+An update that has an entry of its own is listed like a program: Windows' own list does the same, and
+marks it in no column.
 
 An entry that is in both of the computer's views with the same uninstaller is listed once. Two that
 only look alike are two installations and two rows; when they are for different people, each says so
@@ -34,8 +37,8 @@ after its name: `(for everyone)`, `(for everyone, 32-bit)`, `(for this account)`
 - **What isn't there is told** in the strip: a key or an entry that couldn't be read, and a key with
   more than 5,000 entries, of which only the first are read.
 - **The search box** keeps the programs that have every typed word in their name or publisher.
-- Store apps aren't listed: they get their own page, Debloat > Apps ([the plan](../debloat.md)).
-  From Windows 8 on, the page says that they aren't here; Windows 7 has none.
+- Store apps aren't listed: they are in Debloat > Apps ([the plan](../debloat.md)).
+  From Windows 8 on, the page says so; Windows 7 has none.
 
 ## What an uninstall starts
 
@@ -102,5 +105,11 @@ needed): others use the numbers as they like.
 
 ## Deliberate differences
 
+- An entry that is in both of the computer's views with the same uninstaller is one row; Windows' own
+  list shows it twice.
+- A name too long to be one (Windows' own list shows even 40,000 characters) isn't read: the row goes
+  by its key.
+- Not yet: an entry whose name is only a text inside a program file (`DisplayName_Localized`). Windows
+  writes a few of its own parts so, such as Remote Desktop Connection.
 - Dates are written as everywhere in the app: `2026-12-18`.
 - The buttons are off, with the reason beside the list, until each change has a way back.

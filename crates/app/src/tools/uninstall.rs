@@ -2,8 +2,8 @@
 //! programs) and of the account, with the filters Windows' own list uses. Reading only.
 //!
 //! Left out, as Windows leaves them out: entries marked `SystemComponent`, parts of another entry
-//! (`ParentKeyName`), updates (`ReleaseType`, or a name that is a KB number), entries with no name, and those
-//! that name no way to uninstall them. Store apps aren't in these keys.
+//! (`ParentKeyName`), entries with no name, and those that name no way to uninstall them. An update
+//! that has an entry of its own is listed, as Windows lists it. Store apps aren't in these keys.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -122,22 +122,6 @@ fn day(s: &str) -> Option<Day> {
     (year >= 1980 && (1..=days).contains(&day)).then_some(Day { year, month, day })
 }
 
-/// Whether an entry is an update of Windows or of a program, not a program.
-fn is_update(key: &str, v: &Values) -> bool {
-    let kb = |s: &str| {
-        s.get(..2).is_some_and(|k| k.eq_ignore_ascii_case("kb"))
-            && s.get(2..8)
-                .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
-    };
-    kb(key)
-        || v.text("ReleaseType").is_some_and(|r| {
-            let r = r.to_lowercase();
-            ["update", "hotfix", "service pack"]
-                .iter()
-                .any(|w| r.contains(w))
-        })
-}
-
 /// The name Windows' installer keeps a product under: its code's 32 digits, those of each of the
 /// first three groups from the last to the first, then each following pair turned round. None for a
 /// key that is no such code.
@@ -175,9 +159,6 @@ fn products_icon(product: &str, pc: &dyn Pc) -> Option<String> {
 /// The program an entry describes, or none when Windows' own list leaves it out.
 fn program(hive: Hive, place: &str, key: &str, v: &Values) -> Option<Program> {
     if v.number("SystemComponent") == Some(1) || v.text("ParentKeyName").is_some() {
-        return None;
-    }
-    if is_update(key, v) {
         return None;
     }
     // Windows Installer's own programs are uninstalled by their product code, the key's name.
@@ -377,14 +358,21 @@ mod tests {
         pc = with(pc, m, "Hotfix", &[("ReleaseType", "Hotfix")]);
         pc = with(pc, m, "Patch", &[("ReleaseType", "Security Update")]);
         pc = with(pc, m, "KB5001234", &[]);
-        pc = with(pc, m, "KBase Writer", &[]);
         pc = with(pc, m, "No name", &[("DisplayName", " ")]);
         pc = with(pc, m, "No uninstaller", &[("UninstallString", "")]);
         pc = with(pc, m, "By its code", &[("UninstallString", "")]);
         pc = number(pc, "By its code", "WindowsInstaller", 1);
         assert_eq!(
             names(&pc),
-            ["By its code", "KBase Writer", "Not a system part", "Plain"]
+            [
+                "By its code",
+                // Windows lists an update that has an entry of its own, and doesn't mark it.
+                "Hotfix",
+                "KB5001234",
+                "Not a system part",
+                "Patch",
+                "Plain"
+            ]
         );
     }
 
@@ -434,7 +422,7 @@ mod tests {
         assert_eq!(names(&pc), ["Chat"; 4]);
     }
 
-    /// A key's name is whatever a program wrote, also where a KB number is looked for.
+    /// A key's name is whatever a program wrote.
     #[test]
     fn an_odd_key_name_doesnt_take_the_list_away() {
         let mut pc = with(FakePc::new(), Hive::Machine, "Plain", &[]);
@@ -446,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn an_entrys_values() {
+    fn values_of_an_entry() {
         let values = [
             ("DisplayName", "Example\r\n Writer\u{202E}"),
             ("Publisher", "Example Ltd"),

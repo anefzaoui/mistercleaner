@@ -39,7 +39,11 @@ pub(super) fn seen_in(
 }
 
 fn shown(which: &str) -> (Context, State) {
-    let mut st = State::default();
+    let mut st = State {
+        // Not this PC's: Windows 7 is told less.
+        windows: Some((10, 0)),
+        ..State::default()
+    };
     st.made_up(which);
     (Context::default(), st)
 }
@@ -127,19 +131,17 @@ fn store_apps_are_named_from_windows_8_on() {
 /// Two of one name say whom each is for, in the list and to a screen reader.
 #[test]
 fn two_of_one_name_say_whose_they_are() {
-    let (_, mut st) = shown("1");
-    let mut listed = demo::uninstall().0;
-    listed.programs.truncate(1);
-    let mut mine = listed.programs[0].clone();
-    mine.id = "mine".into();
-    mine.whose = Some("for this account");
-    listed.programs[0].whose = Some("for everyone");
-    listed.programs.push(mine);
-    st.rows(listed);
-    let name = st.items[0].program.name.clone();
-    let want = ["for everyone", "for this account"].map(|w| format!("{name} ({w})"));
-    assert_eq!(names(&st), want);
-    assert!(st.name(st.shown[1]).starts_with(&want[1]));
+    let (_, st) = shown("twice");
+    let want = [
+        "Example Chat (for everyone)",
+        "Example Chat (for this account)",
+    ];
+    let names = names(&st);
+    assert_eq!(names.len(), 8);
+    for w in want {
+        assert_eq!(names.iter().filter(|n| *n == w).count(), 1, "{names:?}");
+        assert!(st.shown.iter().any(|id| st.name(*id).starts_with(w)));
+    }
 }
 
 /// Sizes, dates and versions sort by what they are, not by their text; none known comes last.

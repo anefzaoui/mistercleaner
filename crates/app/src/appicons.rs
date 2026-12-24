@@ -227,8 +227,8 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
     (
         "an installed program with no icon to read",
         "our drawing for a program: its entry names no icon, no folder and no uninstaller of its \
-         own with one (many are uninstalled by Windows' installer), or they are gone, can't be \
-         looked at, aren't on this PC's drives (never opened) or are kept online only; or \
+         own with one (many are uninstalled by Windows' installer) and that installer keeps none \
+         for it, or they are gone, can't be looked at, aren't on this PC's drives (never opened) or are kept online only; or \
          Windows didn't answer in time",
     ),
     (

@@ -44,7 +44,7 @@ const OFF: &str = "Not available yet. Mister Cleaner only shows this list for no
 const OTHERS_OFF: &str = "Repair, Rename, Delete and saving the list aren't available yet.";
 
 /// What this list leaves out.
-const STORE: &str = "Store apps aren't listed here, only programs.";
+const STORE: &str = "Store apps aren't listed here. They are in Debloat > Apps.";
 
 /// Whether this Windows has Store apps, which came with Windows 8.
 fn has_store(windows: Option<(u32, u32)>) -> bool {
@@ -186,11 +186,24 @@ impl State {
 
     /// The state `MCL_TOOLS_DEMO` asks for.
     fn made_up(&mut self, which: &str) {
-        let (mut listed, icons) = demo::uninstall();
+        let (mut listed, mut icons) = demo::uninstall();
         let mut stands = Stands::Done;
         match which {
             "search" => self.search = "example".into(),
             "nomatch" => self.search = "no such program".into(),
+            "twice" => {
+                let programs = &mut listed.programs;
+                if let Some(at) = programs.iter().position(|p| p.name == "Example Chat") {
+                    programs[at].whose = Some("for everyone");
+                    let mine = Program {
+                        id: "mine".into(),
+                        whose: Some("for this account"),
+                        ..programs[at].clone()
+                    };
+                    programs.insert(at + 1, mine);
+                    icons.insert(at + 1, icons[at].clone());
+                }
+            }
             "none" => listed.programs.clear(),
             "unread" => {
                 listed.programs.clear();
