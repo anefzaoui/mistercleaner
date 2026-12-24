@@ -8,6 +8,7 @@
 //! - [`contents`]: what tells which files are one database, read from the disk;
 //! - [`plan`]: what a clean would change, from what Analyze listed;
 //! - [`hold`]: whether a planned database is still as it was, looked at right before it goes;
+//! - [`real`]: who really cleans, over the change engine;
 //! - [`task`]: finding the installed applications, and Analyze, each on a thread of its own;
 //! - [`ticks`]: the ticks the person set, kept between runs;
 //! - [`state`]: the page's state across frames (ticks, the applications found, Analyze).
@@ -16,36 +17,21 @@ pub mod account;
 pub mod catalog;
 #[cfg_attr(
     not(any(test, debug_assertions)),
-    allow(dead_code, reason = "no release build has a cleaner yet (#19)")
+    allow(
+        dead_code,
+        reason = "what only the stand-in tells: Put back anyway isn't built (#19)"
+    )
 )]
 pub mod clean;
 #[cfg(windows)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Run Cleaner's planner (#19) is the first to use it"
-    )
-)]
 pub mod contents;
 #[cfg(windows)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the part that runs a plan (#19) is the first to use it"
-    )
-)]
 pub mod hold;
 pub mod icons;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the part that runs a plan (#19) is the first to use it"
-    )
-)]
 pub mod plan;
+#[cfg(windows)]
+#[cfg_attr(test, expect(dead_code, reason = "tests don't start it on this PC"))]
+pub mod real;
 pub mod state;
 pub mod task;
 pub mod ticks;
