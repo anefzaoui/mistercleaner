@@ -220,6 +220,7 @@ Phase E, the classic cleaner's features done properly:
   - 📋 The Scheduled Tasks, Context Menu and Windows Services tabs
   - 🔄 Switching an entry on or off, through the change engine with an exact undo
     - 🔄 The account's own entries, on Windows 8 and later: built, and off in every release until it has passed in the test machines
+      - ✅ A test machine is known by its firmware, so one with Windows 7 is known too; anything else, or no answer, keeps it closed
       - 📋 A switch the engine couldn't settle at the next start (a power cut, and Windows couldn't put the registry on the disk) is told as open, with its undo, before this is switched on
     - 📋 The whole computer's entries, with an administrator's rights
     - 📋 Scheduled tasks, once they are listed
