@@ -29,14 +29,17 @@ const FOR_ALL: [&str; 12] = [
 const PROGRAMS: [&str; 8] = ["exe", "com", "bat", "cmd", "scr", "pif", "lnk", "msc"];
 
 /// Folders that Windows has or may have, wherever they are, besides those named `Windows...` and
-/// `Microsoft...`.
-const OF_WINDOWS: [&str; 7] = [
+/// `Microsoft...`. "IIS" holds Microsoft's additions to the web server, as its documentation says.
+/// "RUXIM" is a folder of Windows Update's: Microsoft names only the files in it (KB5001716).
+const OF_WINDOWS: [&str; 9] = [
     "dvd maker",
     "hyper-v",
+    "iis",
     "internet explorer",
     "modifiablewindowsapps",
     "msbuild",
     "reference assemblies",
+    "ruxim",
     "uninstall information",
 ];
 

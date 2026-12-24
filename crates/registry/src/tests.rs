@@ -645,6 +645,8 @@ fn what_can_be_windows_own_isnt_ticked() {
         r"C:\Program Files\Reference Assemblies\a.exe",
         r"C:\Program Files\ModifiableWindowsApps\a.exe",
         r"C:\Program Files\Uninstall Information\a.exe",
+        r"C:\Program Files\IIS\a.exe",
+        r"C:\Program Files\RUXIM\a.exe",
         r"C:\Program Files\Common Files\Designer\a.exe",
         r"C:\Program Files\Common Files\ODBC\a.exe",
         r"C:\Program Files (x86)\Common Files\SpeechEngines\a.exe",
@@ -657,6 +659,7 @@ fn what_can_be_windows_own_isnt_ticked() {
     }
     for path in [
         r"C:\Program Files\Winner\a.exe",
+        r"C:\Program Files\IIS Tools\a.exe",
         r"C:\Program Files\Common Files\Gone\a.exe",
         r"C:\Users\someone\AppData\Local\Gone\a.exe",
     ] {
