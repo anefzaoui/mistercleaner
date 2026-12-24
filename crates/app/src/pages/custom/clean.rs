@@ -301,9 +301,9 @@ impl Clean {
         self.question.is_some() && self.files.is_some()
     }
 
-    /// What is ticked stays as it is: an order is under way, or a question about it is open.
+    /// What is ticked stays as it is: an order is under way, or a question is open.
     pub(super) fn holds_ticks(&self) -> bool {
-        self.at_work() || self.reading()
+        self.at_work() || self.question.is_some() || self.confirm.is_some()
     }
 
     /// Nothing is under way and nothing is asked: an order can be given.
