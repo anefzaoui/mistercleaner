@@ -820,6 +820,9 @@ pub struct StepView {
     /// Nothing told its outcome: it was found by looking later, so another program or the person
     /// may have done it. A page says "it is gone", never that it was removed here.
     pub looked: bool,
+    /// Its undo was begun and hasn't ended: a [`Status::Unknown`] is about the undo then, not about
+    /// the change.
+    pub undoing: bool,
     /// Lines of the journal were lost after it was written: its status may not be the last word.
     pub(crate) doubtful: bool,
 }
@@ -941,6 +944,7 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
                     last_error: None,
                     unlocked: false,
                     looked: false,
+                    undoing: false,
                     doubtful: false,
                 },
             );
@@ -978,12 +982,14 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
                 b.end = Some(end.clone());
             }
         }
-        Record::UndoIntent { batch, seq, .. } => {
-            set(batches, *batch, *seq, |s| s.status = Status::Undoing)
-        }
-        Record::Undone { batch, seq, .. } => {
-            set(batches, *batch, *seq, |s| s.status = Status::Undone)
-        }
+        Record::UndoIntent { batch, seq, .. } => set(batches, *batch, *seq, |s| {
+            s.status = Status::Undoing;
+            s.undoing = true;
+        }),
+        Record::Undone { batch, seq, .. } => set(batches, *batch, *seq, |s| {
+            s.status = Status::Undone;
+            s.undoing = false;
+        }),
         Record::UndoFailed {
             batch,
             seq,
@@ -999,6 +1005,7 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
                 Status::Done
             };
             s.last_error = Some(error.clone());
+            s.undoing = false;
         }),
         Record::PurgeIntent { batch, seq, .. } => {
             set(batches, *batch, *seq, |s| s.status = Status::Purging)
@@ -1010,7 +1017,9 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
             batch, seq, found, ..
         } => set(batches, *batch, *seq, |s| {
             // An undo that a crash cut doesn't tell who made the change.
-            s.looked = *found == Found::Applied || s.looked && *found == Found::NotUndone;
+            s.undoing &= matches!(found, Found::Unknown(_));
+            s.looked =
+                *found == Found::Applied || s.looked && (s.undoing || *found == Found::NotUndone);
             s.status = match found {
                 Found::Applied | Found::NotUndone => Status::Done,
                 Found::NotApplied => Status::Failed { partial: false },

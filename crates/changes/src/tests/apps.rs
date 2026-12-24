@@ -355,8 +355,52 @@ fn an_app_found_gone_stays_so_after_a_try_that_was_cut() {
     drop(engine);
     let (engine, recovery) = theirs(&env);
     assert_eq!(recovery.found, [(batch, 1, Found::NotUndone)]);
+    drop(engine);
+    // Nor does one that couldn't be looked at right after.
+    let (mut engine, _) = theirs(&env);
+    env.fake.crash_before(Op::RegisterApp);
+    let crash = std::panic::AssertUnwindSafe(|| undo(&mut engine, false));
+    assert!(std::panic::catch_unwind(crash).is_err());
+    drop(engine);
+    env.fake.no_app_read(true);
+    drop(theirs(&env));
+    env.fake.no_app_read(false);
+    let (engine, _) = theirs(&env);
     let step = &engine.batches().last().expect("a batch").steps[&1];
     assert_eq!((&step.status, step.looked), (&Status::Done, true));
+}
+
+/// The crash cut its way back, and Windows couldn't be asked at the next start: what isn't known is
+/// whether it is back, never whether it was removed.
+#[test]
+fn a_put_back_that_was_cut_and_unread_is_settled_as_one() {
+    for back in [true, false] {
+        let env = Env::new();
+        let (one, first) = app(&env, "One", Back::Here);
+        let (mut engine, _) = theirs(&env);
+        let batch = run(&mut engine, vec![first]).batch.expect("batch");
+        env.fake.crash_before(Op::RegisterApp);
+        let crash = std::panic::AssertUnwindSafe(|| undo(&mut engine, false));
+        assert!(std::panic::catch_unwind(crash).is_err());
+        drop(engine);
+        env.fake.no_app_read(true);
+        let (engine, _) = theirs(&env);
+        let step = &engine.batches().last().expect("a batch").steps[&1];
+        assert!(matches!(step.status, Status::Unknown(_)) && step.undoing);
+        drop(engine);
+        env.fake.no_app_read(false);
+        if back {
+            env.fake.put_package(&one, info("One", Back::Here));
+        }
+        let (engine, recovery) = theirs(&env);
+        let (found, then) = match back {
+            true => (Found::Undone, Status::Undone),
+            false => (Found::NotUndone, Status::Done),
+        };
+        assert_eq!(recovery.found, [(batch, 1, found)]);
+        let step = &engine.batches().last().expect("a batch").steps[&1];
+        assert_eq!((&step.status, step.undoing), (&then, false));
+    }
 }
 
 /// Whether it is back is read from Windows, whatever the call said.

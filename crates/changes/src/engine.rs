@@ -2543,10 +2543,12 @@ impl<S: System> Engine<S> {
     /// that is there less than ten minutes after it was asked for, or was found so after a crash:
     /// Windows may still remove it. A restart of the computer proves nothing, as Windows can go on
     /// after it; while Windows says that it is at work on the app, it stays unknown.
+    /// One whose way back a crash cut was gone before: it is back when it is there, else its removal
+    /// stands.
     pub fn settle_apps(&mut self) -> Result<Vec<(u64, u32, Found)>, EngineError> {
         let now = self.now();
         let this = &*self;
-        let unknown: Vec<(Pos, Duration, Step)> = this
+        let unknown: Vec<(Pos, Duration, bool, Step)> = this
             .batches
             .values()
             .flat_map(|b| b.steps.values().map(move |s| (b, s)))
@@ -2556,11 +2558,11 @@ impl<S: System> Engine<S> {
             .map(|(b, s)| {
                 // Either way: a clock set back mustn't make it wait for years.
                 let waited = Duration::from_millis(now.abs_diff(s.time));
-                ((b.id, s.seq), waited, s.step.clone())
+                ((b.id, s.seq), waited, s.undoing, s.step.clone())
             })
             .collect();
         let mut settled = Vec::new();
-        for ((batch, seq), waited, step) in unknown {
+        for ((batch, seq), waited, undoing, step) in unknown {
             let over = || {
                 let Change::RemovePackage { package } = &step.change else {
                     return false;
@@ -2571,6 +2573,8 @@ impl<S: System> Engine<S> {
                 }
             };
             let found = match self.seen((batch, seq), &step) {
+                Ok(Seen::New) if undoing => Found::NotUndone,
+                Ok(Seen::Old) if undoing => Found::Undone,
                 Ok(Seen::New) => Found::Applied,
                 Ok(Seen::Old) if over() => Found::NotApplied,
                 Ok(_) | Err(_) => continue,

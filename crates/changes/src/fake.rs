@@ -121,6 +121,8 @@ struct FakeState {
     kept_apps: BTreeMap<String, (String, PackageInfo)>,
     /// Looking for an app by its family fails.
     apps_hidden: bool,
+    /// Reading an app by its full name fails.
+    apps_unreadable: bool,
     /// Windows is at work on every app; none: it doesn't say.
     at_work: Option<bool>,
     /// How often the apps were read for one app, and for several at once.
@@ -664,6 +666,11 @@ impl FakeSystem {
     /// Whether looking for an app by its family fails.
     pub fn hide_apps(&self, hidden: bool) {
         self.state.borrow_mut().apps_hidden = hidden;
+    }
+
+    /// Whether reading an app by its full name fails.
+    pub fn no_app_read(&self, fails: bool) {
+        self.state.borrow_mut().apps_unreadable = fails;
     }
 
     /// Windows keeps an app's files, whether or not it told the account.
@@ -1701,6 +1708,9 @@ impl System for FakeSystem {
         let st = self.state.borrow();
         let (one, all) = st.app_reads.get();
         st.app_reads.set((one + 1, all));
+        if st.apps_unreadable {
+            return Err(SysError::new(ErrorKind::Other, "no answer"));
+        }
         Ok(st.packages.get(&package_id(package)).cloned())
     }
 
@@ -1708,7 +1718,10 @@ impl System for FakeSystem {
         let st = self.state.borrow();
         let (one, all) = st.app_reads.get();
         st.app_reads.set((one, all + 1));
-        let of = |p| Ok(st.packages.get(&package_id(p)).cloned());
+        let of = |p| match st.apps_unreadable {
+            true => Err(SysError::new(ErrorKind::Other, "no answer")),
+            false => Ok(st.packages.get(&package_id(p)).cloned()),
+        };
         packages.iter().map(of).collect()
     }
 
