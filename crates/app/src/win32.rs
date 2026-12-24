@@ -35,6 +35,7 @@ pub mod programs;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
 
+use crate::fit::Px;
 use crate::prefs::PersonsFile;
 
 fn wide(s: &str) -> Vec<u16> {
@@ -298,6 +299,76 @@ pub fn title_bar(h: &impl raw_window_handle::HasWindowHandle, dark: bool) {
     }
 }
 
+/// The free space of the screen `w` is on, or nearest to: without the taskbar.
+fn free_space(w: windows_sys::Win32::Foundation::HWND) -> Option<Px> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    // SAFETY: a plain struct of numbers, for which all zeros is a value.
+    let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    // SAFETY: the size above is the struct's; for a screen that has just gone the call fails.
+    let ok = unsafe {
+        let screen = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(screen, &mut info)
+    };
+    (ok != 0).then(|| px(info.rcWork))
+}
+
+fn px(r: windows_sys::Win32::Foundation::RECT) -> Px {
+    Px {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+    }
+}
+
+/// Puts the main window wholly inside its screen's free space ([`crate::fit`]), before it is
+/// shown. Called after [`title_bar`], whose window procedure lets the window be that small.
+pub fn fit_to_screen(h: &impl raw_window_handle::HasWindowHandle) {
+    if let Some(w) = hwnd_of(h)
+        && let Some(free) = free_space(w)
+    {
+        fit_in(w, free);
+    }
+}
+
+fn fit_in(w: windows_sys::Win32::Foundation::HWND, free: Px) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+    };
+    let mut r = RECT::default();
+    // SAFETY: the handle is this thread's live window's; `r` is the RECT the call fills.
+    if unsafe { GetWindowRect(w, &mut r) } == 0 {
+        return;
+    }
+    let (from, to) = (px(r), crate::fit::inside(px(r), free));
+    if to == from {
+        return;
+    }
+    let (wide, high) = (to.right - to.left, to.bottom - to.top);
+    let flags = SWP_NOACTIVATE | SWP_NOZORDER;
+    // SAFETY: plain numbers for this thread's own window, which is neither shown nor activated.
+    let ok = unsafe { SetWindowPos(w, std::ptr::null_mut(), to.left, to.top, wide, high, flags) };
+    tracing::info!(
+        "the window didn't fit its screen: {from:?} -> {to:?} (done: {})",
+        ok != 0
+    );
+}
+
+/// The main window's client area, in pixels.
+pub fn client_size(h: &impl raw_window_handle::HasWindowHandle) -> Option<[f32; 2]> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+    let w = hwnd_of(h)?;
+    let mut r = RECT::default();
+    // SAFETY: the handle is the live window's; `r` is the RECT the call fills.
+    let ok = unsafe { GetClientRect(w, &mut r) } != 0;
+    (ok && r.right > 0 && r.bottom > 0).then_some([r.right as f32, r.bottom as f32])
+}
+
 /// Sets DWM's dark title bar attribute of `w`.
 fn set_title_bar(w: windows_sys::Win32::Foundation::HWND, dark: bool) {
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
@@ -326,6 +397,9 @@ type KeepTitleBar = unsafe extern "system" fn(
 /// It also hears the session's end for the settings and the crash monitor ([`on_session_end`]):
 /// Windows asks (`WM_QUERYENDSESSION`) before it logs off or shuts down, and says when that was called off
 /// (`WM_ENDSESSION` with no). winit answers neither itself; the answer stays winit's.
+///
+/// And the smallest size winit gives the window (`WM_GETMINMAXINFO`) is never larger than its
+/// screen's free space ([`fit_to_screen`]).
 unsafe extern "system" fn keep_title_bar(
     w: windows_sys::Win32::Foundation::HWND,
     msg: u32,
@@ -333,8 +407,8 @@ unsafe extern "system" fn keep_title_bar(
     lp: windows_sys::Win32::Foundation::LPARAM,
 ) -> windows_sys::Win32::Foundation::LRESULT {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, DefWindowProcW, WM_ENDSESSION, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
-        WNDPROC,
+        CallWindowProcW, DefWindowProcW, MINMAXINFO, WM_ENDSESSION, WM_GETMINMAXINFO,
+        WM_QUERYENDSESSION, WM_SETTINGCHANGE, WNDPROC,
     };
     match msg {
         WM_QUERYENDSESSION => session_ending(SessionEnd::Asked),
@@ -356,7 +430,84 @@ unsafe extern "system" fn keep_title_bar(
     if msg == WM_SETTINGCHANGE {
         set_title_bar(w, TITLE_BAR_DARK.load(Ordering::Relaxed));
     }
+    if msg == WM_GETMINMAXINFO
+        && let Some(free) = free_space(w)
+    {
+        // SAFETY: with this message `lp` points to the MINMAXINFO that Windows reads after it.
+        let least = unsafe { &mut (*(lp as *mut MINMAXINFO)).ptMinTrackSize };
+        least.x = least.x.min(free.right - free.left);
+        least.y = least.y.min(free.bottom - free.top);
+    }
     r
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::*;
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GWLP_WNDPROC, GetWindowRect, IsWindowVisible, MINMAXINFO,
+        SendMessageW, SetWindowLongPtrW, WM_GETMINMAXINFO, WS_OVERLAPPEDWINDOW,
+    };
+
+    /// A real window with a frame and the main window's procedure, never shown, where the app's
+    /// was on a 1024x768 screen (#335).
+    #[test]
+    fn a_window_too_large_for_its_screen_is_put_inside_it() {
+        let class = wide("STATIC");
+        let none = std::ptr::null_mut();
+        // SAFETY: a NUL-terminated system class; the window is this thread's and never shown.
+        let w = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_OVERLAPPEDWINDOW,
+                156,
+                156,
+                1024,
+                790,
+                none,
+                none,
+                none,
+                std::ptr::null(),
+            )
+        };
+        assert!(!w.is_null(), "no window");
+        // SAFETY: a plain struct of numbers, for which all zeros is a value.
+        let mut info: MINMAXINFO = unsafe { std::mem::zeroed() };
+        info.ptMinTrackSize.x = 1_000_000;
+        info.ptMinTrackSize.y = 1_000_000;
+        let new: KeepTitleBar = keep_title_bar;
+        // SAFETY: this module's own procedure for this thread's window; the message's struct
+        // lives past the call.
+        unsafe {
+            SetWindowLongPtrW(w, GWLP_WNDPROC, new as usize as _);
+            SendMessageW(w, WM_GETMINMAXINFO, 0, (&raw mut info) as isize);
+        }
+        // Asked for more than any screen has, the smallest size is still one that fits.
+        let free = free_space(w).expect("a screen");
+        let least = (info.ptMinTrackSize.x, info.ptMinTrackSize.y);
+        assert_eq!(least, (free.right - free.left, free.bottom - free.top));
+
+        let small = Px {
+            left: 0,
+            top: 0,
+            right: 1024,
+            bottom: 720,
+        };
+        fit_in(w, small);
+        let mut r = RECT::default();
+        // SAFETY: this thread's live window, destroyed once at the end.
+        let (read, shown) = unsafe {
+            let got = (GetWindowRect(w, &mut r), IsWindowVisible(w));
+            DestroyWindow(w);
+            got
+        };
+        assert_ne!(read, 0);
+        assert_eq!(px(r), small);
+        assert_eq!(shown, 0, "it was shown");
+    }
 }
 
 /// What Windows says about the session's end (log off, restart, shut down).
