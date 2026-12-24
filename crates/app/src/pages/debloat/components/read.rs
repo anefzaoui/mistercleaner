@@ -9,23 +9,31 @@ use mcl_sysinfo::summary::Got;
 
 use crate::pages::sysinfo::{Once, Slot};
 
-/// How long the reading may take before the page says Windows didn't answer.
+/// How long the reading may take before the page says Windows didn't answer. The reader gives
+/// each list less, so the one that came is shown.
 pub const LIMIT: Duration = Duration::from_secs(60);
 
 /// Where the page's facts come from: this PC, or made-up ones.
 pub type Source = fn() -> Found;
 
 fn source() -> Source {
-    super::demo::source().unwrap_or(nothing)
+    super::demo::source().unwrap_or(this_pc())
 }
 
-/// No source for this PC yet.
-fn nothing() -> Found {
-    use mcl_debloat::components::Why;
-    Found {
-        build: 0,
-        features: Err(Why::Missing),
-        packages: Err(Why::Missing),
+fn this_pc() -> Source {
+    // A test never reads the PC it runs on: it gives its own source.
+    #[cfg(all(windows, not(test)))]
+    {
+        crate::win32::components::found
+    }
+    #[cfg(any(not(windows), test))]
+    {
+        use mcl_debloat::components::Why;
+        || Found {
+            build: 0,
+            features: Err(Why::Missing),
+            packages: Err(Why::Missing),
+        }
     }
 }
 
