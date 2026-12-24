@@ -498,3 +498,33 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "removal-tool-reports"
+name = "Send no reports of the malware removal tool"
+does = "Microsoft's Malicious Software Removal Tool still scans and cleans, but no longer reports what it found."
+loses = "Microsoft learns nothing from an infection on this PC."
+warning = "Reports of infections help Microsoft to protect everyone. The tool itself stays on. Turn its reports off?"
+page = "privacy"
+group = "Diagnostic data"
+words = ["MRT", "MSRT"]
+kind = "confirm"
+level = "expert"
+after = "nothing"
+admin = true
+windows = [
+    { from = 14393, editions = ["enterprise"], proof = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services" },
+    { from = 14393, editions = ["home", "pro", "education"], proof = "to check: Microsoft's page is written for Enterprise only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\MRT'
+name = "DontReportInfectionInformation"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
