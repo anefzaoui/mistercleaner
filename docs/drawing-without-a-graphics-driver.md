@@ -36,7 +36,8 @@ Where the numbers come from:
   [anefzaoui/mesa-dist-win](https://github.com/anefzaoui/mesa-dist-win/releases), version 26.3.1-2. The
   unpacked size is a 64-bit copy used in our test machines.
 - **First picture:** Mister Download Manager on a Windows 7 test machine
-  ([its #2651](https://github.com/anefzaoui/misterdownloadmanager/issues/2651)).
+  ([its #2651](https://github.com/anefzaoui/misterdownloadmanager/issues/2651)), with another build of
+  the same Mesa version than the one whose sizes stand here.
 - **Idle load:** measured by a user of Mister Download Manager on a server with 8 virtual processors, at
   three window sizes ([its #476](https://github.com/anefzaoui/misterdownloadmanager/issues/476)). That
   program redrew about once a second then; ours may differ.

@@ -123,8 +123,7 @@ fn words(cause: Cause, log: Option<&Path>) -> String {
              maker's. Install the graphics driver from there, then start Mister Cleaner again.\n\
              \u{2022} In a virtual machine, turn on 3D graphics and install its guest tools. In a \
              remote session, use the PC directly.\n\
-             \u{2022} If the newest driver doesn't help, the graphics card may be too old: Mister \
-             Cleaner can't run on this PC yet."
+             \u{2022} If neither helps, Mister Cleaner can't run here yet."
         }
         Cause::Other => {
             "Mister Cleaner can't open its window: something went wrong as it started.\n\n\
@@ -404,7 +403,7 @@ mod tests {
             // Where to look when Windows doesn't know the card, and when to stop looking.
             "PC's model",
             "guest tools",
-            "too old",
+            "can't run here yet",
         ] {
             assert!(text.contains(part), "no {part:?} in: {text}");
         }

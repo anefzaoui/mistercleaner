@@ -160,7 +160,7 @@ Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issue
     - ✅ So do the timed tests of the log, the settings, the restore point helper and the channel between two copies of the app: they check what the code did, and only a hang reaches their limits ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
   - 🔄 On a PC without OpenGL 2.0 (no graphics driver, some virtual machines): a message instead of no window, then software drawing as Mister Download Manager offers it ([#99](https://github.com/anefzaoui/mistercleaner/issues/99))
     - ✅ The message: a plain Windows one that says what happened and what to do; any other failure to open the window has its own words
-    - ✅ It says where to find the driver, what a virtual machine needs, and that a card can be too old
+    - ✅ It says where to find the driver, what a virtual machine needs, and when Mister Cleaner can't run there yet
     - 📋 Software drawing: the ways are [compared](docs/drawing-without-a-graphics-driver.md); recommended is Mesa's, downloaded only after the person agrees, once there are signed releases
 
 Phase E, the classic cleaner's features done properly:
