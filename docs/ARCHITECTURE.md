@@ -146,6 +146,18 @@ hands its command line over and ends: `/show <section>` (or `--section`) selects
 brings the window forward, a plain launch brings it forward, `/exit` closes it. Debug test copies
 run with `MCL_NO_FOREGROUND=1` never take the foreground.
 
+The copy that runs may not be the one a person started. Each command says which program sent it
+(its version, 64 or 32 bits), and `ipc.json` which one listens. When they differ, the window says so
+in the bar above the page and names both (#270). A copy from before this takes the command and can't
+say it (its `ipc.json` names no version), so the launch does, in a Windows message box.
+
+An account signed in twice has two Windows sessions, and its copies share a data folder. A command
+also carries the number of the session it was sent from: from another one it is answered
+`other-session` and not taken, as the window would come up where nobody is looking (#178). The launch
+says so in a message box and ends, so there is still one copy in a data folder. `/exit` is taken from
+every session. None of this is about trust: who may send a command is settled by the token in
+`ipc.json`, which only those who can read the data folder have.
+
 When the window can't be made (OpenGL older than 2.0, another error of eframe's, or a panic before
 the window is up), the crash monitor is told the app closes normally and a plain Windows message
 says what happened and what to do (`nowindow.rs`). A panic that isn't the graphics driver's has left
@@ -697,6 +709,7 @@ The app's own files:
 | `win32/apps.rs` | part of `win32.rs`'s module, in a file of its own: this account's Store apps (#30), from WinRT's `PackageManager`, only read. Its factory is looked up in combase.dll at run time, so that the app still starts on Windows 7, which has no WinRT: windows-rs's own constructors would import it. `apps/removal.rs` is the change engine's way to one app: read, removed for this account, or registered again from the files Windows keeps. Only administrators are told which files it keeps, so without rights an app is never said to come back from them. An app other packages add to (optional packages) or run on, or of which that can't be read, stays: what becomes of them isn't known. `apps/linux.rs` tells which apps are Linux systems (WSL), by Windows' notes of them (`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`) and by a disk in the app's own data; they stay, as every file in them would go too |
 | `win32/own.rs` | part of `win32.rs`'s module, in a file of its own: the one way the app starts its own helpers (#124), and its tests |
 | `own_places.rs` | this copy's own places and the fixed ones every copy shares, one list for Analyze and the change engine (#19) |
+| `win32/session.rs` | part of `win32.rs`'s module, in a file of its own: the Windows session a process runs in (#178) |
 | `win32/admin_home.rs` | part of `win32.rs`'s module, in a file of its own: the administrators' folder (#177), and its tests |
 
 Outside `win32.rs` (with the files in `win32/`, parts of its module) the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
