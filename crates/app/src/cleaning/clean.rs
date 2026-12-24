@@ -450,6 +450,14 @@ pub enum Fate {
     Deleted,
     /// Its deletion failed: it can't be undone, only deleted.
     Stuck,
+    /// The kept copy is gone: it can't come back.
+    Lost,
+    /// A registry key of which a part is gone; its backup is kept.
+    Half,
+    /// Nobody knows whether it went.
+    Unknown,
+    /// The clean ended before it came to this one.
+    NotBegun,
     Back,
     /// A clean would take it.
     Goes,
@@ -690,6 +698,12 @@ pub enum Why {
     Rights,
     /// The entry that names it hasn't been read by a person yet.
     Unread,
+    /// Windows moves or replaces it when it starts next, or something beside it, or that can't be told.
+    Restart,
+    /// Its item empties it and doesn't delete it: that isn't built yet.
+    ToEmpty,
+    /// Files that belong together go together, and one of them stays.
+    Set,
 }
 
 #[cfg(test)]
