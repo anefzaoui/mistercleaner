@@ -519,7 +519,7 @@ fn is_known(file: &Path, windows: &Path) -> bool {
     };
     file.parent()
         .is_some_and(|folder| low(folder) == low(windows))
-        && (one_of(&OLD, name) || OLD_WITH_A_LANGUAGE.iter().any(|s| with_language(&s)))
+        && (one_of(&OLD, name) || OLD_WITH_A_LANGUAGE.iter().any(|s| with_language(s)))
 }
 
 /// Whether a part of `path` still looks like one of the short names that drives keep beside the long
