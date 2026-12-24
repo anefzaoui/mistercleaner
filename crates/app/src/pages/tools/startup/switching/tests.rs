@@ -648,7 +648,7 @@ fn a_switch_that_failed_halfway_isnt_called_unchanged() {
 
 /// What stands there isn't what the failed switch would have written: another program's stays.
 #[test]
-fn an_undo_after_a_failure_leaves_anothers_record() {
+fn an_undo_after_a_failure_leaves_a_foreign_record() {
     let (mut p, _) = half_failed(vec![2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     p.asks_back();
     let said = p.yes();

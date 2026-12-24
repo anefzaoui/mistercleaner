@@ -132,7 +132,7 @@ fn a_preview_with_another_change_isnt_run() {
 
 /// One journal for all acts: each sees, and undoes, its own changes only.
 #[test]
-fn an_act_neither_sees_nor_undoes_anothers_changes() {
+fn an_act_neither_sees_nor_undoes_changes_of_others() {
     let dir = tempfile::tempdir().unwrap();
     let system = FakeSystem::new();
     let made = |act, changes: Vec<Change>| {
