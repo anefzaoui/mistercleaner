@@ -292,7 +292,7 @@ mod tests {
             for cmd in cmds {
                 tx.send(mcl_ipc::Incoming {
                     cmd: cmd.clone(),
-                    from: None,
+                    from: Some(mcl_ipc::Program::this()),
                 })
                 .unwrap();
             }
@@ -469,7 +469,7 @@ mod tests {
                 if shown.get() == 1 {
                     tx.send(mcl_ipc::Incoming {
                         cmd: late.clone(),
-                        from: None,
+                        from: Some(mcl_ipc::Program::this()),
                     })
                     .unwrap();
                 }
@@ -484,6 +484,79 @@ mod tests {
                 })
             });
             assert_eq!(shown.get(), times, "{late:?}");
+        }
+    }
+
+    /// Another version started while there is only the message is said in it (#270), whether it came
+    /// before the message, while it was open or as it closed; once, however often it is started.
+    #[test]
+    fn another_version_is_said_in_the_message() {
+        let other = || mcl_ipc::Incoming {
+            cmd: mcl_ipc::Command::default(),
+            from: Some(mcl_ipc::Program {
+                version: "9.8.7".into(),
+                bits: 64,
+            }),
+        };
+        for (when, messages) in [("before", 1), ("open", 2), ("closing", 2)] {
+            let (tx, inbox) = Inbox::fake();
+            let shown = RefCell::new(Vec::new());
+            let forward = Cell::new(0);
+            let send = || {
+                for _ in 0..2 {
+                    tx.send(other()).unwrap();
+                }
+            };
+            let at_close = || {
+                if when == "closing" && shown.borrow().len() == 1 {
+                    send();
+                }
+            };
+            if when == "before" {
+                send();
+            }
+            tell(&graphics(), None, &inbox, |_, text| {
+                shown.borrow_mut().push(text.to_owned());
+                if when == "open" && shown.borrow().len() == 1 {
+                    send();
+                }
+                Some(OwnClose {
+                    looks: Cell::new(6),
+                    at_close: &at_close,
+                    closed: Cell::new(false),
+                    forward: &forward,
+                })
+            });
+            let shown = shown.into_inner();
+            assert_eq!(shown.len(), messages, "{when}: {shown:?}");
+            let last = shown.last().unwrap();
+            assert!(last.contains("9.8.7 (64-bit)"), "{when}: {last}");
+            assert!(last.contains("can't open its window"), "{when}: {last}");
+        }
+    }
+
+    /// [`Fake`], closed on its own: each message opened again is open again.
+    struct OwnClose<'a> {
+        looks: Cell<u32>,
+        at_close: &'a dyn Fn(),
+        closed: Cell<bool>,
+        forward: &'a Cell<u32>,
+    }
+
+    impl Message for OwnClose<'_> {
+        fn is_open(&self) -> bool {
+            let left = self.looks.get();
+            self.looks.set(left.saturating_sub(1));
+            if left == 1 {
+                (self.at_close)();
+            }
+            left > 1 && !self.closed.get()
+        }
+        fn come_forward(&self) {
+            self.forward.set(self.forward.get() + 1);
+        }
+        fn close(&self) {
+            self.closed.set(true);
         }
     }
 
