@@ -119,7 +119,6 @@ const WINDOWS: [&str; 3] = ["Windows", "Windows Explorer", "Windows Defender"];
 /// The Winapp2 entries of Windows itself that have no program a person could close, each read. The apps
 /// that come with Windows (Notepad, Sticky Notes, Camera) aren't among them.
 const NO_PROGRAM: &[&str] = &[
-    ".NET Framework",
     ".NET Platform",
     "Microsoft DirectX",
     "Microsoft DirectX Shader Cache",
@@ -266,6 +265,8 @@ mod tests {
             "Microsoft Sticky Notes",
             "Windows Voice Recorder",
             "Windows Camera",
+            // Other programs' settings are in its store.
+            ".NET Framework",
         ] {
             let item = of(&format!("winapp2/{app}"));
             assert!(
