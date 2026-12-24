@@ -148,10 +148,12 @@ run with `MCL_NO_FOREGROUND=1` never take the foreground.
 
 The copy that runs may not be the one a person started. Each command says which program sent it
 (its version, 64 or 32 bits), and `ipc.json` which one listens. When they differ, the window says so
-in the bar above the page and names both (#270). A copy from before this takes the command and can't
+in the bar above the page and names both (#270); where there is only the message that says why there
+is no window, that message opens again and says it. A copy from before this takes the command and can't
 say it (its `ipc.json` names no version), so the launch does, in a Windows message box.
 
-An account signed in twice has two Windows sessions, and its copies share a data folder. A command
+An account signed in twice has two Windows sessions, and its copies share a data folder (so do those
+of two accounts, for a portable copy on a disk without access rules). A command
 also carries the number of the session it was sent from: from another one it is answered
 `other-session` and not taken, as the window would come up where nobody is looking (#178). The launch
 says so in a message box and ends, so there is still one copy in a data folder. `/exit` is taken from
