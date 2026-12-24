@@ -1261,3 +1261,32 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "cortana"
+name = "Turn off Cortana"
+does = "Cortana no longer listens, answers or learns about you. Search still works."
+loses = "You can't use Cortana any more."
+page = "privacy"
+group = "Search and Bing"
+words = ["assistant", "voice"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 10240, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowcortana" },
+    { from = 10240, to = 19045, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowcortana", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+name = "AllowCortana"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
