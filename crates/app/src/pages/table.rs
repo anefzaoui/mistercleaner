@@ -138,7 +138,14 @@ fn share_bar(ui: &Ui, at: Pos2, share: f32) {
     let used = (inside.width() * share.clamp(0.0, 1.0)).round();
     px_rect(ui, r, c.border);
     px_rect(ui, inside, c.track);
-    px(ui, inside.left(), inside.top(), used, inside.height(), c.accent);
+    px(
+        ui,
+        inside.left(),
+        inside.top(),
+        used,
+        inside.height(),
+        c.accent,
+    );
 }
 
 /// The narrowest a column that takes the rest of the width gets.
@@ -171,7 +178,6 @@ pub struct Table<'a> {
 pub struct State {
     pub list: ListState,
     /// The box beside the titles was clicked in the last frame.
-    #[allow(dead_code, reason = "the Apps page has boxes without this one")]
     pub all_clicked: bool,
     /// How far the columns are scrolled sideways.
     x: f32,
