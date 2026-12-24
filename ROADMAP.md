@@ -245,7 +245,9 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
 - 📋 Update settings ([#34](https://github.com/anefzaoui/mistercleaner/issues/34))
 - 📋 Network ([#35](https://github.com/anefzaoui/mistercleaner/issues/35))
 - 📋 Security: hardening; protections shown and turned back on, never off ([#36](https://github.com/anefzaoui/mistercleaner/issues/36))
-- 📋 Taskbar and Start, File Explorer, Desktop and input ([#37](https://github.com/anefzaoui/mistercleaner/issues/37))
+- 🔄 Taskbar and Start, File Explorer, Desktop and input ([#37](https://github.com/anefzaoui/mistercleaner/issues/37))
+  - 🔄 The tweaks as data, each with the Windows it is for and where that is said; ads and suggestions in Windows' own places with them (shown, not switched)
+  - 📋 The values Microsoft documents nowhere, tried on Windows 7, 8.1, 10 and 11; until then they are in the data and not shown
 - 📋 Tools > Repair, a new page: Windows' files, Windows Update and the network ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
 
 Phase G, the rest of the suite, once the cleaner is stable (each section a module, its design learned from open-source projects first):
