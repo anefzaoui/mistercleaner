@@ -6,9 +6,11 @@ use std::time::{Duration, Instant};
 
 use mcl_changes::{Ask, BatchReport, Change, Halt, Left, Outcome, SysError};
 
-use super::super::clean::{Cleaned, Counts, End, Failed, Fate, File, Held, How, ItemCleaned, Why};
+use super::super::clean::{
+    Cleaned, Counts, End, Failed, Fate, File, Held, How, ItemCleaned, OpenProgram, Why,
+};
 use super::super::hold::NotHeld;
-use super::look::{self, Kept, Program, add, at, count, file};
+use super::look::{self, Kept, at, count, file};
 use super::{Ends, Mind, Way, Work};
 use crate::own_changes::Act;
 use crate::win32::running::Process;
@@ -23,16 +25,53 @@ struct Last<'a, W> {
     look: &'a Kept,
     /// Which programs ran, and when that was; none when it couldn't be told.
     seen: (Instant, Option<Vec<Process>>),
-    /// The programs that were found running, by their names.
-    started: HashSet<String>,
+    /// What of `seen` is told of each row's program already.
+    rows: HashMap<usize, Option<OpenProgram>>,
+    stayed: Stayed,
+}
+
+/// What stayed for something that the engine has no word for, by the changes' numbers.
+#[derive(Default)]
+struct Stayed {
+    /// The program that had been started, and the row that belongs to it.
+    under: HashMap<u32, (usize, OpenProgram)>,
+    /// It couldn't be told whether its program runs, or whether it is what it was.
+    untold: HashSet<u32>,
 }
 
 impl<W: Way> Last<'_, W> {
-    fn runs(&mut self, program: &Program) -> Option<bool> {
+    /// Whether the programs of all rows that name one of `set` are closed: whichever row it counts for,
+    /// each of them would find it gone.
+    fn closed(&mut self, set: &[u32]) -> Result<(), (Left, String)> {
+        let look = self.look;
+        let mut rows: Vec<usize> = Vec::new();
+        for row in set.iter().flat_map(|n| look.rows_of(at(*n))) {
+            if look.rows[row].program.is_some() && !rows.contains(&row) {
+                rows.push(row);
+            }
+        }
+        if rows.is_empty() {
+            return Ok(());
+        }
         if self.seen.0.elapsed() > FRESH {
             self.seen = (Instant::now(), self.way.running().ok());
+            self.rows.clear();
         }
-        Some(program.runs(self.seen.1.as_ref()?).is_some())
+        let Some(running) = &self.seen.1 else {
+            self.stayed.untold.extend(set);
+            return Err((Left::Refused, "whether its program runs isn't known".into()));
+        };
+        for row in rows {
+            let program = look.rows[row].program.as_ref();
+            let runs = self.rows.entry(row);
+            let runs = runs.or_insert_with(|| program.and_then(|p| p.runs(running)));
+            if let Some(program) = runs {
+                let of = set.iter().map(|n| (*n, (row, program.clone())));
+                self.stayed.under.extend(of);
+                return Err((Left::InUse, "its program runs now".into()));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -43,19 +82,9 @@ impl<W: Way> Ask for Last<'_, W> {
     }
 
     fn before_set(&mut self, set: &[u32]) -> Result<Box<dyn Any>, (Left, String)> {
+        self.closed(set)?;
         let look = self.look;
-        let first = at(set[0]);
-        if let Some(program) = &look.rows[look.row_of[first]].program {
-            match self.runs(program) {
-                Some(false) => {}
-                Some(true) => {
-                    self.started.insert(program.name.clone());
-                    return Err((Left::InUse, "its program runs now".into()));
-                }
-                None => return Err((Left::Refused, "whether its program runs isn't known".into())),
-            }
-        }
-        let Some(files) = look.set_of[first].map(|n| &look.sets[n]) else {
+        let Some(files) = look.set_of[at(set[0])].map(|n| &look.sets[n]) else {
             return Ok(Box::new(()));
         };
         // Whole or not at all: one that stays by now keeps the others.
@@ -66,7 +95,10 @@ impl<W: Way> Ask for Last<'_, W> {
             Ok(held) => Ok(Box::new(held)),
             Err(NotHeld::InUse) => Err((Left::InUse, "a program has it open".into())),
             Err(NotHeld::Changed) => Err((Left::Changed, "it isn't as it was planned".into())),
-            Err(NotHeld::Unknown) => Err((Left::Refused, "it couldn't be looked at".into())),
+            Err(NotHeld::Unknown) => {
+                self.stayed.untold.extend(set);
+                Err((Left::Refused, "it couldn't be looked at".into()))
+            }
         }
     }
 }
@@ -159,7 +191,7 @@ fn told(
     look: &Kept,
     report: &BatchReport,
     broke: Option<Failed>,
-    started: &HashSet<String>,
+    stayed: &Stayed,
 ) -> (Cleaned, Vec<Vec<File>>) {
     let became = became(report, look);
     let mut cleaned = Cleaned {
@@ -174,13 +206,14 @@ fn told(
         .map(|row| {
             let counts = Counts {
                 left: row.left.clone(),
+                left_registry: row.left_registry.clone(),
                 ..Counts::default()
             };
             (counts, row.stay.clone())
         })
         .collect();
-    // What stayed for a program that was started since the look, by its row.
-    let mut kept_open: HashMap<usize, (u64, u64)> = HashMap::new();
+    // What of a row stayed for its own program, that was started since the look.
+    let mut own: HashMap<usize, Vec<OpenProgram>> = HashMap::new();
     let mut shared = vec![0; look.rows.len()];
     for item in look.preview.to_apply() {
         let n = look.row_of[at(item.seq)];
@@ -203,21 +236,38 @@ fn told(
                 }
             }
             Became::Left(why) => {
+                let why = match stayed.untold.contains(&item.seq) {
+                    true => Why::Untold,
+                    false => why,
+                };
                 here.fate = Fate::Stayed(why);
                 let folder = matches!(item.change, Change::RemoveEmptyFolder { .. });
-                let program = look.rows[n].program.as_ref();
-                let runs = program.is_some_and(|p| started.contains(&p.name));
-                if item.change.path().is_none() {
-                    cleaned.skipped += 1;
-                } else if why == Why::InUse && runs && !folder {
-                    let of = kept_open.entry(n).or_default();
-                    *of = (of.0 + 1, of.1 + here.bytes);
-                } else if !folder || why == Why::NotEmpty {
-                    add(&mut row.0.left, why, 1);
+                let left = match here.registry {
+                    true => &mut row.0.left_registry,
+                    false => &mut row.0.left,
+                };
+                match stayed.under.get(&item.seq) {
+                    // Only that something is still in it is said of folders.
+                    _ if folder && why != Why::NotEmpty => {}
+                    Some((of, program)) => {
+                        let program = OpenProgram {
+                            files: u64::from(!here.registry),
+                            bytes: here.bytes,
+                            registry: u64::from(here.registry),
+                            ..program.clone()
+                        };
+                        if *of == n {
+                            program.add_to(own.entry(n).or_default());
+                        } else {
+                            Why::add(left, why, 1);
+                            program.add_to(&mut cleaned.started);
+                        }
+                    }
+                    None => Why::add(left, why, 1),
                 }
             }
             Became::Skipped => {
-                cleaned.skipped += 1;
+                Why::add(&mut row.0.left_registry, Why::Changed, 1);
                 here.fate = Fate::Stayed(Why::Changed);
             }
             Became::Half => {
@@ -239,20 +289,26 @@ fn told(
     for (n, (mut counts, all)) in rows.into_iter().enumerate() {
         let row = &look.rows[n];
         let mut open = row.open.clone();
-        if let Some((n, bytes)) = kept_open.get(&n).copied() {
-            match (&row.program, counts.any()) {
-                // "Its program ran" is said only of an item of which nothing went.
-                (Some(program), false) => {
-                    open = Some(super::super::clean::OpenProgram {
-                        files: n,
-                        bytes,
-                        ..super::super::clean::OpenProgram::new(&program.name, false)
-                    });
+        let mine = own.remove(&n).unwrap_or_default();
+        match &mine[..] {
+            // "Its program ran" is said only of an item of which nothing went.
+            [program] if !counts.any() => open = Some(program.clone()),
+            some => {
+                for program in some {
+                    for (left, n) in [
+                        (&mut counts.left, program.files),
+                        (&mut counts.left_registry, program.registry),
+                    ] {
+                        if n > 0 {
+                            Why::add(left, Why::InUse, n);
+                        }
+                    }
+                    program.add_to(&mut cleaned.started);
                 }
-                _ => add(&mut counts.left, Why::InUse, n),
             }
         }
-        let nothing = !counts.any() && counts.left.is_empty() && open.is_none();
+        let left = !counts.left.is_empty() || !counts.left_registry.is_empty();
+        let nothing = !counts.any() && !left && open.is_none();
         if nothing && row.missing.is_empty() && all.is_empty() && shared[n] == 0 {
             continue;
         }
@@ -301,7 +357,8 @@ impl<W: Way> Mind<W> {
             way: &self.way,
             look: &look,
             seen: (Instant::now(), Some(running)),
-            started: HashSet::new(),
+            rows: HashMap::new(),
+            stayed: Stayed::default(),
         };
         let mut engine = self.open(Act::Clean, &look.places)?;
         let ran = engine.run_asking(&look.preview, &mut last, &progress);
@@ -322,7 +379,7 @@ impl<W: Way> Mind<W> {
             },
         };
         drop(engine);
-        let (mut cleaned, files) = told(&look, &report, broke, &last.started);
+        let (mut cleaned, files) = told(&look, &report, broke, &last.stayed);
         self.last = files;
         if how == How::DeleteNow
             && cleaned.end == End::Whole
