@@ -27,6 +27,7 @@ use crate::model::{Detect, EntryKind, Exclude, FileRule, FolderPolicy, Item, Rul
 use crate::own::{NotProtected, OwnFolders, Settled, is_still_real, opens_as_another};
 use crate::pattern::{self, Dialect, Glob, PathPattern};
 use crate::registry::{RegKey, RegistryView, ValueText};
+use crate::shortcut;
 
 /// One thing to clean: the hand-over to the change engine, which backs it up and applies it.
 /// The list can go stale: the change engine opens each target again without following links and
@@ -163,6 +164,8 @@ pub struct ItemReport {
     pub in_file: Vec<String>,
     /// Analyze stopped before it was through with this item: there may be more than is listed.
     pub cut_short: bool,
+    /// Its files are shortcuts that led nowhere ([`Item::only_dead_shortcuts`]).
+    pub dead_shortcuts: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -186,7 +189,8 @@ pub struct Plan {
     /// Every target once, in the order to apply them: files, then folders deepest first, then
     /// registry values, then keys.
     pub targets: Vec<Target>,
-    /// Listed by Analyze, and no longer sure not to be Mister Cleaner's own.
+    /// Listed by Analyze, and no longer sure not to be Mister Cleaner's own; or a shortcut listed for
+    /// leading nowhere that isn't sure to any more.
     pub left_out: Vec<Target>,
     /// Mister Cleaner's own folders, and what other copies met keep ([`crate::Copies`]): the change
     /// engine protects these too.
@@ -214,15 +218,16 @@ impl Analysis {
         let mut own = self.own.settle(&mut disk)?;
         own.met(&self.copies);
         let mut seen = HashSet::new();
-        let (mut targets, left_out): (Vec<Target>, Vec<Target>) = self
+        type Listed<'a> = Vec<(&'a Target, bool)>;
+        let (targets, left_out): (Listed, Listed) = self
             .items
             .iter()
-            .flat_map(|i| i.targets.iter())
-            .filter(|t| seen.insert(identity(t)))
-            .cloned()
-            .partition(|t| match t {
+            .flat_map(|i| i.targets.iter().map(|t| (t, i.dead_shortcuts)))
+            .filter(|(t, _)| seen.insert(identity(t)))
+            .partition(|(t, dead)| match t {
                 Target::File { path, .. } => {
                     is_still_real(path, &mut disk)
+                        && (!dead || shortcut::leads_nowhere(path, &self.env, &mut disk))
                         && !own.holds(path, false)
                         && !own.is_in_a_copy(path, &mut disk)
                         && !own.is_other_name(path, &mut disk)
@@ -240,6 +245,9 @@ impl Analysis {
                     !names_own(key, None, registry, &own, &self.env, &mut disk)
                 }
             });
+        let whole =
+            |all: Listed| -> Vec<Target> { all.into_iter().map(|(t, _)| t.clone()).collect() };
+        let (mut targets, left_out) = (whole(targets), whole(left_out));
         targets.sort_by_key(|t| match t {
             Target::File { .. } => (0, 0),
             Target::Folder { path } => (1, usize::MAX - path.components().count()),
@@ -338,8 +346,10 @@ pub fn analyze(
         walk.settled = item
             .min_age
             .map(|age| now.checked_sub(age).unwrap_or(SystemTime::UNIX_EPOCH));
+        walk.only_dead_shortcuts = item.only_dead_shortcuts;
         let mut report = ItemReport {
             item: item.id.clone(),
+            dead_shortcuts: item.only_dead_shortcuts,
             ..ItemReport::default()
         };
         let excludes = Excludes::new(item, env, &mut walk.disk, &mut report);
@@ -632,6 +642,8 @@ struct Walk<'a> {
     skipped_at: HashSet<String>,
     /// This item leaves out what was made or changed after this time.
     settled: Option<SystemTime>,
+    /// This item takes only shortcuts that lead nowhere.
+    only_dead_shortcuts: bool,
     /// The places already asked about, each as a definition or the environment spells it in its
     /// folder's real path. The definitions' thousands of rules start from the same few folders and
     /// mostly name programs that aren't there, so without this nearly every question is one
@@ -730,6 +742,32 @@ impl Disk {
         real_path(path)
     }
 
+    /// Whether surely nothing is at `path`, a full one: every folder on the way that is there is a
+    /// plain one, and the first name that isn't there is missing as the file system says it. Behind a
+    /// link everything looks missing while the link's drive is away, so a link on the way is no
+    /// answer; nor is a file on the way, no access, or any other error.
+    pub(crate) fn is_missing(&mut self, path: &Path) -> bool {
+        let mut way: Vec<&Path> = path.ancestors().collect();
+        // The drive itself, last here, isn't asked for.
+        way.pop();
+        for at in way.into_iter().rev() {
+            self.questions += 1;
+            match fs::symlink_metadata(at) {
+                Ok(m) if matches!(kind_of(&m), Kind::Folder) => {}
+                Ok(_) => return false,
+                Err(e) => return e.kind() == ErrorKind::NotFound,
+            }
+        }
+        false
+    }
+
+    /// Whether `path` is a file whose content is on this computer, not only in the cloud.
+    pub(crate) fn is_here(&mut self, path: &Path) -> bool {
+        self.questions += 1;
+        fs::symlink_metadata(path)
+            .is_ok_and(|m| matches!(kind_of(&m), Kind::File(_)) && !is_away(&m))
+    }
+
     /// When `path` was made or last changed, whichever is later, asked of the file itself: a
     /// folder's listing can be behind for a file a program holds open.
     fn touched(&mut self, path: &Path) -> Option<SystemTime> {
@@ -778,6 +816,27 @@ struct Compiled {
     nregex: Option<Regex>,
     wholeregex: Option<Regex>,
     nwholeregex: Option<Regex>,
+}
+
+/// Whether opening this file would fetch it from the cloud or a slow store.
+fn is_away(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
+        const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x4_0000;
+        const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+        meta.file_attributes()
+            & (FILE_ATTRIBUTE_OFFLINE
+                | FILE_ATTRIBUTE_RECALL_ON_OPEN
+                | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+            != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        false
+    }
 }
 
 /// What a folder entry is, read without following it.
@@ -1129,6 +1188,11 @@ impl Walk<'_> {
                         self.skip(&mut report.skipped.protected, &path);
                         continue;
                     }
+                    if self.only_dead_shortcuts
+                        && !shortcut::leads_nowhere(&path, self.env, &mut self.disk)
+                    {
+                        continue;
+                    }
                     let target = Target::File {
                         path,
                         size,
@@ -1307,6 +1371,7 @@ impl<'a> Walk<'a> {
             listed: Paths::default(),
             skipped_at: HashSet::new(),
             settled: None,
+            only_dead_shortcuts: false,
             seen: HashMap::new(),
             drives: Vec::new(),
         }

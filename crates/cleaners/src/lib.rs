@@ -13,6 +13,9 @@
 //! - [`page`] maps the Custom Clean page's own items onto the definitions.
 //!
 //! - [`own`] keeps every item off Mister Cleaner's own folders: Analyze doesn't run without them.
+//! - [`windows`] has our own definitions, for the Windows tab's items no vendored file does.
+//! - [`steps`] reads the Windows tab's items that need more than files and registry keys, and says
+//!   what would clean them; nothing does yet.
 //! - [`sets`] says which listed files are one database, and go together or stay.
 //!
 //! Cleaning itself is not here: [`Analysis::plan`] checks the list again and gives the [`Target`]s
@@ -29,8 +32,11 @@ pub mod page;
 pub mod pattern;
 pub mod registry;
 pub mod sets;
+mod shortcut;
 pub mod sources;
+pub mod steps;
 pub mod winapp2;
+pub mod windows;
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -46,7 +52,7 @@ pub use own::{Copies, HardLinks, Links, NotProtected, OwnFolders};
 pub use registry::{Hive, MemoryRegistry, NoRegistry, RegKey, RegistryView, ValueText};
 pub use sources::Source;
 
-/// The items of the vendored definitions, sorted ([`kinds`]).
+/// The items of the vendored definitions and our own, sorted ([`kinds`]).
 #[derive(Debug, Default)]
 pub struct Definitions {
     /// The offered ones: all that the page, Analyze and a look-up by id know of.
@@ -69,6 +75,8 @@ impl Definitions {
                         Err(e) => out.problems.push(e),
                     }
                 }
+                // Built below, not read from a file.
+                Source::Own => {}
                 Source::Winapp2 => {
                     let p = winapp2::parse(f.path, f.text);
                     out.items.extend(p.items);
@@ -77,6 +85,7 @@ impl Definitions {
                 }
             }
         }
+        out.items.extend(windows::items());
         (out.items, out.not_offered) = kinds::sort(out.items);
         out
     }

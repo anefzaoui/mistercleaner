@@ -14,7 +14,8 @@ use mcl_cleaners::{
 };
 use sha2::{Digest, Sha256};
 
-/// Every option of the vendored files as the files give them, before any sorting.
+/// Every option of the vendored files as the files give them, and every definition of our own, before
+/// any sorting.
 fn vendored() -> Vec<Item> {
     FILES
         .iter()
@@ -22,6 +23,7 @@ fn vendored() -> Vec<Item> {
             Source::Winapp2 => winapp2::parse(f.path, f.text).items,
             s => cleanerml::parse(s, f.path, f.text).unwrap().items,
         })
+        .chain(mcl_cleaners::windows::items())
         .collect()
 }
 
@@ -926,7 +928,11 @@ fn deletes(item: &Item) -> String {
         .iter()
         .map(|e: &Exclude| format!("{e:?}"))
         .collect();
-    format!("{}\n-\n{}", rules.join("\n"), excludes.join("\n"))
+    let dead = match item.only_dead_shortcuts {
+        true => "\n-\nonly shortcuts that lead nowhere",
+        false => "",
+    };
+    format!("{}\n-\n{}{dead}", rules.join("\n"), excludes.join("\n"))
 }
 
 fn fingerprint(item: &Item) -> String {

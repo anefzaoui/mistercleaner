@@ -302,6 +302,14 @@ da64fa53fabd6f68 cleanerml/teracopy/lastdir
 b5bfdaea7477e9a8 cleanerml/textsrch/startupdir
 6c789c8cc6edc8dc cleanerml/virtualdub/filespec
 e807192c2309fb04 cleanerml/virtualdub/mru
+bad42c5a85ecb823 own/windows/desktop_shortcuts
+cd161d70b16e214a own/windows/folder_windows
+18ba7e5daf8443f2 own/windows/iis_logs
+925239bb14d3b9ae own/windows/memory_dumps
+b7f257c578d62bdb own/windows/menu_order
+60c9731b7bcfb870 own/windows/old_prefetch
+fc714cfc81d37a8d own/windows/start_menu_shortcuts
+4d0c25206bee6194 own/windows/user_assist
 a1ac88641ef2a2f3 winapp2/.NET Framework
 80034153f0e35af1 winapp2/.NET Platform
 28f0a97834ac3d8b winapp2/1Browser Web Browsing Cookies

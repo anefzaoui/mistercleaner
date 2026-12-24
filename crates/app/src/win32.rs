@@ -28,6 +28,10 @@ pub mod own;
 /// A plain message box, for when there is no window (#99), in a file of its own too.
 pub mod message;
 
+/// What Analyze asks Windows for Custom Clean's items that are no files and registry values (#19), in
+/// a file of its own too.
+pub mod clean_steps;
+
 /// What System Info's Network page asks Windows (#77), in a file of its own too.
 pub mod network;
 /// What the Tools pages' lists ask Windows (#22), in a file of its own too.
@@ -5260,7 +5264,7 @@ pub fn flash(h: &impl raw_window_handle::HasWindowHandle) {
     unsafe { FlashWindowEx(&flash) };
 }
 
-/// One of the account's own folders as Explorer names it in `Shell Folders` ("Personal" is
+/// One of the account's own folders as Explorer names it in `Shell Folders` ("Desktop"; "Personal" is
 /// Documents, "My Music", "My Pictures", "My Video"): the folder's real place, moved or not.
 /// Read only, for the account Mister Cleaner runs as.
 pub fn shell_folder(name: &str) -> Option<String> {

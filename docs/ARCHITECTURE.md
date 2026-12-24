@@ -1067,6 +1067,28 @@ tests, by name, until the item is read again.
 `page.rs` maps the Custom Clean page's own items onto the definitions; the ones with none need
 Mister Cleaner's own code (Recycle Bin, clipboard, DNS cache and the others).
 
+**Our own definitions** (`windows.rs`, `Source::Own`, sorted in `kinds/own.txt`, #19) are for the Windows
+tab's items that no vendored file does as the page means them: memory dumps,
+dead shortcuts, old prefetch data, IIS logs and three lists of Explorer. They are ordinary
+items: the same kinds, tests, limits, exclusions and undo. Two say more than a file rule can:
+
+- *Old Prefetch data* is `safe after a month` (`kinds::UNUSED`): a program that starts writes its file again.
+- The two shortcut items take only a shortcut that surely leads nowhere (`Item::only_dead_shortcuts`,
+  `shortcut.rs`, which reads the documented format itself and never asks Windows to repair or follow one).
+  Any doubt keeps it: another drive, a share, a link among the folders on the way (what is behind it may only be
+  away), the Windows folder, a variable, a Store app, a file kept in
+  the cloud. `Analysis::plan` asks again, so one whose program came back in the meantime stays.
+
+**Steps** (`steps.rs`, #19) are the Windows tab's items that are more than files and registry values: network
+passwords, the Recycle Bin, the clipboard, the disk check's files, the DNS cache, the tray's icon list, the `Path` lists and an old
+Windows. Analyze reads each after the definitions (`steps::read`), through the registry view, a walk with a limit of
+its own for `Windows.old` and `FOUND.nnn`, and `SystemView` for what only Windows can say (the app's `win32/clean_steps.rs`; a test
+profile's `system.txt`). `Step::act` says in words what would clean it, whether that can be undone and whether it
+needs an administrator. **None of these acts is written**: a reading never becomes a `Target`, so no plan
+can hold one, and `abilities::CLEAN_STEPS` is off. The page shows the numbers with "can't be cleaned yet" and leaves
+them out of its sums. The disk check's files have no act at all ("left alone: may be your files"): a `FILEnnnn.CHK`
+can be a whole document that lost its name, and what a person made isn't offered.
+
 **The page** (the app's `cleaning/`): the Windows tab shows `page.rs`'s own items, the same on
 every PC. The Applications tab shows the page's browser groups (Firefox, Chrome) when their
 browser is found, then every Winapp2 entry whose application is found and which applies to this
@@ -1111,8 +1133,10 @@ a key or value is there, opened for reading values only, always in 64-bit Window
 the one the definitions mean). Another account's folders and its
 `HKEY_USERS\<SID>` are for later. A development copy can look at a test profile instead
 (`MCL_TEST_PROFILE=<folder>`, debug builds and the `dev` feature only): every variable then
-names a folder inside it, the registry is the list in its `registry.txt`, and the Windows
-version the one its `windows.txt` names (10.0 without it). Its other switches show the page's
+names a folder inside it, the registry is the list in its `registry.txt`, the Windows
+version the one its `windows.txt` names (10.0 without it), and the Recycle Bin, the clipboard, the DNS cache
+and the network passwords are what its `system.txt` says (`recycle-bin = 12 3456`, `clipboard = yes`,
+`dns-cache = yes`, `network-passwords = 2`). Its other switches show the page's
 states without a click: `MCL_CUSTOM_TAB=applications`, `MCL_CUSTOM_SCROLL=<row>`,
 `MCL_CUSTOM_TICK=<row>,<row>` (what Space on those rows does), `MCL_ANALYZE=1`. The two that start
 work (the tab and Analyze) refuse, and log why, unless `MCL_TEST_PROFILE` names

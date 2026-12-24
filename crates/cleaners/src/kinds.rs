@@ -15,7 +15,8 @@
 //!
 //! - `safe`: a cache, a log or a temporary file, which comes back by itself. `safe: <sentence>`
 //!   adds what is good to know, and `safe after a day: <sentence>` keeps Analyze to the files
-//!   nobody made or changed in the last day ([`SETTLED`]).
+//!   nobody made or changed in the last day ([`SETTLED`]); `safe after a month: <sentence>` does the
+//!   same for thirty days ([`UNUSED`]).
 //! - `loses: <sentence>`: the person loses something. Offered, never ticked by default; the
 //!   sentence says what goes, and Run Cleaner asks first.
 //! - `not offered: <reason>`: something the person made (saved games, recordings, replays,
@@ -111,11 +112,15 @@ impl Sorted {
 /// covers the work of one.
 pub const SETTLED: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// How long a file that is written at each use must have been left alone to count as unused.
+pub const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
 /// The sorting files: name and text.
 const FILES: &[(&str, &str)] = &[
     ("bleachbit.txt", include_str!("../kinds/bleachbit.txt")),
     ("cleanerml.txt", include_str!("../kinds/cleanerml.txt")),
     ("winapp2.txt", include_str!("../kinds/winapp2.txt")),
+    ("own.txt", include_str!("../kinds/own.txt")),
     ("page.txt", include_str!("../kinds/page.txt")),
 ];
 
@@ -338,6 +343,10 @@ fn sorted(what: &'static str) -> Option<Sorted> {
         "safe" => Some(Sorted::new(ItemKind::Safe, why)),
         "safe after a day" => Some(Sorted {
             min_age: Some(SETTLED),
+            ..Sorted::new(ItemKind::Safe, why)
+        }),
+        "safe after a month" => Some(Sorted {
+            min_age: Some(UNUSED),
             ..Sorted::new(ItemKind::Safe, why)
         }),
         "loses" => Some(Sorted::new(ItemKind::Loses, why)),
@@ -673,7 +682,8 @@ mod tests {
         read(
             "x.txt",
             "# a comment\n[a/b]\none = safe\ntwo = loses: It goes.\nthree = loses\nfour\none = safe\n\
-             five = safe: It is large.\nsix = safe after a day: Older ones.\n",
+             five = safe: It is large.\nsix = safe after a day: Older ones.\n\
+             seven = safe after a month: Unused ones.\n",
             &mut out,
         );
         assert_eq!(out.by_id["a/b/one"].kind, ItemKind::Safe);
@@ -683,7 +693,9 @@ mod tests {
         assert_eq!(five.why, "It is large.");
         let six = out.by_id["a/b/six"];
         assert_eq!((six.kind, six.min_age), (ItemKind::Safe, Some(SETTLED)));
-        assert_eq!(out.by_id.len(), 4);
+        let seven = out.by_id["a/b/seven"];
+        assert_eq!((seven.kind, seven.min_age), (ItemKind::Safe, Some(UNUSED)));
+        assert_eq!(out.by_id.len(), 5);
         assert_eq!(
             out.problems,
             [

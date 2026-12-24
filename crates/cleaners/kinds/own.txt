@@ -1,0 +1,12 @@
+# What each of Mister Cleaner's own definitions is, sorted by reading what it deletes.
+# How to read and change this file: src/kinds.rs.
+
+[own/windows]
+memory_dumps = loses: Reports of past crashes go: they can no longer show why Windows stopped.
+start_menu_shortcuts = loses: Shortcuts in the Start menu that lead nowhere go, also where the program was only moved.
+desktop_shortcuts = loses: Shortcuts on the desktop that lead nowhere go, also where what they open was only moved.
+old_prefetch = safe after a month: Only for programs not started for a month: their next start is a little slower.
+menu_order = loses: The order you gave the Start menu and Favorites goes.
+folder_windows = loses: The view, size and place you chose for each folder's window go.
+user_assist = loses: Windows forgets which programs you use most.
+iis_logs = loses: The web server's record of its visits goes.

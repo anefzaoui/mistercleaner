@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use mcl_cleaners::page::{APP_GROUPS, PAGE_ITEMS, WINDOWS_TAB_HEADINGS};
+use mcl_cleaners::steps::{self, Reading, Step};
 use mcl_cleaners::{Item, Limits, NotProtected, Options, Progress, Stopped, Target};
 
 use super::account::Account;
@@ -146,6 +147,8 @@ pub struct Selected {
     pub label: String,
     /// Its definitions, by id; none when it needs Mister Cleaner's own code.
     pub defs: Vec<String>,
+    /// How it is read when it is more than files and registry values.
+    pub step: Option<Step>,
 }
 
 /// What Analyze found for one row.
@@ -165,6 +168,16 @@ pub struct Finding {
     pub not_yet: bool,
     /// Analyze stopped before it was through with this row: there may be more.
     pub cut_short: bool,
+    /// What was read of a row that is more than files and registry values. Its act isn't there
+    /// ([`crate::abilities::CLEAN_STEPS`]), so its numbers aren't in the report's sums.
+    pub step: Option<(Step, Reading)>,
+}
+
+impl Finding {
+    /// Whether a clean could take what was found.
+    fn counts(&self) -> bool {
+        self.step.is_none() || crate::abilities::CLEAN_STEPS
+    }
 }
 
 /// Analyze's results, one finding per selected row, in their order.
@@ -180,11 +193,19 @@ pub struct Report {
 
 impl Report {
     pub fn files(&self) -> u64 {
-        self.findings.iter().map(|f| f.files).sum()
+        self.findings
+            .iter()
+            .filter(|f| f.counts())
+            .map(|f| f.files)
+            .sum()
     }
 
     pub fn bytes(&self) -> u64 {
-        self.findings.iter().map(|f| f.bytes).sum()
+        self.findings
+            .iter()
+            .filter(|f| f.counts())
+            .map(|f| f.bytes)
+            .sum()
     }
 }
 
@@ -302,7 +323,7 @@ fn run(
     let _ = owners_out.set(owners.clone());
     let options = Options {
         limits: Limits::default(),
-        progress: Some(progress),
+        progress: Some(progress.clone()),
         now: None,
     };
     let analysis = mcl_cleaners::analyze(
@@ -316,7 +337,7 @@ fn run(
         .iter()
         .map(|s| Finding {
             label: s.label.clone(),
-            not_yet: s.defs.is_empty(),
+            not_yet: s.defs.is_empty() && s.step.is_none(),
             ..Finding::default()
         })
         .collect();
@@ -342,9 +363,30 @@ fn run(
             }
         }
     }
+    let system = account.system();
+    for (f, s) in findings.iter_mut().zip(selected) {
+        let Some(step) = s.step else { continue };
+        if progress.is_cancelled() {
+            f.cut_short = true;
+            continue;
+        }
+        let read = steps::read(step, &account.env, &*account.registry, &*system, &progress);
+        f.step = Some((step, read));
+        if let Reading::Found {
+            files,
+            bytes,
+            entries,
+            ..
+        } = read
+        {
+            (f.files, f.bytes, f.registry) = (files, bytes, entries);
+        }
+        f.cut_short = progress.is_cancelled();
+    }
+    let cancelled = progress.is_cancelled().then_some(Stopped::Cancelled);
     Ok(Report {
         findings,
-        stopped: analysis.stopped,
+        stopped: analysis.stopped.or(cancelled),
         elapsed: started.elapsed(),
         left_out: account.left_out.clone(),
     })
@@ -444,6 +486,7 @@ mod tests {
             vec![Selected {
                 label: "Utilities - Alpha Logs".into(),
                 defs: vec!["winapp2/Alpha Logs".into()],
+                step: None,
             }],
             noting_loader(defs(INI), tx),
             account(tmp.path(), ""),
@@ -496,19 +539,23 @@ mod tests {
             Selected {
                 label: "Utilities - Alpha Logs".into(),
                 defs: vec!["winapp2/Alpha Logs".into()],
+                step: None,
             },
             Selected {
                 label: "Multimedia - Beta Cache".into(),
                 defs: vec!["winapp2/Beta Cache".into()],
+                step: None,
             },
             // A second row naming the same definition: counted once, for the first row.
             Selected {
                 label: "Again - Alpha".into(),
                 defs: vec!["winapp2/Alpha Logs".into()],
+                step: None,
             },
             Selected {
-                label: "System - Clipboard".into(),
+                label: "Advanced - Wipe Free Space".into(),
                 defs: vec![],
+                step: None,
             },
         ];
         let a = Analyzing::start(selected, loader(defs(INI)), acc, || {});
@@ -542,6 +589,7 @@ mod tests {
             .map(|option| Selected {
                 label: format!("Firefox - {option}"),
                 defs: vec![format!("bleachbit/firefox/{option}")],
+                step: None,
             })
             .to_vec();
         let a = Analyzing::start(
@@ -569,6 +617,7 @@ mod tests {
             .map(|label| Selected {
                 label: label.into(),
                 defs: vec!["winapp2/Gamma".into()],
+                step: None,
             })
             .to_vec();
         // The definitions are handed over only once the test says so: the cancel comes first.
@@ -610,6 +659,7 @@ mod tests {
             vec![Selected {
                 label: "Applications - Gamma".into(),
                 defs: vec!["winapp2/Gamma".into()],
+                step: None,
             }],
             loader(defs(INI)),
             account(root, ""),
@@ -647,6 +697,7 @@ mod tests {
             vec![Selected {
                 label: "Applications - Gamma".into(),
                 defs: vec!["winapp2/Gamma".into()],
+                step: None,
             }],
             Box::new(|| panic!("injected: analyze")),
             account(tmp.path(), ""),
@@ -678,6 +729,7 @@ mod tests {
             vec![Selected {
                 label: "Applications - Gamma".into(),
                 defs: vec!["winapp2/Gamma".into()],
+                step: None,
             }],
             loader(defs(ini)),
             Arc::new(acc),
@@ -712,10 +764,12 @@ mod tests {
                 Selected {
                     label: "Applications - Gamma".into(),
                     defs: vec!["winapp2/Gamma".into()],
+                    step: None,
                 },
                 Selected {
                     label: "Applications - Unknown Place".into(),
                     defs: vec!["winapp2/Unknown Place".into()],
+                    step: None,
                 },
             ],
             loader(defs(ini)),
@@ -728,5 +782,80 @@ mod tests {
         assert_eq!(f[0].skipped, 1);
         // A path it couldn't use: nothing found, and not taken for "empty".
         assert_eq!((f[1].files, f[1].skipped), (0, 1));
+    }
+
+    /// The rows that are more than files and registry values are read, from the test profile alone;
+    /// nothing can clean them yet, so the sums leave them out.
+    #[test]
+    fn a_step_is_read_and_not_summed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        file(root, r"Users\tester\AppData\Local\Gamma\a", 5);
+        file(root, r"Windows.old\Windows\explorer.exe", 700);
+        std::fs::write(
+            root.join("system.txt"),
+            "recycle-bin = 3 4000\nclipboard = yes\nnetwork-passwords = 2\n",
+        )
+        .unwrap();
+        let mut selected = vec![Selected {
+            label: "Applications - Gamma".into(),
+            defs: vec!["winapp2/Gamma".into()],
+            step: None,
+        }];
+        selected.extend(Step::ALL.map(|step| Selected {
+            label: step.item().into(),
+            defs: Vec::new(),
+            step: Some(step),
+        }));
+        let start = |open: mpsc::Receiver<()>| {
+            let fixture = defs(INI);
+            Analyzing::start(
+                selected.clone(),
+                Box::new(move || {
+                    open.recv().unwrap();
+                    fixture
+                }),
+                account(root, ""),
+                || {},
+            )
+        };
+        let (open, gate) = mpsc::channel();
+        let a = start(gate);
+        open.send(()).unwrap();
+        let report = wait(|| ready(a.poll())).unwrap();
+        assert_eq!((report.files(), report.bytes()), (1, 5));
+        let of = |step: Step| {
+            let mut all = report.findings.iter();
+            all.find(|f| f.label == step.item()).unwrap()
+        };
+        assert!(report.findings.iter().all(|f| !f.not_yet && !f.cut_short));
+        assert_eq!(
+            (of(Step::RecycleBin).files, of(Step::RecycleBin).bytes),
+            (3, 4000)
+        );
+        assert_eq!(
+            (of(Step::OldWindows).files, of(Step::OldWindows).bytes),
+            (1, 700)
+        );
+        assert_eq!(of(Step::NetworkPasswords).registry, 2);
+        assert_eq!(
+            of(Step::Clipboard).step,
+            Some((Step::Clipboard, Reading::There))
+        );
+        assert_eq!(
+            of(Step::DnsCache).step,
+            Some((Step::DnsCache, Reading::Unknown))
+        );
+
+        // Cancelled first: none is read, and each says that it isn't finished.
+        let (open, gate) = mpsc::channel();
+        let a = start(gate);
+        a.cancel();
+        open.send(()).unwrap();
+        let report = wait(|| ready(a.poll())).unwrap();
+        assert_eq!(report.stopped, Some(Stopped::Cancelled));
+        for f in &report.findings[1..] {
+            assert!(f.cut_short && f.step.is_none(), "{f:?}");
+        }
     }
 }
