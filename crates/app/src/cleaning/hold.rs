@@ -21,7 +21,6 @@ use std::io::ErrorKind;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use mcl_cleaners::fold_path;
 use mcl_cleaners::sets::{HEAD, Head, Lock, starts_like_a_database};
 
 use super::contents::{alone, first_bytes};
@@ -48,6 +47,9 @@ pub enum NotHeld {
 
 impl Together {
     /// Asked right before the first file of the set moves. An error: none of them may move.
+    ///
+    /// What it gives is kept until the last file has moved, and dropped before the next set is held:
+    /// another set of the same browser has the same lock files, and would find them in use.
     pub fn hold(&self) -> Result<Held, NotHeld> {
         self.hold_after(|| {})
     }
@@ -100,8 +102,9 @@ impl Together {
 
     /// Whether the folders have something of the set that isn't among its files.
     fn look_for_more(&self) -> Result<(), NotHeld> {
-        let files: HashSet<String> = self.files.iter().map(|f| fold_path(&f.path)).collect();
-        let more = |path: &Path| !files.contains(&fold_path(path)) && (self.claims)(path);
+        // As they are written: a name that differs only in a large letter can be another file.
+        let files: HashSet<&Path> = self.files.iter().map(|f| f.path.as_path()).collect();
+        let more = |path: &Path| !files.contains(path) && (self.claims)(path);
         for (folder, below) in &self.folders {
             let mut folders: Vec<PathBuf> = vec![folder.clone()];
             while let Some(dir) = folders.pop() {
