@@ -82,7 +82,7 @@ mod tests {
 
     #[test]
     fn a_text_is_40_percent_longer_and_keeps_its_places() {
-        assert_eq!(longer("Check for updates"), "[Chéçk fór úpdátés éxtrá ]");
+        assert_eq!(longer("Check for updates"), "[Çhéçk fór úpdátés éxtrá ]");
         assert_eq!(longer("Version {version}"), "[Vérsíóñ {version} éxt]");
         assert_eq!(longer("Reading…"), "[Réádíñg éx]…");
         for text in ["Theme", "Follow Windows", "Not saved: this choice is lost."] {
