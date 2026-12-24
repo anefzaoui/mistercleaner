@@ -1443,6 +1443,37 @@ mod tests {
         );
     }
 
+    /// What waits, for a restart, for a part that isn't built, or with its set, says so.
+    #[test]
+    fn what_waits_says_what_for() {
+        let lines = |n| stays(&[(Why::Restart, n), (Why::ToEmpty, n), (Why::Set, n)], true).0;
+        assert_eq!(
+            lines(1),
+            [
+                "1 file may be needed when Windows restarts.",
+                "1 file is only to be emptied. That isn't possible yet.",
+                "1 file belongs with a file that stays, so it stays too.",
+            ]
+        );
+        assert_eq!(
+            lines(3),
+            [
+                "3 files may be needed when Windows restarts.",
+                "3 files are only to be emptied. That isn't possible yet.",
+                "3 files belong with files that stay, so they stay too.",
+            ]
+        );
+        let c = Counts {
+            left: vec![(Why::Restart, 3), (Why::ToEmpty, 2), (Why::Set, 1)],
+            ..counts(0, 0, 0)
+        };
+        assert_eq!(
+            nothing(&c),
+            "Nothing to clean. 6 files stay: 3 waiting for a restart, 2 still to be emptied, 1 \
+             belonging with one that stays."
+        );
+    }
+
     /// The most frequent reasons have a line each, the others are counted; what went by itself
     /// didn't stay.
     #[test]
