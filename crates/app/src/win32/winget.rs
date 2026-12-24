@@ -14,7 +14,7 @@ mod abi;
 
 use std::time::{Duration, Instant};
 
-use mcl_updater::act::{Answer, Installed, Status, Wanted, Winget};
+use mcl_updater::act::{Answer, Installed, NoAnswer, Status, Wanted, Winget};
 use mcl_updater::list::{Found, IconAt, NoList, Program, Terms, has_winget};
 use windows::Win32::System::Com::{
     CLSCTX_LOCAL_SERVER, COINIT_DISABLE_OLE1DDE, COINIT_MULTITHREADED, CoCreateInstance,
@@ -47,11 +47,20 @@ pub fn before() -> Option<NoList> {
     if !has_winget(super::OsWin.version()) {
         return Some(NoList::OldWindows);
     }
-    if super::is_elevated() == Some(true) {
-        return Some(NoList::Administrator);
+    if let Some(no) = rights(super::is_elevated()) {
+        return Some(no);
     }
     let there = std::env::current_exe().is_ok_and(|exe| exe.with_file_name(WINMD).is_file());
     (!there).then_some(NoList::NoInterface)
+}
+
+/// Why winget isn't asked with these rights (`elevated`: none when Windows doesn't say).
+fn rights(elevated: Option<bool>) -> Option<NoList> {
+    match elevated {
+        Some(false) => None,
+        Some(true) => Some(NoList::Administrator),
+        None => Some(NoList::RightsUnknown),
+    }
 }
 
 /// The programs with a newer version. Goes online. `tell` hears how many of how many programs are
@@ -344,14 +353,16 @@ impl Winget for Updater<'_> {
         .map_err(number)
     }
 
-    fn update(&self, wanted: &Wanted) -> Result<Answer, i32> {
+    fn update(&self, wanted: &Wanted) -> Result<Answer, NoAnswer> {
         // Asked here too, where the act is: off, nothing below runs, whoever called.
         if !crate::abilities::UPDATE_PROGRAMS {
-            return Err(NO_CODE);
+            return Err(NoAnswer::Off);
         }
         if let Some(no) = before() {
-            return Err(number(no));
+            return Err(NoAnswer::Before(number(no)));
         }
+        // Whether winget was told to install it.
+        let told = std::cell::Cell::new(false);
         with_winget(|| {
             let beat = || self.beat();
             let source = Source::open(&beat)?;
@@ -362,6 +373,7 @@ impl Winget for Updater<'_> {
             let version = version(&package, &wanted.to).map_err(no)?;
             let options: abi::InstallOptions = create(&abi::INSTALL_OPTIONS)?;
             options.set(&version, wanted.from.is_none()).map_err(no)?;
+            told.set(true);
             let pending = source.manager.upgrade(&package, &options).map_err(no)?;
             // An installer that runs is never cut off.
             let done: abi::Installed = wait(&pending, &beat, None)?;
@@ -373,7 +385,14 @@ impl Winget for Updater<'_> {
                 restart,
             })
         })
-        .map_err(number)
+        .map_err(|no| {
+            let n = number(no);
+            if told.get() {
+                NoAnswer::During(n)
+            } else {
+                NoAnswer::Before(n)
+            }
+        })
     }
 }
 
@@ -408,7 +427,15 @@ mod tests {
             from: None,
             to: "2".into(),
         };
-        assert_eq!(updater.update(&wanted), Err(NO_CODE));
+        // The constant's own answer: any later refusal has another.
+        assert_eq!(updater.update(&wanted), Err(NoAnswer::Off));
+    }
+
+    #[test]
+    fn only_a_copy_surely_without_administrator_rights_asks() {
+        assert_eq!(rights(Some(false)), None);
+        assert_eq!(rights(Some(true)), Some(NoList::Administrator));
+        assert_eq!(rights(None), Some(NoList::RightsUnknown));
     }
 
     /// What winget calls an Uninstall entry is a key's name, never a way to another one.
