@@ -16,6 +16,7 @@ use crate::model::{
 };
 use crate::progress::{CancelledPoint, NoRestorePoint, RestorePointResult, RunProgress, RunStage};
 use crate::protect::{absolute, normal, within};
+use crate::services::{ServiceInfo, TaskCopy, TaskInfo};
 use crate::system::{
     EntryKind, ErrorKind, FileId, KeyInfo, OnDisk, RestorePoint, SysError, SysResult, System, Taken,
 };
@@ -35,8 +36,16 @@ pub enum Op {
     Move,
     DeleteTree,
     DeleteFolder,
+    /// A service's start type is set; the delay of an automatic one is a call of its own.
     SetService,
+    SetServiceDelay,
+    FlushService,
+    /// A service is started or stopped.
+    RunService,
     SetTask,
+    DeleteTask,
+    PutTaskBack,
+    FlushTask,
     RemovePackage,
     RegisterApp,
     RestorePoint,
@@ -128,8 +137,14 @@ struct FakeState {
     /// resolves; the junction itself is its own entry) or a short name (the name itself too).
     aliases: Vec<(String, String, bool)>,
     next_id: u128,
-    services: BTreeMap<String, StartType>,
-    tasks: BTreeMap<String, bool>,
+    services: BTreeMap<String, ServiceInfo>,
+    /// The start types on the disk: what a power cut leaves.
+    services_on_disk: BTreeMap<String, StartType>,
+    tasks: BTreeMap<String, TaskInfo>,
+    /// The tasks on the disk: what a power cut leaves.
+    tasks_on_disk: BTreeMap<String, TaskInfo>,
+    /// Tasks of which only a part is there: they can't be read.
+    broken_tasks: Vec<String>,
     packages: BTreeMap<String, PackageInfo>,
     /// The Store apps Windows keeps the files of, by family: what is registered again.
     kept_apps: BTreeMap<String, (String, PackageInfo)>,
@@ -347,6 +362,20 @@ fn key_within(id: &str, parent: &str) -> bool {
         || id
             .strip_prefix(parent)
             .is_some_and(|rest| rest.starts_with('\\'))
+}
+
+/// The start types of services.
+fn starts(services: &BTreeMap<String, ServiceInfo>) -> BTreeMap<String, StartType> {
+    let start = |(name, s): (&String, &ServiceInfo)| (name.clone(), s.start);
+    services.iter().map(start).collect()
+}
+
+/// A made-up task's definition.
+fn task_xml(task: &str, enabled: bool) -> String {
+    format!(
+        "<Task><RegistrationInfo><URI>{task}</URI></RegistrationInfo><Settings>\
+         <Enabled>{enabled}</Enabled></Settings></Task>"
+    )
 }
 
 fn not_found(what: &str) -> SysError {
@@ -643,12 +672,59 @@ impl FakeSystem {
             .push((normal(alias), normal(real), false));
     }
 
+    /// A service that doesn't run, on the disk too.
     pub fn put_service(&self, name: &str, start: StartType) {
-        self.state.borrow_mut().services.insert(fold(name), start);
+        let info = ServiceInfo {
+            start,
+            running: false,
+            between: false,
+            stoppable: true,
+            needed_by: Vec::new(),
+            stays: None,
+        };
+        let mut st = self.state.borrow_mut();
+        st.services.insert(fold(name), info);
+        st.services_on_disk.insert(fold(name), start);
     }
 
+    /// Another program, or Windows, changes something of a service: in memory only.
+    pub fn alter_service(&self, name: &str, f: impl FnOnce(&mut ServiceInfo)) {
+        if let Some(info) = self.state.borrow_mut().services.get_mut(&fold(name)) {
+            f(info);
+        }
+    }
+
+    /// A task, on the disk too.
     pub fn put_task(&self, task: &str, enabled: bool) {
-        self.state.borrow_mut().tasks.insert(fold(task), enabled);
+        let info = TaskInfo {
+            enabled,
+            copy: TaskCopy {
+                xml: task_xml(task, enabled),
+                security: DEFAULT_SDDL.to_owned(),
+            },
+            writable: true,
+            comes_back: true,
+        };
+        let mut st = self.state.borrow_mut();
+        st.tasks.insert(fold(task), info.clone());
+        st.tasks_on_disk.insert(fold(task), info);
+    }
+
+    /// Another program changes something of a task: in memory only.
+    pub fn alter_task(&self, task: &str, f: impl FnOnce(&mut TaskInfo)) {
+        if let Some(info) = self.state.borrow_mut().tasks.get_mut(&fold(task)) {
+            f(info);
+        }
+    }
+
+    /// Another program deletes a task: in memory only.
+    pub fn take_task(&self, task: &str) {
+        self.state.borrow_mut().tasks.remove(&fold(task));
+    }
+
+    /// Only a part of the task is there from now on, as a cut in the middle of its removal leaves it.
+    pub fn break_task(&self, task: &str) {
+        self.state.borrow_mut().broken_tasks.push(fold(task));
     }
 
     pub fn put_package(&self, id: &PackageId, info: PackageInfo) {
@@ -882,16 +958,27 @@ impl FakeSystem {
         self.state.borrow_mut().crash_after = Some(n);
     }
 
-    /// Windows wrote its registry to the disk by itself, as it does every few seconds.
+    /// Windows wrote its registry to the disk by itself, as it does every few seconds, and the tasks'
+    /// files.
     pub fn registry_written(&self) {
         let mut st = self.state.borrow_mut();
         st.keys_on_disk = st.keys.clone();
+        st.services_on_disk = starts(&st.services);
+        st.tasks_on_disk = st.tasks.clone();
     }
 
     /// The power went and came back: the registry is as it was last put on the disk.
     pub fn power_cut(&self) {
         let mut st = self.state.borrow_mut();
         st.keys = st.keys_on_disk.clone();
+        // Windows starts again: each service as its start type on the disk says.
+        let on_disk = st.services_on_disk.clone();
+        for (name, info) in &mut st.services {
+            info.start = on_disk[name];
+            info.between = false;
+            info.running = !matches!(info.start, StartType::Manual | StartType::Disabled);
+        }
+        st.tasks = st.tasks_on_disk.clone();
     }
 
     // ---- Looking ----
@@ -939,11 +1026,19 @@ impl FakeSystem {
     }
 
     pub fn service(&self, name: &str) -> Option<StartType> {
-        self.state.borrow().services.get(&fold(name)).copied()
+        let st = self.state.borrow();
+        st.services.get(&fold(name)).map(|s| s.start)
+    }
+
+    /// Whether a service runs.
+    pub fn runs(&self, name: &str) -> Option<bool> {
+        let st = self.state.borrow();
+        st.services.get(&fold(name)).map(|s| s.running)
     }
 
     pub fn task(&self, task: &str) -> Option<bool> {
-        self.state.borrow().tasks.get(&fold(task)).copied()
+        let st = self.state.borrow();
+        st.tasks.get(&fold(task)).map(|t| t.enabled)
     }
 
     pub fn has_package(&self, id: &PackageId) -> bool {
@@ -1720,8 +1815,8 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn service_start(&self, service: &str) -> SysResult<Option<StartType>> {
-        Ok(self.service(service))
+    fn service(&self, service: &str) -> SysResult<Option<ServiceInfo>> {
+        Ok(self.state.borrow().services.get(&fold(service)).cloned())
     }
 
     fn set_service_start(&mut self, service: &str, start: StartType) -> SysResult<()> {
@@ -1732,14 +1827,63 @@ impl System for FakeSystem {
                 .services
                 .get_mut(&fold(service))
                 .ok_or_else(|| not_found("service"))?;
-            *s = start;
+            // As Windows: the type first, the delay of an automatic one after it.
+            s.start = match start {
+                StartType::AutomaticDelayed => StartType::Automatic,
+                start => start,
+            };
         }
         self.did(Op::SetService);
+        if start == StartType::AutomaticDelayed {
+            self.alter_service(service, |s| s.start = start);
+            self.did(Op::SetServiceDelay);
+        }
         Ok(())
     }
 
-    fn task_enabled(&self, task: &str) -> SysResult<Option<bool>> {
-        Ok(self.task(task))
+    fn service_on_disk(&mut self, service: &str, start: StartType) -> SysResult<()> {
+        self.check(Op::FlushService).map_err(|f| f.error)?;
+        let written = {
+            let mut st = self.state.borrow_mut();
+            st.services_on_disk = starts(&st.services);
+            st.services_on_disk.get(&fold(service)).copied()
+        };
+        self.did(Op::FlushService);
+        match written == Some(start) {
+            true => Ok(()),
+            false => Err(SysError::new(
+                ErrorKind::Other,
+                "another start type is there",
+            )),
+        }
+    }
+
+    fn set_service_running(&mut self, service: &str, run: bool) -> SysResult<()> {
+        self.check(Op::RunService).map_err(|f| f.error)?;
+        {
+            let mut st = self.state.borrow_mut();
+            let s = st
+                .services
+                .get_mut(&fold(service))
+                .ok_or_else(|| not_found("service"))?;
+            if run && !s.running && s.start == StartType::Disabled {
+                return Err(SysError::new(ErrorKind::Disabled, "disabled").with_code(1058));
+            }
+            s.running = run;
+        }
+        self.did(Op::RunService);
+        Ok(())
+    }
+
+    fn task(&self, task: &str) -> SysResult<Option<TaskInfo>> {
+        let st = self.state.borrow();
+        if st.broken_tasks.contains(&fold(task)) {
+            return Err(SysError::new(
+                ErrorKind::Other,
+                "only a part of it is there",
+            ));
+        }
+        Ok(st.tasks.get(&fold(task)).cloned())
     }
 
     fn set_task_enabled(&mut self, task: &str, enabled: bool) -> SysResult<()> {
@@ -1750,10 +1894,71 @@ impl System for FakeSystem {
                 .tasks
                 .get_mut(&fold(task))
                 .ok_or_else(|| not_found("task"))?;
-            *t = enabled;
+            t.enabled = enabled;
+            t.copy.xml = t.copy.xml.replace(
+                &format!("<Enabled>{}</Enabled>", !enabled),
+                &format!("<Enabled>{enabled}</Enabled>"),
+            );
         }
         self.did(Op::SetTask);
         Ok(())
+    }
+
+    fn delete_task(&mut self, task: &str, saved: &TaskCopy) -> SysResult<()> {
+        self.check(Op::DeleteTask).map_err(|f| f.error)?;
+        {
+            let mut st = self.state.borrow_mut();
+            match st.tasks.get(&fold(task)) {
+                None => return Err(not_found("task")),
+                Some(now) if now.copy != *saved => {
+                    return Err(SysError::new(ErrorKind::Changed, "another definition"));
+                }
+                Some(_) => st.tasks.remove(&fold(task)),
+            };
+        }
+        self.did(Op::DeleteTask);
+        Ok(())
+    }
+
+    fn put_task_back(&mut self, task: &str, saved: &TaskCopy, new: bool) -> SysResult<()> {
+        self.check(Op::PutTaskBack).map_err(|f| f.error)?;
+        {
+            let mut st = self.state.borrow_mut();
+            if new && st.tasks.contains_key(&fold(task)) {
+                return Err(SysError::new(ErrorKind::AlreadyExists, "a task is there"));
+            }
+            st.broken_tasks.retain(|t| *t != fold(task));
+            let info = TaskInfo {
+                enabled: saved.xml.contains("<Enabled>true</Enabled>"),
+                copy: saved.clone(),
+                writable: true,
+                comes_back: true,
+            };
+            st.tasks.insert(fold(task), info);
+        }
+        self.did(Op::PutTaskBack);
+        Ok(())
+    }
+
+    fn task_on_disk(&mut self, task: &str, now: Option<bool>) -> SysResult<()> {
+        self.check(Op::FlushTask).map_err(|f| f.error)?;
+        let written = {
+            // This task only: each has a file of its own.
+            let mut st = self.state.borrow_mut();
+            match st.tasks.get(&fold(task)).cloned() {
+                Some(t) => st.tasks_on_disk.insert(fold(task), t),
+                None => st.tasks_on_disk.remove(&fold(task)),
+            };
+            st.tasks_on_disk.get(&fold(task)).map(|t| t.enabled)
+        };
+        self.did(Op::FlushTask);
+        match written == now {
+            true => Ok(()),
+            false => Err(SysError::new(
+                ErrorKind::Other,
+                "the task on the disk is another",
+            )),
+        }
     }
 
     fn package(&self, package: &PackageId) -> SysResult<Option<PackageInfo>> {
