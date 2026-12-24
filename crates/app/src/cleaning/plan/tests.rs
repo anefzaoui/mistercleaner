@@ -7,6 +7,10 @@ use mcl_cleaners::sets::{Head, Lock};
 use mcl_cleaners::{Limits, OwnFolders, analyze};
 
 use super::*;
+
+#[cfg(windows)]
+mod hold;
+
 use crate::cleaning::account::{memory_registry, protect, test_env};
 use crate::win32::tests::junction;
 
@@ -44,6 +48,16 @@ struct World {
     limits: Limits,
     open: HashSet<usize>,
     excluded: Exclusions,
+    /// The values that name what waits for a restart, each with its lines; `None`: no text.
+    restart: Vec<(&'static str, Option<String>)>,
+    /// Below the account's data: what is kept in the cloud.
+    cloud: Vec<&'static str>,
+    room: usize,
+    rules: Rules,
+    /// The plan as the app gets it, whatever `rules` says.
+    as_it_is: bool,
+    /// Below the account's data, or beside it: what the file system changed just now, whatever its dates say.
+    moved: Vec<&'static str>,
     now: SystemTime,
 }
 
@@ -71,6 +85,16 @@ impl World {
             limits: Limits::default(),
             open: HashSet::new(),
             excluded: Exclusions::default(),
+            restart: Vec::new(),
+            cloud: Vec::new(),
+            room: usize::MAX,
+            // As it will be: that databases stay until then has tests of its own.
+            rules: Rules {
+                databases: true,
+                ..RULES
+            },
+            as_it_is: false,
+            moved: Vec::new(),
             now: SystemTime::now(),
         }
     }
@@ -110,17 +134,48 @@ impl World {
         stop: &dyn Fn() -> bool,
     ) -> Result<CleanPlan, NotPlanned> {
         let items: Vec<&Item> = self.items.iter().collect();
-        plan(&Ask {
+        let ask = Ask {
             items: &items,
             analysis,
             env: &test_env(&self.root),
-            registry: &memory_registry(&self.registry),
+            registry: &self.registry_now(),
             open: &self.open,
             excluded: &self.excluded,
             contents: &Plain,
+            cloud: &|path| self.cloud.iter().any(|c| path.starts_with(self.data(c))),
+            changed: &|path| {
+                let moved = self.moved.iter().any(|m| match m.strip_prefix(r"..\") {
+                    Some(beside) => path == self.root.join(r"Users\tester\AppData").join(beside),
+                    None => path == self.data(m),
+                });
+                Some(if moved {
+                    self.now
+                } else {
+                    SystemTime::UNIX_EPOCH
+                })
+            },
+            room: self.room,
             stop,
             now: self.now,
-        })
+        };
+        match self.as_it_is {
+            true => plan(&ask),
+            false => plan_with(&ask, self.rules),
+        }
+    }
+
+    /// What is in the registry; `restart` and what waits for a restart, as Windows writes it.
+    fn registry_now(&self) -> mcl_cleaners::MemoryRegistry {
+        let mut registry = memory_registry(&self.registry);
+        for (value, text) in &self.restart {
+            let key = r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager";
+            let key = RegKey::parse(key).unwrap();
+            match text {
+                Some(text) => registry.add_text(&key, value, text),
+                None => registry.add_value(&key, value),
+            }
+        }
+        registry
     }
 
     fn plan(&self) -> CleanPlan {
@@ -142,7 +197,10 @@ impl World {
             Change::DeleteKey { key } => key.to_string(),
             other => panic!("{other:?}"),
         };
-        plan.changes.iter().map(|(c, n)| (name(c), *n)).collect()
+        plan.changes
+            .iter()
+            .map(|s| (name(&s.change), s.item))
+            .collect()
     }
 
     fn stays(&self, plan: &CleanPlan) -> Vec<(String, usize, Why)> {
@@ -209,9 +267,9 @@ fn a_database_goes_whole_and_item_by_item() {
     assert!((set.claims)(&w.data(r"D\a.db-shm")));
     assert!(!(set.claims)(&w.data(r"D\one.txt")));
     // Each change names the folder of its own item.
-    for (change, _) in &p.changes {
-        let Change::Clean { path, root } = change else {
-            panic!("{change:?}")
+    for step in &p.changes {
+        let Change::Clean { path, root } = &step.change else {
+            panic!("{step:?}")
         };
         assert_eq!(Some(root.as_path()), path.parent());
     }
@@ -255,8 +313,9 @@ fn what_the_person_excluded_stays_for_every_item() {
         r"FileKey1=%AppData%\E|a.db",
         r"FileKey1=%AppData%\F|*.*",
         r"FileKey1=%AppData%\G|*.*",
+        "RegKey1=HKCU\\Software\\Z\\In|v\nRegKey2=HKCU\\Software\\ZZ|v",
     ]);
-    w.registry = "HKCU\\Software\\X\nHKCU\\Software\\X\\Deep\nHKCU\\Software\\Y".into();
+    w.registry = "HKCU\\Software\\X\nHKCU\\Software\\X\\Deep\nHKCU\\Software\\Y\nHKCU\\Software\\Z\\In|v\nHKCU\\Software\\ZZ|v".into();
     w.file(r"D\1.txt", b"x");
     w.file(r"D\deep\2.txt", b"x");
     w.file(r"E\a.db", &database());
@@ -272,12 +331,19 @@ fn what_the_person_excluded_stays_for_every_item() {
             w.data("F"),
             w.data("link"),
         ],
-        keys: vec![EngineKey::new(RegRoot::CurrentUser, r"software\x\deep")],
+        keys: vec![
+            EngineKey::new(RegRoot::CurrentUser, r"software\x\deep"),
+            EngineKey::new(RegRoot::CurrentUser, r"software\z"),
+        ],
     };
     let p = w.plan();
     assert_eq!(
         w.goes(&p),
-        want(&[(r"D\1.txt", 0), (r"HKCU\Software\Y", 0)])
+        want(&[
+            (r"D\1.txt", 0),
+            (r"HKCU\Software\ZZ|v", 4),
+            (r"HKCU\Software\Y", 0)
+        ])
     );
     assert_eq!(
         w.stays(&p),
@@ -289,6 +355,7 @@ fn what_the_person_excluded_stays_for_every_item() {
             (r"F\3.txt", 2, Why::Excluded),
             (r"G\4.txt", 3, Why::Excluded),
             (r"HKCU\Software\X", 0, Why::Excluded),
+            (r"HKCU\Software\Z\In|v", 4, Why::Excluded),
         ])
     );
 }
@@ -498,4 +565,489 @@ fn a_file_to_empty_stays() {
     let p = w.plan();
     assert_eq!(p.changes, []);
     assert_eq!(w.stays(&p), left(&[(r"D\1.txt", 0, Why::Emptied)]));
+}
+
+/// Only so many files go at once, a database with all its files or not at all; what doesn't fit is
+/// counted for the page, and a folder with something in it that waits isn't tried.
+#[test]
+fn what_doesnt_fit_waits_and_is_counted() {
+    let mut w = World::new(&[
+        r"FileKey1=%AppData%\Z|*.tmp",
+        "FileKey1=%AppData%\\D|a.db;one.txt|REMOVESELF\nFileKey2=%AppData%\\E|*.*|REMOVESELF",
+    ]);
+    w.file(r"Z\1.tmp", b"x");
+    w.file(r"Z\2.tmp", b"x");
+    w.file(r"D\a.db", &database());
+    w.file(r"D\a.db-wal", b"w");
+    w.file(r"D\one.txt", b"x");
+    w.file(r"E\two.txt", b"x");
+    let p = w.plan();
+    assert_eq!((p.changes.len(), p.waiting()), (8, 0), "all of it fits");
+    let all = [
+        (
+            3,
+            vec![(r"Z\1.tmp", 0), (r"Z\2.tmp", 0), (r"D\one.txt", 1)],
+            3,
+        ),
+        (
+            4,
+            vec![
+                (r"Z\1.tmp", 0),
+                (r"Z\2.tmp", 0),
+                (r"D\a.db", 1),
+                (r"D\a.db-wal", 1),
+            ],
+            2,
+        ),
+        (0, vec![], 6),
+    ];
+    for (room, goes, waits) in all {
+        w.room = room;
+        let p = w.plan();
+        let mut told: Vec<String> = w.goes(&p).into_iter().map(|(name, _)| name).collect();
+        let mut names: Vec<_> = goes.iter().map(|(name, _)| name.to_string()).collect();
+        told.sort();
+        names.sort();
+        assert_eq!(told, names, "room for {room}");
+        assert_eq!(p.waiting(), waits, "room for {room}");
+        assert_eq!(p.wait[0], if room == 0 { 2 } else { 0 });
+        let stays = w.stays(&p);
+        assert!(
+            stays.iter().all(|(_, _, why)| *why == Why::Holds) && stays.len() == 2,
+            "both folders hold what waits: {stays:?}"
+        );
+    }
+    // Room for the files, and none for the folders they were in.
+    w.room = 6;
+    let p = w.plan();
+    assert_eq!((p.changes.len(), p.waiting()), (6, 0));
+    assert_eq!(
+        w.stays(&p),
+        left(&[(r"D\", 1, Why::NoRoom), (r"E\", 1, Why::NoRoom)])
+    );
+    // Whatever room the engine has, one plan has no more than this.
+    w.rules.most = 6;
+    w.room = usize::MAX;
+    assert_eq!(w.plan().changes.len(), 6);
+    assert_eq!(RULES.most, 50_000);
+    // A database with more files than that would wait for ever.
+    w.rules.most = 1;
+    let p = w.plan();
+    let too_many: Vec<_> = w
+        .stays(&p)
+        .into_iter()
+        .filter(|s| s.2 == Why::TooMany)
+        .collect();
+    assert_eq!(too_many, left(&[(r"D\a.db", 1, Why::TooMany)]));
+}
+
+/// What is kept in the cloud would go from the person's other devices too: one file keeps the whole
+/// database, and an empty folder stays.
+#[test]
+fn nothing_kept_in_the_cloud_goes() {
+    let mut w = World::new(&[r"FileKey1=%AppData%\D|*.*|REMOVESELF"]);
+    w.file(r"D\a\a.db", &database());
+    w.file(r"D\a\a.db-wal", b"w");
+    w.file(r"D\b\1.txt", b"x");
+    assert_eq!(w.plan().stays, []);
+    w.cloud = vec![r"D\a", r"D\b"];
+    let p = w.plan();
+    // The engine asks it of a file by itself, once more right before it goes.
+    assert_eq!(w.goes(&p), want(&[(r"D\b\1.txt", 0)]));
+    assert_eq!(
+        w.stays(&p),
+        left(&[
+            (r"D\", 0, Why::Holds),
+            (r"D\a\", 0, Why::Holds),
+            (r"D\a\a.db", 0, Why::Cloud),
+            (r"D\a\a.db-wal", 0, Why::Cloud),
+            (r"D\b\", 0, Why::Cloud),
+        ])
+    );
+}
+
+/// Between Analyze and the plan a file was written to, and a folder took the place of another one.
+#[test]
+fn what_changed_since_analyze_stays() {
+    let mut w = World::new(&[
+        r"FileKey1=%AppData%\D|*.*",
+        r"FileKey1=%AppData%\D|both.txt",
+        r"FileKey1=%AppData%\E|*.*",
+    ]);
+    for name in [
+        r"D\1.txt",
+        r"D\2.txt",
+        r"D\both.txt",
+        r"E\3.txt",
+        r"E\4.txt",
+    ] {
+        w.file(name, b"x");
+    }
+    w.now += Duration::from_secs(48 * 3600);
+    w.items[0].min_age = Some(Duration::from_secs(24 * 3600));
+    let analysis = w.analyze();
+    for name in [r"D\1.txt", r"D\both.txt"] {
+        let file = fs::File::options().write(true).open(w.data(name));
+        file.unwrap().set_modified(w.now).unwrap();
+    }
+    fs::remove_file(w.data(r"E\3.txt")).unwrap();
+    w.file(r"E\3.txt\inside.txt", b"a person's");
+    let p = w.plan_of(&analysis, &|| false).unwrap();
+    assert_eq!(
+        w.goes(&p),
+        want(&[(r"D\2.txt", 0), (r"D\both.txt", 1), (r"E\4.txt", 2)]),
+        "the second item has no age limit"
+    );
+    assert_eq!(
+        w.stays(&p),
+        left(&[
+            (r"D\1.txt", 0, Why::Recent),
+            (r"E\3.txt", 2, Why::Set(sets::Why::NoFile)),
+        ])
+    );
+}
+
+/// Both the plan and what runs it go by the limit: the plan names it with each change, and a file that
+/// was moved here since is recent whatever its dates say.
+#[test]
+fn an_age_limit_goes_with_each_change() {
+    let day = Duration::from_secs(24 * 3600);
+    let mut w = World::new(&[
+        r"FileKey1=%AppData%\D|*.*|RECURSE",
+        "FileKey1=%AppData%\\E|*.*\nFileKey2=%AppData%\\F|a.db",
+        r"FileKey1=%AppData%\F|*.txt",
+    ]);
+    for name in [r"D\1.txt", r"D\sub\2.txt", r"D\sub\deep\3.txt", r"E\4.txt"] {
+        w.file(name, b"x");
+    }
+    w.file(r"F\a.db", &database());
+    w.file(r"F\a.db-wal", b"w");
+    w.file(r"F\5.txt", b"x");
+    w.now += 2 * day;
+    w.items[0].min_age = Some(day);
+    w.items[2].min_age = Some(day);
+    let p = w.plan();
+    assert_eq!(w.stays(&p), []);
+    let settled = Some(w.now - day);
+    for step in &p.changes {
+        let beside = step.change.path().unwrap().0.ends_with("a.db-wal");
+        let want = if step.item == 1 && !beside {
+            None
+        } else {
+            settled
+        };
+        assert_eq!(step.older_than, want, "{step:?}");
+    }
+    // The second item has no limit, and folders are asked in the temporary folder only.
+    w.moved = vec!["D", r"D\sub", r"D\1.txt", r"E\4.txt"];
+    assert_eq!(w.stays(&w.plan()), left(&[(r"D\1.txt", 0, Why::Recent)]));
+}
+
+/// A folder moved into the temporary folder today: all that is in it stays, however old it is.
+#[test]
+fn a_folder_moved_to_the_temporary_folder_stays() {
+    let day = Duration::from_secs(24 * 3600);
+    let mut w = World::new(&["FileKey1=%Temp%|*.*|RECURSE\nFileKey2=%Temp%\\new|*.*"]);
+    w.items[0].min_age = Some(day);
+    w.now += 2 * day;
+    for name in [r"new\deep\1.txt", r"new\2.txt", r"old\deep\3.txt", "4.txt"] {
+        let path = w.root.join(r"Users\tester\AppData\Local\Temp").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"x").unwrap();
+    }
+    let stays = |p: &CleanPlan| -> Vec<String> {
+        assert!(p.stays.iter().all(|s| s.why == Why::Recent), "{p:?}");
+        let name = |s: &Stay| match &s.target {
+            Target::File { path, .. } => path.file_name().unwrap().to_string_lossy().into_owned(),
+            other => panic!("{other:?}"),
+        };
+        let mut names: Vec<_> = p.stays.iter().map(name).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(stays(&w.plan()), [""; 0]);
+    // The temporary folder itself changes all the time, and a folder deeper down with it: neither says
+    // that something was moved here.
+    w.moved = vec![r"..\Local\Temp", r"..\Local\Temp\old\deep"];
+    assert_eq!(stays(&w.plan()), [""; 0]);
+    w.moved = vec![r"..\Local\Temp\new"];
+    assert_eq!(stays(&w.plan()), ["1.txt", "2.txt"]);
+}
+
+/// Written while the plan is made, after its age was asked: it stays, and so does its database.
+#[test]
+fn what_is_written_while_the_plan_is_made_stays() {
+    let day = Duration::from_secs(24 * 3600);
+    let mut w = World::new(&[r"FileKey1=%AppData%\D|*.*"]);
+    w.file(r"D\1.txt", b"x");
+    w.file(r"D\2.txt", b"x");
+    w.file(r"D\a.db", &database());
+    w.file(r"D\a.db-wal", b"w");
+    w.now += 2 * day;
+    w.items[0].min_age = Some(day);
+    let analysis = w.analyze();
+    assert_eq!(w.plan_of(&analysis, &|| false).unwrap().changes.len(), 4);
+    let asked = Cell::new(false);
+    let stop = || {
+        // The second time is asked while files are sorted, after their age was.
+        if asked.replace(true) {
+            for name in [r"D\1.txt", r"D\a.db"] {
+                let file = fs::File::options().write(true).open(w.data(name));
+                file.unwrap().set_modified(w.now).unwrap();
+            }
+        }
+        false
+    };
+    let p = w.plan_of(&analysis, &stop).unwrap();
+    assert_eq!(w.goes(&p), want(&[(r"D\2.txt", 0)]));
+    assert_eq!(
+        w.stays(&p),
+        left(&[
+            (r"D\1.txt", 0, Why::Recent),
+            (r"D\a.db", 0, Why::Recent),
+            (r"D\a.db-wal", 0, Why::Recent)
+        ])
+    );
+}
+
+/// A folder made or changed since Analyze is as recent as a file.
+#[test]
+fn a_recent_folder_stays() {
+    let day = Duration::from_secs(24 * 3600);
+    let mut w = World::new(&[r"FileKey1=%AppData%\D|*.*|REMOVESELF"]);
+    fs::create_dir_all(w.data(r"D\old")).unwrap();
+    w.now += 2 * day;
+    w.items[0].min_age = Some(day);
+    assert_eq!(
+        w.goes(&w.plan()),
+        want(&[(r"D\old\", 0), (r"D\", 0)]),
+        "both are old enough"
+    );
+    w.moved = vec![r"D\old"];
+    assert_eq!(
+        w.stays(&w.plan()),
+        left(&[(r"D\", 0, Why::Holds), (r"D\old\", 0, Why::Recent)])
+    );
+}
+
+/// The files count for the first item, and the loss is named from every one that would take them.
+#[test]
+fn every_item_that_would_take_a_file_is_named() {
+    let mut w = World::new(&[
+        "FileKey1=%AppData%\\D|*.txt\nRegKey1=HKCU\\Software\\X",
+        "FileKey1=%AppData%\\D|both.txt|REMOVESELF",
+        "FileKey1=%AppData%\\D|both.txt\nExcludeKey1=FILE|%AppData%\\D\\|both.txt",
+        r"RegKey1=HKCU\Software\X\In|v",
+        r"FileKey1=%AppData%\E|none.txt",
+        r"FileKey1=%AppData%\D|both.txt",
+    ]);
+    w.items[5].unread = true;
+    w.registry = "HKCU\\Software\\X\\In|v".into();
+    w.file(r"D\both.txt", b"x");
+    w.file(r"D\one.txt", b"x");
+    let p = w.plan();
+    let takers: Vec<_> = p.changes.iter().map(|s| (s.item, &s.takers[..])).collect();
+    let want: [(usize, &[usize]); 4] = [(0, &[0, 1]), (0, &[0]), (1, &[1]), (0, &[0, 3])];
+    assert_eq!(takers, want, "{p:?}");
+    assert_eq!(p.takers(), [0, 1, 3]);
+    // What waits isn't lost now.
+    w.room = 0;
+    assert_eq!(w.plan().takers(), [0, 3]);
+}
+
+/// An item that got an exclusion since Analyze listed its files.
+#[test]
+fn an_exclusion_counts_also_when_analyze_didnt_know_it() {
+    let line = r"FileKey1=%AppData%\D|*.txt";
+    let mut w = World::new(&[line]);
+    w.file(r"D\1.txt", b"x");
+    w.file(r"D\2.txt", b"x");
+    let analysis = w.analyze();
+    let excluding = format!("{line}\nExcludeKey1=FILE|%AppData%\\D\\|1.txt");
+    w.items = World::new(&[&excluding]).items;
+    let p = w.plan_of(&analysis, &|| false).unwrap();
+    assert_eq!(w.goes(&p), want(&[(r"D\2.txt", 0)]));
+    assert_eq!(w.stays(&p), left(&[(r"D\1.txt", 0, Why::Excluded)]));
+}
+
+/// Windows' own places are for a clean of their own: they are told apart and take no room.
+#[test]
+fn windows_own_places_stay_and_take_no_room() {
+    let mut w = World::new(&[
+        "FileKey1=%WinDir%\\Temp|*.*\nFileKey2=%ProgramData%\\D|*.*\nFileKey3=%SystemDrive%\\Old|*.*\nRegKey1=HKLM\\Software\\X\nRegKey2=HKCR\\.x\\A\\B",
+        "FileKey1=%Temp%|*.tmp\nFileKey2=%SystemDrive%\\Users\\tester\\AppData\\Roaming\\D|1.txt",
+    ]);
+    w.registry = "HKLM\\Software\\X\nHKCR\\.x\\A\\B".into();
+    for rel in [
+        r"Windows\Temp\1.tmp",
+        r"Windows\Temp\2.tmp",
+        r"ProgramData\D\1.txt",
+        r"Old\1.txt",
+        r"Users\tester\AppData\Local\Temp\3.tmp",
+        r"Users\tester\AppData\Roaming\D\1.txt",
+    ] {
+        let path = w.root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"x").unwrap();
+    }
+    w.room = 2;
+    let p = w.plan();
+    assert_eq!((p.changes.len(), p.waiting()), (2, 0), "{p:?}");
+    assert!(p.changes.iter().all(|s| s.item == 1));
+    let whys: Vec<Why> = p.stays.iter().map(|s| s.why).collect();
+    let count = |why| whys.iter().filter(|w| **w == why).count();
+    assert_eq!((count(Why::Windows), count(Why::Nobodys)), (5, 1), "{p:?}");
+    // The person's own folders are what the engine is opened with.
+    let persons = places::persons(&test_env(&w.root));
+    assert!(persons.contains(&w.root.join(r"Users\tester")));
+    assert!(!persons.contains(&w.root));
+}
+
+/// A folder that no variable names, neither the person's nor Windows'.
+#[test]
+fn a_place_that_is_nobodys_stays() {
+    let mut w = World::new(&[]);
+    let place = w.root.join("Elsewhere");
+    fs::create_dir_all(&place).unwrap();
+    fs::write(place.join("1.txt"), b"x").unwrap();
+    let env = Env::new().with("AppData", w.data("").display().to_string());
+    let sides = Sides::of(&env);
+    let path = place.join("1.txt");
+    let file = |path: PathBuf| Target::File {
+        path,
+        size: 1,
+        truncate: false,
+    };
+    assert_eq!(sides.side(&file(path)), Side::Nobody);
+    assert_eq!(sides.side(&file(w.data("1.txt"))), Side::Person);
+    // A folder that both name isn't the person's alone.
+    w.root = PathBuf::from(r"C:\Both");
+    let both = Env::new()
+        .with("Temp", r"C:\Both")
+        .with("SystemDrive", "C:")
+        .with("Public", r"c:\both\");
+    let side = Sides::of(&both).side(&file(w.root.join("1.txt")));
+    assert_eq!(side, Side::Windows);
+}
+
+/// An update that waits for a restart keeps its files, in the temporary folder with all that came
+/// beside them; what else is there goes.
+#[test]
+fn what_waits_for_a_restart_stays() {
+    let mut w = World::new(&[
+        r"FileKey1=%Temp%|*.*|RECURSE",
+        r"FileKey1=%AppData%\D|*.*|REMOVESELF",
+    ]);
+    let temp = w.root.join(r"Users\tester\AppData\Local\Temp");
+    for rel in [
+        r"setup\deep\new.dll",
+        r"setup\help.txt",
+        r"setup2\1.txt",
+        "old.tmp",
+    ] {
+        let path = temp.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"x").unwrap();
+    }
+    w.file(r"D\used.dll", b"x");
+    w.file(r"D\1.txt", b"x");
+    let gone = |p: &CleanPlan| -> Vec<String> {
+        let paths = p.changes.iter().map(|s| s.change.path().unwrap().0);
+        let mut names: Vec<String> = paths
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let every = [
+        "1.txt", "1.txt", "D", "help.txt", "new.dll", "old.tmp", "used.dll",
+    ];
+    assert_eq!(gone(&w.plan()), every);
+    // From, to; and one that is deleted, in the second list.
+    let (new, to) = (temp.join(r"SETUP\deep\new.dll"), w.root.join("to.dll"));
+    let renamed = format!("\\??\\{}\n!\\??\\{}\n", new.display(), to.display());
+    let deleted = format!("\\??\\{}\n\n", w.data(r"D\used.dll").display());
+    w.restart = vec![
+        ("PendingFileRenameOperations", Some(renamed)),
+        ("PendingFileRenameOperations2", Some(deleted)),
+    ];
+    let p = w.plan();
+    assert_eq!(gone(&p), ["1.txt", "1.txt", "old.tmp"]);
+    let waiting = p.stays.iter().filter(|s| s.why == Why::Restart);
+    assert_eq!(waiting.count(), 4, "three files and the folder: {p:?}");
+    // One that can't be read or understood: nothing in the temporary folder goes.
+    for lists in [
+        ("PendingFileRenameOperations", None),
+        (
+            "PendingFileRenameOperations2",
+            Some("what is this".to_string()),
+        ),
+    ] {
+        w.restart = vec![lists];
+        assert_eq!(gone(&w.plan()), ["1.txt", "D", "used.dll"]);
+    }
+}
+
+/// Until the change engine keeps a set whole in every case, no part of a database goes, listed with
+/// the rest or by itself, its main file there or not.
+#[test]
+fn no_part_of_a_database_goes_yet() {
+    const { assert!(!DATABASES_GO, "turned on together with the engine's part") };
+    let mut w = World::new(&[
+        r"FileKey1=%AppData%\Whole|*.*|RECURSE",
+        "FileKey1=%AppData%\\Parts|a.db-wal;a.db-journal;a.db-shm\nFileKey2=%AppData%\\Parts\\level|*.log;*.ldb",
+        r"FileKey1=%AppData%\Lone|*.*|REMOVESELF",
+        r"FileKey1=%AppData%\User Data\Default|*.*",
+    ]);
+    w.as_it_is = true;
+    for folder in ["Whole", "Parts"] {
+        w.file(&format!(r"{folder}\a.db"), &database());
+        w.file(&format!(r"{folder}\one.db"), &database());
+        for end in ["wal", "journal", "shm"] {
+            w.file(&format!(r"{folder}\a.db-{end}"), b"x");
+        }
+        for name in [
+            "CURRENT",
+            "LOCK",
+            "MANIFEST-000001",
+            "000003.log",
+            "000005.ldb",
+        ] {
+            w.file(&format!(r"{folder}\level\{name}"), b"x");
+        }
+    }
+    let lone = [
+        "a.db-wal",
+        "a.db-journal",
+        "a.db-shm",
+        "000003.log",
+        "000005.ldb",
+        "000006.sst",
+        "NTUSER.DAT{0a}.tm.blf",
+        "NTUSER.DAT.LOG1",
+    ];
+    for name in &lone[..6] {
+        w.file(&format!(r"User Data\Default\{name}"), b"x");
+    }
+    for name in lone {
+        w.file(&format!(r"Lone\{name}"), b"x");
+    }
+    w.file(r"Whole\plain.log", b"x");
+    w.file(r"User Data\Default\plain.txt", b"x");
+    let p = w.plan();
+    assert_eq!(
+        w.goes(&p),
+        want(&[(r"Whole\plain.log", 0), (r"User Data\Default\plain.txt", 3)])
+    );
+    let whys = |why: Why| p.stays.iter().filter(|s| s.why == why).count();
+    // Whole: a.db with its three, one.db, the five of LevelDB. Parts: never whole anyway.
+    assert_eq!(whys(Why::Database), 10 + 6 + 8, "{p:?}");
+    assert_eq!(whys(Why::Set(sets::Why::Part)), 5, "{p:?}");
+    assert_eq!(whys(Why::Holds), 1, "the folder of the lone ones");
+    // The page has a sentence for it, and none when no database is there.
+    assert_eq!(p.databases_stay(), Some(DATABASES_STAY));
+    let mut other = World::new(&[r"FileKey1=%AppData%\D|*.*"]);
+    other.as_it_is = true;
+    other.file(r"D\1.txt", b"x");
+    assert_eq!(other.plan().databases_stay(), None);
 }

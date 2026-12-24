@@ -8,19 +8,53 @@
 //!   The person's exclusions count for all.
 //! - What an item of an open program lists stays, also when another ticked item lists it.
 //! - A list that Analyze didn't finish is never said to be the whole ([`CleanPlan::cut_short`]).
+//! - Only so many files go at once ([`Ask::room`]): the others wait, a database with all its files.
+//! - Databases stay for now, with every file named like a part of one ([`DATABASES_GO`]).
+//! - An item's age limit goes with each of its changes ([`Step::older_than`]).
+//! - What Windows wants to move or replace at its next start stays.
+//! - Only the person's own places are in the plan: Windows' need a clean of their own.
+//! - Nothing that is kept in the cloud goes, as it would go from the person's other devices too. The
+//!   engine asks that of each file; here it is asked for a database and for a folder.
 
-use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use mcl_changes::{Change, Exclusions, RegKey as EngineKey, RegRoot};
-use mcl_cleaners::sets::{self, Contents, Group, Set};
+use mcl_changes::{Change, Config, Exclusions, MOST_FILES, RegKey as EngineKey, RegRoot};
+use mcl_cleaners::sets::{self, Contents, Group, Kind, Set};
 use mcl_cleaners::{
     Analysis, Env, Excludes, Hive, Item, NotProtected, OwnFiles, RegKey, RegistryView, Stopped,
-    Target, fold_path, real_path,
+    Target, fold_path, real_path, touched_after,
+};
+
+pub mod places;
+
+use places::{Side, Sides};
+
+/// Whether databases go. The one switch: turn it on together with the change engine keeping a set
+/// whole in all four cases, or not at all: moved whole or not, one of its files in use, a crash on
+/// the way, and undo. Until then a database could be parted from its newest changes.
+pub const DATABASES_GO: bool = false;
+
+/// See [`CleanPlan::databases_stay`].
+const DATABASES_STAY: &str =
+    "Databases stay for now: Mister Cleaner can't yet promise to put every one back whole.";
+
+/// What holds for every plan. Tests change it, to see each rule by itself.
+#[derive(Clone, Copy)]
+struct Rules {
+    databases: bool,
+    /// How many files and folders one plan may have.
+    most: usize,
+}
+
+const RULES: Rules = Rules {
+    databases: DATABASES_GO,
+    most: MOST_FILES,
 };
 
 /// What a plan is made from.
@@ -35,6 +69,14 @@ pub struct Ask<'a> {
     /// What the person excluded.
     pub excluded: &'a Exclusions,
     pub contents: &'a dyn Contents,
+    /// Whether what is at this path is kept in the cloud, or can't be told not to be.
+    pub cloud: &'a dyn Fn(&Path) -> bool,
+    /// When the file or folder at this path was last changed in any way, also moved or renamed (the
+    /// file system's own time). `None`: it can't be told, which counts as just now.
+    pub changed: &'a dyn Fn(&Path) -> Option<SystemTime>,
+    /// How many files and folders the engine takes now (its `room`); never more than
+    /// [`MOST_FILES`] go.
+    pub room: usize,
     /// Asked on the way: once it says yes, there is no plan.
     pub stop: &'a dyn Fn() -> bool,
     pub now: SystemTime,
@@ -57,10 +99,13 @@ pub enum NotPlanned {
 pub struct CleanPlan {
     /// In this order: files, item by item and a set's next to each other; folders, the deepest
     /// first; registry values; keys. The first has the number 1.
-    pub changes: Vec<(Change, usize)>,
+    pub changes: Vec<Step>,
     pub sets: Vec<Together>,
     /// What Analyze listed and what stays.
     pub stays: Vec<Stay>,
+    /// How many files of each item didn't fit ([`Ask::room`]), by its place in [`Ask::items`]: they
+    /// are for the next clean, and in neither `changes` nor `stays`.
+    pub wait: Vec<usize>,
     /// Items that nothing is taken for.
     pub refused: Vec<(usize, Refused)>,
     /// Mister Cleaner's own folders and those of other copies, whole: the engine protects them too.
@@ -69,12 +114,67 @@ pub struct CleanPlan {
     pub cut_short: Option<Stopped>,
 }
 
-/// What has to hold right before the first file of a set moves.
+/// One change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub change: Change,
+    /// The item it is counted for.
+    pub item: usize,
+    /// Every ticked item that would take it, `item` too: what is lost is named from all of them.
+    pub takers: Vec<usize>,
+    /// Its item's age limit as a moment: a file made, written or changed in any way after it stays.
+    /// Asked of what the engine's preview saw, and again of the file held open for its move. A
+    /// folder has none, as taking what was in it changes it.
+    pub older_than: Option<SystemTime>,
+}
+
+impl CleanPlan {
+    /// The items that something goes for, by their place in [`Ask::items`]: "You lose" names these,
+    /// also one whose files are all counted for another.
+    pub fn takers(&self) -> Vec<usize> {
+        let all: BTreeSet<usize> = self
+            .changes
+            .iter()
+            .flat_map(|s| &s.takers)
+            .copied()
+            .collect();
+        all.into_iter().collect()
+    }
+
+    /// How many files wait for the next clean.
+    pub fn waiting(&self) -> usize {
+        self.wait.iter().sum()
+    }
+
+    /// What the page says, once, when something stays because databases do ([`DATABASES_GO`]).
+    pub fn databases_stay(&self) -> Option<&'static str> {
+        let stays = self.stays.iter().any(|s| s.why == Why::Database);
+        stays.then_some(DATABASES_STAY)
+    }
+
+    /// The engine's configuration with [`CleanPlan::own`] in it. The engine that runs this plan is
+    /// opened with it: it then refuses these places again right before each change.
+    pub fn protected(&self, mut config: Config) -> Config {
+        for path in &self.own {
+            if !config.protected_paths.contains(path) {
+                config.protected_paths.push(path.clone());
+            }
+        }
+        config
+    }
+}
+
+/// What has to hold right before the first file of a set moves (`Together::hold`).
 #[derive(Clone)]
 pub struct Together {
     /// The set's changes, by their numbers.
     pub first: u32,
     pub last: u32,
+    /// The set's files as they were when the plan was made, in the order of its changes.
+    pub files: Vec<Seen>,
+    /// Whether they are known as a database with all that belongs to it. If not, a file among them
+    /// that starts like one has become it since.
+    pub database: bool,
     /// Held without sharing until the last file has moved, where they are there; never made.
     pub locks: Vec<PathBuf>,
     /// Where files can be that came since; with `true`, in its subfolders too.
@@ -89,9 +189,37 @@ impl fmt::Debug for Together {
         f.debug_struct("Together")
             .field("first", &self.first)
             .field("last", &self.last)
+            .field("files", &self.files)
+            .field("database", &self.database)
             .field("locks", &self.locks)
             .field("folders", &self.folders)
             .finish_non_exhaustive()
+    }
+}
+
+/// A file of a set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Seen {
+    pub path: PathBuf,
+    /// None: it couldn't be told, so it isn't the same later.
+    pub was: Option<Was>,
+}
+
+/// What shows that a file was changed or replaced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Was {
+    pub size: u64,
+    pub created: SystemTime,
+    pub changed: SystemTime,
+}
+
+impl Was {
+    pub fn of(meta: &Metadata) -> Option<Was> {
+        Some(Was {
+            size: meta.len(),
+            created: meta.created().ok()?,
+            changed: meta.modified().ok()?,
+        })
     }
 }
 
@@ -112,10 +240,27 @@ pub enum Why {
     Open,
     /// The person or its item excludes it.
     Excluded,
+    /// Made or changed too short a time ago for its item ([`Item::min_age`]), as it is now.
+    Recent,
+    /// It is kept in the cloud, or that can't be told.
+    Cloud,
+    /// A folder that didn't fit any more ([`Ask::room`]).
+    NoRoom,
+    /// Its database has more files than ever go at once.
+    TooMany,
     /// Nobody has read yet what its item deletes ([`Item::unread`]).
     Unread,
     /// Its item wants the file emptied, not deleted, which isn't done yet.
     Emptied,
+    /// Windows moves or replaces it at its next start, or something beside it in the temporary
+    /// folder; or that can't be told.
+    Restart,
+    /// It isn't the person's own but Windows', or shared by all accounts.
+    Windows,
+    /// It can't be told whether it is the person's.
+    Nobodys,
+    /// It is a database, or named like a part of one ([`DATABASES_GO`]).
+    Database,
     /// It isn't in a folder that its item names.
     NoFolder,
     /// Something in this folder or key stays.
@@ -135,6 +280,17 @@ pub enum Refused {
 
 /// Makes the plan. Files are opened only by [`Ask::contents`].
 pub fn plan(ask: &Ask) -> Result<CleanPlan, NotPlanned> {
+    plan_with(ask, RULES)
+}
+
+/// [`plan`] as it is once databases go: for tests of what comes after it.
+#[cfg(test)]
+pub(crate) fn plan_with_databases(ask: &Ask) -> Result<CleanPlan, NotPlanned> {
+    let databases = true;
+    plan_with(ask, Rules { databases, ..RULES })
+}
+
+fn plan_with(ask: &Ask, rules: Rules) -> Result<CleanPlan, NotPlanned> {
     let reports = &ask.analysis.items;
     let same = reports
         .iter()
@@ -167,11 +323,20 @@ pub fn plan(ask: &Ask) -> Result<CleanPlan, NotPlanned> {
     let excluded = excluded.map(|path| fold_path(&path)).collect();
     let mut planner = Planner {
         ask,
+        rules,
         may,
+        sides: Sides::of(ask.env),
+        restart: places::at_restart(ask.registry, ask.env),
+        temps: places::temps(ask.env),
+        folder_dates: RefCell::default(),
         own,
         listed: HashMap::new(),
         excluded,
         near: HashMap::new(),
+        clouds: HashMap::new(),
+        room: ask.room.min(rules.most),
+        wait: vec![0; ask.items.len()],
+        waiting: Vec::new(),
         changes: Vec::new(),
         sets: Vec::new(),
         stays: Vec::new(),
@@ -191,6 +356,7 @@ pub fn plan(ask: &Ask) -> Result<CleanPlan, NotPlanned> {
         changes: planner.changes,
         sets: planner.sets,
         stays: planner.stays,
+        wait: planner.wait,
         refused,
         own: checked.own,
         cut_short: checked.cut_short,
@@ -241,6 +407,8 @@ impl Name {
 /// What is decided of a target by itself.
 struct Decided {
     item: usize,
+    /// The items that would take it.
+    takers: Vec<usize>,
     /// The folder its item names, for a file or folder.
     fate: Result<PathBuf, Why>,
 }
@@ -248,20 +416,35 @@ struct Decided {
 /// Files that go next to each other: one, or a set.
 struct Block {
     item: usize,
-    changes: Vec<(Change, usize)>,
+    changes: Vec<Step>,
     set: Option<Set>,
 }
 
 struct Planner<'a> {
     ask: &'a Ask<'a>,
+    rules: Rules,
     may: Vec<May>,
     own: OwnFiles,
     listed: HashMap<Name, Decided>,
     /// What the person excluded, as it is spelled and as it really is.
     excluded: Vec<String>,
+    sides: Sides,
+    /// What waits for Windows' next start, folded.
+    restart: Vec<String>,
+    /// The temporary folders, folded.
+    temps: Vec<String>,
+    /// What [`Ask::changed`] said of folders.
+    folder_dates: RefCell<HashMap<String, Option<SystemTime>>>,
     /// The items with a file that may go in a folder, by the folder.
     near: HashMap<String, Vec<usize>>,
-    changes: Vec<(Change, usize)>,
+    /// What [`Ask::cloud`] said, by the folder it was asked for.
+    clouds: HashMap<String, bool>,
+    /// How many files and folders still fit.
+    room: usize,
+    wait: Vec<usize>,
+    /// The files that wait.
+    waiting: Vec<PathBuf>,
+    changes: Vec<Step>,
     sets: Vec<Together>,
     stays: Vec<Stay>,
 }
@@ -301,8 +484,12 @@ impl Planner<'_> {
         for target in own {
             let name = Name::of(target);
             let item = by[&name][0];
-            let fate = Err(Why::Own);
-            self.listed.insert(name, Decided { item, fate });
+            let decided = Decided {
+                item,
+                takers: Vec::new(),
+                fate: Err(Why::Own),
+            };
+            self.listed.insert(name, decided);
         }
     }
 
@@ -315,50 +502,132 @@ impl Planner<'_> {
     ) -> Decided {
         let stays = |item: usize, why: Why| Decided {
             item,
+            takers: Vec::new(),
             fate: Err(why),
         };
         if let Some(open) = by.iter().find(|n| matches!(self.may[**n], May::Open)) {
             return stays(*open, Why::Open);
         }
         let mut keeps = None;
-        let mut takes = None;
+        let mut recent = None;
+        let mut takers = Vec::new();
         for n in by {
             match &self.may[*n] {
                 May::Yes(excludes) if excluded_by(excludes, target) => keeps = keeps.or(Some(*n)),
-                May::Yes(_) => takes = takes.or(Some(*n)),
+                // Asked again: Analyze can be some time ago.
+                May::Yes(_) if self.is_recent(*n, target, name, roots) => {
+                    recent = recent.or(Some(*n))
+                }
+                May::Yes(_) => takers.push(*n),
                 May::Open | May::No => {}
             }
         }
-        let Some(item) = takes else {
-            return match keeps {
-                Some(n) => stays(n, Why::Excluded),
+        let Some(&item) = takers.first() else {
+            return match (recent, keeps) {
+                (Some(n), _) => stays(n, Why::Recent),
+                (None, Some(n)) => stays(n, Why::Excluded),
                 // Of the refused ones only one that nobody has read lists anything.
-                None => stays(by[0], Why::Unread),
+                (None, None) => stays(by[0], Why::Unread),
             };
         };
         if self.person_excludes(target) {
             return stays(item, Why::Excluded);
         }
+        match self.sides.side(target) {
+            Side::Person => {}
+            Side::Windows => return stays(item, Why::Windows),
+            Side::Nobody => return stays(item, Why::Nobodys),
+        }
         let path = match name {
             Name::File(path) | Name::Folder(path) => path,
             Name::Value(..) | Name::Key(_) => {
                 let fate = Ok(PathBuf::new());
-                return Decided { item, fate };
+                return Decided { item, takers, fate };
             }
         };
+        if self.waits_for_restart(path) {
+            return stays(item, Why::Restart);
+        }
         if matches!(target, Target::File { truncate: true, .. }) {
             return stays(item, Why::Emptied);
         }
         // The nearest one, so that the engine is held to as little as possible.
-        let mut above = Path::new(path).ancestors();
-        let root = above.find_map(|at| roots[item].get(at.to_str()?));
-        match root {
+        match nearest(&roots[item], path) {
             Some(root) => Decided {
                 item,
-                fate: Ok((*root).clone()),
+                takers,
+                fate: Ok(root.clone()),
             },
             None => stays(item, Why::NoFolder),
         }
+    }
+
+    /// Whether a file or folder is too recent for an item, by its own dates; in the temporary folder
+    /// also by that of the topmost folder it is in below the item's own: what is in a folder that was
+    /// moved here keeps its old dates.
+    fn is_recent(
+        &self,
+        n: usize,
+        target: &Target,
+        name: &Name,
+        roots: &[HashMap<String, &PathBuf>],
+    ) -> bool {
+        let (Target::File { path, .. } | Target::Folder { path }, Some(settled)) =
+            (target, self.settled(n))
+        else {
+            return false;
+        };
+        if self.is_recent_itself(n, path) {
+            return true;
+        }
+        let (Name::File(folded) | Name::Folder(folded)) = name else {
+            return false;
+        };
+        if !self.temps.iter().any(|temp| within(folded, temp)) {
+            return false;
+        }
+        let roots = &roots[n];
+        // From the drive down: the item's outermost folder, then the one below it.
+        let above: Vec<&Path> = path.ancestors().skip(1).collect();
+        let mut down = above.iter().rev();
+        let below = down
+            .find(|at| roots.contains_key(&fold_path(at)))
+            .and_then(|_| down.next());
+        below.is_some_and(|at| {
+            let mut dates = self.folder_dates.borrow_mut();
+            let date = dates.entry(fold_path(at));
+            date.or_insert_with(|| (self.ask.changed)(at))
+                .is_none_or(|at| at > settled)
+        })
+    }
+
+    fn is_recent_itself(&self, n: usize, path: &Path) -> bool {
+        self.settled(n)
+            .is_some_and(|settled| self.is_later(path, settled))
+    }
+
+    /// Whether it was made, written or changed in any way after `settled`, or that can't be told.
+    fn is_later(&self, path: &Path, settled: SystemTime) -> bool {
+        touched_after(path, settled) || (self.ask.changed)(path).is_none_or(|at| at > settled)
+    }
+
+    fn settled(&self, n: usize) -> Option<SystemTime> {
+        self.ask.items[n].settled(self.ask.now)
+    }
+
+    /// Whether Windows does something with it at its next start, or with something in it.
+    fn waits_for_restart(&self, path: &str) -> bool {
+        let mut waiting = self.restart.iter();
+        waiting.any(|x| within(path, x) || within(x, path))
+    }
+
+    /// Whether one of the folders these files are in is kept in the cloud, asked once for each folder,
+    /// through a file in it. A file's own mark is the engine's to see.
+    fn in_cloud(&mut self, files: &[PathBuf]) -> bool {
+        files.iter().any(|path| {
+            let asked = self.clouds.entry(folder_of(path));
+            *asked.or_insert_with(|| (self.ask.cloud)(path))
+        })
     }
 
     /// Whether the person excluded it, something above it, or for a folder or key something in it.
@@ -400,7 +669,10 @@ impl Planner<'_> {
             Some(Err(Why::Unread)) | None => {}
             Some(Err(_)) => return true,
         }
-        if self.excluded.iter().any(|x| within(&folded, x)) || self.own.may_hold(path) {
+        if self.excluded.iter().any(|x| within(&folded, x))
+            || self.waits_for_restart(&folded)
+            || self.own.may_hold(path)
+        {
             return true;
         }
         let Some(near) = self.near.get(&folder_of(path)) else {
@@ -411,7 +683,7 @@ impl Planner<'_> {
                 May::Yes(excludes) => excludes.keeps(path),
                 May::Open | May::No => true,
             };
-            excludes || self.ask.items[*n].is_too_recent(path, self.ask.now)
+            excludes || self.is_recent_itself(*n, path)
         })
     }
 
@@ -445,10 +717,20 @@ impl Planner<'_> {
         let mut blocks = Vec::new();
         for group in groups {
             match group {
+                Group::Single(path) if self.may_be_a_part(&path) => {
+                    self.stay_all(&[path], Why::Database, &sizes);
+                }
+                Group::Set(set) if self.stays_as_database(&set) => {
+                    self.stay_all(&set.files, Why::Database, &sizes);
+                }
                 Group::Single(path) => match self.block(&[path], None) {
                     Ok(block) => blocks.push(block),
                     Err(files) => self.stay_all(&files, Why::NoFolder, &sizes),
                 },
+                // The engine asks it of a file that goes by itself.
+                Group::Set(set) if set.kind != Kind::BrowserFile && self.in_cloud(&set.files) => {
+                    self.stay_all(&set.files, Why::Cloud, &sizes);
+                }
                 Group::Set(set) => match self.block(&set.files.clone(), Some(set)) {
                     Ok(block) => blocks.push(block),
                     Err(files) => self.stay_all(&files, Why::NoFolder, &sizes),
@@ -459,19 +741,68 @@ impl Planner<'_> {
         // Item by item, as the page names the one being cleaned.
         blocks.sort_by_key(|b| b.item);
         for block in blocks {
+            let files = || -> Vec<PathBuf> {
+                let paths = block.changes.iter().filter_map(|s| s.change.path());
+                paths.map(|(path, _)| path.to_owned()).collect()
+            };
+            if block.changes.len() > self.rules.most {
+                self.stay_all(&files(), Why::TooMany, &sizes);
+                continue;
+            }
+            // A smaller one after it may still fit.
+            if block.changes.len() > self.room {
+                self.waiting.extend(files());
+                for step in &block.changes {
+                    self.wait[step.item] += 1;
+                }
+                continue;
+            }
+            // How they are first, then their age once more: what is written after this isn't as the
+            // plan has it, and what was written before is recent now.
+            let seen = match &block.set {
+                Some(set) => set.files.iter().map(Seen::now).collect(),
+                None => Vec::new(),
+            };
+            let recent = |step: &Step| {
+                let path = step.change.path().map(|(path, _)| path);
+                step.older_than
+                    .is_some_and(|settled| path.is_none_or(|path| self.is_later(path, settled)))
+            };
+            if block.changes.iter().any(recent) {
+                self.stay_all(&files(), Why::Recent, &sizes);
+                continue;
+            }
+            self.room -= block.changes.len();
             let first = self.changes.len() as u32 + 1;
             self.changes.extend(block.changes);
             if let Some(set) = block.set {
                 self.sets.push(Together {
                     first,
                     last: self.changes.len() as u32,
+                    files: seen,
+                    database: !matches!(set.kind, Kind::BrowserFile | Kind::Unsure),
                     locks: set.locks.clone(),
-                    folders: set.folders(),
+                    folders: folders_of(&set),
                     claims: Arc::new(move |path| set.claims(path)),
                 });
             }
         }
         Ok(())
+    }
+
+    /// Whether a set stays because databases do. A browser's file that is none may still be named
+    /// like a part of one.
+    fn stays_as_database(&self, set: &Set) -> bool {
+        match set.kind {
+            Kind::BrowserFile => set.files.iter().any(|path| self.may_be_a_part(path)),
+            _ => !self.rules.databases,
+        }
+    }
+
+    /// Whether a file by itself stays because databases do: by its name it can be the newest changes
+    /// of a database whose main file isn't there just now, or isn't known as one.
+    fn may_be_a_part(&self, path: &Path) -> bool {
+        !self.rules.databases && sets::may_be_a_part(path)
     }
 
     /// The changes for files that go together: each belongs to the item that takes it, and one that
@@ -480,14 +811,15 @@ impl Planner<'_> {
     fn block(&self, files: &[PathBuf], set: Option<Set>) -> Result<Block, Vec<PathBuf>> {
         let decided = |path: &PathBuf| {
             let decided = self.listed.get(&Name::File(fold_path(path)))?;
-            Some((decided.item, decided.fate.as_ref().ok()?))
+            Some((decided, decided.fate.as_ref().ok()?))
         };
-        let Some((item, lead)) = files.iter().find_map(decided) else {
+        let Some(lead) = files.iter().find_map(decided) else {
             return Err(files.to_vec());
         };
         let mut changes = Vec::new();
         for path in files {
-            let (n, root) = decided(path).unwrap_or((item, lead));
+            let own = decided(path);
+            let (by, root) = own.unwrap_or(lead);
             if !within(&fold_path(path), &fold_path(root)) {
                 return Err(files.to_vec());
             }
@@ -495,8 +827,22 @@ impl Planner<'_> {
                 path: path.clone(),
                 root: root.clone(),
             };
-            changes.push((change, n));
+            let older_than = match own {
+                Some(_) => self.settled(by.item),
+                // Nobody listed it: the strictest limit of those that take something beside it.
+                None => {
+                    let near = self.near.get(&folder_of(path)).into_iter().flatten();
+                    near.filter_map(|n| self.settled(*n)).min()
+                }
+            };
+            changes.push(Step {
+                change,
+                item: by.item,
+                takers: by.takers.clone(),
+                older_than,
+            });
         }
+        let item = lead.0.item;
         Ok(Block { item, changes, set })
     }
 
@@ -504,6 +850,9 @@ impl Planner<'_> {
     /// isn't tried.
     fn folders(&mut self, targets: &[Target]) {
         let mut holding = HashSet::new();
+        for path in &self.waiting {
+            hold(&mut holding, path);
+        }
         for stay in &self.stays {
             if let Target::File { path, .. } | Target::Folder { path } = &stay.target {
                 hold(&mut holding, path);
@@ -514,19 +863,26 @@ impl Planner<'_> {
             let Target::Folder { path } = target else {
                 continue;
             };
-            let Decided { item, fate } = &self.listed[&Name::of(target)];
+            let Decided { item, takers, fate } = &self.listed[&Name::of(target)];
             let fate = match holding.contains(&fold_path(path)) {
                 true if fate.is_ok() => Err(Why::Holds),
+                false if fate.is_ok() && (self.ask.cloud)(path) => Err(Why::Cloud),
+                false if fate.is_ok() && self.room == 0 => Err(Why::NoRoom),
                 _ => fate.clone(),
             };
             match fate {
-                Ok(root) => self.changes.push((
-                    Change::RemoveEmptyFolder {
-                        path: path.clone(),
-                        root: Some(root),
-                    },
-                    *item,
-                )),
+                Ok(root) => {
+                    self.room -= 1;
+                    self.changes.push(Step {
+                        change: Change::RemoveEmptyFolder {
+                            path: path.clone(),
+                            root: Some(root),
+                        },
+                        item: *item,
+                        takers: takers.clone(),
+                        older_than: None,
+                    });
+                }
                 Err(why) => {
                     hold(&mut holding, path);
                     self.stays.push(Stay {
@@ -566,6 +922,19 @@ impl Planner<'_> {
                 false => whole.push(key.clone()),
             }
         }
+        // Who would take something in a key that goes whole: they lose it too.
+        let mut along: HashMap<String, BTreeSet<usize>> = HashMap::new();
+        for (name, decided) in self.listed.iter().filter(|(_, d)| d.fate.is_ok()) {
+            let Some(at) = key_of(name) else {
+                continue;
+            };
+            for key in whole.iter().filter(|key| within(&at, key)) {
+                along
+                    .entry(key.clone())
+                    .or_default()
+                    .extend(&decided.takers);
+            }
+        }
         for target in targets {
             let name = Name::of(target);
             let Some(at) = key_of(&name) else {
@@ -593,7 +962,16 @@ impl Planner<'_> {
                 },
                 Target::File { .. } | Target::Folder { .. } => continue,
             };
-            self.changes.push((change, decided.item));
+            let takers = match target {
+                Target::RegistryKey { .. } => along[&at].iter().copied().collect(),
+                _ => decided.takers.clone(),
+            };
+            self.changes.push(Step {
+                change,
+                item: decided.item,
+                takers,
+                older_than: None,
+            });
         }
     }
 
@@ -601,6 +979,7 @@ impl Planner<'_> {
         if let Decided {
             item,
             fate: Err(why),
+            ..
         } = &self.listed[&Name::of(target)]
         {
             self.stays.push(Stay {
@@ -626,6 +1005,34 @@ impl Planner<'_> {
             });
         }
     }
+}
+
+impl Seen {
+    fn now(path: &PathBuf) -> Seen {
+        Seen {
+            path: path.clone(),
+            was: std::fs::symlink_metadata(path)
+                .ok()
+                .and_then(|m| Was::of(&m)),
+        }
+    }
+}
+
+/// Where a file or folder can be that belongs to the set and came since. Nothing belongs to a browser's
+/// file that is no database, and a cache has thousands of them in one folder; but one named like
+/// Firefox's databases can have large values beside it (`1.files`).
+fn folders_of(set: &Set) -> Vec<(PathBuf, bool)> {
+    let named = |path: &PathBuf| fold_path(path).ends_with(".sqlite");
+    match set.kind {
+        Kind::BrowserFile if !set.files.iter().any(named) => Vec::new(),
+        _ => set.folders(),
+    }
+}
+
+/// The nearest of an item's folders that `path`, folded, is in.
+fn nearest<'a>(roots: &HashMap<String, &'a PathBuf>, path: &str) -> Option<&'a PathBuf> {
+    let mut above = Path::new(path).ancestors();
+    above.find_map(|at| roots.get(at.to_str()?)).copied()
 }
 
 /// Notes every folder above `path`: each holds something that stays.
