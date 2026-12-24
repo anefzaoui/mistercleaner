@@ -27,6 +27,7 @@ pub mod model;
 pub mod own;
 pub mod page;
 pub mod pattern;
+pub mod reach;
 pub mod registry;
 pub mod sets;
 pub mod sources;
