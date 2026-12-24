@@ -301,3 +301,31 @@ kind = "dword"
 on = 0
 off = "not there"
 policy = true
+
+[[tweak]]
+id = "no-device-maker-apps"
+name = "No device makers' apps and pictures"
+does = "Windows no longer fetches the apps, names and pictures that device makers offer for their devices."
+loses = "Devices show a plain icon, and a maker's app has to be installed by hand."
+page = "updates"
+group = "Drivers"
+words = ["metadata", "mouse software", "device icons"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 17763, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-deviceinstallation#preventdevicemetadatafromnetwork" },
+    { from = 17763, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-deviceinstallation#preventdevicemetadatafromnetwork", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Device Metadata'
+name = "PreventDeviceMetadataFromNetwork"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
