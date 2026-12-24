@@ -60,3 +60,43 @@ kind = "dword"
 on = 0
 off = "not there"
 policy = true
+
+# 2 would hide the restart warnings too: never offered.
+[[tweak]]
+id = "update-fewer-notices"
+name = "Hide update notices except restart warnings"
+does = "Windows Update shows no notices any more, apart from the warnings before a restart."
+loses = "You are not told that updates were found or installed. You still see them in Settings."
+warning = "If updates do not install by themselves on this PC, nothing tells you any more that one is waiting."
+page = "updates"
+group = "Restarts and notices"
+words = ["notifications", "messages"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsupdate"
+windows = [
+    { from = 17763, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#updatenotificationlevel" },
+    { from = 17763, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#updatenotificationlevel", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "SetUpdateNotificationLevel"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "UpdateNotificationLevel"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
