@@ -35,7 +35,8 @@
 //! Every change kind knows its exact undo ([`Change::undo`]): a registry value written back with
 //! its type and bytes (and the keys its write created removed again when empty), a key imported
 //! from its export, a file or folder moved back from the holding area, a service's start type and
-//! a task's state set back. An empty folder's removal ([`Change::RemoveEmptyFolder`]) moves the
+//! a task's state set back, a service started or stopped again, a deleted task registered again
+//! from the journal. An empty folder's removal ([`Change::RemoveEmptyFolder`]) moves the
 //! folder only if the batch's earlier changes emptied it. An app removal can't be undone by the
 //! engine: a Store app can be
 //! installed again from the Store, a provisioned app or a desktop program only comes back with
@@ -110,6 +111,7 @@ pub mod journal;
 mod model;
 mod progress;
 mod protect;
+mod services;
 mod system;
 
 #[cfg(test)]
@@ -129,6 +131,7 @@ pub use model::{
     size,
 };
 pub use progress::{CancelledPoint, NoRestorePoint, RestorePointResult, RunProgress, RunStage};
+pub use services::{ServiceInfo, Stays, TaskCopy, TaskInfo};
 pub use system::{
     EntryKind, ErrorKind, FileId, HELD_SECURITY, KeyInfo, OnDisk, RestorePoint, SysError,
     SysResult, System, Taken,
