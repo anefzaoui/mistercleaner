@@ -239,6 +239,20 @@ fn a_copy_with_rights_needs_the_setting() {
     assert!(allowed(None, &[], Some(false)).is_err(), "no first step");
 }
 
+/// A failed load ahead counts as a refused setting does: also when Windows doesn't say whether the
+/// copy has administrator rights.
+#[test]
+fn a_failed_load_stops_a_copy_that_can_t_tell_its_rights() {
+    let failed = [NotAhead {
+        name: UNHEEDING,
+        why: "a test".into(),
+    }];
+    let answer = |elevated| allowed(Some(Search::Windows), &failed, elevated);
+    assert_eq!(answer(None).unwrap_err().cause, Cause::Libraries);
+    assert_eq!(answer(Some(true)).unwrap_err().cause, Cause::Libraries);
+    assert!(answer(Some(false)).is_ok());
+}
+
 /// A Windows that has the setting and doesn't take it.
 #[test]
 fn a_refused_setting_is_told_from_a_missing_one() {
