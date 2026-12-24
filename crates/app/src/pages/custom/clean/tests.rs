@@ -1897,3 +1897,28 @@ fn a_reader_changes_nothing_under_the_question() {
         assert_ne!(was(&h).2, view, "the page takes presses again");
     }
 }
+
+/// A press that a reader made while the question was still there never lands on the page: not with the
+/// answer, nor before the reader was told that the box is gone.
+#[test]
+fn a_press_as_the_question_closes_lands_on_nothing() {
+    let past = |h: &Harness| matches!(h.st.clean.view, View::Past { .. });
+    for together in [true, false] {
+        let mut h = Harness::at(State::DeleteKept);
+        h.read();
+        let (mut answer, back) = (h.asks_box("Cancel"), h.asks(&["Back"]));
+        if together {
+            answer.extend(back);
+            h.frame(answer);
+        } else {
+            h.frame(answer);
+            h.frame(back);
+        }
+        assert!(h.st.clean.confirm.is_none());
+        assert!(past(&h), "together: {together}");
+        // Told that it is gone, a press is one again.
+        h.settle();
+        h.frame(h.asks(&["Back"]));
+        assert!(!past(&h));
+    }
+}
