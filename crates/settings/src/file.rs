@@ -9,6 +9,7 @@ use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::mark::{self, Found};
 use crate::{Document, LoadReport, Object, Source, Unfit};
 
 /// How often an older backup (`.1.bak`, then `.2.bak`) is kept.
@@ -70,10 +71,12 @@ pub(crate) struct Loaded {
     pub(crate) report: LoadReport,
     /// The file's bytes, when the values came from the file itself.
     pub(crate) remembered: Option<Vec<u8>>,
+    /// The mark of a change that wasn't saved.
+    pub(crate) mark: Found,
 }
 
 /// `p` with `suffix` added to its name (`settings.json` → `settings.json.bak`).
-fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
     let mut name: OsString = p.file_name().map(|n| n.to_owned()).unwrap_or_default();
     name.push(suffix);
     p.with_file_name(name)
@@ -275,6 +278,7 @@ pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
         marked_read_only: false,
         renamed,
         first_start,
+        unsaved: false,
     };
     let mut remembered = None;
     let stamp = now_stamp();
@@ -320,10 +324,17 @@ pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
     if matches!(report.source, Source::Partly { .. }) {
         report.read_only = true;
     }
+    let mark = mark::found(p);
+    report.unsaved = !matches!(mark, Found::None) && mark != Found::Change(mark::of(&value));
     if let Some(words) = report.notice(p) {
         tracing::warn!("settings: {words}");
     }
-    (value, Loaded { report, remembered })
+    let loaded = Loaded {
+        report,
+        remembered,
+        mark,
+    };
+    (value, loaded)
 }
 
 /// The values of the file at `p`, or of its newest backup that isn't damaged; what can be read of

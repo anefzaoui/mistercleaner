@@ -107,6 +107,7 @@ fn a_first_start_has_the_defaults_and_writes_nothing_until_a_change() {
             first_start: true,
             marked_read_only: false,
             renamed: None,
+            unsaved: false,
         }
     );
     drop(s);
@@ -659,6 +660,167 @@ fn a_write_that_fails_midway_keeps_the_last_good_file() {
     );
     drop(s);
     assert_eq!(settings_at(dir.path()).get().last_section, n(1));
+}
+
+/// A save that never worked is said at each start until the person has seen it, or something is
+/// saved; one that worked leaves nothing.
+#[test]
+fn a_change_that_was_never_saved_is_said_until_it_is_seen() {
+    for seen in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join(Settings::FILE);
+        save_n(dir.path(), 1);
+        let faulty = Faulty {
+            fail_sync: true,
+            ..Faulty::default()
+        };
+        let mut s: Store<Settings> = Store::open_on(dir.path(), PATIENT, Box::new(faulty));
+        s.edit(|s| s.language = Some("de".into())).unwrap();
+        assert!(!s.close(Duration::from_secs(60)), "it can't be saved");
+        for _ in 0..2 {
+            let said = settings_at(dir.path()).report().notice(&p);
+            let said = said.expect("nothing said");
+            assert!(said.contains("before your last change"), "{said}");
+        }
+        if seen {
+            let mut s = settings_at(dir.path());
+            s.loss_seen();
+            assert!(s.close(Duration::from_secs(60)));
+        } else {
+            save_n(dir.path(), 3);
+        }
+        assert_eq!(settings_at(dir.path()).report().notice(&p), None);
+        let names = names_in(dir.path());
+        assert!(!names.iter().any(|n| n.ends_with(".unsaved")), "{names:?}");
+    }
+}
+
+/// A mark cut off as it was written tells of a loss all the same; one that says what the file holds
+/// doesn't, and goes.
+#[test]
+fn a_mark_is_read_as_what_it_says() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join(Settings::FILE);
+    save_n(dir.path(), 1);
+    let mark = dir.path().join("settings.json.unsaved");
+    let holds = format!("{:016x}", mark::of(settings_at(dir.path()).get()));
+    for (says, lost) in [("", true), ("12", true), (holds.as_str(), false)] {
+        std::fs::write(&mark, says).unwrap();
+        let s = settings_at(dir.path());
+        assert_eq!(s.report().notice(&p).is_some(), lost, "{says:?}");
+        assert!(s.close(Duration::from_secs(60)));
+        assert_eq!(mark.exists(), lost, "{says:?}");
+    }
+}
+
+/// What a start says if the program ends right now, its folder `dir` as it is.
+fn said_after_an_end_now(dir: &Path) -> Option<String> {
+    let copy = tempfile::tempdir().unwrap();
+    for name in names_in(dir) {
+        // One that goes meanwhile was going.
+        let _ = std::fs::copy(dir.join(&name), copy.path().join(&name));
+    }
+    let s = settings_at(copy.path());
+    s.report().notice(s.path())
+}
+
+/// A second change made while the first is being saved: once the first is on the disk, the second
+/// still waits, and a program that ends then has lost it. (Only that wait is an hour long.)
+#[test]
+fn a_change_made_during_a_save_is_said_when_the_program_ends_before_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let never = Duration::from_secs(3600);
+    let timing = Timing {
+        settle: never,
+        longest: never,
+    };
+    let (began, has_begun) = mpsc::channel();
+    let (go, may_go) = mpsc::channel::<()>();
+    let may_go = Mutex::new(may_go);
+    let mut s: Store<Settings> = Store::open_held(dir.path(), timing, move || {
+        let _ = began.send(());
+        // Once `go` is dropped, a write isn't held any more.
+        let _ = may_go.lock().unwrap().recv();
+    });
+    let hang = Duration::from_secs(60);
+    s.edit(|s| s.language = Some("de".into())).unwrap();
+    assert!(!s.last_call().save(Duration::ZERO), "no time to wait");
+    has_begun.recv_timeout(hang).unwrap();
+    s.edit(|s| s.language = Some("ar".into())).unwrap();
+    drop(go);
+    let end = Instant::now() + hang;
+    while s.writes() < 1 {
+        assert!(Instant::now() < end, "the first change never saved");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let said = loop {
+        let said = said_after_an_end_now(dir.path());
+        if said.is_some() || Instant::now() >= end {
+            break said;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(s.writes(), 1, "the second change was saved");
+    let said = said.expect("the second change is lost without a word");
+    assert!(said.contains("before your last change"), "{said}");
+}
+
+/// The program ends once the change is in the file, before anything else is done: nothing is lost,
+/// and nothing said.
+#[test]
+fn a_change_that_is_in_the_file_is_never_said_to_be_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (in_place, is_in_place) = mpsc::channel();
+    let (go, may_go) = mpsc::channel();
+    let faulty = Faulty {
+        hold_after_rename: Some(Hold {
+            in_place,
+            go_on: Mutex::new(may_go),
+        }),
+        ..Faulty::default()
+    };
+    let mut s: Store<Settings> = Store::open_on(dir.path(), PATIENT, Box::new(faulty));
+    s.edit(|s| s.language = Some("de".into())).unwrap();
+    assert!(!s.last_call().save(Duration::ZERO), "no time to wait");
+    is_in_place.recv_timeout(Duration::from_secs(60)).unwrap();
+    // The mark has a thread of its own: once it is whole.
+    let end = Instant::now() + Duration::from_secs(60);
+    let mark = dir.path().join("settings.json.unsaved");
+    while std::fs::metadata(&mark).map_or(0, |m| m.len()) != 16 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let said = said_after_an_end_now(dir.path());
+    drop(go);
+    assert_eq!(said, None);
+}
+
+/// The section last gone to is saved too, but nobody set it: it goes without a word.
+#[test]
+fn a_section_that_was_never_saved_is_not_said() {
+    let dir = tempfile::tempdir().unwrap();
+    save_n(dir.path(), 1);
+    let faulty = Faulty {
+        fail_sync: true,
+        ..Faulty::default()
+    };
+    let mut s: Store<Settings> = Store::open_on(dir.path(), PATIENT, Box::new(faulty));
+    s.edit(|s| s.last_section = n(2)).unwrap();
+    assert!(!s.close(Duration::from_secs(60)), "it can't be saved");
+    assert_eq!(said_after_an_end_now(dir.path()), None);
+}
+
+/// The last save failed and nobody has looked at how it went: closing tries it once more.
+#[test]
+fn a_save_that_failed_is_tried_again_as_the_store_closes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("data");
+    std::fs::write(&dir, b"in the way").unwrap();
+    let mut s = settings_at(&dir);
+    s.edit(|s| s.last_section = n(1)).unwrap();
+    assert!(s.flush(None));
+    std::fs::remove_file(&dir).unwrap();
+    assert!(s.close(Duration::from_secs(60)));
+    assert_eq!(section_in(&dir.join(Settings::FILE)), n(1));
 }
 
 #[test]
