@@ -29,3 +29,41 @@ name = "HiberbootEnabled"
 kind = "dword"
 on = 0
 off = 1
+
+# The policy's 1 (always connected) isn't what Windows does without it, so it isn't an "off".
+[[tweak]]
+id = "performance-standby-network-off"
+name = "Let Wi-Fi go off in modern standby"
+does = "On a PC with modern standby, Windows no longer keeps Wi-Fi connected while it sleeps, on battery and plugged in."
+loses = "Mail, messages and calls arrive only after you wake the PC. Settings shows this choice as managed."
+page = "performance"
+group = "Power and start-up"
+words = ["battery", "sleep", "S0", "connected standby"]
+level = "careful"
+after = "restart"
+admin = true
+settings = "ms-settings:powersleep"
+windows = [
+    { from = 10240, to = 19040, proof = "to check: Microsoft's page begins with Windows 10 2004; Windows' policy file says older ones have it" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-power" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-power", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9'
+name = "ACSettingIndex"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9'
+name = "DCSettingIndex"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
