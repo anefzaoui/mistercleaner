@@ -214,9 +214,11 @@ fn the_question_names_each_drive_what_is_written_and_what_stays() {
     // Games is an SSD with a page file: once, and more is kept.
     assert_eq!(
         words[1],
-        "Games (E:): 104 GB of free space is written over once. 16 GB stays free for Windows and \
-         isn't written over."
+        "Games (E:): 104 GB of free space is written over once only, as it is an SSD. 16 GB stays \
+         free for Windows and isn't written over."
     );
+    // What is lost for good is said as a loss.
+    assert!(words[2].starts_with("You may lose your restore points"));
     for limit in LIMITS {
         assert!(words.iter().any(|w| w == limit), "{limit}");
     }

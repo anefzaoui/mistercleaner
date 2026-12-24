@@ -15,7 +15,7 @@ use mcl_wiper::fill::{End, Report, Step};
 use mcl_wiper::plan::{LIMITS, NoPlan, Plan, Times, What, plan};
 use mcl_wiper::tidy::Left;
 
-use crate::abilities::DELETE_FOR_GOOD;
+use crate::abilities::WIPE_FREE_SPACE;
 use crate::appicons::{Known, Stock};
 use crate::list::{Command, SortKey, focus_mark, keyboard_in_use};
 use crate::pages::custom::size_text;
@@ -31,7 +31,7 @@ use crate::widgets as w;
 
 // "Wipe" is drawn off, and starts nothing. Whoever tried it on test machines and sets the constant
 // takes this line out; the rest is behind the constant already (`start` in tools/wiper.rs asks it).
-const _: () = assert!(!DELETE_FOR_GOOD, "not tried on a test machine yet");
+const _: () = assert!(!WIPE_FREE_SPACE, "not tried on a test machine yet");
 
 const COLS: [Col; 7] = [
     // The boxes.
@@ -57,7 +57,8 @@ const COLS: [Col; 7] = [
 ];
 
 /// Under the title.
-const ABOUT: &str = "Writes over the space of files you deleted, so that they can't be recovered.";
+const ABOUT: &str =
+    "Writes over the space of files you deleted, so that less of them can be recovered.";
 
 /// Why the button is off.
 const OFF: &str = "Not available yet: wiping can't be undone, so it comes once it was tried on \
@@ -280,10 +281,9 @@ impl State {
         match d.free_space() {
             Err(why) => why.text().into(),
             Ok(fill) => {
-                let once = if d.kind.once() && self.times != Times::One {
-                    "Once only: "
-                } else {
-                    ""
+                let once = match d.kind.once() {
+                    Some(_) if self.times != Times::One => "Once only: ",
+                    _ => "",
                 };
                 let (fill, keep) = (size_text(fill), size_text(d.reserve()));
                 format!("{once}{fill} written over, {keep} kept free")
@@ -403,6 +403,10 @@ fn question(plan: &Plan) -> Vec<String> {
     for p in &plan.parts {
         let fill = size_text(p.fill);
         let over = match p.times {
+            _ if p.once.is_some() => format!(
+                "{fill} of free space is written over once only, as {}",
+                p.once.unwrap_or_default()
+            ),
             1 => format!("{fill} of free space is written over once"),
             n => format!(
                 "{fill} of free space is written over {n} times, {} in all",
@@ -419,7 +423,15 @@ fn question(plan: &Plan) -> Vec<String> {
         words.push(format!("Left out: {}. {}.", d.name(), why.text()));
     }
     words.push(
-        "This can't be undone: what you deleted from that space can't be recovered any more."
+        "You may lose your restore points: the drive gets nearly full, and Windows may then delete \
+         all the restore points and earlier versions of files that are kept on it. Nothing brings \
+         them back."
+            .into(),
+    );
+    words.push(
+        "This can't be undone. On a hard disk, what you deleted from the space that is written \
+         over can't be recovered any more. On any other drive, and in the room that stays free, \
+         some of it may stay."
             .into(),
     );
     words.push(
@@ -654,7 +666,7 @@ pub fn wiper(ui: &mut Ui, r: Rect, st: &mut State) {
         }
         (None, Some(NoStart::NoThread), _) => "Not started: Windows gave it no thread.".into(),
         (None, Some(NoStart::Off), _) => OFF.into(),
-        _ if !DELETE_FOR_GOOD => OFF.into(),
+        _ if !WIPE_FREE_SPACE => OFF.into(),
         (None, None, Err(why)) => why.text().into(),
         (None, None, Ok(p)) => format!("{} would be written in all.", size_text(p.writes())),
     };
@@ -671,7 +683,7 @@ pub fn wiper(ui: &mut Ui, r: Rect, st: &mut State) {
         }
         ui.ctx().request_repaint_after(Duration::from_secs(1));
     } else {
-        let on = DELETE_FOR_GOOD && planned.is_ok();
+        let on = WIPE_FREE_SPACE && planned.is_ok();
         if w::button(ui, button, "Wipe", true, on).clicked()
             && let Ok(plan) = planned
         {
@@ -696,7 +708,7 @@ fn ask(ui: &Ui, st: &mut State) {
         title: &title,
         description: &words.join("\n"),
         button: "Wipe free space",
-        on: DELETE_FOR_GOOD,
+        on: WIPE_FREE_SPACE,
     };
     let pressed = dialog::show(ui, &d, &mut st.scroll, &mut Plain(words));
     if pressed.is_none() {
