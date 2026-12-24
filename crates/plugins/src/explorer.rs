@@ -7,7 +7,9 @@
 
 use std::path::PathBuf;
 
-use crate::{Browser, By, Extension, Family, Hive, Icon, MOST_EXTENSIONS, Pc};
+use crate::{
+    Browser, By, Extension, Family, Hive, Icon, MOST_EXTENSIONS, Pc, Refused, Unread, Why,
+};
 
 const HELPERS: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Browser Helper Objects";
 const TOOLBARS: &str = r"SOFTWARE\Microsoft\Internet Explorer\Toolbar";
@@ -32,12 +34,21 @@ pub fn read(pc: &dyn Pc) -> Browser {
         heading: "Internet Explorer".into(),
         family: Family::InternetExplorer,
         folder: PathBuf::new(),
+        packaged: false,
         profiles: 1,
         extensions: Vec::new(),
         unread: Vec::new(),
         cut: false,
     };
     let mut seen: Vec<(Hive, String)> = Vec::new();
+    // What it can't be read from, each once.
+    let mut refused: Vec<String> = Vec::new();
+    let mut told = |names: Result<Vec<String>, Refused>, what: &str, hive: Hive| {
+        names.unwrap_or_else(|_| {
+            refused.push(format!("{what} ({})", short(hive)));
+            Vec::new()
+        })
+    };
     let mut add = |hive: Hive, class: String, button: Option<String>| {
         let known = (hive, class.to_uppercase());
         if !is_class(&class) || seen.contains(&known) {
@@ -51,20 +62,19 @@ pub fn read(pc: &dyn Pc) -> Browser {
         out.extensions.push(add_on(pc, hive, class, button));
     };
     for hive in MACHINES {
-        for class in pc.keys(hive, HELPERS) {
+        for class in told(pc.keys(hive, HELPERS), "Browser Helper Objects", hive) {
             add(hive, class, None);
         }
-        for class in pc.values(hive, TOOLBARS) {
+        for class in told(pc.values(hive, TOOLBARS), "Toolbar", hive) {
             add(hive, class, None);
         }
     }
     for hive in [Hive::Account, Hive::Machine, Hive::Machine32] {
-        for id in pc.keys(hive, BUTTONS) {
+        for id in told(pc.keys(hive, BUTTONS), "Extensions", hive) {
             let key = format!(r"{BUTTONS}\{id}");
             // `@file,-7` names a text inside a file, which isn't opened for it.
             let own = |v: &str| {
-                pc.text(hive, &key, v)
-                    .filter(|t| !t.trim().is_empty() && !t.starts_with('@'))
+                said(pc, hive, &key, v).filter(|t| !t.trim().is_empty() && !t.starts_with('@'))
             };
             let name = own("ButtonText")
                 .or_else(|| own("MenuText").map(|t| t.replace('&', "")))
@@ -72,7 +82,25 @@ pub fn read(pc: &dyn Pc) -> Browser {
             add(hive, id, Some(name));
         }
     }
+    // An add-on's own record that can't be read shows on it, as not known to be on or off.
+    out.unread = refused
+        .iter()
+        .map(|what| Unread::new("", what, Why::Closed))
+        .collect();
     out
+}
+
+fn short(hive: Hive) -> &'static str {
+    match hive {
+        Hive::Account => "HKCU",
+        Hive::Machine => "HKLM",
+        Hive::Machine32 => "HKLM, 32-bit",
+    }
+}
+
+/// A text that only describes an add-on: one that can't be read is as one that isn't there.
+fn said(pc: &dyn Pc, hive: Hive, key: &str, value: &str) -> Option<String> {
+    pc.text(hive, key, value).ok().flatten()
 }
 
 fn add_on(pc: &dyn Pc, hive: Hive, class: String, button: Option<String>) -> Extension {
@@ -80,18 +108,18 @@ fn add_on(pc: &dyn Pc, hive: Hive, class: String, button: Option<String>) -> Ext
     let key = format!(r"{BUTTONS}\{class}");
     let works = button
         .as_ref()
-        .and_then(|_| pc.text(hive, &key, "ClsidExtension"))
+        .and_then(|_| said(pc, hive, &key, "ClsidExtension"))
         .filter(|c| is_class(c))
         .unwrap_or_else(|| class.clone());
     let of_class = |sub: &str| {
         let key = format!(r"{CLASSES}\{works}{sub}");
         [Hive::Account, hive]
             .into_iter()
-            .find_map(|h| pc.text(h, &key, ""))
+            .find_map(|h| said(pc, h, &key, ""))
             .filter(|t| !t.trim().is_empty())
     };
     let file = of_class(r"\InprocServer32")
-        .or_else(|| button.as_ref().and_then(|_| pc.text(hive, &key, "Exec")))
+        .or_else(|| button.as_ref().and_then(|_| said(pc, hive, &key, "Exec")))
         .map(|f| PathBuf::from(pc.expand(f.trim().trim_matches('"'))));
     let (on, off, by) = on(pc, &class);
     Extension {
@@ -101,7 +129,7 @@ fn add_on(pc: &dyn Pc, hive: Hive, class: String, button: Option<String>) -> Ext
             .unwrap_or_else(|| class.clone()),
         version: None,
         publisher: file.as_ref().and_then(|f| pc.company(f)),
-        on: Some(on),
+        on,
         off,
         by,
         profile: String::new(),
@@ -115,23 +143,34 @@ fn add_on(pc: &dyn Pc, hive: Hive, class: String, button: Option<String>) -> Ext
     }
 }
 
-/// Whether Internet Explorer loads `class`, why not, and who decided.
-fn on(pc: &dyn Pc, class: &str) -> (bool, Option<&'static str>, By) {
-    let policy = [Hive::Machine, Hive::Account]
-        .into_iter()
-        .find_map(|h| pc.text(h, POLICY, class));
-    match policy.as_deref().map(str::trim) {
-        Some("0") => return (false, Some("a policy switched it off"), By::Policy),
-        Some("1") => return (true, None, By::Policy),
-        _ => {}
+/// Whether Internet Explorer loads `class`, why not, and who decided. None when a record that could
+/// switch it off can't be read.
+fn on(pc: &dyn Pc, class: &str) -> (Option<bool>, Option<&'static str>, By) {
+    let unknown = (None, None, By::Program);
+    for hive in [Hive::Machine, Hive::Account] {
+        let Ok(policy) = pc.text(hive, POLICY, class) else {
+            return unknown;
+        };
+        match policy.as_deref().map(str::trim) {
+            Some("0") => return (Some(false), Some("a policy switched it off"), By::Policy),
+            Some("1") => return (Some(true), None, By::Policy),
+            // Left to the person.
+            Some(_) => break,
+            None => {}
+        }
     }
     let key = format!(r"{SETTINGS}\{class}");
-    let flags = pc.number(Hive::Account, &key, "Flags").unwrap_or(0);
-    let every = pc.text(Hive::Account, &key, "Version").as_deref() == Some("*");
-    if flags & 0x11 != 0 && every {
-        return (false, Some("switched off in the browser"), By::Program);
+    let (Ok(flags), Ok(version)) = (
+        pc.number(Hive::Account, &key, "Flags"),
+        pc.text(Hive::Account, &key, "Version"),
+    ) else {
+        return unknown;
+    };
+    if flags.unwrap_or(0) & 0x11 != 0 && version.as_deref() == Some("*") {
+        let why = Some("switched off in the browser");
+        return (Some(false), why, By::Program);
     }
-    (true, None, By::Program)
+    (Some(true), None, By::Program)
 }
 
 #[cfg(test)]
@@ -190,5 +229,25 @@ mod tests {
         assert_eq!(first(policy("0")), (Some(false), By::Policy));
         assert_eq!(first(policy("1")), (Some(true), By::Policy));
         assert_eq!(first(policy("2")), (Some(true), By::Program));
+    }
+
+    /// A key that is there and can't be read is named; a record that can't be read leaves its add-on
+    /// neither on nor off.
+    #[test]
+    fn a_key_that_is_refused_is_said() {
+        let b = read(&pc().refuse(Hive::Machine, HELPERS));
+        let want = "Browser Helper Objects (HKLM)";
+        assert_eq!(b.unread, [Unread::new("", want, Why::Closed)]);
+        assert_eq!(b.extensions.len(), 2, "the toolbar's value names it too");
+        let b = read(&pc().refuse(Hive::Account, BUTTONS));
+        assert_eq!(
+            b.unread,
+            [Unread::new("", "Extensions (HKCU)", Why::Closed)]
+        );
+        assert_eq!(b.extensions.len(), 1);
+        for key in [format!(r"{SETTINGS}\{HELPER}"), POLICY.to_string()] {
+            let b = read(&pc().refuse(Hive::Account, &key));
+            assert_eq!(b.extensions[0].on, None, "{key}");
+        }
     }
 }
