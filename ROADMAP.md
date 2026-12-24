@@ -207,7 +207,10 @@ Phase E, the classic cleaner's features done properly:
   - 📋 The Scheduled Tasks, Context Menu and Windows Services tabs
   - 📋 Switching an entry on or off and deleting it, through the change engine with an exact undo; saving the list to a file
 - 📋 Browser Plugins ([#23](https://github.com/anefzaoui/mistercleaner/issues/23))
-- 📋 Software Updater (winget) ([#24](https://github.com/anefzaoui/mistercleaner/issues/24))
+- 🔄 Software Updater (winget) ([#24](https://github.com/anefzaoui/mistercleaner/issues/24))
+  - 🔄 The page: which programs have a newer version, asked of winget only after a click, and why there is no list where winget can't be asked. Not yet run against a real winget
+  - 📋 Microsoft's description of winget's interface (`Microsoft.Management.Deployment.winmd`) beside the program: without it the page says that this copy can't ask winget
+  - 📋 Updating one program or the ticked ones: written and switched off, until it is decided how an update, which can't be undone, is kept safe
 - 📋 System Restore ([#25](https://github.com/anefzaoui/mistercleaner/issues/25))
 - 📋 Disk Analyzer ([#26](https://github.com/anefzaoui/mistercleaner/issues/26))
 - 📋 Duplicate Finder ([#27](https://github.com/anefzaoui/mistercleaner/issues/27))
