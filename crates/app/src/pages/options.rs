@@ -61,7 +61,7 @@ fn will_hold(id: &str) -> &'static [&'static str] {
         "cookies" => &["Here you will choose the cookies that cleaning leaves alone."],
         "include" => &["Here you will add files and folders of your own to what is cleaned."],
         "exclude" => &["Here you will choose files and folders that are never cleaned."],
-        "scheduling" => &["Here you will have your PC cleaned at set times."],
+        "scheduling" => &["Here you will choose set times, such as once a week."],
         "smart" => {
             &["Here you will choose when Mister Cleaner tells you there is something to clean."]
         }

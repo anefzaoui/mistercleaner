@@ -123,7 +123,7 @@ fn will_hold(id: &str) -> &'static [&'static str] {
     match id {
         "uninstall" => &["Here you will see the installed programs and remove them."],
         "updater" => &["Here you will see which programs have a newer version, and update them."],
-        "plugins" => &["Here you will see your browsers' add-ons, and switch them on and off."],
+        "plugins" => &["Here you will see your browsers' add-ons."],
         "analyzer" => &["Here you will see which files and folders take the most space."],
         "duplicates" => &["Here you will find files that are there more than once."],
         "restore" => &["Here you will see Windows' restore points, and remove old ones."],
