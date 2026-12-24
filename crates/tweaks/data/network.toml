@@ -93,3 +93,33 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+# Without the policy it depends on the edition, so its 1 isn't an "off".
+[[tweak]]
+id = "network-cross-device-off"
+name = "Turn off sharing across devices"
+does = "Your other devices can't find this PC, and it takes no part in continuing work from one device on another."
+loses = "Nearby sharing, Phone Link and continuing on another device can stop working."
+page = "network"
+group = "Sharing and discovery"
+words = ["Connected Devices Platform", "EnableCdp", "nearby sharing"]
+level = "careful"
+after = "restart"
+admin = true
+settings = "ms-settings:crossdevice"
+windows = [
+    { from = 15063, to = 19040, proof = "to check: Microsoft's page begins with Windows 10 2004; Windows' policy file says older ones have it" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-grouppolicy" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-grouppolicy", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\System'
+name = "EnableCdp"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
