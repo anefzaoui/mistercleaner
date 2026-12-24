@@ -212,11 +212,21 @@ pub struct Cleaned {
     pub kept: Held,
     /// [`Looked::databases`], of the look it cleaned.
     pub databases: (u64, u64),
+    /// Registry entries that weren't tried, as they had changed since the look. The engine has no
+    /// reason in one word for them, so they aren't in [`Counts::left`].
+    pub skipped: u64,
+    /// Registry keys that were begun and not finished: a part of them is gone, and their backup is
+    /// kept. In no other count.
+    pub half: u64,
+    /// Nobody knows whether these went. In no other count, and an undo leaves them.
+    pub unknown: Held,
 }
 
 /// How a clean ended.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum End {
+    /// It went to its end. That alone says nothing of what it did: everything may have been skipped, so
+    /// what the page says comes from the numbers of [`Cleaned`].
     #[default]
     Whole,
     /// By the person; so much wasn't looked at any more.

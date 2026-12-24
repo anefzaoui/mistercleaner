@@ -757,6 +757,30 @@ fn a_deletion_stopped_in_the_middle_can_be_undone_in_part() {
     h.says("Undone: 203 files and 18 registry entries are back");
 }
 
+/// A clean that went to its end and skipped everything says so, offers no undo and isn't in the list; one
+/// that doesn't know of all it did says that, there and in the list.
+#[test]
+fn a_result_goes_by_its_numbers() {
+    let h = Harness::at(State::AllSkipped);
+    h.says("Nothing was cleaned.");
+    h.says("18 registry entries stay, as they had changed since the look.");
+    assert!(h.button("Undo").is_none());
+    assert!(h.st.clean.past.iter().all(|p| p.clean != 9));
+    let mut h = Harness::at(State::Unsettled);
+    let said = h.said().replace('\n', " ");
+    assert!(
+        said.contains("What became of 2 files isn't known"),
+        "{said}"
+    );
+    assert!(said.contains("1 registry key was left half done"), "{said}");
+    h.click("Past cleans");
+    let said = h.said().replace('\n', " ");
+    assert!(
+        said.contains("what became of 2 files isn't known"),
+        "{said}"
+    );
+}
+
 /// Room comes back only with a whole clean, all its files at once: also those put back before.
 #[test]
 fn a_whole_undo_makes_room() {

@@ -374,7 +374,7 @@ pub fn cleaned(c: &Cleaned) -> String {
         .filter_map(|i| i.open.as_ref())
         .map(|p| p.files)
         .sum();
-    let stay = match stayed_count(&c.all) + running {
+    let stay = match stayed_count(&c.all) + running + c.skipped {
         0 => String::new(),
         n => format!(" {} stayed.", count_text(n)),
     };
@@ -395,14 +395,18 @@ pub fn cleaned(c: &Cleaned) -> String {
         );
     }
     let none = !c.all.any();
+    // Begun on, or not known: then nobody may say that nothing was cleaned.
+    let begun = c.half > 0 || c.unknown.any();
     let verb = if c.all.held().one() { "was" } else { "were" };
-    let done_so_far = if none {
+    let done_so_far = if none && begun {
+        "Nothing was cleaned for certain".to_string()
+    } else if none {
         "Nothing was cleaned".to_string()
     } else {
         format!("{} {verb} {}", went(&c.all), done.to_lowercase())
     };
     match &c.end {
-        End::Whole if none => format!("Nothing was cleaned.{stay}"),
+        End::Whole if none => format!("{done_so_far}.{stay}"),
         End::Whole => {
             let size = if c.all.files > 0 {
                 format!(", {}", size_text(c.all.bytes))
@@ -483,6 +487,36 @@ pub fn cleaned_then(c: &Cleaned) -> Vec<String> {
             "About {} freed. {NO_WAY_BACK}",
             size_text(c.all.bytes)
         )),
+    }
+    if c.unknown.any() {
+        let (them, are) = if c.unknown.one() {
+            ("it", "it is")
+        } else {
+            ("them", "they are")
+        };
+        out.push(format!(
+            "What became of {} isn't known: an undo leaves {them} as {are}.",
+            all_of(c.unknown)
+        ));
+    }
+    match c.half {
+        0 => {}
+        1 => out.push("1 registry key was left half done, and its backup is kept.".into()),
+        n => out.push(format!(
+            "{} registry keys were left half done, and their backup is kept.",
+            count_text(n)
+        )),
+    }
+    if c.skipped > 0 {
+        let (had, stay) = if c.skipped == 1 {
+            ("it had", "stays")
+        } else {
+            ("they had", "stay")
+        };
+        out.push(format!(
+            "{} {stay}, as {had} changed since the look.",
+            entries(c.skipped)
+        ));
     }
     out.extend(OpenProgram::of(&c.items).iter().map(was_open));
     out.extend(databases(c.databases));
@@ -1519,6 +1553,52 @@ mod tests {
              kept, and they can be undone."
         );
         assert_eq!(cleaned_then(&c), ["About 1.2 GB freed."]);
+    }
+
+    /// A clean that went to its end may have done nothing, or not know what it did. What is said comes
+    /// from the numbers, in each mixture of them.
+    #[test]
+    fn going_to_the_end_is_not_having_cleaned() {
+        let say = |c: &Cleaned| format!("{} {}", cleaned(c), cleaned_then(c).join(" "));
+        // All skipped, the registry without a reason.
+        let mut c = done(0, vec![(Why::Changed, 391)]);
+        c.skipped = 18;
+        assert_eq!(cleaned(&c), "Nothing was cleaned. 409 stayed.");
+        assert_eq!(
+            cleaned_then(&c),
+            ["18 registry entries stay, as they had changed since the look."]
+        );
+        // Nothing for certain: neither "nothing" nor a number is true.
+        let mut c = done(0, vec![]);
+        c.unknown = held(2, 0, 0);
+        let said = say(&c);
+        assert!(
+            said.starts_with("Nothing was cleaned for certain."),
+            "{said}"
+        );
+        assert!(
+            said.contains("What became of 2 files isn't known"),
+            "{said}"
+        );
+        assert!(!said.contains("you can undo"), "{said}");
+        let mut c = done(0, vec![]);
+        c.half = 1;
+        let said = say(&c);
+        assert!(!said.contains("Nothing was cleaned."), "{said}");
+        assert!(said.contains("1 registry key was left half done"), "{said}");
+        // All four at once.
+        let mut c = done(403, vec![(Why::InUse, 6)]);
+        (c.skipped, c.half, c.unknown) = (3, 2, held(1, 0, 0));
+        let said = say(&c);
+        for part in [
+            "Cleaned: 403 files, 2.1 GB, in 12.4 s. 9 stayed.",
+            "Kept, so you can undo.",
+            "What became of 1 file isn't known: an undo leaves it as it is.",
+            "2 registry keys were left half done",
+            "3 registry entries stay",
+        ] {
+            assert!(said.contains(part), "{part:?} not in {said}");
+        }
     }
 
     #[test]
