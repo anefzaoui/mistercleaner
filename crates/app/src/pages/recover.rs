@@ -435,14 +435,18 @@ fn left_column(ui: &mut Ui, r: Rect, st: &mut State) {
     y += 22.0;
     let note = "Also looks for files by their content in the free space. Takes longer.";
     for line in table::wrap(ui, note, LEFT_W - 34.0 - 8.0) {
-        text::draw(ui, pos2(r.min.x + 34.0, y), &line, UI, t.item_off, t.left_bg);
+        text::draw(
+            ui,
+            pos2(r.min.x + 34.0, y),
+            &line,
+            UI,
+            t.item_off,
+            t.left_bg,
+        );
         y += 15.0;
     }
 
-    let button = Rect::from_min_size(
-        pos2(x0, r.max.y - 44.0),
-        vec2(LEFT_W - 24.0, 30.0),
-    );
+    let button = Rect::from_min_size(pos2(x0, r.max.y - 44.0), vec2(LEFT_W - 24.0, 30.0));
     if let (Some(Now::Running(step, part)), Some(search)) = (&now, &st.search) {
         let what = match step {
             _ if search.stopping() => "Stopping...",
@@ -534,7 +538,11 @@ fn results(ui: &mut Ui, r: Rect, st: &mut State) {
     let some = matches!(&now, Some(Now::Done(got)) if !got.scan.files.is_empty());
     if some {
         let at = pos2(r.max.x - 16.0 - FIND_W, r.min.y + 10.0);
-        find_box(ui, Rect::from_min_size(at, vec2(FIND_W, 24.0)), &mut st.find);
+        find_box(
+            ui,
+            Rect::from_min_size(at, vec2(FIND_W, 24.0)),
+            &mut st.find,
+        );
     }
     if let Some(Now::Done(got)) = &now
         && st.view.look(got, st.kind, &st.find)
@@ -543,7 +551,13 @@ fn results(ui: &mut Ui, r: Rect, st: &mut State) {
     }
     heading(ui, r, "Recover", "");
     let said = summary(st, now.as_ref());
-    line(ui, r.min + vec2(16.0, 38.0), &said, t.text_dim, t.content_bg);
+    line(
+        ui,
+        r.min + vec2(16.0, 38.0),
+        &said,
+        t.text_dim,
+        t.content_bg,
+    );
     let frame = Rect::from_min_max(
         r.min + vec2(16.0, 62.0),
         pos2(r.max.x - 16.0, r.max.y - 52.0 - PREVIEW_H - 10.0),
@@ -597,7 +611,13 @@ fn results(ui: &mut Ui, r: Rect, st: &mut State) {
 }
 
 /// What there is to say of file `f` (row `id`), a sentence each.
-fn facts(view: &View, id: usize, f: &Found, letter: char, pixels: Option<(u32, u32)>) -> Vec<String> {
+fn facts(
+    view: &View,
+    id: usize,
+    f: &Found,
+    letter: char,
+    pixels: Option<(u32, u32)>,
+) -> Vec<String> {
     let mut said = vec![format!("{}. {}", f.state.label(), f.why.text())];
     // In the bin its content is its own, and one that is lost has none.
     if f.origin != Origin::Bin && f.state != mcl_recover::State::Lost && f.size > 0 {
@@ -686,7 +706,8 @@ fn show_preview(ui: &mut Ui, r: Rect, p: &mut Preview) -> Option<(u32, u32)> {
         Shown::Picture { image, size } => {
             let texture = p.texture.get_or_insert_with(|| {
                 let smooth = egui::TextureOptions::LINEAR;
-                ui.ctx().load_texture("recover-preview", image.clone(), smooth)
+                ui.ctx()
+                    .load_texture("recover-preview", image.clone(), smooth)
             });
             let own = texture.size_vec2();
             let scale = (r.width() / own.x).min(r.height() / own.y).min(1.0);

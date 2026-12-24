@@ -149,7 +149,11 @@ fn a_search_lists_what_was_deleted() {
         assert_eq!(state("Red boat.png"), Some(Left::Excellent), "{drive}");
         assert_eq!(state("Boat 0013.jpg"), Some(Left::Poor), "{drive}");
         assert_eq!(state("Boat 0014.jpg"), Some(Left::Lost), "{drive}");
-        assert_eq!(state("Red boat, small.png"), Some(Left::Excellent), "{drive}");
+        assert_eq!(
+            state("Red boat, small.png"),
+            Some(Left::Excellent),
+            "{drive}"
+        );
         assert_eq!(state("Kept.png"), None, "{drive}: it isn't deleted");
         assert!(page.says("Files found"), "{drive}");
         for id in &v.ids {
@@ -163,10 +167,18 @@ fn a_search_lists_what_was_deleted() {
 fn the_kind_and_the_words_narrow_the_list() {
     let mut page = Page::searched(0, false);
     let all = page.st.view.ids.len();
-    page.st.kind = LOOK_FOR.iter().position(|g| *g == Some(Group::Music)).unwrap();
+    page.st.kind = LOOK_FOR
+        .iter()
+        .position(|g| *g == Some(Group::Music))
+        .unwrap();
     page.frame(vec![]);
     let names = |p: &Page| {
-        let mut all: Vec<String> = p.st.view.ids.iter().map(|i| p.st.view.cell(*i, 0)).collect();
+        let mut all: Vec<String> =
+            p.st.view
+                .ids
+                .iter()
+                .map(|i| p.st.view.cell(*i, 0))
+                .collect();
         all.sort();
         all
     };
@@ -177,7 +189,10 @@ fn the_kind_and_the_words_narrow_the_list() {
     let now = page.st.search.as_ref().map(Search::now);
     let said = summary(&page.st, now.as_ref());
     assert!(said.starts_with("1 file, "), "{said}");
-    assert!(said.contains(&format!(" of {all} on Photos (E:)")), "{said}");
+    assert!(
+        said.contains(&format!(" of {all} on Photos (E:)")),
+        "{said}"
+    );
     page.st.find = "nothing like it".into();
     page.frame(vec![]);
     assert!(page.says("No file matches."));

@@ -161,5 +161,8 @@ fn harbour() -> Made {
 
 fn sample(name: &str) -> Vec<u8> {
     let all = files::all().into_iter();
-    all.filter(|f| f.0 == name).map(|f| f.1).next().unwrap_or_default()
+    all.filter(|f| f.0 == name)
+        .map(|f| f.1)
+        .next()
+        .unwrap_or_default()
 }
