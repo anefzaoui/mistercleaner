@@ -92,6 +92,7 @@ changelog says.
     - ✅ A crash report without a snapshot says in plain words why its folder was refused, a sentence for each reason; Windows' own message and number are on a details line ([#216](https://github.com/anefzaoui/mistercleaner/issues/216))
     - ✅ The window says when a run makes no crash reports and why, and what to do where moving its folder helps; the note of a start as administrator no longer promises them then ([#222](https://github.com/anefzaoui/mistercleaner/issues/222))
     - ✅ A crash whose own record can't be read still gets its snapshot, without that record, and the report says so ([#100](https://github.com/anefzaoui/mistercleaner/issues/100))
+    - ✅ The late answer of a freeze's snapshot that was given up is no longer taken for a later crash's, which then had none; whether two waiting threads each get their answer is tested whatever the timing ([#269](https://github.com/anefzaoui/mistercleaner/issues/269))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
   - ✅ Wired into the app: data folder (hardened), single instance, the log ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
