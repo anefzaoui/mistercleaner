@@ -879,3 +879,31 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "account-notifications-settings"
+name = "No account notices in Settings"
+does = "The Settings app no longer shows notices about your Microsoft account."
+loses = "Settings doesn't tell you either when your account needs attention."
+page = "privacy"
+group = "Ads and tips"
+words = ["Microsoft 365", "OneDrive"]
+level = "safe"
+after = "nothing"
+admin = false
+settings = "ms-settings:privacy-general"
+windows = [
+    { from = 22621, proof = "to check: undocumented; which value the switch in Settings writes" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\SystemSettings\AccountNotifications'
+name = "EnableAccountNotifications"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
