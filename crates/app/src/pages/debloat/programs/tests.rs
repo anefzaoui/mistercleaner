@@ -131,6 +131,46 @@ fn the_tabs_change_the_page_and_a_row_can_be_copied() {
     assert_eq!(tabs.count(), 2);
 }
 
+#[test]
+fn what_runs_isnt_known_when_windows_doesnt_say() {
+    let p = page(|| {
+        let mut facts = windows_11(84);
+        facts.programs.iter_mut().for_each(|p| p.running = None);
+        of(facts)
+    });
+    assert!(p.shows("3 installed. Which of them run isn't known"));
+    assert!(p.says("Microsoft Edge, Installed, may be running"));
+    assert!(!p.shows("running now"), "{:?}", p.drawn);
+}
+
+/// Counting is said while it lasts, and that it failed only once it has ended without an answer.
+#[test]
+fn a_count_couldnt_be_made_only_once_it_has_ended() {
+    use mcl_debloat::programs::OneDrive;
+    let facts = Arc::new(Programs {
+        programs: vec![program(Which::OneDrive, "Microsoft OneDrive")],
+        onedrive: OneDrive {
+            signed_in: Some(true),
+            cloud: Cloud::Counting,
+            ..OneDrive::default()
+        },
+        ..windows_11(84)
+    });
+    let mut st = State::from(Facts::default());
+    let mut said = |measured| {
+        st.look(&facts, measured);
+        let row = st
+            .view
+            .rows
+            .iter()
+            .find(|r| r.item.which == Which::OneDrive);
+        let lines = details(row.unwrap());
+        lines.iter().any(|(l, _)| l.contains("couldn't be counted"))
+    };
+    assert!(!said(false));
+    assert!(said(true));
+}
+
 /// Every line fits the smallest window, for the program with the most to say.
 #[test]
 fn the_longest_details_fit() {
@@ -140,7 +180,7 @@ fn the_longest_details_fit() {
             programs: vec![program(Which::OneDrive, "Microsoft OneDrive")],
             onedrive: OneDrive {
                 signed_in: Some(true),
-                online_only: Some(Online {
+                cloud: Cloud::Counted(Online {
                     files: 120_000,
                     more: true,
                 }),

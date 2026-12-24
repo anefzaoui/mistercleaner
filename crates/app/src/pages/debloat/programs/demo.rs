@@ -3,13 +3,13 @@
 //!
 //! `MCL_PROGRAMS_DEMO` opens the tab, and is `eea` (Windows 11 in France), or another PC: `us`
 //! (Edge stays), `win81` (OneDrive stays), `win7`, `none` (nothing found), `unread` (nothing could
-//! be read), `measuring`, `reading`. `MCL_PROGRAMS_ROW` is the selected row's place from the top,
+//! be read), `norun` (what runs isn't known), `measuring`, `reading`. `MCL_PROGRAMS_ROW` is the selected row's place from the top,
 //! from 0.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use mcl_debloat::programs::{Facts, OneDrive, Online, Program, Scope, Which};
+use mcl_debloat::programs::{Cloud, Facts, OneDrive, Online, Program, Scope, Which};
 
 use super::look::Read;
 use super::read::Source;
@@ -34,6 +34,19 @@ pub fn source() -> Option<Source> {
                 ..Facts::default()
             })
         },
+        "measuring" => || {
+            let read = pc(26100, 84);
+            let mut facts = read.facts.as_ref().clone();
+            facts.onedrive.cloud = Cloud::Counting;
+            facts.programs.iter_mut().for_each(|p| p.size = None);
+            of(facts)
+        },
+        // Windows didn't say what runs.
+        "norun" => || {
+            let mut facts = pc(26100, 84).facts.as_ref().clone();
+            facts.programs.iter_mut().for_each(|p| p.running = None);
+            of(facts)
+        },
         "reading" => || {
             std::thread::sleep(Duration::from_secs(3600));
             Read::default()
@@ -42,6 +55,7 @@ pub fn source() -> Option<Source> {
         _ => || pc(26100, 84),
     };
     let measure: fn(&Read) -> Facts = match word.as_str() {
+        // What is still counted says so.
         "measuring" => |read| {
             std::thread::sleep(Duration::from_secs(3600));
             read.facts.as_ref().clone()
@@ -103,7 +117,7 @@ fn pc(build: u32, region: u32) -> Read {
         other_browser: Some(false),
         onedrive: OneDrive {
             signed_in: Some(true),
-            online_only: Some(Online {
+            cloud: Cloud::Counted(Online {
                 files: 1284,
                 more: false,
             }),

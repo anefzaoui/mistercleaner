@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use mcl_debloat::programs::{Facts as Programs, Online};
+use mcl_debloat::programs::{Cloud, Facts as Programs, Online};
 use mcl_sysinfo::summary::Got;
 
 use super::look::Read;
@@ -135,14 +135,14 @@ fn measure(read: &Read, end: Instant) -> Programs {
     if !read.cloud.is_empty() {
         let mut sum = Online {
             files: 0,
-            more: false,
+            more: read.cloud_missed,
         };
         for dir in &read.cloud {
             let own = online_only(dir, end);
             sum.files += own.files;
             sum.more |= own.more;
         }
-        all.onedrive.online_only = Some(sum);
+        all.onedrive.cloud = Cloud::Counted(sum);
     }
     all
 }
@@ -237,12 +237,29 @@ mod tests {
                 ..Programs::default()
             }),
             folders: vec![folder.clone(), folder, None],
-            cloud: Vec::new(),
+            ..Read::default()
         };
         let all = measure(&read, soon());
         let sizes: Vec<_> = all.programs.iter().map(|p| p.size).collect();
         assert_eq!(sizes, [Some(1000), Some(7), None]);
-        assert_eq!(all.onedrive.online_only, None);
+        assert_eq!(all.onedrive.cloud, Cloud::Unread);
+    }
+
+    #[test]
+    fn a_count_without_one_of_the_folders_isnt_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        for cloud_missed in [false, true] {
+            let read = Read {
+                cloud: vec![dir.path().to_path_buf()],
+                cloud_missed,
+                ..Read::default()
+            };
+            let counted = Cloud::Counted(Online {
+                files: 0,
+                more: cloud_missed,
+            });
+            assert_eq!(measure(&read, soon()).onedrive.cloud, counted);
+        }
     }
 
     #[test]

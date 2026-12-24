@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use egui::{Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
 use mcl_debloat::programs::{
-    Facts as Programs, Plan, Removal, Row as Item, State as Stands, Which,
+    Cloud, Facts as Programs, Plan, Removal, Row as Item, State as Stands, Which,
 };
 
 use super::super::custom::size_text;
@@ -77,11 +77,16 @@ impl State {
         if same && self.view.measured == measured {
             return;
         }
+        let mut now = facts.as_ref().clone();
+        if measured && now.onedrive.cloud == Cloud::Counting {
+            // The counting ended without an answer.
+            now.onedrive.cloud = Cloud::Unread;
+        }
         let mut rows = Vec::new();
-        for item in facts.rows() {
+        for item in now.rows() {
             let next = self.numbers.len();
             let id = *self.numbers.entry(item.key()).or_insert(next);
-            rows.push(Row::new(id, item, facts));
+            rows.push(Row::new(id, item, &now));
         }
         self.view = View {
             of: Some(facts.clone()),
@@ -157,7 +162,7 @@ const COLS: [Col; 5] = [
         fill: true,
         ..Col::new("Name", 260.0)
     },
-    Col::new("State", 90.0),
+    Col::new("State", 170.0),
     Col::new("For", 110.0),
     Col::new("Version", 130.0),
     Col {
@@ -259,9 +264,15 @@ fn offered(plan: &Plan) -> Vec<(String, bool)> {
 fn summary(facts: &Programs) -> String {
     let rows = facts.rows();
     let count = |s: &[Stands]| rows.iter().filter(|r| s.contains(&r.state)).count();
-    let found = count(&[Stands::Running, Stands::Installed]);
-    let running = count(&[Stands::Running]);
-    let mut said = format!("{found} installed, {running} running now.");
+    let found = count(&[Stands::Running, Stands::MayRun, Stands::Installed]);
+    let mut said = if count(&[Stands::MayRun]) > 0 {
+        format!("{found} installed. Which of them run isn't known: the log says why.")
+    } else {
+        format!(
+            "{found} installed, {} running now.",
+            count(&[Stands::Running])
+        )
+    };
     let unread = count(&[Stands::NotKnown]);
     if unread > 0 {
         said = format!("{said} {unread} couldn't be looked for: the log says why.");

@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use mcl_debloat::programs::{Facts, OneDrive, Program, Scope, Which, office_name};
+use mcl_debloat::programs::{Cloud, Facts, OneDrive, Program, Scope, Which, office_name};
 
 use crate::tools::{Data, Hive, Pc, Value, local_dir, variables};
 
@@ -13,6 +13,8 @@ const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 const CLIENTS: &str = r"SOFTWARE\Microsoft\EdgeUpdate\Clients";
 const EDGE: &str = "{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}";
 const WEBVIEW2: &str = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+/// Copilot, where Edge's updater installed it (Microsoft's update policies name the id).
+const COPILOT: &str = "{C50565E9-CCCF-44B4-BA15-5AC5C6569197}";
 const EDGE_POLICY: &str = r"SOFTWARE\Policies\Microsoft\EdgeUpdate";
 /// `EDGE_POLICY`'s number that keeps people from uninstalling Edge.
 const KEPT: u32 = 3;
@@ -32,6 +34,8 @@ pub struct Read {
     pub folders: Vec<Option<PathBuf>>,
     /// OneDrive's own folders, to count what is only in the cloud.
     pub cloud: Vec<PathBuf>,
+    /// One of them couldn't be reached: a count isn't whole.
+    pub cloud_missed: bool,
 }
 
 /// Windows' build number; 0 when it can't be read.
@@ -61,6 +65,32 @@ pub fn number(values: &[Value], name: &str) -> Option<u32> {
         Data::Number(n) => Some(*n),
         _ => None,
     }
+}
+
+/// Whether Edge's updater has installed Copilot for the PC or this account; none when a place
+/// couldn't be read and no other says yes.
+pub fn updated_copilot(pc: &dyn Pc) -> Option<bool> {
+    let mut hives = vec![Hive::Machine, Hive::Account];
+    if pc.has_32_bit_view() {
+        hives.push(Hive::Machine32);
+    }
+    let mut unread = false;
+    for hive in hives {
+        match pc.values(hive, &format!(r"{CLIENTS}\{COPILOT}")) {
+            Ok(own) if version(&own).is_some() => return Some(true),
+            Ok(_) => {}
+            Err(why) => {
+                tracing::warn!("Debloat: Copilot couldn't be looked for everywhere: {why}");
+                unread = true;
+            }
+        }
+    }
+    (!unread).then_some(false)
+}
+
+/// The version Edge's updater keeps for a product; an empty one isn't installed.
+fn version(client: &[Value]) -> Option<String> {
+    text(client, "pv").filter(|v| v != "0.0.0.0")
 }
 
 /// The program files that run when a program does; none for one that never runs by itself.
@@ -164,20 +194,20 @@ impl Look<'_> {
     /// Looks for a program by its uninstall entries' keys and its updater's id.
     fn find(&mut self, which: Which, entries: &[&str], client: Option<&str>) {
         for scope in [Scope::Pc, Scope::Account] {
-            let (mut entry, mut version) = (Vec::new(), None);
+            let (mut entry, mut found) = (Vec::new(), None);
             for &hive in self.hives(scope) {
                 for name in entries {
                     if entry.is_empty() {
                         entry = self.values(which, hive, &format!(r"{UNINSTALL}\{name}"));
                     }
                 }
-                if let Some(id) = client.filter(|_| version.is_none()) {
+                if let Some(id) = client.filter(|_| found.is_none()) {
                     let own = self.values(which, hive, &format!(r"{CLIENTS}\{id}"));
-                    version = text(&own, "pv").filter(|v| v != "0.0.0.0");
+                    found = version(&own);
                 }
             }
-            if !entry.is_empty() || version.is_some() {
-                self.keep(which, scope, version, &entry);
+            if !entry.is_empty() || found.is_some() {
+                self.keep(which, scope, found, &entry);
             }
         }
     }
@@ -284,6 +314,10 @@ pub fn read(pc: &dyn Pc, running: Option<&[String]>) -> Read {
     }
     let signed_in = signed.as_ref().ok().map(|f| !f.is_empty());
     let cloud = signed.unwrap_or_default();
+    let reached: Vec<PathBuf> = cloud
+        .iter()
+        .filter_map(|at| local_dir(Path::new(at), pc))
+        .collect();
     let machine = |key: &str| pc.values(Hive::Machine, key);
     let held = |values: Vec<Value>| number(&values, &format!("Uninstall{EDGE}")) == Some(KEPT);
     let choice = pc.values(Hive::Account, HTTPS).unwrap_or_default();
@@ -301,15 +335,17 @@ pub fn read(pc: &dyn Pc, running: Option<&[String]>) -> Read {
             other_browser: other_browser(pc),
             onedrive: OneDrive {
                 signed_in,
-                online_only: None,
+                cloud: if reached.is_empty() {
+                    Cloud::Unread
+                } else {
+                    Cloud::Counting
+                },
                 folders: inside(pc, &cloud),
             },
         }),
         folders,
-        cloud: cloud
-            .iter()
-            .filter_map(|at| local_dir(Path::new(at), pc))
-            .collect(),
+        cloud_missed: reached.len() < cloud.len(),
+        cloud: reached,
     }
 }
 
@@ -392,6 +428,18 @@ mod tests {
     }
 
     #[test]
+    fn copilot_is_found_where_edges_updater_keeps_it() {
+        let key = format!(r"{CLIENTS}\{COPILOT}");
+        assert_eq!(updated_copilot(&FakePc::new()), Some(false));
+        for hive in [Hive::Machine, Hive::Machine32, Hive::Account] {
+            let pc = FakePc::new().text(hive, &key, "pv", "143.0.1.2");
+            assert_eq!(updated_copilot(&pc), Some(true), "{hive:?}");
+        }
+        let pc = FakePc::new().refuse(Hive::Account, &key);
+        assert_eq!(updated_copilot(&pc), None);
+    }
+
+    #[test]
     fn a_key_that_cant_be_read_is_not_known() {
         let pc = FakePc::new().refuse(Hive::Account, &format!(r"{UNINSTALL}\Teams"));
         let read = read(&pc, Some(&[]));
@@ -430,6 +478,14 @@ mod tests {
         assert_eq!(o.signed_in, Some(true));
         assert_eq!(o.folders, ["Desktop"]);
         assert_eq!(read.cloud, [PathBuf::from(cloud)]);
+        assert_eq!((o.cloud, read.cloud_missed), (Cloud::Counting, false));
+        // A second folder that Windows doesn't let anyone look at.
+        let work = r"C:\Users\someone\OneDrive - Work";
+        let key = format!(r"{ACCOUNTS}\Business1");
+        let pc = pc
+            .text(Hive::Account, &key, "UserFolder", work)
+            .denied(work);
+        assert!(super::read(&pc, None).cloud_missed);
         assert!(!format!("{:?}", read.facts).contains("example.com"));
     }
 
