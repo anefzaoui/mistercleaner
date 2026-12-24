@@ -9,19 +9,19 @@
 #
 # Which names people look for: WinUtil, Sophia Script, Win11Debloat and Win-Debloat-Tools (MIT; no
 # code or text taken). The names are Windows' own; the groups and the words are ours.
-TelnetClient	optional	-	An old way to use another computer from a command window; nothing it sends is protected
-TFTP	optional	-	Copies files with very simple devices, such as routers
+TelnetClient	optional	%windir%\System32\telnet.exe	An old way to use another computer from a command window; nothing it sends is protected
+TFTP	optional	%windir%\System32\tftp.exe	Copies files with very simple devices, such as routers
 SmbDirect	optional	-	Faster file sharing over special network cards
-WorkFolders-Client	optional	-	Keeps a company's files in step on this PC
+WorkFolders-Client	optional	%windir%\System32\WorkFolders.exe	Keeps a company's files in step on this PC
 WCF-*	optional	-	Lets .NET programs on this PC talk to others
 SimpleTCP	optional	-	Very old network test services
 Client-ProjFS	optional	-	Lets developer tools show files that are fetched when opened
 MSRDC-Infrastructure	optional	-	Makes copying over a remote connection smaller
-SearchEngine-Client-Package	optional	-	Windows Search: the index behind quick searches
+SearchEngine-Client-Package	optional	%windir%\System32\SearchIndexer.exe	Windows Search: the index behind quick searches
 TIFFIFilter	optional	-	Lets Windows Search read text in TIFF pictures
 LegacyComponents	old	-	Holds old parts that some old games need
 DirectPlay	old	-	Network play for very old games
-MediaPlayback	old	-	Media features; Windows Media Player is among them
+MediaPlayback	old	%ProgramFiles%\Windows Media Player\wmplayer.exe	Media features; Windows Media Player is among them
 WindowsMediaPlayer	old	%ProgramFiles%\Windows Media Player\wmplayer.exe	The older media player
 NetFx3*	old	-	Programs made for .NET Framework 2.0 to 3.5 need it
 NetFx4*	old	-	More parts of .NET Framework 4, for programs that need them

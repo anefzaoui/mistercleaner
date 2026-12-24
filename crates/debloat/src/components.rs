@@ -174,6 +174,11 @@ pub enum Why {
 pub struct Found {
     /// Windows' build number (22631); 0 when it couldn't be read.
     pub build: u32,
+    /// Windows' edition as it names itself (`Professional`; the Home ones begin with `Core`);
+    /// none when it couldn't be read.
+    pub edition: Option<String>,
+    /// Whether Windows waits for a restart to finish what was turned on or off.
+    pub restart: bool,
     pub features: Result<Vec<Feature>, Why>,
     /// The packages [`wanted`] says yes to. Not asked before Windows 10.
     pub packages: Result<Vec<Package>, Why>,
@@ -197,6 +202,8 @@ struct Capability {
     package: Option<&'static str>,
     flag: Flag,
     icon: Option<&'static str>,
+    /// The names shown of the capabilities it doesn't work without.
+    needs: Vec<&'static str>,
     what: &'static str,
 }
 
@@ -206,7 +213,7 @@ enum Flag {
     None,
     /// Critical to Windows.
     Critical,
-    /// Can't be uninstalled.
+    /// Can't be uninstalled once it is there, and isn't for the Home editions.
     Stays,
     /// Listed only when it is there.
     Found,
@@ -248,7 +255,18 @@ fn given(part: &'static str) -> Option<&'static str> {
 fn parse_capabilities(table: &'static str) -> Result<Vec<Capability>, String> {
     lines(table)
         .map(|parts| {
-            let [id, group, name, first, end, package, flag, icon, what] = parts?;
+            let [
+                id,
+                group,
+                name,
+                first,
+                end,
+                package,
+                flag,
+                icon,
+                needs,
+                what,
+            ] = parts?;
             let build = |b: &str| b.parse::<u32>().map_err(|_| format!("{id}: build {b}"));
             Ok(Capability {
                 id,
@@ -265,6 +283,7 @@ fn parse_capabilities(table: &'static str) -> Result<Vec<Capability>, String> {
                     _ => return Err(format!("{id}: flag {flag}")),
                 },
                 icon: given(icon),
+                needs: given(needs).map_or(Vec::new(), |n| n.split(',').collect()),
                 what,
             })
         })
@@ -323,9 +342,23 @@ fn version(build: u32) -> String {
     name.to_owned()
 }
 
-/// Whether a package with this full name belongs to a capability listed here.
+/// Whether a package with this full name belongs to a capability listed here, one Windows made
+/// after this list included.
 pub fn wanted(package: &str) -> bool {
     let name = short(package);
+    listed(name) || on_demand(name)
+}
+
+/// Whether a package's short name is that of a feature on demand, as Microsoft names them. Not the
+/// language parts and network drivers, which the page says it leaves out.
+fn on_demand(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    let left_out = ["-languagefeatures-", "-wifi-client-", "-ethernet-client-"];
+    low.ends_with("-fod-package") && !left_out.iter().any(|part| low.contains(part))
+}
+
+/// Whether the package's short name is one of the capabilities this app knows.
+fn listed(name: &str) -> bool {
     capabilities()
         .iter()
         .filter_map(|c| c.package)
@@ -367,6 +400,8 @@ pub struct Item {
     pub why: Option<String>,
     /// The program whose icon it has, with `%windir%` and the like in it.
     pub icon: Option<&'static str>,
+    /// What it doesn't work without, by the names shown ("Server Manager").
+    pub needs: Option<String>,
 }
 
 impl Item {
@@ -399,14 +434,37 @@ impl Item {
             why: (state == State::NotKnown)
                 .then(|| "Windows lists it without saying whether it is on.".to_owned()),
             icon: known.and_then(|k| k.icon),
+            needs: None,
             id,
         }
+    }
+
+    /// The row of an on-demand package this app has no words for, from all its versions' states;
+    /// none when none of them is on this PC.
+    fn of_unlisted(name: &str, all: &[Package]) -> Option<Item> {
+        let own = all
+            .iter()
+            .filter(|p| short(&p.name).eq_ignore_ascii_case(name));
+        let states: Vec<_> = own.map(|p| p.state).collect();
+        let state = State::of_packages(&states);
+        (state != State::NotAdded).then(|| Item {
+            id: name.to_owned(),
+            name: name.to_owned(),
+            kind: Kind::Capability,
+            group: Group::Other,
+            state,
+            what: None,
+            why: Some("Mister Cleaner doesn't know it: this is its package's name.".to_owned()),
+            icon: None,
+            needs: None,
+        })
     }
 
     /// The row of a capability; none for one that is listed only when it is there and isn't.
     fn of_capability(
         c: &Capability,
         build: u32,
+        home: bool,
         packages: Result<&[Package], Why>,
     ) -> Option<Item> {
         let mut states = Vec::new();
@@ -424,7 +482,11 @@ impl Item {
         };
         let mut group = c.group;
         let mut why = match (c.package, packages) {
-            (None, _) => Some("Windows tells its state only to administrators.".to_owned()),
+            (None, _) => Some(
+                "Microsoft's list doesn't name its package, so there is nothing to look for \
+                 without administrator rights."
+                    .to_owned(),
+            ),
             (_, Err(_)) => Some("Its state couldn't be read.".to_owned()),
             _ if state == State::NotKnown => {
                 Some("Windows gives a state for it that says neither on nor off.".to_owned())
@@ -442,7 +504,11 @@ impl Item {
             return None;
         }
         let gone = c.end.filter(|end| build >= *end);
-        if early || (absent && gone.is_some()) {
+        if c.flag == Flag::Stays && home && !early {
+            state = State::NotHere;
+            group = Group::NotHere;
+            why = Some("Microsoft has it for the editions above Home only.".to_owned());
+        } else if early || (absent && gone.is_some()) {
             state = State::NotHere;
             group = Group::NotHere;
             why = Some(match gone {
@@ -455,7 +521,7 @@ impl Item {
         } else {
             let needed = match c.flag {
                 Flag::Critical => Some("Microsoft calls it critical to Windows."),
-                Flag::Stays => Some("Microsoft lets nobody uninstall it: it protects PCs."),
+                Flag::Stays => Some("It protects PCs, and can't be uninstalled once it is there."),
                 _ if states.contains(&Some(PERMANENT)) => {
                     Some("Windows marks it as permanent: it can't be removed.")
                 }
@@ -484,6 +550,11 @@ impl Item {
             what: Some(c.what),
             why,
             icon: c.icon,
+            needs: (!c.needs.is_empty()).then(|| {
+                let shown = |id: &&str| capabilities().iter().find(|o| o.id == *id);
+                let names = c.needs.iter().filter_map(shown).map(|o| o.name);
+                names.collect::<Vec<_>>().join(" and ")
+            }),
         })
     }
 }
@@ -496,6 +567,8 @@ pub struct Components {
     /// Why there are no features, or why the capabilities' states aren't known.
     pub no_features: Option<Why>,
     pub no_packages: Option<Why>,
+    /// Windows waits for a restart: what was turned on or off may still show as before.
+    pub restart: bool,
 }
 
 impl Components {
@@ -506,6 +579,7 @@ impl Components {
             build,
             no_features: found.features.as_ref().err().copied(),
             no_packages: None,
+            restart: found.restart,
         };
         let mut seen = HashSet::new();
         for f in found.features.unwrap_or_default() {
@@ -522,9 +596,17 @@ impl Components {
         } else if build >= FIRST_WITH_CAPABILITIES {
             out.no_packages = found.packages.as_ref().err().copied();
             let packages = found.packages.as_deref().map_err(|why| *why);
+            let edition = found.edition.unwrap_or_default().to_ascii_lowercase();
+            let home = edition.starts_with("core");
             let own = capabilities().iter();
             out.items
-                .extend(own.filter_map(|c| Item::of_capability(c, build, packages)));
+                .extend(own.filter_map(|c| Item::of_capability(c, build, home, packages)));
+            let all = packages.unwrap_or_default();
+            for name in all.iter().map(|p| short(&p.name)) {
+                if on_demand(name) && !listed(name) && seen.insert(name.to_ascii_lowercase()) {
+                    out.items.extend(Item::of_unlisted(name, all));
+                }
+            }
         }
         out.items
             .sort_by_cached_key(|i| (i.group, i.name.to_lowercase(), i.id.clone()));

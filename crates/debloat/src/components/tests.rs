@@ -18,6 +18,8 @@ fn package(name: &str, state: u32) -> Package {
 fn found(build: u32, features: Vec<Feature>, packages: Vec<Package>) -> Components {
     Components::new(Found {
         build,
+        edition: None,
+        restart: false,
         features: Ok(features),
         packages: Ok(packages),
     })
@@ -142,6 +144,8 @@ fn before_windows_10_there_are_no_capabilities() {
     for build in [7601, 9600] {
         let c = Components::new(Found {
             build,
+            edition: None,
+            restart: false,
             features: Ok(vec![feature("TelnetClient", 2)]),
             packages: Err(Why::Missing),
         });
@@ -196,7 +200,11 @@ fn a_capability_windows_doesnt_tell_about_is_not_known_with_the_reason() {
     let c = found(WIN10, vec![], vec![]);
     let quick = item(&c, "App.Support.QuickAssist");
     assert_eq!(quick.state, State::NotKnown);
-    assert!(quick.why.as_deref().unwrap().contains("administrator"));
+    let why = quick.why.as_deref().unwrap();
+    assert!(
+        why.starts_with("Microsoft's list doesn't name its package"),
+        "{why}"
+    );
 }
 
 #[test]
@@ -236,6 +244,8 @@ fn needed_is_only_what_microsoft_or_windows_says() {
 fn one_list_that_fails_leaves_the_other_and_nothing_becomes_off() {
     let c = Components::new(Found {
         build: WIN11,
+        edition: None,
+        restart: false,
         features: Ok(vec![feature("TelnetClient", 1)]),
         packages: Err(Why::Denied),
     });
@@ -252,6 +262,8 @@ fn one_list_that_fails_leaves_the_other_and_nothing_becomes_off() {
     );
     let c = Components::new(Found {
         build: WIN11,
+        edition: None,
+        restart: false,
         features: Err(Why::TimedOut),
         packages: Ok(vec![package("OpenSSH-Client-Package", 0x70)]),
     });
@@ -285,6 +297,8 @@ fn what_went_from_windows_is_gone_only_when_the_packages_were_read() {
     let unread = |build| {
         Components::new(Found {
             build,
+            edition: None,
+            restart: false,
             features: Ok(vec![feature("TFTP", 2)]),
             packages: Err(Why::Denied),
         })
@@ -330,6 +344,76 @@ fn a_capability_that_isnt_added_says_what_was_looked_for() {
     assert_eq!(item(&absent, "OpenSSH.Client").why, None);
 }
 
+/// The client of Defender for Endpoint isn't for Home, and never "not for this Windows" elsewhere.
+#[test]
+fn the_home_editions_dont_have_the_endpoint_client() {
+    let of = |edition: Option<&str>, build| {
+        let c = Components::new(Found {
+            build,
+            edition: edition.map(str::to_owned),
+            restart: false,
+            features: Ok(vec![feature("TFTP", 2)]),
+            packages: Ok(vec![]),
+        });
+        let sense = item(&c, "Microsoft.Windows.Sense.Client");
+        (sense.state, sense.group, sense.why.clone().unwrap())
+    };
+    for home in ["Core", "CoreSingleLanguage", "CoreCountrySpecific", "CoreN"] {
+        let (state, group, why) = of(Some(home), WIN11);
+        assert_eq!((state, group), (State::NotHere, Group::NotHere), "{home}");
+        assert!(why.contains("above Home"), "{why}");
+    }
+    for other in [Some("Professional"), Some("Enterprise"), None] {
+        let (state, group, _) = of(other, WIN11);
+        assert_eq!((state, group), (State::NotKnown, Group::Needed));
+    }
+    // On an older Windows the version is the reason.
+    assert!(of(Some("Core"), WIN10).2.contains("24H2"));
+}
+
+/// A part Windows got after this list was made isn't passed over in silence.
+#[test]
+fn an_on_demand_package_nobody_knows_is_listed_by_windows_name() {
+    let new = "Microsoft-Windows-Brand-New-FoD-Package";
+    let gone = "Microsoft-Windows-Never-Here-FoD-Package";
+    let left_out = [
+        "Microsoft-Windows-LanguageFeatures-Basic-de-de-FoD-Package",
+        "Microsoft-Windows-Wifi-Client-Maker-Driver-FOD-Package",
+        "Microsoft-Windows-Ethernet-Client-Maker-Driver-FOD-Package",
+        "Microsoft-Windows-Client-Desktop-Required-Package",
+    ];
+    assert!(wanted(&package(new, 0).name));
+    for name in left_out {
+        assert!(!wanted(&package(name, 0).name), "{name}");
+    }
+    let mut all = vec![package(new, 0x50), package(new, 0x70), package(gone, 0)];
+    all.extend(left_out.map(|name| package(name, 0x70)));
+    let c = found(WIN11, vec![], all);
+    let row = item(&c, new);
+    assert_eq!((row.state, row.group), (State::On, Group::Other));
+    assert!(c.items.iter().all(|i| i.id != gone));
+    assert!(left_out.iter().all(|n| c.items.iter().all(|i| i.id != *n)));
+    // Known ones are one row, by the capability's name.
+    let c = found(
+        WIN11,
+        vec![],
+        vec![package("Microsoft-Windows-VBSCRIPT-FoD-Package", 0x70)],
+    );
+    assert_eq!(item(&c, "VBSCRIPT").state, State::On);
+    assert!(c.items.iter().all(|i| !i.id.ends_with("-FoD-Package")));
+}
+
+#[test]
+fn a_part_says_what_it_needs() {
+    let c = found(WIN11, vec![], vec![]);
+    let needs = |id: &str| item(&c, id).needs.clone();
+    assert_eq!(
+        needs("Rsat.RemoteAccess.Management.Tools").as_deref(),
+        Some("Server Manager and Group Policy Management tools")
+    );
+    assert_eq!(needs("Rsat.ServerManager.Tools"), None);
+}
+
 #[test]
 fn the_rows_are_in_order_and_the_search_finds_them() {
     let c = found(WIN10, vec![feature("TelnetClient", 2)], vec![]);
@@ -350,7 +434,7 @@ fn the_rows_are_in_order_and_the_search_finds_them() {
 #[test]
 fn the_data_files_are_whole() {
     let caps = capabilities();
-    assert_eq!(caps.len(), 61);
+    assert_eq!(caps.len(), 63);
     let mut ids: Vec<_> = caps.iter().map(|c| c.id.to_lowercase()).collect();
     ids.sort();
     ids.dedup();
@@ -364,6 +448,12 @@ fn the_data_files_are_whole() {
         for b in [Some(c.first), c.end].into_iter().flatten() {
             assert!(!version(b).contains("build 1"), "{}: {b}", c.id);
         }
+    }
+    for id in caps.iter().flat_map(|c| &c.needs) {
+        assert!(
+            caps.iter().any(|c| c.id == *id),
+            "{id} is needed and not listed"
+        );
     }
     assert!(known_features().len() >= 35);
     assert!(parse_capabilities("only\ttwo").is_err());
