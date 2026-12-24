@@ -229,6 +229,26 @@ impl From<&Refusal> for Left {
     }
 }
 
+/// Why a batch halted ([`Outcome::Halted`]), for a page to say it in its own words. That it was stopped,
+/// or that there is no room among the kept files, is said by [`Outcome::Stopped`] and
+/// [`EngineError::NoRoom`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Halt {
+    /// The drive, or the account's share of it, is full.
+    Full,
+    /// Anything else: the error's text says what.
+    Broke,
+}
+
+impl Halt {
+    fn of(e: &SysError) -> Halt {
+        match e.code.is_some_and(|c| FULL.contains(&c)) {
+            true => Halt::Full,
+            false => Halt::Broke,
+        }
+    }
+}
+
 /// Windows' ways to say that the drive, or the account's share of it, is full:
 /// `ERROR_HANDLE_DISK_FULL`, `ERROR_DISK_FULL`, `ERROR_DISK_QUOTA_EXCEEDED`.
 pub(crate) const FULL: [i64; 3] = [39, 112, 1295];
@@ -247,7 +267,7 @@ fn to_look_at(e: &SysError) -> Option<Found> {
 
 /// Whether the holding area takes nothing more: the next file would fail the same way.
 fn stuck(e: &SysError) -> bool {
-    e.kind == ErrorKind::AlreadyExists || e.code.is_some_and(|c| FULL.contains(&c))
+    e.kind == ErrorKind::AlreadyExists || Halt::of(e) == Halt::Full
 }
 
 impl fmt::Display for Refusal {
@@ -689,6 +709,8 @@ pub struct BatchReport {
     pub batch: Option<u64>,
     pub restore_point: Option<RestorePointRecord>,
     pub outcome: Outcome,
+    /// Why it halted, when it did.
+    pub halt: Option<Halt>,
     /// The changes made, by number.
     pub done: Vec<u32>,
     /// The changes not made because their target changed since the preview, with why.
@@ -1764,6 +1786,7 @@ impl<S: System> Engine<S> {
             batch: None,
             restore_point: None,
             outcome: Outcome::NothingToDo,
+            halt: None,
             done: Vec::new(),
             skipped: Vec::new(),
             left: Vec::new(),
@@ -1854,7 +1877,7 @@ impl<S: System> Engine<S> {
         }
 
         let guard = self.guard(&preview.exclusions);
-        let mut halted: Option<(u32, String)> = None;
+        let mut halted: Option<(u32, Halt, String)> = None;
         let mut stopped = false;
         let mut dealt_with = 0;
         progress.count_from_0(items.len());
@@ -1896,7 +1919,7 @@ impl<S: System> Engine<S> {
                         continue;
                     }
                     Err(e) => {
-                        halted = Some((seq, e.to_string()));
+                        halted = Some((seq, Halt::of(&e), e.to_string()));
                         break;
                     }
                 };
@@ -1940,8 +1963,8 @@ impl<S: System> Engine<S> {
                         });
                         steps.push((seq, step, item.seen));
                     }
-                    Err(Prep::Halt(e)) => {
-                        halted = Some((seq, e));
+                    Err(Prep::Halt(why, e)) => {
+                        halted = Some((seq, why, e));
                         break;
                     }
                 }
@@ -1961,7 +1984,7 @@ impl<S: System> Engine<S> {
                     }
                 }
                 let at = steps.first().map_or(first, |(seq, ..)| *seq);
-                halted = Some((at, e.to_string()));
+                halted = Some((at, Halt::Full, e.to_string()));
                 break;
             }
             // 3. Made in order; their outcomes reach the disk together.
@@ -1972,7 +1995,7 @@ impl<S: System> Engine<S> {
                 .filter(|(_, step, _)| matches!(step.change, Change::DeleteKey { .. }))
                 .filter_map(|(seq, step, _)| Some((*seq, self.held((batch, *seq), step)?)))
                 .collect();
-            let mut failed: Option<(u32, String)> = None;
+            let mut failed: Option<(u32, Halt, String)> = None;
             let mut in_set = None;
             for (seq, step, seen) in steps {
                 let pos = (batch, seq);
@@ -1985,7 +2008,7 @@ impl<S: System> Engine<S> {
                     after.push(self.skipped(pos, reason, None, &mut report));
                     continue;
                 }
-                if let Some((at, _)) = &failed {
+                if let Some((at, ..)) = &failed {
                     let reason = format!("not made: the batch stopped at change {at}");
                     after.push(self.skipped(pos, reason, None, &mut report));
                     continue;
@@ -2128,7 +2151,7 @@ impl<S: System> Engine<S> {
                             },
                         });
                         report.partial = partial.then_some(seq);
-                        failed = Some((seq, e.to_string()));
+                        failed = Some((seq, Halt::of(&e), e.to_string()));
                     }
                 }
             }
@@ -2191,8 +2214,9 @@ impl<S: System> Engine<S> {
             }
         }
         let end = match halted {
-            Some((at, error)) => {
-                tracing::warn!(batch, at, "change batch halted");
+            Some((at, why, error)) => {
+                tracing::warn!(batch, at, ?why, "change batch halted");
+                report.halt = Some(why);
                 report.outcome = Outcome::Halted {
                     at,
                     error: error.clone(),
@@ -2378,7 +2402,7 @@ impl<S: System> Engine<S> {
                                 .to_owned(),
                         ));
                     }
-                    Ok(None) => return Err(Prep::Halt("the key is gone".to_owned())),
+                    Ok(None) => return Err(Prep::halt("the key is gone")),
                     Err(e) => {
                         return Err(Prep::Skip(
                             Left::of(&e),
@@ -2415,14 +2439,19 @@ impl<S: System> Engine<S> {
                 step.holding = holding_rel(batch, item.seq, &step.change);
                 let path = self
                     .held((batch, item.seq), &step)
-                    .ok_or_else(|| Prep::Halt("no place for the key's export".to_owned()))?;
+                    .ok_or_else(|| Prep::halt("no place for the key's export"))?;
                 let saved = SavedKey {
                     key: Some(key.clone()),
                     tree,
                 };
                 let saved = serde_json::to_vec(&saved).map_err(Prep::halt)?;
-                write_atomic(&path, &saved)
-                    .map_err(|e| Prep::Halt(format!("the key's export couldn't be saved: {e}")))?;
+                write_atomic(&path, &saved).map_err(|e| {
+                    let why = match is_full(&e) {
+                        true => Halt::Full,
+                        false => Halt::Broke,
+                    };
+                    Prep::Halt(why, format!("the key's export couldn't be saved: {e}"))
+                })?;
                 step.digest = Some(digest(&bytes));
             }
             Change::Clean { path, .. }
@@ -4560,7 +4589,7 @@ impl FileId {
 /// Why a change's step couldn't be prepared.
 enum Prep {
     /// The system or the disk failed: the batch stops.
-    Halt(String),
+    Halt(Halt, String),
     /// This change's undo couldn't be saved: it alone is left as it is.
     Skip(Left, String),
 }
@@ -4577,7 +4606,7 @@ enum Made {
 
 impl Prep {
     fn halt(e: impl fmt::Display) -> Prep {
-        Prep::Halt(e.to_string())
+        Prep::Halt(Halt::Broke, e.to_string())
     }
 }
 
