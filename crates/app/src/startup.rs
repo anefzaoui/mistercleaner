@@ -42,6 +42,9 @@ fn harden_as(elevated: bool) {
     if elevated {
         mcl_ipc::set_elevated_place(elevated_place);
     }
+    if let Some(session) = crate::win32::session::own() {
+        mcl_ipc::set_session(session);
+    }
 }
 
 /// Where a copy started as administrator keeps this account's settings, log and crash reports
