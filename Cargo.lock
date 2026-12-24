@@ -2294,6 +2294,7 @@ dependencies = [
  "mcl-registry",
  "mcl-settings",
  "mcl-sysinfo",
+ "mcl-tweaks",
  "mcl-update",
  "mcl-version",
  "raw-window-handle",
