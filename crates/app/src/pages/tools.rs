@@ -2,6 +2,7 @@
 
 use egui::{Rect, Ui, pos2, vec2};
 
+pub mod analyzer;
 pub mod startup;
 
 use super::{bottom_bar, heading};
@@ -98,7 +99,7 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
         "uninstall" => "Uninstall",
         "updater" => "Update",
         "plugins" => "Disable",
-        "analyzer" | "duplicates" => "Search",
+        "duplicates" => "Search",
         "restore" => "Remove",
         "wiper" => "Wipe",
         _ => "Run",
