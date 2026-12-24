@@ -217,6 +217,12 @@ fn known(
             None => return Err(Stays::Unknown("no version".into())),
         }
     }
+    if edit.knows_user_version > 0 {
+        let v: i64 = db.query_row("PRAGMA main.user_version", [], |r| r.get(0))?;
+        if v > edit.knows_user_version {
+            return Err(Stays::Unknown(format!("version {v}")));
+        }
+    }
     if let Some((table, synced)) = edit.synced
         && tables.contains_key(table)
         && number(

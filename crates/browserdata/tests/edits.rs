@@ -435,6 +435,24 @@ fn firefox_downloads_go_and_bookmarks_and_visits_stay() {
     );
 }
 
+/// The tables of a newer Firefox may mean something else; the newest one known is edited.
+#[test]
+fn a_newer_firefoxs_history_stays() {
+    for (version, goes) in [(89, true), (90, false)] {
+        let pc = Pc::new();
+        pc.database(
+            &format!(r"{FIREFOX}\a.default\places.sqlite"),
+            &format!("{PLACES} PRAGMA user_version = {version};"),
+        );
+        let ready = pc.prepared("mcl/firefox/download-history");
+        if goes {
+            assert_eq!(ready.unwrap().entries, 6);
+        } else {
+            assert_eq!(ready, Err(Stays::Unknown("version 90".into())));
+        }
+    }
+}
+
 /// The second time there is nothing left to do.
 #[test]
 fn an_edited_file_has_nothing_more_to_clean() {

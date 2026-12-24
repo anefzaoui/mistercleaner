@@ -7,9 +7,16 @@
 //! | Edit | Goes | Stays |
 //! |---|---|---|
 //! | [`CHROMIUM_DOWNLOADS`], in `History` | the entries of downloads that finished or were cancelled | the downloaded files; downloads that are running or can go on; the pages visited |
-//! | [`CHROMIUM_FORMS`], in `Web Data` | what was typed in web forms; the addresses, cards and bank account numbers saved in this browser | those kept in the browser's account; search engines; sign-in tokens |
+//! | [`CHROMIUM_FORMS`], in `Web Data` | what was typed in web forms; the addresses, cards and bank account numbers saved in this browser | those kept in the browser's account; search engines; sign-in tokens; what Chromium's `autofill_ai_*` tables hold |
 //! | [`FIREFOX_DOWNLOADS`], in `places.sqlite` | the visits that were downloads, what is noted about them, and an address nothing else refers to | the downloaded files; bookmarks; every other visit; `downloads.json`, the downloads that can go on |
 //! | [`COMPACT`] | the free space inside a database | every row |
+//!
+//! Two things a browser's own removal clears and these edits don't:
+//! - Chromium's `autofill_ai_*` tables (details of documents and the like, saved by its newer form
+//!   filling) aren't looked at here, so they stay whole.
+//! - Firefox keeps the address of a page with its icon in a second database, `favicons.sqlite`. An
+//!   address that goes from `places.sqlite` can still be read there; Firefox's own removal clears it
+//!   in both.
 //!
 //! Sources, read on 2026-12-24:
 //! - Chromium's `History`: `components/history/core/browser/download_database.cc` (its
@@ -53,6 +60,9 @@ pub struct Edit {
     /// Chromium's `meta` table names the oldest version of its code that understands the file: up to
     /// this one the tables are known. 0: the file has no such number.
     pub knows: i64,
+    /// The same for Firefox, which numbers its tables in the file's `user_version` and names no
+    /// oldest version: the highest number known. 0: not looked at.
+    pub knows_user_version: i64,
     /// A row this finds means that the browser keeps the entries in an account too: the table, and
     /// the condition.
     pub synced: Option<(&'static str, &'static str)>,
@@ -101,6 +111,7 @@ const fn entries(table: &'static str, goes: &'static str) -> Cut {
 const NOTHING: Edit = Edit {
     needs: &[],
     knows: 0,
+    knows_user_version: 0,
     synced: None,
     before: &[],
     cuts: &[],
@@ -193,6 +204,8 @@ pub const FIREFOX_DOWNLOADS: Edit = Edit {
         ("moz_origins", &["id"]),
         ("moz_bookmarks", &["fk"]),
     ],
+    // `DATABASE_SCHEMA_VERSION` in `nsINavHistoryService.idl`.
+    knows_user_version: 89,
     before: &[
         "CREATE TEMP TABLE mcl_visits AS
            SELECT id, place_id FROM main.moz_historyvisits WHERE visit_type = 7",
