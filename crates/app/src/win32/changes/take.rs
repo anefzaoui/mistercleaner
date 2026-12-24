@@ -56,7 +56,7 @@ fn cloud(attributes: u32, tag: u32) -> bool {
 /// show them to a program as plain files. (`RtlSetThreadPlaceholderCompatibilityMode`, Windows
 /// 10 1803 and later; there are no placeholders to hide before 1709, whose own answer
 /// [`in_sync_root`] still gives.)
-struct Exposed(Option<i8>);
+pub(in crate::win32) struct Exposed(Option<i8>);
 
 type SetMode = unsafe extern "system" fn(i8) -> i8;
 
@@ -82,11 +82,28 @@ fn set_mode() -> Option<SetMode> {
 }
 
 impl Exposed {
-    fn now() -> Exposed {
+    pub(in crate::win32) fn now() -> Exposed {
         /// PHCM_EXPOSE_PLACEHOLDERS (ntifs.h).
         const EXPOSE: i8 = 2;
         // SAFETY: sets a mode of this thread only; a negative answer is an error, nothing set.
         Exposed(set_mode().map(|f| unsafe { f(EXPOSE) }).filter(|m| *m >= 0))
+    }
+
+    /// Whether the switch was made: else a placeholder may look like a plain file.
+    pub(in crate::win32) fn is_on(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// As when the switch fails.
+    #[cfg(test)]
+    pub(in crate::win32) fn off() -> Exposed {
+        Exposed(None)
+    }
+
+    /// The mode before it.
+    #[cfg(test)]
+    pub(in crate::win32) fn before(&self) -> Option<i8> {
+        self.0
     }
 }
 
@@ -102,7 +119,7 @@ impl Drop for Exposed {
 /// Whether the folder open as `h` is a synced folder or in one, as Windows' cloud files say
 /// (`CfGetSyncRootInfoByHandle`, Windows 10 1709 and later; no older Windows has such folders). It
 /// reads, and changes nothing. An answer that isn't known is an error: nothing is cleaned there.
-fn in_sync_root(h: &OwnedHandle) -> SysResult<bool> {
+pub(in crate::win32) fn in_sync_root(h: &OwnedHandle) -> SysResult<bool> {
     use windows_sys::Win32::Foundation::{
         ERROR_INVALID_FUNCTION, ERROR_MORE_DATA, ERROR_NOT_SUPPORTED,
     };

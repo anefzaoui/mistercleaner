@@ -32,6 +32,8 @@ pub mod message;
 pub mod network;
 /// What the Tools pages' lists ask Windows (#22), in a file of its own too.
 pub mod programs;
+// What Tools > Duplicate Finder asks of a disk (#27): reading only.
+pub mod duplicates;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
 

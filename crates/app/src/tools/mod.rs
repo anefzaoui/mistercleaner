@@ -6,6 +6,7 @@
 //! - [`command`]: the program a command line starts; [`lnk`]: what a shortcut starts;
 //! - [`plain`]: any text a program wrote, made fit for one line of a list;
 //! - [`reading`]: the reading on a thread of its own, with a limit;
+//! - [`duplicates`]: the search for files that are there more than once (#27), on a thread of its own;
 //! - [`demo`]: made-up entries for tests and pictures.
 //!
 //! The values read here are written by any program of the account, and Mister Cleaner may run as
@@ -16,6 +17,7 @@
 
 pub mod command;
 pub mod demo;
+pub mod duplicates;
 pub mod lnk;
 pub mod plain;
 pub mod reading;

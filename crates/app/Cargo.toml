@@ -35,6 +35,8 @@ mcl-changes.workspace = true
 mcl-debloat.workspace = true
 # The Registry section's rules (#20): the page's scan takes them next.
 mcl-registry.workspace = true
+# Tools > Duplicate Finder (#27); its made-up disk is for tests and pictures.
+mcl-duplicates = { workspace = true, features = ["fake"] }
 mcl-ipc.workspace = true
 # The settings, kept between runs (prefs.rs, #16).
 mcl-settings.workspace = true
@@ -63,6 +65,8 @@ mcl-version = { workspace = true, features = ["winres"] }
 # The crash tests speak to the real monitor as the app does.
 serde_json.workspace = true
 tempfile.workspace = true
+# A made-up Windows: Duplicate Finder's act is refused before it reaches one.
+mcl-changes = { workspace = true, features = ["fake"] }
 # The test machines' restore point tests print the engine's own log: how long each step took.
 tracing-subscriber.workspace = true
 

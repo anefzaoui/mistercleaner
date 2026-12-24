@@ -138,7 +138,7 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
   - **Software Updater**, through winget ([#24](https://github.com/anefzaoui/mistercleaner/issues/24))
   - **System Restore** ([#25](https://github.com/anefzaoui/mistercleaner/issues/25))
   - **Disk Analyzer** ([#26](https://github.com/anefzaoui/mistercleaner/issues/26))
-  - **Duplicate Finder**, on czkawka's core ([#27](https://github.com/anefzaoui/mistercleaner/issues/27))
+  - **Duplicate Finder**: files that are the same, byte for byte ([#27](https://github.com/anefzaoui/mistercleaner/issues/27))
   - **Drive Wiper** ([#28](https://github.com/anefzaoui/mistercleaner/issues/28))
 
 **Beyond a cleaner**

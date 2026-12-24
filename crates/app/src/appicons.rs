@@ -229,6 +229,12 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
         "Bundled(kind): some hidden parts of Windows (dialogs, first-run pages) name a logo that \
          isn't in their folder, or is an empty picture, so there is none to read",
     ),
+    (
+        "Duplicate Finder's files that hold no icon themselves",
+        "the shell's stock icon for a document, or for pictures: only a program holds an icon of its \
+         own, which is shown; the one Windows shows for a type of file comes from settings any \
+         program can point anywhere, and may run a program's code to draw it",
+    ),
 ];
 
 // ---- What a page knows, and the sources it gives. ----
