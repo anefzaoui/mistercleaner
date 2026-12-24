@@ -161,6 +161,7 @@ pub(super) fn why(left: Left) -> Why {
         Left::ReadOnly => Why::ReadOnly,
         Left::Cloud => Why::Cloud,
         Left::Recent => Why::Recent,
+        Left::ItsSet => Why::Set,
         Left::Refused | Left::Needed => Why::Refused,
     }
 }

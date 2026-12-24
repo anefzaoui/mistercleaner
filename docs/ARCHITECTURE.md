@@ -342,13 +342,30 @@ The report has why as a value too (`BatchReport::halt`): the drive is full, or a
 no room among the kept files are values of their own (`Outcome::Stopped`, `EngineError::NoRoom`).
 
 **Asked before a set moves** (`Ask::before_set`): right before the first file of a set
-(`Preview::together`) moves, its caller is asked, with the numbers of the changes of it that are still to be
-made. That is the last moment to see that its program started since the preview, or that a file of the
-set changed. What the caller gives back is kept until the set's last file has moved or was left (a
+(`Preview::together`) moves, its caller is asked, with the numbers of the changes of it that are to be made. That is the last
+moment to see that its program started since the preview. What the caller gives back is kept until the set's last file has moved or was left (a
 program's lock file, held open so that it can't start into half a set), and let go before the next set is
-asked about. When the caller says no, all of them stay, with its reason, and the batch goes on. It comes
+asked about. When the caller says no, all of them stay, with its reason, and the batch goes on. After a yes
+all of the set is looked at once more, as the caller may have taken its time: when one of its files,
+values, services or tasks isn't as it was, that counts as a no for all of them, and nothing of the set is
+made. A panic in the caller's code
+closes the engine until it is opened again. The question comes
 after their intents are on the disk, so it is one more reason among those that leave a change unmade
 (`skipped`): no write, flush or move is added or changes its place.
+
+**While nothing of a set is made, one keeps all.** The preview refuses the others of a set with a change that
+can't be made (`Refusal::ItsSet`), so that a page doesn't count them. When one was changed, replaced or
+refused since, before the intents or right before the first is made, all stay and the caller isn't asked.
+The same when the first one can't be moved, because a program has it open for one, and nothing of it was
+moved. The journal names the change the others stay for, and they have a word of their own (`Left::ItsSet`):
+a page doesn't say "in use" of a file that nobody has open. An engine from before that word can't read a
+line with it: to it the journal is damaged, so it doesn't open and changes nothing, and the line is never
+passed over. One that is so already, or that wasn't there at the
+preview, keeps nobody. The copy of a key
+that was saved for such a set is deleted before the journal says that the key stays; one that couldn't be
+deleted is no sign of a lost line. **The limit:** whether a file is in use shows only as it is moved, and a file can be
+written to after the first one moved. A later file of the set then stays alone and the set ends half made: the
+journal and the report name the one that stayed, and an undo brings the others back.
 
 **The administrators' folder** (`win32/admin_home.rs`) is
 `%ProgramData%\Mister Cleaner-<16 random hex digits>`: what no program without administrator rights
@@ -478,7 +495,12 @@ writes the old state over it), when the holding item was purged, or when the tar
 fails the checks below, made right before each undo with the batch's own exclusions (kept in its
 journal record): an undo never puts a file back through a junction made since. An undo that
 fails partway is recorded as partly undone: its holding item is kept, and the next undo needs
-`force`.
+`force`. An emptied folder that is there again, as a cache's is once its program has run, counts as already
+as before when a plain folder is at its place (no link, nothing kept in the cloud) and the held one is
+still empty: the new folder stays, with its own rights and dates, the held one is deleted (Windows
+refuses that when something is in it), and the change is undone. Its files then go back into the new
+folder; one whose name is taken there stays held, by itself. A held folder that something was put into
+stays held too, for a person to look at, and isn't in its files' way.
 
 **The holding area** (`<dir>\holding\b<batch>\<n>`, and `<n>.key.json` exports) is emptied only by
 `Engine::purge(kind, before)`, for batches of one kind (`BatchKind`: what frees the space of a
