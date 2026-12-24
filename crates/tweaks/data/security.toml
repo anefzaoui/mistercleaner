@@ -731,3 +731,32 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "uac-on"
+name = "User Account Control is on"
+does = "Programs need your yes before they get an administrator's rights."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["UAC", "EnableLUA"]
+kind = "protection"
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, to = 9600, proof = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-r2-and-2008/dd835564(v=ws.10)" },
+    { from = 10240, proof = "https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/settings-and-configuration" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/settings-and-configuration", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-r2-and-2008/dd835564(v=ws.10)", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+name = "EnableLUA"
+kind = "dword"
+on = 1
+off = 0
+policy = true
