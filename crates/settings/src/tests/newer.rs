@@ -277,7 +277,11 @@ fn the_keys_of_format_1_keep_their_types() {
   "check_updates_at_start": false,
   "last_section": "tools/startup",
   "theme": "dark",
-  "custom_ticks": { "winapp2/Some App": "on:0123456789abcdef", "mcl/system/dns-cache": "off" }
+  "custom_ticks": { "winapp2/Some App": "on:0123456789abcdef", "mcl/system/dns-cache": "off" },
+  "exclude": [{ "type": "folder", "path": "D:\\Work" }],
+  "include": [{ "type": "file", "path": "D:\\old.log" }],
+  "kept_cookies": ["example.com"],
+  "schedule": { "often": "day", "hour": 12, "minute": 0, "on_battery": false, "catch_up": true }
 }"#;
     let s = file::decode::<Settings>(file).expect("a format 1 file reads");
     assert_eq!(s.language.as_deref(), Some("pt-br"));
@@ -286,6 +290,10 @@ fn the_keys_of_format_1_keep_their_types() {
     assert_eq!(s.theme.as_deref(), Some("dark"));
     assert_eq!(s.custom_ticks["winapp2/Some App"], "on:0123456789abcdef");
     assert_eq!(s.custom_ticks["mcl/system/dns-cache"], "off");
+    assert_eq!(s.exclude[0]["path"], "D:\\Work");
+    assert_eq!(s.include[0]["type"], "file");
+    assert_eq!(s.kept_cookies[0], "example.com");
+    assert_eq!(s.schedule["often"], "day");
     assert!(s.extra.is_empty(), "a key was renamed: {:?}", s.extra);
     // Written back under the same names, with the same types.
     let written = serde_json::from_slice(&file::encode(&s).unwrap()).unwrap();
