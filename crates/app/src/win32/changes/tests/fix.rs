@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use mcl_changes::{Config, Engine, Exclusions, NamedValue, Side};
+use mcl_changes::{Config, Engine, Exclusions, NamedValue, RunProgress, Side};
 use mcl_registry::{Check, Entry, Finding, Listed, Pc, There, Unread, backup, scan};
 
 use super::apps::in_a_test_machine;
@@ -100,12 +100,13 @@ fn fix(
     engine: &mut Engine<Win32System>,
     order: &Order,
     file: Option<&str>,
-    on: &mut dyn FnMut(usize) -> bool,
+    on: &mut dyn FnMut(usize),
 ) -> Fixed {
     let with = With {
         pc: &ThisRegistry,
         exclusions: Exclusions::default(),
         file,
+        progress: &RunProgress::default(),
         now: &Instant::now,
         on,
     };
@@ -212,7 +213,7 @@ fn a_fix_of_the_real_registry_comes_back_exactly() {
     let Some(mut engine) = open(s.path()) else {
         return;
     };
-    let fixed = fix(&mut engine, &order, Some("copy.reg"), &mut |_| true);
+    let fixed = fix(&mut engine, &order, Some("copy.reg"), &mut |_| {});
     assert_eq!(fixed.became, [Became::Fixed; 3]);
     let after = read(root);
     assert!(!after.iter().any(|l| l.contains("Boat")), "{after:#?}");
@@ -235,14 +236,14 @@ fn a_fix_of_the_real_registry_comes_back_exactly() {
     assert_eq!(ThisRegistry.tree(root).unwrap(), whole);
 
     // Once more, and back from the file this time.
-    let fixed = fix(&mut engine, &order, None, &mut |_| true);
+    let fixed = fix(&mut engine, &order, None, &mut |_| {});
     assert_eq!(fixed.became, [Became::Fixed; 3]);
     import(&file);
     assert_eq!(read(root), before);
-    // Now something is in the place of each: nothing is written over.
-    let none = work::undo(&mut engine, &ThisRegistry, fixed.run, None);
+    // Now each is as it was already: the undo writes nothing, and calls them back.
+    let back = work::undo(&mut engine, &ThisRegistry, fixed.run, None);
+    assert_eq!((back.back, back.out), (3, vec![]));
     assert_eq!(read(root), before);
-    println!("after the file was read in, an undo says {none:?}");
 }
 
 /// Only what was planted: its name or data says "boat".
@@ -257,6 +258,7 @@ fn became(b: Became) -> &'static str {
         Became::Partly => "partly",
         Became::Gone => "gone",
         Became::Left(Why::Changed) => "changed",
+        Became::Left(Why::NoWayBack) => "no way back",
         Became::Left(_) => "left",
         Became::NotReached => "not reached",
     }
@@ -291,7 +293,6 @@ fn vm_fixes_what_was_planted() {
                     sys.reg_set_value(&run, "Paper Boat Changed", &text)
                         .unwrap();
                 }
-                true
             };
             let name_of = file.file_name().unwrap().to_str();
             let fixed = fix(&mut engine, &order, name_of, &mut on);
