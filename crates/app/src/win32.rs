@@ -6554,14 +6554,21 @@ pub mod icon {
 
     /// The instance ids of the devices of a class that are present now (System Info's lists).
     pub fn present_devices(class: u128) -> Vec<String> {
+        present_devices_whole(class).0
+    }
+
+    /// [`present_devices`], and whether that is all of them: false when Windows gave no list,
+    /// stopped before its end or didn't name one.
+    pub fn present_devices_whole(class: u128) -> (Vec<String>, bool) {
+        use windows_sys::Win32::Foundation::{ERROR_NO_MORE_ITEMS, GetLastError};
         let guid = GUID::from_u128(class);
         // SAFETY: the class's present devices, no enumerator, no window.
         let Some(list) =
             dev_list(unsafe { SetupDiGetClassDevsW(&guid, null(), null_mut(), DIGCF_PRESENT) })
         else {
-            return Vec::new();
+            return (Vec::new(), false);
         };
-        let mut out = Vec::new();
+        let (mut out, mut whole) = (Vec::new(), true);
         for i in 0.. {
             let mut d = SP_DEVINFO_DATA {
                 cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
@@ -6569,6 +6576,8 @@ pub mod icon {
             };
             // SAFETY: d's size is set; the call fails past the last member.
             if unsafe { SetupDiEnumDeviceInfo(list.0, i, &mut d) } == 0 {
+                // SAFETY: this thread's last error, asked right after the call.
+                whole = whole && unsafe { GetLastError() } == ERROR_NO_MORE_ITEMS;
                 break;
             }
             let mut buf = [0u16; 512];
@@ -6585,9 +6594,11 @@ pub mod icon {
             };
             if ok != 0 {
                 out.push(until_nul(&buf));
+            } else {
+                whole = false;
             }
         }
-        out
+        (out, whole)
     }
 
     /// A function of kernel32 that Windows 7 lacks, found at run time: None where it isn't there.

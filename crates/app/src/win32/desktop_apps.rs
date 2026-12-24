@@ -51,11 +51,19 @@ fn feature(rows: &[WmiRow]) -> Optional {
 }
 
 /// Whether Windows lists a neural processor: a device of its class for processors that only
-/// compute (`ComputeAccelerator`). Windows gives an empty list for a failure too, which counts as
-/// none here.
+/// compute (`ComputeAccelerator`); none when the list couldn't be read whole.
 pub fn neural_processor() -> Option<bool> {
     const COMPUTE_ACCELERATOR: u128 = 0xf01a9d53_3ff6_48d2_9f97_c8a7004be10c;
-    Some(!super::icon::present_devices(COMPUTE_ACCELERATOR).is_empty())
+    let (found, whole) = super::icon::present_devices_whole(COMPUTE_ACCELERATOR);
+    if !whole {
+        tracing::warn!("Debloat: Windows didn't list all neural processors");
+    }
+    any(found.len(), whole)
+}
+
+/// Whether there is any: a list that isn't whole can say yes, never no.
+fn any(found: usize, whole: bool) -> Option<bool> {
+    (found > 0 || whole).then_some(found > 0)
 }
 
 /// The names and versions of the account's Store packages: an empty list on a Windows without a
@@ -102,6 +110,13 @@ mod tests {
         assert_eq!(of(Wmi::Int(4)), Optional::Unread);
         assert_eq!(of(Wmi::Null), Optional::Unread);
         assert_eq!(feature(&[]), Optional::Missing);
+    }
+
+    #[test]
+    fn a_failed_device_list_is_not_known() {
+        assert_eq!(any(0, false), None);
+        assert_eq!(any(0, true), Some(false));
+        assert_eq!(any(1, false), Some(true));
     }
 
     #[test]
