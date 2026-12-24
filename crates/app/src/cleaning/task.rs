@@ -322,6 +322,7 @@ fn run(
         account.protected.as_ref().map_err(Clone::clone)?,
         &options,
     )?;
+    let by_id: HashMap<&str, &Item> = defs.iter().map(|d| (d.id.as_str(), d)).collect();
     let mut findings: Vec<Finding> = selected
         .iter()
         .map(|s| {
