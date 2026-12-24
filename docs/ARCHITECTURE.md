@@ -183,6 +183,19 @@ the file for writing: Windows refuses that while the window, the crash monitor o
 of any account runs from it. The person is asked to close Mister Cleaner; `/exit` does it for them when
 the installer has no administrator rights (with them it would reach only a copy started as administrator,
 and make that copy's folder where there is none). Nothing is ended by force; a silent run gives up.
+When Windows refuses the file for another reason, that reason is said.
+
+**Where it goes** is judged on the folder's page and again before anything is copied (`FolderProblem`), as
+an update skips the page. A folder with other files in it is refused, unless this installation is the one
+in it: `LICENSE.txt` and its like would be replaced now and deleted at the removal. Installed for everyone,
+the folder has to be right inside Program Files, where only administrators may change things: a program
+swapped elsewhere could later be run as administrator. An empty folder there whose rights an administrator
+had loosened isn't noticed. An older setup stops at its start, before a newer version is touched.
+
+**The program's own update** starts the setup with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /relaunch=1`
+and closes. The setup waits up to a minute for that, updates the installed copy only (with none it stops)
+and starts the new version with the rights the program had. When it stops, it starts the version that is
+there with `/update-undone=in-use` or `/update-undone=other`.
 
 **What Mister Cleaner saved** is removed by the program itself, `mistercleaner --remove-kept
 look|account|computer` (`win32/removal.rs`), as it knows its places and deletes by handle, following no
