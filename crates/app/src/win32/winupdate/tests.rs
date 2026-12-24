@@ -18,6 +18,22 @@ fn a_test_never_asks_windows_update() {
     assert_eq!(history(&|| false), Err(refused));
 }
 
+/// Windows Update leaves out an update another one replaces unless it is asked for them too: a hidden
+/// one left out would read as "No update is hidden."
+#[test]
+fn replaced_updates_are_asked_for_where_the_list_is_to_be_whole() {
+    let [offered, hidden] = questions(What::Offered) else {
+        panic!("two questions")
+    };
+    assert!(offered.online && !offered.replaced);
+    assert!(!hidden.online && hidden.replaced);
+    assert!(hidden.criteria.contains("IsHidden=1"));
+    let [installed] = questions(What::Installed) else {
+        panic!("one question")
+    };
+    assert!(!installed.online && installed.replaced);
+}
+
 #[test]
 fn a_size_is_a_whole_number_or_not_known() {
     let of = |low: u64, scale: u8, sign: u8, high: u32| {
