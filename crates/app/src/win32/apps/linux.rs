@@ -77,11 +77,16 @@ fn family_in(base: &str) -> Option<String> {
     Some(family.to_lowercase())
 }
 
-/// Whether the app `family` has a Linux system's disk (`ext4.vhdx`) or, of an older kind of system,
-/// its files (`rootfs`) in its own data.
+/// Whether the app `family` has a system's disk or, of an older kind of Linux system, its files
+/// (`rootfs`) in its own data: Linux systems keep `ext4.vhdx` in `LocalState`, the Android one
+/// `userdata.vhdx` in `LocalCache`.
 fn disk_in(local: &Path, family: &str) -> io::Result<bool> {
-    let data = local.join("Packages").join(family).join("LocalState");
-    let entries = match std::fs::read_dir(data) {
+    let data = local.join("Packages").join(family);
+    Ok(disk_among(&data.join("LocalState"))? || disk_among(&data.join("LocalCache"))?)
+}
+
+fn disk_among(folder: &Path) -> io::Result<bool> {
+    let entries = match std::fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e),
@@ -123,6 +128,12 @@ mod tests {
             assert!(disk_in(temp.path(), family).unwrap(), "{file}");
         }
         assert!(!disk_in(temp.path(), "Not.There_a").unwrap());
+        // The Android system's.
+        let cache = temp.path().join(r"Packages\Android_a\LocalCache");
+        std::fs::create_dir_all(&cache).unwrap();
+        assert!(!disk_in(temp.path(), "Android_a").unwrap());
+        std::fs::write(cache.join("userdata.vhdx"), "").unwrap();
+        assert!(disk_in(temp.path(), "Android_a").unwrap());
     }
 
     #[test]
