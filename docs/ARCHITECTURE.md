@@ -664,6 +664,24 @@ account's uninstaller de-elevated instead of refusing it.
 `RegistryKey` `DeleteKey` (keys named in their hive, never through `HKCR`). The person's
 exclusions go to `preview_excluding`.
 
+**Microsoft Edge's background part (#246)** (`crates/app/src/cleaning/background.rs`). Edge can run on
+after its last window closes and keep its files in use. The logic is written over a small trait (`Pc`:
+look, ask, wait) and tested with made-up lists of programs:
+
+- Only the program that holds the profile's lock file is asked, only when it is Edge's own program
+  file, in this sign-in, and when no Edge has a visible window (minimised, or on another virtual
+  desktop, is visible). What can't be told counts as open.
+- It is asked the documented way: Windows' Restart Manager, `RmShutdown` for that one process and
+  without `RmForceShutdown`. Nothing ends it by force; one that doesn't end in 30 seconds stays, and so
+  do its files. By Microsoft's pages, a program the Restart Manager can't classify ends only by force,
+  so it may turn out that Edge's background part can't be asked at all.
+- Another look comes right before the request. Afterwards the lock file has to stay free for three
+  seconds, as Edge can start a new background part at once; that one isn't asked again. Whether a
+  database goes is still decided by the last look at it (step 2 of its set, below).
+
+It is off (`abilities::END_EDGE_BACKGROUND`), and Windows' side of `Pc` isn't written: what the Restart
+Manager says of that process is measured in a test machine first.
+
 The app's own files:
 
 | File | What it holds |
