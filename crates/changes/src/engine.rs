@@ -785,10 +785,14 @@ impl fmt::Display for EngineError {
                 "the drive is full: Mister Cleaner changes nothing until there is some room on it",
             ),
             EngineError::NotWritten { report, full } => {
-                let made = report.done.len();
-                match made {
-                    1 => f.write_str("1 change was made, but the change journal ")?,
-                    n => write!(f, "{n} changes were made, but the change journal ")?,
+                let half = report.unknown.len() + usize::from(report.partial.is_some());
+                let made = match half {
+                    0 => "made",
+                    _ => "begun or made",
+                };
+                match report.done.len() + half {
+                    1 => write!(f, "1 change was {made}, but the change journal ")?,
+                    n => write!(f, "{n} changes were {made}, but the change journal ")?,
                 }
                 f.write_str(match full {
                     true => "has no room left on the drive. Make some room, then start Mister Cleaner again: ",
@@ -2098,24 +2102,35 @@ impl<S: System> Engine<S> {
                                 partial,
                             },
                         });
+                        report.partial = partial.then_some(seq);
                         failed = Some((seq, e.to_string()));
                     }
                 }
             }
             // On the disk before "done" is: a power cut would bring back what was removed, or half of
             // a key, and take back a value. All after the last write, each hive once: one flush writes
-            // the whole of it.
-            let mut flushed: HashSet<String> = HashSet::new();
+            // the whole of it. What is in one that can't be written isn't called done: it stays open, as
+            // after a crash, and the next start settles it.
+            let mut flushed: HashMap<String, Option<String>> = HashMap::new();
+            let mut open: HashSet<u32> = HashSet::new();
             for &seq in &report.done[before_chunk..] {
                 let Some(hive) = self.hive((batch, seq)) else {
                     continue;
                 };
-                if flushed.insert(hive)
-                    && let Err(e) = self.flush_registry((batch, seq))
-                {
-                    tracing::warn!(batch, seq, error = %e.log_form(), "change not on the disk yet");
+                let error = flushed.entry(hive).or_insert_with(|| {
+                    let e = self.flush_registry((batch, seq)).err()?;
+                    tracing::warn!(batch, seq, error = %e.log_form(), "changes not on the disk yet");
+                    Some(e.to_string())
+                });
+                if let Some(e) = error {
+                    let why =
+                        format!("made, and not on the disk yet ({e}): settled at the next start");
+                    report.unknown.push((seq, why));
+                    open.insert(seq);
                 }
             }
+            report.done.retain(|seq| !open.contains(seq));
+            after.retain(|r| !matches!(r, Record::Done { seq, .. } if open.contains(seq)));
             // A key left as it is has no step for a purge to find its copy by: gone once that is
             // written down.
             let unused: Vec<PathBuf> = after
@@ -3049,6 +3064,8 @@ impl<S: System> Engine<S> {
                     (Ok(Seen::New), Status::Pending) => {
                         if let Err(e) = self.flush_registry((batch, seq)) {
                             tracing::warn!(batch, seq, error = %e.log_form(), "change not on the disk yet");
+                            // The next start tries again.
+                            continue;
                         }
                         Found::Applied
                     }
@@ -4592,7 +4609,7 @@ fn read_state<S: System>(sys: &S, hives: &Hives, change: &Change) -> SysResult<S
 
 /// A batch's error, with its report when something was made.
 fn unwritten(e: EngineError, report: BatchReport) -> EngineError {
-    if report.done.is_empty() {
+    if report.done.is_empty() && report.unknown.is_empty() && report.partial.is_none() {
         return e;
     }
     EngineError::NotWritten {

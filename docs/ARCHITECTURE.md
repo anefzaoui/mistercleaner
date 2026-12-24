@@ -310,9 +310,10 @@ the system checks against the file id that check read; their outcomes are writte
 Two disk flushes per chunk, not per change: 4,000 file moves take about 0.2 s against the fake.
 The registry is put on the disk too (`System::reg_flush`: each hive a chunk wrote in, once) before the
 journal says that a value or key is changed, or that a change of it is undone: Windows does that only seconds later, and a power cut in
-between would make the journal's word untrue. If it can't be, the undo isn't done and can be tried again.
+between would make the journal's word untrue. If it can't be, the undo isn't done and can be tried again,
+and a change isn't called done: it stays open, and the next start that can write it settles it.
 A change whose undo can't be saved whole (a key whose security can't be read, or that
-this program couldn't make again: Windows lets an account remove a key of its own registry that belongs to
+this program couldn't make again, or couldn't go on with after a cut undo: Windows lets an account remove a key of its own registry that belongs to
 the Administrators, and refuses to let it make one, `reg_can_make`) is skipped, not
 made without it. Not noticed: a key's own integrity label, which its copy doesn't have, and permissions that change
 between that question and the removal.
