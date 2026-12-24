@@ -854,6 +854,27 @@ fn a_late_answer_is_taken_for_no_other() {
     assert!(!client.owes());
 }
 
+/// The answer of a dump that was given up (a freeze's, on a disk that hung) comes late: it is not the
+/// next dump's. A crashed app that took it for its own would end before its dump is written.
+#[test]
+fn a_late_dumps_answer_is_not_the_next_dumps() {
+    let (mut client, go) = hanging();
+    client.dump_within = BRIEF;
+    // Another process's dump is refused, and answered.
+    client.send_message(1, b"").unwrap();
+    assert!(client.request_dump(&context(0)).is_err(), "answered early");
+    // The first dump's answer comes now, and the monitor hangs on the next message.
+    client.send_message(2, b"").unwrap();
+    go.send(()).unwrap();
+    assert!(
+        client.request_dump(&context(0)).is_err(),
+        "the first dump's answer was taken for the second's"
+    );
+    go.send(()).unwrap();
+    client.dump_within = Duration::from_secs(60);
+    client.request_dump(&context(0)).unwrap();
+}
+
 /// An answer that never comes to the ping that asked for it (it was lost, or another thread that waits
 /// read it) costs that ping only: the next one's is still known for its own.
 #[test]
