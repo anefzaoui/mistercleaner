@@ -153,8 +153,13 @@ fn a_name_that_could_mean_two_programs_means_none() {
         for place in by_name {
             assert_eq!(at(&found, place), None, "{other}: {place}");
         }
-        // What the program's own entry said isn't a guess by name.
-        assert_eq!(level(&found, HOME), Some(Level::Sure), "{other}");
+        // It doesn't say where it is: it could be in the same folder.
+        let home = at(&found, HOME).unwrap();
+        assert!(home.doubts.contains(&Doubt::SilentSibling), "{other}");
+        assert!(
+            !found.leftovers.iter().any(crate::Leftover::ticked),
+            "{other}"
+        );
     }
     // By another program's publisher, and by its entry's own name.
     let found = beside(&[("DisplayName", "Bar"), ("Publisher", "Foo Ltd.")]);
@@ -196,9 +201,116 @@ fn a_publishers_folder_is_never_listed() {
 /// A sibling that doesn't say where it is could be in the same folder.
 #[test]
 fn a_silent_program_of_the_publisher_unticks() {
-    let found = beside(&[("DisplayName", "Bar"), ("Publisher", "Acme")]);
-    let home = at(&found, HOME).unwrap();
-    assert!(home.doubts.contains(&Doubt::SilentSibling) && !home.ticked());
+    let doubted = |values: &[(&str, &str)]| {
+        let found = beside(values);
+        let home = at(&found, HOME).unwrap();
+        assert_eq!(home.ticked(), !home.doubts.contains(&Doubt::SilentSibling));
+        !home.ticked()
+    };
+    for publisher in ["Acme", "Acme Software GmbH", "ACME, Inc."] {
+        assert!(
+            doubted(&[("DisplayName", "Bar"), ("Publisher", publisher)]),
+            "{publisher}"
+        );
+    }
+    // Where it was installed from, and where its installer is kept, isn't where it is.
+    for (value, text) in [
+        (
+            "UninstallString",
+            "MsiExec.exe /X{00000000-0000-0000-0000-000000000001}",
+        ),
+        ("UninstallString", r"C:\Windows\System32\msiexec.exe /X{1}"),
+        ("DisplayIcon", r"C:\Windows\Installer\{1}\icon.exe"),
+        ("InstallSource", r"D:\Setup"),
+        (
+            "BundleCachePath",
+            r"C:\ProgramData\Package Cache\{1}\setup.exe",
+        ),
+    ] {
+        for publisher in ["Acme", "Other"] {
+            let values = [
+                ("DisplayName", "Foo"),
+                ("Publisher", publisher),
+                (value, text),
+            ];
+            assert!(doubted(&values), "{text}");
+        }
+    }
+    // One that is elsewhere, and one that has nothing to do with it.
+    let elsewhere = ("InstallLocation", r"C:\Program Files\Bar");
+    assert!(!doubted(&[
+        ("DisplayName", "Foo Pro"),
+        ("Publisher", "Acme"),
+        elsewhere
+    ]));
+    assert!(!doubted(&[("DisplayName", "Bar"), ("Publisher", "Other")]));
+}
+
+/// Only what is known to be worth nothing goes unasked: any other file may be a person's.
+#[test]
+fn a_file_of_no_known_kind_unticks_its_folder() {
+    for file in [
+        "notes.txt",
+        "a.zip",
+        "b.xlsm",
+        "my.conf",
+        "old.db",
+        "x.dat",
+        "README",
+        r"a\b.ini",
+    ] {
+        let found = around(|pc| pc.file(&format!(r"{HOME}\{file}"), 1), |_| {});
+        let home = at(&found, HOME).unwrap();
+        assert!(home.doubts.contains(&Doubt::UnknownFiles), "{file}");
+        assert_eq!(home.level(), Level::Likely, "{file}");
+    }
+    let found = around(|pc| pc.file(r"C:\Program Files\Foo\x.dmp", 1), |_| {});
+    assert_eq!(level(&found, HOME), Some(Level::Sure));
+}
+
+/// `Acme Player` by `Acme Software`, in the folder `Acme`: more of theirs may come there.
+#[test]
+fn a_folder_with_nearly_the_publishers_name_isnt_ticked() {
+    let (mut pc, entry) = installed();
+    let folder = r"C:\Program Files\Acme";
+    pc.file(&format!(r"{folder}\a.log"), 1);
+    pc.text(&entry, "DisplayName", "Acme Player");
+    pc.text(&entry, "Publisher", "Acme Software");
+    pc.text(&entry, "InstallLocation", folder);
+    let seen = first(&pc, &entry);
+    uninstall(&mut pc, &entry);
+    let found = second(&pc, &seen);
+    let own = at(&found, folder).unwrap();
+    assert!(own.doubts.contains(&Doubt::PublishersName) && !own.ticked());
+}
+
+/// A key of everyone's may hold a licence: it is never ticked, and the less when its folder is used.
+#[test]
+fn a_programs_own_key_is_never_ticked() {
+    let place = r"HKLM\Software\Acme\Foo";
+    assert_eq!(level(&around(|_| {}, |_| {}), place), Some(Level::Likely));
+    let used = around(|_| {}, |pc| pc.file(r"C:\Program Files\Foo\foo.exe", 1));
+    assert_eq!(level(&used, place), Some(Level::LookYourself));
+}
+
+/// Windows shows an account without administrator rights not every task, and doesn't say so.
+#[test]
+fn tasks_that_may_be_hidden_untick_the_folders() {
+    let found = around(|pc| pc.hides_tasks = true, |_| {});
+    assert!(found.tasks_hidden);
+    let folders = found.leftovers.iter().filter(|l| l.what.kind() == "Folder");
+    for l in folders {
+        assert!(
+            l.doubts.contains(&Doubt::TasksHidden) && !l.ticked(),
+            "{l:?}"
+        );
+    }
+    assert_eq!(found.limits().len(), 2);
+    assert_eq!(
+        around(|_| {}, |_| {}).limits().len(),
+        1,
+        "other accounts, always"
+    );
 }
 
 #[test]
