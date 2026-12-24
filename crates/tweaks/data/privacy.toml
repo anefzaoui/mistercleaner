@@ -2492,3 +2492,32 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "push-to-install"
+name = "No apps installed from afar"
+does = "Nobody can send an app to this PC from the Store's website or from another device."
+loses = "You have to install apps on this PC itself."
+page = "privacy"
+group = "Account and sync"
+words = ["Microsoft Store"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 10240, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-pushtoinstall" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-pushtoinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\PushToInstall'
+name = "DisablePushToInstall"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
