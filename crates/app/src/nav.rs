@@ -10,9 +10,18 @@ pub enum Section {
     Debloat,
     SysInfo,
     Options,
+    /// Only with the `defrag` build switch ([`Section::ALL`]). Last here, wherever it stands in the
+    /// window: the others keep their numbers.
+    #[cfg_attr(
+        not(any(test, feature = "defrag")),
+        expect(dead_code, reason = "the section isn't finished (#59)")
+    )]
+    Defrag,
 }
 
 impl Section {
+    /// The window's sections in their order.
+    #[cfg(not(feature = "defrag"))]
     pub const ALL: [Section; 7] = [
         Section::Health,
         Section::Custom,
@@ -20,6 +29,18 @@ impl Section {
         Section::Tools,
         Section::Debloat,
         Section::SysInfo,
+        Section::Options,
+    ];
+
+    #[cfg(feature = "defrag")]
+    pub const ALL: [Section; 8] = [
+        Section::Health,
+        Section::Custom,
+        Section::Registry,
+        Section::Tools,
+        Section::Debloat,
+        Section::SysInfo,
+        Section::Defrag,
         Section::Options,
     ];
 
@@ -32,6 +53,7 @@ impl Section {
             Section::Debloat => "debloat",
             Section::SysInfo => "sysinfo",
             Section::Options => "options",
+            Section::Defrag => "defrag",
         }
     }
 
@@ -44,6 +66,7 @@ impl Section {
             Section::Debloat => "Debloat",
             Section::SysInfo => "System Info",
             Section::Options => "Options",
+            Section::Defrag => "Defrag",
         }
     }
 
@@ -59,7 +82,7 @@ impl Section {
     /// whose pages come to ask.
     pub fn asks_devices(self) -> bool {
         match self {
-            Section::SysInfo | Section::Debloat => true,
+            Section::SysInfo | Section::Debloat | Section::Defrag => true,
             Section::Health
             | Section::Custom
             | Section::Registry
@@ -182,6 +205,15 @@ mod tests {
         }
         assert_eq!(reopened("sysinfo/storage"), None);
         assert_eq!(reopened("sysinfo/nothing"), None);
+    }
+
+    /// Nobody meets the unfinished section in a build without its switch.
+    #[test]
+    fn defrag_is_there_only_with_its_build_switch() {
+        let there = cfg!(feature = "defrag");
+        assert_eq!(Section::ALL.contains(&Section::Defrag), there);
+        assert_eq!(target("defrag").is_some(), there);
+        assert_eq!(reopened("defrag"), None);
     }
 
     #[test]
