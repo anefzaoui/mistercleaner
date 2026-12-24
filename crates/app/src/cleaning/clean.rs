@@ -26,7 +26,7 @@ pub trait Cleaner {
     /// Deletes the kept files of these cleans.
     fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>);
     /// Puts back these files of a clean, by their places in its list ([`News::Files`]). Only the
-    /// Registry section's fixes are undone one by one ([`Of::one_by_one`]).
+    /// Registry section's fixes are undone one by one ([`Whose::one_by_one`]).
     fn undo_some(&mut self, order: u64, clean: u64, which: Vec<usize>) {
         tracing::error!(
             order,
@@ -47,7 +47,7 @@ pub trait Cleaner {
 
 /// Whose earlier work the panel shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Of {
+pub enum Whose {
     /// Custom Clean's cleans.
     #[default]
     Cleans,
@@ -55,9 +55,9 @@ pub enum Of {
     Fixes,
 }
 
-impl Of {
+impl Whose {
     pub fn one_by_one(self) -> bool {
-        self == Of::Fixes
+        self == Whose::Fixes
     }
 }
 
@@ -179,7 +179,7 @@ pub struct Moment {
     pub day: Day,
     pub hour: u8,
     pub minute: u8,
-    /// Of the day, and of the year, it is now.
+    /// Whose the day, and of the year, it is now.
     pub today: bool,
     pub this_year: bool,
 }

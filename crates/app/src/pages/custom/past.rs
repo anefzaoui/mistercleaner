@@ -7,7 +7,7 @@ use egui::{Id, Rect, Sense, Ui, pos2, vec2};
 
 use super::clean::{self, Act, Shown, number, say};
 use super::lines;
-use crate::cleaning::clean::{CutFile, Failed, Held, Of, Past, words};
+use crate::cleaning::clean::{CutFile, Failed, Held, Past, Whose, words};
 use crate::list::{Command, SortKey};
 use crate::metrics::Place;
 use crate::pages::dialog::{self, Dialog, LINE, Plain, Pressed, UNDER, paragraph};
@@ -33,7 +33,7 @@ const NAMED: usize = 5;
 /// The question before kept files are deleted for good, or put back over something.
 pub(super) struct Confirm {
     pub doing: Doing,
-    of: Of,
+    of: Whose,
     title: String,
     button: String,
     says: Vec<String>,
@@ -49,7 +49,7 @@ impl Confirm {
     fn new(doing: Doing, (title, button): (String, String), says: Vec<String>) -> Confirm {
         Confirm {
             doing,
-            of: Of::Cleans,
+            of: Whose::Cleans,
             title,
             button,
             says,
@@ -61,7 +61,7 @@ impl Confirm {
     }
 
     /// For these of the earlier cleans or fixes; none if they keep nothing.
-    pub fn delete(of: Of, past: &[Past], cleans: &[u64]) -> Option<Confirm> {
+    pub fn delete(of: Whose, past: &[Past], cleans: &[u64]) -> Option<Confirm> {
         let held: Vec<&Past> = past
             .iter()
             .filter(|p| cleans.contains(&p.clean) && words::held(p).any())
@@ -233,7 +233,7 @@ const COLS: [Col; 5] = [
 /// Fixes hold registry entries only.
 const FIX_COLS: [Col; 3] = [COLS[0], number("Entries"), COLS[4]];
 
-struct PastRows<'a>(&'a [Past], Of);
+struct PastRows<'a>(&'a [Past], Whose);
 
 impl PastRows<'_> {
     /// Row `id` is the clean's own number.
@@ -244,8 +244,8 @@ impl PastRows<'_> {
     /// Column `col` as [`COLS`] has it.
     fn col(&self, col: usize) -> usize {
         match self.1 {
-            Of::Cleans => col,
-            Of::Fixes => [0, 3, 4][col],
+            Whose::Cleans => col,
+            Whose::Fixes => [0, 3, 4][col],
         }
     }
 }
@@ -322,7 +322,7 @@ pub(super) fn list(
     said: &[String],
     cut: &[CutFile],
     listed: &Listed,
-    (of, deletes): (Of, bool),
+    (of, deletes): (Whose, bool),
     st: &mut table::State,
 ) -> Option<Act> {
     let (past, fresh): (&[Past], bool) = match listed {
@@ -378,13 +378,13 @@ pub(super) fn list(
         n,
         buttons: true,
         id: match of {
-            Of::Cleans => "past-cleans",
-            Of::Fixes => "past-fixes",
+            Whose::Cleans => "past-cleans",
+            Whose::Fixes => "past-fixes",
         },
         label: of.title(),
         cols: match of {
-            Of::Cleans => &COLS,
-            Of::Fixes => &FIX_COLS,
+            Whose::Cleans => &COLS,
+            Whose::Fixes => &FIX_COLS,
         },
         ids: &ids,
         message: (fresh && ids.is_empty()).then_some(of.none_yet()),

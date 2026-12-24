@@ -1,18 +1,18 @@
 //! What Custom Clean says about earlier cleans, in words: counts, days and states.
 
 use super::{
-    CutFile, Day, Deleted, Failed, Fate, Held, Kept, Moment, NotDeleted, Of, Past, PastState,
-    PutBack,
+    CutFile, Day, Deleted, Failed, Fate, Held, Kept, Moment, NotDeleted, Past, PastState, PutBack,
+    Whose,
 };
 use crate::list::Command;
 use crate::pages::custom::{count_text, size_text};
 
 /// What the panel calls the earlier cleans, or the Registry section's earlier fixes.
-impl Of {
+impl Whose {
     fn pick<T>(self, cleans: T, fixes: T) -> T {
         match self {
-            Of::Cleans => cleans,
-            Of::Fixes => fixes,
+            Whose::Cleans => cleans,
+            Whose::Fixes => fixes,
         }
     }
 
@@ -60,8 +60,8 @@ impl Of {
     /// The list, when it couldn't be read.
     pub fn list_unread(self, f: &Failed) -> String {
         match self {
-            Of::Cleans => list_unread(f),
-            Of::Fixes => format!(
+            Whose::Cleans => list_unread(f),
+            Whose::Fixes => format!(
                 "The list of fixes couldn't be read. {} Press Past fixes to try again.",
                 why(f)
             ),
@@ -71,8 +71,8 @@ impl Of {
     /// The files or entries of one, when they couldn't be read.
     pub fn files_unread(self, f: &Failed) -> Vec<String> {
         match self {
-            Of::Cleans => files_unread(f),
-            Of::Fixes => vec!["The entries of this fix couldn't be read.".into(), why(f)],
+            Whose::Cleans => files_unread(f),
+            Whose::Fixes => vec!["The entries of this fix couldn't be read.".into(), why(f)],
         }
     }
 
@@ -112,7 +112,7 @@ impl Of {
             said.truncate(1);
             said.extend(b.notes.iter().cloned());
         }
-        if self == Of::Fixes && b.registry > 0 {
+        if self == Whose::Fixes && b.registry > 0 {
             said.push("Scan for issues again for a list that is up to date.".into());
         }
         said

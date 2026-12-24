@@ -12,7 +12,7 @@ use super::{PANEL_TEXT_X, RES_BOTTOM, ROW_H, button, button_off, lines, progress
 #[cfg(debug_assertions)]
 use crate::cleaning::clean::DELETING_FOR_GOOD;
 use crate::cleaning::clean::{
-    Cleaner, CutFile, Failed, Fate, File, News, Of, Past, Progress, words,
+    Cleaner, CutFile, Failed, Fate, File, News, Past, Progress, Whose, words,
 };
 use crate::list::{Command, Output, SortKey};
 use crate::metrics::Place;
@@ -67,7 +67,7 @@ struct Files {
 pub struct Clean {
     /// Who cleans; none in a build people get.
     pub(super) cleaner: Option<Box<dyn Cleaner>>,
-    of: Of,
+    of: Whose,
     /// It deletes for good too.
     deletes: bool,
     pub(super) view: View,
@@ -100,7 +100,7 @@ impl Clean {
     /// The Registry section's earlier fixes, in its page's panel (#20).
     pub(crate) fn fixes(cleaner: Box<dyn Cleaner>, deletes: bool) -> Clean {
         Clean {
-            of: Of::Fixes,
+            of: Whose::Fixes,
             ..Clean::with(cleaner, deletes)
         }
     }
@@ -535,7 +535,7 @@ fn small(ui: &Ui, r: Rect, label: &str, on: bool) -> bool {
 
 /// An order under way: the bar, what is done, the item and the numbers. A screen reader hears of
 /// it at each quarter, never of each file.
-fn at_work(ui: &mut Ui, p: Place, of: Of, title: &str, g: &Progress) -> Option<Act> {
+fn at_work(ui: &mut Ui, p: Place, of: Whose, title: &str, g: &Progress) -> Option<Act> {
     let fraction = g.fraction();
     progress_bar(ui, p, fraction);
     let bar = Rect::from_min_max(p.at(330.0, 76.0), pos2(p.right(958.0), p.y(88.0)));
@@ -623,14 +623,14 @@ const FILE_COLS: [Col; 4] = [
     Col::new("Folder", 1_200.0),
 ];
 
-/// Of a fix: an entry has no size.
+/// Whose a fix: an entry has no size.
 const ENTRY_COLS: [Col; 3] = [
     Col::new("Entry", 260.0),
     FILE_COLS[2],
     Col::new("Key", 1_200.0),
 ];
 
-struct FileRows<'a>(&'a [File], Of);
+struct FileRows<'a>(&'a [File], Whose);
 
 impl FileRows<'_> {
     /// The folder and the name of file `id`.
@@ -648,8 +648,8 @@ impl FileRows<'_> {
     /// Column `col` as [`FILE_COLS`] has it.
     fn col(&self, col: usize) -> usize {
         match self.1 {
-            Of::Cleans => col,
-            Of::Fixes => [0, 2, 3][col],
+            Whose::Cleans => col,
+            Whose::Fixes => [0, 2, 3][col],
         }
     }
 }
@@ -686,7 +686,7 @@ impl Rows for FileRows<'_> {
 
 /// The files of an earlier clean, or the entries of a fix with their own undo; `free`: it can be
 /// given an order.
-fn files(ui: &mut Ui, p: Place, f: &mut Files, of: Of, free: bool) -> Option<Act> {
+fn files(ui: &mut Ui, p: Place, f: &mut Files, of: Whose, free: bool) -> Option<Act> {
     let n = say(ui, p, 0, &f.title, true);
     let all = f.all.as_deref().unwrap_or_default();
     let ids: Vec<usize> = (0..all.len()).collect();
@@ -707,13 +707,13 @@ fn files(ui: &mut Ui, p: Place, f: &mut Files, of: Of, free: bool) -> Option<Act
         n,
         buttons: true,
         id: match of {
-            Of::Cleans => "clean-files",
-            Of::Fixes => "fix-entries",
+            Whose::Cleans => "clean-files",
+            Whose::Fixes => "fix-entries",
         },
         label: of.files(),
         cols: match of {
-            Of::Cleans => &FILE_COLS,
-            Of::Fixes => &ENTRY_COLS,
+            Whose::Cleans => &FILE_COLS,
+            Whose::Fixes => &ENTRY_COLS,
         },
         ids: &ids,
         message: match &f.all {
