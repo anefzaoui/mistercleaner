@@ -251,4 +251,7 @@ Phase G, the rest of the suite, once the cleaner is stable (each section a modul
 - 📋 Recover: find and restore deleted files, always to another drive ([#60](https://github.com/anefzaoui/mistercleaner/issues/60))
 
 Across the app:
-- 📋 Translations: every visible text through one catalog ([#45](https://github.com/anefzaoui/mistercleaner/issues/45))
+- 🔄 Translations: every visible text through one catalog ([#45](https://github.com/anefzaoui/mistercleaner/issues/45))
+  - ✅ The ground: a file per language, plurals, numbers, sizes and dates by language, the checks and the tool that finds texts written directly; Options and the bottom bar moved ([docs/translations.md](docs/translations.md))
+  - 📋 The other pages, one at a time
+  - 📋 French and Arabic read by a speaker, then offered in Options; the window mirrored for Arabic
