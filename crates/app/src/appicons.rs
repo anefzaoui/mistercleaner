@@ -76,7 +76,6 @@ pub enum Stock {
     DriveNet,
     /// A RAM drive's chip: memory.
     DriveRam,
-    #[cfg_attr(not(test), expect(dead_code, reason = "System Info's printers (#87)"))]
     Printer,
     #[cfg_attr(not(test), expect(dead_code, reason = "System Info's network (#87)"))]
     Network,
@@ -136,6 +135,8 @@ pub enum Kind {
     Office,
     Developer,
     SystemTool,
+    /// A part of Windows that is no program (a feature, a capability).
+    Component,
     /// Any other program: the generic icon.
     #[default]
     App,
@@ -143,7 +144,7 @@ pub enum Kind {
 
 impl Kind {
     #[cfg(test)]
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 9] = [
         Kind::Browser,
         Kind::GameLauncher,
         Kind::Archiver,
@@ -151,6 +152,7 @@ impl Kind {
         Kind::Office,
         Kind::Developer,
         Kind::SystemTool,
+        Kind::Component,
         Kind::App,
     ];
 
@@ -165,6 +167,7 @@ impl Kind {
             Kind::Office => &k::OFFICE,
             Kind::Developer => &k::DEVELOPER,
             Kind::SystemTool => &k::SYSTEM,
+            Kind::Component => &k::COMPONENT,
             Kind::App => &k::APP,
         }
     }

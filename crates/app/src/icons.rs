@@ -73,6 +73,8 @@ pub mod kinds {
     pub static OFFICE: Icon = icon!("kinds" / "office", false);
     pub static DEVELOPER: Icon = icon!("kinds" / "developer", false);
     pub static SYSTEM: Icon = icon!("kinds" / "system", false);
+    /// A part of Windows: the drawing of the page that lists them.
+    pub static COMPONENT: Icon = icon!("debloat" / "components", false);
 }
 
 /// Health Check's heart (96 x 96 at 100 %).
