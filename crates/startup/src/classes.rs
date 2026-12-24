@@ -42,6 +42,18 @@ impl Values {
         reg.values(root, key).map(Values)
     }
 
+    /// The values of `key` as Windows shows them in its one list of classes: the account's, and
+    /// the computer's where the account has none of that name.
+    pub fn merged(reg: &dyn Registry, key: &str) -> Result<Values, Unread> {
+        let mut out = Values::of(reg, Root::Account, key)?;
+        for (name, data) in Values::of(reg, Root::Machine, key)?.0 {
+            if !out.has(&name) {
+                out.0.push((name, data));
+            }
+        }
+        Ok(out)
+    }
+
     /// Whether there is a value of that name, whatever is in it.
     pub fn has(&self, name: &str) -> bool {
         self.0.iter().any(|(n, _)| n.eq_ignore_ascii_case(name))
@@ -84,7 +96,8 @@ pub struct Class {
 }
 
 /// The class `id` ([`guid`]'s form), where a 64-bit program finds it first; none when it isn't
-/// registered anywhere it can be read.
+/// registered anywhere. A place on the way that can't be read may hold it: then its file isn't known,
+/// and what later places say doesn't matter.
 pub fn class(reg: &dyn Registry, id: &str) -> Option<Class> {
     let native = r"Software\Classes\CLSID";
     let mut places = vec![
@@ -98,17 +111,22 @@ pub fn class(reg: &dyn Registry, id: &str) -> Option<Class> {
     let mut named = None;
     for (root, classes, only_32) in places {
         let key = format!(r"{classes}\{id}");
-        let name = Values::of(reg, root, &key)
-            .ok()
-            .and_then(|v| v.text("").map(str::to_string));
-        if let Some(runs) = server(reg, root, &key) {
-            return Some(Class {
-                name: name.or(named),
-                runs,
-                only_32,
-            });
-        }
-        named = named.or(name);
+        let own = Values::of(reg, root, &key);
+        let name = own.as_ref().ok().and_then(|v| v.text(""));
+        named = name.map(str::to_string).or(named);
+        // Windows may refuse the key and still show what is in it.
+        let (runs, only_32) = match (server(reg, root, &key), own) {
+            (Ok(Some(runs)), _) => (runs, only_32),
+            (Err(Unread), _) | (_, Err(Unread)) => {
+                (Runs::Nothing("its class couldn't be read"), false)
+            }
+            (Ok(None), Ok(_)) => continue,
+        };
+        return Some(Class {
+            name: named,
+            runs,
+            only_32,
+        });
     }
     named.map(|name| Class {
         name: Some(name),
@@ -118,20 +136,20 @@ pub fn class(reg: &dyn Registry, id: &str) -> Option<Class> {
 }
 
 /// What is behind the class in `key`: its library, else its program.
-fn server(reg: &dyn Registry, root: Root, key: &str) -> Option<Runs> {
-    let at = |sub: &str| Values::of(reg, root, &format!(r"{key}\{sub}")).unwrap_or_default();
-    let library = at("InprocServer32");
+fn server(reg: &dyn Registry, root: Root, key: &str) -> Result<Option<Runs>, Unread> {
+    let at = |sub: &str| Values::of(reg, root, &format!(r"{key}\{sub}"));
+    let library = at("InprocServer32")?;
     if let Some(file) = library.text("") {
         // .NET's loader stands there for every class written with it; the class's own file is
         // beside it.
         let own = library.text("CodeBase").and_then(file_url);
-        return Some(Runs::Library(match own {
+        return Ok(Some(Runs::Library(match own {
             Some(own) if is_dotnet(file) => own,
             _ => file.trim_matches('"').into(),
-        }));
+        })));
     }
-    let program = at("LocalServer32");
-    program.text("").map(|c| Runs::Command(c.into()))
+    let program = at("LocalServer32")?;
+    Ok(program.text("").map(|c| Runs::Command(c.into())))
 }
 
 fn is_dotnet(file: &str) -> bool {
