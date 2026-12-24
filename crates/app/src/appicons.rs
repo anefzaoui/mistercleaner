@@ -225,6 +225,13 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
          Windows' own, without an icon) or is too long to be a command",
     ),
     (
+        "an installed program with no icon to read",
+        "our drawing for a program: its entry names no icon, no folder and no uninstaller of its \
+         own with one (many are uninstalled by Windows' installer) and that installer keeps none \
+         for it, or they are gone, can't be looked at, aren't on this PC's drives (never opened) or are kept online only; or \
+         Windows didn't answer in time",
+    ),
+    (
         "Debloat's apps without a picture in their package",
         "Bundled(kind): some hidden parts of Windows (dialogs, first-run pages) name a logo that \
          isn't in their folder, or is an empty picture, so there is none to read; and an app \

@@ -4,26 +4,19 @@ use egui::{Rect, Ui, pos2, vec2};
 
 mod parts;
 pub mod startup;
+pub mod uninstall;
 
 use super::{bottom_bar, heading, soon};
 use crate::list::{self, BarShow, Geometry, List, ListState};
 use crate::nav::Page;
 use crate::widgets::{self as w};
 
-// Uninstall's button and Drive Wiper's "Wipe" are drawn off, and start nothing.
-const _: () = assert!(!crate::abilities::UNINSTALL, "no button uninstalls yet");
+// Drive Wiper's "Wipe" is drawn off, and starts nothing.
 const _: () = assert!(!crate::abilities::DELETE_FOR_GOOD, "no button wipes yet");
 
 pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
     heading(ui, r, pg.label, "");
     let cols: &[(&str, f32)] = match pg.id {
-        "uninstall" => &[
-            ("Programs to Remove", 260.0),
-            ("Publisher", 160.0),
-            ("Install Date", 90.0),
-            ("Size", 70.0),
-            ("Version", 80.0),
-        ],
         "updater" => &[
             ("Software Name", 260.0),
             ("Installed Version", 130.0),
@@ -94,7 +87,6 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
     }
     let bb = bottom_bar(ui, r);
     let label = match pg.id {
-        "uninstall" => "Uninstall",
         "updater" => "Update",
         "plugins" => "Disable",
         "analyzer" | "duplicates" => "Search",
@@ -122,7 +114,6 @@ fn will_be(ui: &Ui, list: Rect, pg: Page) {
 /// What a page that isn't built yet will do.
 fn will_hold(id: &str) -> &'static [&'static str] {
     match id {
-        "uninstall" => &["Here you will see the installed programs and remove them."],
         "updater" => &["Here you will see which programs have a newer version, and update them."],
         "plugins" => &["Here you will see your browsers' add-ons."],
         "analyzer" => &["Here you will see which files and folders take the most space."],
@@ -144,7 +135,8 @@ mod tests {
     #[test]
     fn every_page_is_built_or_says_what_it_will_do() {
         for p in TOOLS {
-            assert_eq!(will_hold(p.id).is_empty(), p.id == "startup", "{}", p.id);
+            let built = ["uninstall", "startup"].contains(&p.id);
+            assert_eq!(will_hold(p.id).is_empty(), built, "{}", p.id);
         }
     }
 }
