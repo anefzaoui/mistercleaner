@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use mcl_iconfile::{MOST_SIDE, made_up};
+
 use super::*;
 
 /// A made-up PC: its variables, files, folders, App Paths entries, programs and network drives;
@@ -759,6 +761,7 @@ fn the_generic_icons_uses_only_shrink() {
             "System Info's antivirus without a program file",
             "a startup entry with no icon to read",
             "Debloat's apps without a picture in their package",
+            "a browser extension without a picture to read",
         ],
         "the generic icon uses changed: {GENERIC_USES:#?}"
     );
@@ -957,22 +960,22 @@ fn files_and_images_are_read_within_their_limits() {
     let tmp = tempfile::tempdir().unwrap();
     // Too many pixels: refused from the header, before decoding.
     let big = tmp.path().join("big.png");
-    png(&big, MAX_SIDE + 1);
+    png(&big, MOST_SIDE + 1);
     let r = root(tmp.path());
     assert!(png_file(&r, &big).is_none());
     let ok = tmp.path().join("ok.png");
-    png(&ok, MAX_SIDE);
+    png(&ok, MOST_SIDE);
     // Only the header is there to judge by: the files are cut off where their pixels begin.
     let header = |p: &Path| {
         let bytes = std::fs::read(p).unwrap();
         let pixels = bytes.windows(4).position(|w| w == b"IDAT").unwrap();
-        small_enough(&bytes[..pixels + 4])
+        mcl_iconfile::png_size(&bytes[..pixels + 4])
     };
-    assert_eq!(header(&ok), Some((MAX_SIDE, MAX_SIDE)));
+    assert_eq!(header(&ok), Some((MOST_SIDE, MOST_SIDE)));
     assert_eq!(header(&big), None);
     assert_eq!(
         png_file(&r, &ok).map(|p| (p.w, p.h)),
-        Some((MAX_SIDE, MAX_SIDE))
+        Some((MOST_SIDE, MOST_SIDE))
     );
     // Too many bytes: never read.
     let huge = tmp.path().join("huge.png");
@@ -1191,4 +1194,286 @@ fn the_shell_is_asked_only_for_files_that_hold_their_icon() {
 fn the_disk_drive_class_loads() {
     let p = load(&Source::DeviceClass(DISK_DRIVES), 32).expect("the disk drives' icon");
     looks_like_an_icon(&p, 32);
+}
+
+/// A Firefox extension is one file, its package: its icon comes out of it at the size asked.
+#[test]
+fn a_firefox_extensions_icon_comes_out_of_its_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let id = "{0f1e2d3c-0000-4000-8000-000000000001}";
+    let folder = tmp.path().join("extensions");
+    std::fs::create_dir_all(&folder).unwrap();
+    let picture = made_up::png(48, &|_, _| [10, 200, 30, 255]);
+    let package = made_up::zip(&[
+        ("manifest.json", br#"{"icons": {"48": "i/48.png"}}"#, true),
+        ("i/48.png", &picture, true),
+    ]);
+    std::fs::write(folder.join(format!("{id}.xpi")), package).unwrap();
+    let k = Known::of(Item::Extension(tmp.path(), id));
+    let sources = resolve(&k, &Live);
+    assert!(
+        matches!(sources[0], Source::Extension { .. }),
+        "{sources:?}"
+    );
+    let p = load(&sources[0], 20).unwrap();
+    assert_eq!((p.w, p.h), (20, 20));
+    assert_eq!(p.rgba[(10 * 20 + 10) * 4..][..4], [10, 200, 30, 255]);
+}
+
+// ---- What a row is, and what it shows when there is nothing to read. ----
+
+/// Every kind of row a page can have, on a PC with none of its files: a Windows item, a file, a
+/// folder and a drive still show Windows' own icon; only a program, a Store app and an extension
+/// come down to our drawing, each to the one of its kind.
+#[test]
+fn only_programs_apps_and_extensions_come_down_to_our_drawings() {
+    let sys = Fake {
+        env: HashMap::from([("SystemRoot".into(), r"C:\Windows".into())]),
+        ..Default::default()
+    };
+    let profile = p(r"C:\Profiles\one");
+    let ours = |kind| vec![Source::Bundled(kind)];
+    let windows = |stock| vec![Source::Stock(stock), Source::Bundled(Kind::App)];
+    let photo = p(r"D:\Old\Boat.JPG");
+    let gone = p(r"D:\Old\gone.exe");
+    for (item, want) in [
+        (Item::Program("Paper Boat", None), ours(Kind::App)),
+        (
+            Item::Program("Paper Boat", Some(r"C:\Boat\boat.exe,0")),
+            ours(Kind::App),
+        ),
+        (Item::Extension(&profile, "abc"), ours(Kind::Addon)),
+        (
+            Item::App("Boat_abc"),
+            vec![
+                Source::Package("Boat_abc".into()),
+                Source::Bundled(Kind::App),
+            ],
+        ),
+        (
+            Item::Windows(r"System32\rstrui.exe"),
+            vec![
+                Source::Stock(Stock::Application),
+                Source::Bundled(Kind::SystemTool),
+            ],
+        ),
+        (Item::Folder, windows(Stock::Folder)),
+        (Item::Drive(Stock::DriveCd), windows(Stock::DriveCd)),
+        (
+            Item::File(&photo),
+            [
+                vec![Source::FileType("jpg".into())],
+                windows(Stock::Document),
+            ]
+            .concat(),
+        ),
+        (Item::File(&gone), windows(Stock::Application)),
+    ] {
+        assert_eq!(resolve(&Known::of(item), &sys), want, "{item:?}");
+    }
+}
+
+/// A listed program shows its own icon, any other file its type's: thousands of files of one type
+/// are one icon.
+#[test]
+fn a_listed_file_shows_its_own_icon_or_its_types() {
+    let (one, two) = (p(r"C:\a\one.txt"), p(r"C:\b\two.TXT"));
+    let program = p(r"C:\a\tool.exe");
+    let sys = Fake {
+        files: vec![one.clone(), two.clone(), program.clone()],
+        ..Default::default()
+    };
+    let first = |path: &Path| resolve(&Known::of(Item::File(path)), &sys)[0].clone();
+    assert_eq!(first(&one), Source::FileType("txt".into()));
+    assert_eq!(first(&one), first(&two));
+    let own = Source::File {
+        path: program.clone(),
+        index: 0,
+    };
+    assert_eq!(first(&program), own);
+    // An ending that could lead elsewhere in the registry isn't asked for.
+    let odd = PathBuf::from(r"C:\a\x.b c");
+    assert_eq!(first(&odd), Source::Stock(Stock::Document));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_file_types_icon_is_the_computers() {
+    looks_like_an_icon(&load(&Source::FileType("txt".into()), 20).unwrap(), 20);
+    assert!(load(&Source::FileType("mcl-no-such-ending".into()), 20).is_none());
+}
+
+// ---- A program's own file. ----
+
+/// One flat colour for each stored size.
+fn program_of(sides: &[(u32, u8)]) -> Vec<u8> {
+    let stored = sides
+        .iter()
+        .map(|&(side, c)| made_up::bitmap(side, 32, &|_, _| [c, c, c, 255]));
+    made_up::program(&[(1, stored.collect())], true)
+}
+
+/// At 125 % a 16 px picture isn't made larger, which blurs it: a large one is made smaller.
+#[cfg(windows)]
+#[test]
+fn a_programs_icon_is_made_from_its_larger_picture() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("Paper Boat.exe");
+    std::fs::write(
+        &path,
+        program_of(&[(16, 16), (32, 32), (48, 48), (128, 128)]),
+    )
+    .unwrap();
+    let shown = |index, px| {
+        let source = Source::File {
+            path: path.clone(),
+            index,
+        };
+        load(&source, px).map(|p| {
+            assert_eq!((p.w, p.h), (px, px));
+            p.rgba[((px / 2 * px + px / 2) * 4) as usize]
+        })
+    };
+    for (px, from) in [
+        (16, 16),
+        (20, 48),
+        (24, 48),
+        (32, 32),
+        (40, 128),
+        (48, 48),
+        (64, 128),
+    ] {
+        assert_eq!(shown(0, px), Some(from), "{px} px");
+    }
+    // Its entry names an icon it doesn't have (any more): its first one.
+    assert_eq!(shown(-205, 16), Some(16));
+    // Damaged, cut short, or no program at all: no icon, and nothing else happens.
+    for bytes in [
+        &program_of(&[(16, 16)])[..700],
+        b"MZ",
+        b"",
+        b"not a program",
+    ] {
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(shown(0, 16), None);
+    }
+}
+
+// ---- Files that change, and reads that don't end. ----
+
+/// A program that was updated is read again, and shows its old icon until the new one is there.
+#[test]
+fn a_program_that_changed_is_read_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("boat.exe");
+    std::fs::write(&path, b"one").unwrap();
+    let k = Known {
+        exe: Some(path.display().to_string()),
+        ..Default::default()
+    };
+    let l = Loader::new(fake_load, BUDGET, 100);
+    let ask = || l.sources_known_for(&k, Duration::ZERO);
+    assert!(ask().is_none());
+    assert!(l.settle(WAIT));
+    let key = Key {
+        source: l.sources_known_for(&k, Duration::MAX).unwrap()[0].clone(),
+        px: 16,
+    };
+    l.status(&key);
+    assert!(l.settle(WAIT));
+    let bytes = l.bytes();
+    // Looked at again, the same as before: not read again.
+    assert!(ask().is_some());
+    assert!(l.settle(WAIT));
+    assert_eq!(l.status(&key), Status::Ready);
+    assert!(l.settle(WAIT));
+    assert_eq!((l.resolves(), l.loads()), (2, 1));
+
+    std::fs::write(&path, b"another").unwrap();
+    assert!(ask().is_some(), "known as it was, meanwhile");
+    assert!(l.settle(WAIT));
+    assert_eq!(l.status(&key), Status::Ready, "the old icon, meanwhile");
+    assert!(l.settle(WAIT));
+    assert_eq!((l.loads(), l.bytes()), (2, bytes));
+    l.status(&key);
+    assert!(l.settle(WAIT));
+    assert_eq!(l.loads(), 2, "once");
+}
+
+/// Shut: reads of files called "stuck" wait until it is opened.
+static GATE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+fn stuck_load(s: &Source, px: u32) -> Option<Pixels> {
+    if matches!(s, Source::File { path, .. } if path.to_string_lossy().contains("stuck")) {
+        let mut open = GATE.0.lock().unwrap();
+        while !*open {
+            open = GATE.1.wait(open).unwrap();
+        }
+    }
+    fake_load(s, px)
+}
+
+/// A read that doesn't end is given up, and the icons after it still come; when several don't end,
+/// nothing more is read until they do. No list waits forever.
+#[test]
+fn a_read_that_never_ends_keeps_no_other_icon_away() {
+    let l = Loader::new(stuck_load, BUDGET, 100);
+    let key = |name: String| Key {
+        source: Source::File {
+            path: name.into(),
+            index: 0,
+        },
+        px: 16,
+    };
+    let stuck = |n: u32| key(format!("stuck{n}.exe"));
+    let until = |done: &dyn Fn(&State) -> bool| {
+        let end = Instant::now() + WAIT;
+        while !done(&l.lock()) {
+            assert!(Instant::now() < end, "it hangs");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let at_it = |k: &Key| {
+        let k = k.clone();
+        move |s: &State| matches!(&s.busy, Some((Job::Load(b), _)) if *b == k)
+    };
+    for n in 1..=MOST_STUCK {
+        l.status(&stuck(n));
+        let after = key(format!("after{n}.exe"));
+        l.status(&after);
+        until(&at_it(&stuck(n)));
+        // Not before its time.
+        l.check(WAIT * 100);
+        assert_eq!(l.status(&stuck(n)), Status::Loading);
+        l.check(Duration::ZERO);
+        assert_eq!(l.status(&stuck(n)), Status::Missing, "{n}");
+        if n < MOST_STUCK {
+            assert!(l.settle(WAIT));
+            assert_eq!(l.status(&after), Status::Ready, "{n}");
+        } else {
+            assert_eq!(l.status(&after), Status::Missing);
+        }
+    }
+    assert_eq!(l.status(&key("later.exe".into())), Status::Missing);
+    let unread = Known {
+        kind: Kind::Office,
+        ..Default::default()
+    };
+    assert_eq!(
+        *l.sources(&unread).unwrap(),
+        [Source::Bundled(Kind::Office)]
+    );
+
+    *GATE.0.lock().unwrap() = true;
+    GATE.1.notify_all();
+    until(&|s| s.stuck == 0);
+    let later = key("later.exe".into());
+    assert_eq!(l.status(&later), Status::Loading);
+    assert!(l.settle(WAIT));
+    assert_eq!(l.status(&later), Status::Ready);
+    assert_eq!(
+        l.status(&stuck(1)),
+        Status::Missing,
+        "a late answer is dropped"
+    );
 }

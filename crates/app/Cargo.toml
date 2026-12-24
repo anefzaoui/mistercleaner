@@ -35,6 +35,8 @@ mcl-changes.workspace = true
 mcl-debloat.workspace = true
 # The Registry section's rules (#20): the page's scan takes them next.
 mcl-registry.workspace = true
+# The icons of what the lists name, read from their files (appicons.rs, #87).
+mcl-iconfile.workspace = true
 mcl-ipc.workspace = true
 # The settings, kept between runs (prefs.rs, #16).
 mcl-settings.workspace = true
@@ -63,6 +65,8 @@ mcl-version = { workspace = true, features = ["winres"] }
 # The crash tests speak to the real monitor as the app does.
 serde_json.workspace = true
 tempfile.workspace = true
+# Programs, icon files and add-ons made in memory.
+mcl-iconfile = { workspace = true, features = ["made-up"] }
 # The test machines' restore point tests print the engine's own log: how long each step took.
 tracing-subscriber.workspace = true
 

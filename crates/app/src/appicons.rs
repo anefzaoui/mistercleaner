@@ -7,31 +7,30 @@
 //!   first, in #87's order; the last is always our own icon for its [`Kind`]. It reads files and
 //!   the registry, so it runs on the loader's own thread, never the window's.
 //! - [`load`] reads one source at one size in physical pixels (win32.rs `icon` makes the
-//!   Windows calls), on the loader's thread too.
+//!   Windows calls), on the loader's thread too. A program's file is read by `mcl-iconfile`,
+//!   which takes the stored size that shows best and believes nothing the file says.
 //! - [`draw`] takes a [`Known`] as the page has it and shows the first of its sources that has
 //!   an icon, from caches keyed by item and by source and size, so a change of display scale
 //!   loads the new size; one texel per physical pixel, snapped to the grid, as `icons::draw`
 //!   draws ours.
+//! - A page that lists something new says what each row is with [`Known::of`]; the shared table
+//!   (`pages/table.rs`) draws it.
+//!
+//! The thread gives a read ten seconds, then goes on without it ([`PATIENCE`]); a program that
+//! changed on the disk is read again while its row shows ([`RECHECK`]).
 //!
 //! A generic icon is the last resort: [`GENERIC_USES`] lists where one is still used.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::{Color32, Rect, TextureHandle, TextureOptions, Ui, pos2, vec2};
-use image::{ImageBuffer, Rgba, imageops};
 
 use crate::icons;
 
-/// An icon's pixels: `w` x `h`, RGBA with straight (not premultiplied) alpha, rows top first.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Pixels {
-    pub w: u32,
-    pub h: u32,
-    pub rgba: Vec<u8>,
-}
+pub use mcl_iconfile::{Pixels, fit};
 
 /// Where one icon comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -50,8 +49,11 @@ pub enum Source {
     /// A packaged (Store) app's logo, by its family name, full name or install folder.
     Package(String),
     /// A browser extension's icon, from its `manifest.json`: the browser profile's folder it
-    /// is in, and its id (its folder is `<profile>\\Extensions\\<id>`).
+    /// is in, and its id. Its folder is `<profile>\\Extensions\\<id>` (Chrome, Edge), or its
+    /// package `<profile>\\extensions\\<id>.xpi` (Firefox).
     Extension { profile: PathBuf, id: String },
+    /// The icon this computer has for files of a type, by its ending (`pdf`).
+    FileType(String),
     /// Our own icon for a kind of program, where the system has none of the program's own.
     Bundled(Kind),
 }
@@ -136,6 +138,8 @@ pub enum Kind {
     Office,
     Developer,
     SystemTool,
+    /// A browser's extension.
+    Addon,
     /// Any other program: the generic icon.
     #[default]
     App,
@@ -143,7 +147,7 @@ pub enum Kind {
 
 impl Kind {
     #[cfg(test)]
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 9] = [
         Kind::Browser,
         Kind::GameLauncher,
         Kind::Archiver,
@@ -151,6 +155,7 @@ impl Kind {
         Kind::Office,
         Kind::Developer,
         Kind::SystemTool,
+        Kind::Addon,
         Kind::App,
     ];
 
@@ -165,6 +170,7 @@ impl Kind {
             Kind::Office => &k::OFFICE,
             Kind::Developer => &k::DEVELOPER,
             Kind::SystemTool => &k::SYSTEM,
+            Kind::Addon => &k::ADDON,
             Kind::App => &k::APP,
         }
     }
@@ -229,6 +235,11 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
         "Bundled(kind): some hidden parts of Windows (dialogs, first-run pages) name a logo that \
          isn't in their folder, or is an empty picture, so there is none to read",
     ),
+    (
+        "a browser extension without a picture to read",
+        "Bundled(Addon), our puzzle piece: its manifest names none, only a drawing (.svg), or one \
+         that isn't in its folder or package",
+    ),
 ];
 
 // ---- What a page knows, and the sources it gives. ----
@@ -259,12 +270,103 @@ pub struct Known {
     pub package: Option<String>,
     /// A browser extension: its browser profile's folder and its id.
     pub extension: Option<(PathBuf, String)>,
+    /// A file's type, by its ending (`pdf`), for the icon this computer has for such files.
+    pub file_type: Option<String>,
     /// A Windows item's stock icon.
     pub stock: Option<Stock>,
     /// A device's instance id.
     pub device: Option<String>,
     /// A device class's GUID.
     pub device_class: Option<u128>,
+}
+
+/// What one row of a list is, for [`Known::of`].
+#[allow(dead_code, reason = "each page takes the ones its rows are (#87)")]
+#[derive(Clone, Copy, Debug)]
+pub enum Item<'a> {
+    /// A program: its name, and its file or an icon's place as its entry writes it
+    /// (`"C:\\Apps\\a.exe",0`), when there is one.
+    Program(&'a str, Option<&'a str>),
+    /// One of Windows' own programs, by its path under the Windows folder
+    /// (`System32\\rstrui.exe`): a restore point is that one's.
+    Windows(&'a str),
+    /// A Store app, by its package's family or full name.
+    App(&'a str),
+    /// A browser extension: its browser profile's folder and its id.
+    Extension(&'a Path, &'a str),
+    /// A file: a program shows its own icon, any other the one of its type. It needn't be there
+    /// any more (a deleted file).
+    File(&'a Path),
+    Folder,
+    /// A drive, by its kind (`Stock::DriveFixed`).
+    Drive(Stock),
+}
+
+#[allow(dead_code, reason = "each page takes the ones its rows are (#87)")]
+impl Known {
+    /// What row `item` needs to show its own icon. Made once, with the page's rows:
+    ///
+    /// ```ignore
+    /// row.icon = Known::of(Item::File(&path));
+    /// // then, in the table's `Rows`:
+    /// fn icon(&self, id: usize) -> Option<&Known> { Some(&self.rows[id].icon) }
+    /// // or, in a list of the page's own (16 x 16 points): appicons::draw(ui, &row.icon, square);
+    /// ```
+    pub fn of(item: Item) -> Known {
+        let known = Known::default();
+        match item {
+            Item::Program(name, file) => Known {
+                name: name.into(),
+                display_icon: file.map(Into::into),
+                ..known
+            },
+            Item::Windows(file) => Known {
+                kind: Kind::SystemTool,
+                exe: Some(format!(r"%SystemRoot%\{file}")),
+                stock: Some(Stock::Application),
+                ..known
+            },
+            Item::App(package) => Known {
+                package: Some(package.into()),
+                ..known
+            },
+            Item::Extension(profile, id) => Known {
+                kind: Kind::Addon,
+                extension: Some((profile.into(), id.into())),
+                ..known
+            },
+            Item::File(path) => {
+                let program = has_type(path, &["exe"]);
+                Known {
+                    // Only a file that holds icons is ever opened for one ([`file_source`]):
+                    // thousands of rows of other types share their type's.
+                    files: has_type(path, &ICON_FILES)
+                        .then(|| (path.to_path_buf(), 0))
+                        .into_iter()
+                        .collect(),
+                    // Programs have no icon as a type, only their own.
+                    file_type: path
+                        .extension()
+                        .filter(|_| !program)
+                        .map(|e| e.to_string_lossy().to_lowercase()),
+                    stock: Some(if program {
+                        Stock::Application
+                    } else {
+                        Stock::Document
+                    }),
+                    ..known
+                }
+            }
+            Item::Folder => Known {
+                stock: Some(Stock::Folder),
+                ..known
+            },
+            Item::Drive(kind) => Known {
+                stock: Some(kind),
+                ..known
+            },
+        }
+    }
 }
 
 /// What the resolver asks of the system; a test gives its own.
@@ -351,13 +453,25 @@ pub fn is_package_name(s: &str) -> bool {
 }
 
 /// Whether `s` is a browser extension's id (Chrome's and Edge's are 32 letters), a folder's
-/// plain name, never a path.
+/// plain name, never a path. Firefox's may be a number in braces.
 pub fn is_extension_id(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 128
         && !s.starts_with('.')
         && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '@'))
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '@' | '{' | '}'))
+}
+
+/// Whether `s` is a file's ending, never more of a path or of a registry key.
+fn is_file_type(s: &str) -> bool {
+    (1..=32).contains(&s.len())
+        && s.chars()
+            .all(|c| c.is_alphanumeric() || "-_+~#".contains(c))
+}
+
+/// A Firefox extension's package in its profile's folder.
+fn package_file(profile: &Path, id: &str) -> PathBuf {
+    profile.join("extensions").join(format!("{id}.xpi"))
 }
 
 /// Whether `s` is a program's file name as App Paths keys them (`firefox.exe`), never a path.
@@ -529,7 +643,8 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
     if let Some((profile, id)) = k.extension.as_ref().filter(|(profile, id)| {
         is_local(profile, sys)
             && is_extension_id(id)
-            && sys.is_dir(&profile.join("Extensions").join(id))
+            && (sys.is_dir(&profile.join("Extensions").join(id))
+                || sys.is_file(&package_file(profile, id)))
     }) {
         out.push(Source::Extension {
             profile: profile.clone(),
@@ -587,6 +702,9 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
     {
         out.extend(file_source(exe, 0));
     }
+    if let Some(t) = k.file_type.as_deref().filter(|t| is_file_type(t)) {
+        out.push(Source::FileType(t.to_lowercase()));
+    }
     if let Some(s) = k.stock {
         out.push(Source::Stock(s));
     }
@@ -606,11 +724,12 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
 // ---- Reading files: packaged apps' logos and browser extensions' icons. ----
 
 /// The largest manifest read (`AppxManifest.xml`, `manifest.json`): real ones are a few KiB.
-const MAX_MANIFEST: u64 = 1 << 20;
+const MAX_MANIFEST: u64 = mcl_iconfile::addon::MOST_MANIFEST;
 /// The largest image file read: a 1024 px PNG is well under it.
 const MAX_IMAGE_FILE: u64 = 4 << 20;
-/// The largest image side decoded: more than any list asks (256 px), with room to reduce from.
-const MAX_SIDE: u32 = 1024;
+/// The largest package of a Firefox extension opened. Only its list of files, its manifest and its
+/// icon are read of it.
+const MAX_PACKAGE: u64 = 512 << 20;
 
 /// A folder whose files are read (a package's, a browser extension's): the files under it, and
 /// only those. Its own path, links resolved, is taken once ([`Root::new`]); each file is then
@@ -853,7 +972,7 @@ fn version_key(name: &str) -> Vec<u64> {
 /// A browser extension's icon file for `px` pixels. `root` is its version folder (holding
 /// `manifest.json`) or its id folder holding version folders (Chrome's and Edge's
 /// `Extensions\<id>\<version>`; the newest is read). The manifest's `icons` entry that fits
-/// best (the smallest at least `px`, else the largest), else its action's `default_icon`.
+/// best and is there ([`mcl_iconfile::addon::named`]), else its action's `default_icon`.
 pub fn extension_icon(root: &Root, px: u32) -> Option<PathBuf> {
     let dir = root.dir();
     let dir = if dir.join("manifest.json").is_file() {
@@ -869,105 +988,29 @@ pub fn extension_icon(root: &Root, px: u32) -> Option<PathBuf> {
             .max_by_key(|p| version_key(&p.file_name().unwrap_or_default().to_string_lossy()))?
     };
     let text = root.manifest(&dir.join("manifest.json"))?;
-    let m: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let sized = |v: &serde_json::Value| -> Vec<(u32, String)> {
-        match v {
-            serde_json::Value::Object(o) => o
-                .iter()
-                .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.to_string())))
-                .collect(),
-            serde_json::Value::String(s) => vec![(0, s.clone())],
-            _ => Vec::new(),
-        }
-    };
-    let mut icons = sized(&m["icons"]);
-    if icons.is_empty() {
-        for action in ["action", "browser_action", "page_action"] {
-            icons = sized(&m[action]["default_icon"]);
-            if !icons.is_empty() {
-                break;
-            }
-        }
-    }
-    let pick = icons
+    mcl_iconfile::addon::named(&text, px)
         .iter()
-        .filter(|(s, _)| *s >= px)
-        .min_by_key(|(s, _)| *s)
-        .or_else(|| icons.iter().max_by_key(|(s, _)| *s))?;
-    let file = inside(&dir, &pick.1)?;
-    root.open(&file, MAX_IMAGE_FILE).map(|_| file)
+        .filter_map(|name| inside(&dir, name))
+        .find(|file| root.open(file, MAX_IMAGE_FILE).is_some())
+}
+
+/// A Firefox extension's icon for `px` pixels, out of its package.
+fn package_icon(profile: &Path, id: &str, px: u32) -> Option<Pixels> {
+    if !is_local(profile, &Live) || !is_extension_id(id) {
+        return None;
+    }
+    // Checked as an extension's folder is ([`extension_root`]).
+    let root = Root::new(&profile.join("extensions"))?;
+    let mut file = root.open(&package_file(profile, id), MAX_PACKAGE)?;
+    mcl_iconfile::addon::icon(&mut file, px).ok()
 }
 
 // ---- Pixels: decoded, fitted to the size asked. ----
 
-fn image_reader(bytes: &[u8]) -> Option<image::ImageReader<std::io::Cursor<&[u8]>>> {
-    image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()
-}
-
-/// The image's size, from its header alone; none for one with too many pixels to read.
-fn small_enough(bytes: &[u8]) -> Option<(u32, u32)> {
-    let (w, h) = image_reader(bytes)?.into_dimensions().ok()?;
-    let fits = |side: u32| (1..=MAX_SIDE).contains(&side);
-    (fits(w) && fits(h)).then_some((w, h))
-}
-
-/// A PNG file's pixels, read from under `root`: only a file of at most [`MAX_IMAGE_FILE`] bytes
-/// and [`MAX_SIDE`] pixels a side, its size read from its header before anything is decoded, and
-/// the decoder held to that size too.
+/// A PNG file's pixels, read from under `root`: only a file of at most [`MAX_IMAGE_FILE`] bytes,
+/// its size read from its header before anything is decoded.
 fn png_file(root: &Root, path: &Path) -> Option<Pixels> {
-    let bytes = root.read(path, MAX_IMAGE_FILE)?;
-    small_enough(&bytes)?;
-    let mut r = image_reader(&bytes)?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_SIDE);
-    limits.max_image_height = Some(MAX_SIDE);
-    limits.max_alloc = Some(u64::from(MAX_SIDE) * u64::from(MAX_SIDE) * 16);
-    r.limits(limits);
-    let im = r.decode().ok()?.into_rgba8();
-    Some(Pixels {
-        w: im.width(),
-        h: im.height(),
-        rgba: im.into_raw(),
-    })
-}
-
-/// `p` at exactly `px` x `px`: as it is when it already is, else scaled to fit (Lanczos on
-/// premultiplied alpha, so edges don't darken), its shape kept, centred on transparency.
-pub fn fit(p: Pixels, px: u32) -> Pixels {
-    if p.w == px && p.h == px {
-        return p;
-    }
-    let pre: ImageBuffer<Rgba<f32>, Vec<f32>> = ImageBuffer::from_fn(p.w, p.h, |x, y| {
-        let i = ((y * p.w + x) * 4) as usize;
-        let [r, g, b, a] = [0, 1, 2, 3].map(|c| p.rgba[i + c] as f32 / 255.0);
-        Rgba([r * a, g * a, b * a, a])
-    });
-    let scale = px as f32 / p.w.max(p.h) as f32;
-    let (w, h) = (
-        ((p.w as f32 * scale).round() as u32).clamp(1, px),
-        ((p.h as f32 * scale).round() as u32).clamp(1, px),
-    );
-    let small = imageops::resize(&pre, w, h, imageops::FilterType::Lanczos3);
-    let (ox, oy) = ((px - w) / 2, (px - h) / 2);
-    let mut rgba = vec![0u8; (px * px * 4) as usize];
-    for y in 0..h {
-        for x in 0..w {
-            let [r, g, b, a] = small.get_pixel(x, y).0;
-            let a = a.clamp(0.0, 1.0);
-            let i = (((y + oy) * px + x + ox) * 4) as usize;
-            let c = |v: f32| {
-                if a > 0.0 {
-                    (v / a * 255.0).round().clamp(0.0, 255.0) as u8
-                } else {
-                    0
-                }
-            };
-            rgba[i..i + 4].copy_from_slice(&[c(r), c(g), c(b), (a * 255.0).round() as u8]);
-        }
-    }
-    Pixels { w: px, h: px, rgba }
+    mcl_iconfile::png(&root.read(path, MAX_IMAGE_FILE)?)
 }
 
 /// One source's icon at `px` x `px` physical pixels, read from the system; None when it has
@@ -984,9 +1027,10 @@ pub fn load(source: &Source, px: u32) -> Option<Pixels> {
             .and_then(|f| Root::new(&f))
             .and_then(|r| png_file(&r, &package_logo(&r, px)?)),
         Source::Package(_) => None,
-        Source::Extension { profile, id } => {
-            extension_root(profile, id).and_then(|r| png_file(&r, &extension_icon(&r, px)?))
-        }
+        Source::Extension { profile, id } => extension_root(profile, id)
+            .and_then(|r| png_file(&r, &extension_icon(&r, px)?))
+            .or_else(|| package_icon(profile, id, px)),
+        Source::FileType(t) if !is_file_type(t) => None,
         Source::File { path, .. } if !local(path) => None,
         Source::Shell(path) if !local(path) || !has_type(path, &SHELL_FILES) => None,
         _ => system_icon(source, px),
@@ -1023,10 +1067,18 @@ fn system_icon(source: &Source, px: u32) -> Option<Pixels> {
     // A location the shell or a device class names is read only when it is local too.
     let located = |loc: Option<(PathBuf, i32)>| {
         loc.filter(|(f, _)| is_local(f, &Live))
-            .and_then(|(f, i)| w::from_file(&f, i, px))
+            .and_then(|(f, i)| file_icon(&f, i, px))
     };
     match source {
-        Source::File { path, index } => w::from_file(path, *index, px),
+        // A program's entry may name an icon the program no longer has: its first one then.
+        Source::File { path, index } => file_icon(path, *index, px).or_else(|| {
+            let another = *index != 0 && has_type(path, &["exe"]);
+            another.then(|| file_icon(path, 0, px)).flatten()
+        }),
+        Source::FileType(t) => {
+            let env = |n: &str| std::env::var(n).ok();
+            located(w::type_icon(t).and_then(|l| parse_icon_location(&l, &env)))
+        }
         Source::Shell(path) => w::shell_image(path, px)
             .or_else(|| located(w::shell_icon_location(path)))
             .or_else(|| w::shell_large_icon(path)),
@@ -1042,6 +1094,76 @@ fn system_icon(source: &Source, px: u32) -> Option<Pixels> {
     }
 }
 
+/// Icon `index` of `file`, from the stored size that shows best at `px` ([`mcl_iconfile::icon`]).
+/// Windows' own reader takes the nearest size instead, which it makes larger or smaller roughly:
+/// it is asked only for what ours doesn't know, a 16-bit icon library, or a file of Windows' own.
+#[cfg(windows)]
+fn file_icon(file: &Path, index: i32, px: u32) -> Option<Pixels> {
+    use crate::win32::icon as w;
+    use mcl_iconfile::NoIcon;
+    let read = |f: &Path| {
+        let mut open = w::open_here(f).ok_or(NoIcon::Broken)?;
+        mcl_iconfile::icon(&mut open, index, px)
+    };
+    let why = match read(file) {
+        Ok(p) => return Some(p),
+        Err(why) => why,
+    };
+    let root = PathBuf::from(std::env::var_os("SystemRoot")?);
+    let of_windows = under(file, &root);
+    // Windows 10 and 11 keep their libraries' icons in files of their own.
+    if of_windows
+        && why == NoIcon::NotThere
+        && let Some(name) = file.file_name()
+    {
+        let mut kept = name.to_os_string();
+        kept.push(".mun");
+        if let Ok(p) = read(&root.join("SystemResources").join(kept)) {
+            return Some(p);
+        }
+    }
+    (of_windows || why == NoIcon::OtherKind)
+        .then(|| w::from_file(file, index, px))
+        .flatten()
+}
+
+/// Whether `file` is written as a path under `folder`, in any case. Only to choose who reads it: it
+/// decides nothing about what may be opened.
+#[cfg(windows)]
+fn under(file: &Path, folder: &Path) -> bool {
+    let parts = |p: &Path| -> Vec<String> {
+        let text = |c: std::path::Component| c.as_os_str().to_string_lossy().to_lowercase();
+        p.components().map(text).collect()
+    };
+    parts(file).starts_with(&parts(folder))
+}
+
+/// What tells that a source changed since it was read: its file's time and length, or its package's
+/// place. 0 for what can't change, and for what isn't there.
+fn stamp(source: &Source) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let of = |p: &Path| {
+        let md = std::fs::metadata(p).ok()?;
+        Some((p.to_path_buf(), md.modified().ok(), md.len()))
+    };
+    let seen = match source {
+        Source::File { path, .. } => of(path),
+        Source::Package(name) if is_package_name(name) => package_folder(name)
+            .filter(|f| is_local(f, &Live))
+            .and_then(|f| of(&f.join("AppxManifest.xml"))),
+        // A new version is a new folder in the extension's own.
+        Source::Extension { profile, id } => {
+            of(&profile.join("Extensions").join(id)).or_else(|| of(&package_file(profile, id)))
+        }
+        _ => None,
+    };
+    seen.map_or(0, |seen| {
+        let mut h = DefaultHasher::new();
+        seen.hash(&mut h);
+        h.finish().max(1)
+    })
+}
+
 /// A device class's icon: its IconPath entries at the size asked, else SetupAPI's.
 #[cfg(windows)]
 fn class_icon(class: u128, px: u32) -> Option<Pixels> {
@@ -1051,7 +1173,7 @@ fn class_icon(class: u128, px: u32) -> Option<Pixels> {
         .iter()
         .filter_map(|p| parse_icon_location(p, &env))
         .filter(|(f, _)| is_local(f, &Live))
-        .find_map(|(f, i)| w::from_file(&f, i, px))
+        .find_map(|(f, i)| file_icon(&f, i, px))
         .or_else(|| w::device_class_icon(class))
 }
 
@@ -1118,15 +1240,22 @@ struct Entry {
     /// When it was last asked for (the clock below), for dropping the oldest first.
     used: u64,
     bytes: usize,
+    /// Its file changed since: it is read again when next asked for, and shown as it was until then.
+    changed: bool,
 }
 
 /// An item's sources, once its `Known` is resolved on the loader's thread.
 struct Chain {
     sources: Option<Arc<Vec<Source>>>,
+    /// Each source's [`stamp`] when it was resolved.
+    stamps: Vec<u64>,
     used: u64,
+    /// When it was resolved, or last asked for again.
+    at: Instant,
 }
 
 /// The loader thread's work: an item to resolve, or one icon to read.
+#[derive(Clone)]
 enum Job {
     /// Boxed: a `Known` is several times the size of a `Key`.
     Resolve(Box<Known>),
@@ -1141,6 +1270,12 @@ struct State {
     bytes: usize,
     clock: u64,
     worker: bool,
+    /// The job the thread is at, and since when.
+    busy: Option<(Job, Instant)>,
+    /// The number of the thread at work: one that was given up has an older one.
+    thread: u64,
+    /// Threads given up that haven't come back.
+    stuck: u32,
     /// Reads and resolves done, for the tests.
     loads: u64,
     resolves: u64,
@@ -1172,6 +1307,18 @@ pub struct Loader {
 
 /// 32 MiB: about 500 icons at 128 px (64 px at 200 %), thousands at list sizes.
 pub const BUDGET: usize = 32 << 20;
+
+/// How long one read may take. A drive that is failing, or a program of the shell's that hangs, would
+/// else keep every other icon away: the read counts as having no icon, and a new thread goes on.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// The most threads given up at one time. Then nothing more is read, and what isn't there yet shows
+/// our own icons, until one of them comes back.
+const MOST_STUCK: u32 = 4;
+
+/// How old what is known of an item may be, while a list shows it, before its files are looked at
+/// again: a program that was updated, installed or removed meanwhile.
+const RECHECK: Duration = Duration::from_secs(30);
 
 /// How often a list with an icon still being read is drawn again: the thread never wakes the
 /// window itself (holding the window would keep both alive).
@@ -1250,42 +1397,82 @@ impl Loader {
         let weak = Arc::downgrade(&self.shared);
         let (load, resolve) = (self.load, self.resolve);
         let (budget, max_entries) = (self.budget, self.max_entries);
-        let work = Box::new(move || work(weak, load, resolve, budget, max_entries));
+        let number = self.lock().thread;
+        let work = Box::new(move || work(weak, number, load, resolve, budget, max_entries));
         if let Err(e) = (self.spawn)(work) {
             // No thread: nothing will be read. Every item shows its bundled icon instead of
             // waiting forever; the next ask tries to start the thread again.
             tracing::error!("the icon loader's thread didn't start ({e}): lists show our icons");
             let mut s = self.lock();
             s.worker = false;
-            s.queue.clear();
-            for e in s.entries.values_mut() {
-                if matches!(e.slot, Slot::Loading) {
-                    e.slot = Slot::Missing;
-                }
-            }
-            for (k, c) in s.chains.iter_mut() {
-                if c.sources.is_none() {
-                    c.sources = Some(Arc::new(vec![Source::Bundled(k.kind)]));
-                }
-            }
+            s.without_reading();
         }
+    }
+
+    /// Goes on without the read the thread is at, when it takes longer than `patience`: called as
+    /// the window asks for icons, so it needs no thread that watches.
+    fn check(&self, patience: Duration) {
+        let mut s = self.lock();
+        if s.busy
+            .as_ref()
+            .is_none_or(|(_, at)| at.elapsed() < patience)
+        {
+            return;
+        }
+        let Some((job, _)) = s.busy.take() else {
+            return;
+        };
+        let what = match &job {
+            Job::Resolve(_) => "an item's files".to_string(),
+            Job::Load(key) => kind_of(&key.source),
+        };
+        tracing::warn!("the icon loader gave up a read that didn't end ({what})");
+        s.give_up(&job);
+        s.thread += 1;
+        s.stuck += 1;
+        if s.stuck >= MOST_STUCK {
+            tracing::error!("{} icon reads didn't end: lists show our icons", s.stuck);
+            s.worker = false;
+            s.without_reading();
+            return;
+        }
+        drop(s);
+        self.start();
     }
 
     /// The sources of item `k` once resolved; the first ask queues it for the loader's thread
     /// (it reads files and the registry, which the window's thread never does).
     pub fn sources(&self, k: &Known) -> Option<Arc<Vec<Source>>> {
+        self.check(PATIENCE);
+        self.sources_known_for(k, RECHECK)
+    }
+
+    /// [`Loader::sources`], resolved again when older than `recheck`; until that is done, as they
+    /// were.
+    fn sources_known_for(&self, k: &Known, recheck: Duration) -> Option<Arc<Vec<Source>>> {
         let mut s = self.lock();
         s.clock += 1;
         let now = s.clock;
+        let reads = s.stuck < MOST_STUCK;
         if let Some(c) = s.chains.get_mut(k) {
             c.used = now;
-            return c.sources.clone();
+            let sources = c.sources.clone();
+            if reads && sources.is_some() && c.at.elapsed() >= recheck {
+                c.at = Instant::now();
+                self.enqueue(s, Job::Resolve(Box::new(k.clone())));
+            }
+            return sources;
+        }
+        if !reads {
+            return Some(Arc::new(vec![Source::Bundled(k.kind)]));
         }
         s.chains.insert(
             k.clone(),
             Chain {
                 sources: None,
+                stamps: Vec::new(),
                 used: now,
+                at: Instant::now(),
             },
         );
         self.enqueue(s, Job::Resolve(Box::new(k.clone())));
@@ -1294,16 +1481,25 @@ impl Loader {
 
     /// Where `key` is; a key not asked for yet is queued for the loader's thread.
     pub fn status(&self, key: &Key) -> Status {
+        self.check(PATIENCE);
         let mut s = self.lock();
         s.clock += 1;
         let now = s.clock;
+        let reads = s.stuck < MOST_STUCK;
         if let Some(e) = s.entries.get_mut(key) {
             e.used = now;
-            return match e.slot {
+            let status = match e.slot {
                 Slot::Loading => Status::Loading,
                 Slot::Missing => Status::Missing,
                 Slot::Ready { .. } => Status::Ready,
             };
+            if reads && std::mem::take(&mut e.changed) {
+                self.enqueue(s, Job::Load(key.clone()));
+            }
+            return status;
+        }
+        if !reads {
+            return Status::Missing;
         }
         s.entries.insert(
             key.clone(),
@@ -1311,6 +1507,7 @@ impl Loader {
                 slot: Slot::Loading,
                 used: now,
                 bytes: 0,
+                changed: false,
             },
         );
         self.enqueue(s, Job::Load(key.clone()));
@@ -1352,7 +1549,9 @@ impl Loader {
             {
                 let s = self.lock();
                 let busy = s.entries.values().any(|e| matches!(e.slot, Slot::Loading))
-                    || s.chains.values().any(|c| c.sources.is_none());
+                    || s.chains.values().any(|c| c.sources.is_none())
+                    || !s.queue.is_empty()
+                    || s.busy.is_some();
                 if !busy {
                     return true;
                 }
@@ -1384,10 +1583,53 @@ impl Loader {
     }
 }
 
-/// The loader's thread: does queued jobs one at a time, outside the lock; ends once the loader
-/// is gone (it holds only a weak reference, so it never keeps the loader alive).
+impl State {
+    /// `job` ended without an answer: an icon not read yet is missing, an item not resolved yet
+    /// shows ours. What was read before stays.
+    fn give_up(&mut self, job: &Job) {
+        match job {
+            Job::Resolve(k) => {
+                if let Some(c) = self.chains.get_mut(&**k)
+                    && c.sources.is_none()
+                {
+                    c.sources = Some(Arc::new(vec![Source::Bundled(k.kind)]));
+                }
+            }
+            Job::Load(key) => {
+                if let Some(e) = self.entries.get_mut(key)
+                    && matches!(e.slot, Slot::Loading)
+                {
+                    e.slot = Slot::Missing;
+                }
+            }
+        }
+    }
+
+    /// Nothing is read for now: every job waiting ends without an answer.
+    fn without_reading(&mut self) {
+        for job in std::mem::take(&mut self.queue) {
+            self.give_up(&job);
+        }
+    }
+
+    /// Takes thread `number`'s answer, unless it was given up meanwhile: then a newer thread is at
+    /// work, and this one ends.
+    fn back(&mut self, number: u64) -> bool {
+        if self.thread == number {
+            self.busy = None;
+            return true;
+        }
+        self.stuck = self.stuck.saturating_sub(1);
+        false
+    }
+}
+
+/// The loader's thread, number `number`: does queued jobs one at a time, outside the lock; ends once
+/// the loader is gone (it holds only a weak reference, so it never keeps the loader alive), or once
+/// it was given up ([`Loader::check`]).
 fn work(
     shared: Weak<Shared>,
+    number: u64,
     load: fn(&Source, u32) -> Option<Pixels>,
     resolve: fn(&Known) -> Vec<Source>,
     budget: usize,
@@ -1407,7 +1649,10 @@ fn work(
             };
             let mut s = sh.state.lock().unwrap_or_else(|e| e.into_inner());
             match s.queue.pop_front() {
-                Some(j) => j,
+                Some(j) => {
+                    s.busy = Some((j.clone(), Instant::now()));
+                    j
+                }
                 None => {
                     let (s, _) = sh
                         .wake
@@ -1426,13 +1671,32 @@ fn work(
                     tracing::error!("resolving an item's icon panicked: our own icon is shown");
                     vec![Source::Bundled(k.kind)]
                 });
+                let stamps: Vec<u64> = got.iter().map(stamp).collect();
                 let Some(sh) = shared.upgrade() else {
                     return;
                 };
                 let mut s = sh.state.lock().unwrap_or_else(|e| e.into_inner());
+                if !s.back(number) {
+                    return;
+                }
                 s.resolves += 1;
+                let mut changed = Vec::new();
                 if let Some(c) = s.chains.get_mut(&*k) {
+                    let before = c.sources.iter().flat_map(|b| b.iter()).zip(&c.stamps);
+                    let before: HashMap<&Source, &u64> = before.collect();
+                    changed.extend(got.iter().zip(&stamps).filter_map(|(source, now)| {
+                        let was = before.get(source)?;
+                        (*was != now).then(|| source.clone())
+                    }));
+                    c.stamps = stamps;
                     c.sources = Some(Arc::new(got));
+                    c.at = Instant::now();
+                }
+                if !changed.is_empty() {
+                    let entries = s.entries.iter_mut();
+                    for (_, e) in entries.filter(|(key, _)| changed.contains(&key.source)) {
+                        e.changed = true;
+                    }
                 }
                 evict(&mut s, budget, max_entries, None);
             }
@@ -1450,6 +1714,9 @@ fn work(
                     return;
                 };
                 let mut s = sh.state.lock().unwrap_or_else(|e| e.into_inner());
+                if !s.back(number) {
+                    return;
+                }
                 s.loads += 1;
                 let bytes = got.as_ref().map_or(0, |p| p.rgba.len());
                 if let Some(e) = s.entries.get_mut(&key) {
@@ -1460,8 +1727,8 @@ fn work(
                         },
                         None => Slot::Missing,
                     };
-                    e.bytes = bytes;
-                    s.bytes += bytes;
+                    let before = std::mem::replace(&mut e.bytes, bytes);
+                    s.bytes = s.bytes - before + bytes;
                 }
                 evict(&mut s, budget, max_entries, Some(&key));
             }
@@ -1568,6 +1835,7 @@ fn kind_of(s: &Source) -> String {
         Source::Device(_) => "device".into(),
         Source::Package(_) => "package logo".into(),
         Source::Extension { .. } => "extension icon".into(),
+        Source::FileType(_) => "file type".into(),
         Source::Bundled(k) => format!("bundled {k:?}"),
     }
 }
