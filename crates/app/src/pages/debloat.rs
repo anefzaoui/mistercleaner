@@ -46,6 +46,12 @@ impl Default for State {
 const FIRST_APP: usize = 100;
 
 impl State {
+    /// For the window's tests: the made-up apps.
+    #[cfg(test)]
+    pub fn made_up() -> State {
+        State::from(Facts::from(demo::made_up()))
+    }
+
     fn from(facts: Facts) -> State {
         State {
             facts,
