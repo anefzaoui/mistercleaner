@@ -1,15 +1,16 @@
 //! No tweak makes a PC less safe, in any data file. The reader refuses the best known values that
-//! turn a protection off; this goes further, both ways:
+//! turn a protection off; this goes further:
 //!
 //! - what a tweak sets when it is switched on must be one of the values below that are known to be
-//!   safe, also in an entry of the kind `protection`, which the reader lets set anything;
-//! - a value in a protection's keys that isn't below yet is refused until somebody has looked at it.
+//!   safe, also outside a protection's own keys;
+//! - a value in a protection's keys that isn't below yet is refused until somebody has looked at it;
+//! - a protection says what a value that isn't there means, and nothing that is safe counts as off.
 //!
-//! What a tweak has when it is off is Windows' own default, so it is not judged here.
+//! What an ordinary tweak has when it is off is Windows' own default, so it is not judged here.
 
 use mcl_changes::{RegValue, StartType};
 use mcl_tweaks::guarded::{Guard, look};
-use mcl_tweaks::{Catalog, FILES, Set, Tweak, What, read};
+use mcl_tweaks::{Catalog, FILES, Kind, Set, Step, Tweak, What, read};
 
 /// A value, the keys it is meant in (the end of the path; empty: any) and what may be set there.
 struct Safe {
@@ -170,6 +171,16 @@ fn is(set: &Set, on: On) -> bool {
     }
 }
 
+/// What is safe in a step. Up to Windows 8, a password stays in memory while this value isn't there.
+fn safe_in(t: &Tweak, step: &Step, name: &str, rule: &Safe) -> &'static [On] {
+    let first = t.windows.iter().map(|w| w.from).min().unwrap_or(0);
+    if name == "uselogoncredential" && step.from.unwrap_or(first).max(first) < 9600 {
+        &[Is(0)]
+    } else {
+        rule.on
+    }
+}
+
 /// What would make a PC less safe in these tweaks, one line for each.
 fn weaker(tweaks: &[Tweak]) -> Vec<String> {
     let mut out = Vec::new();
@@ -178,7 +189,12 @@ fn weaker(tweaks: &[Tweak]) -> Vec<String> {
             let what = &step.what;
             match what {
                 What::Value {
-                    place, on, also_on, ..
+                    place,
+                    on,
+                    off,
+                    also_on,
+                    also_off,
+                    ..
                 } => {
                     let key = place.key.path.to_lowercase();
                     let name = place.name.to_lowercase();
@@ -186,12 +202,30 @@ fn weaker(tweaks: &[Tweak]) -> Vec<String> {
                         .iter()
                         .find(|s| key.ends_with(s.key) && (s.name == name || s.name == "*"));
                     match rule {
-                        Some(rule) => out.extend(
-                            std::iter::once(on)
-                                .chain(also_on)
-                                .filter(|set| !rule.on.iter().any(|ok| is(set, *ok)))
-                                .map(|set| format!("{}: {place} = {set} is less safe", t.id)),
-                        ),
+                        Some(rule) => {
+                            let safe = safe_in(t, step, &name, rule);
+                            let is_safe = |set: &Set| safe.iter().any(|ok| is(set, *ok));
+                            let (ons, offs) = (
+                                std::iter::once(on).chain(also_on),
+                                std::iter::once(off).chain(also_off),
+                            );
+                            out.extend(
+                                ons.clone()
+                                    .filter(|set| !is_safe(set))
+                                    .map(|set| format!("{}: {place} = {set} is less safe", t.id)),
+                            );
+                            if t.kind == Kind::Protection {
+                                out.extend(offs.clone().filter(|set| is_safe(set)).map(|set| {
+                                    format!("{}: {place} = {set} is safe, not off", t.id)
+                                }));
+                                if !ons.chain(offs).any(|set| is(set, Gone)) {
+                                    out.push(format!(
+                                        "{}: {place} doesn't say what \"not there\" means",
+                                        t.id
+                                    ));
+                                }
+                            }
+                        }
                         None if look(what) != Guard::No => out.push(format!(
                             "{}: {place} is a protection's: look at it, then add it to VALUES",
                             t.id
@@ -230,8 +264,9 @@ fn no_data_file_makes_a_pc_less_safe() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// An entry of the kind `kind` with one step, as the reader takes it.
-fn entry(kind: &str, step: &str) -> Vec<Tweak> {
+/// What the reader or, if it takes it, the check here says of an entry of the kind `kind` with one
+/// step.
+fn said(kind: &str, step: &str) -> Vec<String> {
     let text = format!(
         r#"
 area = "security"
@@ -248,15 +283,20 @@ kind = "{kind}"
 level = "careful"
 after = "restart"
 admin = true
-windows = [{{ from = 10240, proof = "https://learn.microsoft.com/example" }}]
+windows = [{{ from = 7601, proof = "https://learn.microsoft.com/example" }}]
 source = [{{ url = "https://learn.microsoft.com/example", licence = "facts" }}]
 
 {step}
 "#
     );
     match read(&[("security", &text)]) {
-        Ok(catalog) => catalog.tweaks,
-        Err(p) => panic!("{step}\n{p:#?}"),
+        Ok(catalog) => weaker(&catalog.tweaks),
+        // The reader knows some of them too. Another mistake in a made-up entry isn't what is tried.
+        Err(p) => {
+            let said: Vec<String> = p.iter().map(ToString::to_string).collect();
+            assert!(said.iter().all(|s| s.contains("protection")), "{said:#?}");
+            said
+        }
     }
 }
 
@@ -284,7 +324,7 @@ fn a_weaker_value_is_seen() {
     let guard = r"HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard";
     let defender = format!(r"{policies}\Windows Defender");
     let update = format!(r"{policies}\Windows\WindowsUpdate");
-    // Protections the wrong way round: the reader has no rule about their "on".
+    // Protections the wrong way round.
     for step in [
         value(system, "EnableLUA", "0", "1"),
         value(system, "ConsentPromptBehaviorAdmin", "0", "5"),
@@ -321,8 +361,8 @@ fn a_weaker_value_is_seen() {
         "[[tweak.service]]\nname = \"wuauserv\"\non = \"disabled\"\noff = \"manual\"".to_owned(),
         "[[tweak.task]]\npath = '\\Microsoft\\Windows\\UpdateOrchestrator\\Schedule Scan'\non = \"disabled\"\noff = \"enabled\"".to_owned(),
     ] {
-        let wrong = weaker(&entry("protection", &step));
-        assert_eq!(wrong.len(), 1, "{step}\n{wrong:?}");
+        let wrong = said("protection", &step);
+        assert!(!wrong.is_empty(), "{step}");
     }
     // Plain tweaks the reader takes with a warning or without one.
     for step in [
@@ -355,8 +395,8 @@ fn a_weaker_value_is_seen() {
             GONE,
         ),
     ] {
-        let wrong = weaker(&entry("confirm", &step));
-        assert_eq!(wrong.len(), 1, "{step}\n{wrong:?}");
+        let wrong = said("confirm", &step);
+        assert!(!wrong.is_empty(), "{step}");
     }
 }
 
@@ -372,5 +412,30 @@ fn a_weaker_value_among_the_others_is_seen() {
             GONE,
         )
     );
-    assert_eq!(weaker(&entry("protection", &step)).len(), 1);
+    assert!(!said("protection", &step).is_empty());
+}
+
+/// What a value that isn't there means is said, and rightly for the Windows it is about.
+#[test]
+fn a_protection_says_what_not_there_means() {
+    let system = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
+    let wdigest = r"HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest";
+    let name = "UseLogonCredential";
+    let silent = said("protection", &value(system, "EnableLUA", "1", "0"));
+    assert_eq!(silent.len(), 1, "{silent:?}");
+    assert!(said("protection", &value(system, "EnableLUA", "1", GONE)).is_empty());
+    // From Windows 8.1 on it is safe while the value isn't there, on Windows 7 it is not.
+    let old = "from = 7601\nto = 7601";
+    let both = |step: String| {
+        let text = value(wdigest, name, GONE, "1") + "\nalso-on = [0]\nfrom = 10240\n\n" + &step;
+        said("protection", &text)
+    };
+    let on_7 = |on, off| format!("{}\n{old}", value(wdigest, name, on, off));
+    assert!(
+        both(on_7("0", GONE)).is_empty(),
+        "{:?}",
+        both(on_7("0", GONE))
+    );
+    assert_eq!(both(on_7("0", "1")).len(), 1);
+    assert_eq!(both(on_7(GONE, "1") + "\nalso-on = [0]").len(), 1);
 }
