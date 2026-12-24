@@ -819,3 +819,59 @@ kind = "dword"
 on = 1
 off = 0
 policy = true
+
+[[tweak]]
+id = "firewall-on"
+name = "No policy turns the firewall off"
+does = "A policy that switches the Windows firewall off, for any kind of network, is taken away."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["firewall", "defender firewall"]
+kind = "protection"
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 10240, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpfas/2100c552-7f37-4a7f-9fa0-2a864ab87212" },
+    { from = 10240, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpfas/2100c552-7f37-4a7f-9fa0-2a864ab87212", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\DomainProfile'
+name = "EnableFirewall"
+kind = "dword"
+on = "not there"
+off = 0
+also-on = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PrivateProfile'
+name = "EnableFirewall"
+kind = "dword"
+on = "not there"
+off = 0
+also-on = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PublicProfile'
+name = "EnableFirewall"
+kind = "dword"
+on = "not there"
+off = 0
+also-on = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\StandardProfile'
+name = "EnableFirewall"
+kind = "dword"
+on = "not there"
+off = 0
+also-on = [1]
+policy = true
