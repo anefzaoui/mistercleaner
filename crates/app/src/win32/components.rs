@@ -19,13 +19,20 @@ use super::RegKeyHandle;
 
 /// How long the features are waited for: less than the page waits for both lists, so that the
 /// capabilities are shown when WMI doesn't answer.
-const FEATURES_LIMIT: Duration = Duration::from_secs(45);
+/// WMI's usual 15 seconds may be too few: Windows looks at each feature for this answer.
+pub const FEATURES_LIMIT: Duration = Duration::from_secs(45);
 
 const FEATURES: &str = "SELECT Name, Caption, InstallState FROM Win32_OptionalFeature";
 
 /// Where servicing keeps its packages: a key for each, with its `CurrentState`.
 const PACKAGES: &str =
     r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Packages";
+
+/// A key servicing makes while something it did waits for a restart.
+const RESTART: &str =
+    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending";
+
+const CURRENT: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
 
 /// Windows has thousands of packages. More than this isn't a list of them.
 const MOST_KEYS: usize = 200_000;
@@ -43,6 +50,9 @@ pub fn found() -> Found {
     };
     Found {
         build,
+        edition: super::reg_string(CURRENT, "EditionID"),
+        // Only a key that is there says yes; one that can't be read says nothing.
+        restart: open(View::Native, RESTART).is_ok(),
         features: features(),
         packages,
     }
@@ -52,10 +62,11 @@ pub fn found() -> Found {
 fn features() -> Result<Vec<Feature>, Why> {
     let started = Instant::now();
     let late = || started.elapsed() >= FEATURES_LIMIT;
-    let rows = super::wmi::query_whole(r"ROOT\CIMV2", FEATURES, &late).map_err(|e| {
-        tracing::warn!("Debloat: Windows gave no list of its features: {}", e.why());
-        why(e)
-    })?;
+    let rows = super::wmi::query_whole_for(r"ROOT\CIMV2", FEATURES, FEATURES_LIMIT, &late)
+        .map_err(|e| {
+            tracing::warn!("Debloat: Windows gave no list of its features: {}", e.why());
+            why(e)
+        })?;
     features_of(&rows)
 }
 

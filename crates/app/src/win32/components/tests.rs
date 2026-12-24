@@ -236,6 +236,7 @@ fn vm_the_real_lists() {
     let found = found();
     println!("READ\t{} ms", started.elapsed().as_millis());
     println!("BUILD\t{}", found.build);
+    println!("EDITION\t{:?}\t{}", found.edition, found.restart);
     match &found.features {
         Ok(all) => {
             for f in all {
