@@ -243,11 +243,47 @@ fn one_that_stays_is_left_after_thirty_seconds() {
     assert_eq!(yes(&mut pc), Ended::Stays);
     assert_eq!(pc.asked, [process(10)], "never asked again");
     assert_eq!(pc.waited, Duration::from_secs(30));
-    // Windows can't ask it: not waited for.
+}
+
+/// It is never said to have been asked: not waited for either.
+#[test]
+fn one_that_cant_be_asked_is_not_said_to_have_been() {
     let mut pc = made(vec![background(10)]);
     pc.can_ask = false;
-    assert_eq!(yes(&mut pc), Ended::Stays);
+    assert_eq!(yes(&mut pc), Ended::CantAsk);
     assert_eq!(pc.waited, Duration::ZERO);
+    let words = Ended::CantAsk.words().unwrap();
+    assert!(!words.contains("was asked"), "{words}");
+}
+
+/// Asked, and then nobody can tell: it isn't said to run still.
+#[test]
+fn what_cant_be_told_afterwards_is_said_so() {
+    for last in [None, Some(held(vec![program(40, r"C:\Tools\backup.exe")]))] {
+        let mut pc = made(vec![background(10)]);
+        pc.looks.push(last.clone());
+        assert_eq!(yes(&mut pc), Ended::Unclear, "{last:?}");
+        assert_eq!(pc.asked, [process(10)]);
+    }
+    let words = Ended::Unclear.words().unwrap();
+    assert!(!words.contains("still runs"), "{words}");
+}
+
+/// The three quiet seconds hold at the end of the thirty too.
+#[test]
+fn a_lock_file_free_at_the_last_look_is_still_watched() {
+    for first_free in LOOKS - SETTLED + 2..=LOOKS {
+        let mut looks = vec![background(10); first_free as usize];
+        // It stays free.
+        let mut pc = made([looks.clone(), vec![closed()]].concat());
+        assert_eq!(yes(&mut pc), Ended::Closed, "{first_free}");
+        assert_eq!(pc.at, (first_free + SETTLED) as usize);
+        // Edge comes back before the three seconds are over.
+        looks.extend(vec![closed(); SETTLED as usize - 1]);
+        looks.push(background(30));
+        let mut pc = made(looks);
+        assert_eq!(yes(&mut pc), Ended::CameBack, "{first_free}");
+    }
 }
 
 #[test]
@@ -309,6 +345,7 @@ fn the_words_say_what_ends_and_promise_nothing() {
         "sign you out",
         "never forces",
         "No setting",
+        "without a window",
     ] {
         assert!(all.contains(word), "{word}: {all}");
     }
@@ -317,6 +354,8 @@ fn the_words_say_what_ends_and_promise_nothing() {
     for ended in [
         Ended::WindowOpened,
         Ended::Stays,
+        Ended::CantAsk,
+        Ended::Unclear,
         Ended::CameBack,
         Ended::NotAsked,
         Ended::Stopped,
