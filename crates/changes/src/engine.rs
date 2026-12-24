@@ -427,7 +427,11 @@ impl PreviewItem {
             }
             Change::ServiceRun { service, run } => format!(
                 "Service {service}: {} now, until Windows starts again",
-                if *run { "start" } else { "stop" }
+                if *run {
+                    "start, with those it needs,"
+                } else {
+                    "stop"
+                }
             ),
             Change::Task { task, .. } => {
                 format!("Scheduled task {task}: {} → {}", self.old, self.new)
@@ -2088,8 +2092,10 @@ impl<S: System> Engine<S> {
                         after.push(self.skipped(pos, reason, left(Left::of(&e)), &mut report));
                     }
                     Err(e) => {
-                        // Did it change anything before failing?
-                        let partial = !matches!(self.seen(pos, &step), Ok(Seen::Old));
+                        // Did it change anything before failing? Windows may still do what it
+                        // hasn't answered.
+                        let partial = e.kind == ErrorKind::NoAnswer
+                            || !matches!(self.seen(pos, &step), Ok(Seen::Old));
                         tracing::warn!(batch, seq, error = %e.log_form(), partial, "change failed");
                         after.push(Record::Failed {
                             batch,
@@ -2681,12 +2687,11 @@ impl<S: System> Engine<S> {
         }
     }
 
-    /// Whether a service's start type is what a cut in the middle of the change, or of its undo,
-    /// leaves. Never anything newer.
-    fn half_set(&self, step: &Step) -> bool {
+    /// Whether a service's start type is what a cut in the middle of setting it to `to` leaves.
+    fn half_set(&self, step: &Step, to: &State) -> bool {
         matches!(step.change, Change::ServiceStart { .. })
             && read_state(&self.sys, &self.hives, &step.change)
-                .is_ok_and(|now| services::half_set(&step.change, &step.old, &step.new, &now))
+                .is_ok_and(|now| services::half_set(to, &now))
     }
 
     /// Whether the account still has the app `old` names, in any version: an update changes its
@@ -3086,7 +3091,12 @@ impl<S: System> Engine<S> {
                     }
                     // A start type set in part, by the change or by its undo: the next undo puts the
                     // rest back.
-                    (Ok(Seen::Neither(_)), _) if self.half_set(&step) => Found::Partial,
+                    (Ok(Seen::Neither(_)), Status::Pending) if self.half_set(&step, &step.new) => {
+                        Found::HalfSet
+                    }
+                    (Ok(Seen::Neither(_)), Status::Undoing) if self.half_set(&step, &step.old) => {
+                        Found::HalfSet
+                    }
                     // Undone only once it is on the disk, as in the undo itself: until then it
                     // stands, and an undo finds it as it was before and flushes again.
                     (Ok(Seen::Old), _) => match self.flush((batch, seq), false) {
@@ -3198,9 +3208,11 @@ impl<S: System> Engine<S> {
             .ok_or(UndoError::NoSuchChange)?;
         let force = match &view.status {
             Status::Done => options.force,
-            // A service or a task is as the change left it, half set, or someone else's by now.
+            // A service or a task is as the change left it, as a cut left it (a start found that, and
+            // it is still so), or someone else's by now.
             Status::Failed { partial: true } if told_only_on_disk(&view.step.change) => {
-                options.force || self.half_set(&view.step)
+                let cut = [&view.step.old, &view.step.new];
+                options.force || view.half_set && cut.iter().any(|to| self.half_set(&view.step, to))
             }
             Status::Failed { partial: true } => true,
             Status::Failed { partial: false } => return Err(UndoError::NothingToUndo),
