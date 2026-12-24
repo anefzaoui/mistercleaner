@@ -12,9 +12,10 @@
 //! and after [`SLOW`] also offers to go on without ([`waiting`]). That takes two steps: cancel
 //! ([`RunProgress::cancel`]), and once the batch has ended, run the same preview with
 //! [`RunProgress::without_restore_point`]. A point that was being made isn't cut; Mister Cleaner
-//! tries to remove it later.
+//! tries to remove it later. That can take minutes, and the second run doesn't wait for it: the page
+//! shows [`beside`] with that run and its result.
 //!
-//! **Refused.** Windows makes one a day; System Restore can be off, or have no room. [`Refused`] says
+//! **Refused.** Windows makes one a day (a setting, so the newest point's age is looked at); System Restore can be off, or have no room. [`Refused`] says
 //! which, [`Refused::next`] whether the person has to be asked, [`Question`] in what words. Not
 //! cleaning is chosen beforehand, and no answer is remembered. [`page_ask`] carries the question
 //! from the engine's thread to the page and the answer back.
@@ -26,7 +27,10 @@ use std::time::Duration;
 
 use mcl_changes::{Ask, CancelledPoint, ErrorKind, RestorePointRecord, RunStage, SysError};
 
-use crate::win32::changes::{RESTORE_POINT_NOT_LISTED, RESTORE_POINT_SKIPPED};
+use crate::win32::changes::{
+    RESTORE_POINT_NOT_LISTED, RESTORE_POINT_SKIPPED, newest_restore_point_age,
+    restore_point_may_exist,
+};
 
 /// Whether a clean gets a restore point: when it changes something of the computer's, `computers`
 /// files and registry entries. How many are the person's own makes no difference.
@@ -70,7 +74,8 @@ pub fn waiting(stage: RunStage, elapsed: Duration) -> Option<Waiting> {
         line,
         time: format!("{} so far.", time(elapsed)),
         slow: slow.then_some(
-            "Windows needs long for it, as it does on a slow disk. Nothing has been cleaned yet.",
+            "Windows needs long for it, as it does on a slow disk. Nothing has been cleaned yet. If \
+             you clean without it, Windows may still finish it meanwhile.",
         ),
         go_on: slow,
     })
@@ -86,11 +91,16 @@ fn time(t: Duration) -> String {
     }
 }
 
-/// Why Windows made no restore point.
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Why there is no restore point to count on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Refused {
     /// It made one in the last 24 hours, and makes no second one (Windows 8 and later).
     OneADay,
+    /// It made none, as its newest is recent enough for this PC's setting, but that one is older
+    /// than 24 hours, or its age can't be read.
+    Older,
     /// System Restore is switched off.
     Off,
     /// System Restore stands still, as the disk is nearly full.
@@ -103,6 +113,8 @@ pub enum Refused {
     Busy,
     /// Windows numbered one that didn't come into its list in time: it may still come.
     NotListed,
+    /// Windows was asked, and whether it made one can't be told.
+    NotKnown,
     /// Any other error.
     Failed,
 }
@@ -118,19 +130,29 @@ pub enum Next {
 
 impl Refused {
     /// By the engine's kinds, Windows' own codes (`STATEMGRSTATUS`) and the texts `win32/changes.rs`
-    /// has for what comes without a code.
-    pub fn of(error: &SysError) -> Refused {
+    /// has for what comes without a code. `newest`: how long ago the newest point in Windows' list
+    /// was made; only asked when Windows skipped this one.
+    pub fn of(error: &SysError, newest: impl FnOnce() -> Option<Duration>) -> Refused {
         // winerror.h.
         const ERROR_BAD_ENVIRONMENT: i64 = 10;
         const ERROR_DISK_FULL: i64 = 112;
         const ERROR_TIMEOUT: i64 = 1460;
+        // First: a code that came with it says why the list or the end failed, not that there is
+        // no point.
+        if restore_point_may_exist(error) {
+            return Refused::NotKnown;
+        }
         match (error.kind, error.code) {
             (ErrorKind::Disabled, _) => Refused::Off,
-            (ErrorKind::Unsupported, _) => Refused::NotThere,
+            // With a code it is Windows' answer (ERROR_NOT_SUPPORTED), from a System Restore.
+            (ErrorKind::Unsupported, None) => Refused::NotThere,
             (ErrorKind::InUse, _) | (_, Some(ERROR_TIMEOUT)) => Refused::Busy,
             (_, Some(ERROR_DISK_FULL)) => Refused::NoRoom,
             (_, Some(ERROR_BAD_ENVIRONMENT)) => Refused::SafeMode,
-            _ if error.detail == RESTORE_POINT_SKIPPED => Refused::OneADay,
+            _ if error.detail == RESTORE_POINT_SKIPPED => match newest() {
+                Some(age) if age < DAY => Refused::OneADay,
+                _ => Refused::Older,
+            },
             _ if error.detail.starts_with(RESTORE_POINT_NOT_LISTED) => Refused::NotListed,
             _ => Refused::Failed,
         }
@@ -151,6 +173,9 @@ impl Refused {
             Refused::OneADay => {
                 "Windows made no new restore point, as it already has one from the last 24 hours."
             }
+            Refused::Older => {
+                "Windows made no new restore point. The newest it has may be more than a day old."
+            }
             Refused::Off => "System Restore is switched off on this PC.",
             Refused::NoRoom => "The disk is too full for a restore point.",
             Refused::SafeMode => "Windows makes no restore points in safe mode.",
@@ -159,6 +184,7 @@ impl Refused {
             Refused::NotListed => {
                 "Windows didn't finish the restore point in time. It may still appear later."
             }
+            Refused::NotKnown => "It isn't known whether Windows made the restore point.",
             Refused::Failed => "Windows couldn't make a restore point.",
         }
     }
@@ -172,8 +198,10 @@ impl Refused {
             ),
             Refused::NoRoom => Some("With more free room on the disk Windows makes them again."),
             Refused::SafeMode => Some("Start Windows normally to have one."),
-            Refused::Busy | Refused::NotListed => Some("You can try again in a few minutes."),
-            Refused::OneADay | Refused::NotThere | Refused::Failed => None,
+            Refused::Busy | Refused::NotListed | Refused::NotKnown => {
+                Some("You can try again in a few minutes.")
+            }
+            Refused::OneADay | Refused::Older | Refused::NotThere | Refused::Failed => None,
         }
     }
 }
@@ -215,6 +243,8 @@ pub struct PageAsk {
     questions: mpsc::Sender<Refused>,
     answers: mpsc::Receiver<bool>,
     wake: Box<dyn Fn() + Send>,
+    /// The newest point's age ([`Refused::of`]).
+    newest: Box<dyn Fn() -> Option<Duration> + Send>,
     /// What Windows refused with, for [`told`]: the engine's record has only a text.
     pub refused: Option<Refused>,
 }
@@ -227,6 +257,13 @@ pub struct Questions {
 
 /// Both sides. `wake` is called when there is a question: a window nobody touches draws only then.
 pub fn page_ask(wake: impl Fn() + Send + 'static) -> (PageAsk, Questions) {
+    page_ask_with(wake, newest_restore_point_age)
+}
+
+fn page_ask_with(
+    wake: impl Fn() + Send + 'static,
+    newest: impl Fn() -> Option<Duration> + Send + 'static,
+) -> (PageAsk, Questions) {
     let (ask, questions) = mpsc::channel();
     let (answer, answers) = mpsc::channel();
     let page = Questions {
@@ -237,6 +274,7 @@ pub fn page_ask(wake: impl Fn() + Send + 'static) -> (PageAsk, Questions) {
         questions: ask,
         answers,
         wake: Box::new(wake),
+        newest: Box::new(newest),
         refused: None,
     };
     (engine, page)
@@ -245,7 +283,7 @@ pub fn page_ask(wake: impl Fn() + Send + 'static) -> (PageAsk, Questions) {
 impl Ask for PageAsk {
     /// Waits as long as the person needs. A page that is gone (the window was closed) has said no.
     fn continue_without_restore_point(&mut self, error: &SysError) -> bool {
-        let refused = Refused::of(error);
+        let refused = Refused::of(error, &self.newest);
         self.refused = Some(refused);
         if refused.next() == Next::GoOn {
             return true;
@@ -287,6 +325,24 @@ pub fn told(record: Option<&RestorePointRecord>, refused: Option<Refused>) -> Op
             (false, None) => "Nothing was cleaned: there was no restore point.".into(),
         },
     })
+}
+
+/// What the page adds while a clean without a point runs, and to its result, when it follows one
+/// whose point was cancelled ([`GO_ON`] during the wait): what became of that point.
+pub fn beside(point: CancelledPoint) -> Option<&'static str> {
+    match point {
+        CancelledPoint::NotAsked | CancelledPoint::NotMade => None,
+        CancelledPoint::BeingMade { .. } => Some(
+            "Windows is still finishing the restore point you didn't wait for, and Mister Cleaner \
+             then tries to remove it. Don't go back to it: it may hold this PC as it was in the \
+             middle of the clean.",
+        ),
+        CancelledPoint::Made { .. } => Some("The restore point was made after all, and stays."),
+        CancelledPoint::Unknown { .. } => Some(
+            "It isn't known whether Windows made the restore point you didn't wait for. Don't go \
+             back to it: it may hold this PC as it was in the middle of the clean.",
+        ),
+    }
 }
 
 /// What a clean cancelled before its changes says. Only what is known of the point is said.
