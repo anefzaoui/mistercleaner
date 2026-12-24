@@ -21,6 +21,7 @@ mod debloat;
 pub mod dialog;
 mod health;
 pub(crate) mod options;
+mod recover;
 mod registry;
 #[cfg(any(test, debug_assertions, feature = "dev"))]
 pub(crate) mod storage_demo;
@@ -79,6 +80,7 @@ pub struct PageState {
     pub sysinfo: sysinfo::State,
     /// Debloat's facts, read when its page is first shown.
     pub debloat: debloat::State,
+    pub recover: recover::State,
 }
 
 impl Default for PageState {
@@ -101,6 +103,7 @@ impl Default for PageState {
             kept: crate::prefs::Kept::Yes,
             sysinfo: sysinfo::State::default(),
             debloat: debloat::State::default(),
+            recover: recover::State::default(),
         }
     }
 }
@@ -113,6 +116,7 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
         Section::Registry => registry::registry(ui, r, st),
         Section::SysInfo => return sysinfo::sysinfo(ui, r, page, st),
         Section::Debloat => return debloat::debloat(ui, r, page, &mut st.debloat),
+        Section::Recover => recover::recover(ui, r, &mut st.recover),
         Section::Tools | Section::Options => {
             let pages = s.pages();
             let (picked, body) = subnav(ui, r, s, page);
