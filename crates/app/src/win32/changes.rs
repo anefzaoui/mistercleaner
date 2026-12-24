@@ -314,7 +314,7 @@ pub(super) fn names_of(path: &Path) -> mcl_cleaners::Links {
 }
 
 /// What `GetFileInformationByHandle` says of the entry open as `h`.
-fn by_handle(
+pub(super) fn by_handle(
     h: &OwnedHandle,
 ) -> SysResult<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
     use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle;
@@ -387,7 +387,7 @@ fn stable_ids(h: &OwnedHandle) -> SysResult<bool> {
 /// The identity of the entry open as `h`, as [`System::file_id`] gives it: `FILE_ID_INFO`
 /// (Windows 8 and later), else the 64-bit index and the volume's 32-bit serial (Windows 7);
 /// none where the file system gives no stable id (FAT, exFAT, a network share, an id of zero).
-fn identity(h: &OwnedHandle) -> SysResult<Option<FileId>> {
+pub(super) fn identity(h: &OwnedHandle) -> SysResult<Option<FileId>> {
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx,
     };
