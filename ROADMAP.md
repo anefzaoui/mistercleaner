@@ -209,7 +209,10 @@ Phase E, the classic cleaner's features done properly:
 - 📋 Browser Plugins ([#23](https://github.com/anefzaoui/mistercleaner/issues/23))
 - 📋 Software Updater (winget) ([#24](https://github.com/anefzaoui/mistercleaner/issues/24))
 - 📋 System Restore ([#25](https://github.com/anefzaoui/mistercleaner/issues/25))
-- 📋 Disk Analyzer ([#26](https://github.com/anefzaoui/mistercleaner/issues/26))
+- 🔄 Disk Analyzer ([#26](https://github.com/anefzaoui/mistercleaner/issues/26))
+  - ✅ What takes the space on a drive or in a folder: a chart and a list by kind of file, the largest files, the folders as a tree; size and space on disk apart; the list saved as text
+  - 📋 Tried on Windows 7, 10 and 11, with cloud folders and slow drives
+  - 📋 Deleting the files picked, with a way back
 - 📋 Duplicate Finder ([#27](https://github.com/anefzaoui/mistercleaner/issues/27))
 - 📋 Drive Wiper ([#28](https://github.com/anefzaoui/mistercleaner/issues/28))
 - 📋 Health Check, with repairs for disabled protections ([#29](https://github.com/anefzaoui/mistercleaner/issues/29))
