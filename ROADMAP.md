@@ -237,8 +237,12 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
 - 📋 Edge and other programs ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
 - 📋 Services and tasks ([#32](https://github.com/anefzaoui/mistercleaner/issues/32))
 - 📋 Performance ([#33](https://github.com/anefzaoui/mistercleaner/issues/33))
+  - ✅ The settings whose effect is documented or measured are written, and a list of the well-known tweaks that do nothing or harm
+  - 📋 Each one tried on Windows 7, 10 and 11, Home included; then the page
 - 📋 Update settings ([#34](https://github.com/anefzaoui/mistercleaner/issues/34))
 - 📋 Network ([#35](https://github.com/anefzaoui/mistercleaner/issues/35))
+  - ✅ The settings whose effect is documented or measured are written; the DNS choice, encrypted DNS and network discovery need more than a registry value
+  - 📋 Each one tried on Windows 7, 10 and 11, Home included; then the page
 - 📋 Security: hardening; protections shown and turned back on, never off ([#36](https://github.com/anefzaoui/mistercleaner/issues/36))
 - 📋 Taskbar and Start, File Explorer, Desktop and input ([#37](https://github.com/anefzaoui/mistercleaner/issues/37))
 - 📋 Tools > Repair, a new page: Windows' files, Windows Update and the network ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
