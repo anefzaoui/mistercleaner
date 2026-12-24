@@ -536,12 +536,12 @@ fn question(ui: &Ui, st: &mut State) {
     }
 }
 
-/// Windows' version (6.1: Windows 7).
-fn windows() -> (u32, u32) {
+/// Windows' version (6.1: Windows 7); none when it can't be told.
+fn windows() -> Option<(u32, u32)> {
     #[cfg(windows)]
-    return crate::win32::windows_numbers().unwrap_or((10, 0));
+    return crate::win32::windows_numbers();
     #[cfg(not(windows))]
-    (10, 0)
+    None
 }
 
 /// The tabs over the table; true when one was picked.

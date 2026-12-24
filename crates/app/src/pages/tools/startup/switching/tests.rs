@@ -3,7 +3,7 @@
 use std::sync::Mutex;
 
 use mcl_changes::fake::{FakeSystem, Op};
-use mcl_changes::{RegKey, RegRoot, RegValue};
+use mcl_changes::{ErrorKind, RegKey, RegRoot, RegValue, SysError};
 
 use super::*;
 use crate::tools::fake::FakePc;
@@ -11,7 +11,7 @@ use crate::tools::startup::switch::look;
 use crate::tools::startup::{Place, entries};
 use crate::tools::{Data, Hive};
 
-const NOW: (u32, u32) = (10, 0);
+const NOW: Option<(u32, u32)> = Some((10, 0));
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 fn record() -> RegKey {
@@ -236,7 +236,9 @@ fn a_button_that_is_off_says_why() {
     for (name, on, windows, part) in [
         ("Chat", true, NOW, "already"),
         ("Once", false, NOW, "runs once"),
-        ("Chat", false, (6, 1), "Windows 7"),
+        ("Chat", false, Some((6, 1)), "Windows 7"),
+        // It may be Windows 7: nothing is written on a guess.
+        ("Chat", false, None, "which Windows this is"),
     ] {
         let said = why(&[name], on, windows).unwrap();
         assert!(said.contains(part), "{said}");
@@ -422,10 +424,7 @@ fn what_windows_doesnt_show_isnt_said() {
     p.press(&["Chat"], false);
     p.until(Switching::shows_a_question);
     let said = p.yes();
-    assert!(
-        said.contains("doesn't show the entry switched off"),
-        "{said}"
-    );
+    assert!(said.contains("doesn't say switched off"), "{said}");
     assert!(!said.contains("is switched"), "{said}");
     p.switching.watch = watch;
     p.asks_back();
@@ -582,7 +581,7 @@ fn an_undo_windows_doesnt_show_is_said() {
     p.switching.watch = p.mine.watch(&stuck);
     p.asks_back();
     let said = p.yes();
-    assert!(said.contains("doesn't show the entry as it was"), "{said}");
+    assert!(said.contains("doesn't say what it said before"), "{said}");
     assert!(!said.contains("Undone"), "{said}");
     assert_eq!(p.first_byte("Chat"), None);
 }
@@ -600,4 +599,60 @@ fn a_closed_page_says_why_and_does_nothing() {
     p.press(&["Chat"], false);
     p.switching.look(&p.ctx);
     assert!(p.switching.idle() && p.switching.session.is_none());
+    // Started as administrator is known before the press too.
+    assert!(shut(Closed::Raised).contains("Start it normally"));
+}
+
+/// Nothing is written while the version isn't known, however the press came.
+#[test]
+fn an_unknown_windows_is_never_written_to() {
+    let mut p = Page::new();
+    let all = listed();
+    p.switching
+        .press(&p.ctx, &named(&all, &["Chat"]), false, None);
+    assert!(p.switching.idle() && p.switching.session.is_none());
+    assert_eq!(p.first_byte("Chat"), None);
+}
+
+/// Windows reports an error although something is written: it isn't called unchanged, and the undo
+/// is offered. `written`: what stands there after it.
+fn half_failed(written: Vec<u8>) -> (Page, String) {
+    let mut p = Page::new();
+    p.press(&["Chat"], false);
+    p.until(Switching::shows_a_question);
+    let value = RegValue {
+        kind: RegValue::BINARY,
+        data: written,
+    };
+    p.system.before_op(Op::SetValue, 0, move |w| {
+        w.put_value(&record(), "Chat", value);
+    });
+    let error = SysError::new(ErrorKind::Other, "a made-up error");
+    p.system.fail(Op::SetValue, 0, error);
+    let said = p.yes();
+    assert!(said.contains("a made-up error"), "{said}");
+    (p, said)
+}
+
+#[test]
+fn a_switch_that_failed_halfway_isnt_called_unchanged() {
+    let (mut p, said) = half_failed(vec![3; 12]);
+    assert!(!said.contains("Nothing was changed"), "{said}");
+    assert!(said.contains("Chat may be switched off or not"), "{said}");
+    assert_eq!(p.switching.undoable(), Some("switch off Chat"));
+    assert_eq!(p.asks_back().len(), 2);
+    assert_eq!(p.yes(), "Undone: the entry is as it was.");
+    assert_eq!(p.first_byte("Chat"), None);
+    assert_eq!(p.switching.undoable(), None);
+}
+
+/// What stands there isn't what the failed switch would have written: another program's stays.
+#[test]
+fn an_undo_after_a_failure_leaves_anothers_record() {
+    let (mut p, _) = half_failed(vec![2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    p.asks_back();
+    let said = p.yes();
+    assert!(said.contains("switched by something else since"), "{said}");
+    assert_eq!(p.first_byte("Chat"), Some(2));
+    assert_eq!(p.switching.undoable(), None, "it would say the same again");
 }

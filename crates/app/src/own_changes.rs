@@ -1,9 +1,7 @@
-//! The person's own changes (#18): the one place that opens the change engine with the person's
-//! own rights, for every page. Never in a Mister Cleaner with more rights than the account's other
-//! programs: any of them can write this journal, and acting on it would lend them those rights.
-//! What is the whole computer's is another process's work.
+//! The person's own changes (#18): the door to the change engine ([`door`]), and a session for a page
+//! that has no thread of its own.
 //!
-//! - [`open`] starts a [`Session`] on a thread of its own, one at a time in this process. The
+//! - [`open`] starts a [`Session`] on a thread, for one [`Act`], one at a time in this process. The
 //!   engine stays open, and its journal locked, until the session is dropped.
 //! - [`Session::look_at`] tells what each change is about now: whose record it writes.
 //! - [`Session::preview`] says what would happen; [`Session::run`] then makes exactly that preview,
@@ -15,83 +13,26 @@
 //! - A session that is dropped (the page closed) finishes what it is at, then ends. As Mister
 //!   Cleaner ends, [`finish`] ends one that is still there, with a question open for example.
 //!
-//! Only the changes of [`allowed`] pass, for a preview, a run and an undo: the journal is in the
-//! person's own folder, so what it says isn't trusted either.
-//!
-//! **Not in a release yet:** [`open`] is compiled into debug and `dev` builds only, and there it
-//! opens in a test machine alone ([`closed`]).
+//! An act with a thread of its own takes the engine from [`door::here`] instead.
 
 #![cfg_attr(
-    not(any(test, debug_assertions, feature = "dev")),
-    allow(dead_code, reason = "a release has no way in yet")
+    not(any(test, windows)),
+    allow(dead_code, reason = "only Windows has these records")
 )]
 
+pub mod door;
+
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
 
 use mcl_changes::{
-    Action, BatchKind, BatchReport, BatchView, Change, Config, Engine, EngineError, Exclusions,
-    JournalError, Preview, Recovery, RegRoot, RunProgress, Side, Status, SysError, System,
-    UndoError, UndoOptions,
+    Action, BatchKind, BatchReport, BatchView, Change, Config, Exclusions, Preview, Recovery,
+    RunProgress, Status, StepView, System, UndoError, UndoOptions,
 };
 
 use crate::tools::startup::switch::{Now, wants};
-
-/// Where a startup entry's switch is kept, in the account's own registry.
-const STARTUP_RECORDS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
-
-/// Whether a change is one of those made from here. One more kind is one more line.
-fn allowed(change: &Change) -> bool {
-    match change {
-        Change::SetValue { key, .. } | Change::DeleteValue { key, .. } => {
-            let path = key.path.to_lowercase();
-            let below = path.strip_prefix(&STARTUP_RECORDS.to_lowercase());
-            let below = below.and_then(|p| p.strip_prefix('\\'));
-            key.root == RegRoot::CurrentUser
-                && below.is_some_and(|k| ["run", "startupfolder"].contains(&k))
-        }
-        _ => false,
-    }
-}
-
-/// Why something wasn't started. Nothing was changed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Refused {
-    /// Another session is open in this Mister Cleaner.
-    Busy,
-    /// A change of a kind that isn't made from here.
-    NotAllowed,
-    /// There is no thread for it, or the session has ended.
-    NoThread,
-}
-
-/// Why the session ended, or an order wasn't carried out: each needs something else of the person.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Failure {
-    /// Another Mister Cleaner has the journal open: try again later.
-    InUse,
-    /// The folder can be written by other accounts: not used.
-    Insecure(String),
-    /// Lines of the journal are damaged: the person decides what to do with it.
-    Damaged(String),
-    /// Started as administrator: a normal start can do this.
-    Raised,
-    Other(String),
-}
-
-impl From<EngineError> for Failure {
-    fn from(e: EngineError) -> Failure {
-        let words = e.to_string();
-        match e {
-            EngineError::Raised => Failure::Raised,
-            EngineError::Insecure(_) => Failure::Insecure(words),
-            EngineError::Journal(JournalError::Busy) => Failure::InUse,
-            EngineError::Journal(JournalError::Corrupt { .. }) => Failure::Damaged(words),
-            _ => Failure::Other(words),
-        }
-    }
-}
+pub use door::{Act, Closed, Failure, Refused, closed, finish};
+use door::{One, Own, Place};
 
 /// What a session tells, in order.
 #[derive(Debug)]
@@ -117,9 +58,9 @@ pub enum News {
 /// What the look right after a change found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum After {
-    /// The same entry, and Windows shows it as it was asked for.
+    /// The same entry, and its record, read again as Windows reads it, says what was asked for.
     AsAsked,
-    /// The same entry, and Windows doesn't show it so.
+    /// The same entry, and its record, read again, says something else.
     NotShown,
     /// Another entry, or none: the change was taken back at once.
     TakenBack,
@@ -133,7 +74,7 @@ pub enum Undid {
     Done,
     /// It is undone, and there was no such entry any more, before and after.
     Gone,
-    /// It is undone, and Windows doesn't show the entry so.
+    /// It is undone, and its record, read again, says something else.
     NotShown,
     /// It is undone, and in that very moment the entry became another one: this.
     Replaced(Now),
@@ -162,141 +103,20 @@ enum Order {
     End,
 }
 
-/// The session that is open: how to stop its run, and how to end it.
-struct Open {
-    progress: Arc<RunProgress>,
-    orders: Sender<Order>,
-}
-
-/// The session there may be in this process, for [`open`] and [`finish`].
-struct One {
-    open: Mutex<Option<Open>>,
-    ended: Condvar,
-}
-
-impl One {
-    const fn new() -> One {
-        One {
-            open: Mutex::new(None),
-            ended: Condvar::new(),
-        }
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Option<Open>> {
-        self.open.lock().unwrap_or_else(|e| e.into_inner())
-    }
-}
-
-static ONE: One = One::new();
-
-/// The session's place, given back when its thread ends, by a panic too.
-struct Place(&'static One);
-
-impl Drop for Place {
-    fn drop(&mut self) {
-        *self.0.lock() = None;
-        self.0.ended.notify_all();
-    }
-}
-
 /// The engine, open for one page.
 pub struct Session {
-    one: &'static One,
+    act: Act,
     orders: Sender<Order>,
     news: Receiver<News>,
     progress: Arc<RunProgress>,
     ended: bool,
 }
 
-// The change that sets the constant opens the door below for a release too: set alone, it would say
-// that people can switch entries while they can't.
-const _: () = assert!(
-    !crate::abilities::SWITCH_STARTUP,
-    "entries are switched in a test machine only"
-);
-
-/// Why no real change can be made by this Mister Cleaner; none when it can. Until the rounds in the
-/// test machines have passed, a release has no way in, and a build for tests opens only when it was
-/// asked to and runs in a test machine: the switch alone would do nothing on a person's own PC.
-pub fn closed() -> Option<&'static str> {
-    let built = cfg!(all(windows, any(debug_assertions, feature = "dev")));
-    let asked = || std::env::var_os("MCL_STARTUP_SWITCH").is_some_and(|v| v == "1");
-    #[cfg(windows)]
-    let machine = crate::win32::in_a_virtual_machine;
-    #[cfg(not(windows))]
-    let machine = || false;
-    closed_for(built, asked, machine)
-}
-
-fn closed_for(
-    built: bool,
-    asked: impl FnOnce() -> bool,
-    machine: impl FnOnce() -> bool,
-) -> Option<&'static str> {
-    if !built {
-        return Some("Switching an entry comes in a later version.");
-    }
-    if !asked() || !machine() {
-        return Some("This test build switches entries only in a test machine.");
-    }
-    None
-}
-
-/// Opens the engine for a page. `wake` is called after each piece of news.
-#[cfg(all(windows, not(test), any(debug_assertions, feature = "dev")))]
-pub fn open(wake: impl Fn() + Send + 'static) -> Result<Session, Refused> {
-    if closed().is_some() {
-        return Err(Refused::NotAllowed);
-    }
-    let make = || {
-        let dir = crate::own_places::person_changes_dir().map_err(|e| {
-            tracing::warn!("own changes: no place for the journal: {e:?}");
-            Failure::Other("Windows didn't say where this account's folders are".into())
-        })?;
-        let config = Config {
-            side: Side::Person {
-                places: Vec::new(),
-                personal: Vec::new(),
-            },
-            dir,
-            protected_paths: mcl_ipc::data_dir().into_iter().collect(),
-            protected_keys: Vec::new(),
-        };
-        Ok((crate::win32::changes::Win32System::new(), config))
-    };
-    Session::start(&ONE, make, wake)
-}
-
-/// As Mister Cleaner ends: asks a run to stop after the change it is at, and waits for the session
-/// to end, at most `limit`. What is cut anyway is settled when the engine opens next. True when
-/// nothing is left running.
-pub fn finish(limit: Duration) -> bool {
-    finish_one(&ONE, limit)
-}
-
-fn finish_one(one: &One, limit: Duration) -> bool {
-    let until = Instant::now() + limit;
-    let mut open = one.lock();
-    loop {
-        let Some(session) = &*open else {
-            return true;
-        };
-        // An undo can't be stopped: it is waited for. One that has no order ends at once.
-        session.progress.stop();
-        let _ = session.orders.send(Order::End);
-        let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            tracing::warn!("own changes: still at work after {} s", limit.as_secs());
-            return false;
-        }
-        // Asked again now and then: a run that had just been ordered has a progress of its own.
-        let wait = left.min(Duration::from_millis(100));
-        open = one
-            .ended
-            .wait_timeout(open, wait)
-            .unwrap_or_else(|e| e.into_inner())
-            .0;
-    }
+/// Opens the engine for a page that does `act`. `wake` is called after each piece of news. Refused
+/// while the act is [`closed`], whoever asks.
+#[cfg(all(windows, not(test)))]
+pub fn open(act: Act, wake: impl Fn() + Send + 'static) -> Result<Session, Refused> {
+    Session::start(act, closed(act), &door::ONE, door::this_accounts, wake)
 }
 
 /// Tests of the pages: a session over a made-up Windows, its journal in `dir`.
@@ -305,16 +125,10 @@ pub fn made_up(
     dir: &std::path::Path,
     system: mcl_changes::fake::FakeSystem,
 ) -> Result<Session, Refused> {
-    let config = Config {
-        side: Side::Person {
-            places: Vec::new(),
-            personal: Vec::new(),
-        },
-        dir: dir.join("changes"),
-        protected_paths: Vec::new(),
-        protected_keys: Vec::new(),
-    };
+    let config = door::made_up_config(dir);
     Session::start(
+        Act::SwitchStartup,
+        None,
         Box::leak(Box::new(One::new())),
         move || Ok((system, config)),
         || {},
@@ -328,26 +142,20 @@ pub fn any() -> bool {
 
 impl Session {
     fn start<S: System>(
+        act: Act,
+        why: Option<Closed>,
         one: &'static One,
         make: impl FnOnce() -> Result<(S, Config), Failure> + Send + 'static,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session, Refused> {
         let progress = RunProgress::new();
         let (orders, ordered) = mpsc::channel();
-        {
-            let mut open = one.lock();
-            if open.is_some() {
-                return Err(Refused::Busy);
-            }
-            *open = Some(Open {
-                progress: progress.clone(),
-                orders: orders.clone(),
-            });
-        }
-        let place = Place(one);
+        let ends = orders.clone();
+        let place = Place::take(act, why, one, move || {
+            let _ = ends.send(Order::End);
+        })?;
         let (tell, news) = mpsc::channel();
         let work = move || {
-            let place = place;
             #[cfg(windows)]
             crate::win32::quiet_thread_errors();
             let say = |n: News| {
@@ -355,9 +163,13 @@ impl Session {
                 let _ = tell.send(n);
                 wake();
             };
+            // The place is free before the page hears that the session ended.
             let done = crate::caught::catch(|| match make() {
-                Ok((system, config)) => serve(system, config, &ordered, &say),
-                Err(e) => say(News::Failed(e)),
+                Ok((system, config)) => serve(place, system, config, &ordered, &say),
+                Err(e) => {
+                    drop(place);
+                    say(News::Failed(e));
+                }
             });
             if let Err(panic) = done {
                 tracing::error!("own changes: a panic: {}", crate::caught::text(&*panic));
@@ -365,8 +177,6 @@ impl Session {
                     "Mister Cleaner failed in the middle of this.".into(),
                 )));
             }
-            // The place is free before the page hears that the session ended.
-            drop(place);
             say(News::Ended);
         };
         std::thread::Builder::new()
@@ -377,7 +187,7 @@ impl Session {
                 Refused::NoThread
             })?;
         Ok(Session {
-            one,
+            act,
             orders,
             news,
             progress,
@@ -402,7 +212,7 @@ impl Session {
         changes: Vec<Change>,
         exclusions: Exclusions,
     ) -> Result<(), Refused> {
-        if !changes.iter().all(allowed) {
+        if !changes.iter().all(|c| self.act.allows(c)) {
             return Err(Refused::NotAllowed);
         }
         self.order(Order::Preview(title.into(), kind, changes, exclusions))
@@ -411,14 +221,8 @@ impl Session {
     /// Makes exactly what `preview` says, once the person agreed to it for what `agreed` says each
     /// change is about.
     pub fn run(&mut self, preview: Preview, agreed: Agreed, watch: &Watch) -> Result<(), Refused> {
-        if !preview.items().iter().all(|i| allowed(&i.change)) {
-            return Err(Refused::NotAllowed);
-        }
         // A cancelled one stays cancelled: each run has its own.
         self.progress = RunProgress::new();
-        if let Some(open) = &mut *self.one.lock() {
-            open.progress = self.progress.clone();
-        }
         let progress = self.progress.clone();
         self.order(Order::Run(
             Box::new(preview),
@@ -463,8 +267,14 @@ impl Drop for Session {
 }
 
 /// The session's work: opens the engine, then does each order until nobody can give one.
-fn serve<S: System>(system: S, config: Config, orders: &Receiver<Order>, say: &dyn Fn(News)) {
-    let (mut engine, recovery) = match Engine::open(system, config) {
+fn serve<S: System>(
+    place: Place,
+    system: S,
+    config: Config,
+    orders: &Receiver<Order>,
+    say: &dyn Fn(News),
+) {
+    let (mut engine, recovery) = match Own::open(place, system, config) {
         Ok(open) => open,
         Err(e) => {
             tracing::warn!("own changes: the engine didn't open");
@@ -479,10 +289,10 @@ fn serve<S: System>(system: S, config: Config, orders: &Receiver<Order>, say: &d
                 say(News::Looked(changes.iter().map(|c| watch(c)).collect()));
             }
             Order::Preview(title, kind, changes, exclusions) => {
-                let preview = engine
-                    .preview_excluding(&title, changes, exclusions)
-                    .made_by(kind);
-                say(News::Previewed(Box::new(preview)));
+                match engine.preview(&title, changes, exclusions) {
+                    Ok(preview) => say(News::Previewed(Box::new(preview.made_by(kind)))),
+                    Err(r) => say(News::Failed(r.into())),
+                }
             }
             Order::Run(preview, agreed, watch, progress) => {
                 let stale: Vec<u32> = (1..)
@@ -495,22 +305,17 @@ fn serve<S: System>(system: S, config: Config, orders: &Receiver<Order>, say: &d
                     say(News::Stale(stale));
                     continue;
                 }
-                // The person's side makes no restore point, so this is never asked.
-                let mut ask = |_: &SysError| false;
-                match engine.run_with_progress(&preview, &mut ask, &progress) {
+                match engine.run(&preview, &progress) {
                     Ok(report) => {
                         let after = looked_after(&mut engine, &preview, &report, &agreed, &watch);
                         say(News::Ran(report, after, batches(&engine)));
                     }
                     // It writes nothing more until it is opened again.
-                    Err(e) => return say(News::Failed(e.into())),
+                    Err(e) => return say(News::Failed(e)),
                 }
             }
             Order::Undo(batch, agreed, watch) => {
-                let ours = engine
-                    .batch(batch)
-                    .is_some_and(|b| b.steps.values().all(|s| allowed(&s.step.change)));
-                if ours {
+                if engine.batch(batch).is_some() {
                     let done = undo(&mut engine, batch, &agreed, &watch);
                     say(News::Undone(done, batches(&engine)));
                 } else {
@@ -527,7 +332,7 @@ fn serve<S: System>(system: S, config: Config, orders: &Receiver<Order>, say: &d
 
 /// Looks at each change that was made: one that hit another entry than the agreed one is taken back.
 fn looked_after<S: System>(
-    engine: &mut Engine<S>,
+    engine: &mut Own<S>,
     preview: &Preview,
     report: &BatchReport,
     agreed: &Agreed,
@@ -557,7 +362,7 @@ fn looked_after<S: System>(
 
 /// Undoes the agreed changes of `batch`, last first, each looked at right before and right after.
 fn undo<S: System>(
-    engine: &mut Engine<S>,
+    engine: &mut Own<S>,
     batch: u64,
     agreed: &Agreed,
     watch: &Watch,
@@ -565,12 +370,21 @@ fn undo<S: System>(
     let mut out = Vec::new();
     for (n, was) in agreed.iter().rev() {
         let step = engine.batch(batch).and_then(|b| b.steps.get(n));
-        let Some(change) = step.map(|s| s.step.change.clone()) else {
+        let of = |s: &StepView| (s.step.change.clone(), s.status == PARTLY);
+        let Some((change, partly)) = step.map(of) else {
             out.push((*n, Undid::Failed(UndoError::NoSuchChange)));
             continue;
         };
-        if !was.same(&watch(&change)) {
+        let now = watch(&change);
+        if !was.same(&now) {
             out.push((*n, Undid::Stale));
+            continue;
+        }
+        // The engine takes a change that failed halfway back whatever is there now. A record is
+        // written whole or not at all: one that isn't as this change wrote it is someone else's.
+        if partly && matches!(now, Now::There(_)) && now.on() != wants(&change) {
+            let why = "it isn't as Mister Cleaner wrote it".into();
+            out.push((*n, Undid::Failed(UndoError::Drifted(why))));
             continue;
         }
         let undid = match engine.undo_change(batch, *n, UndoOptions::default()) {
@@ -592,13 +406,17 @@ fn undo<S: System>(
     out
 }
 
-/// The changes of `batch` that stand, with their numbers.
+/// It failed, and what it was to change isn't as it was before.
+pub const PARTLY: Status = Status::Failed { partial: true };
+
+/// The changes of `batch` that stand or may, with their numbers: what an undo is offered for.
 pub fn standing(batch: &BatchView) -> Vec<(u32, Change)> {
-    let steps = batch.steps.values().filter(|s| s.status == Status::Done);
+    let stands = |s: &&StepView| s.status == Status::Done || s.status == PARTLY;
+    let steps = batch.steps.values().filter(stands);
     steps.map(|s| (s.seq, s.step.change.clone())).collect()
 }
 
-fn batches<S: System>(engine: &Engine<S>) -> Vec<BatchView> {
+fn batches<S: System>(engine: &Own<S>) -> Vec<BatchView> {
     engine.batches().cloned().collect()
 }
 

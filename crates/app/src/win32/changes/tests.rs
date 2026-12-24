@@ -1989,8 +1989,7 @@ fn switched_and_undone<S: System>(mut engine: mcl_changes::Engine<S>, key: &RegK
 
 /// Nothing outside the tests cleans or deletes for good yet: Run Cleaner (#19) is built in steps,
 /// and the step that puts it behind its button changes this test. The engine is opened in one place
-/// only, `own_changes.rs`, which passes nothing but a startup entry's record and isn't compiled into
-/// a release (its own tests, and the last lines here).
+/// only, `own_changes/door.rs`, and nobody gets there without asking whether the act is closed.
 #[test]
 fn nothing_starts_a_clean_yet() {
     const STARTS: [&str; 4] = [
@@ -2027,25 +2026,39 @@ fn nothing_starts_a_clean_yet() {
         }
     }
     assert!(found.len() > 20, "{} files", found.len());
+    let mut doors = 0;
     for file in found {
         let source = std::fs::read_to_string(&file).expect("source");
-        // The one place may open it, once, and nothing else of the list.
-        let source = if file.ends_with("app/src/own_changes.rs") {
-            let source = source.replace("\r\n", "\n");
-            let door = "#[cfg(all(windows, not(test), any(debug_assertions, feature = \"dev\")))]\n\
-                        pub fn open(";
-            assert_eq!(source.matches(door).count(), 1, "a release has no way in");
-            assert_eq!(
-                source.matches("Session::start(").count(),
-                2,
-                "the door, the tests'"
-            );
+        let source = source.replace("\r\n", "\n");
+        // This PC's place is taken only by who asks whether the act is closed, and nobody makes one of
+        // his own (the tests' two aside).
+        let count = |what: &str| source.matches(what).count();
+        let asked = count("closed(act), &ONE,") + count("closed(act), &door::ONE,");
+        let taken = count("&ONE") + count("door::ONE") - count("finish_one(&ONE");
+        assert_eq!(taken, asked, "{}: a way past it", file.display());
+        let here = (count("One::new()"), count("Place::take("), asked);
+        let wanted = if file.ends_with("app/src/own_changes/door.rs") {
+            (2, 2, 1)
+        } else if file.ends_with("app/src/own_changes.rs") {
+            (1, 1, 1)
+        } else {
+            (0, 0, 0)
+        };
+        assert_eq!(here, wanted, "{}: another door", file.display());
+        // The door may open the engine, once, and nothing else of the list.
+        let source = if file.ends_with("app/src/own_changes/door.rs") {
+            doors += 1;
+            let named = "#[cfg(any(debug_assertions, feature = \"dev\"))]\n    fn variable(";
+            assert!(source.contains(named), "a release knows no test machine");
+            let once = "        let (engine, recovery) = Engine::open(system, config)?;\n";
+            assert_eq!(source.matches(once).count(), 1);
             source.replacen("Engine::open(", "", 1)
         } else {
             source
         };
         assert_eq!(starts(&source), None, "{}", file.display());
     }
+    assert_eq!(doors, 1, "one door");
 }
 
 /// Before Windows 10 1809 a read-only mark has to come off before the deletion: it is there again

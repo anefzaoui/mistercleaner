@@ -3,9 +3,12 @@
 
 use std::path::PathBuf;
 
-use mcl_changes::fake::{FakeSystem, Op};
-use mcl_changes::{Outcome, RegKey, RegValue};
+use std::time::{Duration, Instant};
 
+use mcl_changes::fake::{FakeSystem, Op};
+use mcl_changes::{Engine, Outcome, RegKey, RegRoot, RegValue, SysError};
+
+use super::door::{STARTUP_RECORDS, finish_one, made_up_config as config};
 use super::*;
 
 const LONG: Duration = Duration::from_secs(60);
@@ -25,18 +28,6 @@ fn off(name: &str) -> Change {
     }
 }
 
-fn config(dir: &std::path::Path) -> Config {
-    Config {
-        side: Side::Person {
-            places: Vec::new(),
-            personal: Vec::new(),
-        },
-        dir: dir.join("changes"),
-        protected_paths: Vec::new(),
-        protected_keys: Vec::new(),
-    }
-}
-
 /// A session with a place of its own, over a made-up Windows `scene` has set up.
 fn session(
     one: &'static One,
@@ -49,7 +40,7 @@ fn session(
         scene(&system);
         Ok((system, config))
     };
-    Session::start(one, make, || {})
+    Session::start(Act::SwitchStartup, None, one, make, || {})
 }
 
 /// The next news, waited for.
@@ -149,7 +140,7 @@ fn no_other_change_passes() {
             root: None,
         },
     ] {
-        assert!(!allowed(&change), "{change:?}");
+        assert!(!Act::SwitchStartup.allows(&change), "{change:?}");
         let all = vec![off("Example"), change];
         let r = s.preview("x", BatchKind::Tweak, all, Exclusions::default());
         assert_eq!(r, Err(Refused::NotAllowed));
@@ -158,7 +149,10 @@ fn no_other_change_passes() {
         key: run_key(RegRoot::CurrentUser, "startupfolder"),
         name: "a.lnk".into(),
     };
-    assert!(allowed(&delete), "keys are compared as Windows does");
+    assert!(
+        Act::SwitchStartup.allows(&delete),
+        "keys are compared as Windows does"
+    );
 }
 
 /// A batch another program wrote into the journal, or a later Mister Cleaner made, isn't undone.
@@ -181,7 +175,8 @@ fn an_undo_of_another_kind_of_change_is_refused() {
     let News::Opened(_, batches) = next(&mut s) else {
         panic!("not opened");
     };
-    s.undo(batches[0].id, agreed(1), &nothing()).unwrap();
+    assert!(batches.is_empty(), "it isn't shown either: {batches:?}");
+    s.undo(1, agreed(1), &nothing()).unwrap();
     assert!(matches!(next(&mut s), News::Failed(Failure::Other(_))));
 }
 
@@ -298,18 +293,4 @@ fn what_nobody_looked_at_isnt_made_or_undone() {
         panic!("not answered");
     };
     assert_eq!(undo, [(1, Undid::Stale)]);
-}
-
-/// The door: a release has none, and a test build opens only when asked to, in a test machine.
-#[test]
-fn it_opens_only_where_a_real_switch_is_allowed() {
-    for (built, asked, machine, opens) in [
-        (true, true, true, true),
-        (true, true, false, false),
-        (true, false, true, false),
-        (false, true, true, false),
-    ] {
-        let why = closed_for(built, || asked, || machine);
-        assert_eq!(why.is_none(), opens, "{built} {asked} {machine}: {why:?}");
-    }
 }

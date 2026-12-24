@@ -14,7 +14,9 @@ use mcl_changes::{
     UndoError,
 };
 
-use crate::own_changes::{self, After, Agreed, Failure, News, Refused, Session, Undid, Watch};
+use crate::own_changes::{
+    self, Act, After, Agreed, Closed, Failure, News, PARTLY, Refused, Session, Undid, Watch,
+};
 use crate::tools::plain::plain;
 use crate::tools::startup::Entry;
 use crate::tools::startup::switch::{Cant, Now, Whose, said_about, switch, wants};
@@ -169,7 +171,9 @@ impl Default for Switching {
         // Pictures show the page as it will be. No test opens this PC's journal ([`open`]).
         let looks = cfg!(test) || crate::tools::demo::asked_for().is_some();
         Switching {
-            closed: own_changes::closed().filter(|_| !looks),
+            closed: own_changes::closed(Act::SwitchStartup)
+                .filter(|_| !looks)
+                .map(shut),
             ..Switching::with(Box::new(open), Arc::new(this_pcs))
         }
     }
@@ -187,31 +191,33 @@ fn this_pcs(_: &Change) -> Now {
     Now::Unread
 }
 
-#[cfg(all(windows, not(test), any(debug_assertions, feature = "dev")))]
+#[cfg(all(windows, not(test)))]
 fn open(ctx: &Context) -> Result<Session, Refused> {
     // What is made up is only looked at.
     if crate::tools::demo::asked_for().is_some() {
         return Err(Refused::NoThread);
     }
     let ctx = ctx.clone();
-    own_changes::open(move || ctx.request_repaint())
+    own_changes::open(Act::SwitchStartup, move || ctx.request_repaint())
 }
 
-/// Only Windows has these records; no test opens this PC's own journal, and a release has no way in.
-#[cfg(not(all(windows, not(test), any(debug_assertions, feature = "dev"))))]
+/// Only Windows has these records, and no test opens this PC's own journal.
+#[cfg(not(all(windows, not(test))))]
 fn open(_: &Context) -> Result<Session, Refused> {
     Err(Refused::NoThread)
 }
 
 /// What the selected entries give for one of the two buttons.
-fn wanted(selected: &[&Entry], on: bool, windows: (u32, u32), now: SystemTime) -> Switch {
+fn wanted(selected: &[&Entry], on: bool, windows: Option<(u32, u32)>, now: SystemTime) -> Switch {
     let mut out = Switch {
         on,
         all: Vec::new(),
         not: Vec::new(),
     };
     for e in selected {
-        match switch(e, on, now, windows) {
+        // An unknown Windows may be 7, which such a record means nothing to.
+        let change = windows.ok_or(Cant::Version);
+        match change.and_then(|v| switch(e, on, now, v)) {
             Ok((Whose::Account, change)) => out.all.push(One {
                 entry: (*e).clone(),
                 change,
@@ -246,7 +252,12 @@ impl Switching {
     }
 
     /// Why the button that switches `selected` on or off can't be pressed; none when it can.
-    pub fn off(&self, selected: &[&Entry], on: bool, windows: (u32, u32)) -> Option<String> {
+    pub fn off(
+        &self,
+        selected: &[&Entry],
+        on: bool,
+        windows: Option<(u32, u32)>,
+    ) -> Option<String> {
         if let Some(why) = self.closed {
             return Some(why.into());
         }
@@ -326,7 +337,13 @@ impl Switching {
     }
 
     /// Enable or Disable: what the entries are now comes next, then the preview and the question.
-    pub fn press(&mut self, ctx: &Context, selected: &[&Entry], on: bool, windows: (u32, u32)) {
+    pub fn press(
+        &mut self,
+        ctx: &Context,
+        selected: &[&Entry],
+        on: bool,
+        windows: Option<(u32, u32)>,
+    ) {
         let wanted = wanted(selected, on, windows, SystemTime::now());
         if self.idle() && self.closed.is_none() && !wanted.all.is_empty() {
             self.said = None;
@@ -457,7 +474,14 @@ impl Switching {
             }
             (News::Ran(report, after, batches), Step::Running(on, names)) => {
                 self.undo = last(&batches, &self.passed);
-                self.end(Some(ran(&report, &after, on, &names)));
+                let made = batches.iter().find(|b| Some(b.id) == report.batch);
+                let partly: Vec<u32> = made
+                    .into_iter()
+                    .flat_map(|b| b.steps.values())
+                    .filter(|s| s.status == PARTLY)
+                    .map(|s| s.seq)
+                    .collect();
+                self.end(Some(ran(&report, &after, &partly, on, &names)));
             }
             (News::Undone(all, batches), Step::Undoing(id, names)) => {
                 if batches.iter().any(|b| b.id == id && stays(b, &all)) {
@@ -633,8 +657,15 @@ fn stale(changed: &[u32], names: &Names) -> String {
     format!("{STALE} It is about: {}.", which.join(", "))
 }
 
-/// What came of a switch. An entry is said to be switched only when Windows shows it so.
-fn ran(report: &BatchReport, after: &[(u32, After)], on: bool, names: &Names) -> String {
+/// What came of a switch. An entry is said to be switched only when its record, read again as
+/// Windows reads it, says so. `partly`: the changes that failed and left something behind.
+fn ran(
+    report: &BatchReport,
+    after: &[(u32, After)],
+    partly: &[u32],
+    on: bool,
+    names: &Names,
+) -> String {
     let state = if on { "on" } else { "off" };
     let mut said = Vec::new();
     if let Outcome::Halted { error, .. } = &report.outcome {
@@ -646,7 +677,9 @@ fn ran(report: &BatchReport, after: &[(u32, After)], on: bool, names: &Names) ->
         .map(|(n, _)| *n)
         .collect();
     match good.as_slice() {
-        [] if report.done.is_empty() => said.push("Nothing was changed.".into()),
+        [] if report.done.is_empty() && partly.is_empty() => {
+            said.push("Nothing was changed.".into())
+        }
         [] => {}
         [one] => said.push(format!("{} is switched {state}.", name(names, *one))),
         all => said.push(format!("{} entries are switched {state}.", all.len())),
@@ -656,7 +689,7 @@ fn ran(report: &BatchReport, after: &[(u32, After)], on: bool, names: &Names) ->
         said.push(match after {
             After::AsAsked => continue,
             After::NotShown => format!(
-                "{name}: the record is written, but Windows doesn't show the entry switched {state}."
+                "{name}: Windows' record is written, but read again it doesn't say switched {state}."
             ),
             After::TakenBack => format!(
                 "{name} became another entry at that very moment, so its switch was taken back."
@@ -665,6 +698,12 @@ fn ran(report: &BatchReport, after: &[(u32, After)], on: bool, names: &Names) ->
                 "{name} became another entry at that very moment, and its switch couldn't be taken back ({why}). Look at what it starts now."
             ),
         });
+    }
+    for n in partly {
+        said.push(format!(
+            "{} may be switched {state} or not: look at the list. Undo puts its old record back.",
+            name(names, *n)
+        ));
     }
     for (n, _) in &report.skipped {
         said.push(format!(
@@ -691,9 +730,7 @@ fn stays(batch: &BatchView, told: &[(u32, Undid)]) -> bool {
 
 /// The last switch that still stands, but for those in `passed`, and what it did.
 fn last(batches: &[BatchView], passed: &[u64]) -> Option<(u64, String)> {
-    let stands = |b: &&BatchView| {
-        !passed.contains(&b.id) && b.steps.values().any(|s| s.status == Status::Done)
-    };
+    let stands = |b: &&BatchView| !passed.contains(&b.id) && !own_changes::standing(b).is_empty();
     let ours = |b: &BatchView| Some((b.id, b.title.strip_prefix(TITLE)?.to_string()));
     batches.iter().rev().filter(stands).find_map(ours)
 }
@@ -712,7 +749,7 @@ fn undone(all: &[(u32, Undid)], names: &Names) -> String {
                 format!("{name}: undone. The entry itself is gone, so nothing starts.")
             }
             Undid::NotShown => format!(
-                "{name}: the old record is back, but Windows doesn't show the entry as it was."
+                "{name}: Windows' old record is back, but read again it doesn't say what it said before."
             ),
             Undid::Replaced(Now::There(now)) => format!(
                 "{name} became another entry while it was undone, and the old record holds for that one now. \
@@ -735,10 +772,23 @@ fn undone(all: &[(u32, Undid)], names: &Names) -> String {
     said.join(" ")
 }
 
+const RAISED: &str =
+    "Mister Cleaner was started as administrator. Start it normally to switch your own entries.";
+
+/// Why the buttons are off, whatever is selected.
+fn shut(why: Closed) -> &'static str {
+    match why {
+        Closed::NotYet => "Switching an entry comes in a later version.",
+        Closed::NotHere => "This test build switches entries only in a test machine.",
+        Closed::Raised => RAISED,
+    }
+}
+
 fn refused(r: Refused) -> String {
     match r {
         Refused::Busy => BUSY,
         Refused::NotAllowed => "Mister Cleaner doesn't make this change. Nothing was changed.",
+        Refused::Closed(why) => shut(why),
         Refused::NoThread => "Mister Cleaner couldn't start this. Nothing was changed.",
     }
     .into()
@@ -749,11 +799,8 @@ fn failed(f: Failure) -> String {
         Failure::InUse => {
             "Another Mister Cleaner is making a change. Try again when it is done.".into()
         }
-        Failure::Raised => {
-            "Mister Cleaner was started as administrator. Start it normally to switch your own \
-             entries."
-                .into()
-        }
+        Failure::Raised => RAISED.into(),
+        Failure::Refused(r) => refused(r),
         Failure::Insecure(why) => {
             format!(
                 "The folder for undoing changes isn't safe to use, so nothing was changed: {why}"

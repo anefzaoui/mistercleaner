@@ -14,8 +14,8 @@ pub const CLEAN: bool = false;
 /// Registry's "Fix selected Issues...".
 pub const FIX_REGISTRY: bool = false;
 
-/// Tools > Startup: Enable, Disable and Delete. A build for tests does the first two in a test
-/// machine (`own_changes.rs`, which checks this constant).
+/// Tools > Startup: Enable and Disable. `own_changes/door.rs` asks it each time; a build for tests
+/// also does them in a test machine. (Delete isn't there yet, and stays off.)
 pub const SWITCH_STARTUP: bool = false;
 
 /// Tools > Uninstall: starting a program's own uninstaller.

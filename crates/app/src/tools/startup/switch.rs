@@ -29,6 +29,8 @@ pub enum Whose {
 pub enum Cant {
     /// Windows 7: there is no record to write.
     NoRecords,
+    /// Which Windows this is couldn't be told: it may be Windows 7.
+    Version,
     /// It runs once, and Windows removes it.
     RunsOnce,
     /// Its record couldn't be read: what it was before isn't known, so it couldn't be put back.
@@ -51,6 +53,9 @@ impl Cant {
         match self {
             Cant::NoRecords => {
                 "Windows 7 keeps no record to switch an entry off. Use System Configuration."
+            }
+            Cant::Version => {
+                "Mister Cleaner couldn't tell which Windows this is, so it switches nothing."
             }
             Cant::RunsOnce => "This entry runs once, then Windows removes it.",
             Cant::Unknown => "Windows' record of this entry couldn't be read, so it isn't changed.",
