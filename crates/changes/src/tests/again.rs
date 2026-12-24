@@ -461,6 +461,8 @@ fn a_folder_that_cant_go_back_is_never_dropped_from_the_journal() {
     env.fake.fail(Op::Move, 0, denied);
     let undo = engine.undo_batch(1, UndoOptions::default());
     assert_eq!(undo.failed.len(), 1, "{undo:?}");
+    let status = engine.batch(1).expect("batch").steps[&1].status.clone();
+    assert!(matches!(status, Status::Unknown(_)), "{status:?}");
     env.fake.advance(Duration::from_secs(90 * 24 * 3600));
     let purged = engine
         .purge(BatchKind::Other, env.fake.now())
