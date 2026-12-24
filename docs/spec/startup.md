@@ -56,7 +56,7 @@ under the rows, the Left and Right keys, or the wheel with Shift. The table is
 
 ## Switching an entry
 
-Off in every release until it has passed in the test machines: the buttons say so.
+Off in every release until it has passed in the test machines (`SWITCH_STARTUP`): the buttons say so.
 
 - **Enable** and **Disable** work on the selected entries. A box says what will be switched and what
   stays as it is, and why; nothing is written before the answer. Each entry is shown with where it
@@ -68,7 +68,8 @@ Off in every release until it has passed in the test machines: the buttons say s
   list before the question, and with the question right before the write: one that changed then stops
   the whole switch. It is compared once more right after: a switch that hit another entry is taken
   back at once.
-- **"Is switched off"** is said only when Windows then shows it so.
+- **"Is switched off"** is said only when the record, read again as Windows reads it, says so. Whether
+  Windows then starts the program isn't looked at.
 - **Undo** asks too, and shows what the entry starts now: another program may have taken its name
   since. It writes the record back byte for byte, or removes it when there was none, also after a
   restart of Mister Cleaner. A record that something else changed since stays as it is. An entry that
@@ -76,15 +77,16 @@ Off in every release until it has passed in the test machines: the buttons say s
 - **A switch that something else changed since** is passed over once its undo said so; the ones before it
   can still be undone.
 - **A switch that failed or was cut in the middle:** the page looks up at once what stands, says so, and
-  offers its undo.
+  offers its undo. One that Windows refused although something was written isn't called unchanged; its
+  undo leaves a record that isn't as the switch wrote it.
 - **Off, with the reason:** an entry that is the whole computer's; one that runs once; one whose record,
   value or file can't be read whole; one whose name isn't whole text, or that Windows takes for
   another's (it ends in a dot or a space, or is a device's); a file that shares its record with another;
-  Windows 7.
+  Windows 7, and a Windows whose version can't be told.
 - A file in the Startup folder that is larger than 1 MB, which a shortcut never is, counts as one that
   can't be read whole: the button says so once it is pressed.
-- Started as administrator, Mister Cleaner doesn't switch the account's entries: it says to start it
-  normally.
+- Started as administrator, Mister Cleaner doesn't switch the account's entries: the buttons are off and
+  say to start it normally.
 
 ## Deliberate differences
 
