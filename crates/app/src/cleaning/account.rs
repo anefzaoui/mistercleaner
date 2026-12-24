@@ -661,19 +661,71 @@ mod tests {
         f.set_times(times).unwrap();
     }
 
-    /// How many targets every definition together lists, with these variables.
-    fn listed(env: &Env) -> Vec<String> {
+    /// Checks that no definition leads out of `root` with these variables, before anything is opened:
+    /// how many paths lead inside it, and how many can't be used (those are never opened).
+    fn every_path_is_inside(env: &Env, root: &Path) -> (usize, usize) {
+        use mcl_cleaners::pattern::{Dialect, Glob, expand};
+        use mcl_cleaners::{Detect, Exclude, Rule};
+        let text = root.display().to_string();
+        let mut names = text.split('\\');
+        let drive = names.next().unwrap().to_uppercase();
+        let names: Vec<Glob> = names.map(Glob::literal).collect();
+        let (mut inside, mut unusable) = (0, 0);
+        for item in &mcl_cleaners::definitions().items {
+            let mut paths: Vec<(&str, Dialect)> = Vec::new();
+            for d in &item.detect {
+                if let Detect::Path(p) = d {
+                    paths.push((p, Dialect::Winapp2));
+                }
+            }
+            for rule in &item.rules {
+                if let Rule::Files(f) = rule {
+                    paths.push((&f.folder, f.dialect));
+                }
+            }
+            for x in &item.excludes {
+                if let Exclude::Files { folder, .. } | Exclude::Tree { folder, .. } = x {
+                    paths.push((folder, Dialect::Winapp2));
+                }
+            }
+            for (path, dialect) in paths {
+                // A path that can't be used is never opened.
+                let Ok(patterns) = expand(path, env, dialect) else {
+                    unusable += 1;
+                    continue;
+                };
+                for p in patterns {
+                    assert!(
+                        p.drive == drive && p.names.starts_with(&names),
+                        "{}: {path} leads to {p:?}",
+                        item.id
+                    );
+                    inside += 1;
+                }
+            }
+        }
+        (inside, unusable)
+    }
+
+    /// What every definition together lists on the made-up PC, with these variables. Its folders are
+    /// the only ones looked at, never this PC's own, and all of them, however long it takes.
+    fn listed(env: &Env, pc: &Pc) -> Vec<String> {
+        let (inside, _) = every_path_is_inside(env, &pc.root);
+        assert!(inside > 1000, "{inside}");
         let defs = mcl_cleaners::definitions();
         let items: Vec<&mcl_cleaners::Item> = defs.items.iter().collect();
-        let own = protect(&std::env::temp_dir().join("Mister Cleaner tests, not made")).unwrap();
-        let analysis = mcl_cleaners::analyze(
-            &items,
-            env,
-            &MemoryRegistry::default(),
-            &own,
-            &mcl_cleaners::Options::default(),
-        )
-        .unwrap();
+        let own = protect(&pc.root.join("Mister Cleaner tests, not made")).unwrap();
+        let no_clock = mcl_cleaners::Limits {
+            max_time: std::time::Duration::MAX,
+            ..Default::default()
+        };
+        let options = mcl_cleaners::Options {
+            limits: no_clock,
+            ..Default::default()
+        };
+        let registry = MemoryRegistry::default();
+        let analysis = mcl_cleaners::analyze(&items, env, &registry, &own, &options).unwrap();
+        assert_eq!(analysis.stopped, None, "a list cut short proves nothing");
         let targets = analysis.items.iter().flat_map(|i| &i.targets);
         targets.map(|t| format!("{t:?}")).collect()
     }
@@ -698,14 +750,9 @@ mod tests {
         ] {
             old_file(&pc.root.join(rel), 10);
         }
-        let before = listed(&pc.unchecked());
-        println!(
-            "{} targets before, {} after",
-            before.len(),
-            listed(&env).len()
-        );
+        let before = listed(&pc.unchecked(), &pc);
         assert!(before.len() >= 5, "{before:?}");
-        assert_eq!(listed(&env), before);
+        assert_eq!(listed(&env, &pc), before);
     }
 
     /// No setting of the account brings a folder outside its profile into a clean.
@@ -739,7 +786,7 @@ mod tests {
             assert_eq!(left_out, said, "{name}");
         }
         let (env, _) = pc.with("TEMP", &elsewhere);
-        let found = listed(&env);
+        let found = listed(&env, &pc);
         assert!(!found.iter().any(|t| t.contains("Some Tool")), "{found:?}");
     }
 
@@ -908,8 +955,6 @@ mod tests {
     /// made up too, whatever Windows says of the real ones, and the registry is its list.
     #[test]
     fn a_test_profile_keeps_every_definition_inside_it() {
-        use mcl_cleaners::pattern::{Dialect, Glob, expand};
-        use mcl_cleaners::{Detect, Exclude, Rule};
         let tmp = tempfile::tempdir().unwrap();
         let root = mcl_cleaners::real_path(tmp.path()).unwrap();
         std::fs::write(root.join("registry.txt"), "HKCU\\Software\\Made Up\n").unwrap();
@@ -921,44 +966,7 @@ mod tests {
         assert!(key(r"HKCU\Software\Made Up"));
         assert!(!key(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion"));
 
-        let text = root.display().to_string();
-        let mut names = text.split('\\');
-        let drive = names.next().unwrap().to_uppercase();
-        let names: Vec<Glob> = names.map(Glob::literal).collect();
-        let (mut inside, mut unusable) = (0, 0);
-        for item in &mcl_cleaners::definitions().items {
-            let mut paths: Vec<(&str, Dialect)> = Vec::new();
-            for d in &item.detect {
-                if let Detect::Path(p) = d {
-                    paths.push((p, Dialect::Winapp2));
-                }
-            }
-            for rule in &item.rules {
-                if let Rule::Files(f) = rule {
-                    paths.push((&f.folder, f.dialect));
-                }
-            }
-            for x in &item.excludes {
-                if let Exclude::Files { folder, .. } | Exclude::Tree { folder, .. } = x {
-                    paths.push((folder, Dialect::Winapp2));
-                }
-            }
-            for (path, dialect) in paths {
-                // A path that can't be used is never opened.
-                let Ok(patterns) = expand(path, &account.env, dialect) else {
-                    unusable += 1;
-                    continue;
-                };
-                for p in patterns {
-                    assert!(
-                        p.drive == drive && p.names.starts_with(&names),
-                        "{}: {path} leads to {p:?}",
-                        item.id
-                    );
-                    inside += 1;
-                }
-            }
-        }
+        let (inside, unusable) = every_path_is_inside(&account.env, &root);
         println!("{inside} paths inside the test profile, {unusable} unusable");
         assert!(inside > 5000 && unusable < 20, "{inside}, {unusable}");
     }
