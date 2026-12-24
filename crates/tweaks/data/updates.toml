@@ -431,8 +431,8 @@ policy = true
 
 [[tweak]]
 id = "update-page-open"
-name = "The Windows Update page can be used"
-does = "You can look for and install updates in Settings. A policy that locks the page is taken away."
+name = "No policy locks the Windows Update page"
+does = "You can look for and install updates in Settings: a policy that locks that is taken away."
 loses = "Nothing: this is how Windows comes."
 page = "updates"
 group = "Automatic installation"
