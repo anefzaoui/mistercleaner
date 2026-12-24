@@ -1,8 +1,7 @@
 //! The earlier cleans: what they keep, their undo, and deleting that for good.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
-use std::path::Path;
 use std::sync::Arc;
 
 use mcl_changes::{
@@ -13,6 +12,7 @@ use mcl_cleaners::pattern::{Glob, PathPattern, expand};
 use mcl_cleaners::{Env, Item, Rule};
 use mcl_sysinfo::os::OsSystem;
 
+use super::super::account::Account;
 use super::super::clean::{
     Cleaned, Day, Deleted, End, Failed, Fate, File, Held, Kept, Moment, NotDeleted, OpenProgram,
     Past, PastState, PutBack,
@@ -23,7 +23,6 @@ use super::run::hold;
 use super::{Ends, Mind, Places, Way, Work};
 use crate::own_changes::Act;
 use crate::own_changes::door::Own;
-use crate::win32::running::Process;
 
 /// What a change of an earlier clean is now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,20 +209,23 @@ fn one_more(left: &mut Vec<(Kept, u64)>, why: Kept) {
     }
 }
 
-/// What a running program's items take: folders with names in them, and registry keys.
+/// What an item takes: folders with names in them, and registry keys.
 struct Takes {
-    program: OpenProgram,
-    files: Vec<(PathPattern, Vec<Glob>, bool)>,
+    files: Vec<InFolder>,
     keys: Vec<RegKey>,
 }
 
+/// Files with one of these names in such a folder, below it too, or not.
+struct InFolder {
+    folder: PathPattern,
+    names: Vec<Glob>,
+    below: bool,
+}
+
 impl Takes {
-    /// Of an item with a program that runs. Filters that only narrow it down are left out: too many
-    /// are put back later, never one too early.
-    fn of(item: &Item, env: &Env, running: &[Process]) -> Option<Takes> {
-        let background = look::Program::of(&item.application, [item])?.runs(running)?;
+    /// Filters that only narrow it down are left out: too many are put back later, never one too early.
+    fn of(item: &Item, env: &Env) -> Takes {
         let mut takes = Takes {
-            program: OpenProgram::new(&item.application, background),
             files: Vec::new(),
             keys: Vec::new(),
         };
@@ -234,20 +236,27 @@ impl Takes {
                     let names: Vec<Glob> = names.collect();
                     // One that doesn't resolve now took nothing here.
                     for folder in expand(&rule.folder, env, rule.dialect).unwrap_or_default() {
-                        takes.files.push((folder, names.clone(), rule.recurse));
+                        takes.files.push(InFolder {
+                            folder,
+                            names: names.clone(),
+                            below: rule.recurse,
+                        });
                     }
                 }
                 Rule::Registry { key, .. } => takes.keys.push(engine_key(key)),
                 Rule::InFile { .. } => {}
             }
         }
-        Some(takes)
+        takes
     }
 
     fn takes(&self, change: &Change) -> bool {
         let key = match change {
             Change::DeleteKey { key } | Change::DeleteValue { key, .. } => key,
-            other => return other.path().is_some_and(|(path, _)| self.path(path)),
+            other => {
+                let path = other.path().map(|(path, _)| path.to_string_lossy());
+                return path.is_some_and(|path| self.files.iter().any(|f| f.has(&path)));
+            }
         };
         let below = |top: &RegKey| {
             let (key, top) = (key.path.to_lowercase(), top.path.to_lowercase());
@@ -258,26 +267,125 @@ impl Takes {
             .iter()
             .any(|top| top.root == key.root && below(top))
     }
+}
 
-    fn path(&self, path: &Path) -> bool {
-        let path = path.to_string_lossy();
+impl InFolder {
+    fn has(&self, path: &str) -> bool {
         let mut names = path.split('\\');
         let drive = names.next().unwrap_or_default();
         let names: Vec<&str> = names.collect();
-        self.files.iter().any(|(folder, files, below)| {
-            let depth = folder.names.len();
-            let there = folder.drive.eq_ignore_ascii_case(drive)
-                && names.len() >= depth
-                && folder.names.iter().zip(&names).all(|(g, n)| g.matches(n));
-            // The folder itself, one that was emptied below it, or a file with one of the names.
-            there
-                && (names.len() == depth
-                    || (*below || names.len() == depth + 1)
-                        && (files.is_empty()
-                            || names
-                                .last()
-                                .is_some_and(|n| files.iter().any(|g| g.matches(n)))))
-        })
+        let folder = &self.folder;
+        let depth = folder.names.len();
+        let there = folder.drive.eq_ignore_ascii_case(drive)
+            && names.len() >= depth
+            && folder.names.iter().zip(&names).all(|(g, n)| g.matches(n));
+        // The folder itself, one that was emptied below it, or a file with one of the names.
+        there
+            && (names.len() == depth
+                || (self.below || names.len() == depth + 1)
+                    && (self.names.is_empty()
+                        || names
+                            .last()
+                            .is_some_and(|n| self.names.iter().any(|g| g.matches(n)))))
+    }
+
+    /// The folder's first names, up to the one that isn't fixed, in small letters.
+    fn fixed(&self) -> String {
+        let names = self.folder.names.iter().map_while(Glob::as_literal);
+        let mut fixed = self.folder.drive.clone();
+        for name in names {
+            fixed.push('\\');
+            fixed.push_str(name);
+        }
+        fixed.to_lowercase()
+    }
+}
+
+/// The programs that nobody can see running, and what their items take, found by its fixed folder or key:
+/// a clean can have tens of thousands of files, and there are thousands of items.
+struct Unseen<'a> {
+    names: Vec<&'a str>,
+    files: HashMap<String, Vec<(usize, InFolder)>>,
+    keys: HashMap<String, Vec<usize>>,
+}
+
+/// A key as [`Unseen`] has it.
+fn key_name(key: &RegKey) -> String {
+    format!("{:?}\\{}", key.root, key.path).to_lowercase()
+}
+
+/// `path` itself, and each folder it is in.
+fn ups(path: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(path), |p| p.rsplit_once('\\').map(|(up, _)| up))
+}
+
+impl<'a> Unseen<'a> {
+    fn of(defs: &'a [Item], account: &Account) -> Unseen<'a> {
+        let mut all = Unseen {
+            names: Vec::new(),
+            files: HashMap::new(),
+            keys: HashMap::new(),
+        };
+        // Folders that every program uses: a rule for files right in one says nothing of whose they are.
+        let env = &account.env;
+        let everyones = [
+            "Temp",
+            "LocalAppData",
+            "AppData",
+            "UserProfile",
+            "LocalLowAppData",
+        ];
+        let everyones = everyones.iter().filter_map(|name| env.get(name));
+        let everyones: HashSet<String> = everyones.flatten().map(|f| f.to_lowercase()).collect();
+        for item in defs.iter().filter(|i| i.program_unknown()) {
+            let n = all.names.len();
+            all.names.push(item.program_name());
+            let takes = Takes::of(item, env);
+            for rule in takes.files {
+                let fixed = rule.fixed();
+                let whole = rule.folder.names.iter().all(|g| g.as_literal().is_some());
+                if !(whole && everyones.contains(&fixed)) {
+                    all.files.entry(fixed).or_default().push((n, rule));
+                }
+            }
+            for key in takes.keys {
+                all.keys.entry(key_name(&key)).or_default().push(n);
+            }
+        }
+        all
+    }
+
+    /// The programs that what is still kept of this clean belongs to.
+    fn of_kept(&self, batch: &BatchView, names: Option<&HashSet<OsString>>) -> Vec<String> {
+        let mut found: BTreeSet<usize> = BTreeSet::new();
+        let kept = batch.steps.values().filter(|s| is(s, names) == Is::Kept);
+        for step in kept {
+            match &step.step.change {
+                Change::DeleteKey { key } | Change::DeleteValue { key, .. } => {
+                    let key = key_name(key);
+                    found.extend(ups(&key).filter_map(|k| self.keys.get(k)).flatten());
+                }
+                other => {
+                    let Some((path, _)) = other.path() else {
+                        continue;
+                    };
+                    let path = path.to_string_lossy();
+                    let small = path.to_lowercase();
+                    for (n, rule) in ups(&small).filter_map(|f| self.files.get(f)).flatten() {
+                        if !found.contains(n) && rule.has(&path) {
+                            found.insert(*n);
+                        }
+                    }
+                }
+            }
+        }
+        let mut all: Vec<String> = Vec::new();
+        for name in found.into_iter().map(|n| self.names[n]) {
+            if !all.iter().any(|a| a == name) {
+                all.push(name.into());
+            }
+        }
+        all
     }
 }
 
@@ -303,10 +411,15 @@ impl<W: Way> Mind<W> {
         let Some(engine) = self.opened()? else {
             return Ok(Vec::new());
         };
+        let account = self.way.account();
+        let defs = (self.defs)();
+        // Made once there is a clean to ask of.
+        let unseen = std::cell::LazyCell::new(|| Unseen::of(defs, &account));
         let mut all: Vec<Past> = engine
             .batches()
             .filter_map(|batch| {
-                let sum = Sum::of(batch, engine.kept_names(batch.id).as_ref());
+                let names = engine.kept_names(batch.id);
+                let sum = Sum::of(batch, names.as_ref());
                 sum.all.any().then(|| Past {
                     clean: batch.id,
                     at: moment(batch.time),
@@ -317,6 +430,10 @@ impl<W: Way> Mind<W> {
                     state: sum.state(),
                     gone: sum.lost,
                     unsure: sum.unsure,
+                    unseen: match sum.state().held() {
+                        true => unseen.of_kept(batch, names.as_ref()),
+                        false => Vec::new(),
+                    },
                 })
             })
             .collect();
@@ -349,6 +466,7 @@ impl<W: Way> Mind<W> {
         cleans.dedup();
         let (account, places) = self.places()?;
         let defs = (self.defs)();
+        let same = look::SameName::on(&account, defs);
         let mut engine = self.open(Act::Clean, &places)?;
         let was = before(&engine, &cleans);
         let todo = |steps: &BTreeMap<u32, StepView>| {
@@ -372,9 +490,10 @@ impl<W: Way> Mind<W> {
                 Err(why) => return Err(why.into()),
             };
             let open = defs.iter().filter_map(|item| {
-                let takes = Takes::of(item, &account.env, &running)?;
+                let program = look::Program::of([item], &same)?.runs(&running)?;
+                let takes = Takes::of(item, &account.env);
                 let has = |s: &StepView| takes.takes(&s.step.change);
-                steps.values().any(has).then_some(takes.program)
+                steps.values().any(has).then_some(program)
             });
             let open: Vec<OpenProgram> = open.collect();
             if !open.is_empty() && !progress.is_stopping() {
@@ -493,6 +612,15 @@ impl<W: Way> Mind<W> {
             // Taken out of the journal: that was the last of it.
             let after = now.and_then(|b| b.steps.get(n));
             let after = after.map_or(Is::Deleted, |s| is(s, None));
+            let of = file(&step.step.change, &step.step.old, Fate::Unknown);
+            let fate = match (was, after) {
+                (Is::Lost, _) => Fate::Lost,
+                (_, Is::Deleted) => Fate::Deleted,
+                (_, Is::Stuck) => Fate::Stuck,
+                (Is::Kept, Is::Kept) => Fate::Kept,
+                _ => Fate::Unknown,
+            };
+            one.fates.insert(of.path, fate);
             let part = match (was, after) {
                 (Is::Nothing | Is::Back | Is::Deleted | Is::Lost, _) => continue,
                 (Is::Unsure, _) | (_, Is::Unsure) => &mut one.unsure,
@@ -535,12 +663,17 @@ impl<W: Way> Mind<W> {
             return Err(Ends::Unfinished(Failed::Inside));
         };
         let one = self.delete_one(&mut engine, clean, steps, progress);
-        let one = one.map_err(|ends| match ends {
-            Ends::Failed(why) => Ends::Unfinished(why),
-            ends => ends,
+        let one = one.map_err(|ends| {
+            // What the items' lists say isn't true any more, and nobody knows what is.
+            self.last.clear();
+            match ends {
+                Ends::Failed(why) => Ends::Unfinished(why),
+                ends => ends,
+            }
         })?;
         engine.tidy();
         (cleaned.kept, cleaned.stuck) = (one.rest, one.stuck);
+        cleaned.still_told = one.still_told;
         if progress.is_stopping() && one.rest.any() {
             cleaned.end = End::Stopped(Held::default());
         }
@@ -550,17 +683,11 @@ impl<W: Way> Mind<W> {
         Ok(())
     }
 
-    /// The files of the last clean's items are deleted now, or its list is read from the journal.
+    /// What the deletion after the last clean made of its items' files.
     fn last_deleted(&mut self, one: &One) {
-        let whole = !one.rest.any() && !one.stuck.any() && !one.unsure.any();
-        for file in self
-            .last
-            .iter_mut()
-            .flatten()
-            .filter(|f| f.fate == Fate::Kept)
-        {
-            // Which of them stayed isn't told apart here: Past cleans has each.
-            file.fate = if whole { Fate::Deleted } else { Fate::Unknown };
+        let kept = self.last.iter_mut().flatten();
+        for file in kept.filter(|f| f.fate == Fate::Kept) {
+            file.fate = one.fates.get(&file.path).copied().unwrap_or(Fate::Unknown);
         }
     }
 }
@@ -574,4 +701,6 @@ struct One {
     stuck: Held,
     unsure: Held,
     still_told: bool,
+    /// What became of each file and entry, by its name in [`File::path`].
+    fates: HashMap<String, Fate>,
 }
