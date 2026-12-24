@@ -6,7 +6,7 @@ use std::io::{Read, Seek};
 
 use crate::disk::{Disk, Piece, Place, Stream};
 use crate::judge::{Content, Facts, rate};
-use crate::kinds::{self, Kind};
+use crate::kinds::{self, Kind, Proof};
 use crate::map::Space;
 use crate::recycle::{self, Original};
 use crate::time::When;
@@ -96,17 +96,21 @@ pub struct View<'a, R> {
     pub stream: Stream<'a>,
     pub len: u64,
     pub left: u64,
+    /// A part of the file couldn't be read, or the budget was used up.
+    pub short: bool,
 }
 
 impl<R: Read + Seek> kinds::Bytes for View<'_, R> {
     fn read(&mut self, at: u64, buf: &mut [u8]) -> bool {
         let n = buf.len() as u64;
         let there = at.checked_add(n).is_some_and(|end| end <= self.len);
-        if !there || self.left < n {
+        if !there {
             return false;
         }
-        self.left -= n;
-        self.stream.read(self.disk, at, buf).is_ok()
+        let read = self.left >= n && self.stream.read(self.disk, at, buf).is_ok();
+        self.left = self.left.saturating_sub(n);
+        self.short |= !read;
+        read
     }
 
     fn len(&self) -> u64 {
@@ -155,9 +159,7 @@ pub fn finish<R: Read + Seek>(
     share(&files, &mut facts);
     compare(disk, &files, &mut facts, scan, watch);
 
-    for (f, mut facts) in files.into_iter().zip(facts) {
-        let fits = matches!(facts.content, Content::Start | Content::Whole);
-        facts.damaged |= f.doubtful && !fits;
+    for (f, facts) in files.into_iter().zip(facts) {
         let (state, why) = rate(&facts);
         let original = recycle::pair(&f.name)
             .and_then(|(rest, _)| bin.get(&(f.parent.no, rest.to_owned())))
@@ -248,6 +250,7 @@ fn facts<R: Read + Seek>(disk: &mut Disk<R>, space: &mut Space, f: &Raw) -> Fact
         packed: f.packed.is_some(),
         damaged: f.damaged,
         sure: f.sure,
+        guess: f.doubtful,
         ..Facts::default()
     };
     if let Place::Pieces { pieces, .. } = &f.place {
@@ -262,11 +265,10 @@ fn facts<R: Read + Seek>(disk: &mut Disk<R>, space: &mut Space, f: &Raw) -> Fact
     facts
 }
 
-/// Marks the files whose place, or a part of it, another deleted file claims too. Two records of one
-/// file (it was renamed or moved, then deleted) have the very same place and size: that is one claim.
+/// Marks the files whose place, or a part of it, another deleted file claims too. Also two with the
+/// very same place and size: on NTFS a renamed file keeps its record, so two records are two files;
+/// on FAT32 and exFAT it could be one that was renamed, and nothing says so.
 fn share(files: &[Raw], facts: &mut [Facts]) {
-    let mut claims: HashMap<(&[Piece], u64), usize> = HashMap::new();
-    let mut of = vec![usize::MAX; files.len()];
     let mut parts: Vec<(u64, u64, usize)> = Vec::new();
     for (i, f) in files.iter().enumerate() {
         let Place::Pieces { pieces, .. } = &f.place else {
@@ -275,32 +277,23 @@ fn share(files: &[Raw], facts: &mut [Facts]) {
         if f.live || facts[i].used >= facts[i].clusters {
             continue;
         }
-        let next = claims.len();
-        let claim = *claims.entry((pieces, f.size)).or_insert(next);
-        of[i] = claim;
-        if claim == next {
-            let there = pieces.iter().filter_map(|p| Some((p.at?, p.len)));
-            parts.extend(there.map(|(at, len)| (at, at.saturating_add(len), claim)));
-        }
+        let there = pieces.iter().filter_map(|p| Some((p.at?, p.len)));
+        parts.extend(there.map(|(at, len)| (at, at.saturating_add(len), i)));
     }
     parts.sort_unstable();
-    let mut shared = vec![false; claims.len()];
     // The part that reaches furthest so far: whatever starts before its end lies over it.
     let mut last: Option<(u64, usize)> = None;
-    for (from, to, claim) in parts {
+    for (from, to, i) in parts {
         if let Some((end, other)) = last
             && from < end
-            && other != claim
+            && other != i
         {
-            shared[claim] = true;
-            shared[other] = true;
+            facts[i].shared = true;
+            facts[other].shared = true;
         }
         if last.is_none_or(|(end, _)| to > end) {
-            last = Some((to, claim));
+            last = Some((to, i));
         }
-    }
-    for (facts, claim) in facts.iter_mut().zip(of) {
-        facts.shared = shared.get(claim).copied().unwrap_or(false);
     }
 }
 
@@ -332,7 +325,7 @@ fn compare<R: Read + Seek>(
         if scan.stopped {
             return;
         }
-        if done % 64 == 0 && !watch(Step::Contents, done as u64, all) {
+        if !watch(Step::Contents, done as u64, all) {
             scan.stopped = true;
             return;
         }
@@ -376,24 +369,51 @@ fn content<R: Read + Seek>(disk: &mut Disk<R>, f: &Raw, facts: &Facts) -> Conten
             return Content::Zeros;
         }
     }
-    match fits {
-        None => Content::NoKnownKind,
-        Some(false) => Content::Other,
-        // Only where the answer changes the rating is more than the start read.
-        Some(true) if facts.sure || facts.clusters < 2 => Content::Start,
-        Some(true) => {
-            let mut view = View {
-                disk,
-                stream,
-                len: f.size,
-                left: f.size.min(MOST_READ) + (1 << 20),
-            };
-            let kind = Kind::at_start(&b);
-            if kind.is_some_and(|k| kinds::whole(k, &mut view)) {
-                Content::Whole
-            } else {
-                Content::Start
-            }
+    if fits == Some(false) {
+        return Content::Other;
+    }
+    let part_zeros = part_zeros(disk, pieces, valid, f.size);
+    // What is larger is read in its last part only, where a ZIP archive has its list.
+    let kind = Kind::at_start(&b).filter(|k| f.size <= MOST_READ || *k == Kind::Zip);
+    if let Some(kind) = kind.filter(|_| fits == Some(true)) {
+        let mut view = View {
+            disk,
+            stream,
+            len: f.size,
+            left: f.size.min(MOST_READ) + (1 << 20),
+            short: false,
+        };
+        match kinds::proof(kind, &mut view) {
+            Proof::Checksums => return Content::Proven,
+            Proof::Fits if !part_zeros => return Content::Fits,
+            Proof::Broken if !view.short => return Content::Broken,
+            _ => {}
         }
     }
+    match fits {
+        _ if part_zeros => Content::PartZeros,
+        None => Content::NoKnownKind,
+        _ => Content::Start,
+    }
+}
+
+/// Whether one of a few blocks spread over the file, after its first, is nothing but zeros although
+/// its record says that something was written there.
+fn part_zeros<R: Read + Seek>(disk: &mut Disk<R>, pieces: &[Piece], valid: u64, size: u64) -> bool {
+    const LOOKS: u64 = 8;
+    let blocks = size.min(valid) / SAMPLE;
+    if blocks < 2 || pieces.iter().any(|p| p.at.is_none()) {
+        return false;
+    }
+    let mut stream = Stream::new(pieces, valid);
+    let mut b = vec![0; SAMPLE as usize];
+    let mut before = 0;
+    (1..=LOOKS).any(|i| {
+        let block = ((blocks - 1) as u128 * i as u128 / LOOKS as u128) as u64;
+        if block == before {
+            return false;
+        }
+        before = block;
+        stream.read(disk, block * SAMPLE, &mut b).is_ok() && b.iter().all(|b| *b == 0)
+    })
 }
