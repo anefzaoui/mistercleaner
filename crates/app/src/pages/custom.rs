@@ -1127,6 +1127,10 @@ pub(super) fn button(ui: &mut Ui, r: Rect, label: &str) -> bool {
     resp.clicked()
 }
 
+// No build has an engine behind Run Cleaner yet: the button is off, and only the stand-in of tests and
+// debug builds has it on. The order itself asks the constant again ([`clean::Clean`]).
+const _: () = assert!(!crate::abilities::CLEAN, "Run Cleaner starts nothing yet");
+
 /// A button that can't be pressed now: grey, with dark text. A screen reader finds it, as off.
 pub(super) fn button_off(ui: &Ui, r: Rect, label: &str) {
     ui.interact(r, ui.scope_id().with(("cbtn", label)), Sense::hover())
