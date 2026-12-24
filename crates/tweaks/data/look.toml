@@ -2001,3 +2001,343 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+# Desktop: icons, wallpaper and colours.
+
+[[tweak]]
+id = "colours-apps-dark"
+name = "Dark apps"
+does = "Apps that know a dark look use it."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["dark mode", "night", "theme"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:colors"
+windows = [
+    { from = 14393, to = 19044, proof = "to check: no page says this Windows has the value" },
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+name = "AppsUseLightTheme"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "colours-windows-dark"
+name = "Dark taskbar and Start"
+does = "The taskbar, Start and the notification centre are dark."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["dark mode", "night", "theme"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:colors"
+windows = [
+    { from = 18362, to = 19045, proof = "to check: what a fresh Windows 10 starts with depends on its edition" },
+    { from = 22000, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+name = "SystemUsesLightTheme"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "colours-accent-taskbar"
+name = "Your colour on Start and the taskbar"
+does = "Start and the taskbar take your accent colour."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["accent color"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:colors"
+windows = [
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+name = "ColorPrevalence"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "colours-accent-titles"
+name = "Your colour on title bars"
+does = "Title bars and window borders take your accent colour."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["accent color", "window borders"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:colors"
+windows = [
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\DWM'
+name = "ColorPrevalence"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "colours-from-wallpaper"
+name = "Accent colour from the wallpaper"
+does = "Windows picks the accent colour from your wallpaper."
+loses = "A colour you chose yourself is replaced."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["accent color", "background"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:colors"
+windows = [
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Control Panel\Desktop'
+name = "AutoColorization"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "desktop-icon-this-pc"
+name = "Show This PC on the desktop"
+does = "The desktop has an icon for This PC."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["Computer", "My Computer"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:themes"
+windows = [
+    { from = 7601, to = 7601, proof = "https://techcommunity.microsoft.com/blog/askds/controlling-usmt-desktop-shell-icon-behavior-from-xp-and-how-to-create-registry-/398572" },
+    { from = 9600, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://techcommunity.microsoft.com/blog/askds/controlling-usmt-desktop-shell-icon-behavior-from-xp-and-how-to-create-registry-/398572", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel'
+name = "{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "desktop-icon-user-folder"
+name = "Show your user folder on the desktop"
+does = "The desktop has an icon for your user folder."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["profile", "home"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:themes"
+windows = [
+    { from = 7601, to = 7601, proof = "https://techcommunity.microsoft.com/blog/askds/controlling-usmt-desktop-shell-icon-behavior-from-xp-and-how-to-create-registry-/398572" },
+    { from = 9600, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://techcommunity.microsoft.com/blog/askds/controlling-usmt-desktop-shell-icon-behavior-from-xp-and-how-to-create-registry-/398572", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel'
+name = "{59031a47-3f72-44a7-89c5-5595fe6b30ee}"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "desktop-icon-network"
+name = "Show Network on the desktop"
+does = "The desktop has an icon for Network."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["neighbourhood"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:themes"
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel'
+name = "{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "desktop-icon-control-panel"
+name = "Show Control Panel on the desktop"
+does = "The desktop has an icon for Control Panel."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["settings"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:themes"
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel'
+name = "{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "desktop-no-recycle-bin"
+name = "No Recycle Bin on the desktop"
+does = "The Recycle Bin leaves the desktop and most of File Explorer. It keeps working."
+loses = "Getting a deleted file back takes longer, because its icon is gone."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["trash"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 7601, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-desktop#norecyclebinicon" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-desktop#norecyclebinicon", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\NonEnum'
+name = "{645FF040-5081-101B-9F08-00AA002F954E}"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "desktop-shortcut-name"
+name = 'New shortcuts without "- Shortcut"'
+does = "A new shortcut has the name of what it opens and nothing more."
+loses = "A shortcut is told from its file only by its arrow."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["link", "suffix"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\NamingTemplates'
+name = "ShortcutNameTemplate"
+kind = "text"
+on = "%s.lnk"
+off = "not there"
+also-on = ['"%s.lnk"']
+
+[[tweak]]
+id = "desktop-wallpaper-quality"
+name = "Wallpaper in full quality"
+does = "Windows no longer compresses a JPEG picture used as wallpaper."
+loses = "The copy Windows keeps of it is larger."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["JPEG", "background", "blurry"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:personalization-background"
+windows = [
+    { from = 10240, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Control Panel\Desktop'
+name = "JPEGImportQuality"
+kind = "dword"
+on = 100
+off = "not there"
+also-off = [85]
