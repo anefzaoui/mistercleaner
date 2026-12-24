@@ -185,6 +185,8 @@ pub struct ItemCleaned {
     pub open: Option<OpenProgram>,
     /// What isn't done of it yet, so it is still there ([`Planned::missing`]).
     pub missing: Vec<&'static str>,
+    /// Files that went and that it names too, but that are counted for another item ([`Planned::shared`]).
+    pub shared: u64,
 }
 
 /// Why an order wasn't started, or not finished: [`News`] says which.
