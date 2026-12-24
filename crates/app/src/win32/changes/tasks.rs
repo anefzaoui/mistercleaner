@@ -391,6 +391,17 @@ mod tests {
         assert_eq!(signs_in(&own), None);
     }
 
+    /// A task that starts when it is registered doesn't run because an undo puts it back.
+    #[test]
+    fn a_task_put_back_isnt_started_by_that() {
+        for new in [true, false] {
+            assert_ne!(how(new) & TASK_IGNORE_REGISTRATION_TRIGGERS.0, 0);
+            assert_ne!(how(new) & TASK_DONT_ADD_PRINCIPAL_ACE.0, 0);
+        }
+        // Only a new one: one that is there isn't written over.
+        assert_eq!(how(true) & TASK_CREATE_OR_UPDATE.0, TASK_CREATE.0);
+    }
+
     /// Refused before Windows is asked anything.
     #[test]
     fn only_a_path_from_the_root_folder_is_a_task() {
