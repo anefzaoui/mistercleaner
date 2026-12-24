@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parents[1]
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -31,8 +32,18 @@ class BuildZip(unittest.TestCase):
         shutil.copy(HERE / "build-zip.ps1", self.repo / "tools/release/build-zip.ps1")
         self.write("tools/ci/win7_imports.py", "")
         self.write("tools/release/third_party.py", "")
-        # Says that it was reached, as the packing would.
-        self.write("tools/release/pack.py", "print('PACKED')\n")
+        # Says that it was reached, as the packing would, and leaves the files it would.
+        self.write("tools/release/pack.py", """
+import sys
+from pathlib import Path
+out = Path(sys.argv[sys.argv.index("--out") + 1])
+out.mkdir(parents=True, exist_ok=True)
+if "--sums" in sys.argv:
+    (out / "SHA256SUMS.txt").write_text("sums")
+else:
+    (out / "a.zip").write_text("zip")
+    print("PACKED")
+""")
         self.build("")
 
     def git(self, *args: str) -> str:
@@ -50,8 +61,8 @@ class BuildZip(unittest.TestCase):
         self.write("tools/win7/cargo.ps1", """
 $to = "$env:CARGO_TARGET_DIR\\x86_64-win7-windows-msvc\\release"
 New-Item -ItemType Directory -Force $to | Out-Null
-"exe" | Set-Content "$to\\mistercleaner.exe"
-"pdb" | Set-Content "$to\\mistercleaner.pdb"
+[IO.File]::WriteAllText("$to\\mistercleaner.exe", "exe")
+[IO.File]::WriteAllText("$to\\mistercleaner.pdb", "pdb")
 """ + meanwhile + "\n$global:LASTEXITCODE = 0\n")
         self.git("add", ".")
         self.git("commit", "-q", "-m", "a build")
@@ -78,6 +89,54 @@ New-Item -ItemType Directory -Force $to | Out-Null
         self.assertEqual(code, 0, said)
         self.assertIn("PACKED", said)
         self.assertNotIn("newest", said)
+        self.assertEqual(sorted(p.name for p in (self.out / "zips").iterdir()), ["SHA256SUMS.txt", "a.zip"])
+        # Its symbols are kept, under a name of this commit's own.
+        short = self.git("rev-parse", "HEAD")[:12]
+        kept = [p.name for p in (self.out / "symbols").iterdir()]
+        self.assertEqual(kept, [f"mistercleaner-0.1.0-pre.1-x64-{short}.pdb"])
+
+    def test_a_folder_with_brackets_is_one_like_any_other(self):
+        self.out = self.tmp / "out [1]"
+        code, said = self.run_it()
+        self.assertEqual(code, 0, said)
+        self.assertEqual(len(list((self.out / "symbols").glob("*.pdb"))), 1)
+        code, said = self.run_it()
+        self.assertNotEqual(code, 0)
+        self.assertIn("isn't empty", said)
+
+    def test_a_build_without_its_symbols_gives_no_zip(self):
+        self.build('[IO.File]::Delete("$to\\mistercleaner.pdb")')
+        code, said = self.run_it()
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("PACKED", said)
+        self.assertIn("the x64 build left no mistercleaner.pdb", said)
+
+    def test_no_zip_lies_there_when_the_sums_fail(self):
+        self.write("tools/release/pack.py", """
+import sys
+from pathlib import Path
+out = Path(sys.argv[sys.argv.index("--out") + 1])
+out.mkdir(parents=True, exist_ok=True)
+(out / "a.zip").write_text("zip")
+sys.exit("--sums" in sys.argv)
+""")
+        self.build("")
+        code, said = self.run_it()
+        self.assertNotEqual(code, 0)
+        self.assertIn("the checksums failed", said)
+        self.assertFalse((self.out / "zips").exists())
+
+    def test_a_profile_changed_by_the_shell_stops_it(self):
+        with mock.patch.dict("os.environ", {"CARGO_PROFILE_RELEASE_DEBUG": "0"}):
+            code, said = self.run_it()
+        self.assertNotEqual(code, 0)
+        self.assertIn("CARGO_PROFILE_RELEASE_DEBUG", said)
+        self.assertFalse((self.out / "build").exists())
+
+    def test_a_new_file_counts_whatever_git_is_set_to(self):
+        self.git("config", "status.showUntrackedFiles", "no")
+        self.write("crates/new.rs", "")
+        self.assertIn("changes that aren't committed", self.run_it()[1])
 
     def test_a_checkout_changed_during_the_build_isnt_packed(self):
         self.build('"more" | Add-Content Cargo.toml')

@@ -104,6 +104,10 @@ class Packing(unittest.TestCase):
             "repo/crates/cleaners/data/bleachbit/COPYING": "GPL of BleachBit\n",
             "repo/crates/cleaners/data/cleanerml/COPYING": "GPL of CleanerML\n",
             "repo/crates/cleaners/data/winapp2/License.md": "CC BY-SA\n",
+            "repo/crates/cleaners/data/SHA256SUMS": "0 bleachbit/x.xml\n",
+            "repo/crates/debloat/data/store-apps.tsv": "a table\n",
+            "repo/crates/debloat/data/Win11Debloat-LICENSE": "MIT of Win11Debloat\n",
+            "repo/crates/debloat/data/WSL-LICENSE": "MIT of WSL\n",
             "lists/THIRD-PARTY.txt": "crates\n",
             "lists/RUST-STANDARD-LIBRARY.html": "<p>std\n",
         }.items():
@@ -131,7 +135,8 @@ class Packing(unittest.TestCase):
             self.assertEqual(sorted(z.namelist()), sorted(folder + n for n in (
                 "mistercleaner.exe", "README.txt", "LICENSE.txt", "ATTRIBUTION.txt", "THIRD-PARTY.txt",
                 "licences/BleachBit-COPYING.txt", "licences/CleanerML-COPYING.txt",
-                "licences/Winapp2-License.txt", "licences/RUST-STANDARD-LIBRARY.html",
+                "licences/Winapp2-License.txt", "licences/Win11Debloat-LICENSE.txt",
+                "licences/WSL-LICENSE.txt", "licences/RUST-STANDARD-LIBRARY.html",
             )))
             self.assertEqual(z.read(folder + "mistercleaner.exe"), self.exe.read_bytes())
             readme = z.read(folder + "README.txt").decode()
@@ -182,7 +187,8 @@ class Packing(unittest.TestCase):
 
     def test_a_missing_or_empty_text_stops_it(self):
         for name in ("LICENSE", "ATTRIBUTION.md", "crates/cleaners/data/winapp2/License.md",
-                     "crates/cleaners/data/bleachbit/COPYING"):
+                     "crates/cleaners/data/bleachbit/COPYING", "crates/debloat/data/WSL-LICENSE",
+                     "crates/debloat/data/Win11Debloat-LICENSE"):
             path = self.root / name
             kept = path.read_bytes()
             path.write_bytes(b" \n")
@@ -194,8 +200,31 @@ class Packing(unittest.TestCase):
         self.stops("THIRD-PARTY.txt")
 
     def test_a_list_added_without_its_licence_stops_it(self):
-        (self.root / "crates/cleaners/data/newlist").mkdir()
-        self.stops("newlist")
+        for made in ("cleaners/data/newlist/a.xml", "debloat/data/services.tsv", "registry/data/keys.txt",
+                     "debloat/data/Other-LICENSE"):
+            path = self.root / "crates" / made
+            there = path.parent.exists()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("text\n")
+            self.stops("/".join(made.split("/")[:3]))
+            path.unlink()
+            if not there:
+                path.parent.rmdir()
+        self.pack()
+
+    def test_what_the_app_builds_in_is_known(self):
+        """The real app: each file it builds in is ours, or in a folder that is looked at for lists."""
+        ours = ("crates/app/assets/", "crates/cleaners/kinds/")
+        places = set()
+        for file in (pack.ROOT / "crates").glob("*/src/**/*.rs"):
+            text = file.read_text("utf-8")
+            for path in re.findall(r'include_(?:str|bytes)!\(\s*(?:concat!\(\s*)?"([^"]+)"', text):
+                full = (file.parent / path).resolve().relative_to(pack.ROOT).as_posix() + "/"
+                places.add(full)
+        self.assertGreater(len(places), 5)
+        for place in places:
+            self.assertTrue(place.startswith(ours) or re.match(r"crates/\w+/data/", place), place)
+        self.assertTrue(pack.texts(pack.ROOT, self.lists))
 
     def test_a_program_of_the_other_kind_stops_it(self):
         self.stops("x86", arch="x86")
@@ -304,6 +333,25 @@ class Packing(unittest.TestCase):
         with zipfile.ZipFile(self.pack()) as z:
             said = z.read(f"MisterCleaner-{VERSION}-x64/README.txt").decode()
         self.assertTrue(said.endswith("On a page. Two lines,\r\nof text.\r\n"), said)
+
+    def test_the_account_s_name_in_the_texts_of_this_copy_stops_it(self):
+        readme, copy = self.root / "tools/release/README.txt", self.root / pack.THIS_COPY
+        readme.write_text(README + "{tested}\n")
+        copy.write_text(f"version {VERSION}\n[tested]\nBy someone, on two machines.\n")
+        with mock.patch.object(pack.private_paths, "account_names", lambda: ["Someone"]):
+            self.stops("the account's name")
+        with mock.patch.object(pack.private_paths, "account_names", lambda: ["some"]):
+            self.pack()
+
+    def test_a_zip_that_reads_back_otherwise_stops_it(self):
+        write = zipfile.ZipFile.writestr
+
+        def other(z, info, content, **options):
+            write(z, info, content + b"x" if info.filename.endswith("LICENSE.txt") else content, **options)
+
+        with mock.patch.object(zipfile.ZipFile, "writestr", other):
+            self.stops("read again")
+        self.pack()
 
     def test_a_draft_goes_without_the_texts_of_this_copy(self):
         (self.root / "tools/release/README.txt").write_text(README + "{where}\n")
