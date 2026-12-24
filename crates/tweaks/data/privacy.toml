@@ -1773,3 +1773,33 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-account-info"
+name = "Apps can't read my name and picture"
+does = "No app from the Store can read your account's name, picture and other details. Other programs are not affected."
+loses = "An app that greets or signs you in by your Windows account may ask for the details itself."
+page = "privacy"
+group = "What apps may use"
+words = ["account"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-accountinfo"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessaccountinfo" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessaccountinfo", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessAccountInfo"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
