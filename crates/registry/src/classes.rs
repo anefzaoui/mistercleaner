@@ -2,7 +2,7 @@
 //! for them by their number, so they are listed and never ticked ([`Doubt::Shared`]). An entry
 //! stays off the list as soon as anything in it leads somewhere or isn't known to be harmless.
 
-use mcl_changes::{RegKey, RegRoot, RegTree, RegValue};
+use mcl_changes::{NamedValue, RegKey, RegRoot, RegTree, RegValue};
 
 use crate::proof::{Judge, Named};
 use crate::rules::{CLASSES, Found, is_guid, value_of};
@@ -13,14 +13,17 @@ use crate::{Doubt, Pc, Unread};
 const LIBRARIES: [&str; 2] = ["inprocserver32", "inprochandler32"];
 const PROGRAM: &str = "localserver32";
 
-/// The keys of a class that only describe it (Microsoft: "CLSID Key"). With any other the class
-/// may still do something without its file: `TreatAs` and `AutoConvertTo` lead to another class,
-/// `Instance` and `ShellFolder` make a folder of it, `LocalServer` is a 16-bit program.
-const DETAILS: [&str; 17] = [
+/// The keys of a class that show a picture from a file.
+const PICTURES: [&str; 2] = ["defaulticon", "toolboxbitmap32"];
+
+/// The keys of a class that only describe it (Microsoft: "CLSID Key"): names, numbers and marks,
+/// whatever their text looks like. With any other the class may still do something without its
+/// file: `TreatAs` and `AutoConvertTo` lead to another class, `Instance` and `ShellFolder` make a
+/// folder of it, `LocalServer` is a 16-bit program.
+const DETAILS: [&str; 15] = [
     "auxusertype",
     "control",
     "dataformats",
-    "defaulticon",
     "implemented categories",
     "insertable",
     "interface",
@@ -29,32 +32,28 @@ const DETAILS: [&str; 17] = [
     "progid",
     "programmable",
     "required categories",
-    "toolboxbitmap32",
     "typelib",
     "verb",
     "version",
     "versionindependentprogid",
 ];
 
-/// Why an entry isn't listed at all by the checks here and in `files.rs`: a short name, a place of
-/// Windows' or Microsoft's own, another drive.
-pub(crate) fn is_left_out(doubt: Option<Doubt>) -> bool {
-    matches!(
-        doubt,
-        Some(Doubt::OddPath | Doubt::Windows | Doubt::OtherDrive)
-    )
-}
-
 /// Every value of a key and of all keys under it.
-fn all_values(tree: &RegTree) -> Vec<&mcl_changes::NamedValue> {
+fn all_values(tree: &RegTree) -> Vec<&NamedValue> {
     let under = tree.subkeys.iter().flat_map(all_values);
     tree.values.iter().chain(under).collect()
 }
 
-/// Whether nothing in an entry with these `named` texts leads somewhere, or can be another's.
+/// Whether every text in `named` is understood and surely leads nowhere: with any doubt the entry
+/// stays off the list.
 fn leads_nowhere(named: &[Named], judge: &Judge) -> bool {
-    let doubt = judge.decide(named, None, &[]);
-    doubt.is_ok_and(|doubt| !is_left_out(doubt))
+    matches!(judge.decide(named, None, &[]), Ok(None))
+}
+
+/// The values of a key itself, but for the ones named here.
+fn values_but<'a>(tree: &'a RegTree, but: &'a [&str]) -> impl Iterator<Item = &'a NamedValue> {
+    let known = |v: &&NamedValue| but.iter().any(|b| v.name.eq_ignore_ascii_case(b));
+    tree.values.iter().filter(move |v| !known(v))
 }
 
 /// A class whose every server is gone, and which nothing else can stand in for.
@@ -63,14 +62,18 @@ pub(crate) fn class(key: &RegKey, tree: &RegTree, judge: &Judge) -> Result<Optio
         return Ok(None);
     }
     let mut shown = None;
+    // Its own name is only that, and the AppID is asked for below.
+    let mut said: Vec<&NamedValue> = values_but(tree, &["", "AppID"]).collect();
     for part in &tree.subkeys {
         let name = part.name.to_lowercase();
         let library = LIBRARIES.contains(&name.as_str());
         if !library && name != PROGRAM {
-            if DETAILS.contains(&name.as_str()) {
-                continue;
+            if PICTURES.contains(&name.as_str()) {
+                said.extend(all_values(part));
+            } else if !DETAILS.contains(&name.as_str()) {
+                return Ok(None);
             }
-            return Ok(None);
+            continue;
         }
         let Some(server) = value_of(part, "").and_then(text) else {
             return Ok(None);
@@ -85,17 +88,20 @@ pub(crate) fn class(key: &RegKey, tree: &RegTree, judge: &Judge) -> Result<Optio
         if !gone {
             return Ok(None);
         }
+        said.extend(all_values(part));
         shown.get_or_insert(server);
     }
     let Some(shown) = shown else {
         return Ok(None);
     };
-    let values = all_values(tree);
     // Windows Installer writes a list beside the path, and puts the file back when it is asked for.
-    if values.iter().any(|v| v.value.kind == RegValue::MULTI_SZ) {
+    if all_values(tree)
+        .iter()
+        .any(|v| v.value.kind == RegValue::MULTI_SZ)
+    {
         return Ok(None);
     }
-    let named: Vec<Named> = values.into_iter().map(Named::value).collect();
+    let named: Vec<Named> = said.into_iter().map(Named::value).collect();
     if !leads_nowhere(&named, judge) || runs_elsewhere(tree, judge.pc)? {
         return Ok(None);
     }
@@ -135,6 +141,8 @@ pub(crate) fn type_library(key: &RegKey, tree: &RegTree, judge: &Judge) -> Optio
         return None;
     }
     let mut files = Vec::new();
+    // Its versions' names are only that.
+    let mut said: Vec<&NamedValue> = values_but(tree, &[""]).collect();
     for version in &tree.subkeys {
         let before = files.len();
         // .NET programs use such an assembly instead of the file.
@@ -142,8 +150,13 @@ pub(crate) fn type_library(key: &RegKey, tree: &RegTree, judge: &Judge) -> Optio
         if version.values.iter().any(|v| interop(&v.name)) {
             return None;
         }
+        said.extend(values_but(version, &[""]));
         for part in &version.subkeys {
-            if ["flags", "helpdir"].contains(&part.name.to_lowercase().as_str()) {
+            if part.name.eq_ignore_ascii_case("flags") {
+                continue;
+            }
+            said.extend(all_values(part));
+            if part.name.eq_ignore_ascii_case("helpdir") {
                 continue;
             }
             // A language's number.
@@ -161,11 +174,9 @@ pub(crate) fn type_library(key: &RegKey, tree: &RegTree, judge: &Judge) -> Optio
         }
     }
     let shown = files.first()?.clone();
-    // The files as they are, and everything else the entry says (its help folder).
+    // The files as they are, and what else the entry says (its help folder).
     let named = files.iter().map(|file| Named::path(file));
-    let named: Vec<Named> = named
-        .chain(all_values(tree).into_iter().map(Named::value))
-        .collect();
+    let named: Vec<Named> = named.chain(said.into_iter().map(Named::value)).collect();
     leads_nowhere(&named, judge).then_some((shown, Some(Doubt::Shared)))
 }
 

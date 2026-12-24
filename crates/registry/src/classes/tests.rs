@@ -3,7 +3,7 @@
 use mcl_changes::{Change, RegKey, RegValue, RegView};
 
 use crate::fake::{FakePc, hkcu, hklm};
-use crate::{Again, Check, Doubt, Finding, Report, again, scan};
+use crate::{Again, Check, Doubt, Finding, Pc, Report, Unread, again, real_key, scan};
 
 const ID: &str = "{0B0A7000-1111-4222-8333-000000000001}";
 const GONE: &str = r"C:\Program Files\Gone\gone.dll";
@@ -51,7 +51,6 @@ fn a_class_whose_file_is_gone() {
     for (kind, server) in [
         ("InprocServer32", GONE),
         ("inprocserver32", r#""C:\Program Files\Gone\gone.dll""#),
-        ("InprocServer32", r"%ProgramFiles%\Gone\gone.dll"),
         ("InprocServer32", r"C:\Program Files\Gone\gone"),
         ("LocalServer32", r#""C:\Program Files\Gone\gone.exe" -x"#),
         (
@@ -65,6 +64,57 @@ fn a_class_whose_file_is_gone() {
             server,
             kind,
         );
+    }
+}
+
+#[test]
+fn a_class_written_with_a_variable_of_windows() {
+    let path = r"%ProgramFiles%\Gone\gone.dll";
+    let mut pc = with_class("InprocServer32", GONE);
+    let server = class_in(hklm).child("InprocServer32");
+    let filled_in = RegValue {
+        kind: RegValue::EXPAND_SZ,
+        ..sz(path)
+    };
+    pc.value(&server, "", filled_in);
+    only(&found(&pc, Check::Classes), path, "Windows fills it in");
+    pc.value(&server, "", sz(path));
+    assert_eq!(found(&pc, Check::Classes), [], "Windows doesn't");
+}
+
+/// Windows' own links are asked for by the keys they lead to. The 32-bit programs' classes were
+/// asked for through one, which no reader follows: the place couldn't be read on any 64-bit PC.
+#[test]
+fn the_classes_of_32_bit_programs_are_read_past_windows_own_link() {
+    let mut pc = FakePc::default();
+    let wide = |key: RegKey| key.in_view(RegView::Bits32);
+    let class = wide(class_in(hklm));
+    pc.value(&class.child("InprocServer32"), "", sz(GONE));
+    assert_eq!(pc.tree(&class), Err(Unread), "as Windows' link is refused");
+    let findings = found(&pc, Check::Classes);
+    only(&findings, GONE, "behind the link");
+    assert_eq!(findings[0].entry.key(), &class, "the name people know");
+
+    let mine = pc.account_classes().unwrap();
+    for (key, real) in [
+        (class, hklm(r"Software\Classes\Wow6432Node\CLSID").child(ID)),
+        (
+            wide(class_in(hkcu)),
+            mine.child(r"Wow6432Node\CLSID").child(ID),
+        ),
+        (
+            wide(hklm(r"software\classes\media type\a")),
+            hklm(r"Software\Classes\Wow6432Node\media type\a"),
+        ),
+        // Both views share these.
+        (
+            wide(hklm(r"Software\Classes\TypeLib")),
+            hklm(r"Software\Classes\TypeLib"),
+        ),
+        (class_in(hklm), class_in(hklm)),
+        (wide(hklm(r"Software\Gone")), wide(hklm(r"Software\Gone"))),
+    ] {
+        assert_eq!(real_key(&pc, &key), Ok(real), "{key}");
     }
 }
 
@@ -101,7 +151,7 @@ fn a_dead_class_with_its_details() {
     let mut pc = with_class("InprocServer32", GONE);
     let class = class_in(hklm);
     pc.value(&class.child("InprocServer32"), "ThreadingModel", sz("Both"));
-    pc.value(&class.child("ProgID"), "", sz("Gone.Class.1"));
+    pc.value(&class.child("ProgID"), "", sz("Gone.Doc"));
     pc.value(&class.child("TypeLib"), "", sz(ID));
     pc.value(&class.child("DefaultIcon"), "", sz(&format!("{GONE},101")));
     pc.value(&class.child(r"MiscStatus\1"), "", sz("131473"));
@@ -168,7 +218,7 @@ fn a_class_that_something_else_stands_in_for() {
     let server = class.child("InprocServer32");
     let app = hklm(r"Software\Classes\AppID").child(ID);
     let mine = hkcu(r"Software\Classes\AppID").child(ID);
-    let steps: [(&str, Step); 13] = [
+    let steps: [(&str, Step); 16] = [
         ("its other server is there", &|pc| {
             pc.value(&class.child("LocalServer32"), "", sz(HERE))
         }),
@@ -178,6 +228,20 @@ fn a_class_that_something_else_stands_in_for() {
         ("the program really started is there", &|pc| {
             pc.value(&class.child("LocalServer32"), "", sz(GONE));
             pc.value(&class.child("LocalServer32"), "ServerExecutable", sz(HERE));
+        }),
+        ("the program really started has a bare name", &|pc| {
+            pc.value(&class.child("LocalServer32"), "", sz(GONE));
+            pc.value(
+                &class.child("LocalServer32"),
+                "ServerExecutable",
+                sz("here.exe"),
+            );
+        }),
+        ("something in it isn't understood", &|pc| {
+            pc.value(&server, "Extra", sz("here.dll"))
+        }),
+        ("its icon is in a file without a place", &|pc| {
+            pc.value(&class.child("DefaultIcon"), "", sz("shell32.dll,3"))
         }),
         ("its icon is there", &|pc| {
             pc.value(&class.child("DefaultIcon"), "", sz(HERE))
@@ -321,7 +385,7 @@ fn a_type_library_that_stays() {
         assert_eq!(found(&pc, Check::TypeLibraries), [], "{why}");
     }
 
-    let steps: [(&str, Step); 7] = [
+    let steps: [(&str, Step); 8] = [
         ("another kind of program has it", &|pc| {
             pc.value(&library().child(r"1.0\0\win64"), "", sz(HERE))
         }),
@@ -338,6 +402,10 @@ fn a_type_library_that_stays() {
         ("its help folder is there", &|pc| {
             let help = library().child(r"1.0\HELPDIR");
             pc.value(&help, "", sz(r"C:\Program Files\Here"));
+        }),
+        ("its help folder isn't understood", &|pc| {
+            let help = library().child(r"1.0\HELPDIR");
+            pc.value(&help, "", sz("help.dir"));
         }),
         ("a kind of program nobody knows", &|pc| {
             pc.value(&library().child(r"1.0\0\other"), "", sz(GONE))

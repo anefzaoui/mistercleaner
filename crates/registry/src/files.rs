@@ -3,7 +3,6 @@
 use mcl_changes::RegValue;
 
 use crate::Doubt;
-use crate::classes::is_left_out;
 use crate::proof::{Judge, Named};
 use crate::rules::Found;
 use crate::text::{low, text, within};
@@ -13,6 +12,15 @@ const HELP: [&str; 5] = ["chm", "chi", "hlp", "cnt", "col"];
 
 /// Where Windows puts the fonts that an account adds for itself (Windows 10 1809 and later).
 const OWN_FONTS: &str = r"%LocalAppData%\Microsoft\Windows\Fonts";
+
+/// Why an entry isn't listed at all by these two checks: a short name, a place of
+/// Windows' or Microsoft's own, another drive.
+fn is_left_out(doubt: Option<Doubt>) -> bool {
+    matches!(
+        doubt,
+        Some(Doubt::OddPath | Doubt::Windows | Doubt::OtherDrive)
+    )
+}
 
 fn has_ending(name: &str, endings: &[&str]) -> bool {
     name.rsplit_once('.')
