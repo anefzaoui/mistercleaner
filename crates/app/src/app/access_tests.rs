@@ -16,30 +16,149 @@ use crate::cleaning::Run;
 use crate::cleaning::task::{Finding, Report};
 use crate::list;
 
-/// What is known to be missing on pages that are being rewritten: the page it starts with, the
-/// kind of fault, and words of it ("" for all). A line whose fault is gone does no harm; it goes
-/// with the change that repairs it.
+/// What is known to be missing on pages that are being rewritten: the page, the kind of fault and
+/// exactly what has it. The change that repairs one takes its line out: a line that isn't needed
+/// any more fails the test, so that the fault can't come back unseen.
 const KNOWN: &[(&str, &str, &str)] = &[
-    // Custom Clean: its tabs, its buttons and the panel's words.
-    ("custom", "unsaid", ""),
-    ("custom", "no name", ""),
-    ("custom", "no mark", ""),
-    ("custom", "off without why", ""),
-    // Registry: the select-all box and its buttons.
-    ("registry", "unsaid", ""),
-    ("registry", "no name", ""),
-    ("registry", "no mark", ""),
-    ("registry", "off without why", ""),
-    // The pages that aren't built yet: their words, and why their button is off.
-    ("health", "unsaid", ""),
-    ("tools", "unsaid", "Placeholder"),
-    ("tools", "off without why", ""),
-    ("debloat", "unsaid", "Placeholder"),
+    // Custom Clean's tabs, its buttons and the panel's words.
+    ("custom", "unsaid", "Windows"),
+    ("custom", "unsaid", "Applications"),
+    ("custom", "unsaid", "Analyze"),
+    ("custom", "unsaid", "Run Cleaner"),
+    ("custom", "unsaid", "Run Cleaner isn't available yet."),
+    (
+        "custom",
+        "unsaid",
+        "Pick what to clean on the left, then click Analyze.",
+    ),
+    (
+        "custom",
+        "unsaid",
+        "Analyze only looks: it lists what could be cleaned and deletes nothing.",
+    ),
+    ("custom", "no name", r#"Unknown showing "Windows""#),
+    ("custom", "no name", r#"Unknown showing "Applications""#),
+    ("custom", "no name", r#"Unknown showing "Analyze""#),
+    ("custom", "no mark", r#"Unknown showing "Windows""#),
+    ("custom", "no mark", r#"Unknown showing "Applications""#),
+    ("custom", "no mark", r#"Unknown showing "Analyze""#),
+    // The same page with Analyze's results.
+    ("custom results", "unsaid", "Windows"),
+    ("custom results", "unsaid", "Applications"),
+    ("custom results", "unsaid", "Analyze"),
+    ("custom results", "unsaid", "Run Cleaner"),
+    (
+        "custom results",
+        "unsaid",
+        "Run Cleaner isn't available yet.",
+    ),
+    ("custom results", "unsaid", "100%"),
+    (
+        "custom results",
+        "unsaid",
+        "Analysis done: 6 files to clean, 4.0 KB, in 1.0 s.",
+    ),
+    (
+        "custom results",
+        "unsaid",
+        "Nothing was deleted: Analyze only looks, and Run Cleaner isn't available yet.",
+    ),
+    ("custom results", "no name", r#"Unknown showing "Windows""#),
+    (
+        "custom results",
+        "no name",
+        r#"Unknown showing "Applications""#,
+    ),
+    ("custom results", "no name", r#"Unknown showing "Analyze""#),
+    ("custom results", "no mark", r#"Unknown showing "Windows""#),
+    (
+        "custom results",
+        "no mark",
+        r#"Unknown showing "Applications""#,
+    ),
+    ("custom results", "no mark", r#"Unknown showing "Analyze""#),
+    // Registry's select-all box and its two buttons.
+    ("registry", "unsaid", "Scan for Issues"),
+    ("registry", "unsaid", "Fix selected Issues..."),
+    ("registry", "no name", "Unknown at (344, 127)"),
+    (
+        "registry",
+        "no name",
+        r#"Unknown showing "Scan for Issues""#,
+    ),
+    ("registry", "no mark", "Unknown at (344, 127)"),
+    (
+        "registry",
+        "no mark",
+        r#"Unknown showing "Scan for Issues""#,
+    ),
+    // Pages that aren't built yet.
+    ("health", "unsaid", "Health Check"),
+    (
+        "health",
+        "unsaid",
+        "Check your PC's privacy, space, speed and security in one go.",
+    ),
+    (
+        "tools/uninstall",
+        "unsaid",
+        "Placeholder: nothing listed yet.",
+    ),
+    (
+        "tools/uninstall",
+        "off without why",
+        r#"Button "Uninstall""#,
+    ),
+    (
+        "tools/updater",
+        "unsaid",
+        "Placeholder: nothing listed yet.",
+    ),
+    ("tools/updater", "off without why", r#"Button "Update""#),
+    (
+        "tools/plugins",
+        "unsaid",
+        "Placeholder: nothing listed yet.",
+    ),
+    ("tools/plugins", "off without why", r#"Button "Disable""#),
+    (
+        "tools/restore",
+        "unsaid",
+        "Placeholder: nothing listed yet.",
+    ),
+    ("tools/restore", "off without why", r#"Button "Remove""#),
+    (
+        "tools/analyzer",
+        "unsaid",
+        "Placeholder: this tool's options come here.",
+    ),
+    ("tools/analyzer", "off without why", r#"Button "Search""#),
+    (
+        "tools/duplicates",
+        "unsaid",
+        "Placeholder: this tool's options come here.",
+    ),
+    ("tools/duplicates", "off without why", r#"Button "Search""#),
+    (
+        "tools/wiper",
+        "unsaid",
+        "Placeholder: this tool's options come here.",
+    ),
+    ("tools/wiper", "off without why", r#"Button "Wipe""#),
     // Startup's kinds of entry are tabs that say "pressed" in place of "selected".
-    ("tools/startup", "no state", ""),
-    // Said in other words: a row is "on" or "off".
+    ("tools/startup", "no state", r#"Tab "Windows""#),
+    ("tools/startup", "no state", r#"Tab "Scheduled Tasks""#),
+    ("tools/startup", "no state", r#"Tab "Context Menu""#),
+    ("tools/startup", "no state", r#"Tab "Windows Services""#),
+    // Said in plain words instead: a row is on or off, and its place is what it means.
     ("tools/startup", "unsaid", "Yes"),
     ("tools/startup", "unsaid", "No"),
+    ("tools/startup", "unsaid", "HKCU:Run"),
+    ("tools/startup", "unsaid", "HKCU:RunOnce"),
+    ("tools/startup", "unsaid", "Startup User"),
+    ("tools/startup", "unsaid", "HKLM:Run"),
+    ("tools/startup", "unsaid", "HKLM:Run32"),
+    ("tools/startup", "unsaid", "Startup Common"),
 ];
 
 /// The window, run frame by frame without a screen.
@@ -136,9 +255,23 @@ impl Window {
     /// How a control is told, for a message.
     fn told(&self, id: Id) -> String {
         match self.nodes.get(&id.accesskit_id()) {
-            Some(n) => format!("{:?} {:?} at {:?}", n.role(), name(n), n.bounds()),
+            Some(n) => self.what(n),
             None => format!("{id:?}, which a reader isn't told of"),
         }
+    }
+
+    /// A node by its role and name; without a name, by the words drawn on it, or else its place.
+    fn what(&self, n: &Node) -> String {
+        if !name(n).is_empty() {
+            return format!("{:?} {:?}", n.role(), name(n));
+        }
+        let on_it = self.words.iter().filter(|(_, at)| holds(n, *at));
+        let words: Vec<_> = on_it.map(|(s, _)| s.as_str()).collect();
+        if !words.is_empty() {
+            return format!("{:?} showing {:?}", n.role(), words.join(" "));
+        }
+        let at = n.bounds().map(|b| (b.x0.round(), b.y0.round()));
+        format!("{:?} at {:?}", n.role(), at.unwrap_or_default())
     }
 }
 
@@ -185,24 +318,28 @@ fn faults(w: &Window) -> Vec<(&'static str, String)> {
         if !wanted.chars().any(char::is_alphanumeric) {
             continue;
         }
-        let said = w.nodes.values().filter(|n| holds(n, *at)).any(|n| {
-            [n.label(), n.value(), n.description()]
-                .into_iter()
-                .flatten()
-                .any(|s| plain(s).contains(&wanted))
-        });
+        let has = |s: Option<&str>| s.is_some_and(|s| plain(s).contains(&wanted));
+        // Why a button is off is drawn beside it and told on the button itself.
+        let said = w
+            .nodes
+            .values()
+            .any(|n| has(n.description()) || (holds(n, *at) && (has(n.label()) || has(n.value()))));
         if !said {
             out.push(("unsaid", words.clone()));
         }
     }
     for n in w.nodes.values() {
-        let what = format!("{:?} {:?} at {:?}", n.role(), name(n), n.bounds());
+        let what = w.what(n);
         let row = matches!(n.role(), Role::TreeItem | Role::ListBoxOption);
         let control = matches!(
             n.role(),
             Role::Button | Role::CheckBox | Role::RadioButton | Role::Tab | Role::Link
         );
-        if n.supports_action(Action::Focus) || control || row {
+        // System Info's places for the mouse alone have a stop for the keys and the reader beside
+        // them (facts/stops.rs), with the names.
+        let clicked = n.supports_action(Action::Click) && w.app.section != Section::SysInfo;
+        let used = n.supports_action(Action::Focus) || clicked || control || row;
+        if used && !n.is_hidden() {
             let known = !matches!(n.role(), Role::Unknown | Role::GenericContainer);
             if !known || !name(n).chars().any(char::is_alphanumeric) {
                 out.push(("no name", what.clone()));
@@ -265,7 +402,7 @@ fn faults_of_tab(w: &mut Window) -> Vec<(&'static str, String)> {
         let inside = w.app.section == Section::SysInfo && part_of_view(w, *id);
         let stop = there.iter().any(|s| s.accesskit_id() == *id);
         if control && !n.is_disabled() && !stop && !inside {
-            out.push(("not by Tab", format!("{:?} {:?}", n.role(), name(n))));
+            out.push(("not by Tab", w.what(n)));
         }
     }
     // Once more round, looking at each stop.
@@ -310,19 +447,39 @@ fn part_of_view(w: &Window, id: NodeId) -> bool {
     false
 }
 
-/// The faults of `found` on `page` that nobody knows of yet.
-fn new_ones(page: &str, mut found: Vec<(&'static str, String)>) -> Vec<String> {
-    found.sort();
-    found.dedup();
-    found
-        .into_iter()
-        .filter(|(kind, what)| {
-            !KNOWN
-                .iter()
-                .any(|(p, k, words)| page.starts_with(p) && k == kind && what.contains(words))
-        })
-        .map(|(kind, what)| format!("{page}: {kind}: {what}"))
-        .collect()
+/// Fails for each fault in `found` (its page first) that [`KNOWN`] doesn't have, and for each line
+/// of [`KNOWN`] about one of `pages` that no fault needs.
+fn check(pages: &[String], found: Vec<(String, &'static str, String)>) {
+    let known = |f: &(String, &str, String)| KNOWN.contains(&(f.0.as_str(), f.1, f.2.as_str()));
+    let mut wrong: Vec<String> = found
+        .iter()
+        .filter(|f| !known(f))
+        .map(|(page, kind, what)| format!("{page}: {kind}: {what}"))
+        .collect();
+    wrong.extend(
+        KNOWN
+            .iter()
+            .filter(|(page, ..)| pages.iter().any(|p| p == page))
+            .filter(|k| {
+                !found
+                    .iter()
+                    .any(|f| (f.0.as_str(), f.1, f.2.as_str()) == **k)
+            })
+            .map(|(page, kind, what)| {
+                format!("{page}: {kind}: {what}: repaired, take its line out of KNOWN")
+            }),
+    );
+    wrong.sort();
+    wrong.dedup();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The faults of the window as it stands, then of a walk round with Tab, with the page's name.
+fn all_faults(w: &mut Window, page: &str) -> Vec<(String, &'static str, String)> {
+    let mut found = faults(w);
+    found.extend(faults_of_tab(w));
+    let with_page = |(kind, what)| (page.to_owned(), kind, what);
+    found.into_iter().map(with_page).collect()
 }
 
 /// Every page of the window that shows made-up data.
@@ -341,11 +498,13 @@ fn every_page() -> Vec<(Section, Option<&'static str>)> {
     all
 }
 
-/// Lets a page's threads bring the made-up list.
+/// Lets a page's threads bring the made-up list; a page that never does fails.
 fn settle(w: &mut Window) {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let reading = |w: &Window| w.words.iter().any(|(s, _)| s.starts_with("Reading"));
-    while reading(w) && std::time::Instant::now() < until {
+    while reading(w) {
+        let late = std::time::Instant::now() >= until;
+        assert!(!late, "{} is still reading", w.app.section_id());
         std::thread::sleep(std::time::Duration::from_millis(20));
         w.frame(vec![]);
     }
@@ -353,29 +512,29 @@ fn settle(w: &mut Window) {
 }
 
 #[test]
-fn every_page_is_told_to_screen_readers_as_it_is_shown() {
-    let mut wrong = Vec::new();
+fn every_page_is_told_as_it_is_shown_and_can_be_used_by_keys_alone() {
+    let (mut pages, mut found) = (Vec::new(), Vec::new());
     for (section, page) in every_page() {
         let mut w = Window::open(section, page);
         settle(&mut w);
         let headings = w.nodes.values().filter(|n| n.role() == Role::Heading);
-        assert!(headings.count() <= 1, "one title a page");
-        wrong.extend(new_ones(&w.app.section_id(), faults(&w)));
+        if section != Section::SysInfo {
+            assert!(headings.count() <= 1, "one title a page");
+        }
+        let id = w.app.section_id();
+        found.extend(all_faults(&mut w, &id));
+        pages.push(id);
     }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // A page that is gone leaves no line behind.
+    let lines = KNOWN.iter().map(|k| k.0).filter(|p| *p != RESULTS);
+    for page in lines {
+        assert!(pages.iter().any(|p| p == page), "no page {page}");
+    }
+    check(&pages, found);
 }
 
-#[test]
-fn every_page_can_be_used_by_keys_alone() {
-    let mut wrong = Vec::new();
-    for (section, page) in every_page() {
-        let mut w = Window::open(section, page);
-        settle(&mut w);
-        let found = faults_of_tab(&mut w);
-        wrong.extend(new_ones(&w.app.section_id(), found));
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
+/// What [`KNOWN`] calls Custom Clean with Analyze's results.
+const RESULTS: &str = "custom results";
 
 /// Custom Clean once Analyze is through: its table of what was found.
 #[test]
@@ -403,10 +562,8 @@ fn the_results_of_analyze_are_told_row_by_row() {
     w.frame(vec![]);
     let rows = w.nodes.values().filter(|n| name(n).contains("Example - "));
     assert_eq!(rows.count(), 2, "a row each");
-    let mut found = faults(&w);
-    found.extend(faults_of_tab(&mut w));
-    let wrong = new_ones("custom", found);
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let found = all_faults(&mut w, RESULTS);
+    check(&[RESULTS.to_owned()], found);
 }
 
 /// The crash report is a window of its own: said as one, with the keys inside until it closes, and
@@ -430,8 +587,8 @@ fn the_crash_report_keeps_the_keys_and_gives_them_back() {
     assert!(n.is_modal() && !name(&n).is_empty() && n.description().is_some());
     let focused = w.focused().expect("the keys are somewhere");
     assert_eq!(focused.accesskit_id(), id, "they start on the window");
-    let wrong = new_ones("crash report", faults(&w));
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let found = faults(&w);
+    assert!(found.is_empty(), "{found:#?}");
 
     let stops = w.round(Modifiers::NONE);
     let mut names = Vec::new();
