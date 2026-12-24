@@ -73,7 +73,7 @@ fn counts_per_source() {
 }
 
 /// BleachBit's files name the programs to close first (`<running>`): every item of such a file
-/// has them, only Windows' names, and none of Winapp2's or the page's own does.
+/// has them, and only Windows' names. Winapp2 names none; our own list does, for some of its entries.
 #[test]
 fn the_programs_to_close_first_are_read() {
     let defs = definitions();
@@ -89,7 +89,9 @@ fn the_programs_to_close_first_are_read() {
         ["soffice.exe", "soffice.bin"]
     );
     assert_eq!(of("bleachbit/discord/cache").len(), 4);
-    assert!(of("winapp2/Mozilla Firefox Caches").is_empty());
+    assert_eq!(of("winapp2/Mozilla Firefox Caches"), ["firefox.exe"]);
+    assert_eq!(of("winapp2/Discord"), of("bleachbit/discord/cache"));
+    assert!(of("winapp2/Evernote").is_empty());
     let mut files = BTreeSet::new();
     for i in defs.items.iter().chain(&defs.not_offered) {
         for name in &i.close_first {
@@ -97,7 +99,7 @@ fn the_programs_to_close_first_are_read() {
             assert!(name.ends_with(".exe") || name.ends_with(".bin"), "{name}");
         }
     }
-    assert_eq!(files.len(), 26, "{files:?}");
+    assert_eq!(files.len(), 27, "{files:?}");
 }
 
 #[test]
