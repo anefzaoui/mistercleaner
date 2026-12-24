@@ -52,7 +52,6 @@ fn options_and_the_bottom_bar_hold_longer_texts() {
             let at = format!("options/{}", pg.id);
             let mut w = Window::open(dir.path(), (Some(&at), None));
             w.app.state.language.chosen = LONGER.to_owned();
-            w.app.state.kept = crate::prefs::Kept::No;
             let page = Rect::from_min_max(
                 pos2(m::SIDEBAR_W, m::HEADER_H),
                 pos2(m::CLIENT_W, m::CLIENT_H),

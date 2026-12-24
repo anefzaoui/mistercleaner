@@ -18,7 +18,7 @@ const LINE: f32 = 18.0;
 /// The least a button of a row is wide, its height, and the space beside its text.
 const CELL_W: f32 = 110.0;
 const CELL_H: f32 = 26.0;
-const CELL_PAD: f32 = 12.0;
+const CELL_PAD: f32 = 8.0;
 
 /// Draws the page, with the theme in use; the one just picked, if any. A language picked is left
 /// in `language`.
@@ -139,7 +139,7 @@ impl Setting {
             }
             let on = chosen == *c;
             resp.widget_info(|| {
-                let name = fill(self.spoken, &[("name", name)]);
+                let name = fill(self.spoken, &[("name", *name)]);
                 WidgetInfo::selected(accesskit::Role::RadioButton, true, on, name)
             });
             let (bg, fg, border) = if on {

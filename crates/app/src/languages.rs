@@ -35,7 +35,9 @@ impl Default for State {
 /// them. `en-xa` is the made-up language whose texts are 40 % longer.
 fn tried_out() -> Option<String> {
     #[cfg(test)]
-    return TRIED.get().map(str::to_owned);
+    {
+        TRIED.get().map(str::to_owned)
+    }
     #[cfg(not(test))]
     {
         if !cfg!(any(debug_assertions, feature = "dev")) {
