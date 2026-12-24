@@ -1555,9 +1555,16 @@ impl System for FakeSystem {
         verify(self, path, expected, false)?;
         {
             let mut st = self.state.borrow_mut();
-            // Hard links share it: it is the file's.
-            for e in st.files.values_mut().filter(|e| e.id == expected.id) {
-                e.security = sddl.to_owned();
+            if st.linked {
+                // Hard links share it: it is the file's.
+                for e in st.files.values_mut().filter(|e| e.id == expected.id) {
+                    e.security = sddl.to_owned();
+                }
+            } else {
+                let key = resolve(&st, path);
+                if let Some(e) = st.files.get_mut(&key) {
+                    e.security = sddl.to_owned();
+                }
             }
         }
         self.did(Op::SetSecurity);
