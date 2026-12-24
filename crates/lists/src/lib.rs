@@ -30,7 +30,7 @@ use serde_json::Value;
 pub use cookies::Site;
 pub use exclude::Exclusion;
 pub use include::Inclusion;
-pub use places::{Disk, Look, Places, Refused};
+pub use places::{Disk, Folders, Look, Places, Refused};
 
 /// The most entries a list may have. A longer one isn't one Mister Cleaner wrote.
 pub const MOST_ENTRIES: usize = 5_000;
@@ -41,6 +41,9 @@ pub enum Entry<T> {
     Known(T),
     /// Not understood: kept, and written back as it came.
     Unknown(Value),
+    /// In place of a list: something else, or one that is too long. Written back as it came, and
+    /// nothing is added beside it.
+    NoList(Value),
 }
 
 /// What a list's entries can be read from and written to.
@@ -71,14 +74,17 @@ impl<T: Kept> List<T> {
                     .map(|v| T::read(v).map_or_else(|| Entry::Unknown(v.clone()), Entry::Known))
                     .collect(),
             ),
-            other => List(vec![Entry::Unknown(other.clone())]),
+            other => List(vec![Entry::NoList(other.clone())]),
         }
     }
 
     pub fn write(&self) -> Value {
+        if let [Entry::NoList(v)] = &self.0[..] {
+            return v.clone();
+        }
         let all = self.0.iter().map(|e| match e {
             Entry::Known(t) => t.write(),
-            Entry::Unknown(v) => v.clone(),
+            Entry::Unknown(v) | Entry::NoList(v) => v.clone(),
         });
         Value::Array(all.collect())
     }
@@ -87,21 +93,29 @@ impl<T: Kept> List<T> {
     pub fn known(&self) -> impl Iterator<Item = &T> {
         self.0.iter().filter_map(|e| match e {
             Entry::Known(t) => Some(t),
-            Entry::Unknown(_) => None,
+            Entry::Unknown(_) | Entry::NoList(_) => None,
         })
     }
 
     pub fn has_unknown(&self) -> bool {
-        self.0.iter().any(|e| matches!(e, Entry::Unknown(_)))
+        self.0.iter().any(|e| !matches!(e, Entry::Known(_)))
     }
 
-    /// Adds `entry`; `false` when it is there already or the list is full.
-    pub fn add(&mut self, entry: T) -> bool {
-        let new = self.0.len() < MOST_ENTRIES && !self.known().any(|e| *e == entry);
-        if new {
-            self.0.push(Entry::Known(entry));
+    /// Adds `entry`, or says why not.
+    pub fn add(&mut self, entry: T) -> Result<(), &'static str> {
+        if self.0.iter().any(|e| matches!(e, Entry::NoList(_))) {
+            return Err(
+                "This list couldn't be read. Remove the line that says so to start a new one.",
+            );
         }
-        new
+        if self.known().any(|e| *e == entry) {
+            return Err("This is on the list already.");
+        }
+        if self.0.len() >= MOST_ENTRIES {
+            return Err("The list is full.");
+        }
+        self.0.push(Entry::Known(entry));
+        Ok(())
     }
 
     /// Takes the entries at `places` out.
@@ -120,6 +134,9 @@ pub struct Lists {
     pub exclude: List<Exclusion>,
     pub include: List<Inclusion>,
     pub cookies: List<Site>,
+    /// The settings couldn't be read, or are an earlier copy's: something the person put on a list may
+    /// be missing. Nothing is analyzed until they looked at the lists.
+    pub unsure: bool,
 }
 
 /// The lists as Analyze takes them.
@@ -142,7 +159,21 @@ pub const UNREAD_EXCLUSION: &str = "Options > Exclude has an entry this version 
     can't leave alone what the entry names. Look at the entry there, and remove it if you don't \
     need it.";
 
+/// Why nothing is analyzed while the lists themselves may not be the person's newest.
+pub const UNSURE: &str = "Your saved settings couldn't be read in full, so what you put on Options > \
+    Exclude and Options > Cookies may be missing. Look at both lists, then press \"They are right\" \
+    there.";
+
 impl Lists {
+    /// Whether they can be gone by: all that has to stay is known.
+    pub fn check(&self) -> Result<(), NotProtected> {
+        match (self.unsure, self.exclude.has_unknown()) {
+            (true, _) => Err(NotProtected(UNSURE.to_owned())),
+            (_, true) => Err(NotProtected(UNREAD_EXCLUSION.to_owned())),
+            _ => Ok(()),
+        }
+    }
+
     /// The lists for the account of `env`, its folders in `places`. The included files and folders
     /// are looked at on the disk (`look`), each time: a folder can have become a link since it was
     /// put on the list.
@@ -152,9 +183,7 @@ impl Lists {
         places: &Places,
         look: &dyn Look,
     ) -> Result<Ready, NotProtected> {
-        if self.exclude.has_unknown() {
-            return Err(NotProtected(UNREAD_EXCLUSION.to_owned()));
-        }
+        self.check()?;
         let mut vars = Vars {
             env: env.clone(),
             next: 0,
