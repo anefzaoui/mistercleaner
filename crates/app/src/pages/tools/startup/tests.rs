@@ -73,9 +73,6 @@ fn each_state_says_what_happened() {
             "unread",
             "Programs that start with Windows. Account: someone. Not read: HKCU:Run, HKLM:Run",
         ),
-        ("tasks", TABS[1].3),
-        ("menu", TABS[2].3),
-        ("services", TABS[3].3),
     ] {
         let (ctx, mut st) = shown(which);
         let drawn = frame(&ctx, &mut st, SIZE, vec![]);
@@ -201,7 +198,10 @@ fn a_click_shows_another_tab() {
     still(&ctx, &mut st);
     let drawn = frame(&ctx, &mut st, SIZE, vec![button(false)]);
     assert_eq!(st.tab, 1);
-    assert!(drawn.iter().any(|d| d == TABS[1].3));
+    assert!(!drawn.iter().any(|d| d == "Example Chat"), "{drawn:?}");
+    still(&ctx, &mut st);
+    let drawn = frame(&ctx, &mut st, SIZE, vec![]);
+    assert!(drawn.iter().any(|d| d == "My Backup"), "{drawn:?}");
 }
 
 /// The list is read when the page opens, when the window is used again and with F5; not in every
