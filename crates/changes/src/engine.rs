@@ -182,6 +182,8 @@ pub enum Refusal {
     /// A Store app belongs to one account: only that account's own side ([`Side::Person`])
     /// removes it, never the computer's.
     OneAccounts,
+    /// Change `.0` of its set can't be made, for `.1`, and none of a set is without the others.
+    ItsSet(u32, Left),
 }
 
 /// Why a file or folder to clean was left where it is: what a page counts.
@@ -238,6 +240,7 @@ impl From<&Refusal> for Left {
             Refusal::Cloud => Left::Cloud,
             Refusal::Recent => Left::Recent,
             Refusal::Needed => Left::Needed,
+            Refusal::ItsSet(_, why) => *why,
             _ => Left::Refused,
         }
     }
@@ -326,6 +329,9 @@ impl fmt::Display for Refusal {
                 "it is in a folder of the person's own things (Documents, Downloads, …)",
             ),
             Refusal::Unchecked(e) => write!(f, "it couldn't be checked ({e})"),
+            Refusal::ItsSet(seq, _) => {
+                write!(f, "its set stays: change {seq} of this batch can't be made")
+            }
             Refusal::Needed => {
                 f.write_str("Windows or other apps may rely on it, or it is a Linux system")
             }
@@ -530,7 +536,8 @@ impl Preview {
 
     /// The same preview, its changes `first` to `last` one set: they are never split by a stop,
     /// and none is deleted for good before all of them are held. When one of them didn't fit, all
-    /// wait for the next clean.
+    /// wait for the next clean. When one of them can't be made, none is ([`Refusal::ItsSet`]); one that
+    /// is so already, or that isn't there, keeps nobody.
     pub fn together(mut self, first: u32, last: u32) -> Preview {
         let of_set = |i: &&mut PreviewItem| (first..=last).contains(&i.seq);
         if self.rest > 0
@@ -544,7 +551,30 @@ impl Preview {
             }
         }
         self.sets.push((first, last));
+        self.whole_set(first, last);
         self
+    }
+
+    /// Of a set with a change that can't be made, none is.
+    fn whole_set(&mut self, first: u32, last: u32) {
+        // In the order of their numbers.
+        let from = self.items.partition_point(|i| i.seq < first);
+        let to = self.items.partition_point(|i| i.seq <= last);
+        let Some(of_set) = self.items.get_mut(from..to) else {
+            return;
+        };
+        let stays = of_set.iter().find_map(|i| {
+            let why = match &i.action {
+                Action::Refused(r) => r.into(),
+                Action::Unreadable(_) => Left::Denied,
+                _ => return None,
+            };
+            Some(Refusal::ItsSet(i.seq, why))
+        });
+        let Some(stays) = stays else { return };
+        for item in of_set.iter_mut().filter(|i| i.action == Action::Apply) {
+            item.action = Action::Refused(stays.clone());
+        }
     }
 
     /// The same preview, the files of its changes `first` to `last` known as a database with all that
@@ -576,6 +606,10 @@ impl Preview {
             {
                 item.action = Action::Refused(Refusal::Recent);
             }
+        }
+        let over = |s: &&(u32, u32)| s.0 <= last && first <= s.1;
+        for (first, last) in self.sets.iter().filter(over).copied().collect::<Vec<_>>() {
+            self.whole_set(first, last);
         }
         self
     }
