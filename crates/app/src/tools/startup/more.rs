@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use mcl_startup::classes::{Data as Held, Registered, Registry, Root, Unread};
-use mcl_startup::menus::{self, Package, Packages};
+use mcl_startup::menus::{self, Packages};
 use mcl_startup::names::{Resource, Texts};
 use mcl_startup::own::{Behind, is_own};
 use mcl_startup::{Listed, Row, Runs, services, tasks};
@@ -214,6 +214,7 @@ pub fn first_file(row: &Row) -> String {
 #[cfg(windows)]
 fn packages() -> Packages {
     use mcl_debloat::apps::NoList;
+    use mcl_startup::menus::Package;
     let found = match crate::win32::apps::packages() {
         Ok(found) => found,
         Err(NoList::NoStore) => return Packages::default(),

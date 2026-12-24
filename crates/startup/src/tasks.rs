@@ -336,8 +336,8 @@ fn duration(s: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    struct None_;
-    impl Classes for None_ {
+    struct MadeUp;
+    impl Classes for MadeUp {
         fn file(&self, class: &str) -> Runs {
             Runs::Library(format!("class {class}"))
         }
@@ -369,7 +369,7 @@ mod tests {
             tasks: vec![task],
             ..Found::default()
         };
-        list(found, &None_).rows.remove(0)
+        list(found, &MadeUp).rows.remove(0)
     }
 
     fn starts(triggers: &str) -> String {
@@ -441,7 +441,7 @@ mod tests {
             only_allowed: true,
             ..Found::default()
         };
-        let listed = list(found, &None_);
+        let listed = list(found, &MadeUp);
         assert_eq!(listed.unread, [r"\Locked"]);
         assert_eq!(
             listed.notes,

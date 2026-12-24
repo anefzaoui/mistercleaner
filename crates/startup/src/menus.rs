@@ -378,9 +378,9 @@ fn spoiled(s: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::classes::tests::{ID, Made, server_key};
-    use crate::names::tests::Made as Texts_;
+    use crate::names::tests::Made as MadeTexts;
 
-    const TEXTS: Texts_ = Texts_(&[("a.dll", 1, "&Loaded Name")]);
+    const TEXTS: MadeTexts = MadeTexts(&[("a.dll", 1, "&Loaded Name")]);
     const OTHER: &str = "{11111111-2222-3333-4444-555555555555}";
 
     fn shell(place: &str, verb: &str) -> String {
