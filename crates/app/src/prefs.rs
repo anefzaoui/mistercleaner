@@ -235,6 +235,19 @@ impl Prefs {
         Choice::from_id(own.or(self.persons.theme.as_deref())?)
     }
 
+    /// The language picked in Options, if any: a translation's code, or languages.rs' `FOLLOW`.
+    pub fn language(&self) -> Option<&str> {
+        let own = self.own().and_then(|s| s.language.as_deref());
+        own.or(self.persons.language.as_deref())
+    }
+
+    /// The person picked a language: [`Prefs::keep`] saves it, in the same frame.
+    pub fn keep_language(&mut self, code: &str) {
+        if let Some(store) = &mut self.store {
+            store.get_mut().language = Some(code.to_owned());
+        }
+    }
+
     /// The section last gone to in an earlier run, if this version has it and may open it by
     /// itself ([`nav::reopened`]). None after a crash or a freeze (`crashed`), and it is forgotten:
     /// the section may be what did it, and would at every start. The person's own, which this copy
