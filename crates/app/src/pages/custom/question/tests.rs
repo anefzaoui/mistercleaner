@@ -21,6 +21,12 @@ struct Counting {
 }
 
 impl Cleaner for Counting {
+    fn settling(&self) -> bool {
+        self.demo.settling()
+    }
+    fn wake_with(&mut self, wake: crate::cleaning::Wake) {
+        self.demo.wake_with(wake);
+    }
     fn look(&mut self, order: u64, items: Vec<Selected>) {
         self.looks.set(self.looks.get() + 1);
         self.demo.look(order, items);
@@ -58,6 +64,9 @@ impl Cleaner for Counting {
         self.demo.ask_files(order, of);
     }
 
+    fn damage_seen(&mut self) {
+        self.demo.damage_seen();
+    }
     fn progress(&self) -> Option<Progress> {
         self.demo.progress()
     }

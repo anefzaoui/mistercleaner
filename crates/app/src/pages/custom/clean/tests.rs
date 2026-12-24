@@ -15,42 +15,6 @@ use crate::cleaning::state::{Run, Tab};
 use crate::pages::PageState;
 use crate::text::Seen;
 
-/// The stand-in, shared with the test that looks at what it was ordered.
-struct Shared(Rc<RefCell<Demo>>);
-
-impl Cleaner for Shared {
-    fn look(&mut self, order: u64, items: Vec<Selected>) {
-        self.0.borrow_mut().look(order, items);
-    }
-    fn clean(&mut self, order: u64, look: u64, how: How) {
-        self.0.borrow_mut().clean(order, look, how);
-    }
-    fn stop(&mut self, order: u64) {
-        self.0.borrow_mut().stop(order);
-    }
-    fn undo(&mut self, order: u64, cleans: Vec<u64>) {
-        self.0.borrow_mut().undo(order, cleans);
-    }
-    fn put_back_anyway(&mut self, order: u64, files: Vec<CutFile>) {
-        self.0.borrow_mut().put_back_anyway(order, files);
-    }
-    fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>) {
-        self.0.borrow_mut().delete_for_good(order, cleans);
-    }
-    fn ask_past(&mut self, order: u64) {
-        self.0.borrow_mut().ask_past(order);
-    }
-    fn ask_files(&mut self, order: u64, of: Of) {
-        self.0.borrow_mut().ask_files(order, of);
-    }
-    fn progress(&self) -> Option<Progress> {
-        self.0.borrow().progress()
-    }
-    fn news(&mut self) -> Option<(u64, News)> {
-        self.0.borrow_mut().news()
-    }
-}
-
 struct Harness {
     ctx: Context,
     st: PageState,
@@ -83,7 +47,7 @@ impl Harness {
             custom_started: true,
             ..PageState::default()
         };
-        st.clean = Clean::with(Box::new(Shared(Rc::clone(&demo)))).offering(deletes);
+        st.clean = Clean::with(Box::new(Rc::clone(&demo))).offering(deletes);
         // The applications are found, and none is there: this PC isn't searched.
         st.custom.found(Vec::new());
         let mut h = Harness {
@@ -739,7 +703,7 @@ fn a_double_click_deletes_nothing() {
 fn without_its_switch_no_clean_is_ordered() {
     const { assert!(!crate::abilities::CLEAN) };
     let mut h = Harness::fresh(State::Question);
-    h.st.clean = Clean::with(Box::new(Shared(Rc::clone(&h.demo))));
+    h.st.clean = Clean::with(Box::new(Rc::clone(&h.demo)));
     h.settle();
     let before = h.orders();
     h.st.clean.start_look();
@@ -837,7 +801,7 @@ fn a_build_offers_what_the_switches_say() {
     let on = [DELETING_FOR_GOOD, PUT_BACK_ANYWAY];
     assert_eq!(on, [false; 2], "#19 says when");
     let mut h = Harness::fresh(State::Cut);
-    let page = Clean::with(Box::new(Shared(Rc::clone(&h.demo))));
+    let page = Clean::with(Box::new(Rc::clone(&h.demo)));
     h.st.clean = page;
     h.click("Past cleans");
     h.click_text("212");
@@ -1725,4 +1689,192 @@ fn a_failure_can_be_tried_again() {
     let before = looks(&h);
     h.click("Try again");
     assert_eq!(looks(&h), before + 1);
+}
+
+/// Reading of the damage, by Close or by going to the list, is told to the engine once.
+#[test]
+fn damage_that_was_read_is_told_to_the_engine() {
+    for close in [true, false] {
+        let mut h = Harness::at(State::StartDamage);
+        assert!(matches!(h.st.clean.for_bar()[..], [ForBar::Say(_)]));
+        if close {
+            h.st.clean.notice_closed(About::KeptList);
+        } else {
+            h.st.clean
+                .notice_asked(notice::Act::PastCleans(About::KeptList));
+        }
+        assert_eq!(h.st.clean.for_bar(), [ForBar::Over(About::KeptList)]);
+        let seen = h
+            .orders()
+            .iter()
+            .filter(|o| **o == Order::DamageSeen)
+            .count();
+        assert_eq!(seen, 1);
+    }
+}
+
+/// Undone in the list instead of from the bar: the notice of that clean goes, and only that one's.
+#[test]
+fn an_order_for_the_clean_takes_its_notice_away() {
+    let mut h = Harness::at(State::StartClean);
+    h.st.clean.for_bar();
+    h.st.clean.act(Act::Undo(vec![4]));
+    h.settle();
+    assert_eq!(h.st.clean.for_bar(), []);
+    h.st.clean.act(Act::Undo(vec![5, 3]));
+    h.settle();
+    assert_eq!(h.st.clean.for_bar(), [ForBar::Over(About::CutClean)]);
+}
+
+/// An undo that never started leaves the notice with its button: nothing of it is old.
+#[test]
+fn an_undo_that_never_started_keeps_its_notice() {
+    let mut h = Harness::at(State::StartClean);
+    h.st.clean.for_bar();
+    for (state, over) in [
+        (State::UndoFailed, vec![]),
+        (State::StartClean, vec![ForBar::Over(About::CutClean)]),
+    ] {
+        h.demo.borrow_mut().state = state;
+        h.st.clean.notice_asked(notice::Act::Undo(5));
+        h.settle();
+        assert_eq!(h.st.clean.for_bar(), over, "{state:?}");
+    }
+}
+
+/// A clean, an undo and a deletion are stopped before the window closes; the page says what it waits for. Asked again when that takes very long, it closes.
+#[test]
+fn the_window_waits_for_an_order_but_not_for_ever() {
+    for state in [State::Cleaning, State::PuttingBack, State::Deleting] {
+        let mut h = Harness::at(state);
+        h.demo.borrow_mut().late = true;
+        assert!(!h.st.clean.may_close(), "{state:?}");
+        assert!(h.orders().ends_with(&[Order::Stop]));
+        h.settle();
+        h.says("Stopping, then Mister Cleaner closes...");
+        assert!(!h.st.clean.closes() && !h.st.clean.may_close());
+        assert!(h.orders().ends_with(&[Order::Stop]));
+        h.st.clean.closing = Instant::now().checked_sub(CLOSING);
+        if h.st.clean.closing.is_some() {
+            h.settle();
+            h.says("Close the window again and it closes at once");
+            assert!(h.st.clean.may_close());
+        }
+    }
+}
+
+/// What the start settles changes files too: the window waits for it, and nothing is ordered
+/// meanwhile.
+#[test]
+fn the_window_waits_for_what_the_start_settles() {
+    let mut h = Harness::fresh(State::Past);
+    h.demo.borrow_mut().settling = true;
+    h.settle();
+    assert!(h.off("Run Cleaner"));
+    h.says("Off while it settles what was cut off.");
+    let before = h.orders();
+    h.st.clean.act(Act::Undo(vec![5]));
+    assert_eq!(h.orders(), before);
+    assert!(!h.st.clean.may_close());
+    h.settle();
+    h.says("Settling what was cut off, then Mister Cleaner closes...");
+    assert!(!h.st.clean.closes());
+    h.demo.borrow_mut().settling = false;
+    assert!(h.st.clean.closes());
+}
+
+/// The damage counts as read only when the list is: while that can't be read, the notice stays.
+#[test]
+fn damage_is_not_read_while_the_list_is_not() {
+    let mut h = Harness::at(State::StartDamage);
+    h.st.clean.for_bar();
+    h.st.clean.unread = Some(Failed::Busy);
+    h.st.clean
+        .notice_asked(notice::Act::PastCleans(About::KeptList));
+    assert_eq!(h.st.clean.for_bar(), []);
+    assert!(!h.orders().contains(&Order::DamageSeen));
+}
+
+/// A clean of registry entries only that was cut off can be undone from the bar.
+#[test]
+fn a_cut_off_clean_of_registry_entries_can_be_undone() {
+    use crate::cleaning::clean::{Cutoff, Found};
+    let mut h = Harness::at(State::Past);
+    let what = Cutoff::Clean {
+        clean: 5,
+        files: 0,
+        registry: 18,
+    };
+    let found = (
+        0,
+        News::Found(Found {
+            what,
+            unsure: 0,
+            half: 0,
+        }),
+    );
+    h.demo.borrow_mut().waiting.push(found);
+    h.answer(0);
+    let said = h.st.clean.for_bar();
+    let [ForBar::Say(n)] = &said[..] else {
+        panic!("{said:?}")
+    };
+    assert_eq!(n.act, Some(notice::Act::Undo(5)));
+}
+
+/// News from another thread wakes a window that nobody touches; the cleaner is told how once.
+#[test]
+fn news_wakes_the_window() {
+    let mut h = Harness::at(State::Past);
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let count = || calls.load(std::sync::atomic::Ordering::SeqCst);
+    for _ in 0..2 {
+        let calls = std::sync::Arc::clone(&calls);
+        h.st.clean.wake_with(|| {
+            std::sync::Arc::new(move || {
+                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            })
+        });
+    }
+    late(&h);
+    h.st.clean.ask_past();
+    assert_eq!(count(), 0);
+    h.answer(0);
+    assert_eq!(count(), 1);
+}
+
+/// While something else is under way, the bar's button orders nothing and its notice stays.
+#[test]
+fn the_bar_waits_for_the_order_under_way() {
+    let mut h = Harness::at(State::StartClean);
+    h.st.clean.for_bar();
+    h.st.clean.view = View::Deleting { stopping: false };
+    h.st.clean.notice_asked(notice::Act::Undo(5));
+    assert!(!h.orders().contains(&Order::Undo(vec![5])));
+    assert_eq!(h.st.clean.for_bar(), []);
+}
+
+/// The list can't be read: the bar's Undo undoes nothing in the dark. It shows the list, asks for
+/// it again, and the notice stays until its button works.
+#[test]
+fn the_bar_waits_for_a_list_that_is_true() {
+    let mut h = Harness::at(State::StartClean);
+    h.st.clean.for_bar();
+    late(&h);
+    h.st.clean.ask_past();
+    let order = h.demo.borrow_mut().waiting.remove(0).0;
+    let failed = (order, News::Failed(Failed::InUse));
+    h.demo.borrow_mut().waiting.push(failed);
+    h.answer(0);
+    h.demo.borrow_mut().late = false;
+    let undo = Order::Undo(vec![5]);
+    h.st.clean.notice_asked(notice::Act::Undo(5));
+    assert!(!h.orders().contains(&undo));
+    assert_eq!(h.st.clean.for_bar(), [], "the notice stays");
+    h.settle();
+    h.says("can be undone");
+    h.st.clean.notice_asked(notice::Act::Undo(5));
+    assert!(h.orders().contains(&undo));
+    h.settle();
+    assert_eq!(h.st.clean.for_bar(), [ForBar::Over(About::CutClean)]);
 }

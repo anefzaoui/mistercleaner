@@ -3,7 +3,7 @@
 //! orders and shows, whoever is behind [`Cleaner`] does the work. The earlier cleans are in
 //! past.rs.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::accesskit::{Live, Role};
 use egui::{Id, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
@@ -12,13 +12,14 @@ use super::past::{self, Confirm, Doing, Listed};
 use super::{PANEL_TEXT_X, RES_BOTTOM, ROW_H, button, button_off, lines, progress_bar, question};
 use crate::appicons::Known;
 use crate::cleaning::clean::{
-    Cleaned, Cleaner, CutFile, DELETING_FOR_GOOD, End, Failed, File, Held, How, Looked, News, Of,
-    PUT_BACK_ANYWAY, Past, Progress, words,
+    Cleaned, Cleaner, CutFile, Cutoff, DELETING_FOR_GOOD, End, Failed, File, Held, How, Looked,
+    News, Of, PUT_BACK_ANYWAY, Past, Progress, words,
 };
 use crate::cleaning::state::{Custom, Wake};
 use crate::cleaning::task::Selected;
 use crate::list::{Command, Output, SortKey};
 use crate::metrics::Place;
+use crate::notice::{self, About, Notice};
 use crate::pages::table::{self, Col, Rows, Table};
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
@@ -102,8 +103,19 @@ struct Files {
     table: table::State,
 }
 
+/// What the bar above the page is to do for cleaning.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ForBar {
+    Say(Notice),
+    /// It is dealt with.
+    Over(About),
+}
+
 /// How long Analyze takes no press after Stop was in its place, in seconds.
 const AFTER_STOP: f64 = 0.5;
+
+/// How long the window waits at most for the order under way when it is closed again.
+const CLOSING: Duration = Duration::from_secs(10);
 
 /// Cleaning, as the page has it across frames.
 #[derive(Default)]
@@ -137,11 +149,20 @@ pub struct Clean {
     past_asked: u64,
     /// Why the list of cleans couldn't be read, until there is a new one; the old one is gone.
     unread: Option<Failed>,
+    for_bar: Vec<ForBar>,
+    /// The cleaner knows how to wake the window.
+    woken: bool,
+    /// The clean that a notice in the bar is about: an order for it makes the notice old.
+    noticed: Vec<(About, u64)>,
+    /// The cleans that the undo or deletion under way is for.
+    acting: Vec<u64>,
+    /// The window closes once the order under way has ended: since when it waits.
+    closing: Option<Instant>,
 }
 
 impl Clean {
     /// What it offers is what the switches say ([`DELETING_FOR_GOOD`], [`PUT_BACK_ANYWAY`]).
-    pub(super) fn with(cleaner: Box<dyn Cleaner>) -> Clean {
+    pub(crate) fn with(cleaner: Box<dyn Cleaner>) -> Clean {
         let mut clean = Clean {
             cleaner: Some(cleaner),
             deletes: DELETING_FOR_GOOD,
@@ -155,7 +176,7 @@ impl Clean {
     /// The page as it will be with "Put back anyway", and with deleting for good if `deletes`: for
     /// tests and the stand-in only.
     #[cfg(any(test, debug_assertions))]
-    pub(super) fn offering(mut self, deletes: bool) -> Clean {
+    pub(crate) fn offering(mut self, deletes: bool) -> Clean {
         (self.deletes, self.over, self.pretend) = (deletes, true, true);
         self
     }
@@ -177,13 +198,14 @@ impl Clean {
     /// An answer is waited for.
     fn waits(&self) -> bool {
         self.at_work()
+            || self.settling()
             || self.look_asked > 0
             || self.past_asked > 0
             || (self.files.as_ref()).is_some_and(|f| f.all.is_none() && f.unread.is_none())
     }
 
     /// The stand-in, when `MCL_CLEAN_DEMO` asks for one of its states.
-    pub(super) fn start() -> Clean {
+    pub fn start() -> Clean {
         #[cfg(debug_assertions)]
         if let Some(state) = crate::cleaning::clean::demo::State::asked_for() {
             use crate::cleaning::clean::demo::{Demo, State};
@@ -197,11 +219,15 @@ impl Clean {
 
     /// Brings the page into `state` as clicks would: none reaches a test copy.
     #[cfg(any(test, debug_assertions))]
-    pub(super) fn show_state(&mut self, state: crate::cleaning::clean::demo::State) {
+    pub(crate) fn show_state(&mut self, state: crate::cleaning::clean::demo::State) {
         use crate::cleaning::clean::demo::State as S;
         self.hear();
+        if state.found().is_some() {
+            return;
+        }
         match state {
             S::Past
+            | S::StartUntold
             | S::Selected
             | S::PastRegistry
             | S::DeleteKept
@@ -223,7 +249,7 @@ impl Clean {
                     return;
                 };
                 match state {
-                    S::Past => {}
+                    S::Past | S::StartUntold => {}
                     S::Selected | S::PastRegistry => {
                         self.past_table.list.sel.set(newest as usize);
                     }
@@ -308,7 +334,11 @@ impl Clean {
 
     /// Nothing is under way and nothing is asked: an order can be given.
     fn idle(&self) -> bool {
-        !self.at_work() && self.look_asked == 0 && self.question.is_none() && self.confirm.is_none()
+        !self.at_work()
+            && !self.settling()
+            && self.look_asked == 0
+            && self.question.is_none()
+            && self.confirm.is_none()
     }
 
     /// Why nothing can be ordered now; `busy`: Analyze runs.
@@ -318,6 +348,7 @@ impl Clean {
             View::Cleaning { .. } => "Off while it cleans.",
             View::PuttingBack { .. } => "Off while files are put back.",
             View::Deleting { .. } => "Off while files are deleted.",
+            _ if self.settling() => "Off while it settles what was cut off.",
             _ if self.reading() => "Go back to answer the question.",
             _ if busy => "Off while Analyze runs.",
             _ => return None,
@@ -401,6 +432,45 @@ impl Clean {
         }
     }
 
+    /// The window is asked to close: whether it may now. A clean, an undo or a deletion is stopped
+    /// first, and ends after the file it is at; the window closes when it has ([`Clean::closes`]). A
+    /// look changes nothing, so nobody waits for it. Asked again when that takes very long, it may:
+    /// the next start then settles what was cut off.
+    pub fn may_close(&mut self) -> bool {
+        if !self.ending() || self.overdue() {
+            return true;
+        }
+        if self.closing.is_none() {
+            self.closing = Some(Instant::now());
+            self.stop_work();
+        }
+        false
+    }
+
+    /// Whether the window that waited is to close now: once, when the order has ended.
+    pub fn closes(&mut self) -> bool {
+        !self.ending() && self.closing.take().is_some()
+    }
+
+    /// Something is under way that changes files: an order, or what the start settles.
+    fn ending(&self) -> bool {
+        self.work > 0 || self.settling()
+    }
+
+    fn settling(&self) -> bool {
+        self.cleaner.as_ref().is_some_and(|c| c.settling())
+    }
+
+    /// The window has waited so long that it closes when it is asked again.
+    fn overdue(&self) -> bool {
+        self.closing.is_some_and(|at| at.elapsed() >= CLOSING)
+    }
+
+    /// The window is wanted after all.
+    pub fn stays_open(&mut self) {
+        self.closing = None;
+    }
+
     /// Cleans what `look` told: the one the person said yes to.
     fn clean(&mut self, look: u64, how: How) {
         self.question = None;
@@ -413,7 +483,7 @@ impl Clean {
     }
 
     /// Takes in what the cleaner tells: only the answers that are waited for.
-    pub(super) fn hear(&mut self) {
+    pub fn hear(&mut self) {
         while let Some((order, news)) = self.cleaner.as_mut().and_then(|c| c.news()) {
             let listed = self.files.as_ref().is_some_and(|f| f.order == order);
             match news {
@@ -443,6 +513,8 @@ impl Clean {
                 News::Failed(why) if order == self.work => {
                     // Nothing was changed: the list is still true, and it can be tried again.
                     self.work = 0;
+                    // Nor is what the bar says of these cleans old.
+                    self.acting.clear();
                     if matches!(self.view, View::Cleaning { .. }) {
                         self.not_cleaned(&why);
                     } else {
@@ -493,6 +565,44 @@ impl Clean {
                         cut: Vec::new(),
                     };
                 }
+                News::Found(f) => {
+                    let (about, act) = match f.what {
+                        Cutoff::Clean {
+                            files: 0,
+                            registry: 0,
+                            ..
+                        } => (About::CutClean, None),
+                        Cutoff::Clean { clean, .. } => {
+                            self.noticed.push((About::CutClean, clean));
+                            (About::CutClean, Some(notice::Act::Undo(clean)))
+                        }
+                        Cutoff::Undo { clean, .. } => {
+                            self.noticed.push((About::CutUndo, clean));
+                            (About::CutUndo, Some(notice::Act::GoOn(clean)))
+                        }
+                        Cutoff::Deletion {
+                            clean, rest, stuck, ..
+                        } => {
+                            self.noticed.push((About::CutDeletion, clean));
+                            let act = notice::Act::PastCleans(About::CutDeletion);
+                            (
+                                About::CutDeletion,
+                                (rest.any() || stuck.any()).then_some(act),
+                            )
+                        }
+                        Cutoff::Damage => {
+                            let act = notice::Act::PastCleans(About::KeptList);
+                            (About::KeptList, Some(act))
+                        }
+                        Cutoff::Newer => (About::NewerList, None),
+                    };
+                    self.for_bar.push(ForBar::Say(Notice {
+                        about,
+                        text: words::found(f),
+                        hint: None,
+                        act,
+                    }));
+                }
                 News::Cleaned(_) | News::PutBack(_) | News::Deleted(_) | News::Unfinished(_) => {
                     // Something was changed all the same: the list tells it.
                     tracing::warn!("cleaning: an answer to order {order}, which nobody waits for");
@@ -501,6 +611,88 @@ impl Clean {
                 _ => tracing::debug!("cleaning: a late answer to order {order} is dropped"),
             }
         }
+    }
+
+    /// Tells the cleaner, once, how to wake the window for its news.
+    pub fn wake_with(&mut self, wake: impl FnOnce() -> Wake) {
+        if let Some(cleaner) = self.cleaner.as_mut().filter(|_| !self.woken) {
+            cleaner.wake_with(wake());
+            self.woken = true;
+        }
+    }
+
+    /// Why the bar's button for `act` has to wait, if it has to; `busy`: Analyze runs. The bar is
+    /// above every section, so it says where the reason is.
+    pub fn notice_waits(&self, act: notice::Act, busy: bool) -> Option<&'static str> {
+        use notice::Act as A;
+        match act {
+            A::StartFresh | A::SaveAgain => None,
+            _ if self.question.is_some() || self.confirm.is_some() => {
+                Some("First answer the question in Custom Clean.")
+            }
+            _ if !self.idle() => Some("The button is off while Custom Clean is at work."),
+            _ if busy => Some("The button is off while Analyze runs."),
+            A::Undo(_) | A::GoOn(_) if self.past_asked > 0 => {
+                Some("The button is off while the list of cleans is read.")
+            }
+            _ => None,
+        }
+    }
+
+    /// What the bar is to do, since the last call.
+    pub fn for_bar(&mut self) -> Vec<ForBar> {
+        std::mem::take(&mut self.for_bar)
+    }
+
+    /// The person closed a notice of cleaning's in the bar.
+    pub fn notice_closed(&mut self, about: About) {
+        self.for_bar.push(ForBar::Over(about));
+        if about == About::KeptList
+            && let Some(cleaner) = &mut self.cleaner
+        {
+            cleaner.damage_seen();
+        }
+    }
+
+    /// The person pressed the bar's button, which is off while something else is under way or asked
+    /// ([`Clean::notice_waits`]): there is one order at a time, and the notice stays. Without a list that is true it
+    /// shows the list, asked for again if it couldn't be read, and the notice stays too.
+    pub fn notice_asked(&mut self, act: notice::Act) {
+        if self.notice_waits(act, false).is_some() {
+            tracing::warn!("cleaning: the bar's button was pressed while it had to wait");
+            return;
+        }
+        match act {
+            notice::Act::Undo(_) | notice::Act::GoOn(_) if !self.free() => {
+                self.files = None;
+                self.act(Act::Past);
+            }
+            notice::Act::Undo(clean) | notice::Act::GoOn(clean) => {
+                self.act(Act::Undo(vec![clean]));
+            }
+            notice::Act::PastCleans(about) => {
+                self.files = None;
+                // Damage is read once the list is: until then the notice stays.
+                let read = self.past_asked == 0 && self.unread.is_none();
+                self.act(Act::Past);
+                if read || about != About::KeptList {
+                    self.notice_closed(about);
+                }
+            }
+            notice::Act::StartFresh | notice::Act::SaveAgain => {}
+        }
+    }
+
+    /// An order for these cleans was carried out: what the bar still says of them is old.
+    fn ordered(&mut self, cleans: &[u64]) {
+        let for_bar = &mut self.for_bar;
+        self.noticed.retain(|(about, clean)| {
+            let old = cleans.contains(clean);
+            if old {
+                for_bar.push(ForBar::Over(*about));
+            }
+            !old
+        });
     }
 
     /// What the look `look` told: the question about it, or why there is none.
@@ -548,16 +740,22 @@ impl Clean {
     fn after(&mut self, said: Vec<String>, cut: Vec<CutFile>) {
         self.work = 0;
         self.last = None;
+        let cleans = std::mem::take(&mut self.acting);
+        self.ordered(&cleans);
         self.view = View::Past { said, cut };
         self.ask_past();
+    }
+
+    /// One order at a time, and none without a list that is true.
+    fn free(&self) -> bool {
+        self.idle() && self.past_asked == 0 && self.unread.is_none()
     }
 
     pub(super) fn act(&mut self, act: Act) {
         if self.cleaner.is_none() {
             return;
         }
-        // One order at a time, and none without a list that is true.
-        let free = self.idle() && self.past_asked == 0 && self.unread.is_none();
+        let free = self.free();
         match act {
             Act::Back if self.files.is_some() => self.files = None,
             Act::Back => {
@@ -587,6 +785,7 @@ impl Clean {
                 cleans.sort_unstable_by(|a, b| b.cmp(a));
                 self.files = None;
                 self.view = View::PuttingBack { stopping: false };
+                self.acting = cleans.clone();
                 self.work = self.order(|c, n| c.undo(n, cleans));
             }
             Act::AskAnyway(files) if free && self.over => {
@@ -616,6 +815,7 @@ impl Clean {
         if !self.deletes {
             return;
         }
+        self.acting = cleans.clone();
         self.view = View::Deleting { stopping: false };
         self.work = self.order(|c, n| c.delete_for_good(n, cleans));
     }
@@ -633,6 +833,7 @@ impl Clean {
                 match c.doing {
                     Doing::DeleteForGood(cleans) => self.delete(cleans),
                     Doing::PutBackAnyway(files) => {
+                        self.acting = files.iter().map(|f| f.clean).collect();
                         self.view = View::PuttingBack { stopping: false };
                         self.work = self.order(|c, n| c.put_back_anyway(n, files));
                     }
@@ -693,7 +894,23 @@ impl Clean {
             Some(why) => Listed::Unread(why),
             None => Listed::True(&self.past),
         };
-        let act = if let Some(f) = &mut self.files {
+        // Said only when it is true: before, closing again changes nothing.
+        let progress = Progress {
+            item: if self.overdue() {
+                Some(words::CLOSE_AGAIN.into())
+            } else {
+                progress.item
+            },
+            ..progress
+        };
+        let act = if self.closing.is_some() && self.work == 0 && self.settling() {
+            at_work(
+                ui,
+                p,
+                "Settling what was cut off, then Mister Cleaner closes...",
+                &progress,
+            )
+        } else if let Some(f) = &mut self.files {
             files(ui, p, f)
         } else {
             match &self.view {
@@ -704,7 +921,14 @@ impl Clean {
                 View::Checking => at_work(ui, p, "Checking what can be cleaned...", &progress),
                 View::Cleaning { stopping: true }
                 | View::PuttingBack { stopping: true }
-                | View::Deleting { stopping: true } => at_work(ui, p, "Stopping...", &progress),
+                | View::Deleting { stopping: true } => {
+                    let title = if self.closing.is_some() {
+                        "Stopping, then Mister Cleaner closes..."
+                    } else {
+                        "Stopping..."
+                    };
+                    at_work(ui, p, title, &progress)
+                }
                 View::Cleaning { .. } => at_work(ui, p, "Cleaning...", &progress),
                 View::PuttingBack { .. } => at_work(ui, p, "Putting files back...", &progress),
                 View::Deleting { .. } => at_work(ui, p, "Deleting for good...", &progress),

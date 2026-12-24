@@ -27,7 +27,7 @@ use crate::cleaning::{Kind, Row, Run, Tab, Wake};
 use crate::metrics::Place;
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
-pub use clean::Clean;
+pub use clean::{Clean, ForBar};
 use mcl_cleaners::Stopped;
 
 /// A group's icon: generic drawings (icons.rs), never a program's logo.
@@ -149,7 +149,6 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     };
     if !st.custom_started {
         st.custom_started = true;
-        st.clean = Clean::start();
         let apps_tab =
             dev_switch("MCL_CUSTOM_TAB").is_some_and(|v| v.eq_ignore_ascii_case("applications"));
         let analyze = dev_switch("MCL_ANALYZE").is_some_and(|v| v == "1");
@@ -286,7 +285,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         }
     }
 
-    let busy = matches!(st.custom.run, Run::Running(_) | Run::Finding);
+    let busy = st.custom.analyzing();
     let analyze = if busy { "Cancel" } else { "Analyze" };
     // The buttons keep their distance from the bottom; Run Cleaner and its note, from the right.
     match st.clean.buttons(ui, p, analyze, busy) {

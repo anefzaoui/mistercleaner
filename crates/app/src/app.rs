@@ -7,6 +7,7 @@ use crate::bottom_bar::{self, UpdateCheck};
 use crate::metrics as m;
 use crate::nav::Section;
 use crate::navlist::NavList;
+use crate::notice::{About, Act, Asked};
 use crate::pages;
 use crate::text::{self, TITLE, UI};
 use crate::theme;
@@ -73,6 +74,8 @@ impl App {
             prefs: crate::prefs::Prefs::default(),
         };
         app.state.theme = choice;
+        // At the start, whatever section is open: it may have found a clean that was cut off.
+        app.state.clean = pages::custom::Clean::start();
         let cause = if start.is_some() {
             "the command line or the last run"
         } else {
@@ -331,9 +334,12 @@ impl App {
             .rect_filled(content, 0.0, theme::get().content_bg);
         self.header(ui, o, full.width());
         self.sidebar(ui, o, full.height());
-        let (content, asked) = self.prefs.bar.show(ui, content);
+        self.cleaning_news(ui.ctx());
+        let (clean, busy) = (&self.state.clean, self.state.custom.analyzing());
+        let off = |act| clean.notice_waits(act, busy);
+        let (content, asked) = self.prefs.bar.show(ui, content, off);
         if let Some(asked) = asked {
-            self.prefs.asked(asked);
+            self.asked(asked);
             ui.ctx().request_repaint();
         }
         let s = self.section;
@@ -354,6 +360,64 @@ impl App {
             if let Some(effect) = crate::crashui::show(ui, full, offer) {
                 self.run(ui.ctx(), effect);
             }
+        }
+    }
+
+    /// Whether the window may close now. If not, a clean, an undo or a deletion is ending first, and
+    /// the page that says so is shown.
+    pub fn may_close(&mut self) -> bool {
+        let may = self.state.clean.may_close();
+        if !may {
+            self.section = Section::Custom;
+            log_section(self.section, "closing, which waits for its order");
+        }
+        may
+    }
+
+    /// Whether the window, asked to close before, is to close now ([`App::may_close`]).
+    pub fn closes(&mut self) -> bool {
+        self.state.clean.hear();
+        self.state.clean.closes()
+    }
+
+    /// The window is wanted after all: it doesn't close when the order has ended.
+    pub fn stays_open(&mut self) {
+        self.state.clean.stays_open();
+    }
+
+    /// What cleaning has for the bar.
+    fn cleaning_news(&mut self, ctx: &egui::Context) {
+        self.state.clean.wake_with(|| {
+            let ctx = ctx.clone();
+            std::sync::Arc::new(move || ctx.request_repaint())
+        });
+        self.state.clean.hear();
+        for n in self.state.clean.for_bar() {
+            match n {
+                pages::custom::ForBar::Say(n) => self.prefs.bar.put(n),
+                pages::custom::ForBar::Over(about) => {
+                    self.prefs.bar.close(about);
+                }
+            }
+        }
+    }
+
+    /// What the person asked of the bar goes to whom it is about.
+    fn asked(&mut self, asked: Asked) {
+        match asked {
+            Asked::Do(act @ (Act::Undo(_) | Act::GoOn(_) | Act::PastCleans(_))) => {
+                self.section = Section::Custom;
+                log_section(self.section, "the bar");
+                self.state.clean.notice_asked(act);
+            }
+            Asked::Close(
+                about @ (About::CutClean
+                | About::CutUndo
+                | About::CutDeletion
+                | About::KeptList
+                | About::NewerList),
+            ) => self.state.clean.notice_closed(about),
+            asked => self.prefs.asked(asked),
         }
     }
 

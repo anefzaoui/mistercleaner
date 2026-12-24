@@ -129,6 +129,11 @@ impl Custom {
         }
     }
 
+    /// Analyze runs, or waits for the applications.
+    pub fn analyzing(&self) -> bool {
+        matches!(self.run, Run::Running(_) | Run::Finding)
+    }
+
     /// The Applications tab's rows are there, and their ticks with them.
     pub fn apps_found(&self) -> bool {
         self.apps.is_some()

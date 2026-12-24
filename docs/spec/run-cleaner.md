@@ -141,6 +141,44 @@ again right before. Any other newer file stays, and the person can move it away 
 
 A partly undone clean counts only what it still keeps: that is what a deletion names and frees.
 
+## After a crash or a power cut
+
+The next start of Mister Cleaner says it once in the [notice bar](notice-bar.md), above whatever section is open. It
+never opens a section by itself and never asks over the window.
+
+| Found | `MCL_CLEAN_DEMO` | Buttons beside Close |
+|---|---|---|
+| A clean was cut off: how many files and registry entries had been cleaned, and that they are still kept | `start-clean` | Undo, if there were any |
+| An undo was cut off: how many files and registry entries are back | `start-undo` | Go on |
+| A deletion for good was cut off, and is finished for this clean now | `start-deletion` | none |
+| The same, but the start couldn't finish it either, as a program has a file open: so many couldn't be deleted yet, and can't be undone any more | `start-deletion-stuck` | Past cleans |
+| A clean was cut off in the middle of a registry key: it was left half done, and its backup is kept | `start-half` | Undo, which leaves that key |
+| A deletion for good was cut off with more to do: a start finishes only the part that was under way. How much is gone, and how much is still kept | `start-deletion-cut` | Past cleans |
+| The list of the kept files is damaged | `start-damage` | Past cleans |
+| A newer Mister Cleaner wrote that list | `start-newer` | none |
+
+The start says only what the engine's record proves. That has steps and no orders: an undo or a deletion
+that was cut off between two steps, or between two cleans, isn't told (`start-untold`). The list of
+earlier cleans has the true numbers of each, what is done and what is still kept, and goes on from
+there.
+
+Files that aren't as Mister Cleaner left them are counted in a last sentence; they weren't touched.
+A button leads to Custom Clean. While something is under way there, or a question is open, also one
+that nobody sees from another section, the button is off, the notice says why, and Close still works.
+When the list of cleans couldn't be read it shows the list, which is asked for again, and the notice
+stays. An order for the same clean, wherever it came from, takes the notice away once it was carried
+out; one that never started doesn't.
+
+The window can be closed at any time. A clean, an undo or a deletion is stopped first, the page says
+"Stopping, then Mister Cleaner closes...", and the window closes when it has ended. Closed again after
+ten seconds of that, it closes at once. After ten seconds the page says so. It waits in the same
+way for what the start itself still settles. Which of a crash, a power cut or a forced end cut something
+off isn't recorded, so the notice names all three. Signing out of Windows stops the order too, and
+when Windows calls the shutdown off, it has ended as a stopped one.
+
+A clean with "Delete them now" keeps everything until it is through and deletes only then. Cut off
+before that, it is told as any clean, and can be undone; cut off after, as a deletion.
+
 ## Keys and screen readers
 
 - The question is a dialog named by its title and described by its lines. Tab stays inside; Escape,

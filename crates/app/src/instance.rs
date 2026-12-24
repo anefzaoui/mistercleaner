@@ -280,7 +280,8 @@ impl Shell {
     /// (they are answered `gone`, and their launch starts a new copy once this one has let go of
     /// the lock), then what came before is taken. A launch that wants the window, whose command
     /// came as the window was closing, keeps it open (it was told its command was taken), and the
-    /// channel opens again.
+    /// channel opens again. So does it while a clean, an undo or a deletion ends before the window
+    /// closes ([`crate::app::App::may_close`]): a launch that comes meanwhile keeps it open too.
     fn take_all(&mut self, ctx: &egui::Context) {
         let mut wanted = false;
         while let Some(inc) = self.inbox.next() {
@@ -295,7 +296,16 @@ impl Shell {
                 tracing::info!("a second launch came as the window was closing: it stays open");
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.inbox.open();
+            } else if !self.app.may_close() {
+                tracing::info!("the window closes once the order under way has ended");
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.inbox.open();
             }
+        }
+        if wanted {
+            self.app.stays_open();
+        } else if self.app.closes() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 
@@ -418,6 +428,64 @@ mod tests {
 
     fn not_running() -> Result<(), SendError> {
         Err(SendError::NotRunning("refused".into()))
+    }
+
+    /// The window is closed in the middle of a clean, an undo or a deletion: that is stopped first, and
+    /// the window closes when it has ended. A second launch that wants the window meanwhile keeps it.
+    #[test]
+    fn closing_waits_for_the_order_under_way() {
+        use crate::cleaning::clean::demo::{Demo, Order, State};
+        use egui::ViewportCommand::{CancelClose, Close};
+        let frame = |shell: &mut Shell, close: bool| -> Vec<egui::ViewportCommand> {
+            let ctx = egui::Context::default();
+            let mut input = egui::RawInput::default();
+            if close {
+                let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+                window.events.push(egui::ViewportEvent::Close);
+            }
+            let mut out = ctx.run_ui(input, |ui| shell.take_all(ui.ctx()));
+            out.textures_delta.clear();
+            let all = out.viewport_output.into_values().flat_map(|v| v.commands);
+            all.filter(|c| matches!(c, CancelClose | Close)).collect()
+        };
+        let order = |shell: &mut Shell, state| {
+            let demo = std::rc::Rc::new(std::cell::RefCell::new(Demo::new(state)));
+            let page = crate::pages::custom::Clean::with(Box::new(std::rc::Rc::clone(&demo)));
+            shell.app.state.clean = page.offering(true);
+            shell.app.state.clean.show_state(state);
+            demo
+        };
+        for state in [State::Cleaning, State::PuttingBack, State::Deleting] {
+            for wanted in [false, true] {
+                let app = crate::app::App::new(None, crate::theme::Choice::Light);
+                let (launch, inbox) = Inbox::fake();
+                let mut shell = Shell::new(app, inbox);
+                let demo = order(&mut shell, state);
+                demo.borrow_mut().late = true;
+                assert!(frame(&mut shell, false).is_empty());
+                assert_eq!(frame(&mut shell, true), [CancelClose], "{state:?}");
+                let last = demo.borrow().orders.clone();
+                assert!(last.ends_with(&[Order::Stop]), "{last:?}");
+                assert_eq!(frame(&mut shell, true), [CancelClose], "it isn't over yet");
+                assert_eq!(demo.borrow().orders, last, "stopped once");
+                if wanted {
+                    let cmd = mcl_ipc::Command::default();
+                    launch.send(mcl_ipc::Incoming { cmd }).unwrap();
+                    assert!(frame(&mut shell, false).is_empty());
+                }
+                demo.borrow_mut().late = false;
+                demo.borrow_mut().answer(0);
+                let closes: &[_] = if wanted { &[] } else { &[Close] };
+                assert_eq!(frame(&mut shell, false), closes, "{state:?}: it has ended");
+                assert!(frame(&mut shell, false).is_empty(), "said once");
+                assert!(frame(&mut shell, true).is_empty(), "nothing is under way");
+            }
+        }
+        // A look changes nothing: nobody waits for it.
+        let app = crate::app::App::new(None, crate::theme::Choice::Light);
+        let mut shell = Shell::new(app, Inbox::fake().1);
+        order(&mut shell, State::Checking);
+        assert!(frame(&mut shell, true).is_empty());
     }
 
     /// A copy that runs without the lock may not be the only one: it opens no settings, shows the

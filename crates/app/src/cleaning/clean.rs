@@ -7,6 +7,7 @@
 pub mod demo;
 pub mod words;
 
+use super::state::Wake;
 use super::task::Selected;
 
 /// Deleting for good: "Delete for good now" for a clean that is kept, and "Delete them now" in the
@@ -23,7 +24,15 @@ pub const PUT_BACK_ANYWAY: bool = false;
 /// What the page orders. Each order returns at once; the answer comes as [`News`], with the number
 /// the order had. One order that changes something at a time: the page gives the next one when the
 /// last has been answered.
+///
+/// The page is made before the window has drawn anything, on its thread: whoever is behind this opens the
+/// engine on a thread of its own (it may wait for a lock, read a long record and settle what was cut
+/// off), and tells what it found when it knows ([`Cleaner::settling`] until then). An engine that can't
+/// be opened answers each order with why ([`News::Failed`]).
 pub trait Cleaner {
+    /// What to call when there is news, from any thread: a window that nobody touches draws, and so
+    /// asks for news, only then. Given once, before the first news is fetched.
+    fn wake_with(&mut self, wake: Wake);
     /// Looks at what cleaning `items` would do: nothing is changed, and no program is touched.
     /// Which programs run is asked once: what the plan leaves for one and what [`Looked::of`] is
     /// given are the same list, or files would go that neither the number nor "You lose" has.
@@ -53,6 +62,16 @@ pub trait Cleaner {
     fn ask_past(&mut self, order: u64);
     /// Asks for the files of an item or of an earlier clean.
     fn ask_files(&mut self, order: u64, of: Of);
+    /// The start still settles what was cut off, which changes files: nothing else is ordered, and the
+    /// window waits for it as for an order. Read each frame, never waits.
+    ///
+    /// The end of the session (the person signs out, the PC shuts down) doesn't ask the page: the
+    /// cleaner hears of it itself (`win32::on_session_end`) and stops the order under way as
+    /// [`Cleaner::stop`] does. When Windows then calls the shutdown off, nothing more is needed: the
+    /// order has ended as a stopped one, and is answered so.
+    fn settling(&self) -> bool;
+    /// The person has read that the list of kept files is damaged: it isn't told again.
+    fn damage_seen(&mut self);
     /// How far the order under way is, once that is known; read each frame, never waits.
     fn progress(&self) -> Option<Progress>;
     /// What came since the last call, and the number of the order it answers.
@@ -97,6 +116,53 @@ pub enum News {
     Deleted(Deleted),
     Past(Vec<Past>),
     Files(Vec<File>),
+    /// Told by itself after a start of Mister Cleaner, once for each kind of thing it found (a damaged
+    /// list and a clean that was cut off can come together): it answers no order, and has the number 0.
+    /// Only what the engine's record proves. That has steps and no orders, so an undo or a deletion cut
+    /// off between two steps or two cleans isn't found, nor is "Delete them now" between its clean and
+    /// its first deletion. Nothing is lost by that, or when Mister Cleaner ends before this is read:
+    /// the list of cleans has each one's true numbers, and goes on from there.
+    Found(Found),
+}
+
+/// What the start found that was cut off: by a crash, a power cut or a forced end. Which of them it was
+/// isn't recorded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub what: Cutoff,
+    /// Files that aren't as Mister Cleaner left them; it didn't touch them.
+    pub unsure: u64,
+    /// Registry keys that Mister Cleaner itself had half removed or half put back: they are neither as
+    /// they were nor as they should be. Their backup is still kept ([`Kept::Half`]).
+    pub half: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cutoff {
+    /// A clean: so much had gone, is kept, and can be undone. Also one with [`How::DeleteNow`]:
+    /// it keeps everything until it is through, and only then deletes. Cut off after that, it is
+    /// told as [`Cutoff::Deletion`].
+    Clean {
+        clean: u64,
+        files: u64,
+        registry: u64,
+    },
+    /// An undo: so much of this clean is back, by all its undos together.
+    Undo { clean: u64, back: Held, of: Held },
+    /// A deletion for good that the person had confirmed. A start finishes only the part that was
+    /// under way: `rest` was never begun, so it is still kept and can be undone. `stuck`: what the
+    /// start couldn't finish, as a program has it open; it can only be deleted ([`PastState`]).
+    /// `gone`: all of this clean that is, also what went before the cut.
+    Deletion {
+        clean: u64,
+        gone: Held,
+        rest: Held,
+        stuck: Held,
+    },
+    /// The list of the kept files is damaged; nothing was changed.
+    Damage,
+    /// A newer Mister Cleaner wrote it, and this one can't read it: nothing can be cleaned or undone.
+    Newer,
 }
 
 /// How far an order is: files, emptied folders and registry entries together. One count for the whole
@@ -383,6 +449,9 @@ pub enum Kept {
     /// What became of it in a crash isn't known, now or after a new start: it isn't put back, as
     /// what is in its place may be the file itself.
     Unknown,
+    /// A registry key that Mister Cleaner itself was cut off in the middle of removing or putting back.
+    /// A plain undo leaves it, as programs may have written there since.
+    Half,
     /// An earlier undo was cut off in the middle of it (a power cut), and the kept copy is whole.
     /// Told only when both are known for sure: else it is [`Kept::Newer`].
     Cut,
