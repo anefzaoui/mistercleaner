@@ -313,3 +313,34 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "no-netbios-names"
+name = "Turn off name lookups by NetBIOS"
+does = "Windows no longer looks names up by NetBIOS, an old way that anyone in the same network can answer falsely."
+loses = "Very old network drives, printers and PCs may only be found by their IP address."
+page = "security"
+group = "Network"
+words = ["NetBIOS", "NBT-NS", "WINS", "name resolution"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 22621, editions = ["pro", "enterprise", "education"], proof = "https://techcommunity.microsoft.com/blog/microsoft-security-baselines/windows-11-version-22h2-security-baseline/3632520" },
+    { from = 22621, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+    { from = 19041, to = 22000, proof = "to check: the page names 22H2 only" },
+]
+source = [
+    { url = "https://techcommunity.microsoft.com/blog/microsoft-security-baselines/windows-11-version-22h2-security-baseline/3632520", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dnsclient#dns_netbios", licence = "facts" },
+]
+
+# 0 never, 1 always, 2 not on public networks, 3 as a last resort: the numbers of Windows' own policy file.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient'
+name = "EnableNetbios"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1, 2, 3]
+policy = true
