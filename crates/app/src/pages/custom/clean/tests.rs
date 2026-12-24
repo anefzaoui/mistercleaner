@@ -1932,3 +1932,18 @@ fn the_press_that_opens_a_question_is_the_last_one() {
     assert!(matches!(h.st.clean.view, View::Past { .. }));
     assert!(matches!(h.st.custom.run, Run::Idle));
 }
+
+/// "Look again" in the question looks at what the question is about.
+#[test]
+fn the_questions_look_again_is_about_the_same_ticks() {
+    let mut h = Harness::fresh(State::Question);
+    h.click("Run Cleaner");
+    let looked = |h: &Harness| h.demo.borrow().looked.last().expect("a look").clone();
+    let before = looked(&h);
+    let ticked = h.st.custom.rows(Tab::Windows).1.iter().position(|on| *on);
+    let row = ticked.expect("a ticked box");
+    h.st.custom.set(Tab::Windows, &[row], false);
+    h.click("Look again");
+    assert_eq!(h.demo.borrow().looked.len(), 2);
+    assert_eq!(looked(&h), before);
+}
