@@ -2293,6 +2293,7 @@ dependencies = [
  "mcl-ipc",
  "mcl-registry",
  "mcl-settings",
+ "mcl-startup",
  "mcl-sysinfo",
  "mcl-update",
  "mcl-version",
@@ -2386,6 +2387,13 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "mcl-startup"
+version = "0.1.0-pre.1"
+dependencies = [
+ "roxmltree",
 ]
 
 [[package]]
