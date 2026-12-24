@@ -119,10 +119,12 @@ fn words(cause: Cause, log: Option<&Path>) -> String {
              It needs a driver with OpenGL 2.0 or later. Windows' own basic driver, used when no \
              other is installed, doesn't have it.\n\n\
              What to do:\n\
-             \u{2022} Install the graphics driver from the website of the graphics card's or the \
-             PC's maker, then start Mister Cleaner again.\n\
-             \u{2022} In a virtual machine, turn on its 3D graphics. In a remote session, use the \
-             PC directly."
+             \u{2022} Look up the PC's model on its maker's website, or the graphics card on its \
+             maker's. Install the graphics driver from there, then start Mister Cleaner again.\n\
+             \u{2022} In a virtual machine, turn on 3D graphics and install its guest tools. In a \
+             remote session, use the PC directly.\n\
+             \u{2022} If the newest driver doesn't help, the graphics card may be too old: Mister \
+             Cleaner can't run on this PC yet."
         }
         Cause::Other => {
             "Mister Cleaner can't open its window: something went wrong as it started.\n\n\
