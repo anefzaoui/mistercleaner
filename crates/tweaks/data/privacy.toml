@@ -1623,3 +1623,33 @@ kind = "dword"
 on = 0
 off = "not there"
 also-off = [1]
+
+[[tweak]]
+id = "voice-activation"
+name = "Apps don't listen for a wake word"
+does = "Apps from the Store can no longer listen all the time for a word that wakes them."
+loses = "You have to open a voice assistant yourself before you talk to it."
+page = "privacy"
+group = "Speech and typing"
+words = ["microphone", "Cortana", "wake word"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-voiceactivation"
+windows = [
+    { from = 18362, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsactivatewithvoice" },
+    { from = 18362, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsactivatewithvoice", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsActivateWithVoice"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
