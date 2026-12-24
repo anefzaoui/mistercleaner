@@ -5,13 +5,16 @@
 
 use std::io::Read as _;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::Duration;
 
 use mcl_changes::{ErrorKind, RegKey, RegRoot, SysError, SysResult, TaskCopy, TaskInfo};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::TaskScheduler::{
     ITaskService, TASK_CREATE, TASK_CREATE_OR_UPDATE, TASK_CREATION, TASK_DONT_ADD_PRINCIPAL_ACE,
-    TASK_LOGON_GROUP, TASK_LOGON_INTERACTIVE_TOKEN, TASK_LOGON_SERVICE_ACCOUNT, TASK_LOGON_TYPE,
-    TaskScheduler,
+    TASK_IGNORE_REGISTRATION_TRIGGERS, TASK_LOGON_GROUP, TASK_LOGON_INTERACTIVE_TOKEN,
+    TASK_LOGON_SERVICE_ACCOUNT, TASK_LOGON_TYPE, TaskScheduler,
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::BSTR;
@@ -54,13 +57,42 @@ fn task_error(e: &windows::core::Error, what: &str) -> SysError {
     }
 }
 
+/// How long the task scheduler may take to answer: a call that hangs doesn't hold up the engine.
+const ANSWER: Duration = Duration::from_secs(60);
+
+/// How many calls may be on their way at once, those included that never came back.
+const MOST_CALLS: usize = 4;
+
+/// The calls that are on their way.
+static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+/// One of [`CALLS`], for as long as it lives.
+struct Call;
+
+impl Call {
+    fn begin() -> Option<Call> {
+        let more = |n| (n < MOST_CALLS).then_some(n + 1);
+        CALLS
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, more)
+            .is_ok()
+            .then_some(Call)
+    }
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        CALLS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// `f` with the task scheduler of this PC, on a thread of its own, whatever COM the caller's has.
-/// What it answers is plain data: no object of COM's leaves the thread.
-fn ask<T: Send>(
-    what: &str,
-    f: impl FnOnce(&ITaskService) -> windows::core::Result<T> + Send,
+/// What it answers is plain data: no object of COM's leaves the thread. One that hasn't answered after
+/// [`ANSWER`] is left behind with all it uses, and may still do what it was asked.
+fn ask<T: Send + 'static>(
+    what: &'static str,
+    f: impl FnOnce(&ITaskService) -> windows::core::Result<T> + Send + 'static,
 ) -> SysResult<T> {
-    let run = || {
+    in_time(what, ANSWER, move || {
         let mut answer = None;
         let started = super::super::with_com(|| {
             let asked = || {
@@ -81,16 +113,39 @@ fn ask<T: Send>(
         });
         started.map_err(|e| io_error(&e, what))?;
         answer.unwrap_or_else(|| Err(SysError::new(ErrorKind::Other, what)))
-    };
-    std::thread::scope(|s| {
-        let thread = std::thread::Builder::new()
-            .name("task-scheduler".to_owned())
-            .spawn_scoped(s, run)
-            .map_err(|e| io_error(&e, what))?;
-        thread
-            .join()
-            .unwrap_or_else(|_| Err(SysError::new(ErrorKind::Other, what)))
     })
+}
+
+/// What `f` answers on a thread of its own within `limit`, else [`ErrorKind::NoAnswer`].
+fn in_time<T: Send + 'static>(
+    what: &'static str,
+    limit: Duration,
+    f: impl FnOnce() -> SysResult<T> + Send + 'static,
+) -> SysResult<T> {
+    let late = || {
+        let why = format!("{what}: the task scheduler doesn't answer");
+        SysError::new(ErrorKind::NoAnswer, why)
+    };
+    let Some(call) = Call::begin() else {
+        // Nothing was asked, so nothing can still be done.
+        let why = format!("{what}: earlier calls to the task scheduler still wait");
+        return Err(SysError::new(ErrorKind::InUse, why));
+    };
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("task-scheduler".to_owned())
+        .spawn(move || {
+            let answer = f();
+            drop(call);
+            // Nobody waits for a late one.
+            let _ = tell.send(answer);
+        })
+        .map_err(|e| io_error(&e, what))?;
+    match told.recv_timeout(limit) {
+        Ok(answer) => answer,
+        Err(RecvTimeoutError::Timeout) => Err(late()),
+        Err(RecvTimeoutError::Disconnected) => Err(SysError::new(ErrorKind::Other, what)),
+    }
 }
 
 /// A task as the scheduler gives it: on or off, and its copy.
@@ -188,7 +243,8 @@ const FLUSHING_FOLDER: Relative<'static> = Relative {
 
 pub(super) fn read(task: &str) -> SysResult<Option<TaskInfo>> {
     let file = file_of(task)?;
-    let (enabled, copy) = match ask("the task couldn't be read", |s| copy_of(s, task)) {
+    let asked = task.to_owned();
+    let (enabled, copy) = match ask("the task couldn't be read", move |s| copy_of(s, &asked)) {
         Err(e) if e.kind == ErrorKind::NotFound => return Ok(None),
         read => read?,
     };
@@ -211,12 +267,13 @@ pub(super) fn read(task: &str) -> SysResult<Option<TaskInfo>> {
 
 pub(super) fn set_enabled(task: &str, enabled: bool) -> SysResult<()> {
     checked(task)?;
-    ask("the task couldn't be turned on or off", |service| {
+    let task = task.to_owned();
+    ask("the task couldn't be turned on or off", move |service| {
         // SAFETY: COM calls on live objects; each argument outlives its call.
         unsafe {
             service
                 .GetFolder(&BSTR::from("\\"))?
-                .GetTask(&BSTR::from(task))?
+                .GetTask(&BSTR::from(task.as_str()))?
                 .SetEnabled(enabled.into())
         }
     })
@@ -224,15 +281,16 @@ pub(super) fn set_enabled(task: &str, enabled: bool) -> SysResult<()> {
 
 pub(super) fn delete(task: &str, saved: &TaskCopy) -> SysResult<()> {
     checked(task)?;
-    let as_saved = ask("the task couldn't be deleted", |service| {
-        if copy_of(service, task)?.1 != *saved {
+    let (task, saved) = (task.to_owned(), saved.clone());
+    let as_saved = ask("the task couldn't be deleted", move |service| {
+        if copy_of(service, &task)?.1 != saved {
             return Ok(false);
         }
         // SAFETY: COM calls on live objects; each argument outlives its call.
         unsafe {
             service
                 .GetFolder(&BSTR::from("\\"))?
-                .DeleteTask(&BSTR::from(task), 0)?;
+                .DeleteTask(&BSTR::from(task.as_str()), 0)?;
         }
         Ok(true)
     })?;
@@ -242,18 +300,26 @@ pub(super) fn delete(task: &str, saved: &TaskCopy) -> SysResult<()> {
     }
 }
 
-pub(super) fn put_back(task: &str, saved: &TaskCopy, new: bool) -> SysResult<()> {
-    checked(task)?;
-    let signs_in = signs_in(&saved.xml)
-        .ok_or_else(|| SysError::new(ErrorKind::Unsupported, "the task needs a password"))?;
+/// How a task is registered again.
+fn how(new: bool) -> i32 {
     let made = if new {
         TASK_CREATE
     } else {
         TASK_CREATE_OR_UPDATE
     };
-    // Its rule is the saved one, with nothing added for the account it runs as.
-    let TASK_CREATION(flags) = made | TASK_DONT_ADD_PRINCIPAL_ACE;
-    ask("the task couldn't be put back", |service| {
+    // Its rule is the saved one, with nothing added for the account it runs as, and a task that
+    // starts when it is registered doesn't start.
+    let TASK_CREATION(flags) =
+        made | TASK_DONT_ADD_PRINCIPAL_ACE | TASK_IGNORE_REGISTRATION_TRIGGERS;
+    flags
+}
+
+pub(super) fn put_back(task: &str, saved: &TaskCopy, new: bool) -> SysResult<()> {
+    checked(task)?;
+    let signs_in = signs_in(&saved.xml)
+        .ok_or_else(|| SysError::new(ErrorKind::Unsupported, "the task needs a password"))?;
+    let (flags, task, saved) = (how(new), task.to_owned(), saved.clone());
+    ask("the task couldn't be put back", move |service| {
         let none = VARIANT::default();
         let rule = VARIANT::from(BSTR::from(saved.security.as_str()));
         // SAFETY: COM calls on live objects; each argument outlives its call.
@@ -265,7 +331,7 @@ pub(super) fn put_back(task: &str, saved: &TaskCopy, new: bool) -> SysResult<()>
                 root.CreateFolder(&BSTR::from(folder), &none)?;
             }
             root.RegisterTask(
-                &BSTR::from(task),
+                &BSTR::from(task.as_str()),
                 &BSTR::from(saved.xml.as_str()),
                 flags,
                 &none,
@@ -389,6 +455,32 @@ mod tests {
         assert_eq!(signs_in(&with("<UserId>PC\\someone</UserId>")), None);
         let own = XML.replace("<Triggers>", "<Triggers><WnfStateChangeTrigger/>");
         assert_eq!(signs_in(&own), None);
+    }
+
+    /// A scheduler that hangs doesn't hang the engine; and only so many calls are left behind.
+    #[test]
+    fn a_call_that_never_answers_is_given_up() {
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Arc::new(std::sync::Mutex::new(wait));
+        let ask = |limit| {
+            let wait = wait.clone();
+            in_time("a test", limit, move || {
+                let _ = wait.lock().map(|w| w.recv());
+                Ok(())
+            })
+        };
+        for _ in 0..MOST_CALLS {
+            let e = ask(Duration::from_millis(20)).unwrap_err();
+            assert_eq!(e.kind, ErrorKind::NoAnswer);
+        }
+        // Not asked at all: this isn't "it may still be done".
+        assert_eq!(ask(Duration::ZERO).unwrap_err().kind, ErrorKind::InUse);
+        // All come back once they can, and a new one is answered.
+        drop(go);
+        while CALLS.load(Ordering::SeqCst) > 0 {
+            std::thread::yield_now();
+        }
+        in_time("a test", ANSWER, || Ok(())).unwrap();
     }
 
     /// A task that starts when it is registered doesn't run because an undo puts it back.
