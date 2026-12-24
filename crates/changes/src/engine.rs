@@ -3447,6 +3447,12 @@ impl<S: System> Engine<S> {
                     {
                         Found::NotApplied
                     }
+                    // Another folder is there, and the old one is still held: it wasn't put back.
+                    (Ok(Seen::Neither(_)), Status::Undoing)
+                        if self.made_again((batch, seq), &step) =>
+                    {
+                        Found::NotUndone
+                    }
                     // Its removal was cut, or an undo that put it back: what is missing can come back.
                     (Ok(Seen::Neither(_)), _) if self.half_removed((batch, seq), &step) => {
                         Found::Partial
