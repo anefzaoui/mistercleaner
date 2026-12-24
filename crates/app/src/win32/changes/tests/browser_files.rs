@@ -232,9 +232,11 @@ fn a_database_goes_whole_when_it_can_be_held() {
         };
         assert!(!used);
         let changes: Vec<Change> = changes.iter().map(|step| step.change.clone()).collect();
-        let preview = engine
-            .preview("Test", changes)
-            .together(1, names.len() as u32);
+        assert!(set.database);
+        let last = names.len() as u32;
+        let preview = engine.preview("Test", changes).together(1, last);
+        // As the real cleaner says it: without that word the engine leaves what starts like a database.
+        let preview = preview.known_database(1, last);
         let report = engine
             .run(&preview, &mut |_: &SysError| true)
             .expect("batch runs");
