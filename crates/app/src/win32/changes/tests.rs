@@ -120,6 +120,11 @@ fn what_is_said_of_a_key_is_what_windows_does() {
         assert_eq!(answers[6..12], [false; 6]);
     }
     assert_eq!(answers[12..], [true, false, true, true, false, true]);
+    // In a key that lets this program make none, whatever the new one's own rule.
+    let inside = own.0.child("k5-0").child("k");
+    let tree = part("k", &rules[0].1, Vec::new());
+    assert!(!sys.reg_can_make(&inside, &tree).unwrap());
+    assert!(sys.reg_import_key(&inside, &tree, true).is_err());
 }
 
 /// One test's cleaning up never takes away what another one is using: keys made and removed by

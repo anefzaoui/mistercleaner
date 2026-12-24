@@ -311,7 +311,9 @@ Two disk flushes per chunk, not per change: 4,000 file moves take about 0.2 s ag
 The registry is put on the disk too (`System::reg_flush`: each hive a chunk wrote in, once) before the
 journal says that a value or key is changed, or that a change of it is undone: Windows does that only seconds later, and a power cut in
 between would make the journal's word untrue. If it can't be, the undo isn't done and can be tried again.
-A change whose undo can't be saved whole (a key whose security can't be read) is skipped, not
+A change whose undo can't be saved whole (a key whose security can't be read, or that
+this program couldn't make again: Windows lets an account remove a key of its own registry that belongs to
+the Administrators, and refuses to let it make one, `reg_can_make`) is skipped, not
 made without it.
 
 **Counted, and stopped** (`RunProgress::counted`, `RunProgress::stop`): a preview, a batch, an undo and a
@@ -415,10 +417,12 @@ nothing is left to do for, so it grows with what can still be undone, not with h
 
 **After a crash**, opening replays the journal and looks at the system for each change with an
 intent and no outcome: as after → applied; as before → not applied; a key partly removed → partial
-(its undo makes only the subkeys that are missing, each where nothing is); anything else → unknown (undo needs `force`). A key is only partly
+(its undo makes only the subkeys that are missing, each first one where nothing is, and looks at the whole
+key after it); anything else → unknown (undo needs `force`). A key is only partly
 removed when all that is left of it is in its saved copy, unchanged; one that its program wrote into, or
 made again, since the crash is unknown, since what is there is newer than the copy. The undo asks the same
-again, also right before it writes. A value, a service or a task whose change failed is never half made: when it is
+again, also right before it writes and after; one that isn't whole then stays unknown, with its copy, also
+when a deletion for good comes by. A value, a service or a task whose change failed is never half made: when it is
 neither as before nor as changed, a plain undo asks. An undo or purge
 cut short is settled the same way. A file or folder that was moved is known by its id in the
 holding area, whatever is at its old place by then (a program makes its cache file again at once).

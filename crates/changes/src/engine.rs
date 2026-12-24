@@ -2340,6 +2340,25 @@ impl<S: System> Engine<S> {
                         ));
                     }
                 };
+                match self.sys.reg_can_make(key, &tree) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        return Err(Prep::Skip(
+                            Left::Denied,
+                            "part of it belongs to another account, or its permissions don't allow it, \
+                             so it couldn't be made again: left as it is"
+                                .to_owned(),
+                        ));
+                    }
+                    Err(e) => {
+                        return Err(Prep::Skip(
+                            Left::of(&e),
+                            format!(
+                                "whether it could be made again isn't known ({e}): left as it is"
+                            ),
+                        ));
+                    }
+                }
                 let bytes = serde_json::to_vec(&tree).map_err(Prep::halt)?;
                 if item.tree.as_deref() != Some(digest(&bytes).as_str()) {
                     return Err(Prep::Skip(
@@ -3291,7 +3310,13 @@ impl<S: System> Engine<S> {
         let mut results: Vec<Option<UndoError>> = Vec::with_capacity(chunk.len());
         let mut plans = Vec::new();
         let mut intents = Vec::new();
+        // Those that never stood whole: a failed undo doesn't make them so.
+        let mut unsure = HashSet::new();
         for (i, &(batch, seq)) in chunk.iter().enumerate() {
+            let status = self.step(batch, seq).map(|s| &s.status);
+            if status.is_some_and(|s| *s != Status::Done) {
+                unsure.insert(i);
+            }
             match self.undo_check(batch, seq, options, standing, &guards[&batch]) {
                 Ok(plan) => {
                     let time = self.now();
@@ -3352,6 +3377,17 @@ impl<S: System> Engine<S> {
                     Ok(()) => undone.push(i),
                     Err(e) => {
                         let time = self.now();
+                        // As done, its saved copy could be deleted for good.
+                        if unsure.contains(&i)
+                            && let Some(step) = self.step(batch, seq).map(|s| s.step.clone())
+                        {
+                            partial |= match self.seen((batch, seq), &step) {
+                                Ok(Seen::Old) => false,
+                                // Whole as changed: what is held stands, and can go back later.
+                                Ok(Seen::New) => matches!(step.change, Change::DeleteKey { .. }),
+                                _ => true,
+                            };
+                        }
                         let log = match &e {
                             UndoError::System(e) | UndoError::NotBack(e) => e.log_form(),
                             _ => "refused".to_owned(),
@@ -3495,15 +3531,7 @@ impl<S: System> Engine<S> {
                     if over != Over::Missing {
                         return self.sys.reg_import_key(&key, tree, over != Over::All);
                     }
-                    // What is there is as it was: only what is missing is made, each part where
-                    // nothing is.
-                    let now = self.sys.reg_export_key(&key)?;
-                    let mut missing = Vec::new();
-                    missing_of(&key, tree, now.as_ref(), &mut missing);
-                    for (key, tree) in missing {
-                        self.sys.reg_import_key(&key, tree, true)?;
-                    }
-                    Ok(())
+                    self.complete_key(&key, tree)
                 }
                 None => Err(SysError::new(ErrorKind::NotFound, "the key's export")),
             },
@@ -3563,6 +3591,28 @@ impl<S: System> Engine<S> {
                     "this removal isn't undone by Mister Cleaner",
                 )),
             },
+        }
+    }
+
+    /// Makes what is missing of a half removed key, each missing part a new key, as long as the rest is as
+    /// in its copy: looked at before it, and after it, when all of it has to be there.
+    fn complete_key(&mut self, key: &RegKey, saved: &RegTree) -> SysResult<()> {
+        let changed = || {
+            let why = "its program changed the key as it was put back";
+            SysError::new(ErrorKind::Changed, why)
+        };
+        let now = self.sys.reg_export_key(key)?;
+        if now.as_ref().is_some_and(|now| !left_of(saved, now)) {
+            return Err(changed());
+        }
+        let mut missing = Vec::new();
+        missing_of(key, saved, now.as_ref(), &mut missing);
+        for (key, tree) in missing {
+            self.sys.reg_import_key(&key, tree, true)?;
+        }
+        match self.sys.reg_export_key(key)? {
+            Some(now) if left_of(saved, &now) && left_of(&now, saved) => Ok(()),
+            _ => Err(changed()),
         }
     }
 
