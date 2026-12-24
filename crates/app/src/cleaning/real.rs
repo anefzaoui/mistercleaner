@@ -66,6 +66,33 @@ pub struct Places {
     pub own: Vec<PathBuf>,
 }
 
+/// Where apps of Windows keep a person's notes, letters and texts that were never saved: below these folders
+/// of the account. Never cleaned, whatever a definition says and whether the app runs or not. The definitions'
+/// own sorting leaves them out too (`crates/cleaners/kinds`); this holds when one of those is wrong.
+/// From: learn.microsoft.com/answers/questions/3873612 (Notepad), /answers/a/7607107 (Sticky Notes),
+/// /troubleshoot/microsoft-365-apps/word/recover-lost-unsaved-corrupted-document (Office).
+const NEVER_SAVED: [(&str, &str); 7] = [
+    (
+        "LocalAppData",
+        r"Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe\LocalState\TabState",
+    ),
+    (
+        "LocalAppData",
+        r"Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe\LocalState\WindowState",
+    ),
+    (
+        "LocalAppData",
+        r"Packages\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe\LocalState",
+    ),
+    (
+        "LocalAppData",
+        r"Packages\Microsoft.WindowsSoundRecorder_8wekyb3d8bbwe\LocalState",
+    ),
+    ("LocalAppData", r"Comms\UnistoreDB"),
+    ("LocalAppData", r"Microsoft\Office\UnsavedFiles"),
+    ("AppData", r"Microsoft\Sticky Notes"),
+];
+
 impl Places {
     /// The account's. An error names the folder that Windows doesn't tell: it couldn't be left alone.
     fn of(
@@ -80,6 +107,10 @@ impl Places {
         for name in ["Documents", "Music", "Pictures", "Video"] {
             let named = account.env.get(name).into_iter().flatten();
             all.extend(named.map(PathBuf::from));
+        }
+        for (name, below) in NEVER_SAVED {
+            let folders = account.env.get(name).into_iter().flatten();
+            all.extend(folders.map(|folder| PathBuf::from(folder).join(below)));
         }
         Ok(Places {
             places: places::persons(&account.env),
