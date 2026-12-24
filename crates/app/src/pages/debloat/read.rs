@@ -239,7 +239,7 @@ fn programs(xml: &str) -> Vec<String> {
 }
 
 /// [`folder_size`] of `folder`. A link below it isn't followed: what it leads to is elsewhere.
-fn size_of(folder: &Path, end: Instant) -> Option<u64> {
+pub(super) fn size_of(folder: &Path, end: Instant) -> Option<u64> {
     let mut total = 0u64;
     let mut left = vec![folder.to_path_buf()];
     while let Some(dir) = left.pop() {

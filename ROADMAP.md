@@ -231,9 +231,13 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
     - 📋 The page's tick boxes, preview and result
     - 📋 Before the page can remove an app that may hold what the person made in it (notes, worlds, video projects, alarms, unsaved text, connections, settings, playlists, places, messages, game progress), its question names what may be lost; until then that app can't be removed there. For one that keeps it in an account too: what isn't synced yet is lost. For one that saves files: where they are, and that they stay
   - 📋 Stopping apps from coming back
-  - 📋 Edge, OneDrive and old Teams where they aren't Store apps
+  - 🔄 Edge, OneDrive and old Teams where they aren't Store apps
+    - ✅ A tab lists them with Office's preinstalled apps: found or not, version, size, whether they run; for each, whether it can be removed on this Windows, what is lost and the way back
+    - 📋 Removing them with their own uninstaller, after a question
 - 📋 Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
-- 📋 Privacy; AI features, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
+- 🔄 Privacy; AI features, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
+  - ✅ The AI features page shows what this Windows has, whether it is on and what decides it (it only shows them)
+  - 📋 The switches of both pages
 - 📋 Edge and other programs ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
 - 📋 Services and tasks ([#32](https://github.com/anefzaoui/mistercleaner/issues/32))
 - 📋 Performance ([#33](https://github.com/anefzaoui/mistercleaner/issues/33))

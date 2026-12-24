@@ -1,6 +1,7 @@
 //! Debloat (#143, docs/debloat.md): 13 pages. Apps lists this account's Store apps (#30) and
-//! only shows them: nothing here removes or changes anything yet. The other pages say what they
-//! will hold until each is built.
+//! only shows them: nothing here removes or changes anything yet; its second tab has the ordinary
+//! programs that belong there too (`debloat/programs.rs`). AI features (`debloat/ai.rs`, #31) shows
+//! what this Windows has. The other pages say what they will hold until each is built.
 //!
 //! The section follows Mister Cleaner's own design, as System Info does: no reference has it.
 
@@ -20,7 +21,11 @@ use crate::text::{self, UI};
 use crate::theme;
 use crate::widgets as w;
 
+mod ai;
 mod demo;
+#[cfg(test)]
+mod headless;
+mod programs;
 mod read;
 
 use read::{Facts, Now};
@@ -34,6 +39,8 @@ pub struct State {
     search: String,
     view: View,
     table: table::State,
+    programs: programs::State,
+    ai: ai::State,
 }
 
 impl Default for State {
@@ -53,6 +60,8 @@ impl State {
             search: demo::search(),
             view: View::default(),
             table: table::State::default(),
+            programs: programs::State::default(),
+            ai: ai::State::default(),
         }
     }
 
@@ -385,7 +394,11 @@ pub fn debloat(ui: &mut Ui, r: Rect, page: usize, st: &mut State) -> Option<usiz
     let (picked, body) = subnav(ui, r, Section::Debloat, page);
     let pg = DEBLOAT[picked.unwrap_or(page)];
     match soon(pg.id) {
-        None => apps_page(ui, body, st),
+        None if pg.id == "ai" => ai::page(ui, body, &mut st.ai),
+        None => match programs::tabs(ui, body, &mut st.programs) {
+            (true, rest) => programs::page(ui, rest, &mut st.programs),
+            (false, rest) => apps_page(ui, rest, st),
+        },
         Some(lines) => {
             let t = theme::get();
             heading(ui, body, pg.label, "");
@@ -424,11 +437,6 @@ fn soon(id: &str) -> Option<&'static [&'static str]> {
             "Here you will choose what Windows collects and shows:",
             "diagnostic data, ads and tips, activity history, web search,",
             "location, speech and typing, and what apps may use.",
-        ],
-        "ai" => &[
-            "Here you will turn off the AI features you don't want:",
-            "Copilot, Recall and Click to Do, the AI parts of Windows,",
-            "and AI inside apps.",
         ],
         "programs" => &[
             "Here you will find the settings of Microsoft Edge, other browsers,",
@@ -587,7 +595,8 @@ mod tests {
     #[test]
     fn every_page_is_built_or_says_what_it_will_hold() {
         for p in DEBLOAT {
-            assert_eq!(soon(p.id).is_none(), p.id == "apps", "{}", p.id);
+            let built = ["apps", "ai"].contains(&p.id);
+            assert_eq!(soon(p.id).is_none(), built, "{}", p.id);
         }
     }
 
@@ -995,7 +1004,11 @@ mod tests {
         }));
         let ctx = Context::default();
         let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0));
-        for (i, pg) in DEBLOAT.iter().enumerate().filter(|(_, p)| p.id != "apps") {
+        for (i, pg) in DEBLOAT
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| soon(p.id).is_some())
+        {
             let mut out = ctx.run_ui(RawInput::default(), |ui| {
                 debloat(ui, area, i, &mut st);
             });
