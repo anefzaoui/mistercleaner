@@ -6,6 +6,9 @@
 use super::super::engine::World;
 use super::*;
 
+/// The Administrators' SID.
+const ADMINS: &str = "S-1-5-32-544";
+
 fn key() -> RegKey {
     RegKey::new(
         RegRoot::CurrentUser,
@@ -29,8 +32,8 @@ fn tree(whole: bool) -> RegTree {
         class: None,
         volatile: false,
     };
-    let top = if whole { "BA" } else { &sid };
-    of("made", top, vec![of("sub", "BA", Vec::new())])
+    let top: &str = if whole { ADMINS } else { &sid };
+    of("made", top, vec![of("sub", ADMINS, Vec::new())])
 }
 
 fn clean(engine: &mut Engine<Probe>, key: RegKey) -> mcl_changes::BatchReport {
