@@ -1897,7 +1897,7 @@ fn context_menu(
             p.rect_filled(
                 rect.translate(vec2(2.0, 2.0)),
                 0.0,
-                Color32::from_black_alpha(40),
+                t.shadow,
             );
             p.rect_filled(rect, 0.0, t.content_bg);
             p.rect_stroke(rect, 0.0, Stroke::new(1.0, t.border), StrokeKind::Inside);
@@ -2091,7 +2091,7 @@ fn tooltip(ui: &Ui, at: Pos2, text: &str) {
             p.rect_filled(
                 r.translate(vec2(2.0, 2.0)),
                 0.0,
-                Color32::from_black_alpha(40),
+                t.shadow,
             );
             p.rect_filled(r, 0.0, t.content_bg);
             p.rect_stroke(r, 0.0, Stroke::new(1.0, t.border), StrokeKind::Inside);
