@@ -898,9 +898,13 @@ of them in that rule's folder. A rule that takes the whole folder is left as it 
 
 `unread` goes with the item into the page's rows (`catalog::Row`): Run Cleaner has to refuse it.
 
-`Item::close_first` names the programs BleachBit's files say to close first (`<running>`), for Run
-Cleaner to warn with. Winapp2 names none, and a name proves nothing about a file: whether a database
-is in use is found out by opening it, as below.
+`Item::close_first` names the programs to close first, by their files' names: BleachBit's files have
+them (`<running>`). Winapp2 names none. For its most common entries, and for the browsers under a
+heading of their own, a small list of ours has them (`programs.rs`): a name is in it only when the
+program's own source or a page of its maker has it, or BleachBit does, and the page is noted beside it.
+Winapp2's file itself isn't changed. Of all other entries nobody can tell whether their program runs
+(`Item::program_unknown`), and Run Cleaner says so by name. A name proves nothing about a file: whether
+a database is in use is found out by opening it, as below.
 
 Three things the items can't say, which Run Cleaner (#19) has to look at itself: which files are
 one database, whether its program has it open, and whether a folder is empty. Databases are decided
@@ -1120,12 +1124,20 @@ is off.
   stays. Right before a set moves, the engine asks (`Ask::before_set`): the set is looked at once more
   (`cleaning/hold.rs`), and it stays when a part of it does. Each file and entry of an item that belongs to
   a program is a set of one, so a program that was started since the look keeps what is left of its items.
+  Of a file that several ticked items name, the programs of all of them are asked about.
   Which programs run is read again for that when the last answer is older than a quarter of a second; a file
   that such a program has open in between is refused by the engine, which opens each alone.
 - **What came of each change** is read from the engine's report: gone, stayed and why, not tried as a
   registry entry had changed, partly gone, not known, or not begun as the clean ended before it. An error in
   the middle comes with what was done until then, and is told with it. Only an order that failed before its
-  first change says that nothing was changed; after a panic nobody knows, and the page says that.
+  first change says that nothing was changed; after a panic nobody knows, and the page says that. What
+  stayed for a program that was started since the look is told with its name, registry entries too, and
+  what couldn't be told is never said to be a place that isn't cleaned (`Why::Untold`).
+- **Programs nobody can see.** A program is known by its files' names, and of most of Winapp2's entries
+  nobody knows them. When something of such an item goes, the question names it and asks the person to
+  close it first; so does a question before an undo of such files, found again by the items' own folders
+  and keys. Several programs can have the same file name (Chrome, Chromium and Helium are all
+  `chrome.exe`): then all of them that are on this PC are named.
 - **An undo** takes the newest clean first, and never writes over something newer. The engine doesn't ask
   which programs run before it puts back, so this side does: a clean that took files of a program that runs
   now stays as it is, whole, and the page names the program to close. **Deleting for good** is
@@ -1133,8 +1145,12 @@ is off.
   and sees only batches that were made as a clean. What it deleted is read from the journal after it, not
   from its report, which counts what it only wrote off too.
 - Nothing is looked at when Windows doesn't say where one of the person's own folders is (Documents,
-  Desktop, Downloads, Music, Pictures, Videos, Startup), which programs run, or where Mister Cleaner's own
+  Desktop, Downloads, Music, Pictures, Videos, Favorites, Contacts, Saved Games, Startup), which programs run, or where Mister Cleaner's own
   folders are.
+- When the window closes, or Windows ends the session, `own_changes::finish` stops what is at work after
+  the change it is at and waits, 5 seconds and 2; at Windows' question before the session ends nothing is
+  stopped, as another program may refuse. No order opens the engine after that. What is cut all the same
+  is settled when the engine opens next.
 - A test profile has only the stand-in: its registry is made up, and the engine's is the account's.
 
 **A SQLite database** starts with `SQLite format 3` and a zero byte. It may have side files beside
