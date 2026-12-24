@@ -41,6 +41,11 @@ const AT_THE_QUESTION: Duration = Duration::from_secs(1);
 #[cfg(windows)]
 const AT_THE_END: Duration = Duration::from_secs(3);
 
+/// How long the closing window waits for its last save: Windows calls a window that waits longer "Not
+/// responding", and a drive that is gone never answers. The tests' limit is one only a hang reaches:
+/// their disk may be as busy as it likes.
+const AT_THE_CLOSE: Duration = Duration::from_secs(if cfg!(test) { 600 } else { 5 });
+
 /// The running copy's settings, for [`session_ends`].
 static LAST_CALL: Mutex<Option<LastCall>> = Mutex::new(None);
 
@@ -473,11 +478,18 @@ impl Prefs {
     /// The window is closing: a save that failed is tried once more, and what waits is written,
     /// before this copy lets go of its lock.
     pub fn finish(&mut self) {
+        self.finish_within(AT_THE_CLOSE);
+    }
+
+    /// [`Prefs::finish`], waiting for the disk for `limit` at most.
+    pub(crate) fn finish_within(&mut self, limit: Duration) {
         if let Some(mut store) = self.store.take() {
             if self.unsaved {
                 let _ = store.save_again();
             }
-            drop(store);
+            if !store.close(limit) {
+                tracing::warn!("closing: the last changes to the settings aren't saved");
+            }
         }
     }
 

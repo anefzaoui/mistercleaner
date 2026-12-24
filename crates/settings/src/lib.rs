@@ -260,6 +260,8 @@ pub struct Store<T: Document> {
     fresh: Option<T>,
     report: LoadReport,
     saver: saver::Saver,
+    /// [`Store::close`] did what the store's going does.
+    closed: bool,
 }
 
 impl<T: Document> Store<T> {
@@ -309,6 +311,7 @@ impl<T: Document> Store<T> {
             value,
             report: loaded.report,
             saver,
+            closed: false,
         }
     }
 
@@ -436,15 +439,31 @@ impl<T: Document> Store<T> {
     }
 }
 
-impl<T: Document> Drop for Store<T> {
-    /// What is waiting is written before the store goes (for up to 5 seconds).
-    fn drop(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+impl<T: Document> Store<T> {
+    /// The program ends: what is waiting is written, and waited for, for `limit` at most (a dead
+    /// drive never answers). True when everything handed over is on the disk.
+    pub fn close(mut self, limit: Duration) -> bool {
+        self.end(limit)
+    }
+
+    fn end(&mut self, limit: Duration) -> bool {
+        self.closed = true;
+        let deadline = Instant::now() + limit;
         if self.fresh.is_some() && self.saver.flush(Some(deadline)) {
             let _ = self.fresh_outcome();
         }
         let _ = self.commit();
-        self.saver.stop(deadline);
+        self.saver.stop(deadline)
+    }
+}
+
+impl<T: Document> Drop for Store<T> {
+    /// What is waiting is written before the store goes (for up to 5 seconds), unless
+    /// [`Store::close`] has seen to it.
+    fn drop(&mut self) {
+        if !self.closed {
+            self.end(Duration::from_secs(5));
+        }
     }
 }
 

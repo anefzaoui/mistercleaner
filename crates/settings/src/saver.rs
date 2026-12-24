@@ -219,11 +219,13 @@ impl Saver {
         !waited.timed_out()
     }
 
-    /// Write what is waiting (until `deadline`), then end the thread once it has nothing left.
-    pub(crate) fn stop(&self, deadline: Instant) {
-        self.flush(Some(deadline));
+    /// Write what is waiting (until `deadline`), then end the thread once it has nothing left. True
+    /// when all was written.
+    pub(crate) fn stop(&self, deadline: Instant) -> bool {
+        let written = self.flush(Some(deadline));
         lock(&self.shared.state).stop = true;
         self.shared.cv.notify_all();
+        written
     }
 }
 
