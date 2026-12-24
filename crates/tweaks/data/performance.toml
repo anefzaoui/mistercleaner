@@ -158,3 +158,33 @@ name = "EnableTransparency"
 kind = "dword"
 on = 0
 off = 1
+
+[[tweak]]
+id = "performance-window-animations-off"
+name = "Turn off window animations"
+does = "Windows open, close, shrink and grow at once, without moving there."
+loses = "You no longer see where a window goes when you minimize it."
+page = "performance"
+group = "Visual effects"
+words = ["dwm", "minimize", "maximize"]
+level = "safe"
+after = "sign-out"
+admin = true
+settings = "ms-settings:easeofaccess-visualeffects"
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Microsoft's page begins with Windows 10 2004; Windows' policy file says older ones have it" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dwm" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dwm", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\DWM'
+name = "DisallowAnimations"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
