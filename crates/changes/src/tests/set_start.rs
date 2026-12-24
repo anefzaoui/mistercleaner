@@ -2,13 +2,25 @@
 
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::*;
 use crate::fake::Op;
 use crate::journal::{Record, room};
 use crate::system::ErrorKind;
-use crate::{Ask, Halt, Left, Outcome, RegValue, RunProgress, UndoOptions};
+use crate::{
+    Action, Ask, EngineError, Halt, Left, MenuHide, Outcome, Refusal, RegValue, RunProgress,
+    StartType, UndoOptions,
+};
+
+fn key() -> RegKey {
+    hkcu(r"Software\Test")
+}
+
+fn text(s: &str) -> Option<RegValue> {
+    Some(RegValue::sz(s))
+}
 
 fn file(n: u32) -> PathBuf {
     p(&format!(r"D:\Junk\{n}.tmp"))
@@ -151,10 +163,10 @@ fn a_set_the_caller_refuses_stays_whole() {
     }
 }
 
-/// A file of the set that is left before the first one moves isn't named: the caller sees that it is
-/// only a part, whichever of the engine's looks found it.
+/// A file of the set that is left before the first one moves keeps the others, whichever of the
+/// engine's looks found it, and the caller isn't asked.
 #[test]
-fn a_caller_sees_that_a_part_of_the_set_stays_already() {
+fn a_part_of_the_set_that_stays_keeps_the_others_and_nobody_is_asked() {
     type Scene = fn(&FakeSystem);
     let scenes: [(&str, Scene); 2] = [
         ("between the two", |f| f.touch(&file(2), 9)),
@@ -171,9 +183,19 @@ fn a_caller_sees_that_a_part_of_the_set_stays_already() {
         scene(&env.fake);
         let mut caller = Caller::new(&env, &[3]);
         let report = engine.run(&preview, &mut caller).expect("batch runs");
-        assert_eq!(caller.log.borrow()[0], "[3, 4] asked after 1", "{name}");
+        assert!(caller.log.borrow().is_empty(), "{name}");
         assert_eq!(report.done, [1], "{name}");
         assert!([3, 4].iter().all(|n| exists(&env, &file(*n))), "{name}");
+        // The journal says it of each, and for which of them the others stay.
+        let reasons = reasons(&env);
+        for n in [3, 4] {
+            let why = &reasons[&n];
+            assert!(
+                why.starts_with("its set stays, for change 2: "),
+                "{name}: {why}"
+            );
+        }
+        assert!(!reasons[&2].starts_with("its set"), "{name}: {reasons:?}");
     }
 }
 
