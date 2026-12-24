@@ -148,7 +148,13 @@ fn the_numbers_agree_on_every_tab() {
     has(&frame(&ctx, &mut st, SIZE, vec![]), &on_disk);
     // By space on disk, not by size.
     let r = st.found.as_ref().unwrap();
-    let on_disk: Vec<u64> = st.listed.1.iter().map(|i| r.files[*i].on_disk).collect();
+    let on_disk: Vec<u64> = st
+        .listed
+        .1
+        .ids
+        .iter()
+        .map(|i| r.files[*i].on_disk)
+        .collect();
     assert!(on_disk.is_sorted_by(|a, b| a >= b));
 }
 
@@ -171,12 +177,18 @@ fn what_wasnt_counted_is_said() {
 fn picking_a_kind_lists_only_its_files() {
     let (ctx, mut st) = shown("kinds");
     frame(&ctx, &mut st, SIZE, vec![]);
-    let all = st.listed.1.len();
+    let all = st.listed.1.ids.len();
     st.kind_rows.list.sel = Selection::one(Kind::Email as usize);
     let drawn = frame(&ctx, &mut st, SIZE, vec![]);
     let r = st.found.as_ref().unwrap();
-    assert!(!st.listed.1.is_empty() && st.listed.1.len() < all);
-    assert!(st.listed.1.iter().all(|i| r.files[*i].kind == Kind::Email));
+    assert!(!st.listed.1.ids.is_empty() && st.listed.1.ids.len() < all);
+    assert!(
+        st.listed
+            .1
+            .ids
+            .iter()
+            .all(|i| r.files[*i].kind == Kind::Email)
+    );
     has(&drawn, "2 files of these kinds: Email.");
 }
 
@@ -327,7 +339,7 @@ fn the_saved_text_is_what_the_tab_shows() {
     assert!(text.contains("\r\nName\tOn disk\tSize\tChanged\tFolder\r\nTest machine.vhdx\t"));
     let rows = text.lines().filter(|l| l.contains('\t'));
     assert!(rows.clone().all(|l| l.split('\t').count() == 5));
-    assert_eq!(rows.count(), 2 + Kind::COUNT + st.listed.1.len());
+    assert_eq!(rows.count(), 2 + Kind::COUNT + st.listed.1.ids.len());
     st.tab = FOLDERS;
     let text = st.text().unwrap();
     assert!(
@@ -342,7 +354,7 @@ fn every_row_has_its_icon() {
     let (_, st) = shown("kinds");
     let r = st.found.as_ref().unwrap();
     let files = Files(r, &st.icons);
-    for i in &st.listed.1 {
+    for i in &st.listed.1.ids {
         let known = files.icon(*i).unwrap();
         let program = r.files[*i].name.to_string_lossy().ends_with(".exe");
         assert_eq!(!known.files.is_empty(), program, "{:?}", r.files[*i].name);
@@ -382,4 +394,89 @@ fn a_hostile_name_stays_on_its_line() {
     st.found.as_mut().unwrap().files[0].name = "a\tb\nc\u{202E}gpj.exe".into();
     let text = st.text().unwrap();
     assert!(text.contains("a b cgpj.exe\t"), "{text}");
+}
+
+/// Made-up pictures: 1,000 large ones in one folder, and three smaller, which the list doesn't have.
+struct Many;
+
+impl mcl_disk::Source for Many {
+    fn list(
+        &self,
+        dir: &std::path::Path,
+        each: &mut dyn FnMut(mcl_disk::Entry) -> bool,
+    ) -> Result<(), String> {
+        let entry = |name: String, what, size| mcl_disk::Entry {
+            name: name.into(),
+            what,
+            size,
+            on_disk: size,
+            modified: 1,
+            id: None,
+        };
+        let top = !dir.ends_with("large");
+        if top {
+            each(entry("large".into(), mcl_disk::What::Folder, 0));
+        }
+        let (n, size) = if top { (3, 10) } else { (1000, 5000) };
+        for i in 0..n {
+            each(entry(format!("{i}.jpg"), mcl_disk::What::File, size + i));
+        }
+        Ok(())
+    }
+}
+
+/// The list never says there is no file of a kind when it only doesn't know which come next: it says
+/// so, with a button that searches again.
+#[test]
+fn a_list_emptied_by_excluding_asks_for_a_new_search() {
+    let (ctx, mut st) = shown("kinds");
+    let progress = mcl_disk::Progress::default();
+    st.end(disk::through(
+        &Many,
+        "C:\\".into(),
+        Kinds::EVERY,
+        Vec::new(),
+        &progress,
+    ));
+    let again = |drawn: &[String]| drawn.iter().any(|d| d == "Search again");
+    let drawn = frame(&ctx, &mut st, SIZE, vec![]);
+    has(&drawn, "The 1,000 largest of 1,003 files.");
+    assert!(!again(&drawn));
+
+    let large = folder(&st, "large");
+    st.leave_out(&[], &[large]);
+    let drawn = frame(&ctx, &mut st, SIZE, vec![]);
+    assert!(!drawn.iter().any(|d| d == "No file of this kind."));
+    has(
+        &drawn,
+        "None listed of 3 files. Search again to list those that come next.",
+    );
+    assert!(again(&drawn));
+
+    // The button's search leaves the same out and knows every file there is.
+    st.start_again(&ctx);
+    while st.search.is_some() {
+        frame(&ctx, &mut st, SIZE, vec![]);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(st.left_out.len(), 1);
+    assert!(!st.listed.1.short);
+}
+
+/// Delete is off: nothing takes a click where it is drawn. Search, above it, does.
+#[test]
+fn delete_takes_no_click() {
+    let (ctx, mut st) = shown("kinds");
+    frame(&ctx, &mut st, SIZE, vec![]);
+    frame(&ctx, &mut st, SIZE, vec![]);
+    let clicked = |y: f32| {
+        ctx.viewport(|v| {
+            v.prev_pass.widgets.layers().flat_map(|(_, w)| w).any(|w| {
+                let there = w.rect.contains(pos2(940.0, y));
+                there && w.enabled && w.sense.contains(egui::Sense::click())
+            })
+        })
+    };
+    assert!(clicked(120.0), "Search");
+    assert!(!clicked(195.0), "Delete");
 }
