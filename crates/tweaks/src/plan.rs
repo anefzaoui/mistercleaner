@@ -1,7 +1,7 @@
 //! What a switch would change, as changes of the change engine. The engine previews them, keeps
 //! what was there before in its journal and undoes them exactly (`Engine::undo_batch`): that is the
 //! way back for a tweak Mister Cleaner switched. Switching a tweak off that something else turned on
-//! is a plan like any other, to what Windows has by default.
+//! is a plan like any other, to what Windows has by default ([`crate::act::turn_off`] does both).
 
 use std::fmt;
 
@@ -9,7 +9,7 @@ use mcl_changes::{Change, RegRoot};
 
 use crate::model::*;
 use crate::read::takes_admin;
-use crate::state::{Facts, Stand, State, of_person, stand, state};
+use crate::state::{Ask, Fact, Facts, Stand, State, of_person, stand, state};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Want {
@@ -51,6 +51,8 @@ pub enum NoPlan {
     /// It sets something of the person's own that takes an administrator's rights, and whose
     /// account it is couldn't be read.
     WhoseAccount,
+    /// Going back would take a whole key away that holds something else too: whose, isn't known.
+    KeyInUse(String),
 }
 
 impl fmt::Display for NoPlan {
@@ -61,6 +63,7 @@ impl fmt::Display for NoPlan {
             NoPlan::Organisation => f.write_str("A policy decides it."),
             NoPlan::Unread(why) => write!(f, "It couldn't be read: {why}."),
             NoPlan::Protection => f.write_str("Mister Cleaner never turns a protection off."),
+            NoPlan::KeyInUse(key) => write!(f, "{key} holds something else too, so it stays."),
             NoPlan::WhoseAccount => f.write_str("Whose account this is couldn't be read."),
         }
     }
@@ -110,7 +113,14 @@ pub fn plan(t: &Tweak, facts: &Facts, want: Want) -> Result<Plan, NoPlan> {
                         value: value.clone(),
                     },
                     Set::NoValue => Change::DeleteValue { key, name },
-                    Set::NoKey => Change::DeleteKey { key },
+                    // The key goes only with the tweak's own value in it, as the tweak set it.
+                    Set::NoKey => match facts.get(&Ask::Contents(place.key.clone())) {
+                        Fact::Unread(why) => return Err(NoPlan::Unread(why)),
+                        Fact::Holds { values: 1, keys: 0 } if now == Stand::On => {
+                            Change::DeleteKey { key }
+                        }
+                        _ => return Err(NoPlan::KeyInUse(place.key.to_string())),
+                    },
                 };
                 (admin, change)
             }
