@@ -456,7 +456,17 @@ fn a_folder_that_cant_go_back_is_never_dropped_from_the_journal() {
     let status = engine.batch(1).expect("batch").steps[&1].status.clone();
     assert_eq!(status, Status::Failed { partial: true });
     assert!(engine.stray_items().is_empty());
+    // A refused undo doesn't make it an empty folder that may be deleted for good.
+    let denied = SysError::new(ErrorKind::AccessDenied, "access denied").with_code(5);
+    env.fake.fail(Op::Move, 0, denied);
     let undo = engine.undo_batch(1, UndoOptions::default());
+    assert_eq!(undo.failed.len(), 1, "{undo:?}");
+    env.fake.advance(Duration::from_secs(90 * 24 * 3600));
+    let purged = engine
+        .purge(BatchKind::Other, env.fake.now())
+        .expect("purge");
+    assert_eq!(purged.kept, [(1, 1)], "{purged:?}");
+    let undo = engine.undo_batch(1, UndoOptions { force: true });
     assert!(undo.failed.is_empty(), "{undo:?}");
     assert!(exists(&env, &theirs));
 }

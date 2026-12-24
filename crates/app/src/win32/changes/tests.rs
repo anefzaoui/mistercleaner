@@ -72,6 +72,56 @@ impl Drop for TestKey {
     }
 }
 
+/// The key's own rule, set as it is.
+fn give_rule(key: &RegKey, rule: &str) {
+    use windows_sys::Win32::Storage::FileSystem::{WRITE_DAC, WRITE_OWNER};
+    let h = super::open_key(key, WRITE_DAC | WRITE_OWNER).unwrap();
+    super::set_key_sddl(&h.expect("the key"), rule).unwrap();
+}
+
+/// What the account may remove below a key in which it may make nothing comes back all the same: only the
+/// key that a new one goes in is asked for that right.
+#[test]
+fn what_is_below_a_key_that_takes_no_new_ones_comes_back() {
+    use mcl_changes::{Change, Engine, UndoOptions};
+    let w = engine::World::new();
+    let mut sys = Win32System::new();
+    let above = w.key.child("above");
+    let below = above.child("below");
+    for key in [
+        below.clone(),
+        below.child("X"),
+        below.child("X").child("sub"),
+    ] {
+        sys.reg_set_value(&key, "v", &value(4, &[1, 0, 0, 0]))
+            .unwrap();
+    }
+    let me = sid();
+    give_rule(
+        &above,
+        &format!("O:{me}G:{me}D:P(D;;0x4;;;{me})(A;CI;KA;;;{me})"),
+    );
+    let before = sys.reg_export_key(&above).unwrap();
+    let (mut engine, _) = Engine::open(w.system(), w.config()).expect("engine opens");
+    let changes = vec![
+        Change::DeleteKey {
+            key: below.child("X"),
+        },
+        Change::DeleteValue {
+            key: below.clone(),
+            name: "v".to_owned(),
+        },
+    ];
+    let preview = engine.preview("Test", changes);
+    let report = engine
+        .run(&preview, &mut |_: &SysError| true)
+        .expect("batch runs");
+    assert_eq!(report.done, vec![1, 2], "{report:?}");
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{undo:?}");
+    assert_eq!(sys.reg_export_key(&above).unwrap(), before);
+}
+
 /// Whether a key could be made again is said as Windows then answers it: with another owner, and with
 /// permissions under which its subkeys couldn't be made.
 #[test]
@@ -120,6 +170,23 @@ fn what_is_said_of_a_key_is_what_windows_does() {
         assert_eq!(answers[6..12], [false; 6]);
     }
     assert_eq!(answers[12..], [true, false, true, true, false, true]);
+    // Below a key that lets this program make none in it, in one that does.
+    let below = own.0.child("above").child("below");
+    sys.reg_set_value(&below, "v", &value(4, &[0; 4])).unwrap();
+    give_rule(&own.0.child("above"), &rules[5].1);
+    for tree in [
+        part("k", &rules[0].1, Vec::new()),
+        part("k", &rules[2].1, Vec::new()),
+    ] {
+        let key = below.child("k");
+        let said = sys.reg_can_make(&key, &tree).unwrap();
+        let done = sys.reg_import_key(&key, &tree, true);
+        assert_eq!(said, done.is_ok(), "{done:?}");
+        if tree.security.as_ref() == Some(&rules[0].1) {
+            assert!(said);
+            sys.reg_delete_key(&key).unwrap();
+        }
+    }
     // In a key that lets this program make none, whatever the new one's own rule.
     let inside = own.0.child("k5-0").child("k");
     let tree = part("k", &rules[0].1, Vec::new());

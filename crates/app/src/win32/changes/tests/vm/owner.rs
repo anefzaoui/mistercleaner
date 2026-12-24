@@ -2,6 +2,10 @@
 //! Administrators, the account may remove it, and couldn't make it again. Three runs of one test, in the
 //! same account, `MCL_OWNER_STEP` saying which: `make` (elevated), `leave` (the person's own rights: this
 //! is what is asked), `remove` (elevated again: takes the key away, by an engine that can put it back).
+//!
+//! All three in one account, an administrator's with user account control on: else `leave` isn't told
+//! apart from the others, and fails. A run of all of these tests (`--include-ignored`) leaves this one out
+//! (`--skip vm_a_key_of_the_administrators_is_left`).
 
 use super::super::engine::World;
 use super::*;
