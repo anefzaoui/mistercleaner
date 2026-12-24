@@ -2779,3 +2779,31 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "edge-history-ai"
+name = "No AI search of the history in Edge"
+does = "Edge searches your history only for the exact words, not by meaning."
+loses = "You have to remember a word of the page's name or address."
+page = "ai"
+group = "AI inside apps"
+words = ["Microsoft Edge", "browser", "Copilot"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/EdgeHistoryAISearchEnabled" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/EdgeHistoryAISearchEnabled", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "EdgeHistoryAISearchEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
