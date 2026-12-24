@@ -46,7 +46,9 @@ pub trait Cleaner {
     fn put_back_anyway(&mut self, order: u64, files: Vec<CutFile>);
     /// Deletes the kept files of these cleans, and what an earlier deletion of them failed at.
     fn delete_for_good(&mut self, order: u64, cleans: Vec<u64>);
-    /// Asks for the earlier cleans, the newest first.
+    /// Asks for the earlier cleans, the newest first. One that is undone or deleted as a whole isn't
+    /// among them any more: the engine takes it out of its record, so what became of it is said by
+    /// the answer to the order itself.
     fn ask_past(&mut self, order: u64);
     /// Asks for the files of an item or of an earlier clean.
     fn ask_files(&mut self, order: u64, of: Of);
@@ -93,7 +95,8 @@ pub enum News {
     Files(Vec<File>),
 }
 
-/// How far an order is.
+/// How far an order is: files, emptied folders and registry entries together. One count for the whole
+/// order, also when it is about several cleans ([`Progress::within`]): it never starts again.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Progress {
     /// Files and registry entries dealt with, those that stay included, and all there are. The
@@ -107,6 +110,16 @@ pub struct Progress {
 impl Progress {
     pub fn fraction(&self) -> f32 {
         self.done.min(self.of) as f32 / self.of.max(1) as f32
+    }
+
+    /// This, of one of several cleans, as a part of them all: the engine counts each from 0. `before`:
+    /// what those before it had; `all`: what they have together.
+    pub fn within(self, before: u64, all: u64) -> Progress {
+        Progress {
+            done: before + self.done.min(self.of),
+            of: all,
+            ..self
+        }
     }
 }
 
@@ -184,7 +197,15 @@ pub struct Past {
     pub bytes: u64,
     /// Registry keys and values.
     pub registry: u64,
+    /// Folders that were removed, as they were empty.
+    pub folders: u64,
+    /// Without what `gone` and `unsure` count.
     pub state: PastState,
+    /// What can't come back, as its kept copy is gone.
+    pub gone: Held,
+    /// What a crash left with nobody knowing what became of it. That stays so after a new start:
+    /// neither an undo nor a deletion touches it.
+    pub unsure: Held,
 }
 
 /// Files and registry entries of a clean, together.
@@ -194,11 +215,32 @@ pub struct Held {
     pub bytes: u64,
     /// Registry entries: a backup of them is kept.
     pub registry: u64,
+    /// Emptied folders: an undo makes them again. Nothing of them is kept that could be deleted.
+    pub folders: u64,
 }
 
 impl Held {
     pub fn any(self) -> bool {
+        self.files + self.registry + self.folders > 0
+    }
+
+    /// It is one thing: "is", and not "are".
+    pub fn one(self) -> bool {
+        self.files + self.registry + self.folders == 1
+    }
+
+    /// There is something a deletion for good can take.
+    pub fn takes_room(self) -> bool {
         self.files + self.registry > 0
+    }
+
+    pub fn without(self, less: Held) -> Held {
+        Held {
+            files: self.files.saturating_sub(less.files),
+            bytes: self.bytes.saturating_sub(less.bytes),
+            registry: self.registry.saturating_sub(less.registry),
+            folders: self.folders.saturating_sub(less.folders),
+        }
     }
 
     pub fn and(self, more: Held) -> Held {
@@ -206,6 +248,7 @@ impl Held {
             files: self.files + more.files,
             bytes: self.bytes + more.bytes,
             registry: self.registry + more.registry,
+            folders: self.folders + more.folders,
         }
     }
 }
@@ -239,7 +282,12 @@ impl PastState {
 
     /// Something of it is still there to delete, also what can't be put back any more.
     pub fn deletable(self) -> bool {
-        self.held() || matches!(self, PastState::PartlyDeleted { stuck, .. } if stuck.any())
+        match self {
+            PastState::Kept => true,
+            PastState::PartlyUndone(h) => h.takes_room(),
+            PastState::PartlyDeleted { kept, stuck } => kept.and(stuck).takes_room(),
+            PastState::Undone | PastState::Deleted => false,
+        }
     }
 }
 
@@ -260,6 +308,8 @@ pub struct Moment {
 pub struct PutBack {
     pub files: u64,
     pub registry: u64,
+    /// Folders made again.
+    pub folders: u64,
     /// The files that stay kept, and why.
     pub left: Vec<(Kept, u64)>,
     /// The registry entries that do.
@@ -298,7 +348,8 @@ pub enum Kept {
     /// Its folder isn't safe any more.
     Unsafe,
     OtherAccount,
-    /// Not known until the next start.
+    /// What became of it in a crash isn't known, now or after a new start: it isn't put back, as
+    /// what is in its place may be the file itself.
     Unknown,
     /// An earlier undo was cut off in the middle of it (a power cut), and the kept copy is whole.
     /// Told only when both are known for sure: else it is [`Kept::Newer`].
@@ -317,6 +368,9 @@ pub struct Deleted {
     pub left: Vec<(NotDeleted, u64)>,
     /// Not begun, as the person stopped it: still kept, and can be undone.
     pub rest: Held,
+    /// The old data of registry entries that were deleted is in the engine's record still: it goes
+    /// once the rest of that clean is deleted too.
+    pub still_told: bool,
 }
 
 /// Why something kept wasn't deleted for good.
@@ -330,7 +384,8 @@ pub enum NotDeleted {
     Denied,
     /// Windows couldn't say that it is gone for good: trying again may help.
     Unknown,
-    /// What became of it in a crash isn't known: an undo may still need it.
+    /// What became of it in a crash isn't known. An undo doesn't put it back either
+    /// ([`Kept::Unknown`]).
     Unsettled,
 }
 

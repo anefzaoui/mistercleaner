@@ -92,10 +92,15 @@ pub enum State {
     BackgroundResult,
     /// Edge runs without a window, and nothing else is ticked.
     OnlyBackground,
+    /// An undo that meets each thing that stands in its way for longer: a kept copy that is gone, one
+    /// nobody knows about, one Windows doesn't allow, and another account's.
+    UndoRefused,
+    /// A deletion of files and registry entries, with a file nobody knows about.
+    DeleteUnsure,
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 37] = [
+    pub const ALL: [(&'static str, State); 39] = [
         ("question", State::Question),
         ("delete-now", State::DeleteNow),
         ("one", State::One),
@@ -133,6 +138,8 @@ impl State {
         ("background", State::Background),
         ("background-result", State::BackgroundResult),
         ("only-background", State::OnlyBackground),
+        ("undo-refused", State::UndoRefused),
+        ("delete-unsure", State::DeleteUnsure),
     ];
 
     fn named(name: &str) -> Option<State> {
@@ -192,8 +199,9 @@ pub struct Demo {
 const NEW: u64 = 9;
 
 impl Demo {
-    /// `deletes`: some of its earlier cleans were deleted for good.
-    pub fn new(state: State, deletes: bool) -> Demo {
+    /// With what the engine would have: a clean that is undone or deleted as a whole isn't in its
+    /// list ([`Demo::forget`]).
+    pub fn new(state: State) -> Demo {
         let at = |month, day, hour, minute| Moment {
             year: 2026,
             day: Day { month, day },
@@ -207,8 +215,8 @@ impl Demo {
             at,
             files,
             bytes,
-            registry: 0,
             state,
+            ..Past::default()
         };
         let kept = PastState::Kept;
         let mut past = vec![
@@ -220,22 +228,20 @@ impl Demo {
                 640 << 20,
                 PastState::PartlyUndone(files(12, 7 << 20)),
             ),
-            past(3, at(12, 15, 9, 10), 88, 14 << 20, PastState::Kept),
-            past(
-                2,
-                at(12, 12, 11, 30),
-                2_004,
-                5_330 << 20,
-                if deletes {
-                    PastState::Deleted
-                } else {
-                    PastState::Undone
-                },
-            ),
-            past(1, at(12, 2, 8, 15), 37, 3 << 20, PastState::Undone),
+            Past {
+                folders: 4,
+                ..past(3, at(12, 15, 9, 10), 88, 14 << 20, kept)
+            },
+            // All that can come back is back.
+            Past {
+                gone: files(1, 2 << 20),
+                ..past(2, at(12, 12, 11, 30), 2_004, 5_330 << 20, PastState::Undone)
+            },
         ];
-        if state == State::PastRegistry {
+        if matches!(state, State::PastRegistry | State::DeleteUnsure) {
             past[0].registry = 7;
+        }
+        if state == State::PastRegistry {
             let newest = Past {
                 clean: 6,
                 at: at(12, 22, 8, 5),
@@ -404,6 +410,13 @@ impl Demo {
         }
     }
 
+    /// Takes the cleans out of its list of which nothing is left, as the engine does after each order:
+    /// they can't be asked for any more.
+    fn forget(&mut self) {
+        self.past
+            .retain(|p| p.state.held() || p.state.deletable() || p.gone.any() || p.unsure.any());
+    }
+
     /// Its earlier cleans are these.
     #[cfg(test)]
     pub fn set_past(&mut self, past: Vec<Past>) {
@@ -423,7 +436,7 @@ fn files(files: u64, bytes: u64) -> Held {
     Held {
         files,
         bytes,
-        registry: 0,
+        ..Held::default()
     }
 }
 
@@ -556,6 +569,7 @@ impl Cleaner for Demo {
                     files: held.files.div_ceil(2),
                     bytes: held.bytes / 2,
                     registry: held.registry.div_ceil(2),
+                    folders: held.folders,
                 };
                 p.state = after_undo(p, half);
             }
@@ -573,11 +587,24 @@ impl Cleaner for Demo {
             let left = match self.state {
                 State::PutBack => vec![(Kept::Newer, 11), (Kept::Later, 1)],
                 State::Cut | State::CutMany => vec![(Kept::Newer, 11), (Kept::Cut, half)],
+                State::UndoRefused => vec![
+                    (Kept::Denied, 3),
+                    (Kept::OtherAccount, 4),
+                    (Kept::Unknown, 2),
+                    (Kept::Missing, 1),
+                ],
                 _ => vec![],
             };
-            let stay = left.iter().map(|(_, n)| n).sum();
-            back.files += held.files - stay;
+            let of = |what: fn(Kept) -> bool| -> u64 {
+                left.iter().filter(|(w, _)| what(*w)).map(|(_, n)| n).sum()
+            };
+            let (gone, unsure) = (of(|w| w == Kept::Missing), of(|w| w == Kept::Unknown));
+            p.gone = p.gone.and(files(gone, 0));
+            p.unsure = p.unsure.and(files(unsure, 0));
+            let stay = of(|_| true) - gone - unsure;
+            back.files += held.files - stay - gone - unsure;
             back.registry += held.registry;
+            back.folders += held.folders;
             back.cut.extend(cut(p.clean, half));
             let kept = if stay == 0 { 0 } else { 7 << 20 };
             p.state = after_undo(p, files(stay, kept));
@@ -630,6 +657,12 @@ impl Cleaner for Demo {
                     stuck: files(2, 1 << 20),
                 };
             }
+            if self.state == State::DeleteUnsure {
+                held.files -= 1;
+                p.unsure = files(1, 0);
+                gone.left = vec![(NotDeleted::Unsettled, 1)];
+                gone.still_told = held.registry > 0;
+            }
             gone.files += held.files;
             gone.bytes += held.bytes;
             gone.registry += held.registry;
@@ -641,6 +674,7 @@ impl Cleaner for Demo {
     fn ask_past(&mut self, order: u64) {
         let after = matches!(self.orders.last(), Some(Order::Undo(_) | Order::Delete(_)));
         self.orders.push(Order::Past);
+        self.forget();
         self.tell(
             order,
             if after && self.state == State::Unread {
