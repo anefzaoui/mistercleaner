@@ -388,3 +388,43 @@ on = "not there"
 off = 1
 also-on = [0]
 policy = true
+
+[[tweak]]
+id = "updates-from-microsoft"
+name = "Updates come from Microsoft's own servers"
+does = "Windows asks Microsoft for updates, not another server that some tools enter to stop them."
+loses = "A PC of a company or a school gets its updates from its own server: leave this alone there."
+page = "updates"
+group = "Automatic installation"
+words = ["WSUS", "update server", "stop updates"]
+kind = "protection"
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsupdate"
+windows = [
+    { from = 10240, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings" },
+    { from = 10240, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#allowupdateservice", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+name = "UseWUServer"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "DoNotConnectToWindowsUpdateInternetLocations"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
