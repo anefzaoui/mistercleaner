@@ -156,3 +156,33 @@ on = "1"
 off = "not there"
 also-off = ["0"]
 policy = true
+
+[[tweak]]
+id = "defender-unwanted-programs"
+name = "Block unwanted programs"
+does = "Defender also stops programs that aren't viruses but bring ads, toolbars or other software with them."
+loses = "The installer of a free program that brings others along may be stopped."
+warning = "If a program you know is stopped, you can allow it in Windows Security, under protection history."
+page = "security"
+group = "Windows"
+words = ["PUA", "PUP", "adware", "toolbar"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#puaprotection" },
+    { from = 14393, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#puaprotection", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/defender-endpoint/detect-block-potentially-unwanted-apps-microsoft-defender-antivirus", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender'
+name = "PUAProtection"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
