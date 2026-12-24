@@ -477,3 +477,35 @@ name = "CscService"
 on = "disabled"
 off = "manual"
 from = 9600
+
+[[tweak]]
+id = "services-homegroup"
+name = "Turn off the HomeGroup services"
+does = "The services that share files and printers through a homegroup can no longer start."
+loses = "This PC can no longer use a homegroup or offer its files and printers in one."
+page = "services"
+group = "Services"
+words = ["home network", "sharing"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, to = 7601, proof = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-R2-and-2008/hh125927(v=ws.10)" },
+    { from = 9600, to = 16299, proof = "to check: no page of Microsoft's says how it starts there" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-R2-and-2008/hh125927(v=ws.10)", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script/blob/ceca720bc74fede48b6bd7301afab28801ccc016/Win10.psm1", licence = "facts" },
+    { url = "https://github.com/hellzerg/optimizer/blob/061cb20b92e3fd688231886723d1e5ea80c2e7bb/Optimizer/OptimizeHelper.cs", licence = "facts" },
+    { url = "https://github.com/LeDragoX/Win-Debloat-Tools/blob/9de201e088785e4c94d011e425ff544e92acd092/src/scripts/Optimize-ServicesRunning.ps1", licence = "facts" },
+]
+
+[[tweak.service]]
+name = "HomeGroupListener"
+on = "disabled"
+off = "manual"
+
+[[tweak.service]]
+name = "HomeGroupProvider"
+on = "disabled"
+off = "manual"
