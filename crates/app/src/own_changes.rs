@@ -208,6 +208,13 @@ pub struct Session {
     ended: bool,
 }
 
+// The change that sets the constant opens the door below for a release too: set alone, it would say
+// that people can switch entries while they can't.
+const _: () = assert!(
+    !crate::abilities::SWITCH_STARTUP,
+    "entries are switched in a test machine only"
+);
+
 /// Why no real change can be made by this Mister Cleaner; none when it can. Until the rounds in the
 /// test machines have passed, a release has no way in, and a build for tests opens only when it was
 /// asked to and runs in a test machine: the switch alone would do nothing on a person's own PC.

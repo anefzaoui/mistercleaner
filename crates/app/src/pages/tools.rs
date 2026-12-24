@@ -10,6 +10,10 @@ use crate::list::{self, BarShow, Geometry, List, ListState};
 use crate::nav::Page;
 use crate::widgets::{self as w};
 
+// Uninstall's button and Drive Wiper's "Wipe" are drawn off, and start nothing.
+const _: () = assert!(!crate::abilities::UNINSTALL, "no button uninstalls yet");
+const _: () = assert!(!crate::abilities::DELETE_FOR_GOOD, "no button wipes yet");
+
 pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
     heading(ui, r, pg.label, "");
     let cols: &[(&str, f32)] = match pg.id {
