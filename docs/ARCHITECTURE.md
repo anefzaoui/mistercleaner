@@ -663,7 +663,9 @@ to going on without a point leaves the person's own files alone too. What a refu
 
 | Windows says | The clean |
 |---|---|
-| a point was made in the last 24 hours (Windows 8 and later) | goes on, and its result says so: there is one to go back to |
+| Windows makes no second point (Windows 8 and later), and the newest in its list is less than 24 hours old | goes on, and its result says so: there is one to go back to |
+| it makes no second point, and the newest is older or its age can't be read (how often it makes one is a setting) | asks |
+| it was asked, and its list, its end or the helper's answer can't be read | says that it isn't known whether there is a point, and asks |
 | System Restore is off, has no room (`ERROR_DISK_FULL`), isn't there, or Windows is in safe mode; an earlier point isn't finished; the new one isn't listed in time; any other error | asks each time whether to go on without; "Don't clean" is chosen beforehand, and nothing has changed yet |
 
 The page shows the stage, the time gone by and Cancel. After 90 seconds it says that the disk is slow

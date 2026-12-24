@@ -198,9 +198,11 @@ impl Refused {
             ),
             Refused::NoRoom => Some("With more free room on the disk Windows makes them again."),
             Refused::SafeMode => Some("Start Windows normally to have one."),
-            Refused::Busy | Refused::NotListed | Refused::NotKnown => {
-                Some("You can try again in a few minutes.")
-            }
+            Refused::Busy => Some("You can try again in a few minutes."),
+            Refused::NotListed | Refused::NotKnown => Some(
+                "You can try again in a few minutes. If you clean now and it appears later, it may \
+                 hold this PC as it was in the middle of the clean.",
+            ),
             Refused::OneADay | Refused::Older | Refused::NotThere | Refused::Failed => None,
         }
     }
@@ -319,6 +321,12 @@ pub fn told(record: Option<&RestorePointRecord>, refused: Option<Refused>) -> Op
         RestorePointRecord::Failed { continued, .. } => match (continued, why) {
             // The sentence says that there is one to go back to.
             (true, Some(why)) if refused == Some(Refused::OneADay) => why.into(),
+            // There may be one.
+            (true, Some(why))
+                if matches!(refused, Some(Refused::NotKnown | Refused::NotListed)) =>
+            {
+                format!("Cleaned without a restore point to count on. {why}")
+            }
             (true, Some(why)) => format!("Cleaned without a restore point. {why}"),
             (true, None) => "Cleaned without a restore point, as you chose.".into(),
             (false, Some(why)) => format!("Nothing was cleaned. {why}"),
