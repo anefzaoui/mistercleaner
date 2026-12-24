@@ -18,6 +18,10 @@ pub enum Command {
     CheckGroup,
     /// Untick every row of the selected rows' groups.
     UncheckGroup,
+    /// Open the folder the selected rows' files are in.
+    OpenFolder,
+    /// Leave the selected rows out of what the page counts.
+    LeaveOut,
     /// Put the selected rows on the clipboard as text, in the order shown.
     Copy,
 }
@@ -29,6 +33,8 @@ impl Command {
             Command::Uncheck => "Uncheck",
             Command::CheckGroup => "Check all in group",
             Command::UncheckGroup => "Uncheck all in group",
+            Command::OpenFolder => "Open containing folder",
+            Command::LeaveOut => "Exclude",
             Command::Copy => "Copy",
         }
     }
