@@ -42,6 +42,8 @@ pub mod sidebar {
     pub static DEBLOAT: Icon = icon!("sidebar" / "debloat", true);
     pub static SYSINFO: Icon = icon!("sidebar" / "sysinfo", true);
     pub static OPTIONS: Icon = icon!("sidebar" / "options", true);
+    /// Drawn in code by `tools/icon/draw_recover_icon.py`.
+    pub static RECOVER: Icon = icon!("sidebar" / "recover", true);
 }
 
 /// Custom Clean's and Registry's group icons (style B-1: flat colour), 16 x 16 at 100 %: generic
@@ -90,6 +92,7 @@ pub fn section(s: Section) -> &'static Icon {
         Section::Debloat => &sidebar::DEBLOAT,
         Section::SysInfo => &sidebar::SYSINFO,
         Section::Options => &sidebar::OPTIONS,
+        Section::Recover => &sidebar::RECOVER,
     }
 }
 
