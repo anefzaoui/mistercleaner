@@ -34,6 +34,8 @@ pub mod network;
 pub mod programs;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
+/// What Tools > Software Updater asks winget (#24), in a file of its own too.
+pub mod winget;
 
 use crate::prefs::PersonsFile;
 

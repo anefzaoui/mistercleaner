@@ -1,0 +1,16 @@
+[package]
+name = "mcl-updater"
+description = "Mister Cleaner's Software Updater: which programs have a newer version, and how updating them goes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+# None: winget is asked in the app's win32/winget.rs (the only place allowed `unsafe`), which hands
+# over plain values.
+[dependencies]
+
+[lints]
+workspace = true

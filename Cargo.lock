@@ -2295,6 +2295,7 @@ dependencies = [
  "mcl-settings",
  "mcl-sysinfo",
  "mcl-update",
+ "mcl-updater",
  "mcl-version",
  "raw-window-handle",
  "serde_json",
@@ -2408,6 +2409,10 @@ dependencies = [
  "tokio",
  "tracing",
 ]
+
+[[package]]
+name = "mcl-updater"
+version = "0.1.0-pre.1"
 
 [[package]]
 name = "mcl-version"

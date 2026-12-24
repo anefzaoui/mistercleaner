@@ -1,4 +1,4 @@
-//! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
+//! Seven acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
 //! `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as Browser
 //! Plugins and System Restore; their acts aren't here yet.)
 //!
@@ -19,6 +19,11 @@ pub const SWITCH_STARTUP: bool = false;
 
 /// Tools > Uninstall: starting a program's own uninstaller.
 pub const UNINSTALL: bool = false;
+
+/// Tools > Software Updater: updating programs with winget. A named exception to the
+/// rule on undoing (docs/spec/software-updater.md): it stays off until its question, the restore
+/// point before it and a run in a test machine are done (#24).
+pub const UPDATE_PROGRAMS: bool = false;
 
 /// Removing Store apps (Debloat > Apps). No page has a button for it.
 pub const REMOVE_APPS: bool = false;
