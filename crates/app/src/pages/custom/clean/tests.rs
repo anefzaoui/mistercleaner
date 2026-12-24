@@ -1652,6 +1652,25 @@ fn a_results_rows_have_their_icons() {
     assert!(RESULT_COLS[0].icon);
 }
 
+/// An item's emptied folders have a column, so one that only lost folders doesn't show zeros alone.
+#[test]
+fn the_result_counts_folders() {
+    let h = Harness::at(State::Result);
+    let of = h.st.clean.last.as_ref().unwrap();
+    let rows = ItemRows {
+        of,
+        list: &h.st.custom,
+    };
+    let temp = of.items.iter().position(|i| i.counts.folders == 4).unwrap();
+    let col = RESULT_COLS
+        .iter()
+        .position(|c| c.title == "Folders")
+        .unwrap();
+    assert_eq!(rows.cell(temp, col), "4");
+    assert!(matches!(rows.key(temp, col), SortKey::Num(n) if n == 4.0));
+    assert!(rows.name(temp).contains("4 empty folders"));
+}
+
 /// "Delete them now" that couldn't delete two files: they can only be deleted, and the line counts
 /// those two.
 #[test]

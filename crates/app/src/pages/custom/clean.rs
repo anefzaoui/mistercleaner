@@ -1013,16 +1013,25 @@ pub(super) fn table(
     table::show(ui, &shown, rows, st)
 }
 
-const RESULT_COLS: [Col; 4] = [
+const RESULT_COLS: [Col; 5] = [
     Col {
         fill: true,
         icon: true,
         ..Col::new("Item", 600.0)
     },
     number("Size"),
-    number("Files"),
-    number("Registry"),
+    count("Files"),
+    count("Folders"),
+    count("Registry"),
 ];
+
+/// Narrower than [`number`]: the item's name needs the room.
+const fn count(title: &'static str) -> Col {
+    Col {
+        right: true,
+        ..Col::new(title, 70.0)
+    }
+}
 
 pub(super) const fn number(title: &'static str) -> Col {
     Col {
@@ -1048,6 +1057,7 @@ impl Rows for ItemRows<'_> {
             0 => words::item(i),
             1 => super::size_text(i.counts.bytes),
             2 => super::count_text(i.counts.files),
+            3 => super::count_text(i.counts.folders),
             _ => super::count_text(i.counts.registry),
         }
     }
@@ -1058,6 +1068,7 @@ impl Rows for ItemRows<'_> {
             0 => SortKey::text(&i.label),
             1 => SortKey::Num(i.counts.bytes as f64),
             2 => SortKey::Num(i.counts.files as f64),
+            3 => SortKey::Num(i.counts.folders as f64),
             _ => SortKey::Num(i.counts.registry as f64),
         }
     }
@@ -1065,11 +1076,12 @@ impl Rows for ItemRows<'_> {
     fn name(&self, id: usize) -> String {
         let c = |col| self.cell(id, col);
         format!(
-            "{}, {}, {} files, {} registry entries",
+            "{}, {}, {} files, {} empty folders, {} registry entries",
             c(0),
             c(1),
             c(2),
-            c(3)
+            c(3),
+            c(4)
         )
     }
 }
