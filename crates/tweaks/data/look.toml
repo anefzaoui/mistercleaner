@@ -28,3 +28,596 @@ kind = "dword"
 on = 0
 off = "not there"
 also-off = [1]
+
+# Taskbar.
+
+[[tweak]]
+id = "taskbar-left"
+name = "Taskbar buttons on the left"
+does = "Start and the taskbar buttons sit on the left, as in Windows 10."
+loses = "They no longer sit in the middle."
+page = "taskbar"
+group = "Taskbar"
+words = ["align", "centre", "center", "Start button"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 22000, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "TaskbarAl"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-task-view"
+name = "Hide the Task view button"
+does = "The Task view button leaves the taskbar."
+loses = "You open Task view with the Windows key and Tab instead."
+page = "taskbar"
+group = "Taskbar"
+words = ["virtual desktops", "timeline"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 10240, to = 19045, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+    { from = 22000, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+]
+decided-by = [
+    { key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer', name = "HideTaskViewButton" },
+    { key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer', name = "HideTaskViewButton" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowTaskViewButton"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-search"
+name = "Hide search on the taskbar"
+does = "The search box or icon leaves the taskbar."
+loses = "You search by opening Start and typing instead."
+page = "taskbar"
+group = "Taskbar"
+words = ["magnifier", "search box", "Cortana"]
+level = "safe"
+after = "sign-out"
+admin = true
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 10240, to = 22631, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+    { from = 26100, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#configuresearchontaskbarmode" },
+    { from = 26100, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#configuresearchontaskbarmode", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Search'
+name = "SearchboxTaskbarMode"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1, 2, 3]
+to = 22631
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+name = "SearchOnTaskbarMode"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+from = 26100
+
+[[tweak]]
+id = "taskbar-search-hover"
+name = "Search does not open on hover"
+does = "Pointing at search on the taskbar no longer opens recent searches."
+loses = "You click it to see them."
+page = "taskbar"
+group = "Taskbar"
+words = ["magnifier", "flyout"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 22621, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Feeds\DSB'
+name = "OpenOnHover"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-never-combine"
+name = "Never combine taskbar buttons"
+does = "Every window has its own taskbar button with its title."
+loses = "The taskbar fills up sooner."
+page = "taskbar"
+group = "Taskbar"
+words = ["group", "labels", "titles"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 7601, to = 19045, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+    { from = 22000, to = 22000, proof = "to check: the choice came back with 22621.2506, so 22000 seems to have none" },
+    { from = 22621, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+    { url = "https://support.microsoft.com/en-us/servicing/os/windows-11/2023/10/october-31-2023-kb5031455-os-builds-22621-2506-and-22631-2506-preview", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "TaskbarGlomLevel"
+kind = "dword"
+on = 2
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-never-combine-other"
+name = "Never combine buttons on the other screens"
+does = "On the other screens too, every window has its own taskbar button with its title."
+loses = "Those taskbars fill up sooner."
+page = "taskbar"
+group = "Taskbar"
+words = ["group", "labels", "second monitor"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 9600, to = 19044, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+    { from = 19045, to = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+    { from = 22000, to = 22000, proof = "to check: the choice came back with 22621.2506, so 22000 seems to have none" },
+    { from = 22621, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "MMTaskbarGlomLevel"
+kind = "dword"
+on = 2
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-main-screen-only"
+name = "Taskbar on the main screen only"
+does = "The other screens show no taskbar."
+loses = "You reach the taskbar on your main screen only."
+page = "taskbar"
+group = "Taskbar"
+words = ["second monitor", "displays"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 9600, to = 19044, proof = "to check: no page says this Windows has the value" },
+    { from = 19045, to = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+    { from = 22000, proof = "to check: the page has the value, but not what a fresh Windows 11 starts with" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "MMTaskbarEnabled"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-buttons-own-screen"
+name = "Each taskbar shows its own screen's windows"
+does = "A window has its button only on the taskbar of the screen it is on."
+loses = "The main taskbar no longer lists every window."
+page = "taskbar"
+group = "Taskbar"
+words = ["second monitor", "displays"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 9600, to = 19044, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "MMTaskbarMode"
+kind = "dword"
+on = 2
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-badges"
+name = "Hide badges on taskbar buttons"
+does = "Taskbar buttons no longer show a count of unread messages."
+loses = "You see new messages only in the app or its notifications."
+page = "taskbar"
+group = "Taskbar"
+words = ["unread", "counter"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 14393, to = 19044, proof = "to check: no page says this Windows has the value" },
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "TaskbarBadges"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-flashing"
+name = "Taskbar buttons do not flash"
+does = "An app that wants your attention no longer flashes on the taskbar."
+loses = "You may notice later that an app waits for you."
+page = "taskbar"
+group = "Taskbar"
+words = ["blink", "attention"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 22000, to = 22000, proof = "to check: the page names no build; not known whether 22000 has it" },
+    { from = 22621, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "TaskbarFlashing"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-share-window"
+name = "No window sharing from the taskbar"
+does = "The taskbar no longer offers to share a window in a call."
+loses = "You share windows from the calling app instead."
+page = "taskbar"
+group = "Taskbar"
+words = ["Teams", "meeting", "present"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 22000, to = 22000, proof = "to check: the page names no build; not known whether 22000 has it" },
+    { from = 22621, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "TaskbarSn"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-end-task"
+name = "End task in the taskbar menu"
+does = "Right-clicking a taskbar button offers End task, which stops an app that hangs."
+loses = "Work not saved in an app you end this way is lost."
+page = "taskbar"
+group = "Taskbar"
+words = ["kill", "close", "hang"]
+level = "careful"
+after = "explorer"
+admin = false
+settings = "ms-settings:developers"
+windows = [
+    { from = 22621, proof = "to check: Microsoft names the feature (22621.2506) but not its value" },
+]
+source = [
+    { url = "https://support.microsoft.com/en-us/servicing/os/windows-11/2023/10/october-31-2023-kb5031455-os-builds-22621-2506-and-22631-2506-preview", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings'
+name = "TaskbarEndTask"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "taskbar-widgets"
+name = "Turn off widgets"
+does = "Widgets, their button and their news are off."
+loses = "No weather, news or widgets for anyone who uses this PC."
+page = "taskbar"
+group = "Taskbar"
+words = ["news", "weather", "board"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-newsandinterests#allownewsandinterests" },
+    { from = 22000, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-newsandinterests#allownewsandinterests", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Dsh'
+name = "AllowNewsAndInterests"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "taskbar-news"
+name = "Turn off News and interests"
+does = "The weather and news on the Windows 10 taskbar are off."
+loses = "No weather or news on the taskbar for anyone who uses this PC."
+page = "taskbar"
+group = "Taskbar"
+words = ["feeds", "weather"]
+level = "safe"
+after = "explorer"
+admin = true
+windows = [
+    { from = 19041, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-feeds" },
+    { from = 19041, to = 19045, editions = ["home"], proof = "to check: Microsoft's page says Home doesn't have the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-feeds", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Feeds'
+name = "EnableFeeds"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "taskbar-chat"
+name = "Remove Chat from the taskbar"
+does = "The Chat button of Teams leaves the taskbar."
+loses = "You open Teams from Start instead."
+page = "taskbar"
+group = "Taskbar"
+words = ["Teams", "Meet"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 22000, to = 22621, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#configurechaticon" },
+    { from = 22000, to = 22621, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#configurechaticon", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Chat'
+name = "ChatIcon"
+kind = "dword"
+on = 3
+off = "not there"
+policy = true
+
+[[tweak]]
+id = "taskbar-meet-now"
+name = "Remove Meet Now from the taskbar"
+does = "The Meet Now button leaves the corner beside the clock."
+loses = "You start a call from Skype or Teams instead."
+page = "taskbar"
+group = "Taskbar"
+words = ["Skype", "call"]
+level = "safe"
+after = "explorer"
+admin = true
+windows = [
+    { from = 19041, to = 19045, proof = "to check: Windows' policy file has it, no page of Microsoft's does" },
+]
+source = [
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "HideSCAMeetNow"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+[[tweak]]
+id = "taskbar-people"
+name = "Remove People from the taskbar"
+does = "The People button leaves the taskbar and no contact can be pinned there."
+loses = "You find contacts in the People and Mail apps instead."
+page = "taskbar"
+group = "Taskbar"
+words = ["contacts", "My People"]
+level = "safe"
+after = "explorer"
+admin = true
+windows = [
+    { from = 16299, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hidepeoplebar" },
+    { from = 16299, to = 19045, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hidepeoplebar", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "HidePeopleBar"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+[[tweak]]
+id = "taskbar-ink"
+name = "Turn off Windows Ink Workspace"
+does = "The pen menu and its taskbar button are off."
+loses = "A pen still writes, but its menu with notes and sketches no longer opens."
+page = "taskbar"
+group = "Taskbar"
+words = ["pen", "stylus", "sketch"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsinkworkspace#allowwindowsinkworkspace" },
+    { from = 14393, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsinkworkspace#allowwindowsinkworkspace", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\WindowsInkWorkspace'
+name = "AllowWindowsInkWorkspace"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1, 2]
+policy = true
+
+[[tweak]]
+id = "tray-clock-seconds"
+name = "Show seconds in the clock"
+does = "The clock in the taskbar shows seconds."
+loses = "It uses a little more power, because the clock changes every second."
+page = "taskbar"
+group = "Clock and tray"
+words = ["time"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 14393, to = 19045, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+    { from = 22621, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowSecondsInSystemClock"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "tray-all-icons"
+name = "Show every icon beside the clock"
+does = "No icon hides behind the arrow beside the clock."
+loses = "The corner of the taskbar gets longer."
+page = "taskbar"
+group = "Clock and tray"
+words = ["notification area", "system tray", "overflow"]
+level = "safe"
+after = "explorer"
+admin = true
+windows = [
+    { from = 7601, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-startmenu#noautotraynotify" },
+    { from = 19041, to = 19045, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+    { from = 22000, proof = "to check: the page names Windows 11; not known whether its new taskbar obeys" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-startmenu#noautotraynotify", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "NoAutoTrayNotify"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
