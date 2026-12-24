@@ -62,3 +62,32 @@ off = "not there"
 also-on = [0]
 also-off = [3]
 policy = true
+
+[[tweak]]
+id = "diagnostic-logs-limit"
+name = "Send no extra diagnostic logs"
+does = "Windows no longer collects additional logs for Microsoft when it wants to look closer at a problem."
+loses = "Microsoft has less to go on when something breaks on PCs like yours."
+page = "privacy"
+group = "Diagnostic data"
+words = ["telemetry"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-feedback"
+windows = [
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#limitdiagnosticlogcollection" },
+    { from = 22000, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#limitdiagnosticlogcollection", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
+name = "LimitDiagnosticLogCollection"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
