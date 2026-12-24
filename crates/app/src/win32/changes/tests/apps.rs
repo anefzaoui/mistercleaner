@@ -22,26 +22,8 @@ use super::super::Win32System;
 /// Never on a person's PC, whatever is asked: only where the machine itself says that it is a
 /// Hyper-V one.
 fn in_a_test_machine() {
-    let key = mcl_changes::RegKey::new(
-        mcl_changes::RegRoot::LocalMachine,
-        r"HARDWARE\DESCRIPTION\System\BIOS",
-    );
-    let read = |name: &str| {
-        let value = Win32System::new().reg_value(&key, name).ok().flatten();
-        let units = value.map(|v| v.data).unwrap_or_default();
-        let units: Vec<u16> = (units.as_chunks::<2>().0.iter())
-            .map(|b| u16::from_le_bytes(*b))
-            .collect();
-        String::from_utf16_lossy(&units)
-            .trim_end_matches('\0')
-            .to_owned()
-    };
-    assert_eq!(
-        (
-            read("SystemManufacturer").as_str(),
-            read("SystemProductName").as_str()
-        ),
-        ("Microsoft Corporation", "Virtual Machine"),
+    assert!(
+        crate::win32::in_a_virtual_machine(),
         "only in a test machine"
     );
 }
