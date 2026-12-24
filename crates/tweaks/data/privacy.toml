@@ -1953,3 +1953,33 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-calls"
+name = "Apps can't make phone calls"
+does = "No app from the Store can make phone calls through this PC. Other programs are not affected."
+loses = "Calling a number from an app no longer works."
+page = "privacy"
+group = "What apps may use"
+words = ["phone"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-phonecalls"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessphone" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessphone", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessPhone"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
