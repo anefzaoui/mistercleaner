@@ -3193,11 +3193,11 @@ pub fn local_app_data() -> Option<std::path::PathBuf> {
 
 /// The folders of this account's own things, and the one Windows starts programs from, each with its
 /// name for the person: where Windows has them now, there or not. None for one it doesn't tell.
-#[cfg_attr(test, expect(dead_code, reason = "tests have made-up ones"))]
 pub fn personal_folders() -> Vec<(&'static str, Option<std::path::PathBuf>)> {
     use windows_sys::Win32::UI::Shell::{
-        FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
-        FOLDERID_Pictures, FOLDERID_Startup, FOLDERID_Videos, KF_FLAG_DONT_VERIFY,
+        FOLDERID_Contacts, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads,
+        FOLDERID_Favorites, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_SavedGames,
+        FOLDERID_Startup, FOLDERID_Videos, KF_FLAG_DONT_VERIFY,
     };
     [
         ("Documents", FOLDERID_Documents),
@@ -3206,6 +3206,9 @@ pub fn personal_folders() -> Vec<(&'static str, Option<std::path::PathBuf>)> {
         ("Music", FOLDERID_Music),
         ("Pictures", FOLDERID_Pictures),
         ("Videos", FOLDERID_Videos),
+        ("Favorites", FOLDERID_Favorites),
+        ("Contacts", FOLDERID_Contacts),
+        ("Saved Games", FOLDERID_SavedGames),
         ("Startup", FOLDERID_Startup),
     ]
     .map(|(name, id)| (name, known_folder(&id, KF_FLAG_DONT_VERIFY as u32)))
