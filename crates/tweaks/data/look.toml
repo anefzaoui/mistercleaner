@@ -31,6 +31,8 @@ also-off = [1]
 
 # Taskbar.
 
+# The page writes this one as text in a key of its own; Windows' own is a number, as winget-dsc
+# (Microsoft's) and the projects set it.
 [[tweak]]
 id = "taskbar-left"
 name = "Taskbar buttons on the left"
@@ -48,6 +50,8 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -58,6 +62,8 @@ on = 0
 off = 1
 also-off = ["not there"]
 
+# The page writes this one as text in a key of its own; Windows' own is a number, as winget-dsc
+# (Microsoft's) and the projects set it.
 [[tweak]]
 id = "taskbar-task-view"
 name = "Hide the Task view button"
@@ -76,8 +82,9 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
 ]
 decided-by = [
     { key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer', name = "HideTaskViewButton" },
@@ -111,9 +118,9 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#configuresearchontaskbarmode", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -147,7 +154,7 @@ after = "explorer"
 admin = false
 settings = "ms-settings:taskbar"
 windows = [
-    { from = 22621, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+    { from = 22621, proof = "to check: only Microsoft's page has it, with another place and type than its neighbours" },
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
@@ -161,6 +168,8 @@ on = 0
 off = 1
 also-off = ["not there"]
 
+# The page writes this one as text in a key of its own; Windows' own is a number, as winget-dsc
+# (Microsoft's) and the projects set it.
 [[tweak]]
 id = "taskbar-never-combine"
 name = "Never combine taskbar buttons"
@@ -181,8 +190,9 @@ windows = [
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
     { url = "https://support.microsoft.com/en-us/servicing/os/windows-11/2023/10/october-31-2023-kb5031455-os-builds-22621-2506-and-22631-2506-preview", licence = "facts" },
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -206,14 +216,11 @@ after = "explorer"
 admin = false
 settings = "ms-settings:taskbar"
 windows = [
-    { from = 9600, to = 19044, proof = "to check: no page says this Windows has the value" },
-    { from = 19045, to = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
-    { from = 22000, to = 22000, proof = "to check: the choice came back with 22621.2506, so 22000 seems to have none" },
-    { from = 22621, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+    { from = 9600, proof = "to check: Microsoft's page gives the value another place and type than tweak projects do" },
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -237,9 +244,7 @@ after = "explorer"
 admin = false
 settings = "ms-settings:taskbar"
 windows = [
-    { from = 9600, to = 19044, proof = "to check: no page says this Windows has the value" },
-    { from = 19045, to = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
-    { from = 22000, proof = "to check: the page has the value, but not what a fresh Windows 11 starts with" },
+    { from = 9600, proof = "to check: only Microsoft's page has it, with another place and type than its neighbours" },
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
@@ -266,13 +271,12 @@ after = "explorer"
 admin = false
 settings = "ms-settings:taskbar"
 windows = [
-    { from = 9600, to = 19044, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
-    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+    { from = 9600, proof = "to check: Microsoft's page gives the value another place and type than tweak projects do" },
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -296,8 +300,7 @@ after = "explorer"
 admin = false
 settings = "ms-settings:taskbar"
 windows = [
-    { from = 14393, to = 19044, proof = "to check: no page says this Windows has the value" },
-    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+    { from = 14393, proof = "to check: only Microsoft's page has it, with another place and type than its neighbours" },
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
@@ -324,8 +327,7 @@ after = "explorer"
 admin = false
 settings = "ms-settings:taskbar"
 windows = [
-    { from = 22000, to = 22000, proof = "to check: the page names no build; not known whether 22000 has it" },
-    { from = 22621, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+    { from = 22000, proof = "to check: only Microsoft's page has it, with another place and type than its neighbours" },
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
@@ -352,8 +354,7 @@ after = "explorer"
 admin = false
 settings = "ms-settings:taskbar"
 windows = [
-    { from = 22000, to = 22000, proof = "to check: the page names no build; not known whether 22000 has it" },
-    { from = 22621, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+    { from = 22000, proof = "to check: only Microsoft's page has it, with another place and type than its neighbours" },
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
@@ -384,9 +385,9 @@ windows = [
 ]
 source = [
     { url = "https://support.microsoft.com/en-us/servicing/os/windows-11/2023/10/october-31-2023-kb5031455-os-builds-22621-2506-and-22631-2506-preview", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
-    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -425,6 +426,7 @@ off = "not there"
 also-off = [1]
 policy = true
 
+# The page has the policy's numbers; its place is as Windows' policy file and the projects have it.
 [[tweak]]
 id = "taskbar-news"
 name = "Turn off News and interests"
@@ -442,6 +444,8 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-feeds", licence = "facts" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -495,8 +499,8 @@ windows = [
     { from = 19041, to = 19045, proof = "to check: Windows' policy file has it, no page of Microsoft's does" },
 ]
 source = [
-    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -579,9 +583,9 @@ windows = [
     { from = 22621, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/microsoft/winget-dsc", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -679,6 +683,7 @@ on = 1
 off = "not there"
 also-off = [0]
 
+# The page calls its type REG_BOOL; the projects set a number.
 [[tweak]]
 id = "start-recent-apps"
 name = "Hide recently added apps in Start"
@@ -696,7 +701,8 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 decided-by = [
     { key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer', name = "HideRecentlyAddedApps" },
@@ -827,8 +833,8 @@ windows = [
     { from = 22631, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -857,8 +863,8 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-notifications#disableaccountnotifications", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
 ]
 
 [[tweak.registry]]
@@ -1112,6 +1118,8 @@ policy = true
 
 # File Explorer: files and folders.
 
+# The page says 1 displays the endings. It is the other way round, as the value's name says:
+# winget-dsc (Microsoft's) and the projects show them with 0.
 [[tweak]]
 id = "explorer-file-endings"
 name = "Show file name endings"
@@ -1128,9 +1136,9 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
-    { url = "https://github.com/microsoft/winget-dsc", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1141,6 +1149,8 @@ on = 0
 off = 1
 also-off = ["not there"]
 
+# The page says HIDE and SHOW without their numbers; 1 shows and 2 hides in winget-dsc
+# (Microsoft's) and the projects.
 [[tweak]]
 id = "explorer-hidden-files"
 name = "Show hidden files"
@@ -1157,9 +1167,9 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
-    { url = "https://github.com/microsoft/winget-dsc", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1170,10 +1180,11 @@ on = 1
 off = 2
 also-off = ["not there"]
 
+# It shows nothing while explorer-hidden-files is off.
 [[tweak]]
 id = "explorer-system-files"
 name = "Show protected system files"
-does = "Files that Windows protects show too."
+does = 'Files that Windows protects show too. It needs "Show hidden files" on as well.'
 loses = "You see files that are easy to break."
 warning = "Deleting or moving one of these files can stop Windows from starting."
 page = "explorer"
@@ -1188,8 +1199,8 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1216,7 +1227,7 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1349,8 +1360,8 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1377,8 +1388,8 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1405,8 +1416,8 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1433,7 +1444,7 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1460,7 +1471,7 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1487,9 +1498,9 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/microsoft/winget-dsc", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1515,9 +1526,9 @@ windows = [
     { from = 9600, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1543,8 +1554,8 @@ windows = [
     { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1570,9 +1581,9 @@ windows = [
     { from = 22000, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
-    { url = "https://github.com/hellzerg/optimizer", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
 ]
 
 [[tweak.registry]]
@@ -1598,9 +1609,9 @@ windows = [
     { from = 9600, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
 ]
 
 [[tweak.registry]]
@@ -1739,8 +1750,8 @@ windows = [
     { from = 10240, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1766,8 +1777,8 @@ windows = [
     { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1793,8 +1804,8 @@ windows = [
     { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1820,8 +1831,8 @@ windows = [
     { from = 22621, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1847,8 +1858,8 @@ windows = [
     { from = 22621, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
-    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1874,8 +1885,8 @@ windows = [
     { from = 9600, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1903,9 +1914,9 @@ windows = [
     { from = 22000, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
-    { url = "https://github.com/hellzerg/optimizer", licence = "facts" },
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -1932,7 +1943,7 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/context-menus-shortened-select-over-15-files", licence = "facts" },
-    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
 ]
 
 [[tweak.registry]]
@@ -2060,6 +2071,7 @@ on = 0
 off = 1
 also-off = ["not there"]
 
+# The page spells it ColorPrevalance; winget-dsc (Microsoft's) and the projects set ColorPrevalence.
 [[tweak]]
 id = "colours-accent-taskbar"
 name = "Your colour on Start and the taskbar"
@@ -2077,6 +2089,8 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
 ]
 
 [[tweak.registry]]
@@ -2159,8 +2173,8 @@ windows = [
 ]
 source = [
     { url = "https://techcommunity.microsoft.com/blog/askds/controlling-usmt-desktop-shell-icon-behavior-from-xp-and-how-to-create-registry-/398572", licence = "facts" },
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2189,8 +2203,8 @@ windows = [
 ]
 source = [
     { url = "https://techcommunity.microsoft.com/blog/askds/controlling-usmt-desktop-shell-icon-behavior-from-xp-and-how-to-create-registry-/398572", licence = "facts" },
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2217,8 +2231,8 @@ windows = [
     { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2245,8 +2259,8 @@ windows = [
     { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2301,9 +2315,9 @@ windows = [
     { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2330,8 +2344,8 @@ windows = [
     { from = 10240, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2392,8 +2406,8 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-multitasking#browseralttabblowout", licence = "facts" },
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 decided-by = [
     { key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer', name = "MultiTaskingAltTabFilter" },
@@ -2423,9 +2437,9 @@ windows = [
     { from = 22000, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
-    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
-    { url = "https://github.com/hellzerg/optimizer", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
 ]
 
 [[tweak.registry]]
@@ -2452,8 +2466,8 @@ windows = [
     { from = 22621, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2480,9 +2494,9 @@ windows = [
     { from = 10240, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2509,8 +2523,8 @@ windows = [
     { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
-    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2537,9 +2551,9 @@ windows = [
     { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
-    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2579,8 +2593,8 @@ windows = [
     { from = 17134, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
-    { url = "https://github.com/microsoft/winget-dsc", licence = "facts" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2606,8 +2620,8 @@ windows = [
     { from = 10240, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2640,7 +2654,7 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/previous-versions/windows/hardware/hid/keyboard-and-mouse-class-drivers", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2666,8 +2680,8 @@ windows = [
     { from = 22621, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2815,8 +2829,8 @@ windows = [
     { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2842,8 +2856,8 @@ windows = [
     { from = 22000, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2901,8 +2915,8 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-settings#pagevisibilitylist", licence = "facts" },
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
-    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2933,7 +2947,7 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -2978,7 +2992,7 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration", licence = "facts" },
-    { url = "https://github.com/hellzerg/optimizer", licence = "facts" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
 ]
 
 [[tweak.registry]]
@@ -3015,7 +3029,7 @@ windows = [
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -3042,9 +3056,9 @@ windows = [
     { from = 15063, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/hellzerg/optimizer", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -3071,9 +3085,9 @@ windows = [
     { from = 18362, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/hellzerg/optimizer", licence = "facts" },
-    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
 ]
 
 [[tweak.registry]]
@@ -3099,9 +3113,9 @@ windows = [
     { from = 14393, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
-    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
-    { url = "https://github.com/hellzerg/optimizer", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
 ]
 
 [[tweak.registry]]
@@ -3128,9 +3142,9 @@ windows = [
     { from = 10240, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
 ]
 source = [
-    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
-    { url = "https://github.com/hellzerg/optimizer", licence = "facts" },
-    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
 ]
 
 [[tweak.registry]]
