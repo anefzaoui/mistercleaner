@@ -10,8 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use egui::Context;
 use mcl_changes::{
-    Action, BatchKind, BatchReport, BatchView, Change, Exclusions, Outcome, Preview, Status,
-    UndoError,
+    Action, BatchKind, BatchReport, BatchView, Change, Exclusions, Outcome, Preview, UndoError,
 };
 
 use crate::own_changes::{

@@ -478,7 +478,8 @@ fn buttons(ui: &mut Ui, r: Rect, st: &mut State) {
         0 => st.table.list.sel.ids_in(&ids),
         _ => Vec::new(),
     };
-    let windows = *st.windows.get_or_insert_with(windows);
+    st.windows = st.windows.or_else(windows);
+    let windows = st.windows;
     let items = selected.iter().filter_map(|id| st.item(*id));
     let entries: Vec<Entry> = items.map(|i| i.entry.clone()).collect();
     let entries: Vec<&Entry> = entries.iter().collect();
