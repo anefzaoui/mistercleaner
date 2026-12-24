@@ -826,8 +826,20 @@ pub fn may_be_a_part(path: &Path) -> bool {
     let name = folded_name(path);
     matches!(side_of(&name), Some((_, side)) if side == Side::Sqlite || !name.ends_with(".log"))
         || name.starts_with("manifest-")
-        || [".ldb", ".sst"].iter().any(|end| name.ends_with(end))
+        || [".ldb", ".sst", ".dbtmp"]
+            .iter()
+            .any(|end| name.ends_with(end))
         || is_numbered_log(&name)
+}
+
+/// Whether a file is one of the large values that Firefox keeps in `1.files` for the database
+/// `1.sqlite` beside that folder: they mean nothing without each other.
+pub fn is_a_large_value(path: &Path) -> bool {
+    path.ancestors().skip(1).any(|dir| {
+        folded_name(dir).ends_with(".files")
+            && !matches!(fs::symlink_metadata(dir.with_extension("sqlite")),
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
+    })
 }
 
 /// The most bytes that a `profiles.ini` is read for; Firefox's has a few hundred.
