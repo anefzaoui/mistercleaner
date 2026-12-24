@@ -130,6 +130,11 @@ impl Facts {
         }
     }
 
+    /// The apps have changed: the list is read again, also on this visit.
+    pub fn again(&self) {
+        self.list.forget(Duration::ZERO);
+    }
+
     /// Measures the apps of a list just read, in its order.
     fn measure(&mut self, ctx: &egui::Context, list: &Arc<Result<Apps, NoList>>) {
         if self.measured.as_ref().is_some_and(|m| Arc::ptr_eq(m, list)) {

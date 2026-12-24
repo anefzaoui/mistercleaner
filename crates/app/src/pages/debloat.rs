@@ -1,10 +1,10 @@
 //! Debloat (#143, docs/debloat.md): 13 pages. Apps lists this account's Store apps (#30) and
-//! only shows them: nothing here removes or changes anything yet. The other pages say what they
-//! will hold until each is built.
+//! can remove the ticked ones, after a question, where that is open yet (work.rs). The other pages
+//! say what they will hold until each is built.
 //!
 //! The section follows Mister Cleaner's own design, as System Info does: no reference has it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use egui::{Color32, Pos2, Rect, Ui, pos2, vec2};
@@ -21,9 +21,15 @@ use crate::theme;
 use crate::widgets as w;
 
 mod demo;
+mod question;
 mod read;
+mod removed;
+mod removing;
+mod words;
+mod work;
 
 use read::{Facts, Now};
+use removing::{Removing, Way};
 
 /// The section's state while the window is open.
 pub struct State {
@@ -34,6 +40,8 @@ pub struct State {
     search: String,
     view: View,
     table: table::State,
+    /// Made when the page is first shown: it asks what this computer is.
+    removing: Option<Removing>,
 }
 
 impl Default for State {
@@ -53,6 +61,7 @@ impl State {
             search: demo::search(),
             view: View::default(),
             table: table::State::default(),
+            removing: None,
         }
     }
 
@@ -96,6 +105,7 @@ impl State {
             all,
             parts: list.parts,
             unread: list.unread,
+            boxes: self.view.boxes,
             ..View::default()
         };
         self.view.lay();
@@ -120,6 +130,9 @@ struct View {
     ids: Vec<usize>,
     levels: Vec<u8>,
     places: HashMap<usize, usize>,
+    /// The rows have boxes; the full names of the ticked apps.
+    boxes: bool,
+    ticked: BTreeSet<String>,
 }
 
 impl View {
@@ -142,6 +155,17 @@ impl View {
         self.places.get(&id).map(|i| &self.rows[*i])
     }
 
+    /// The fact in the table's column `col`; none for the boxes'.
+    fn fact(&self, col: usize) -> Option<usize> {
+        col.checked_sub(usize::from(self.boxes))
+    }
+
+    /// Why a row has no box among rows with boxes.
+    fn stays(&self, row: &Row) -> Option<&'static str> {
+        let why = row.app.removable().err().filter(|_| self.boxes)?;
+        Some(why.why())
+    }
+
     /// A heading's words: "Games: 3 apps, 604 MB".
     fn heading(&self, id: usize) -> String {
         let Some(group) = Group::ALL.into_iter().find(|g| *g as usize == id) else {
@@ -152,7 +176,9 @@ impl View {
     }
 }
 
-const COLS: [Col; 5] = [
+/// The first is the boxes', left out where nothing can be ticked.
+const COLS: [Col; 6] = [
+    Col::new("", table::BOX_COL),
     Col {
         icon: true,
         fill: true,
@@ -169,14 +195,36 @@ const COLS: [Col; 5] = [
 
 impl Rows for View {
     fn cell(&self, id: usize, col: usize) -> String {
-        match self.row(id) {
-            Some(row) => row.cell(col),
-            None => self.heading(id),
+        match (self.row(id), self.fact(col)) {
+            (Some(row), Some(col)) => row.cell(col),
+            (Some(_), None) => String::new(),
+            (None, _) => self.heading(id),
         }
     }
 
     fn key(&self, id: usize, col: usize) -> SortKey {
-        self.row(id).map_or(SortKey::Missing, |row| row.key(col))
+        match (self.row(id), self.fact(col)) {
+            (Some(row), Some(col)) => row.key(col),
+            _ => SortKey::Missing,
+        }
+    }
+
+    fn boxes(&self) -> Option<bool> {
+        self.boxes.then_some(false)
+    }
+
+    /// Nobody wants all their apps gone: there is no box for that.
+    fn all_box(&self) -> bool {
+        false
+    }
+
+    fn has_box(&self, id: usize) -> bool {
+        self.row(id).is_some_and(|r| r.app.removable().is_ok())
+    }
+
+    fn ticked(&self, id: usize) -> bool {
+        self.row(id)
+            .is_some_and(|r| self.ticked.contains(&r.app.package.full_name))
     }
 
     /// The whole row, as a screen reader says it.
@@ -189,8 +237,12 @@ impl Rows for View {
             Size::Entry(n) => format!("{}, {ELSEWHERE}", size_text(n)),
             _ => size,
         };
+        let stays = match self.stays(row) {
+            Some(why) => format!(". Can't be removed here. {why}"),
+            None => String::new(),
+        };
         format!(
-            "{name}, publisher: {publisher}, version: {version}, installed: {installed}, size: {size}"
+            "{name}, publisher: {publisher}, version: {version}, installed: {installed}, size: {size}{stays}"
         )
     }
 
@@ -206,9 +258,13 @@ impl Rows for View {
     fn note(&self, id: usize) -> Option<String> {
         self.row(id).map(|row| {
             let package = format!("Package: {}", row.app.package.name);
-            match row.size {
+            let package = match row.size {
                 Size::Entry(n) => format!("{package}. {}, {ELSEWHERE}.", size_text(n)),
                 _ => package,
+            };
+            match self.stays(row) {
+                Some(why) => format!("Can't be removed here. {why} {package}"),
+                None => package,
             }
         })
     }
@@ -364,20 +420,14 @@ fn message(now: &Now, view: &View) -> Option<[&'static str; 2]> {
     })
 }
 
-/// The line under the list: whose apps these are when that isn't plain, else what the page does.
-fn below(now: &Now) -> Option<String> {
+/// Whose apps these are, when they aren't those of the person signed in.
+fn other_account(now: &Now) -> Option<String> {
     let Now::Apps(list) = now else { return None };
-    let list = list.as_ref().as_ref().ok()?;
-    if let Some((ours, desktop)) = &list.account {
-        return Some(format!(
-            "Mister Cleaner runs as {ours}, so these are the apps of {ours}, not of {desktop}, \
-             who is signed in."
-        ));
-    }
-    (!list.apps.is_empty()).then(|| {
-        "This page only shows your apps. Removing them, with a way to get them back, comes next."
-            .to_owned()
-    })
+    let (ours, desktop) = list.as_ref().as_ref().ok()?.account.as_ref()?;
+    Some(format!(
+        "Mister Cleaner runs as {ours}, so these are the apps of {ours}, not of {desktop}, who is \
+         signed in. Start it as {desktop} to remove apps."
+    ))
 }
 
 /// Draws the section; returns a newly picked page.
@@ -475,32 +525,90 @@ const HINT: &str = "Search apps";
 
 fn apps_page(ui: &mut Ui, r: Rect, st: &mut State) {
     let t = theme::get();
+    let mut removing = (st.removing.take()).unwrap_or_else(|| Removing::new(Way::now()));
+    // What an order brought first: after a removal the list is read again before it is shown.
+    let known = st.view.of.clone();
+    let other = |now: Option<&Arc<Result<Apps, NoList>>>| {
+        now.is_some_and(|l| l.as_ref().as_ref().is_ok_and(|a| a.account.is_some()))
+    };
+    let icon = |app: &App| Row::new(0, app, Size::Unknown, demo::icon(app.name())).icon;
+    if known.is_some() && removing.poll(ui.ctx(), other(known.as_ref()), &icon) {
+        st.facts.again();
+    }
     let now = st.facts.now(ui.ctx());
+    if let Now::Apps(list) = &now {
+        st.look(list);
+        if let Ok(apps) = list.as_ref() {
+            let can = |a: &&App| a.removable().is_ok();
+            let names: BTreeSet<&str> = (apps.apps.iter().filter(can))
+                .map(|a| a.package.full_name.as_str())
+                .collect();
+            removing.keep(|name| names.contains(name));
+            demo::play(&mut removing, ui.ctx(), &apps.apps);
+        }
+    }
+    if removing.shows_results() {
+        let there = |family: &str| match &now {
+            Now::Apps(list) => list.as_ref().as_ref().is_ok_and(|a| {
+                (a.apps.iter()).any(|a| work::family(a).eq_ignore_ascii_case(family))
+            }),
+            _ => false,
+        };
+        removing.results(ui, r, &there);
+    } else {
+        list_page(ui, r, st, &now, &mut removing, t);
+    }
+    removing.question(ui);
+    st.removing = Some(removing);
+}
+
+/// The list of apps, and the button under it.
+fn list_page(
+    ui: &mut Ui,
+    r: Rect,
+    st: &mut State,
+    now: &Now,
+    removing: &mut Removing,
+    t: &theme::Theme,
+) {
     let search = Rect::from_min_size(
         pos2(r.max.x - 16.0 - SEARCH_W, r.min.y + 10.0),
         vec2(SEARCH_W, 24.0),
     );
-    // Without an app there is nothing to search, nor to remove later.
-    let listed =
-        matches!(&now, Now::Apps(l) if l.as_ref().as_ref().is_ok_and(|a| !a.apps.is_empty()));
-    if listed {
+    // Without an app there is nothing to search, nor to remove.
+    let apps = match now {
+        Now::Apps(l) => l.as_ref().as_ref().ok().filter(|a| !a.apps.is_empty()),
+        _ => None,
+    };
+    if apps.is_some() {
         search_box(ui, search, &mut st.search);
     }
-    if let Now::Apps(list) = &now {
+    if let Now::Apps(list) = now {
         st.look(list);
     }
+    let other = other_account(now);
+    let boxes = removing.boxes(other.is_some());
+    if st.view.boxes != boxes {
+        st.view.boxes = boxes;
+        st.table.changed();
+    }
+    st.view.ticked.clone_from(removing.ticked());
     heading(ui, r, "Apps", "");
-    if listed {
+    if apps.is_some() {
         let at = r.min + vec2(16.0, 38.0);
         line(ui, at, &summary(&st.view), t.text_dim);
     }
     let frame = Rect::from_min_max(
         r.min + vec2(16.0, 62.0),
-        pos2(r.max.x - 16.0, r.max.y - 40.0),
+        pos2(r.max.x - 16.0, r.max.y - removing::UNDER),
     );
     w::frame(ui, frame);
-    let message = message(&now, &st.view);
-    let none = View::default();
+    let message = message(now, &st.view);
+    // With the same columns: the one the list is sorted by is known by its number.
+    let none = View {
+        boxes,
+        ..View::default()
+    };
     let view = if message.is_some() { &none } else { &st.view };
     let table = Table {
         id: egui::Id::unique("debloat-apps"),
@@ -508,24 +616,37 @@ fn apps_page(ui: &mut Ui, r: Rect, st: &mut State) {
         area: frame.shrink(1.0),
         head_h: 25.0,
         row_h: 20.0,
-        cols: &COLS,
+        cols: &COLS[usize::from(!view.boxes)..],
         ids: &view.ids,
         levels: &view.levels,
         message: message.map(|m| m[0]),
-        menu: &[Command::Copy],
+        menu: if view.boxes { &MENU } else { &MENU[4..] },
         take_keys: false,
         dev: "debloat-apps",
     };
-    table::show(ui, &table, view, &mut st.table);
+    let out = table::show(ui, &table, view, &mut st.table);
     if let Some([_, more]) = message.filter(|m| !m[1].is_empty()) {
         let at = frame.min + vec2(13.0, 25.0 + 1.0 + 8.0 + 18.0);
         line(ui, at, more, t.panel_dim);
     }
-    if let Some(words) = below(&now) {
-        let at = pos2(r.min.x + 16.0, r.max.y - 28.0);
-        line(ui, at, &words, t.text_dim);
+    if boxes {
+        removing.list_said(&st.view, &out);
+    }
+    if let Some(apps) = apps {
+        let size = |a: &App| st.facts.size(&a.package.full_name);
+        removing.below(ui, r, &st.view, &apps.apps, &size, other);
+    } else if let Some(other) = other {
+        line(ui, pos2(r.min.x + 16.0, r.max.y - 28.0), &other, t.text_dim);
     }
 }
+
+const MENU: [Command; 5] = [
+    Command::Check,
+    Command::Uncheck,
+    Command::CheckGroup,
+    Command::UncheckGroup,
+    Command::Copy,
+];
 
 /// The search box: finds apps by name, publisher or package name.
 fn search_box(ui: &mut Ui, r: Rect, words: &mut String) {
@@ -691,14 +812,12 @@ mod tests {
         let some = found(vec![app("Lamp", "Lane")], 2, None);
         st.look(&some);
         assert!(summary(&st.view).ends_with(". 2 more couldn't be read."));
-        let mine = below(&Now::Apps(some)).unwrap();
-        assert!(mine.starts_with("This page only shows your apps"));
+        assert_eq!(other_account(&Now::Apps(some)), None);
         // None could be read: not the same as none installed.
         let none = Now::Apps(found(vec![], 3, None));
         assert!(message(&none, &st.view).unwrap()[0].contains("none could be read"));
-        assert_eq!(below(&none), None);
         let two = Some(("Office Admin".to_owned(), "Sam".to_owned()));
-        let theirs = below(&Now::Apps(found(vec![], 0, two))).unwrap();
+        let theirs = other_account(&Now::Apps(found(vec![], 0, two))).unwrap();
         assert!(
             theirs.contains("the apps of Office Admin, not of Sam"),
             "{theirs}"
@@ -758,7 +877,19 @@ mod tests {
         }
     }
 
+    mod removing;
+
+    /// A node as screen readers get it.
+    struct Node {
+        name: String,
+        place: Rect,
+        /// A box's state; none for what has no box.
+        toggled: Option<bool>,
+        on: bool,
+    }
+
     struct Page {
+        nodes: Vec<Node>,
         ctx: Context,
         st: State,
         drawn: Vec<Seen>,
@@ -775,6 +906,7 @@ mod tests {
             ctx.enable_accesskit();
             let size: read::ReadSize = bytes;
             Page {
+                nodes: Vec::new(),
                 ctx,
                 st: State::from(Facts::from(read::Source { list, size })),
                 drawn: Vec::new(),
@@ -817,6 +949,23 @@ mod tests {
                 if let Some(n) = boxes.next() {
                     self.typed = (n.label().map(str::to_owned), n.value().map(str::to_owned));
                 }
+                let nodes = update.nodes.iter().map(|(_, n)| {
+                    let b = n.bounds().unwrap_or_default();
+                    Node {
+                        name: n
+                            .label()
+                            .or_else(|| n.value())
+                            .unwrap_or_default()
+                            .to_owned(),
+                        place: Rect::from_min_max(
+                            pos2(b.x0 as f32, b.y0 as f32),
+                            pos2(b.x1 as f32, b.y1 as f32),
+                        ),
+                        toggled: n.toggled().map(|t| t == egui::accesskit::Toggled::True),
+                        on: !n.is_disabled(),
+                    }
+                });
+                self.nodes = nodes.collect();
                 let names = update.nodes.iter();
                 self.said = names
                     .filter_map(|(_, n)| n.label().or_else(|| n.value()).map(str::to_owned))
@@ -975,7 +1124,7 @@ mod tests {
         assert!(p.shows("This Windows has no Store apps"));
         assert!(p.shows("Windows 8"));
         // Nothing to search, and no word about removing.
-        assert!(!p.shows(HINT) && !p.shows("This page only shows"));
+        assert!(!p.shows(HINT) && !p.shows("This page only shows") && !p.shows(words::REMOVE));
         assert!(!p.shows("0 apps"));
         assert!(!p.said.iter().any(|s| s.starts_with("0 apps")));
         let said = |words: &str| p.said.iter().any(|s| s.starts_with(words));
