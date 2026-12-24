@@ -26,6 +26,13 @@ pub fn said(e: &Error) -> Said {
             "This copy has no key to check an update with, so it doesn't download one.",
             PAGE,
         ),
+        Error::NameTaken(file) => Said {
+            what: format!(
+                "The new version has a file named {file}, and one of yours beside Mister Cleaner has \
+                 that name. It isn't replaced."
+            ),
+            todo: "Move your file somewhere else, then try again.",
+        },
         Error::NotNewer(..) => say(
             "The version offered isn't newer than this one, so it isn't installed.",
             "Check for updates again.",
@@ -141,6 +148,7 @@ mod tests {
         let all = [
             Error::NoKey,
             Error::NotNewer("1.0.0".into(), "2.0.0".into()),
+            Error::NameTaken("x".into()),
             Error::BadSignature,
             Error::BadChecksum,
             Error::Missing("x".into()),

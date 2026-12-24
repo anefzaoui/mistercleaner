@@ -281,6 +281,7 @@ fn a_second_name_of_the_program_left_behind_stops_no_later_update() {
     let old = at.join(WORK).join("old");
     std::fs::create_dir_all(&old).unwrap();
     std::fs::hard_link(at.join(PROGRAM), old.join(PROGRAM)).unwrap();
+    std::fs::write(at.join(WORK).join("began"), "").unwrap();
     super::disk::BEFORE.set(Some(Box::new(|step, _| {
         if step == "remove folder" {
             return Err(ErrorKind::PermissionDenied.into());
@@ -311,6 +312,57 @@ fn a_file_that_came_meanwhile_stays() {
     assert!(exchange(&copy.at()).is_err());
     assert_eq!(std::fs::read_to_string(&mine).unwrap(), "mine");
     assert_eq!(copy.program().unwrap(), "old program");
+}
+
+/// A file of the person's has the name of one the release brings: nothing is touched, now or when a
+/// version confirms.
+#[test]
+fn a_persons_file_with_a_new_files_name_stops_it() {
+    let copy = Copy::new();
+    let old = copy.tree();
+    let zip = zip_of(
+        &copy.dir.path().join("n.zip"),
+        &[(PROGRAM, "new program"), ("Mine.txt", "the release's")],
+    );
+    let got = prepare(&zip, &copy.at());
+    assert!(
+        matches!(&got, Err(Error::NameTaken(f)) if f == "Mine.txt"),
+        "{got:?}"
+    );
+    assert_eq!(copy.tree(), old);
+    assert!(!copy.at().join(WORK).exists());
+}
+
+/// An antivirus takes the waiting files away: that is no new version. Nothing is confirmed, the
+/// helper's exchange fails, and the next start clears up without touching a file.
+#[test]
+fn waiting_files_that_are_gone_are_no_update() {
+    for all in [true, false] {
+        let copy = Copy::new();
+        let (at, old) = (copy.at(), copy.tree());
+        prepare(&copy.zip(), &at).unwrap();
+        let new = at.join(WORK).join("new");
+        if all {
+            std::fs::remove_dir_all(&new).unwrap();
+        } else {
+            std::fs::remove_file(new.join(PROGRAM)).unwrap();
+        }
+        assert_eq!(state(&at), State::Waiting);
+        assert!(!confirm(&at));
+        // A file somebody made since, at a new file's name, stays.
+        let mine = at.join("licences/b.txt");
+        std::fs::write(&mine, "mine").unwrap();
+        assert_eq!(settle(&at), Settled::NeverBegan);
+        assert_eq!(std::fs::read_to_string(&mine).unwrap(), "mine");
+        std::fs::remove_file(&mine).unwrap();
+        assert_eq!(copy.tree(), old);
+
+        prepare(&copy.zip(), &at).unwrap();
+        std::fs::remove_file(new.join(PROGRAM)).unwrap();
+        assert!(exchange(&at).is_err());
+        assert_eq!(copy.tree(), old);
+        assert_eq!(state(&at), State::None);
+    }
 }
 
 /// An update that waits is replaced by the next one; one in place, not confirmed, isn't.
@@ -350,7 +402,14 @@ fn a_zip_or_a_folder_without_the_program_changes_nothing() {
 /// A list nobody wrote so is no reason to touch any file.
 #[test]
 fn a_damaged_list_moves_nothing() {
-    for list in ["?README.txt\n", "=../out.txt\n", "+C:/x\n", "=/x\n", "=\n", "\n"] {
+    for list in [
+        "?README.txt\n",
+        "=../out.txt\n",
+        "+C:/x\n",
+        "=/x\n",
+        "=\n",
+        "\n",
+    ] {
         let copy = Copy::new();
         let old = copy.tree();
         std::fs::create_dir(copy.at().join(WORK)).unwrap();
@@ -390,7 +449,12 @@ fn a_program_that_runs_is_exchanged_and_put_back() {
         .spawn()
         .unwrap();
     // It runs: Windows won't have its file written.
-    assert!(std::fs::OpenOptions::new().write(true).open(&program).is_err());
+    assert!(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&program)
+            .is_err()
+    );
     prepare(&copy.zip(), &copy.at()).unwrap();
     exchange(&copy.at()).unwrap();
     assert_eq!(copy.program().unwrap(), "new program");

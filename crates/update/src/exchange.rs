@@ -38,6 +38,19 @@ pub const WORK: &str = ".mcl-update";
 /// Mister Cleaner's program, in every zip and beside every copy.
 pub const PROGRAM: &str = "mistercleaner.exe";
 
+/// What a release has at the top of its zip. Whatever else is beside the program is somebody's own,
+/// and an update that would replace it isn't put in place ([`Error::NameTaken`]). A release that brings
+/// a new name there is one that this version refuses only where that name is taken.
+pub const OURS: [&str; 7] = [
+    PROGRAM,
+    mcl_ipc::PORTABLE_MARKER,
+    "README.txt",
+    "LICENSE.txt",
+    "ATTRIBUTION.txt",
+    "THIRD-PARTY.txt",
+    "licences",
+];
+
 /// What is the person's in a portable copy's folder: an update never brings or changes it.
 const PERSONS: &str = "data";
 
@@ -61,6 +74,9 @@ pub enum Settled {
     Nothing,
     /// An update that was cut short is undone: this is the version from before.
     Undone,
+    /// One that waited, and of which no file was put in place, is taken away: the helper never had
+    /// its turn, or something took the waiting files.
+    NeverBegan,
     /// This is the new version: it is to [`confirm`] once its window is there.
     Confirm,
     /// Something of a stopped update is still in use: the next start tries again.
@@ -81,10 +97,7 @@ pub(crate) mod disk {
             const { std::cell::RefCell::new(None) };
     }
 
-    #[cfg_attr(
-        not(test),
-        allow(unused_variables, clippy::unnecessary_wraps)
-    )]
+    #[cfg_attr(not(test), allow(unused_variables, clippy::unnecessary_wraps))]
     pub fn before(step: &'static str, at: &Path) -> Result<()> {
         #[cfg(test)]
         if let Some(said) = BEFORE.with_borrow_mut(|b| b.as_mut().map(|b| b(step, at))) {
@@ -126,7 +139,11 @@ pub(crate) mod disk {
     pub fn flush(path: &Path) -> Result<()> {
         before("flush", path)?;
         // Windows flushes only what is open for writing.
-        match std::fs::OpenOptions::new().read(true).write(true).open(path) {
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+        {
             Ok(file) => file.sync_all(),
             Err(e) => {
                 tracing::debug!("update: {} isn't flushed ({e})", path.display());
@@ -239,7 +256,12 @@ impl Update<'_> {
     fn state(&self, items: &[Item]) -> State {
         if items.iter().any(|i| is_there(&self.waiting(&i.path))) {
             State::Waiting
-        } else if is_there(&self.undo_mark()) && !is_there(&self.old(Path::new(PROGRAM))) {
+        } else if !self.began() {
+            // Nobody put them in place: something else took the waiting files.
+            State::Waiting
+        } else if !is_there(&self.old(Path::new(PROGRAM))) {
+            // The program is put back first, and replaced last: without its old one it is the old
+            // version that is in place.
             State::GoingBack
         } else {
             State::Placed
@@ -283,6 +305,10 @@ impl Update<'_> {
             disk::rename(&from.join(&file), &to)?;
             disk::flush(&to)?;
             let mark = if is_there(&self.dir.join(&file)) {
+                let top = file.iter().next().unwrap_or_default();
+                if !OURS.iter().any(|ours| top.eq_ignore_ascii_case(ours)) {
+                    return Err(Error::NameTaken(path));
+                }
                 '='
             } else {
                 '+'
@@ -365,8 +391,23 @@ impl Update<'_> {
         Ok(())
     }
 
+    /// There from the exchange's first moment on.
+    fn began_mark(&self) -> PathBuf {
+        self.work.join("began")
+    }
+
+    /// Whether the exchange itself began. The folder `old` doesn't tell it: an earlier update may have
+    /// left one ([`prepare`]).
+    fn began(&self) -> bool {
+        is_there(&self.began_mark())
+    }
+
     /// Put every file back, the program first, then forget the update. False when one can't be yet.
     fn undo(&self, items: &[Item]) -> bool {
+        // Not one file was moved: a new file's name may have been taken by somebody's own since.
+        if !self.began() {
+            return self.forget();
+        }
         for item in items.iter().rev() {
             if let Err(e) = self.put_back(item) {
                 tracing::warn!("update: {} isn't put back ({e})", item.path.display());
@@ -386,6 +427,8 @@ impl Update<'_> {
             }
             _ => {}
         }
+        // Before the rest, of which some may be in use.
+        let _ = disk::remove_file(&self.began_mark());
         self.sweep();
         true
     }
@@ -446,6 +489,7 @@ pub fn prepare(zip: &File, dir: &Path) -> Result<(), Error> {
     let ours = [
         update.list(),
         update.undo_mark(),
+        update.began_mark(),
         update.work.join("new"),
         update.work.join("in"),
     ];
@@ -472,7 +516,12 @@ pub fn exchange(dir: &Path) -> Result<(), Error> {
         .items()?
         .filter(|items| update.state(items) == State::Waiting)
         .ok_or_else(|| Error::Missing("update waiting beside the program".into()))?;
-    let done = items.iter().try_for_each(|item| update.put(item));
+    if !items.iter().all(|i| is_there(&update.waiting(&i.path))) {
+        update.undo(&items);
+        return Err(Error::Missing("whole update beside the program".into()));
+    }
+    let done = disk::write(&update.began_mark(), "")
+        .and_then(|()| items.iter().try_for_each(|item| update.put(item)));
     if let Err(e) = done {
         update.undo(&items);
         return Err(e.into());
@@ -547,13 +596,12 @@ pub fn settle(dir: &Path) -> Settled {
             Settled::Confirm
         }
         State::None | State::Waiting | State::GoingBack => {
-            // One that waited and never began is nothing to speak of.
-            let began = is_there(&update.work.join("old"));
+            let began = update.began();
             if update.undo(&items) {
                 if began {
                     Settled::Undone
                 } else {
-                    Settled::Nothing
+                    Settled::NeverBegan
                 }
             } else {
                 Settled::Later
