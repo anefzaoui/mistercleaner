@@ -3003,3 +3003,71 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "edge-work-copilot"
+name = "No Copilot for work accounts in Edge"
+does = "For people signed in to Edge with a work or school account, Copilot has no button and can't read pages or help to write."
+loses = "You can't ask Copilot about a page. With a personal account nothing changes."
+page = "ai"
+group = "AI inside apps"
+words = ["Microsoft Edge", "browser", "Copilot"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/EdgeEntraCopilotPageContext" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/EdgeEntraCopilotPageContext", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/CopilotPageContext", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/Microsoft365CopilotChatIconEnabled", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/ComposeInlineEnabled", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/ShareBrowsingHistoryWithCopilotSearchAllowed", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "EdgeEntraCopilotPageContext"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "CopilotPageContext"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "Microsoft365CopilotChatIconEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "ComposeInlineEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "ShareBrowsingHistoryWithCopilotSearchAllowed"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
