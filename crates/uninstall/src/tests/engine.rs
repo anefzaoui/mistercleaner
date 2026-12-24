@@ -120,16 +120,15 @@ fn the_sure_ones_go_and_come_back() {
         batches.accounts.is_empty(),
         "nothing of the account's is sure"
     );
-    assert_eq!(batches.everyones.len(), 7);
+    assert_eq!(batches.everyones.len(), 6);
     there_and_back(&system(), batches.everyones, |sys| {
         assert_eq!(sys.file(Path::new(HOME)), None);
         assert_eq!(sys.service("FooService"), Some(StartType::Disabled));
         assert_eq!(sys.task(r"\Foo Update"), Some(false));
-        assert!(!sys.key_exists(&hklm(r"Software\Acme\Foo")));
-        assert!(
-            sys.key_exists(&hklm(r"Software\Acme")),
-            "the publisher's stays"
-        );
+        let app = r"Software\Microsoft\Windows\CurrentVersion\App Paths\foo.exe";
+        assert!(!sys.key_exists(&hklm(app)));
+        let own = hklm(r"Software\Acme\Foo");
+        assert!(sys.key_exists(&own), "never ticked by itself");
     });
 }
 

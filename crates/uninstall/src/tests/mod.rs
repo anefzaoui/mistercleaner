@@ -107,7 +107,6 @@ fn what_a_program_leaves_is_found_with_its_level() {
         rows,
         [
             row("Folder", Sure, HOME),
-            row("Registry key", Sure, r"HKLM\Software\Acme\Foo"),
             row(
                 "Registry key",
                 Sure,
@@ -119,6 +118,7 @@ fn what_a_program_leaves_is_found_with_its_level() {
             row("Startup entry", Sure, &format!(r"{version}\Run: Foo")),
             row("Folder", Likely, DATA),
             row("Registry key", Likely, r"HKCU\Software\Acme\Foo"),
+            row("Registry key", Likely, r"HKLM\Software\Acme\Foo"),
             row("Folder", LookYourself, ROAMING),
         ]
     );
@@ -187,8 +187,7 @@ fn what_still_works_isnt_ticked() {
     let found = around(|_| {}, |pc| pc.file(r"C:\Program Files\Foo\foo.exe", 500));
     assert!(!found.leftovers.is_empty());
     for l in &found.leftovers {
-        let names_it = l.what.kind() == "Registry key" && !l.what.place().contains("App Paths");
-        assert!(names_it || !l.ticked(), "{l:?}");
+        assert!(!l.ticked(), "{l:?}");
     }
 }
 
