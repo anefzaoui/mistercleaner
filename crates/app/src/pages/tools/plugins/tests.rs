@@ -52,6 +52,12 @@ fn shown(which: &str) -> (Context, State) {
     (ctx, st)
 }
 
+/// The browser called `name` in front.
+fn bring(st: &mut State, name: &str) {
+    let tab = st.shown.iter().find(|s| s.tab.name == name);
+    st.front = tab.unwrap().tab.key.clone();
+}
+
 /// A click at `p`: what the frame of the release drew and copied.
 fn click(ctx: &Context, st: &mut State, p: Pos2) -> Drawn {
     let button = |pressed| Event::PointerButton {
@@ -105,6 +111,11 @@ fn each_state_says_what_happened() {
             "failed",
             "The list couldn't be read. Press F5 to try again.",
         ),
+        ("closed", "The browsers' folders couldn't be read."),
+        (
+            "closed",
+            "Browser extensions. Account: someone. %LocalAppData% couldn't be read",
+        ),
         ("explorer", "Internet Explorer"),
         ("explorer", "Example Toolbar"),
     ] {
@@ -132,7 +143,7 @@ fn why_nothing_is_switched_here_shows_whole() {
             ("explorer", "Internet Explorer", OFF),
         ] {
             let (ctx, mut st) = shown(which);
-            st.front = front.into();
+            bring(&mut st, front);
             let all = frame_at(&ctx, &mut st, size, vec![]).texts.join(" ");
             assert!(all.contains(why), "{front}: {all}");
         }
@@ -144,9 +155,39 @@ fn a_click_shows_another_browser() {
     let (ctx, mut st) = shown("1");
     // Firefox's tab is the first; the next starts where it ends.
     click(&ctx, &mut st, pos2(400.0, 120.0));
-    assert_eq!(st.front, "Google Chrome");
+    assert_eq!(st.shown[st.at()].tab.name, "Google Chrome");
     let drawn = frame(&ctx, &mut st, vec![]);
     assert!(drawn.has("Archive Helper"), "{:?}", drawn.texts);
+}
+
+/// Two installations of one browser, even with one name: each tab shows its own.
+#[test]
+fn two_browsers_of_one_name_have_a_tab_each() {
+    let (ctx, mut st) = shown("twice");
+    let mut tabs: Vec<Tab> = st.shown.iter().map(|s| s.tab.clone()).collect();
+    tabs[1].name = tabs[0].name.clone();
+    tabs[1].rows[0].name = "Only here".into();
+    st.news(found(tabs), Stands::Done);
+    // Each "Firefox" tab is 87 px or so: the second one's middle.
+    click(&ctx, &mut st, pos2(400.0, 120.0));
+    assert_eq!(st.at(), 1);
+    let drawn = frame(&ctx, &mut st, vec![]);
+    assert!(drawn.has("Only here"), "{:?}", drawn.texts);
+}
+
+/// A program that was never looked for isn't said to be missing.
+#[test]
+fn a_program_that_isnt_known_is_not_said_to_be_missing() {
+    let (ctx, mut st) = shown("twice");
+    bring(&mut st, "Firefox (Store app)");
+    let all = frame(&ctx, &mut st, vec![]).texts.join(" ");
+    assert!(all.contains("doesn't know this browser's program"), "{all}");
+    assert!(!all.contains("wasn't found"), "{all}");
+    bring(&mut st, "Firefox");
+    let front = st.at();
+    st.shown[front].tab.program = None;
+    let all = frame(&ctx, &mut st, vec![]).texts.join(" ");
+    assert!(all.contains("program wasn't found"), "{all}");
 }
 
 #[test]
@@ -166,7 +207,10 @@ fn tabs_that_dont_fit_go_on_another_line() {
 
 fn found(tabs: Vec<Tab>) -> Vec<News<Found, ()>> {
     vec![News::Rows(Found {
-        tabs,
+        listed: Listed {
+            tabs,
+            unread: vec![],
+        },
         account: None,
     })]
 }
@@ -189,7 +233,7 @@ fn a_new_reading_takes_over_when_it_has_ended() {
     st.news(found(fewer), Stands::Done);
     assert_eq!(st.shown[0].ids, ids[1..]);
     // The browser in front is gone: the first one shows.
-    st.front = "Microsoft Edge".into();
+    bring(&mut st, "Microsoft Edge");
     st.news(found(all[..2].to_vec()), Stands::Done);
     assert_eq!(st.at(), 0);
 }
@@ -237,7 +281,9 @@ fn the_button_opens_the_browser_only_on_a_click() {
             st.started();
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        st.said.clone()
+        let said = st.said.clone().unwrap();
+        assert_eq!(said.0, st.shown[st.at()].tab.key);
+        said.1
     };
     let at = pos2(938.0, 119.0);
     let (ctx, mut st) = shown("1");
@@ -248,14 +294,11 @@ fn the_button_opens_the_browser_only_on_a_click() {
     assert_eq!(STARTS.load(Ordering::SeqCst), 0);
     let out = click(&ctx, &mut st, at);
     assert!(out.copied.is_empty(), "{:?}", out.copied);
-    assert_eq!(ended(&mut st), Some(("Firefox".into(), Said::Started)));
-    st.front = "Google Chrome".into();
+    assert_eq!(ended(&mut st), Said::Started);
+    bring(&mut st, "Google Chrome");
     let out = click(&ctx, &mut st, at);
     assert_eq!(out.copied, ["chrome://extensions"]);
-    assert_eq!(
-        ended(&mut st),
-        Some(("Google Chrome".into(), Said::Started))
-    );
+    assert_eq!(ended(&mut st), Said::Started);
     assert_eq!(STARTS.load(Ordering::SeqCst), 2);
 }
 
@@ -271,7 +314,7 @@ fn a_button_that_is_off_does_nothing() {
     for y in [119.0, 157.0, 195.0, 600.0] {
         assert!(click(&ctx, &mut st, pos2(938.0, y)).copied.is_empty());
     }
-    st.front = "Firefox".into();
+    bring(&mut st, "Firefox");
     let front = st.at();
     st.shown[front].tab.program = None;
     assert!(click(&ctx, &mut st, pos2(938.0, 119.0)).copied.is_empty());
