@@ -587,12 +587,15 @@ fn what_an_undo_needs_is_put_on_the_disk() {
     assert_eq!(report.done, [1]);
     let undo = engine.undo_batch(1, UndoOptions::default());
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
-    // The newest batch would stay.
+    // The first one's copy keeps it in the journal until a deletion, and the newest would stay.
     let value = Change::SetValue {
         key: app(),
         name: "top".to_owned(),
         value: RegValue::dword(2),
     };
+    run(&mut engine, vec![value.clone()]);
+    let undo = engine.undo_batch(2, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
     run(&mut engine, vec![value]);
     let (lines, new) = (synced(Synced::Journal), synced(Synced::NewJournal));
     assert_eq!(engine.compact().expect("compact"), 1);
