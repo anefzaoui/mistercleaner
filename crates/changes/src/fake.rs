@@ -129,6 +129,8 @@ struct FakeState {
     /// Link keys a test made, as (link, target) ids; Windows' own are in [`links`].
     key_links: Vec<(String, String)>,
     files: BTreeMap<String, FakeEntry>,
+    /// Whether a file has ever got a second name: else none has to be looked for.
+    linked: bool,
     /// (alias prefix, real prefix, is a link), both normal: a junction (only what is under it
     /// resolves; the junction itself is its own entry) or a short name (the name itself too).
     aliases: Vec<(String, String, bool)>,
@@ -597,6 +599,7 @@ impl FakeSystem {
         if let Some(mut e) = st.files.get(&from).cloned() {
             e.path = new.to_owned();
             st.files.insert(to, e);
+            st.linked = true;
         }
     }
 
@@ -1092,7 +1095,7 @@ impl FakeSystem {
                     SysError::new(ErrorKind::AlreadyExists, "destination exists").with_code(183),
                 );
             }
-            let moving: Vec<String> = st.files.keys().filter(|k| within(k, &f)).cloned().collect();
+            let moving: Vec<String> = below(&st, &f).cloned().collect();
             let there = moving.iter().map(|k| format!("{t}{}", &k[f.len()..]));
             let both = moving.iter().cloned().chain(there).collect();
             st.before_step(both);
@@ -1196,6 +1199,16 @@ fn resolve(st: &FakeState, path: &Path) -> String {
         }
     }
     n
+}
+
+/// The entry `top` and all below it. (A name can lie between the two in their order: `a-b` comes before
+/// `a\c`.)
+fn below<'a>(st: &'a FakeState, top: &'a str) -> impl Iterator<Item = &'a String> {
+    st.files
+        .range(top.to_owned()..)
+        .map(|(k, _)| k)
+        .take_while(move |k| k.starts_with(top))
+        .filter(move |k| within(k, top))
 }
 
 /// What the real system checks on the handle it opened: no link on the way, the file the engine
@@ -1483,7 +1496,7 @@ impl System for FakeSystem {
         match st.files.get(&n) {
             None => Err(not_found("folder")),
             Some(e) if !e.info.dir => Err(SysError::new(ErrorKind::Invalid, "not a folder")),
-            Some(_) => Ok(!st.files.keys().any(|k| k != &n && within(k, &n))),
+            Some(_) => Ok(!below(&st, &n).any(|k| k != &n)),
         }
     }
 
@@ -1525,7 +1538,10 @@ impl System for FakeSystem {
         Ok(st.files.get(&key).map(|e| FileId {
             volume,
             id: e.id,
-            links: st.files.values().filter(|o| o.id == e.id).count() as u32,
+            links: match st.linked {
+                true => st.files.values().filter(|o| o.id == e.id).count() as u32,
+                false => 1,
+            },
         }))
     }
 
@@ -1818,7 +1834,7 @@ impl System for FakeSystem {
         let top = self.key(path);
         {
             let mut st = self.state.borrow_mut();
-            let all = st.files.keys().filter(|k| within(k, &top)).cloned();
+            let all = below(&st, &top).cloned();
             let all = all.collect();
             st.before_step(all);
         }
@@ -1829,9 +1845,7 @@ impl System for FakeSystem {
         for i in 0.. {
             let next = {
                 let st = self.state.borrow();
-                st.files
-                    .keys()
-                    .filter(|k| within(k, &top))
+                below(&st, &top)
                     .max_by_key(|k| k.matches('\\').count())
                     .cloned()
             };
@@ -1842,7 +1856,7 @@ impl System for FakeSystem {
                 if let Some(gone) = st.files.remove(&next)
                     && !gone.info.dir
                     && !gone.reparse
-                    && !st.files.values().any(|e| e.id == gone.id)
+                    && !(st.linked && st.files.values().any(|e| e.id == gone.id))
                 {
                     freed += gone.info.size;
                 }
