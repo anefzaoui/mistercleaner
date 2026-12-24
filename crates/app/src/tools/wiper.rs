@@ -1,13 +1,13 @@
 //! Drive Wiper's work behind its page (#28): a plan carried out on a thread of its own, and the
 //! folders a cut left behind removed at the next start. Both ask
-//! [`crate::abilities::DELETE_FOR_GOOD`] themselves, whoever calls them: while it is `false`
+//! [`crate::abilities::WIPE_FREE_SPACE`] themselves, whoever calls them: while it is `false`
 //! nothing is written to any drive and nothing is removed from one.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use mcl_wiper::drives::{Drive, GIB, Kind, Uses};
+use mcl_wiper::drives::{Drive, GIB, Kind, Medium, Uses};
 use mcl_wiper::fill::{End, Go, Report, Sizes, Step, Work, wipe};
 use mcl_wiper::plan::Plan;
 use mcl_wiper::tidy::{Tidied, tidy};
@@ -108,7 +108,7 @@ fn on_this_pc(_: &Note) -> Option<Box<dyn Disk>> {
 
 /// Starts wiping what `plan` says. `wake` is called when there is something new to show.
 pub fn start(plan: Plan, wake: impl Fn() + Send + 'static) -> Result<Job, NoStart> {
-    if !crate::abilities::DELETE_FOR_GOOD {
+    if !crate::abilities::WIPE_FREE_SPACE {
         return Err(NoStart::Off);
     }
     let data = mcl_ipc::data_dir().ok_or(NoStart::NoPlace)?;
@@ -207,7 +207,7 @@ fn carry_out(
 /// Removes, on a thread of its own, the folders of wipes that were cut. Only by the copy that
 /// keeps the data folder for itself: a wipe of another one may be running.
 pub fn tidy_at_start(data: Option<&Path>, only_copy: bool) {
-    if !crate::abilities::DELETE_FOR_GOOD {
+    if !crate::abilities::WIPE_FREE_SPACE {
         return;
     }
     let Some(folder) = data.filter(|_| only_copy).map(|d| d.join(NOTES)) else {
@@ -250,7 +250,8 @@ fn said_of(done: &Tidied) -> Option<String> {
     (n > 0).then(|| {
         format!(
             "An earlier wipe was cut off. {} of its files is still there, on a drive that isn't \
-             connected or that is in use. Mister Cleaner removes it at its next start.",
+             connected or that is in use. Mister Cleaner removes it at its next start; if that drive is gone for good, there is \
+             nothing to do.",
             if n == 1 {
                 "A folder".to_owned()
             } else {
@@ -270,6 +271,7 @@ pub fn made_up_drives() -> Vec<Drive> {
         total: total * GIB,
         free: free * GIB,
         kind,
+        medium: Medium::Own,
         uses: Uses::NOTHING,
         ..Drive::default()
     };
@@ -329,6 +331,7 @@ mod tests {
         let part = |i| Part {
             drive: made_up_drives().swap_remove(i),
             times,
+            once: None,
             reserve: 2 * UNIT,
             fill: 0,
         };
@@ -341,6 +344,7 @@ mod tests {
     const SIZES: Sizes = Sizes {
         block: UNIT,
         file: 4 * UNIT,
+        flush: 2 * UNIT,
     };
 
     /// The whole point of the switch: whoever calls, nothing starts.
