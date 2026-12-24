@@ -31,6 +31,8 @@ mcl-changes = { path = "crates/changes" }
 mcl-debloat = { path = "crates/debloat" }
 # The Registry section: what counts as left behind, and why (#20).
 mcl-registry = { path = "crates/registry" }
+# Uninstall: what a program left behind, several in a row, an entry's Rename and Delete (#21).
+mcl-uninstall = { path = "crates/uninstall" }
 
 # Atomic file writes (ipc.json, later the settings), the same storytold craft-libs commit as
 # Mister Download Manager uses.
@@ -130,6 +132,9 @@ windows = { version = "0.62.2", default-features = false, features = [
     # Device Guard, TPM and updates (win32.rs `wmi`, #77): ole32 and oleaut32, which the line
     # above already brings.
     "Win32_System_Wmi",
+    # Scheduled tasks, for what a removed program left (win32/uninstalled.rs, #21): Task
+    # Scheduler's own COM object, as on Windows 7.
+    "Win32_System_TaskScheduler",
     # Windows Update's last check and install, from its own COM object (win32.rs `wmi`, #77).
     "Win32_System_UpdateAgent",
     # The networks Windows is connected to, and whether each is public or private

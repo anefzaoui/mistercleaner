@@ -34,6 +34,10 @@ pub mod network;
 pub mod programs;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
+/// What the search for a program's leftovers asks Windows (#21), in a file of its own too.
+// No page asks it anything yet.
+#[allow(dead_code)]
+pub mod uninstalled;
 
 use crate::prefs::PersonsFile;
 

@@ -1,4 +1,4 @@
-//! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
+//! The acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
 //! `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as Browser
 //! Plugins and System Restore; their acts aren't here yet.)
 //!
@@ -19,6 +19,17 @@ pub const SWITCH_STARTUP: bool = false;
 
 /// Tools > Uninstall: starting a program's own uninstaller.
 pub const UNINSTALL: bool = false;
+
+/// After an uninstall: taking out what the program left (`tools/uninstalled.rs`). No page has a button
+/// for it. Before it is switched on: an administrator's step has to work on the registry and folders of
+/// the account that asked, not on those of the administrator who said yes.
+pub const REMOVE_LEFTOVERS: bool = false;
+const _: () = assert!(!REMOVE_LEFTOVERS, "no page offers it yet");
+
+/// Tools > Uninstall: a program's entry renamed, or deleted when its uninstaller is gone. No page has a
+/// button for it.
+pub const CHANGE_PROGRAM_ENTRY: bool = false;
+const _: () = assert!(!CHANGE_PROGRAM_ENTRY, "no page offers it yet");
 
 /// Removing Store apps (Debloat > Apps). No page has a button for it.
 pub const REMOVE_APPS: bool = false;
