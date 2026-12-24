@@ -329,3 +329,32 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "no-insider-builds"
+name = "No Windows Insider test versions"
+does = "This PC can't be signed up for test versions of Windows."
+loses = "You can't join the Windows Insider Program on this PC."
+warning = "If this PC runs a test version already, it stays on it until a newer finished version comes out."
+page = "updates"
+group = "Windows Insider"
+words = ["preview builds", "beta", "dev channel", "canary"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsinsider"
+windows = [
+    { from = 16299, proof = "to check: the page gives the numbers but not the name of the value Windows reads" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#managepreviewbuilds", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "ManagePreviewBuildsPolicyValue"
+kind = "dword"
+on = 0
+off = "not there"
+also-on = [1]
+policy = true
