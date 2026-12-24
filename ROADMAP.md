@@ -88,6 +88,7 @@ changelog says.
     - ✅ An app that ends right after it connected to its crash monitor leaves its report too; what a report can't say on Windows 7 is written down ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
     - ✅ Started as administrator, the special case, on Windows 11: other programs, of the same account or a standard one, can't move or change the crash monitor's folders; what they still can do is written down ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
     - ✅ A panic inside the log no longer stops the panic hook for good, and a crash monitor that hangs as Windows ends the session no longer holds Windows' next message back for 10 s more ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
+    - ✅ Signing out waits a second at most for a crash monitor that doesn't answer, and a monitor that hears of the sign-out late makes no report of it ([#259](https://github.com/anefzaoui/mistercleaner/issues/259))
     - ✅ A crash report without a snapshot says in plain words why its folder was refused, a sentence for each reason; Windows' own message and number are on a details line ([#216](https://github.com/anefzaoui/mistercleaner/issues/216))
     - ✅ The window says when a run makes no crash reports and why, and what to do where moving its folder helps; the note of a start as administrator no longer promises them then ([#222](https://github.com/anefzaoui/mistercleaner/issues/222))
     - ✅ A crash whose own record can't be read still gets its snapshot, without that record, and the report says so ([#100](https://github.com/anefzaoui/mistercleaner/issues/100))
@@ -149,6 +150,7 @@ changelog says.
 Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issues/5)):
 - 📋 Installer and zips; one build for Windows 7 SP1 to 11 (x64, x86); signed releases; symbols; code signing ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The version says what it is before the first release: `0.1.0-pre.1` ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+  - ✅ One constant for each act that changes a PC, all off today: none can be set while its button starts nothing, and a button that is off takes no click ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The build for Windows 7 SP1 to 11, 64-bit and 32-bit (Rust's Windows 7 targets), and CI's check that Windows 7 SP1 has every function it imports ([#91](https://github.com/anefzaoui/mistercleaner/issues/91))
     - ✅ CI's Windows 7 checks tightened: the debug and test programs' imports too, the windows-link fork read as Cargo reads it, NASM from its pinned file only ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
       - ✅ The list knows the function a test of the restore points' COM uses; the two changes had passed apart, not together
@@ -164,7 +166,7 @@ Phase E, the classic cleaner's features done properly:
 - 🔄 Custom Clean: definitions from BleachBit and Winapp2, Analyze, Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
   - 🔄 Definitions from BleachBit and Winapp2, and Analyze (crate; Run Cleaner next)
     - ✅ Analyze asks the file system about each folder once instead of again for every rule (on an empty profile, 4,000 questions instead of 142,000), with the same results ([#151](https://github.com/anefzaoui/mistercleaner/issues/151))
-    - ✅ Analyze's limits fit a large profile: a folder's entries count once, however many items look there, and 300,000 things can be listed instead of 200,000, the same results in no more memory; when it does stop early, the page says so and why, marks the rows it didn't finish, and the plan for Run Cleaner carries it ([#159](https://github.com/anefzaoui/mistercleaner/issues/159))
+    - ✅ Analyze's limits fit a large profile: a folder's entries count once, however many items look there, and 300,000 things can be listed instead of 200,000, the same results in no more memory; when it does stop early, the page says so and why, marks every row it didn't finish, also two that share a definition, and the plan for Run Cleaner carries it ([#159](https://github.com/anefzaoui/mistercleaner/issues/159))
     - ✅ The test of the vendored files reads the checkout it is run in, also when two checkouts share one build folder, and names the file it can't read ([#119](https://github.com/anefzaoui/mistercleaner/issues/119))
   - ✅ The page: its items from the definitions, the installed applications found and listed, and a read-only Analyze with its progress, cancel and results (Run Cleaner stays off)
   - ✅ Custom Clean takes the shared folders from Windows itself, and the account's own only inside its profile; one that is elsewhere is left out, and the results say so

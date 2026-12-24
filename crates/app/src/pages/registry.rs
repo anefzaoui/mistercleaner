@@ -20,6 +20,12 @@ use crate::registry::{Scan, Stand, demo, problem, whose, why};
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
 
+// The button for it is drawn off, and starts nothing.
+const _: () = assert!(
+    !crate::abilities::FIX_REGISTRY,
+    "no button fixes the registry yet"
+);
+
 /// The checks as the page lists them: the rules of each, or why it isn't there yet.
 const CHECKS: [(&str, Result<Check, &str>); 15] = [
     ("Missing Shared DLLs", Ok(Check::SharedDlls)),
