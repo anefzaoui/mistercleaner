@@ -358,3 +358,33 @@ on = 0
 off = "not there"
 also-on = [1]
 policy = true
+
+[[tweak]]
+id = "updates-install-themselves"
+name = "Updates are installed automatically"
+does = "Windows finds and installs security updates by itself. A policy that stops this is taken away."
+loses = "Nothing: this is how Windows comes."
+page = "updates"
+group = "Automatic installation"
+words = ["turn off updates", "stop updates", "disable updates"]
+kind = "protection"
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsupdate"
+windows = [
+    { from = 10240, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings" },
+    { from = 10240, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+name = "NoAutoUpdate"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
