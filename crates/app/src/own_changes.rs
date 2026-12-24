@@ -119,17 +119,30 @@ pub fn open(act: Act, wake: impl Fn() + Send + 'static) -> Result<Session, Refus
     Session::start(act, closed(act), &door::ONE, door::this_accounts, wake)
 }
 
-/// Tests of the pages: a session over a made-up Windows, its journal in `dir`.
+/// Tests of the pages: a session over a made-up Windows, its journal in `dir`. All sessions of a
+/// `dir` share one place, as the app's do: the next one waits for the last one's end, and never
+/// meets its journal still open.
 #[cfg(test)]
 pub fn made_up(
     dir: &std::path::Path,
     system: mcl_changes::fake::FakeSystem,
 ) -> Result<Session, Refused> {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    static PLACES: std::sync::Mutex<Option<HashMap<PathBuf, &'static One>>> =
+        std::sync::Mutex::new(None);
+    let one = {
+        let mut places = PLACES.lock().unwrap_or_else(|e| e.into_inner());
+        let places = places.get_or_insert_with(HashMap::new);
+        *places
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| Box::leak(Box::new(One::new())))
+    };
     let config = door::made_up_config(dir);
     Session::start(
         Act::SwitchStartup,
         None,
-        Box::leak(Box::new(One::new())),
+        one,
         move || Ok((system, config)),
         || {},
     )
