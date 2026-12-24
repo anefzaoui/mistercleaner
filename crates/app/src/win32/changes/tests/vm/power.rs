@@ -8,8 +8,9 @@
 //! (small batches, cleared once they are undone, and their lines dropped from the journal by a rewrite,
 //! while a larger batch stands that every rewrite has to keep), `removal` (keys as in `keys`, but in the
 //! middle of each removal the loop writes the registry to the disk and waits: the keys gone so far are
-//! really gone then, and no line says so yet) or `freed` (each clean is deleted for
-//! good while another one stands: `power/freed.rs`). After each undo of `keys` it
+//! really gone then, and no line says so yet), `freed` (each clean is deleted for
+//! good while another one stands: `power/freed.rs`) or `sets` (files that belong together:
+//! `power/sets.rs`; with `sets-new` the check makes a new database before the engine opens). After each undo of `keys` it
 //! rests for some seconds: a cut then asks whether what the journal calls undone was on the disk.
 //! Windows writes its registry to the disk whenever it likes. In every odd round of `keys` the loop does
 //! it itself, between the cleaning and the undo, so that this moment is certain and not left to chance.
@@ -38,6 +39,7 @@ use super::super::{Entry, Probe, rules, snapshot};
 use super::elevated;
 
 mod freed;
+mod sets;
 
 const FILES: usize = 300;
 const KEYS: usize = 40;
@@ -226,8 +228,10 @@ fn yes(_: &SysError) -> bool {
 fn vm_works_until_the_power_goes() {
     right_account();
     let kind = std::env::var("MCL_CUT_KIND").expect("MCL_CUT_KIND");
-    if kind == "freed" {
-        return freed::work();
+    match kind.as_str() {
+        "freed" => return freed::work(),
+        "sets" | "sets-new" => return sets::work(),
+        _ => {}
     }
     let before = folder("MCL_CUT_LOG").join("before.txt");
     if !before.exists() {
@@ -383,8 +387,10 @@ fn vm_nothing_is_lost_after_the_power_went() {
         rewrites().count(),
         rewrites().next_back().unwrap_or(" none")
     );
-    if std::env::var("MCL_CUT_KIND").is_ok_and(|kind| kind == "freed") {
-        return freed::check(&steps);
+    match std::env::var("MCL_CUT_KIND").as_deref() {
+        Ok("freed") => return freed::check(&steps),
+        Ok(kind @ ("sets" | "sets-new")) => return sets::check(&steps, kind == "sets-new"),
+        _ => {}
     }
     let holding = config().dir.join(HOLDING);
     let held = contents_below(&holding);

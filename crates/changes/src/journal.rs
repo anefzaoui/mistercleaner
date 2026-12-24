@@ -46,7 +46,7 @@ use crate::system::RestorePoint;
 
 /// The journal's format; a journal of a newer format is opened by nothing older, and one of an
 /// older one (none was released) by nothing.
-pub const FORMAT: u32 = 4;
+pub const FORMAT: u32 = 5;
 /// The journal's file name in the engine's folder.
 pub const FILE: &str = "journal.jsonl";
 /// The file one engine at a time holds locked.
@@ -123,6 +123,15 @@ pub struct Step {
     /// its journal say: they go together or not at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub set: Option<u32>,
+    /// How many files the set has: with fewer in the journal, lines were lost, and nothing is put back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub members: Option<u32>,
+    /// On the first of the set: what else belongs to it ([`crate::Preview::belongs`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub belongs: Vec<crate::names::Names>,
+    /// On the first of the set too: the lock files of its program ([`crate::Preview::locked_by`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locks: Vec<std::path::PathBuf>,
 }
 
 /// What became of a batch's restore point.
@@ -463,6 +472,26 @@ pub(crate) mod room {
 
     thread_local! {
         static LEFT: Cell<Option<u64>> = const { Cell::new(None) };
+        static FLUSHES: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    /// After so many flushes of the journal's lines the next one is refused, once; None: none is.
+    pub(crate) fn refuse_flush(after: Option<usize>) {
+        FLUSHES.set(after);
+    }
+
+    /// Whether a flush is still to be refused.
+    pub(crate) fn to_refuse() -> bool {
+        FLUSHES.get().is_some()
+    }
+
+    pub(super) fn flush() -> io::Result<()> {
+        let left = FLUSHES.get();
+        FLUSHES.set(left.and_then(|n| n.checked_sub(1)));
+        match left {
+            Some(0) => Err(io::Error::from_raw_os_error(1117)),
+            _ => Ok(()),
+        }
     }
 
     /// None: as much as there really is.
@@ -684,7 +713,13 @@ impl Journal {
 
     /// Writes lines at the journal's end, `end`, and takes them off again when the drive is full.
     fn write(&mut self, lines: &[u8], end: u64) -> Result<(), Unwritten> {
-        let Err(error) = put(&mut self.file, lines).and_then(|()| self.file.sync_data()) else {
+        let mut wrote = put(&mut self.file, lines);
+        #[cfg(test)]
+        {
+            wrote = wrote.and_then(|()| room::flush());
+        }
+        wrote = wrote.and_then(|()| self.file.sync_data());
+        let Err(error) = wrote else {
             return Ok(());
         };
         let full = is_full(&error) && self.cut_to(end).is_ok();

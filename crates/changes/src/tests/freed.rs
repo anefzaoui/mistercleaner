@@ -232,10 +232,16 @@ fn the_preview_of_a_clean_promises_no_undo_for_ever() {
 /// The files of one database, held as one set; `status` of each after its deletion was cut.
 fn a_set() -> (Env, Engine<FakeSystem>) {
     let env = Env::new();
+    // A clean asks for its item's folder too.
+    env.fake.put_dir(&p(r"D:\Junk"));
     let mut files = Vec::new();
     for n in 1..=4 {
         env.fake.put_file(&file(n), 1);
-        files.push(Change::remove(file(n)));
+        // A set is of files to clean.
+        files.push(Change::Clean {
+            path: file(n),
+            root: file(n).parent().expect("a folder").to_owned(),
+        });
     }
     let mut engine = env.open();
     let preview = engine.preview("Test", files).together(2, 4);

@@ -239,6 +239,12 @@ fn a_file_that_starts_like_a_database_stays_unless_it_is_known_for_one() {
     let preview = engine.preview("Test", changes);
     // 4 and 5 are sets of one file; 6 and 7 are a database and its log.
     let preview = preview.together(4, 4).together(5, 5).together(6, 7);
+    let beside = crate::Names {
+        folder: p(r"D:\Junk"),
+        below: false,
+        which: vec![crate::Named::Starts("6.tmp".to_owned())],
+    };
+    let preview = preview.belongs(6, vec![beside]);
     let report = go(&mut engine, &preview.known_database(6, 7));
     assert_eq!(report.outcome, Outcome::Complete);
     assert_eq!(report.done, vec![1, 6, 7]);

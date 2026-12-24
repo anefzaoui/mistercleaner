@@ -82,6 +82,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::model::{PackageId, PackageInfo, PathInfo, RegKey, RegTree, RegValue, StartType};
+use crate::names::{Entry, Names};
 use crate::progress::{RestorePointResult, RunProgress};
 
 /// What kind of failure, as the engine decides by it.
@@ -211,6 +212,73 @@ pub enum Taken {
     Held,
     /// Held, but open to those it was open to before: it could be neither locked nor put back.
     Unlocked,
+}
+
+/// One file of a set to take ([`System::take_set`]), as [`System::take_file`] is given one.
+#[derive(Clone, Copy, Debug)]
+pub struct Going<'a> {
+    pub from: &'a Path,
+    pub to: &'a Path,
+    pub seen: &'a OnDisk,
+    pub security: Option<&'a str>,
+    pub lock: Option<&'a str>,
+    pub database: bool,
+}
+
+/// One file of a set to put back ([`System::put_back_set`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Coming<'a> {
+    /// Where it is held, and its place.
+    pub from: &'a Path,
+    pub to: &'a Path,
+    /// The identity it is held with.
+    pub id: FileId,
+    /// The nearest folder above its place that is there.
+    pub into: FileId,
+    /// The rights it gets before it moves, and the ones it gets again if it has to stay held.
+    pub security: Option<&'a str>,
+    pub lock: Option<&'a str>,
+}
+
+/// A file of a set that lies at its place already ([`System::put_back_set`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Staying<'a> {
+    pub path: &'a Path,
+    pub id: FileId,
+}
+
+/// Why a set didn't move.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetError {
+    pub error: SysError,
+    /// The file it failed at, by its place in the set.
+    pub at: usize,
+    /// A file that belongs to the set by its name and isn't one of its files, when that is why.
+    pub other: Option<PathBuf>,
+    /// Those that had moved and couldn't go back: the set is in two halves. Empty: all are where they
+    /// were, with the rights they had.
+    pub apart: Vec<usize>,
+}
+
+impl SetError {
+    /// Failed at file `at`, before any had moved.
+    pub fn at(at: usize, error: SysError) -> SetError {
+        SetError {
+            error,
+            at,
+            other: None,
+            apart: Vec::new(),
+        }
+    }
+
+    /// Something that belongs to the set by its name is there and isn't one of its files.
+    pub fn other(found: PathBuf) -> SetError {
+        let what = "a file that belongs to it came since";
+        SetError {
+            other: Some(found),
+            ..SetError::at(0, SysError::new(ErrorKind::Changed, what))
+        }
+    }
 }
 
 /// A 128-bit number as hex text in the journal (JSON numbers don't hold it exactly).
@@ -501,6 +569,52 @@ pub trait System {
         lock: Option<&str>,
         database: bool,
     ) -> SysResult<Taken>;
+
+    /// Moves the files of one set, all or none:
+    ///
+    /// 1. Each is opened and compared as [`System::take_file`] says, and **all stay open, alone**, until
+    ///    the call ends: no other program can open one of them in between.
+    /// 2. `names` are looked for ([`crate::in_the_way`]), now that nobody can open the set any more: one
+    ///    that isn't a file of `set` means that nothing moves ([`SetError::other`]).
+    /// 3. They move in the order given, each locked right after its move as [`System::take_file`] does.
+    ///    When one can't be moved or locked, those that moved go back by the handles they are held with,
+    ///    the last first, with their own rights. One that can't go back is in [`SetError::apart`].
+    ///
+    /// `into` is the folder all go into, as for [`System::move_path`].
+    fn take_set(
+        &mut self,
+        set: &[Going<'_>],
+        into: FileId,
+        names: &[Names],
+    ) -> Result<(), SetError>;
+
+    /// Moves the held files of one set back to their places, all or none: the other way round of
+    /// [`System::take_set`], in the order given.
+    ///
+    /// 1. The files in `own`, those of the set that never went, are opened alone first and compared with
+    ///    their ids: while a program has one open, nothing is put beside it ([`ErrorKind::InUse`]). Then
+    ///    each held one, as [`System::move_path`] says. All stay open until the call ends.
+    /// 2. All places must be free: [`ErrorKind::AlreadyExists`], nothing moved. `names` are looked for,
+    ///    but for the places of the set and `own`.
+    /// 3. Each gets its rights and moves, never onto another file. When one can't, those that moved are
+    ///    taken again, by the same handles; one that can't be is in [`SetError::apart`].
+    fn put_back_set(
+        &mut self,
+        set: &[Coming<'_>],
+        names: &[Names],
+        own: &[Staying<'_>],
+    ) -> Result<(), SetError>;
+
+    /// Whether the program with these lock files is closed: each is opened alone, no link followed and
+    /// nothing made or written, and what comes back keeps them so until it is dropped. One that isn't
+    /// there counts as free. [`ErrorKind::InUse`] when one is open in a program, and any other error when
+    /// it can't be told: both mean that the program may be running.
+    fn closed(&self, locks: &[PathBuf]) -> SysResult<Box<dyn std::any::Any>>;
+
+    /// What is in this folder, and with `below` in the folders in it too (no link followed), each with
+    /// its path as `folder` is spelled. Nothing in it is opened. A folder that isn't there has nothing
+    /// in it; one behind a link is [`ErrorKind::Changed`].
+    fn entries(&self, folder: &Path, below: bool) -> SysResult<Vec<Entry>>;
 
     /// Deletes a file or folder and everything in it, for good. The engine calls it only on items
     /// in its own holding area, with the identity the item was held with. Race-free, whatever

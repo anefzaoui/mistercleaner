@@ -542,10 +542,21 @@ fn a_set_is_deleted_whole_or_not_at_all() {
         let report = engine.run(&preview, &mut yes).expect("batch runs");
         assert_eq!(report.outcome, Outcome::Complete);
         if fails {
-            assert_eq!(report.left, vec![(last, Left::Denied)]);
+            // Nothing of it is held either: those that had moved are back at their places.
+            let mut left = report.left;
+            left.sort_unstable();
+            assert_eq!(
+                left,
+                (first..=last)
+                    .map(|seq| (seq, Left::Denied))
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(report.done, (1..first).collect::<Vec<_>>());
             assert_eq!(report.deleted, (1..first).collect::<Vec<_>>());
-            assert_eq!(status(&engine, first), Status::Done);
-            assert!(exists(&env, &held(&env, first)));
+            for seq in first..=last {
+                assert!(!exists(&env, &held(&env, seq)));
+                assert!(exists(&env, &p(&format!(r"D:\Junk\{seq}.tmp"))));
+            }
         } else {
             assert_eq!(report.deleted, (1..=last).collect::<Vec<_>>());
         }
@@ -1024,7 +1035,7 @@ fn cut_before_the_moves(since: fn(&Env)) -> (Env, Engine<FakeSystem>, crate::Rec
 }
 
 /// The program wrote its file, or made it anew, before the next start: with nothing held it never
-/// went, and there is nothing to undo or to wait for.
+/// went. The two that did are held, and don't come back beside a file that isn't their own any more.
 #[test]
 fn a_file_never_moved_and_written_since_the_crash_is_not_applied() {
     let ways: [fn(&Env); 2] = [
@@ -1041,8 +1052,10 @@ fn a_file_never_moved_and_written_since_the_crash_is_not_applied() {
             "{recovery:?}"
         );
         let undo = engine.undo_batch(1, UndoOptions::default());
-        assert!(undo.failed.is_empty(), "{:?}", undo.failed);
-        assert_eq!(undo.undone.len(), 2);
+        assert!(undo.undone.is_empty(), "{:?}", undo.undone);
+        for (.., why) in &undo.failed {
+            assert!(matches!(why, UndoError::InTheWay(_)), "{why:?}");
+        }
         let new = env.fake.file(&p(r"D:\Junk\3.tmp")).map(|f| f.size);
         assert_eq!(new, Some(99));
     }

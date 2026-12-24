@@ -478,6 +478,68 @@ fn head(h: &OwnedHandle) -> Head {
     }
 }
 
+/// The file at `from`, in the folder open as `home`, opened alone and everything the engine knows of it
+/// compared: its handle, and those of its extra streams. `to_lock`: its rights are to be set.
+pub(super) fn open_checked(
+    (home, from): (&OwnedHandle, &Parts),
+    seen: &OnDisk,
+    security: Option<&str>,
+    to_lock: bool,
+    database: bool,
+) -> SysResult<(OwnedHandle, Vec<OwnedHandle>)> {
+    if seen.kind != EntryKind::File || seen.read_only || seen.cloud {
+        return Err(changed("not a file to clean"));
+    }
+    // The same answer as at the preview: a folder can become a synced one, its files unchanged.
+    if in_sync_root(home)? {
+        return Err(changed("its folder is synced now"));
+    }
+    let name = from.name().ok_or_else(|| invalid("a drive's own folder"))?;
+    let how = if to_lock { ALONE_TO_LOCK } else { ALONE };
+    let h = match open_in(home, name, &how) {
+        Ok(h) => h,
+        // A file made read-only since the preview can't be opened to be written: it changed,
+        // which says more than Windows' refusal.
+        Err(e) if e.kind == ErrorKind::AccessDenied => {
+            return Err(match look(&from.verbatim()) {
+                Ok(Some(now)) if now != *seen => changed("it changed since the preview"),
+                _ => e,
+            });
+        }
+        Err(e) => return Err(e),
+    };
+    if facts(&h, from)? != *seen {
+        return Err(changed("it changed since the preview"));
+    }
+    if let Some(own) = security
+        && file_sddl(&h)? != own
+    {
+        return Err(changed("its security changed"));
+    }
+    if !database {
+        no_database(head(&h))?;
+    }
+    let streams = streams_alone(&h, home, name)?;
+    Ok((h, streams))
+}
+
+/// The held file `name` in the folder open as `home`, opened alone, with its streams.
+pub(super) fn open_held(
+    home: &OwnedHandle,
+    name: &OsStr,
+    to_lock: bool,
+) -> SysResult<(OwnedHandle, Vec<OwnedHandle>)> {
+    let how = if to_lock { ALONE_TO_LOCK } else { ALONE };
+    let h = open_in(home, name, &how)?;
+    let streams = streams_alone(&h, home, name)?;
+    Ok((h, streams))
+}
+
+/// This thread sees the cloud's placeholders as what they are until this is dropped.
+pub(super) fn exposed() -> impl Drop {
+    Exposed::now()
+}
+
 /// [`System::take_file`]. From the open to the end of the function nobody else can open the file:
 /// the folders and the lock are made ready before. (Its real path is compared while it is open:
 /// that is what the comparison is about.)
@@ -500,42 +562,12 @@ pub(super) fn take_file(
     }
     let drive = || invalid("a drive's own folder");
     let (name, new_name) = (from.name().ok_or_else(drive)?, to.name().ok_or_else(drive)?);
-    if seen.kind != EntryKind::File || seen.read_only || seen.cloud {
-        return Err(changed("not a file to clean"));
-    }
     let lock = lock.map(descriptor_to_set).transpose()?;
     let home = through(&from, from.names.len() - 1)?;
-    // The same answer as at the preview: a folder can become a synced one, its files unchanged.
-    if in_sync_root(&home)? {
-        return Err(changed("its folder is synced now"));
-    }
     let (folder, made) = destination(&to, Some(into))?;
     let taken = (|| {
-        let how = if lock.is_some() { ALONE_TO_LOCK } else { ALONE };
-        let h = match open_in(&home, name, &how) {
-            Ok(h) => h,
-            // A file made read-only since the preview can't be opened to be written: it changed,
-            // which says more than Windows' refusal.
-            Err(e) if e.kind == ErrorKind::AccessDenied => {
-                return Err(match look(&from.verbatim()) {
-                    Ok(Some(now)) if now != *seen => changed("it changed since the preview"),
-                    _ => e,
-                });
-            }
-            Err(e) => return Err(e),
-        };
-        if facts(&h, &from)? != *seen {
-            return Err(changed("it changed since the preview"));
-        }
-        if let Some(own) = security
-            && file_sddl(&h)? != own
-        {
-            return Err(changed("its security changed"));
-        }
-        if !database {
-            no_database(head(&h))?;
-        }
-        let streams = streams_alone(&h, &home, name)?;
+        let to_lock = lock.is_some();
+        let (h, streams) = open_checked((&home, &from), seen, security, to_lock, database)?;
         rename_into(&h, &folder, new_name)?;
         drop(streams);
         let Some(lock) = &lock else {
