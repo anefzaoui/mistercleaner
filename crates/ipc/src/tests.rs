@@ -691,6 +691,78 @@ fn a_hand_over_line_carries_its_id() {
     assert!(line.contains("\"token\":\"t\""), "{line}");
 }
 
+/// A command says which program sent it, and the app is told (#270). One from a program older than
+/// that says nothing, and is taken as before; the session isn't known here, and changes nothing.
+#[test]
+fn the_app_is_told_which_program_sent_a_command() {
+    let (port, rx) = test_server("secret");
+    let wait = Duration::from_secs(5);
+    let answer = exchange_at(port, "secret".into(), &show("custom"), Some("p-1"), wait);
+    assert_eq!(answer.ok().as_deref(), Some("ok"));
+    let inc = rx.recv().unwrap();
+    assert_eq!((inc.cmd, inc.from), (show("custom"), Some(Program::this())));
+
+    let old = b"{\"token\":\"secret\",\"show\":\"custom\"}\n";
+    assert_eq!(exchange(port, old), "ok\n");
+    let inc = rx.recv().unwrap();
+    assert_eq!((inc.cmd, inc.from), (show("custom"), None));
+
+    let other =
+        b"{\"token\":\"secret\",\"from\":{\"version\":\"9.8.7\",\"bits\":32},\"session\":7}\n";
+    assert_eq!(exchange(port, other), "ok\n");
+    let from = rx.recv().unwrap().from.unwrap();
+    assert_eq!((from.version.as_str(), from.bits), ("9.8.7", 32));
+}
+
+/// An older app reads a newer launch's line: its request had these fields and no others.
+#[test]
+fn an_older_app_takes_a_newer_programs_line() {
+    #[derive(Deserialize)]
+    struct Older {
+        token: String,
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(flatten)]
+        cmd: Command,
+    }
+    let line = serde_json::to_string(&Envelope {
+        token: "t".into(),
+        id: Some("i-1".into()),
+        from: Some(Program::this()),
+        session: Some(2),
+        cmd: show("tools"),
+    })
+    .unwrap();
+    let older: Older = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        (older.token.as_str(), older.id.as_deref()),
+        ("t", Some("i-1"))
+    );
+    assert_eq!(older.cmd, show("tools"));
+}
+
+/// Only a command that wants the window, from a session known to be another, belongs elsewhere.
+#[test]
+fn a_command_belongs_to_the_session_it_was_started_in() {
+    let from = |session, cmd| Envelope {
+        token: String::new(),
+        id: None,
+        from: None,
+        session,
+        cmd,
+    };
+    let exit = Command {
+        exit: true,
+        ..Default::default()
+    };
+    assert!(from(Some(2), Command::default()).belongs_elsewhere(Some(1)));
+    assert!(from(Some(2), show("custom")).belongs_elsewhere(Some(1)));
+    assert!(!from(Some(1), show("custom")).belongs_elsewhere(Some(1)));
+    assert!(!from(Some(2), exit).belongs_elsewhere(Some(1)));
+    assert!(!from(None, show("custom")).belongs_elsewhere(Some(1)));
+    assert!(!from(Some(2), show("custom")).belongs_elsewhere(None));
+}
+
 #[test]
 fn secrets_compare_whole() {
     assert!(same_secret("abc", "abc"));
