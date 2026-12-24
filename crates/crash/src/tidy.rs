@@ -37,13 +37,14 @@ const UNFINISHED: Duration = Duration::from_secs(60 * 60);
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// What is kept: how many reports, the room they take with their dumps, and how many of them weren't
-/// shown yet.
+/// What is kept: how many reports, the room they take with their dumps, how many of them weren't
+/// shown yet, and how many more have a file that couldn't be read (never removed).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Kept {
     pub reports: usize,
     pub bytes: u64,
     pub unseen: usize,
+    pub unread: usize,
 }
 
 /// What went, and how many reports should have gone but stay (another program has them open, or
@@ -107,8 +108,9 @@ impl Saved {
 
 /// What is in the crashes folder `dir`; `seen`: the names of the reports shown already.
 pub fn kept(dir: &Path, seen: &[String]) -> io::Result<Kept> {
-    let saved = look(&crate::place::taken(dir)?, seen, SystemTime::now())?;
+    let (saved, unread) = look(&crate::place::taken(dir)?, seen, SystemTime::now())?;
     Ok(Kept {
+        unread,
         reports: saved.len(),
         bytes: saved.iter().map(|s| s.bytes).sum(),
         unseen: saved.iter().filter(|s| s.unseen).count(),
@@ -120,23 +122,23 @@ pub fn kept(dir: &Path, seen: &[String]) -> io::Result<Kept> {
 /// Windows.
 pub fn tidy(dir: &Path, seen: &[String], by: ByHandle) -> io::Result<Gone> {
     let dir = crate::place::taken(dir)?;
-    let saved = look(&dir, seen, SystemTime::now())?;
+    let (saved, _) = look(&dir, seen, SystemTime::now())?;
     Ok(remove(&dir, over(&saved), by))
 }
 
 /// Removes every report from the crashes folder `dir` that was shown (`seen`, as [`kept`]'s).
 pub fn empty(dir: &Path, seen: &[String], by: ByHandle) -> io::Result<Gone> {
     let dir = crate::place::taken(dir)?;
-    let saved = look(&dir, seen, SystemTime::now())?;
+    let (saved, _) = look(&dir, seen, SystemTime::now())?;
     Ok(remove(&dir, saved.iter().filter(|s| !s.unseen), by))
 }
 
-/// The reports in `dir`, the newest first. One with a file that can't be read, or isn't what its name
-/// says, isn't in the list, nor its other file.
-fn look(dir: &Path, seen: &[String], now: SystemTime) -> io::Result<Vec<Saved>> {
+/// The reports in `dir`, the newest first, and how many more have a file that can't be read now. Those
+/// aren't in the list, nor is one with a file that isn't what its name says.
+fn look(dir: &Path, seen: &[String], now: SystemTime) -> io::Result<(Vec<Saved>, usize)> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Vec::new(), 0)),
         Err(e) => return Err(e),
     };
     let mut by_stem: BTreeMap<String, Vec<What>> = BTreeMap::new();
@@ -149,7 +151,7 @@ fn look(dir: &Path, seen: &[String], now: SystemTime) -> io::Result<Vec<Saved>> 
             }
         }
     }
-    let mut all = Vec::new();
+    let (mut all, mut unread) = (Vec::new(), 0);
     for (stem, mut files) in by_stem.into_iter().rev() {
         files.sort_unstable();
         let mut saved = Saved {
@@ -159,9 +161,18 @@ fn look(dir: &Path, seen: &[String], now: SystemTime) -> io::Result<Vec<Saved>> 
             age: Duration::MAX,
             unseen: false,
         };
+        let mut refused = false;
         let ours = files.iter().all(|&what| {
-            let Ok((_, meta)) = ours(&saved.path(dir, what), what, &mut to_read()) else {
-                return false;
+            let path = saved.path(dir, what);
+            let meta = match ours(&path, what, &mut to_read()) {
+                Ok((_, meta)) => meta,
+                Err(e) => {
+                    refused = e.kind() != io::ErrorKind::InvalidData && is_plain(&path);
+                    if refused {
+                        tracing::warn!("crash reports: {} can't be read: {e}", saved.stem);
+                    }
+                    return false;
+                }
             };
             saved.bytes += meta.len();
             // One dated ahead of the clock is new.
@@ -170,17 +181,23 @@ fn look(dir: &Path, seen: &[String], now: SystemTime) -> io::Result<Vec<Saved>> 
             saved.age = saved.age.min(age);
             true
         });
+        unread += usize::from(refused);
         if !ours || (!saved.has_text() && saved.age < UNFINISHED) {
             continue;
         }
         saved.unseen = saved.has_text() && !seen.contains(&format!("{}.txt", saved.stem));
         all.push(saved);
     }
-    Ok(all)
+    Ok((all, unread))
 }
 
-/// The reports of `saved` (the newest first) that are over the limits. A dump without a report, which
-/// is never shown, goes by its age alone.
+/// Whether `path` is a file, not a folder or a link; one that is gone meanwhile isn't.
+fn is_plain(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
+}
+
+/// The reports of `saved` (the newest first) that are over the limits. A dump without a report goes by
+/// its age alone, and takes no report's place or room.
 fn over(saved: &[Saved]) -> Vec<&Saved> {
     let (mut reports, mut bytes) = (0, 0u64);
     let mut over = Vec::new();
@@ -189,7 +206,7 @@ fn over(saved: &[Saved]) -> Vec<&Saved> {
         let too_much = reports >= MOST || (reports > 0 && bytes.saturating_add(s.bytes) > ROOM);
         if !s.unseen && (too_old || (too_much && s.has_text())) {
             over.push(s);
-        } else {
+        } else if s.has_text() {
             reports += 1;
             bytes = bytes.saturating_add(s.bytes);
         }
@@ -245,13 +262,22 @@ fn ours(
     let mut start = vec![0; what.starts().len()];
     if !meta.is_file()
         || meta.file_attributes() & REPARSE_POINT != 0
-        || file.read_exact(&mut start).is_err()
+        || !whole(file.read_exact(&mut start))?
         || start != what.starts()
     {
         let why = "it isn't a crash report's file";
         return Err(io::Error::new(io::ErrorKind::InvalidData, why));
     }
     Ok((file, meta))
+}
+
+/// Whether a read got all it asked for: false for a file that is shorter.
+fn whole(read: io::Result<()>) -> io::Result<bool> {
+    match read {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// To look at a file: other programs may do with it what they like meanwhile.

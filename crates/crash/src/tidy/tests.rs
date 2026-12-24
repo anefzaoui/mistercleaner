@@ -75,7 +75,7 @@ impl Folder {
     }
 
     fn look(&self, seen: &[String]) -> Vec<Saved> {
-        look(self.path(), seen, self.now).unwrap()
+        look(self.path(), seen, self.now).unwrap().0
     }
 }
 
@@ -265,7 +265,11 @@ fn a_report_that_cant_be_read_is_told() {
     let path = f.path().join(&seen[0]);
     let held = OpenOptions::new().read(true).share_mode(0).open(path);
     let held = held.unwrap();
-    assert_ne!(kept(f.path(), &seen).unwrap(), Kept::default());
+    let unread = Kept {
+        unread: 1,
+        ..Kept::default()
+    };
+    assert_eq!(kept(f.path(), &seen).unwrap(), unread);
     assert_eq!(empty(f.path(), &seen, BY).unwrap().reports, 0);
     assert!(marked().is_empty());
     drop(held);
@@ -317,9 +321,10 @@ fn what_is_kept_is_counted() {
         reports: 2,
         bytes,
         unseen: 1,
+        unread: 0,
     };
     assert_eq!(kept(f.path(), &seen).unwrap(), all);
     assert!(f.look(&[]).iter().all(|s| s.unseen));
     let none = f.path().join("none");
-    assert!(look(&none, &[], f.now).unwrap().is_empty());
+    assert!(look(&none, &[], f.now).unwrap().0.is_empty());
 }
