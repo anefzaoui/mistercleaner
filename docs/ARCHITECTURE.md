@@ -162,10 +162,12 @@ cover on Windows 7 (`UNHEEDING`) is loaded ahead, by its full path. If that fail
 administrator rights ends (the app says so, a helper only fails) and one without them goes on (the
 app logs it, a helper writes nothing); a Windows that hasn't got the library is no failure. Windows
 loads the few the program needs from the start before any line of ours, so they are kept few: the
-others are loaded at their first use, by their full path (`build.rs`, `LATE`). `tests/start.rs` has
-the list and fails
-when a dependency adds one, or when the Windows it runs on passes a function on to a library outside
-it. A library loaded by a full path of its own, as a graphics driver or another program's part in
+others are loaded at their first use, by their full path (`build.rs`, `LATE`). The linker makes one
+table of a library's first uses only when all its import libraries spell its name alike, so
+Microsoft's are copied with ours (`one_spelling` there); `tests/late/mod.rs` and
+`tools/release/start_libraries.py` check each first use of a finished program, 32-bit and 64-bit.
+`tests/start.rs` has the list of the few and fails when a dependency adds one, or when the Windows it
+runs on passes a function on to a library outside it. A library loaded by a full path of its own, as a graphics driver or another program's part in
 ours is, comes from where that path says. The window draws with Windows' own OpenGL
 (`NativeOptions::wgl_only`), loaded before the window is made; if it can't be, the message about
 graphics comes instead. A Windows 7 without update KB2533623 can't limit names to its folder: a copy
