@@ -91,6 +91,16 @@ pub struct Icons {
     pub bulb: Color32,
 }
 
+/// The drive map's blocks (Defrag). Told apart with every kind of colour vision: checked in pairs,
+/// and each but "whole" and "free" has a mark of its own besides.
+pub struct Map {
+    pub free: Color32,
+    pub whole: Color32,
+    pub fragmented: Color32,
+    pub still: Color32,
+    pub table: Color32,
+}
+
 /// One theme: every colour the window draws with.
 pub struct Theme {
     // Header band and bottom bar.
@@ -206,6 +216,7 @@ pub struct Theme {
     pub table_rule: Color32,
 
     pub icons: Icons,
+    pub map: Map,
 }
 
 /// The measured colours of the reference screens.
@@ -302,6 +313,13 @@ pub static LIGHT: Theme = Theme {
         // The reference's bulb.
         bulb: rgb(0x4F80DA),
     },
+    map: Map {
+        free: rgb(0xE4E8EE),
+        whole: rgb(0x3474D0),
+        fragmented: rgb(0xD9480F),
+        still: rgb(0x6B7480),
+        table: rgb(0x1F9E89),
+    },
 };
 
 /// Our own dark palette: the same layout and the same blue for what is selected or pressed.
@@ -391,6 +409,13 @@ pub static DARK: Theme = Theme {
         sidebar: rgb(0xFFFFFF),
         hero: rgb(0x6AA7F5),
         bulb: rgb(0x6AA7F5),
+    },
+    map: Map {
+        free: rgb(0x363A40),
+        whole: rgb(0x4A8AE0),
+        fragmented: rgb(0xE8622A),
+        still: rgb(0x8A94A6),
+        table: rgb(0x2FA87A),
     },
 };
 
