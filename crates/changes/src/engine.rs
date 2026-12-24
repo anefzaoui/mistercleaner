@@ -4516,7 +4516,8 @@ impl<S: System> Engine<S> {
 
     /// Whether something is held that no line of the journal tells of, though its line had arrived. A
     /// key's copy is saved before its line, so one whose key is still there, as it was or changed
-    /// since, tells of no lost line. One whose key is gone does: its removal came after the line.
+    /// since, tells of no lost line. One whose key is gone does: its removal came after the line. Not
+    /// when the journal has that change as skipped: its line is there, and something else took the key.
     fn held_without_a_line(&self) -> bool {
         let unowned = self.orphaned().into_iter().flat_map(|b| {
             let entries = fs::read_dir(self.holding.join(format!("b{b}")));
@@ -4524,12 +4525,17 @@ impl<S: System> Engine<S> {
         });
         self.stray_items()
             .into_iter()
-            .map(|(_, item)| item)
-            .chain(unowned)
-            .any(|item| {
+            .map(|(batch, item)| (Some(batch), item))
+            .chain(unowned.map(|item| (None, item)))
+            .any(|(batch, item)| {
                 let name = item.file_name().and_then(|n| n.to_str());
+                let skipped = |seq| {
+                    let view = batch.and_then(|b| self.batches.get(&b));
+                    view.is_some_and(|v| v.skipped.iter().any(|(n, _)| *n == seq))
+                };
                 match name.and_then(copy_number) {
                     None => true,
+                    Some((seq, _)) if skipped(seq) => false,
                     // Never finished, so no line and no removal came after it.
                     Some((_, false)) => false,
                     // Flushed before it got its name: a cut leaves it whole, with its key's name.
