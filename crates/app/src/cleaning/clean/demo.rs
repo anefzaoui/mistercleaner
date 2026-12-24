@@ -90,6 +90,10 @@ pub enum State {
     Background,
     /// The same, cleaned.
     BackgroundResult,
+    /// Every file the question is about.
+    QuestionFiles,
+    /// "Delete them now", stopped while it deleted.
+    DeleteNowStopped,
     /// Edge runs without a window, and nothing else is ticked.
     OnlyBackground,
     /// An undo that meets each thing that stands in its way for longer: a kept copy that is gone, one
@@ -100,7 +104,7 @@ pub enum State {
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 39] = [
+    pub const ALL: [(&'static str, State); 41] = [
         ("question", State::Question),
         ("delete-now", State::DeleteNow),
         ("one", State::One),
@@ -140,6 +144,8 @@ impl State {
         ("only-background", State::OnlyBackground),
         ("undo-refused", State::UndoRefused),
         ("delete-unsure", State::DeleteUnsure),
+        ("question-files", State::QuestionFiles),
+        ("delete-now-stopped", State::DeleteNowStopped),
     ];
 
     fn named(name: &str) -> Option<State> {
@@ -241,6 +247,12 @@ impl Demo {
         if matches!(state, State::PastRegistry | State::DeleteUnsure) {
             past[0].registry = 7;
         }
+        // With the others, 12,000 of the 50,000 places are taken, or all.
+        match state {
+            State::TooMany => past[0].files = 8_788,
+            State::Full => past[0].files = 46_788,
+            _ => {}
+        }
         if state == State::PastRegistry {
             let newest = Past {
                 clean: 6,
@@ -272,8 +284,10 @@ impl Demo {
                 bytes,
                 registry,
                 left,
+                ..Counts::default()
             },
             open,
+            missing: Vec::new(),
         };
         let edge = matches!(self.state, State::Background | State::BackgroundResult);
         let (cache, program) = if edge {
@@ -296,14 +310,7 @@ impl Demo {
                 None,
             ),
             row(cache, 0, 0, 0, vec![], Some(program)),
-            row(
-                "Google Chrome - Internet History",
-                2,
-                18 << 20,
-                0,
-                vec![],
-                None,
-            ),
+            row("Google Chrome - Session", 2, 18 << 20, 0, vec![], None),
             row(
                 "Windows Explorer - Run (in Start Menu)",
                 0,
@@ -334,12 +341,32 @@ impl Demo {
             }
             _ => {}
         }
-        let kept = how == How::Keep || self.state == State::DeletedPartly;
+        if let Some(i) = items
+            .iter_mut()
+            .find(|i| i.label.ends_with("Temporary Files"))
+        {
+            i.counts.folders = 4;
+        }
+        let all = Counts::of(&items);
+        // It deletes file by file, and the registry's backup last.
+        let kept = match (self.state, how) {
+            (State::DeleteNowStopped, How::DeleteNow) => all.held().without(Held {
+                folders: all.folders,
+                ..files(200, 1_100 << 20)
+            }),
+            _ => Held::default(),
+        };
+        let listed = how == How::Keep || self.state == State::DeletedPartly || kept.any();
         Cleaned {
-            clean: kept.then_some(NEW),
+            databases: match self.state {
+                State::Result | State::Deleted => DATABASES,
+                _ => (0, 0),
+            },
+            kept,
+            clean: listed.then_some(NEW),
             how,
             end,
-            all: Counts::of(&items),
+            all,
             items,
             seconds: 12.4,
             rest: 0,
@@ -364,8 +391,15 @@ impl Demo {
                 files: done.all.files,
                 bytes: done.all.bytes,
                 registry: done.all.registry,
+                folders: done.all.folders,
+                gone: Held::default(),
+                unsure: Held::default(),
                 state: match how {
                     How::Keep => PastState::Kept,
+                    How::DeleteNow if done.kept.any() => PastState::PartlyDeleted {
+                        kept: done.kept,
+                        stuck: Held::default(),
+                    },
                     How::DeleteNow if self.state == State::DeletedPartly => {
                         PastState::PartlyDeleted {
                             kept: Held::default(),
@@ -395,6 +429,7 @@ impl Demo {
                 files: held.files - part.files,
                 bytes: held.bytes - part.bytes,
                 registry: held.registry,
+                folders: held.folders,
             };
             p.state = left(still);
             (did, rest) = (did.and(part), rest.and(still));
@@ -483,7 +518,11 @@ impl Cleaner for Demo {
         }
         // Looked at again, the programs have been closed meanwhile, by the person.
         let looks = self.orders.iter().filter(|o| **o == Order::Look).count();
-        self.tell(order, News::Looked(looked(self.state, looks > 1)));
+        // As the engine counts: every file its record tells of, put back or not, until the whole
+        // clean is out of it.
+        self.forget();
+        let told: u64 = self.past.iter().map(|p| p.files).sum();
+        self.tell(order, News::Looked(looked(self.state, looks > 1, told)));
     }
 
     fn clean(&mut self, order: u64, look: u64, how: How) {
@@ -499,6 +538,7 @@ impl Cleaner for Demo {
                 return;
             }
             State::Stopped => End::Stopped(files(796, 0)),
+            State::DeleteNowStopped => End::Stopped(Held::default()),
             State::Broke => End::Broke {
                 why: Failed::NoRoom("C:".into()),
                 rest: files(312, 0),
@@ -550,12 +590,25 @@ impl Cleaner for Demo {
     fn undo(&mut self, order: u64, cleans: Vec<u64>) {
         self.orders.push(Order::Undo(cleans.clone()));
         if matches!(self.state, State::PuttingBack | State::UndoStopped) {
+            // The engine counts each clean from 0: the first is through, the second under way.
+            let of = |p: &Past| {
+                let h = super::words::held(p);
+                h.files + h.folders + h.registry
+            };
+            let past = self.past.iter().filter(|p| cleans.contains(&p.clean));
+            let sizes: Vec<u64> = past.map(of).collect();
+            let (before, done, of) = match sizes[..] {
+                [] => (0, 0, 0),
+                [one] => (0, 127, one),
+                [first, second, ..] => (first, 40, second),
+            };
+            let now = Progress {
+                done,
+                of,
+                item: None,
+            };
+            self.progress = Some(now.within(before, sizes.iter().sum()));
             self.running = Some(Running::Undo(cleans));
-            self.progress = Some(Progress {
-                done: 127,
-                of: 212,
-                ..Progress::default()
-            });
             return;
         }
         if self.state == State::UndoFailed {
@@ -688,10 +741,11 @@ impl Cleaner for Demo {
     fn ask_files(&mut self, order: u64, of: Of) {
         self.orders.push(Order::Files(of));
         let clean = match of {
-            Of::Item(_) => NEW,
+            Of::Item(_) | Of::Look(_) => NEW,
             Of::Clean(n) => n,
         };
         let went = match self.past.iter().find(|p| p.clean == clean).map(|p| p.state) {
+            _ if matches!(of, Of::Look(_)) => Fate::Goes,
             Some(PastState::Deleted) => Fate::Deleted,
             Some(PastState::Undone) => Fate::Back,
             Some(PastState::PartlyDeleted { stuck, .. }) if stuck.any() => Fate::Stuck,
@@ -719,6 +773,9 @@ impl Cleaner for Demo {
                 file(r"viewer\page-1.png", 214_016, went),
             ],
         };
+        if matches!(of, Of::Look(_)) {
+            all.push(key("Recent"));
+        }
         // Only an item of the last clean tells what stayed too.
         if matches!(of, Of::Item(_)) {
             all.push(file("player.lock", 0, Fate::Stayed(Why::InUse)));
@@ -736,10 +793,12 @@ impl Cleaner for Demo {
     }
 }
 
-/// An item: the program it is of, what is lost with it, and its files.
-fn item(program: &str, loses: &str, files: u64, bytes: u64) -> Planned {
+/// An item: its name, the program it is of, what is lost with it, and its files.
+fn item(label: &str, program: &str, loses: &str, files: u64, bytes: u64) -> Planned {
     let named = |s: &str| (!s.is_empty()).then(|| s.to_string());
     Planned {
+        label: label.into(),
+        missing: Vec::new(),
         program: named(program),
         loses: named(loses),
         counts: Counts {
@@ -752,15 +811,22 @@ fn item(program: &str, loses: &str, files: u64, bytes: u64) -> Planned {
 }
 
 /// An item of registry entries.
-fn entries(loses: &str, registry: u64) -> Planned {
-    let mut p = item("", loses, 0, 0);
+fn entries(label: &str, loses: &str, registry: u64) -> Planned {
+    let mut p = item(label, "", loses, 0, 0);
     p.counts.registry = registry;
     p
 }
 
+/// Browsers' databases, which stay whole.
+const DATABASES: (u64, u64) = (24, 90 << 20);
+const TEMP: &str = "System - Temporary Files";
+const RUN: &str = "Windows Explorer - Run (in Start Menu)";
+/// The engine's own limit, all cleans together.
+const MOST_FILES: u64 = 50_000;
+
 /// Files that stay.
 fn stay(left: Vec<(Why, u64)>) -> Planned {
-    let mut p = item("", "", 0, 0);
+    let mut p = item("", "", "", 0, 0);
     p.counts.left = left;
     p
 }
@@ -774,8 +840,10 @@ fn edge_unseen() -> OpenProgram {
     }
 }
 
-fn looked(state: State, closed: bool) -> Looked {
+fn looked(state: State, closed: bool, told: u64) -> Looked {
     let program = OpenProgram::new;
+    let mut temp = item(TEMP, "", "", 356, 2_139 << 20);
+    temp.counts.folders = 4;
     let of = |items, mut open: Vec<OpenProgram>| {
         if closed {
             open.clear();
@@ -784,60 +852,124 @@ fn looked(state: State, closed: bool) -> Looked {
     };
     match state {
         State::Long => long(closed),
-        State::One => of(vec![item("", "", 1, 4096)], vec![]),
-        State::Registry => of(vec![entries("Run dialog history", 18)], vec![]),
+        State::One => of(vec![item(TEMP, "", "", 1, 4096)], vec![]),
+        State::Registry => of(vec![entries(RUN, "Run dialog history", 18)], vec![]),
         State::Nothing => of(
             vec![stay(vec![(Why::Recent, 6), (Why::ReadOnly, 3)])],
             vec![],
         ),
         State::Background | State::BackgroundResult | State::OnlyBackground => {
             let mut items = vec![
-                item("Microsoft Edge", "", 800, 330 << 20),
-                item("Microsoft Edge", "Edge history", 12, 10 << 20),
+                item(
+                    "Microsoft Edge - Internet Cache",
+                    "Microsoft Edge",
+                    "",
+                    800,
+                    330 << 20,
+                ),
+                item(
+                    "Microsoft Edge - Session",
+                    "Microsoft Edge",
+                    "Edge session",
+                    12,
+                    10 << 20,
+                ),
             ];
             if state == State::OnlyBackground {
                 // Two more are ticked, and have nothing.
                 items.extend([stay(vec![]), stay(vec![])]);
             } else {
-                items.push(item("Google Chrome", "Chrome history", 4, 20 << 20));
-                items.push(item("", "", 399, 2_160 << 20));
+                items.push(item(
+                    "Google Chrome - Session",
+                    "Google Chrome",
+                    "Chrome session",
+                    4,
+                    20 << 20,
+                ));
+                items.push(item(TEMP, "", "", 399, 2_160 << 20));
             }
             of(items, vec![program("Microsoft Edge", true)])
         }
-        State::TooMany => Looked {
-            rest: 25_120,
-            held: 12_000,
-            ..of(vec![item("", "", 38_000, 6_300 << 20)], vec![])
+        State::TooMany | State::Full => {
+            const ALL: u64 = 63_120;
+            let now = MOST_FILES.saturating_sub(told).min(ALL);
+            let items = match now {
+                0 => vec![],
+                n => vec![item(TEMP, "", "", n, n * 173_800)],
+            };
+            Looked {
+                rest: ALL - now,
+                held: told,
+                ..of(items, vec![])
+            }
+        }
+        _ => Looked {
+            databases: DATABASES,
+            ..of(
+                vec![
+                    item(
+                        "Firefox - Saved Passwords",
+                        "Firefox",
+                        "Firefox saved passwords",
+                        1,
+                        2 << 20,
+                    ),
+                    item(
+                        "Firefox - Session",
+                        "Firefox",
+                        "Firefox session",
+                        2,
+                        8 << 20,
+                    ),
+                    item("Firefox - Internet Cache", "Firefox", "", 20, 80 << 20),
+                    item(
+                        "Google Chrome - Session",
+                        "Google Chrome",
+                        "Chrome session",
+                        4,
+                        20 << 20,
+                    ),
+                    item(
+                        "Utilities - Sample Editor Recent Files",
+                        "Sample Editor",
+                        "Sample Editor recent files",
+                        2,
+                        4 << 20,
+                    ),
+                    item(
+                        "Microsoft Edge - Session",
+                        "Microsoft Edge",
+                        "Edge session",
+                        3,
+                        12 << 20,
+                    ),
+                    item(
+                        "Multimedia - Sample Player History",
+                        "Sample Player",
+                        "Sample Player history",
+                        2,
+                        4 << 20,
+                    ),
+                    item(
+                        "Windows Explorer - Recent Documents",
+                        "",
+                        "Recent documents",
+                        45,
+                        1 << 20,
+                    ),
+                    entries(RUN, "Run dialog history", 18),
+                    temp,
+                    stay(vec![(Why::Rights, 34)]),
+                ],
+                vec![program("Firefox", false)],
+            )
         },
-        State::Full => Looked {
-            rest: 63_120,
-            held: 50_000,
-            ..of(vec![], vec![])
-        },
-        _ => of(
-            vec![
-                item("Firefox", "Firefox cookies", 1, 2 << 20),
-                item("Firefox", "Firefox history", 2, 8 << 20),
-                item("Firefox", "", 20, 80 << 20),
-                item("Google Chrome", "Chrome history", 4, 20 << 20),
-                Planned {
-                    added: 1,
-                    ..item("Google Chrome", "Chrome cookies", 2, 4 << 20)
-                },
-                item("Microsoft Edge", "Edge history", 3, 12 << 20),
-                item("Microsoft Edge", "Edge cookies", 2, 4 << 20),
-                item("", "Recent documents", 45, 1 << 20),
-                entries("Run dialog history", 18),
-                item("", "", 356, 2_139 << 20),
-                stay(vec![(Why::Rights, 34)]),
-            ],
-            vec![program("Firefox", false)],
-        ),
     }
 }
 
 /// Long names and every reason.
 fn long(closed: bool) -> Looked {
+    const LONG: &str = "Another Browser Extended Support Release - ";
     let program = OpenProgram::new;
     let open = if closed {
         vec![]
@@ -851,26 +983,35 @@ fn long(closed: bool) -> Looked {
     Looked::of(
         vec![
             item(
+                "Sample Browser Enterprise Long-Term Support - Session",
                 "Sample Browser Enterprise Long-Term Support",
-                "Sample Browser Enterprise Long-Term Support cookies",
+                "Sample Browser Enterprise Long-Term Support session",
                 5,
                 1 << 20,
             ),
             item(
+                &format!("{LONG}Saved Form Information"),
                 "Another Browser Extended Support Release",
                 "Another Browser Extended Support Release saved form entries",
                 12,
                 1 << 20,
             ),
             item(
+                &format!("{LONG}Download History"),
                 "Another Browser Extended Support Release",
                 "Another Browser Extended Support Release download history",
                 4,
                 1 << 20,
             ),
-            item("", "Recent documents", 90, 1 << 20),
-            item("", "", 199_894, (512 << 30) - (3 << 20)),
-            entries("", 1_204),
+            item(
+                "Windows Explorer - Recent Documents",
+                "",
+                "Recent documents",
+                90,
+                1 << 20,
+            ),
+            item(TEMP, "", "", 199_894, (512 << 30) - (3 << 20)),
+            entries("Windows - MUI Cache", "", 1_204),
             stay(vec![
                 (Why::Unread, 12_000),
                 (Why::Rights, 3_400),
@@ -922,7 +1063,7 @@ mod tests {
     /// Looking again is an order of its own and nothing else is ordered with it.
     #[test]
     fn looking_again_only_looks() {
-        let mut d = Demo::new(State::Question, true);
+        let mut d = Demo::new(State::Question);
         d.look(1, vec![]);
         let Some((1, News::Looked(first))) = d.news() else {
             panic!("no answer")
