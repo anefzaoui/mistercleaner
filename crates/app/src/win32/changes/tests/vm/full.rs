@@ -5,7 +5,7 @@
 use std::fs::File;
 use std::io::Write;
 
-use mcl_changes::SysError;
+use mcl_changes::{RegValue, SysError};
 
 use super::super::rules;
 use super::*;
