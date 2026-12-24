@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::fake::Tree;
-use crate::report::{MOST_FILES, Report, Tally};
+use crate::report::{LeftOut, MOST_FILES, Report, Tally};
 use crate::tree::{MOST_IN_ONE, Row, rows};
 use crate::walk::{Ask, Outcome, Progress, What, walk};
 use crate::{Kind, Kinds};
@@ -44,7 +44,21 @@ fn at(r: &Report, path: &str) -> u32 {
 /// The listed files' paths, as shown.
 fn listed(r: &Report, kinds: Kinds) -> Vec<PathBuf> {
     let path = |i| r.file_path(&r.files[i]);
-    r.largest(kinds).into_iter().map(path).collect()
+    r.largest(kinds).ids.into_iter().map(path).collect()
+}
+
+/// The place in the list of the file at `path`.
+fn listed_at(r: &Report, path: &str) -> usize {
+    let is = |f| r.file_path(f) == Path::new(path);
+    r.files.iter().position(is).unwrap()
+}
+
+fn left_out(all: &[&str]) -> Vec<LeftOut> {
+    let out = |p: &&str| LeftOut {
+        path: p.into(),
+        id: None,
+    };
+    all.iter().map(out).collect()
 }
 
 fn paths(all: &[&str]) -> Vec<PathBuf> {
@@ -212,7 +226,7 @@ fn only_the_kinds_asked_for_count() {
 #[test]
 fn what_was_left_out_is_passed_over() {
     let t = sample();
-    let left_out = paths(&["R:/one/deep", "R:/a.jpg"]);
+    let left_out = left_out(&["R:/one/deep", "R:/a.jpg"]);
     let r = done(&t, &Ask { left_out, ..ask() });
     assert_eq!((r.total, r.aside.left_out), (tally(3, 370), 2));
     let asked = t.asked.lock().unwrap();
@@ -226,13 +240,12 @@ fn leaving_out_after_the_walk_is_as_walking_without_it() {
     let mut r = done(&t, &ask());
     let one = at(&r, "R:/one");
     let deep = at(&r, "R:/one/deep");
-    assert!(r.leave_file_out(Path::new("R:/two/e.xyz")));
-    assert!(!r.leave_file_out(Path::new("R:/two/e.xyz")), "once");
-    assert!(r.leave_folder_out(one));
-    assert!(!r.leave_folder_out(one), "once");
-    assert!(!r.leave_folder_out(deep), "gone with the one it is in");
-    assert!(!r.leave_folder_out(0), "never the whole");
-    let left_out = paths(&["R:/one", "R:/two/e.xyz"]);
+    let e = listed_at(&r, "R:/two/e.xyz");
+    let taken = r.leave_out(&[e, e, 999], &[deep, one, one, 0]);
+    // Each once, never the whole; what is in a folder that goes may go before it.
+    assert_eq!(taken, left_out(&["R:/two/e.xyz", "R:/one/deep", "R:/one"]));
+    assert_eq!(r.leave_out(&[], &[one, deep, 0]), []);
+    let left_out = left_out(&["R:/one", "R:/two/e.xyz"]);
     let again = done(&t, &Ask { left_out, ..ask() });
     assert_eq!(
         (r.total, r.kinds, r.aside),
@@ -255,13 +268,88 @@ fn only_the_largest_files_are_listed_and_all_are_counted() {
     assert_eq!(r.total.files, n + 1);
     let sizes: Vec<u64> = r
         .largest([Kind::Pictures].into_iter().collect())
+        .ids
         .iter()
         .map(|i| r.files[*i].size)
         .collect();
     assert_eq!(sizes, (51..=n).rev().collect::<Vec<_>>());
     // The small one is among the largest of its kind, not among the largest of all.
-    assert_eq!(r.largest([Kind::Music].into_iter().collect()).len(), 1);
-    assert_eq!(r.largest(Kinds::EVERY).len(), MOST_FILES);
+    let music = r.largest([Kind::Music].into_iter().collect());
+    assert_eq!((music.ids.len(), music.short), (1, false));
+    let all = r.largest(Kinds::EVERY);
+    assert_eq!((all.ids.len(), all.short), (MOST_FILES, false));
+}
+
+/// Only the largest files of each kind are kept: once some are left out, those that come next aren't
+/// known, and the list says so and shows none out of turn.
+#[test]
+fn a_list_that_lost_files_says_it_is_short() {
+    let mut t = Tree::new().file("R:/small.mp3", 1).file("R:/big.mp3", 5000);
+    for i in 0..MOST_FILES as u64 {
+        t = t.file(&format!("R:/large/{i}.jpg"), 2000 + i);
+    }
+    // Seven more pictures, not listed.
+    for i in 0..7 {
+        t = t.file(&format!("R:/{i}.jpg"), 100 + i);
+    }
+    let mut r = done(&t, &ask());
+    let pictures: Kinds = [Kind::Pictures].into_iter().collect();
+    assert!(!r.largest(pictures).short);
+
+    // One less: the rest of the list holds, but isn't the 1,000 largest any more.
+    let i = listed_at(&r, "R:/large/500.jpg");
+    r.leave_out(&[i], &[]);
+    let list = r.largest(pictures);
+    assert_eq!((list.ids.len(), list.short), (MOST_FILES - 1, true));
+
+    // All that were listed: pictures are left, and none of them is known.
+    let large = at(&r, "R:/large");
+    r.leave_out(&[], &[large]);
+    assert_eq!(r.kinds[Kind::Pictures as usize].files, 7);
+    let list = r.largest(pictures);
+    assert_eq!((list.ids.len(), list.short), (0, true));
+    // Of all kinds: the small one doesn't show, as the pictures between aren't known.
+    assert_eq!(listed(&r, Kinds::EVERY), paths(&["R:/big.mp3"]));
+    assert!(r.largest(Kinds::EVERY).short);
+    // A kind that is listed whole isn't touched.
+    assert!(!r.largest([Kind::Music].into_iter().collect()).short);
+
+    // A new walk without the folder knows them.
+    let again = done(
+        &t,
+        &Ask {
+            left_out: left_out(&["R:/large"]),
+            ..ask()
+        },
+    );
+    let list = again.largest(pictures);
+    assert_eq!((list.ids.len(), list.short), (7, false));
+}
+
+/// A file with several names stays out under each of them; another drive's file with the same
+/// number isn't it.
+#[test]
+fn a_file_left_out_doesnt_come_back_under_another_name() {
+    let t = Tree::new()
+        .name_of("R:/first.zip", 7, 100)
+        .name_of("R:/second.zip", 7, 100)
+        .name_of("R:/other.zip", 8, 50);
+    let mut r = done(&t, &ask());
+    let i = r.files.iter().position(|f| f.id == Some(7)).unwrap();
+    let mut left_out = r.leave_out(&[i], &[]);
+    assert_eq!(r.total, tally(1, 50));
+    let again = done(
+        &t,
+        &Ask {
+            left_out: left_out.clone(),
+            ..ask()
+        },
+    );
+    assert_eq!((again.total, again.aside.left_out), (tally(1, 50), 2));
+    if cfg!(windows) {
+        left_out[0].path = "S:/first.zip".into();
+        assert_eq!(done(&t, &Ask { left_out, ..ask() }).total, tally(2, 150));
+    }
 }
 
 /// Cancel, pressed while a folder is being listed: no other folder is asked for.
