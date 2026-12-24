@@ -559,6 +559,16 @@ pub fn deleting_frees(h: Held) -> String {
 /// The same where nothing is deleted for good: what is kept takes its room.
 pub fn still_kept(h: Held) -> String {
     let takes = match h.files {
+        // Of an emptied folder nothing is kept: an undo makes it.
+        0 if h.registry == 0 => {
+            let (it, takes) = if h.folders == 1 {
+                ("it", "It takes")
+            } else {
+                ("them", "They take")
+            };
+            let folders = empty_folders(h.folders);
+            return format!("{folders} went: an undo makes {it} again. {takes} no space.");
+        }
         0 => return format!("The backup of {} is kept.", entries(h.registry)),
         1 => "The kept file still takes".into(),
         n => format!("The {} kept files still take", count_text(n)),
@@ -1281,6 +1291,19 @@ mod tests {
         assert_eq!(
             back(4, 2),
             ["Undone: 4 files and 2 empty folders are back where they were."]
+        );
+        // Where only they are left, no backup is said to be kept.
+        assert_eq!(
+            still_kept(some(0, 2, 0)),
+            "2 empty folders went: an undo makes them again. They take no space."
+        );
+        assert_eq!(
+            still_kept(some(0, 1, 0)),
+            "1 empty folder went: an undo makes it again. It takes no space."
+        );
+        assert_eq!(
+            still_kept(some(0, 2, 1)),
+            "The backup of 1 registry entry is kept."
         );
         let folders = PastState::PartlyUndone(some(0, 2, 0));
         assert!(folders.held() && !folders.deletable(), "nothing to delete");
