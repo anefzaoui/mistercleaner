@@ -43,12 +43,17 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
 - Tools > Startup (`-Section tools/startup`): `MCL_TOOLS_DEMO=1` lists made-up programs instead of what
   starts on this PC (use it for every shot; a copy on a test profile does so by itself); `none`,
   `reading`, `late`, `failed`, `unread`, `tasks`, `menu` and `services` show its other states. Its list's
-  name for `MCL_LIST` is `startup`.
+  name for `MCL_LIST` is `startup`. When the app can switch entries: `ask` shows the question before a
+  switch, `switched` what is said after one. A real switch needs a debug or `dev` build,
+  `MCL_STARTUP_SWITCH=1` and a Hyper-V test machine; made-up programs are never switched.
 - Debloat > Apps lists the Store apps of the account it runs in: a shot that is published uses made-up
   ones, `MCL_APPS_DEMO=apps`, or a state of the page (`win7`, `none`, `account`, `error`, `reading`).
   `MCL_APPS_SEARCH=<words>` fills the search box, and `MCL_APPS_ICONS=<folder>` holds the made-up
   apps' icons (`Paper Boat.ico`); debug and `dev` builds. The real list is compared with
   `Get-AppxPackage` in a test machine (the ignored test `vm_the_real_list` in `win32/apps.rs`).
+- Tools > Uninstall, when the app has the page (`-Section tools/uninstall`): `MCL_TOOLS_DEMO`
+  again, with `1`, `none`, `reading`, `late`, `failed` and `unread`; `search` and `nomatch` fill
+  its search box. Its list's name is `uninstall`.
 - Build with `. tools/dev/env.ps1` first (it applies this machine's `tools/dev/local.ps1`).
 - Test copies are **debug builds**, started through `tools/dev/shot.ps1`. A plain release
   hands its launch to a copy of Mister Cleaner that is already running, whatever
@@ -90,6 +95,16 @@ tools/win7/cargo.ps1 -Arch x64 build --locked --release -p mcl-app
 python -I tools/ci/win7_imports.py check <target folder>/x86_64-win7-windows-msvc/release
 ```
 
+The debug programs and the tests' own import more than the app: a call only a test makes is in no
+release build. CI checks them too, so do it before the push, for both (x86 needs NASM on the PATH):
+
+```
+tools/win7/cargo.ps1 -Arch x86 build --locked --workspace --all-targets
+python -I tools/ci/win7_imports.py check --deep <target folder>/i686-win7-windows-msvc/debug
+tools/win7/cargo.ps1 -Arch x64 build --locked --workspace --all-targets
+python -I tools/ci/win7_imports.py check --deep <target folder>/x86_64-win7-windows-msvc/debug
+```
+
 A change to the guard on Claude Code sessions ([.claude/hooks](../../hooks/README.md)) is run as a
 plain script, never by turning it on in a session where others work:
 `python -I -m unittest discover -s .claude/hooks/tests`, and one command judged with
@@ -111,12 +126,25 @@ both. Its `vm_*` tests (HKLM, System32, `%ProgramData%`, restore points, FAT and
 only in a VM: build the test binary (`cargo test -p mcl-app --lib --no-run`; for Windows 7, its Windows 7 build) and the app
 (the restore point helper), copy both in, set `MCL_VM_APP` to the app's path there, and run
 elevated: `<binary> win32::changes --include-ignored --test-threads=1 --skip
-win32::changes::tests::vm::`, then each `vm_*` test on its own (`--exact --include-ignored
+win32::changes::tests::vm:: --skip win32::changes::tests::apps::vm_`, then each other `vm_*` test on its own (`--exact --include-ignored
 --nocapture`, so each prints its own failure), first with System Restore off and
 `MCL_VM_SR=off`, then with it on, `MCL_VM_SR=on` and the VM's
 `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore\SystemRestorePointCreationFrequency`
 set to 0 (DWORD; in the VM only: Windows allows one restore point a day). Stop Windows Update in
 the VM first (`wuauserv`, `UsoSvc`): it installs and restarts during a run. Revert the VM after.
+
+When the app has `--ask-admin-job <how many> [<made up>]` (debug and `dev` builds), it asks for
+administrator rights through Windows' own prompt and starts a helper that only counts and changes
+nothing. Use it only in a test machine, on its signed-in desktop, never on a PC in use. It writes
+how the helper ended.
+
+Removing Store apps has `vm_*` tests of its own (`crates/app/src/win32/changes/tests/apps.rs`), only in a
+Windows 10 or 11 VM with its network off, never on a PC someone uses. They run as the VM's ordinary
+user on its signed-in desktop, not elevated, each on its own (`--exact --ignored --nocapture`):
+`MCL_VM_APPS` lists the apps to remove by full package name, separated by `;`, and `MCL_VM_DIR` is an
+empty folder of that account. Name each app on purpose, and give `vm_a_kill_in_the_middle` other apps and
+another empty folder. `vm_another_account_notes_nothing` is the exception: it runs afterwards as another
+account of the VM, with `MCL_VM_DIR` the first one's folder.
 
 ## 3. Side by side with the reference (every visible change)
 
@@ -161,15 +189,22 @@ machines in `Verified:`.
 
 Two things to settle before the machine starts, or the run is lost:
 
-- **The C runtime.** An ordinary build imports Microsoft's `VCRUNTIME140.dll`, which a clean Windows
-  doesn't have: the program ends at once with 0xC0000135 (a DLL not found). Build the copy for a
-  test machine with the runtime inside it: `-C target-feature=+crt-static` in `RUSTFLAGS`, for that
-  build only and in a target folder of its own (the Windows 7 build has it already). Then read its
-  imports: `python -I tools/ci/win7_imports.py list <program>` must name no `VCRUNTIME140.dll`.
+- **The C runtime.** An ordinary build imports Microsoft's `VCRUNTIME140.dll`, which a clean
+  Windows doesn't have: the program ends at once with 0xC0000135 (a DLL not found). Build the copy
+  for a test machine with the runtime inside it: `-C target-feature=+crt-static` in `RUSTFLAGS`
+  together with `--target x86_64-pc-windows-msvc`, for that build only and in a target folder of
+  its own (the Windows 7 build has it already). With `--target`, only the program is built that
+  way, not the helpers cargo runs while it builds; the program is then in `<target
+  folder>/x86_64-pc-windows-msvc/debug`. Then read its imports: `python -I
+  tools/ci/win7_imports.py list <program>` must name no `VCRUNTIME140.dll`.
 - **OpenGL.** A machine without a real graphics driver has only OpenGL 1.1, so the app shows a
-  message that says so instead of its window. To see the window, put a software OpenGL beside the
-  program: Mesa's `opengl32.dll` and `libgallium_wgl.dll`, of the program's own architecture. It is
-  test equipment, no part of Mister Cleaner: name it in `Verified:`.
+  message that says so instead of its window. To see the window, give the machine a software
+  OpenGL before the app starts: Mesa's `opengl32.dll` and `libgallium_wgl.dll`, of the program's
+  own architecture, in the machine's system folder. Mesa's `opengl32.dll` takes the place of
+  Windows' own there (as administrator: `takeown /f <file> /a`, `icacls <file> /grant
+  *S-1-5-32-544:F`, rename it, copy Mesa's two files in). Going back to `clean` undoes it. Only
+  in a test machine, never on a PC. It is test equipment, no part of Mister Cleaner: name it in
+  `Verified:`.
 
 ## 5. Say what was and wasn't verified
 

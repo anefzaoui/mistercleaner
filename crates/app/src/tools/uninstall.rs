@@ -2,8 +2,9 @@
 //! programs) and of the account, with the filters Windows' own list uses. Reading only.
 //!
 //! Left out, as Windows leaves them out: entries marked `SystemComponent`, parts of another entry
-//! (`ParentKeyName`), entries with no name, and those that name no way to uninstall them. An update
-//! that has an entry of its own is listed, as Windows lists it. Store apps aren't in these keys.
+//! (`ParentKeyName`), entries with no name, those that name no way to uninstall them, and those of
+//! Windows' installer that it doesn't know (any more). An update that has an entry of its own is
+//! listed, as Windows lists it. Store apps aren't in these keys.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -143,28 +144,49 @@ fn product(key: &str) -> Option<String> {
     Some(out)
 }
 
-/// The icon Windows' installer keeps for a product, as written there: installed for the computer, or
-/// for the account.
+/// Where Windows' installer keeps the products it installed for the computer, and for the account.
+const PRODUCTS: [(Hive, &str); 2] = [
+    (Hive::Machine, r"Software\Classes\Installer\Products"),
+    (Hive::Account, r"Software\Microsoft\Installer\Products"),
+];
+
+/// Where it keeps, for each account, those an administrator had it install for that account.
+const MANAGED: &str = r"Software\Microsoft\Windows\CurrentVersion\Installer\Managed";
+
+/// Whether Windows' installer knows `product`. A place that can't be read doesn't say no.
+fn known(product: &str, pc: &dyn Pc) -> bool {
+    let there = |hive, key: &str| {
+        pc.values(hive, &format!(r"{key}\{product}"))
+            .map_or(true, |v| !v.is_empty())
+    };
+    PRODUCTS.iter().any(|(hive, key)| there(*hive, key))
+        || pc.keys(Hive::Machine, MANAGED).map_or(true, |accounts| {
+            accounts
+                .iter()
+                .any(|a| there(Hive::Machine, &format!(r"{MANAGED}\{a}\Installer\Products")))
+        })
+}
+
+/// The icon Windows' installer keeps for a product, as written there.
 fn products_icon(product: &str, pc: &dyn Pc) -> Option<String> {
-    [
-        (Hive::Machine, r"Software\Classes\Installer\Products"),
-        (Hive::Account, r"Software\Microsoft\Installer\Products"),
-    ]
-    .iter()
-    .find_map(|(hive, key)| {
+    PRODUCTS.iter().find_map(|(hive, key)| {
         let values = Values(pc.values(*hive, &format!(r"{key}\{product}")).ok()?);
         values.text("ProductIcon").map(str::to_string)
     })
 }
 
 /// The program an entry describes, or none when Windows' own list leaves it out.
-fn program(hive: Hive, place: &str, key: &str, v: &Values) -> Option<Program> {
+fn program(hive: Hive, place: &str, key: &str, v: &Values, pc: &dyn Pc) -> Option<Program> {
     if v.number("SystemComponent") == Some(1) || v.text("ParentKeyName").is_some() {
         return None;
     }
     // Windows Installer's own programs are uninstalled by their product code, the key's name.
     let by_code = v.number("WindowsInstaller") == Some(1);
     if v.text("UninstallString").is_none() && !v.too_long("UninstallString") && !by_code {
+        return None;
+    }
+    // One it doesn't know can't be uninstalled by it: what is left of a program that is gone.
+    if by_code && !product(key).is_some_and(|p| known(&p, pc)) {
         return None;
     }
     // A name too long to read still is a program: it goes by its key's.
@@ -224,7 +246,7 @@ pub fn programs(pc: &dyn Pc) -> Listed {
                 refused += 1;
                 continue;
             };
-            let Some(mut p) = program(hive, place, &key, &Values(values)) else {
+            let Some(mut p) = program(hive, place, &key, &Values(values), pc) else {
                 continue;
             };
             let key = key.to_lowercase();
@@ -361,12 +383,9 @@ mod tests {
         pc = with(pc, m, "KB5001234", &[]);
         pc = with(pc, m, "No name", &[("DisplayName", " ")]);
         pc = with(pc, m, "No uninstaller", &[("UninstallString", "")]);
-        pc = with(pc, m, "By its code", &[("UninstallString", "")]);
-        pc = number(pc, "By its code", "WindowsInstaller", 1);
         assert_eq!(
             names(&pc),
             [
-                "By its code",
                 // Windows lists an update that has an entry of its own, and doesn't mark it.
                 "Hotfix",
                 "KB5001234",
@@ -375,6 +394,69 @@ mod tests {
                 "Plain"
             ]
         );
+    }
+
+    /// As Windows' own list was measured on Windows 7, 10 and 11: an entry that says it is of Windows'
+    /// installer (1, no other number) is listed when the installer knows the product, wherever it
+    /// keeps it, with a command or without. Else it is what an uninstalled program left.
+    #[test]
+    fn a_product_windows_installer_doesnt_know_is_left_out() {
+        const CODE: &str = "{12345678-9ABC-DEF0-1234-56789ABCDEF0}";
+        const KEPT: &str = "87654321CBA90FED21436587A9CBED0F";
+        const COMMAND: &str = r"MsiExec.exe /X{12345678-9ABC-DEF0-1234-56789ABCDEF0}";
+        let computers = r"Software\Classes\Installer\Products";
+        let accounts = r"Software\Microsoft\Installer\Products";
+        let managed = r"Software\Microsoft\Windows\CurrentVersion\Installer\Managed";
+        let managed = format!(r"{managed}\S-1-5-21-1\Installer\Products");
+        let of = |hive, key: &str, installer: Option<u32>, command: &str| {
+            let by = [("DisplayName", "Writer"), ("UninstallString", command)];
+            let pc = with(FakePc::new(), hive, key, &by);
+            let path = format!(r"{UNINSTALL}\{key}");
+            match installer {
+                Some(n) => pc.value(hive, &path, "WindowsInstaller", Data::Number(n)),
+                None => pc,
+            }
+        };
+        let listed = |pc: &FakePc| names(pc) == ["Writer"];
+        for hive in [Hive::Machine, Hive::Machine32, Hive::Account] {
+            for command in [COMMAND, "", r"C:\u.exe"] {
+                for key in [CODE, "Writer"] {
+                    let pc = of(hive, key, Some(1), command);
+                    assert!(names(&pc).is_empty(), "unknown: {hive:?} {key} {command}");
+                }
+                let other = format!(r"{computers}\{}", KEPT.replace('8', "9"));
+                let pc = of(hive, CODE, Some(1), command);
+                let pc = pc.text(Hive::Machine, &other, "ProductName", "Other");
+                assert!(
+                    names(&pc).is_empty(),
+                    "another is known: {hive:?} {command}"
+                );
+                for (at, place) in [
+                    (Hive::Machine, computers),
+                    (Hive::Account, accounts),
+                    (Hive::Machine, &managed),
+                ] {
+                    let product = format!(r"{place}\{KEPT}");
+                    let pc = of(hive, CODE, Some(1), command);
+                    let pc = pc.text(at, &product, "ProductName", "Writer");
+                    assert!(listed(&pc), "known in {place}: {hive:?} {command}");
+                }
+                // What can't be read doesn't say that the product is gone.
+                let pc = of(hive, CODE, Some(1), command);
+                let pc = pc.refuse(Hive::Account, &format!(r"{accounts}\{KEPT}"));
+                assert!(listed(&pc), "can't be read: {hive:?} {command}");
+            }
+            for installer in [None, Some(0), Some(2)] {
+                for (key, command) in [
+                    (CODE, COMMAND),
+                    (CODE, r"C:\u.exe"),
+                    ("Writer", r"C:\u.exe"),
+                ] {
+                    let pc = of(hive, key, installer, command);
+                    assert!(listed(&pc), "{installer:?}: {hive:?} {key} {command}");
+                }
+            }
+        }
     }
 
     #[test]

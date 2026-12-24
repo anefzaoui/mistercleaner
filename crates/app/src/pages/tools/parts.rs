@@ -1,9 +1,8 @@
 //! What Tools' list pages share: when a list is read, the strip and the frame around the page, the
 //! buttons that are off, a line of text. Measured on the reference's Tools pages.
 
-use egui::{Id, Key, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
+use egui::{Color32, Id, Key, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
 
-use crate::list;
 use crate::metrics::Place;
 use crate::pages::custom::px;
 use crate::pages::table::{px_rect, wrap};
@@ -84,35 +83,6 @@ pub fn label(ui: &mut Ui, id: Id, at: egui::Pos2, s: &str, style: Style) {
         .widget_info(|| WidgetInfo::labeled(accesskit::Role::Label, true, s));
 }
 
-/// The button `name` beside the list, at its `y`; whether it was pressed. `off`: why it can't be.
-pub fn button(ui: &Ui, r: Rect, name: &str, y: f32, off: Option<&str>) -> bool {
-    let c = theme::get();
-    let p = Place::new(r);
-    let r = Rect::from_min_size(pos2(p.right(879.0), p.y(y)), vec2(119.0, 33.0));
-    let sense = if off.is_some() {
-        Sense::hover()
-    } else {
-        Sense::click()
-    };
-    let resp = ui.interact(r, Id::unique(("tools-button", name)), sense);
-    resp.widget_info(|| WidgetInfo::labeled(accesskit::Role::Button, off.is_none(), name));
-    if let Some(why) = off {
-        ui.ctx()
-            .accesskit_node_builder(resp.id, |b| b.set_description(why));
-    }
-    let (ink, bg) = match (off.is_some(), resp.hovered()) {
-        (true, _) => (c.action_off_text, c.action_off_bg),
-        (false, false) => (c.action_text, c.action),
-        (false, true) => (c.action_text, c.action_hover),
-    };
-    px_rect(ui, r, bg);
-    text::draw_centered(ui, r.center().x, r.top() + 10.0, name, UI_BOLD, ink, bg);
-    if resp.has_focus() && list::keyboard_in_use(ui.ctx()) {
-        list::focus_mark(ui, r.shrink(3.0), ink);
-    }
-    off.is_none() && resp.clicked()
-}
-
 /// The buttons beside the list, all off, at their `y`; screen readers are told they are, and `why`.
 pub fn off(ui: &mut Ui, r: Rect, buttons: &[(&str, f32)], why: &str) {
     let c = theme::get();
@@ -133,35 +103,71 @@ pub fn off(ui: &mut Ui, r: Rect, buttons: &[(&str, f32)], why: &str) {
     }
 }
 
-/// How far a line of [`aside`] is from the next.
-const ASIDE_LINE: f32 = 14.0;
+/// The button `name` beside the list at `y`; true when it was pressed. `off`: why it can't be.
+pub fn button(ui: &mut Ui, r: Rect, name: &str, y: f32, off: Option<&str>) -> bool {
+    let c = theme::get();
+    let p = Place::new(r);
+    let r = Rect::from_min_size(pos2(p.right(879.0), p.y(y)), vec2(119.0, 33.0));
+    // One id whether it is on or off, so that the keys stay on it. Off, it takes no click.
+    let id = Id::unique(("tools-button", name));
+    let sense = match off {
+        Some(_) => Sense::focusable_noninteractive(),
+        None => Sense::click(),
+    };
+    let resp = ui.interact(r, id, sense);
+    let (ink, bg) = match off {
+        Some(_) => (c.action_off_text, c.action_off_bg),
+        None if resp.hovered() => (c.action_text, c.action_hover),
+        None => (c.action_text, c.action),
+    };
+    px_rect(ui, r, bg);
+    text::draw_centered(ui, r.center().x, r.top() + 10.0, name, UI_BOLD, ink, bg);
+    if resp.has_focus() {
+        crate::list::focus_mark(ui, r.shrink(3.0), ink);
+    }
+    resp.widget_info(|| WidgetInfo::labeled(accesskit::Role::Button, off.is_none(), name));
+    if let Some(why) = off {
+        ui.ctx()
+            .accesskit_node_builder(id, |b| b.set_description(why));
+    }
+    resp.clicked() && off.is_none()
+}
+
+/// `words` as [`aside`], said by a screen reader when they change.
+pub fn told(ui: &mut Ui, id: Id, r: Rect, y: f32, words: &str) {
+    live(ui, id, r, y, words, theme::get().panel_dim);
+}
+
+/// [`told`] for what just happened: in the ink of the list. Where it ends.
+pub fn news(ui: &Ui, id: Id, r: Rect, y: f32, words: &str) -> f32 {
+    live(ui, id, r, y, words, theme::get().panel_text)
+}
+
+fn live(ui: &Ui, id: Id, r: Rect, y: f32, words: &str, ink: Color32) -> f32 {
+    let end = column(ui, r, y, words, ink);
+    let p = Place::new(r);
+    let at = Rect::from_min_size(pos2(p.right(880.0), p.y(y)), vec2(117.0, end - y));
+    ui.interact(at, id, Sense::hover())
+        .widget_info(|| WidgetInfo::labeled(accesskit::Role::Label, true, words));
+    ui.ctx()
+        .accesskit_node_builder(id, |b| b.set_live(accesskit::Live::Polite));
+    end
+}
 
 /// `words` in the column of the buttons, from `y` down.
 pub fn aside(ui: &Ui, r: Rect, y: f32, words: &str) {
     column(ui, r, y, words, theme::get().panel_dim);
 }
 
-/// Where [`aside`]'s words end.
-fn column(ui: &Ui, r: Rect, y: f32, words: &str, ink: egui::Color32) -> f32 {
+/// Where the words end.
+fn column(ui: &Ui, r: Rect, y: f32, words: &str, ink: Color32) -> f32 {
+    /// How far a line is from the next.
+    const LINE: f32 = 14.0;
     let p = Place::new(r);
     let lines = wrap(ui, words, 117.0);
     for (i, line) in lines.iter().enumerate() {
-        let at = pos2(p.right(880.0), p.y(y + ASIDE_LINE * i as f32));
+        let at = pos2(p.right(880.0), p.y(y + LINE * i as f32));
         text::draw(ui, at, line, UI, ink, theme::get().page_bg);
     }
-    y + ASIDE_LINE * lines.len() as f32
-}
-
-/// [`aside`] for what just happened: in the ink of the list, and said by a screen reader as it
-/// changes. Where it ends.
-pub fn news(ui: &Ui, r: Rect, y: f32, words: &str) -> f32 {
-    let end = column(ui, r, y, words, theme::get().panel_text);
-    let p = Place::new(r);
-    let place = Rect::from_min_size(pos2(p.right(880.0), p.y(y)), vec2(117.0, end - y));
-    let id = Id::unique("tools-news");
-    ui.interact(place, id, Sense::hover())
-        .widget_info(|| WidgetInfo::labeled(accesskit::Role::Label, true, words));
-    ui.ctx()
-        .accesskit_node_builder(id, |b| b.set_live(accesskit::Live::Polite));
-    end
+    y + LINE * lines.len() as f32
 }

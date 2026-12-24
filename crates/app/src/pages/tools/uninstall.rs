@@ -496,9 +496,10 @@ pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
         ui.ctx().request_repaint();
     }
     let mut store = 370.0f32;
+    let id = Id::unique("tools-news");
     match (open, st.asking.says()) {
         // What just happened may take more lines.
-        (true, Some(says)) => store = store.max(parts::news(ui, r, 314.0, &says) + 14.0),
+        (true, Some(says)) => store = store.max(parts::news(ui, id, r, 314.0, &says) + 14.0),
         (true, None) => parts::aside(ui, r, 314.0, OTHERS_OFF),
         (false, _) => parts::aside(ui, r, 314.0, OFF),
     }

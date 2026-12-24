@@ -20,7 +20,8 @@ Programs with an uninstaller of their own, from Windows' uninstall keys: the com
 for 32-bit programs on 64-bit Windows, and the account's. Left out, as Windows' own list does:
 
 - system components, and parts of another program;
-- entries without a name, or without a way to uninstall.
+- entries without a name, or without a way to uninstall;
+- entries of Windows' installer whose product it doesn't know: what an uninstalled program left behind.
 
 An update that has an entry of its own is listed like a program: Windows' own list does the same, and
 marks it in no column.
@@ -133,8 +134,10 @@ needed): others use the numbers as they like.
 
 - An entry that is in both of the computer's views with the same uninstaller is one row; Windows' own
   list shows it twice.
-- A name too long to be one (Windows' own list shows even 40,000 characters) isn't read: the row goes
-  by its key.
+- A name too long to be one isn't read: the row goes by its key. Windows' own list shows the first 259
+  characters of any longer name.
+- A product of Windows' installer goes by the name in its entry. Windows' own list shows the installer's
+  own name for it, and one row for a product whose entry stands for the computer and for the account too.
 - Not yet: an entry whose name is only a text inside a program file (`DisplayName_Localized`). Windows
   writes a few of its own parts so, such as Remote Desktop Connection.
 - Dates are written as everywhere in the app: `2026-12-18`.

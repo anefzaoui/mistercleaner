@@ -6,6 +6,9 @@
 //! Its buttons don't have the keys at first, so Enter can't do what nobody read about: the keys
 //! start where the words say ([`Words::start`]), else on the box itself, which a screen reader
 //! reads out whole. When it closes, what had them before has them again.
+//!
+//! For half a second after it opens, or after what it asks has changed, no click presses anything in
+//! it: the second click of a double-click would answer a question that nobody has read.
 
 use egui::accesskit::Role;
 use egui::{Id, Key, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
@@ -39,6 +42,9 @@ const HEADING: Style = Style {
     bold: true,
     underline: false,
 };
+
+/// How long no click presses anything in it, in seconds.
+const UNREAD: f64 = 0.5;
 
 /// What the box asks.
 pub struct Dialog<'a> {
@@ -182,13 +188,14 @@ pub fn show(ui: &Ui, d: &Dialog, scroll: &mut f32, words: &mut dyn Words) -> Opt
         }
         opening
     });
+    let unread = unread(&ctx, d, opening);
     let layer = area.layer();
     let shown = area.show(&ctx, |ui| {
         ui.set_clip_rect(full);
         ui.allocate_rect(full, Sense::CLICK | Sense::DRAG);
         ui.painter()
             .rect_filled(full, 0.0, egui::Color32::from_black_alpha(120));
-        body(ui, full, d, scroll, words, opening)
+        body(ui, full, d, scroll, words, (opening, unread))
     });
     if shown.inner.is_none() {
         // Tab stays inside, from the next pass on; not after it closes, as the page couldn't take
@@ -200,13 +207,42 @@ pub fn show(ui: &Ui, d: &Dialog, scroll: &mut f32, words: &mut dyn Words) -> Opt
     shown.inner
 }
 
+/// Whether nobody can have read yet what the box asks: it, its button or whether that can be pressed is
+/// new. It lasts until a mouse button that was held meanwhile is up: that press was meant for what
+/// was there before. One that goes down only now is meant for what is there.
+fn unread(ctx: &egui::Context, d: &Dialog, opening: bool) -> bool {
+    let (now, held) = ctx.input(|i| {
+        let p = &i.pointer;
+        let before = p.any_down() && !p.any_pressed();
+        (i.time, before || p.any_released())
+    });
+    let id = d.id.with("read");
+    let asks = Id::unique((d.title, d.button, d.on));
+    let (since, read) = ctx.data_mut(|m| {
+        let last = m.get_temp::<(Id, f64, bool)>(id);
+        let same = last.filter(|(asked, ..)| !opening && *asked == asks);
+        let (since, read) = match same {
+            Some((_, since, read)) => (since, read || (now >= since + UNREAD && !held)),
+            None => (now, false),
+        };
+        m.insert_temp(id, (asks, since, read));
+        (since, read)
+    });
+    if !read {
+        // Without it the last frame would stay, which takes no click.
+        let left = (since + UNREAD - now).max(0.02);
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+    }
+    !read
+}
+
 fn body(
     ui: &mut Ui,
     full: Rect,
     d: &Dialog,
     scroll: &mut f32,
     words: &mut dyn Words,
-    opening: bool,
+    (opening, unread): (bool, bool),
 ) -> Option<Pressed> {
     let t = theme::get();
     let bg = t.content_bg;
@@ -310,14 +346,21 @@ fn body(
             vec2(button_w, BUTTON.1),
         )
     };
-    if press(ui, place(0.0), d.id.with("do"), d.button, true, d.on) {
+    let go = press(ui, place(0.0), d.id.with("do"), d.button, true, d.on);
+    let cancel = press(ui, place(1.0), d.id.with("cancel"), "Cancel", false, true);
+    let cross = close(ui, strip, d.id.with("close"));
+    // The keys and a screen reader press what they are on, which is said first; a click only what is
+    // under it.
+    let clicks = !(unread && ctx.input(|i| i.pointer.any_released()));
+    if go && clicks {
         pressed = Some(Pressed::Do);
     }
-    if press(ui, place(1.0), d.id.with("cancel"), "Cancel", false, true)
-        || close(ui, strip, d.id.with("close"))
-        || ctx.input(|i| i.key_pressed(Key::Escape))
-    {
+    if (clicks && (cancel || cross)) || ctx.input(|i| i.key_pressed(Key::Escape)) {
         pressed = Some(Pressed::Cancel);
+    }
+    if unread {
+        // Over everything in the box: what is under it takes no click either.
+        ui.interact(r, d.id.with("unread"), Sense::CLICK);
     }
     // The keys are in the box from its first frame on, and never nowhere.
     if opening || ctx.memory(|m| m.focused()).is_none() {
@@ -409,6 +452,94 @@ mod tests {
         });
         out.textures_delta.clear();
         pressed
+    }
+
+    /// No click answers a question that nobody can have read: not the second one of a double-click, at
+    /// any of its buttons, nor one that was held while the question changed. The keys do, as they are
+    /// on nothing at first; and half a second later every click does.
+    #[test]
+    fn a_click_right_after_it_opens_presses_nothing() {
+        let id = Id::unique("a-test's-box");
+        let words = ["It no longer starts with Windows.".to_string()];
+        let step = |ctx: &Context, title: &str, time: f64, click: Option<(Pos2, bool)>| {
+            let events = click.map(|(pos, pressed)| {
+                [
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ]
+            });
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1008.0, 751.0))),
+                time: Some(time),
+                events: events.into_iter().flatten().collect(),
+                ..Default::default()
+            };
+            let d = Dialog {
+                id,
+                title,
+                description: "",
+                button: "Turn off",
+                on: true,
+            };
+            let mut pressed = None;
+            let mut out = ctx.run_ui(input, |ui| {
+                pressed = show(ui, &d, &mut 0.0, &mut Plain(&words));
+            });
+            out.textures_delta.clear();
+            pressed
+        };
+        let one = "Turn off Example?";
+        let place = |ctx: &Context, part: &str| {
+            let part = ctx.read_response(id.with(part));
+            part.expect("in the box").rect.center()
+        };
+        for (part, does) in [
+            ("do", Pressed::Do),
+            ("cancel", Pressed::Cancel),
+            ("close", Pressed::Cancel),
+        ] {
+            let ctx = Context::default();
+            for t in [1.0, 1.01, 1.02] {
+                step(&ctx, one, t, None);
+            }
+            let at = place(&ctx, part);
+            let click = |title, from: f64, to: f64| {
+                step(&ctx, title, from, Some((at, true))).or(step(
+                    &ctx,
+                    title,
+                    to,
+                    Some((at, false)),
+                ))
+            };
+            assert_eq!(click(one, 1.1, 1.15), None, "{part}: at once");
+            assert_eq!(click(one, 1.4, 1.7), None, "{part}: held past its time");
+            // The frame the box asks for itself, without which the buttons stay covered.
+            step(&ctx, one, 1.75, None);
+            assert_eq!(click(one, 2.0, 2.05), Some(does), "{part}: later");
+            // It asks something else now.
+            let two = "Turn off Another?";
+            step(&ctx, two, 3.0, None);
+            assert_eq!(
+                step(&ctx, two, 3.1, Some((at, true))).or(step(&ctx, two, 3.2, Some((at, false)))),
+                None,
+                "{part}: changed"
+            );
+            // Pressed on the old question, let go on the new one.
+            step(&ctx, two, 4.0, None);
+            step(&ctx, two, 4.1, Some((at, true)));
+            step(&ctx, one, 4.2, None);
+            step(&ctx, one, 4.9, None);
+            assert_eq!(
+                step(&ctx, one, 5.0, Some((at, false))),
+                None,
+                "{part}: held"
+            );
+        }
     }
 
     /// Plain words: Enter does nothing until Tab has reached the button; Escape cancels.

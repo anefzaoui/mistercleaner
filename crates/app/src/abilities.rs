@@ -12,10 +12,17 @@
 /// Custom Clean's Run Cleaner.
 pub const CLEAN: bool = false;
 
+/// Not an act, but how far [`CLEAN`] may go: whether files that belong together (a browser's database
+/// with its `-wal`, `-shm` and `-journal`, a LevelDB folder) are proven to go whole and to come back
+/// whole: when one of them is in use, after a crash, and at an undo. While it is `false` every plan
+/// leaves such a set whole (`cleaning/plan.rs`). Set it in the change that has the proof.
+pub const SETS_PROVEN: bool = false;
+
 /// Registry's "Fix selected Issues...".
 pub const FIX_REGISTRY: bool = false;
 
-/// Tools > Startup: Enable, Disable and Delete.
+/// Tools > Startup: Enable and Disable. `own_changes/door.rs` asks it each time; a build for tests
+/// also does them in a test machine. (Delete isn't there yet, and stays off.)
 pub const SWITCH_STARTUP: bool = false;
 
 /// Tools > Uninstall: starting a program's own uninstaller.
@@ -84,7 +91,7 @@ mod tests {
     }
 
     /// The real pages: the button for an act that isn't there yet takes no click. (Startup's own
-    /// test, `the_buttons_do_nothing`, clicks on its three.)
+    /// test is `a_closed_page_says_why_and_does_nothing`.)
     #[test]
     fn the_button_of_an_act_that_isnt_there_takes_no_click() {
         let below = pos2(0.0, 600.0);
