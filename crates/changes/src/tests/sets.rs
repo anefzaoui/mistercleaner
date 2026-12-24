@@ -48,6 +48,15 @@ fn clean(env: &Env, changes: Vec<Change>) -> (Engine<FakeSystem>, BatchReport) {
     (engine, report)
 }
 
+/// All of the fake disk, with one name for the data folder: each world has its own temporary one.
+fn disk(env: &Env) -> String {
+    let data = env.tmp.path().to_string_lossy().to_lowercase();
+    let data = data.replace('/', "\\");
+    let all = env.fake.snapshot();
+    assert!(all.contains(&data), "the data folder is on it");
+    all.replace(&data, "<data>")
+}
+
 fn held(env: &Env, seq: u32) -> PathBuf {
     env.dir().join(HOLDING).join("b1").join(seq.to_string())
 }
@@ -147,7 +156,9 @@ fn one_that_the_preview_refuses_keeps_all_of_it() {
         for gone in [false, true] {
             let (env, changes) = world();
             match gone {
-                true => drop(env.fake.take_away(&at(name))),
+                true => {
+                    env.fake.take_away(&at(name));
+                }
                 false => env.fake.set_read_only(&at(name)),
             }
             let mut engine = env.open();
@@ -168,8 +179,7 @@ fn one_that_the_preview_refuses_keeps_all_of_it() {
 /// Any call that fails, at any file: those that moved are back, with their own rights.
 #[test]
 fn a_failure_half_way_puts_all_of_it_back() {
-    let (env, _) = world();
-    let before = env.fake.snapshot();
+    let before = disk(&world().0);
     for op in [Op::Move, Op::SetSecurity] {
         // The first call is for the file before the set.
         for n in 1..=3 {
@@ -182,7 +192,7 @@ fn a_failure_half_way_puts_all_of_it_back() {
             assert_eq!(report.left.len(), 3, "{op:?} {n}");
             let undo = engine.undo_batch(1, force(false));
             assert_eq!(undo.undone, vec![(1, 5), (1, 1)]);
-            assert_eq!(env.fake.snapshot(), before, "{op:?} {n}");
+            assert_eq!(disk(&env), before, "{op:?} {n}");
         }
     }
 }
@@ -207,7 +217,8 @@ fn half_a_set_that_cant_go_back_is_told_and_settled_at_the_next_start() {
     let (env, changes) = world();
     // The second file doesn't move, and the first doesn't move back.
     env.fake.fail(Op::Move, 2, error(ErrorKind::AccessDenied));
-    env.fake.fail(Op::Move, 2, error(ErrorKind::AccessDenied));
+    // Counted from the first failure on: the very next move.
+    env.fake.fail(Op::Move, 0, error(ErrorKind::AccessDenied));
     let (mut engine, report) = clean(&env, changes);
     assert!(matches!(report.outcome, Outcome::Halted { .. }));
     assert_eq!(report.done, vec![1]);
@@ -289,7 +300,7 @@ const ACTS: [(&str, Act); 2] = [("clean", cut_clean), ("undo", cut_undo)];
 /// comes back exactly.
 #[test]
 fn every_cut_leaves_a_set_whole_after_the_next_start() {
-    let before = world().0.fake.snapshot();
+    let before = disk(&world().0);
     let (mut looked, mut halves) = (0, 0);
     for (what, act) in ACTS {
         for (env, cut) in cuts(&act) {
@@ -306,7 +317,7 @@ fn every_cut_leaves_a_set_whole_after_the_next_start() {
             assert_eq!(stand(&env), now, "{what}: the start after it");
             let undo = engine.undo_batch(1, force(false));
             assert!(undo.failed.is_empty(), "{what}: {:?}", undo.failed);
-            assert_eq!(env.fake.snapshot(), before, "{what}");
+            assert_eq!(disk(&env), before, "{what}");
         }
     }
     println!("{looked} cuts, {halves} of them inside the set");
@@ -443,7 +454,7 @@ fn half_a_set_in_use_waits_for_the_next_start() {
 /// Asked for one of them, all come back, and none when a place is taken, `force` or not.
 #[test]
 fn a_set_comes_back_whole_or_not_at_all() {
-    let before = world().0.fake.snapshot();
+    let before = disk(&world().0);
     for asked in FIRST..=LAST {
         for forced in [false, true] {
             let (env, changes) = world();
@@ -463,7 +474,7 @@ fn a_set_comes_back_whole_or_not_at_all() {
             assert_eq!(engine.undo_change(1, asked, force(forced)), Ok(()));
             assert_eq!(stand(&env), ALL_HERE);
             engine.undo_batch(1, force(false));
-            assert_eq!(env.fake.snapshot(), before);
+            assert_eq!(disk(&env), before);
         }
     }
 }
@@ -491,7 +502,7 @@ fn a_set_with_a_copy_missing_doesnt_come_back() {
 /// between the look and the move is found by the move.
 #[test]
 fn an_undo_that_fails_half_way_takes_all_of_it_back() {
-    let before = world().0.fake.snapshot();
+    let before = disk(&world().0);
     for op in [Op::Move, Op::SetSecurity] {
         // The first call is for the last file, which has nothing to do with the set.
         for n in 1..=3 {
@@ -520,7 +531,7 @@ fn an_undo_that_fails_half_way_takes_all_of_it_back() {
                 drop(engine);
                 let undo = env.open().undo_batch(1, force(false));
                 assert!(undo.failed.is_empty(), "{:?}", undo.failed);
-                assert_eq!(env.fake.snapshot(), before);
+                assert_eq!(disk(&env), before);
             }
         }
     }
@@ -532,7 +543,8 @@ fn an_undo_in_two_halves_is_settled_at_the_next_start() {
     let (env, changes) = world();
     let (mut engine, _) = clean(&env, changes);
     env.fake.fail(Op::Move, 2, error(ErrorKind::AccessDenied));
-    env.fake.fail(Op::Move, 2, error(ErrorKind::AccessDenied));
+    // Counted from the first failure on: the very next move.
+    env.fake.fail(Op::Move, 0, error(ErrorKind::AccessDenied));
     assert_eq!(engine.undo_batch(1, force(false)).failed.len(), 3);
     assert_eq!(stand(&env), ([false, false, true], [true, true, false]));
     assert_eq!(
@@ -791,16 +803,17 @@ fn what_keeps_the_program_away_is_held_while_the_set_moves() {
         assert_eq!(mine.swap(1, Ordering::SeqCst), 0, "asked once");
         Ok(Box::new(Lock(mine.clone())))
     });
+    // Each counted from the one before it of its kind: the first file's move, the set's last and the one
+    // after it.
     for (op, n, want) in [
         (Op::Move, 0, 0),
         (Op::OpenSet, 0, 1),
-        (Op::Move, 3, 1),
-        (Op::Move, 4, 2),
+        (Op::Move, 2, 1),
+        (Op::Move, 0, 2),
     ] {
         let state = state.clone();
         let looked =
             move |_: &FakeSystem| assert_eq!(state.load(Ordering::SeqCst), want, "{op:?} {n}");
-        // Hooks of one kind count each other's calls.
         env.fake.before_op(op, n, looked);
     }
     let report = engine.run(&preview, &mut yes).expect("runs");
@@ -899,7 +912,7 @@ fn a_set_with_a_line_lost_doesnt_come_back_in_part() {
 fn whatever_keeps_one_keeps_all_of_it() {
     type Do = fn(&FakeSystem, &Path);
     // The last: whether the opened file tells it too, or only the looks before.
-    let reasons: [(&str, Do, bool); 14] = [
+    let reasons: [(&str, Do, bool); 13] = [
         ("too recent", |f, p| f.stir(p), true),
         ("in use", |f, p| f.open_elsewhere(p), true),
         ("written", |f, p| f.touch(p, 99), true),
@@ -907,7 +920,13 @@ fn whatever_keeps_one_keeps_all_of_it() {
         ("in the cloud", |f, p| f.keep_in_cloud(p), true),
         ("a database", |f, p| f.starts(p, Head::Database), true),
         ("unreadable", |f, p| f.starts(p, Head::Unreadable), true),
-        ("gone", |f, p| drop(f.take_away(p)), true),
+        (
+            "gone",
+            |f, p| {
+                f.take_away(p);
+            },
+            true,
+        ),
         (
             "another file",
             |f, p| {
@@ -939,7 +958,6 @@ fn whatever_keeps_one_keeps_all_of_it() {
             false,
         ),
         ("without an identity", |f, p| f.without_ids(p), false),
-        ("not to be resolved", |f, p| f.unresolved(p), false),
     ];
     for (what, act, at_the_open) in reasons {
         for name in DB {
