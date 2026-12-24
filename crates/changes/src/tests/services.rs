@@ -7,7 +7,8 @@ use crate::fake::Op;
 use crate::journal::Found;
 use crate::system::ErrorKind;
 use crate::{
-    Action, BatchKind, Left, Outcome, Refusal, StartType, Status, Stays, UndoError, UndoOptions,
+    Action, BatchKind, Left, Outcome, Refusal, StartType, Status, Stays, Undo, UndoError,
+    UndoOptions,
 };
 
 const TASK: &str = r"\Paper Boat\Update";
@@ -272,10 +273,116 @@ fn a_start_type_set_in_part_is_put_back_whole() {
         }
         assert_eq!(env.fake.service("Boat"), Some(StartType::Automatic));
         let (mut engine, recovery) = env.reopen();
-        assert_eq!(recovery.found, vec![(1, 1, Found::Partial)], "{old}");
+        assert_eq!(recovery.found, vec![(1, 1, Found::HalfSet)], "{old}");
+        // Known from the journal too, at a later start.
+        drop(engine);
+        engine = env.open();
         undo(&mut engine, false).expect("undone");
         assert_eq!(env.fake.snapshot(), before, "{old}");
     }
+}
+
+/// Only a cut leaves a start type half set. After a flush that failed, "Automatic" and "Automatic
+/// (Delayed)" are the person's own choice, whichever of the two the change had to do with.
+#[test]
+fn a_start_type_picked_after_a_failure_is_asked_about() {
+    use StartType::{Automatic, AutomaticDelayed, Disabled, Manual};
+    for (old, new, theirs) in [
+        (Automatic, Disabled, AutomaticDelayed),
+        (AutomaticDelayed, Disabled, Automatic),
+        (Manual, AutomaticDelayed, Automatic),
+        (Manual, Automatic, AutomaticDelayed),
+    ] {
+        for at_the_start in [false, true] {
+            let env = Env::new();
+            env.fake.put_service("Boat", old);
+            let mut engine = env.open();
+            if at_the_start {
+                env.fake.crash_before(Op::FlushService);
+                dying(engine, |e| {
+                    run(e, vec![start(new)]);
+                });
+                env.fake.fail(Op::FlushService, 0, no());
+                engine = env.reopen().0;
+            } else {
+                env.fake.fail(Op::FlushService, 0, no());
+                assert_eq!(run(&mut engine, vec![start(new)]).done, vec![]);
+            }
+            assert_eq!(status(&engine), Status::Failed { partial: true });
+            env.fake.alter_service("Boat", |s| s.start = theirs);
+            let e = undo(&mut engine, false).expect_err("asks");
+            assert!(matches!(e, UndoError::Drifted(_)), "{old} to {new}: {e}");
+            assert_eq!(env.fake.service("Boat"), Some(theirs));
+            undo(&mut engine, true).expect("undone");
+            assert_eq!(env.fake.service("Boat"), Some(old));
+        }
+    }
+}
+
+/// Windows may still do what it hasn't answered: that isn't "nothing was changed".
+#[test]
+fn an_act_without_an_answer_isnt_called_undone() {
+    for (change, act) in [
+        (delete(), Op::DeleteTask),
+        (enabled(false), Op::SetTask),
+        (service_run(false), Op::RunService),
+    ] {
+        let env = world();
+        env.fake
+            .fail(act, 0, SysError::new(ErrorKind::NoAnswer, "no answer"));
+        let mut engine = env.open();
+        let report = run(&mut engine, vec![change.clone()]);
+        assert!(matches!(report.outcome, Outcome::Halted { at: 1, .. }));
+        assert_eq!(status(&engine), Status::Failed { partial: true });
+        // It did it after all.
+        match change {
+            Change::DeleteTask { .. } => env.fake.take_task(TASK),
+            Change::Task { .. } => env.fake.put_task(TASK, false),
+            _ => env.fake.alter_service("Boat", |s| s.running = false),
+        }
+        undo(&mut engine, false).expect("undone");
+        assert_eq!(env.fake.task(TASK), Some(true), "{change:?}");
+        assert_eq!(env.fake.runs("Boat"), Some(true), "{change:?}");
+    }
+}
+
+/// Without these no undo can get its rights, or nobody can sign in to ask for one.
+#[test]
+fn what_an_undo_and_a_sign_in_need_is_never_changed() {
+    let env = world();
+    let engine = env.open();
+    for service in [
+        "Appinfo",
+        "EventSystem",
+        "KeyIso",
+        "Netlogon",
+        "NgcCtnrSvc",
+        "NgcSvc",
+        "SCardSvr",
+        "SENS",
+        "StateRepository",
+        "TextInputManagementService",
+        "UserManager",
+    ] {
+        env.fake.put_service(service, StartType::Manual);
+        let off = Change::ServiceStart {
+            service: service.to_owned(),
+            start: StartType::Disabled,
+        };
+        let refused = Action::Refused(Refusal::Protected);
+        assert_eq!(action(&engine, off), refused, "{service}");
+    }
+}
+
+/// Windows starts what a service needs with it, and the undo stops only the one it started.
+#[test]
+fn a_start_isnt_said_to_be_undone_exactly() {
+    let env = world();
+    let engine = env.open();
+    let undo = |change| engine.preview("Test", vec![change]).items()[0].undo.clone();
+    assert_eq!(undo(service_run(false)), Undo::Exact);
+    env.fake.alter_service("Boat", |s| s.running = false);
+    assert_eq!(undo(service_run(true)), Undo::OnlyItself);
 }
 
 /// What another program set since is left until the person says that it may go.
