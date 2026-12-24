@@ -357,8 +357,13 @@ after their intents are on the disk, so it is one more reason among those that l
 can't be made (`Refusal::ItsSet`), so that a page doesn't count them. When one was changed, replaced or
 refused since, before the intents or right before the first is made, all stay and the caller isn't asked.
 The same when the first one can't be moved, because a program has it open for one, and nothing of it was
-moved. The journal names the change the others stay for. One that is so already, or that wasn't there at the
-preview, keeps nobody. **The limit:** whether a file is in use shows only as it is moved, and a file can be
+moved. The journal names the change the others stay for, and they have a word of their own (`Left::ItsSet`):
+a page doesn't say "in use" of a file that nobody has open. An engine from before that word can't read a
+line with it: to it the journal is damaged, so it doesn't open and changes nothing, and the line is never
+passed over. One that is so already, or that wasn't there at the
+preview, keeps nobody. The copy of a key
+that was saved for such a set is deleted before the journal says that the key stays; one that couldn't be
+deleted is no sign of a lost line. **The limit:** whether a file is in use shows only as it is moved, and a file can be
 written to after the first one moved. A later file of the set then stays alone and the set ends half made: the
 journal and the report name the one that stayed, and an undo brings the others back.
 
