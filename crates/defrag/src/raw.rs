@@ -80,10 +80,7 @@ pub fn extents(buf: &[u8], clusters: u64) -> Result<Vec<Extent>, Odd> {
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
         let next = count(body, i * 16)?;
-        let len = next
-            .checked_sub(vcn)
-            .filter(|l| *l > 0)
-            .ok_or(Odd::Order)?;
+        let len = next.checked_sub(vcn).filter(|l| *l > 0).ok_or(Odd::Order)?;
         let lcn = match number(body, i * 16 + 8)? {
             -1 => None,
             l => {

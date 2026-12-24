@@ -36,7 +36,10 @@ pub fn refused(drive: &Drive) -> Option<No> {
         return Some(No::NotWritable);
     }
     let known = ["NTFS", "FAT32", "FAT"];
-    if !known.iter().any(|f| drive.file_system.eq_ignore_ascii_case(f)) {
+    if !known
+        .iter()
+        .any(|f| drive.file_system.eq_ignore_ascii_case(f))
+    {
         return Some(No::FileSystem);
     }
     match (drive.dirty, drive.encrypting) {

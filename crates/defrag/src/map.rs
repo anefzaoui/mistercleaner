@@ -57,7 +57,9 @@ pub fn cell_at(at: u64, n: usize, clusters: u64) -> usize {
     if clusters == 0 {
         return 0;
     }
-    ((u128::from(at) + 1) * n as u128).saturating_sub(1).div_euclid(u128::from(clusters)) as usize
+    ((u128::from(at) + 1) * n as u128)
+        .saturating_sub(1)
+        .div_euclid(u128::from(clusters)) as usize
 }
 
 /// The drive in `most` blocks, or in one for each cluster when it has fewer.

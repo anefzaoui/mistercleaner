@@ -533,12 +533,27 @@ fn a_bar_stands_before_its_text() {
             })
             .sum();
         let drawn = text::take_drawn();
-        let x = drawn.iter().find(|s| s.text == "a longer text here").unwrap().pos.x;
+        let x = drawn
+            .iter()
+            .find(|s| s.text == "a longer text here")
+            .unwrap()
+            .pos
+            .x;
         (x, st.widths.unwrap().1[1], red)
     };
     let (x, width, red) = run(None);
     assert_eq!(red, 0.0);
-    for (full, long) in [(0.0, 0.0), (0.001, 1.0), (0.5, 28.0), (1.0, 56.0), (7.0, 56.0)] {
-        assert_eq!(run(Some(full)), (x + SHARE_ROOM, width + SHARE_ROOM, long), "{full}");
+    for (full, long) in [
+        (0.0, 0.0),
+        (0.001, 1.0),
+        (0.5, 28.0),
+        (1.0, 56.0),
+        (7.0, 56.0),
+    ] {
+        assert_eq!(
+            run(Some(full)),
+            (x + SHARE_ROOM, width + SHARE_ROOM, long),
+            "{full}"
+        );
     }
 }

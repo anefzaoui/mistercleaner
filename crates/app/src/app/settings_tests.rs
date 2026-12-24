@@ -440,7 +440,10 @@ fn a_start_on_the_saved_section_asks_no_drive() {
         let store = Store::open_timed(dir.path(), NEVER);
         let mut w = Window::with(store, NOTHING, false, Some(reader));
         w.frame(vec![]);
-        if ["sysinfo", "debloat", "defrag"].iter().any(|s| id.starts_with(s)) {
+        if ["sysinfo", "debloat", "defrag"]
+            .iter()
+            .any(|s| id.starts_with(s))
+        {
             assert_eq!(w.app.section_id(), "health", "{id}");
         } else {
             assert!(w.app.section_id().starts_with(id.as_str()), "{id}");

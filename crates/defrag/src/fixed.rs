@@ -21,7 +21,8 @@ pub enum Still {
 /// NTFS' own files in the drive's first folder. `$Recycle.Bin` and Windows' setup folders also start
 /// with a dollar sign and are ordinary ones, so each is named.
 const OWN: [&str; 9] = [
-    "$logfile", "$volume", "$attrdef", "$bitmap", "$boot", "$badclus", "$secure", "$upcase", "$extend",
+    "$logfile", "$volume", "$attrdef", "$bitmap", "$boot", "$badclus", "$secure", "$upcase",
+    "$extend",
 ];
 
 const BOOT_FILES: [&str; 8] = [

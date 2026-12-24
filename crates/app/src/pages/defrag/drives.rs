@@ -218,7 +218,9 @@ fn wake(ctx: &egui::Context) -> impl Fn() + Send + 'static {
 
 /// Reads a made-up drive.
 pub fn read(drive: &Drive, go_on: &mut dyn FnMut(Progress) -> bool) -> Result<Done, Stop> {
-    let made = made_up::drives().iter().find(|m| m.drive.name == drive.name);
+    let made = made_up::drives()
+        .iter()
+        .find(|m| m.drive.name == drive.name);
     // ERROR_FILE_NOT_FOUND: no such drive.
     let made = made.ok_or(Stop::Windows(2))?;
     Ok(Done::new(drive, analyze(&*made.disk, go_on)?))

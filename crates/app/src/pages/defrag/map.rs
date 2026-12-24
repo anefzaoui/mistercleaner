@@ -141,7 +141,11 @@ pub fn show(
         list::focus_mark(ui, room.expand(3.0), t.text);
     }
     if let Some(i) = resp.hover_pos().and_then(under) {
-        list::note(ui, at(i).left_bottom() + vec2(0.0, 4.0), &says(cells, i, cluster));
+        list::note(
+            ui,
+            at(i).left_bottom() + vec2(0.0, 4.0),
+            &says(cells, i, cluster),
+        );
     }
 }
 
