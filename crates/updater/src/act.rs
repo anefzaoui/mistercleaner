@@ -208,7 +208,7 @@ const MSI_RESTARTING: u32 = 1641;
 const MSI_RESTART: u32 = 3010;
 
 impl Answer {
-    fn to_finish(&self) -> bool {
+    fn wants_restart(&self) -> bool {
         self.code as u32 == RESTART_TO_FINISH || self.installer == MSI_RESTART || self.restarting()
     }
 
@@ -241,7 +241,7 @@ pub fn run(
             let (outcome, answer) = one(wanted, winget);
             // Nothing new is begun while Windows shuts down.
             leave = answer.is_some_and(|a| a.restarting());
-            let restart = answer.is_some_and(|a| a.restart || a.to_finish() || a.first());
+            let restart = answer.is_some_and(|a| a.restart || a.wants_restart() || a.first());
             (outcome, restart)
         };
         let done = Done {
@@ -276,7 +276,7 @@ fn one(wanted: &Wanted, winget: &dyn Winget) -> (Outcome, Option<Answer>) {
     };
     let outcome = if answer.first() {
         Outcome::RestartFirst
-    } else if answer.status != Status::Ok && !answer.to_finish() {
+    } else if answer.status != Status::Ok && !answer.wants_restart() {
         Outcome::Failed(answer)
     } else {
         after(wanted, winget.installed(&wanted.id), &answer)
@@ -287,7 +287,7 @@ fn one(wanted: &Wanted, winget: &dyn Winget) -> (Outcome, Option<Answer>) {
 /// What is installed after winget was done.
 fn after(wanted: &Wanted, now: Result<Installed, i32>, answer: &Answer) -> Outcome {
     let Ok(Installed::At(now)) = now else {
-        return if answer.to_finish() {
+        return if answer.wants_restart() {
             Outcome::AfterRestart
         } else {
             Outcome::NotChecked
@@ -296,7 +296,7 @@ fn after(wanted: &Wanted, now: Result<Installed, i32>, answer: &Answer) -> Outco
     match known(now.as_deref()) {
         Some(now) if now == wanted.to => Outcome::Updated,
         // Before the restart the old one may still be what Windows tells.
-        _ if answer.to_finish() => Outcome::AfterRestart,
+        _ if answer.wants_restart() => Outcome::AfterRestart,
         // It didn't tell its version before, and doesn't now.
         None if wanted.from.is_none() => Outcome::NotChecked,
         now if now == wanted.from.as_deref() => Outcome::StillOld,
