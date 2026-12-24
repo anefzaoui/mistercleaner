@@ -1002,3 +1002,32 @@ on = "not there"
 off = 0
 also-on = [1]
 policy = true
+
+[[tweak]]
+id = "downloads-are-marked"
+name = "Downloaded files are marked as downloaded"
+does = "Windows remembers that a file came from the internet, so that SmartScreen and Office can warn about it."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["mark of the web", "unblock", "zone"]
+kind = "protection"
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-attachmentmanager#donotpreservezoneinformation" },
+    { from = 15063, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-attachmentmanager#donotpreservezoneinformation", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Attachments'
+name = "SaveZoneInformation"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [2]
+policy = true
