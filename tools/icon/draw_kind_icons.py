@@ -8,7 +8,7 @@ of the list icons (style B-1: flat fills, a lighter face, no outline), as 128 px
 others: the app resamples them to the exact pixel size the screen needs (crates/app/src/icons.rs).
 They are placeholders until the kind icons are drawn with the rest of the icon set (#38). Never a
 product's logo: each is a generic object (a window, a gamepad, a box, a play button, a page, a
-code window, a gear).
+code window, a gear, a puzzle piece).
 
 The browser kind uses the list's own globe (groups/browser.png), so it isn't drawn here.
 Needs Pillow.
@@ -131,8 +131,23 @@ def system():
     return im
 
 
+def addon():
+    """A puzzle piece: a knob on top and on the right, a notch on the left."""
+    im, d = canvas()
+    body = (72, 160, 90, 255)
+    d.rounded_rectangle(box(14, 38, 92, 116), radius=px(8), fill=body)
+    d.ellipse(box(38, 12, 68, 42), fill=body)
+    d.rectangle(box(46, 34, 60, 44), fill=body)
+    d.ellipse(box(88, 62, 118, 92), fill=body)
+    d.rectangle(box(86, 70, 96, 84), fill=body)
+    d.ellipse(box(4, 64, 32, 92), fill=(0, 0, 0, 0))
+    # The lighter face.
+    d.rounded_rectangle(box(40, 50, 82, 58), radius=px(4), fill=(170, 220, 176, 255))
+    return im
+
+
 KINDS = {"app": app, "game": game, "archive": archive, "media": media, "office": office,
-         "developer": developer, "system": system}
+         "developer": developer, "system": system, "addon": addon}
 
 
 def main():
