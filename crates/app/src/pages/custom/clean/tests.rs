@@ -56,6 +56,8 @@ struct Harness {
     st: PageState,
     demo: Rc<RefCell<Demo>>,
     nodes: Vec<Node>,
+    /// The nodes' ids, in the same order.
+    ids: Vec<egui::accesskit::NodeId>,
     drawn: Vec<Seen>,
 }
 
@@ -91,6 +93,7 @@ impl Harness {
             st,
             demo,
             nodes: Vec::new(),
+            ids: Vec::new(),
             drawn: Vec::new(),
         };
         h.settle();
@@ -138,7 +141,7 @@ impl Harness {
         out.textures_delta.clear();
         self.drawn = text::take_drawn();
         if let Some(u) = out.platform_output.accesskit_update {
-            self.nodes = u.nodes.into_iter().map(|(_, n)| n).collect();
+            (self.ids, self.nodes) = u.nodes.into_iter().unzip();
         }
     }
 
@@ -180,6 +183,50 @@ impl Harness {
     fn buttons<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Node> {
         let named = move |n: &&Node| n.role() == Role::Button && n.label() == Some(name);
         self.nodes.iter().filter(named)
+    }
+
+    /// A screen reader's press of a node.
+    fn ask(id: egui::accesskit::NodeId) -> Event {
+        Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::Click,
+            target_tree: egui::accesskit::TreeId::ROOT,
+            target_node: id,
+            data: None,
+        })
+    }
+
+    /// Its press of each node called one of `names`, on or off, as the last tree had them; the first of
+    /// a name.
+    fn asks(&self, names: &[&str]) -> Vec<Event> {
+        let of = |name: &&str| {
+            let at = self.nodes.iter().position(|n| n.label() == Some(name));
+            Self::ask(self.ids[at.unwrap_or_else(|| panic!("no {name:?}"))])
+        };
+        names.iter().map(of).collect()
+    }
+
+    /// Where the open box and all in it are in the tree.
+    fn boxed(&self) -> Vec<usize> {
+        let mut inside: Vec<usize> = (0..self.nodes.len())
+            .filter(|i| self.nodes[*i].role() == Role::Dialog)
+            .collect();
+        let mut at = 0;
+        while let Some(i) = inside.get(at).copied() {
+            at += 1;
+            let of = |id| self.ids.iter().position(|n| n == id).expect("its node");
+            inside.extend(self.nodes[i].children().iter().map(of));
+        }
+        inside
+    }
+
+    /// Its press of a button in the open box.
+    fn asks_box(&self, name: &str) -> Vec<Event> {
+        let named = |i: &usize| {
+            let n = &self.nodes[*i];
+            n.role() == Role::Button && n.label() == Some(name)
+        };
+        let at = self.boxed().into_iter().find(named);
+        vec![Self::ask(self.ids[at.expect("a button in the box")])]
     }
 
     /// It is there, and off.
