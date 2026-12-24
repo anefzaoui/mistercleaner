@@ -6,6 +6,8 @@
 //! same light clean-up the approved 1x picks had) and kept as a texture; a change of the display
 //! scale builds new ones. The sidebar glyphs, Health Check's heart and the bulb are white masks,
 //! tinted with the theme's colour (theme.rs `Icons`); the 16 px list icons keep their own colours.
+//! Those whose dark parts vanish on a dark background have a second master, `<name>-dark.png`
+//! (`tools/icon/build_dark_icons.py`), drawn there.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -19,7 +21,16 @@ use crate::nav::Section;
 pub struct Icon {
     name: &'static str,
     png: &'static [u8],
+    /// The master for dark backgrounds, where its own vanishes on them.
+    dark: Option<&'static [u8]>,
     mask: bool,
+}
+
+impl Icon {
+    /// The master drawn on a dark background or a light one.
+    fn master(&self, dark: bool) -> &'static [u8] {
+        self.dark.filter(|_| dark).unwrap_or(self.png)
+    }
 }
 
 macro_rules! icon {
@@ -27,7 +38,21 @@ macro_rules! icon {
         Icon {
             name: concat!($set, "/", $name),
             png: include_bytes!(concat!("../assets/icons/ui/", $set, "/", $name, ".png")),
+            dark: None,
             mask: $mask,
+        }
+    };
+    // One with a version for dark backgrounds beside it.
+    ($set:literal / $name:literal, $mask:expr, dark) => {
+        Icon {
+            dark: Some(include_bytes!(concat!(
+                "../assets/icons/ui/",
+                $set,
+                "/",
+                $name,
+                "-dark.png"
+            ))),
+            ..icon!($set / $name, $mask)
         }
     };
 }
@@ -71,7 +96,7 @@ pub mod kinds {
     pub static ARCHIVE: Icon = icon!("kinds" / "archive", false);
     pub static MEDIA: Icon = icon!("kinds" / "media", false);
     pub static OFFICE: Icon = icon!("kinds" / "office", false);
-    pub static DEVELOPER: Icon = icon!("kinds" / "developer", false);
+    pub static DEVELOPER: Icon = icon!("kinds" / "developer", false, dark);
     pub static SYSTEM: Icon = icon!("kinds" / "system", false);
 }
 
@@ -101,7 +126,7 @@ static SYSINFO: [(&str, Icon); 11] = [
     ("cpu", icon!("sysinfo" / "cpu", false)),
     ("ram", icon!("sysinfo" / "ram", false)),
     ("motherboard", icon!("sysinfo" / "motherboard", false)),
-    ("graphics", icon!("sysinfo" / "graphics", false)),
+    ("graphics", icon!("sysinfo" / "graphics", false, dark)),
     ("storage", icon!("sysinfo" / "storage", false)),
     ("optical", icon!("sysinfo" / "optical", false)),
     ("audio", icon!("sysinfo" / "audio", false)),
@@ -117,13 +142,13 @@ static DEBLOAT: [(&str, Icon); 13] = [
     ("ai", icon!("debloat" / "ai", false)),
     ("programs", icon!("debloat" / "programs", false)),
     ("updates", icon!("debloat" / "updates", false)),
-    ("performance", icon!("debloat" / "performance", false)),
+    ("performance", icon!("debloat" / "performance", false, dark)),
     ("services", icon!("debloat" / "services", false)),
     ("network", icon!("debloat" / "network", false)),
     ("security", icon!("debloat" / "security", false)),
-    ("taskbar", icon!("debloat" / "taskbar", false)),
+    ("taskbar", icon!("debloat" / "taskbar", false, dark)),
     ("explorer", icon!("debloat" / "explorer", false)),
-    ("desktop", icon!("debloat" / "desktop", false)),
+    ("desktop", icon!("debloat" / "desktop", false, dark)),
 ];
 
 static TOOLS: [(&str, Icon); 8] = [
@@ -133,7 +158,7 @@ static TOOLS: [(&str, Icon); 8] = [
     ("plugins", icon!("tools" / "plugins", false)),
     ("analyzer", icon!("tools" / "diskanalyzer", false)),
     ("duplicates", icon!("tools" / "duplicates", false)),
-    ("restore", icon!("tools" / "restore", false)),
+    ("restore", icon!("tools" / "restore", false, dark)),
     ("wiper", icon!("tools" / "wiper", false)),
 ];
 
@@ -143,7 +168,7 @@ static OPTIONS: [(&str, Icon); 11] = [
     ("include", icon!("options" / "include", false)),
     ("exclude", icon!("options" / "exclude", false)),
     ("scheduling", icon!("options" / "scheduling", false)),
-    ("smart", icon!("options" / "smart", false)),
+    ("smart", icon!("options" / "smart", false, dark)),
     ("users", icon!("options" / "users", false)),
     ("updates", icon!("options" / "updates", false)),
     ("advanced", icon!("options" / "advanced", false)),
@@ -168,6 +193,7 @@ pub fn page(s: Section, id: &str) -> Option<&'static Icon> {
 /// texture lands on one pixel of the screen.
 pub fn draw(ui: &Ui, icon: &'static Icon, r: Rect, tint: Color32) {
     let ctx = ui.ctx();
+    let dark = icon.dark.is_some() && crate::theme::get().dark;
     let ppp = ctx.pixels_per_point();
     let px = (r.width() * ppp).round().max(1.0) as u32;
     let min = pos2((r.min.x * ppp).round(), (r.min.y * ppp).round()) / ppp;
@@ -181,11 +207,11 @@ pub fn draw(ui: &Ui, icon: &'static Icon, r: Rect, tint: Color32) {
             c.textures.clear();
         }
         c.textures
-            .entry((icon.name, px))
+            .entry((icon.name, dark, px))
             .or_insert_with(|| {
                 ctx.load_texture(
                     format!("icon {} {px}", icon.name),
-                    resample(icon, px),
+                    resample(icon, dark, px),
                     TextureOptions::LINEAR,
                 )
             })
@@ -196,27 +222,28 @@ pub fn draw(ui: &Ui, icon: &'static Icon, r: Rect, tint: Color32) {
     ui.painter().image(tex.id(), at, uv, tint);
 }
 
-/// The textures made so far, by icon and size in pixels, for one display scale.
+/// The textures made so far, by icon, whether it is its dark version, and size in pixels, for one
+/// display scale.
 #[derive(Clone, Default)]
 struct Cache(Arc<Mutex<Textures>>);
 
 #[derive(Default)]
 struct Textures {
     ppp: f32,
-    textures: HashMap<(&'static str, u32), TextureHandle>,
+    textures: HashMap<(&'static str, bool, u32), TextureHandle>,
 }
 
-/// An icon's pixels at `px` x `px`, as `draw` makes them (appicons.rs's bundled kind icons, its
+/// An icon's pixels at `px` x `px`, as `draw` makes them on a light background (appicons.rs's bundled kind icons, its
 /// dump).
 pub fn pixels(icon: &Icon, px: u32) -> egui::ColorImage {
-    resample(icon, px)
+    resample(icon, false, px)
 }
 
 /// The icon at `px` x `px` pixels: the master scaled with Lanczos on premultiplied alpha (so edges
 /// don't darken), then firmer edges as the approved picks had (alpha under 20 dropped, the rest
 /// steepened by 1.25) and, for colour icons, a light unsharp mask (sigma 0.8, 50 %).
-fn resample(icon: &Icon, px: u32) -> egui::ColorImage {
-    let master = image::load_from_memory(icon.png)
+fn resample(icon: &Icon, dark: bool, px: u32) -> egui::ColorImage {
+    let master = image::load_from_memory(icon.master(dark))
         .expect("every bundled icon is a valid PNG file")
         .to_rgba8();
     let pre: ImageBuffer<Rgba<f32>, Vec<f32>> =
@@ -375,11 +402,53 @@ mod tests {
         }
     }
 
+    /// Every coloured icon shows on the dark theme's greys at the size of a list: at least 70 % of
+    /// its pixels stand out from the page and from the column at 2:1. One that doesn't gets a dark
+    /// version (`tools/icon/build_dark_icons.py`), the same size as its own.
+    #[test]
+    fn every_coloured_icon_shows_on_the_dark_theme() {
+        use crate::theme::{DARK, contrast};
+        let shown = |icon: &Icon, dark: bool, bg: Color32| {
+            let im = resample(icon, dark, 16);
+            let ink = im.pixels.iter().filter(|c| c.a() > 76);
+            let (mut all, mut seen) = (0, 0);
+            for c in ink {
+                all += 1;
+                seen += usize::from(contrast(bg.blend(*c), bg) >= 2.0);
+            }
+            seen as f32 / all as f32
+        };
+        let mut dark_ones = 0;
+        for icon in all().into_iter().filter(|i| !i.mask) {
+            for bg in [DARK.left_bg, DARK.content_bg] {
+                let part = shown(icon, true, bg);
+                assert!(part >= 0.7, "{}: {:.0} % shows", icon.name, part * 100.0);
+            }
+            if let Some(png) = icon.dark {
+                dark_ones += 1;
+                let size = |png| image::load_from_memory(png).unwrap().width();
+                assert_eq!(size(png), size(icon.png), "{}", icon.name);
+                // It is needed: the icon's own master doesn't pass.
+                let own = shown(icon, false, DARK.left_bg);
+                assert!(own < 0.7, "{}: {:.0} % shows", icon.name, own * 100.0);
+            }
+        }
+        assert_eq!(dark_ones, 7);
+    }
+
+    /// The light theme keeps every icon's own master.
+    #[test]
+    fn a_light_background_gets_the_icons_own_master() {
+        for icon in all() {
+            assert!(std::ptr::eq(icon.master(false), icon.png), "{}", icon.name);
+        }
+    }
+
     #[test]
     fn each_size_is_made_exactly_with_ink_inside() {
         for icon in all() {
             for px in [16, 20, 24, 32, 40, 48, 64, 96, 192] {
-                let im = resample(icon, px);
+                let im = resample(icon, false, px);
                 assert_eq!(im.size, [px as usize, px as usize], "{}", icon.name);
                 let ink = im.pixels.iter().filter(|c| c.a() > 0).count();
                 assert!(ink > (px * px / 8) as usize, "{} at {px}: {ink}", icon.name);
@@ -393,7 +462,7 @@ mod tests {
         let master = image::load_from_memory(HERO_HEART.png).unwrap();
         assert!(master.width() >= 288, "{}", master.width());
         for px in [96, 120, 144, 192, 240, 288] {
-            let im = resample(&HERO_HEART, px);
+            let im = resample(&HERO_HEART, false, px);
             assert_eq!(im.size, [px as usize, px as usize]);
             // Still a white mask with firm edges at every size.
             for c in &im.pixels {
@@ -411,7 +480,7 @@ mod tests {
 
     #[test]
     fn a_mask_stays_white_with_firm_edges() {
-        let im = resample(&sidebar::HEALTH, 32);
+        let im = resample(&sidebar::HEALTH, false, 32);
         for c in &im.pixels {
             // Premultiplied white: every channel equals the alpha.
             assert_eq!([c.r(), c.g(), c.b()], [c.a(); 3]);
