@@ -255,7 +255,7 @@ pub fn register(family: &str) -> SysResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mcl_debloat::apps::{Additions, Linux, Place, Signed};
+    use mcl_debloat::apps::{Additions, Linux, Place, Program, Signed};
     use windows::core::Error;
 
     fn package() -> Package {
@@ -269,6 +269,7 @@ mod tests {
             place: Place::Elsewhere,
             additions: Additions::None,
             linux: Linux::No,
+            program: Program::Here,
             ..Package::default()
         }
     }
@@ -308,6 +309,9 @@ mod tests {
         assert!(with(|p| p.additions = Additions::Unread));
         assert!(with(|p| p.linux = Linux::Yes));
         assert!(with(|p| p.linux = Linux::Unread));
+        // Only an entry: the program would stay, and be said to be removed.
+        assert!(with(|p| p.program = Program::Elsewhere));
+        assert!(with(|p| p.program = Program::Unread));
         // A new part of Windows, which only its publisher tells.
         assert!(with(|p| p.publisher_id = "cw5n1h2txyewy".into()));
     }

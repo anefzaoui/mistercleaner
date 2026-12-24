@@ -23,6 +23,7 @@ use windows::core::{Error, GUID, HRESULT, HSTRING, Interface, Result, RuntimeNam
 use super::{OsWin, icon, system_dir, wide, with_com};
 
 mod linux;
+mod program;
 pub mod removal;
 
 /// `RoGetActivationFactory` (roapi.h): a WinRT class's factory by the class's name.
@@ -273,6 +274,7 @@ fn read(p: &WinPackage, windows: Option<&Path>, around: &Around) -> Result<Packa
         part,
         additions: Added::of(around.added.as_ref(), &family),
         linux: around.linux.of(&family),
+        program: program::of(folder.as_deref()),
         place: place(folder.as_deref(), windows),
         folder,
         full_name,
