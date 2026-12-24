@@ -114,9 +114,13 @@ pub struct Clean {
     deletes: bool,
     /// It can put back over what is in a file's place.
     over: bool,
-    /// The stand-in or a test cleans, and nothing real: only then is a clean ordered while
-    /// [`crate::abilities::CLEAN`] says that none is.
+    /// The stand-in or a test cleans, and nothing real: only then is a clean ordered while cleaning is
+    /// closed.
     pretend: bool,
+    /// Cleaning is open in this Mister Cleaner (`own_changes/door.rs`, which every order asks again).
+    open: bool,
+    /// It would be, started normally: it runs as administrator.
+    raised: bool,
     /// When Stop or Cancel was last where Analyze is.
     stop_shown: Option<f64>,
     pub(super) question: Option<question::Question>,
@@ -182,8 +186,10 @@ impl Clean {
             || (self.files.as_ref()).is_some_and(|f| f.all.is_none() && f.unread.is_none())
     }
 
-    /// The stand-in, when `MCL_CLEAN_DEMO` asks for one of its states.
-    pub(super) fn start() -> Clean {
+    /// The stand-in, when `MCL_CLEAN_DEMO` asks for one of its states; else who really cleans, where
+    /// cleaning is open. A test profile has only the stand-in: its registry is made up, and the engine's
+    /// is this account's.
+    pub(super) fn start(wake: &Wake) -> Clean {
         #[cfg(debug_assertions)]
         if let Some(state) = crate::cleaning::clean::demo::State::asked_for() {
             use crate::cleaning::clean::demo::{Demo, State};
@@ -192,6 +198,36 @@ impl Clean {
             clean.show_state(state);
             return clean;
         }
+        Clean::real(wake)
+    }
+
+    #[cfg(all(windows, not(test)))]
+    fn real(wake: &Wake) -> Clean {
+        use crate::cleaning::real::{Here, Real};
+        use crate::own_changes::{Act, Closed, closed};
+        let why = closed(Act::Clean);
+        if why.is_some() || !crate::cleaning::account::current_is_own() {
+            return Clean {
+                raised: why == Some(Closed::Raised),
+                ..Clean::default()
+            };
+        }
+        let wake = wake.clone();
+        let real = Real::start(
+            Here,
+            || &mcl_cleaners::definitions().items[..],
+            move || wake(),
+        );
+        Clean {
+            open: true,
+            deletes: closed(Act::DeleteCleans).is_none(),
+            ..Clean::with(Box::new(real))
+        }
+    }
+
+    /// No test cleans this PC.
+    #[cfg(not(all(windows, not(test))))]
+    fn real(_: &Wake) -> Clean {
         Clean::default()
     }
 
@@ -293,7 +329,7 @@ impl Clean {
 
     /// It may start a clean. Asked again by the order itself, not only by the button.
     pub(super) fn can_clean(&self) -> bool {
-        self.cleaner.is_some() && (crate::abilities::CLEAN || self.pretend)
+        self.cleaner.is_some() && (self.open || self.pretend)
     }
 
     /// The files are read that the open question is about: the question waits meanwhile.
@@ -819,11 +855,10 @@ impl Clean {
             pos2(p.right(877.0), p.bottom(582.0)),
             pos2(p.right(998.0), p.bottom(614.0)),
         );
-        // Cleaning needs the change engine, which isn't wired to the system yet.
-        let off = if self.can_clean() {
-            off
-        } else {
-            Some("Run Cleaner isn't available yet.")
+        let off = match self.can_clean() {
+            true => off,
+            false if self.raised => Some("Off while Mister Cleaner runs as administrator."),
+            false => Some("Run Cleaner isn't available yet."),
         };
         if let Some(why) = off {
             button_off(ui, run, "Run Cleaner");

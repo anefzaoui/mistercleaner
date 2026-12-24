@@ -149,7 +149,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     };
     if !st.custom_started {
         st.custom_started = true;
-        st.clean = Clean::start();
+        st.clean = Clean::start(&wake);
         let apps_tab =
             dev_switch("MCL_CUSTOM_TAB").is_some_and(|v| v.eq_ignore_ascii_case("applications"));
         let analyze = dev_switch("MCL_ANALYZE").is_some_and(|v| v == "1");
@@ -1128,9 +1128,12 @@ pub(super) fn button(ui: &mut Ui, r: Rect, label: &str) -> bool {
     resp.clicked()
 }
 
-// No build has an engine behind Run Cleaner yet: the button is off, and only the stand-in of tests and
-// debug builds has it on. The order itself asks the constant again ([`clean::Clean`]).
-const _: () = assert!(!crate::abilities::CLEAN, "Run Cleaner starts nothing yet");
+// Run Cleaner is built and closed: it opens once it has cleaned and undone in the test machines. Until
+// then only those have it on (`own_changes/door.rs`), and the stand-in of tests and debug builds.
+const _: () = assert!(
+    !crate::abilities::CLEAN && !crate::cleaning::clean::DELETING_FOR_GOOD,
+    "not before its runs in the test machines (#19)"
+);
 
 /// A button that can't be pressed now: grey, with dark text. A screen reader finds it, as off.
 pub(super) fn button_off(ui: &Ui, r: Rect, label: &str) {
