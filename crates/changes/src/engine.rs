@@ -10,9 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::hives::Hives;
 use crate::journal::{
     BatchView, Damage, End, Found, Journal, JournalError, Record, RestorePointRecord, Status, Step,
-    StepView, fold, is_full, put, unseen,
+    StepView, Synced, fold, is_full, put, sync, unseen,
 };
-use crate::journal::{Synced, sync};
 use crate::model::{
     BatchKind, Change, Exclusions, PackageInfo, PathInfo, Pos, RegKey, RegRoot, RegTree, State,
     TargetIndex, Undo, path_text, size,
@@ -727,8 +726,9 @@ pub enum EngineError {
     /// would need. What couldn't be written down wasn't begun, or is settled when the engine is opened
     /// again.
     Full,
-    /// Changes were made, and couldn't be written down as made: the report says which. They were
-    /// written down as begun, so the next start finds them, and they can be undone then (those that
+    /// Changes were made, and the journal couldn't be written after some or all of them: the report says
+    /// which were made. They were written down as begun, so the next start finds them, and they can be
+    /// undone then (those that
     /// `report.deleted` names can't). Nothing more is done until then.
     NotWritten {
         report: Box<BatchReport>,
@@ -1916,7 +1916,8 @@ impl<S: System> Engine<S> {
             // 2. Their intents reach the disk before any of them is made.
             if let Err(e) = self.append_intents(before, false) {
                 let EngineError::Full = e else {
-                    return Err(e);
+                    // What the chunks before it made is said all the same.
+                    return Err(unwritten(e, report));
                 };
                 // None of the chunk is begun: the batch ends here, and what it made stays to undo.
                 for (seq, step, _) in &steps {
@@ -3165,13 +3166,13 @@ impl<S: System> Engine<S> {
             .get(&batch)
             .and_then(|b| b.steps.get(&seq))
             .ok_or(UndoError::NoSuchChange)?;
-        let force = match &view.status {
-            Status::Done => options.force,
-            // What is left of a half removed key is as it was, or its program wrote there since.
+        let mut half = false;
+        match &view.status {
+            Status::Done => {}
+            // What is left of a half removed key is as it was, or its program wrote there since. Of
+            // the other kinds none is half made: what is neither as before nor as changed isn't ours.
             Status::Failed { partial: true } => {
-                options.force
-                    || !matches!(view.step.change, Change::DeleteKey { .. })
-                    || self.half_removed((batch, seq), &view.step)
+                half = !options.force && self.half_removed((batch, seq), &view.step);
             }
             Status::Failed { partial: false } => return Err(UndoError::NothingToUndo),
             // Windows may still be at it: what is there now says nothing.
@@ -3179,10 +3180,15 @@ impl<S: System> Engine<S> {
                 return Err(UndoError::NotKnownYet);
             }
             Status::Unknown(why) if !options.force => return Err(UndoError::Drifted(why.clone())),
-            Status::Unknown(_) => true,
+            Status::Unknown(_) => {}
             Status::Undone => return Err(UndoError::AlreadyUndone),
             Status::Purging | Status::Purged => return Err(UndoError::Purged),
             Status::Pending | Status::Undoing => return Err(UndoError::Pending),
+        }
+        let over = match (options.force, half) {
+            (true, _) => Over::All,
+            (false, true) => Over::Missing,
+            (false, false) => Over::Nothing,
         };
         let step = &view.step;
         // Half a database, beside the one its program made since.
@@ -3217,7 +3223,7 @@ impl<S: System> Engine<S> {
             Seen::New => {}
             // Already as before: nothing to write; recorded as undone.
             Seen::Old => return Ok(UndoPlan::AlreadyBefore),
-            Seen::Neither(now) if !force => return Err(UndoError::Drifted(now)),
+            Seen::Neither(now) if over == Over::Nothing => return Err(UndoError::Drifted(now)),
             Seen::Neither(_) => {}
         }
         if let Change::Clean { .. }
@@ -3247,7 +3253,7 @@ impl<S: System> Engine<S> {
             Change::DeleteKey { .. } => Some(self.export((batch, seq), step)?),
             _ => None,
         };
-        Ok(UndoPlan::Revert(Box::new(step.clone()), tree, force))
+        Ok(UndoPlan::Revert(Box::new(step.clone()), tree, over))
     }
 
     /// Undoes changes of one batch, in the order given (at most [`CHUNK`]): their undo intents
@@ -3321,7 +3327,7 @@ impl<S: System> Engine<S> {
                                 self.free_to_undo((batch, seq), &step, over).and_then(|()| {
                                     let at = (batch, seq);
                                     let r = self.revert(at, &step, tree.as_ref(), &checked, over);
-                                    if !over && self.found_taken(at, &step, &r) {
+                                    if over == Over::Nothing && self.found_taken(at, &step, &r) {
                                         // Nothing was written: it stands as it was made.
                                     } else if r.is_err() && self.moved(at, &step).is_some() {
                                         // Still held, whole: it stands, locked down again.
@@ -3447,28 +3453,29 @@ impl<S: System> Engine<S> {
     }
 
     /// Looks at a change's place again right before its undo writes there: what another program made
-    /// since is left, unless the person said that it may go (`over`).
-    fn free_to_undo(&self, at: Pos, step: &Step, over: bool) -> Result<(), UndoError> {
+    /// since is left, unless the person said that it may go. A half removed key has to be one still.
+    fn free_to_undo(&self, at: Pos, step: &Step, over: Over) -> Result<(), UndoError> {
         // An app's undo asks Windows itself.
-        if over || step.change.removes_app() {
+        if over == Over::All || step.change.removes_app() {
             return Ok(());
         }
         match self.seen(at, step).map_err(UndoError::System)? {
+            Seen::Neither(_) if over == Over::Missing && self.half_removed(at, step) => Ok(()),
             Seen::Neither(now) => Err(UndoError::Drifted(now)),
             Seen::New | Seen::Old => Ok(()),
         }
     }
 
     /// Writes a step's old state back. `checked` is what the check right before it read: a
-    /// file or folder goes back only into the folder it saw. Without `over`, a key or a file's
-    /// content that is there by then isn't written over: the same call says so.
+    /// file or folder goes back only into the folder it saw. Without the person's word ([`Over::All`]),
+    /// a key or a file's content that is there by then isn't written over: the same call says so.
     fn revert(
         &mut self,
         at: Pos,
         step: &Step,
         tree: Option<&RegTree>,
         checked: &Checked,
-        over: bool,
+        over: Over,
     ) -> SysResult<()> {
         let old_value = match &step.old {
             State::Value(v) => v.clone(),
@@ -3485,7 +3492,18 @@ impl<S: System> Engine<S> {
             Change::DeleteKey { key } => match tree {
                 Some(tree) => {
                     let key = real(&self.hives, key)?;
-                    self.sys.reg_import_key(&key, tree, !over)
+                    if over != Over::Missing {
+                        return self.sys.reg_import_key(&key, tree, over != Over::All);
+                    }
+                    // What is there is as it was: only what is missing is made, each part where
+                    // nothing is.
+                    let now = self.sys.reg_export_key(&key)?;
+                    let mut missing = Vec::new();
+                    missing_of(&key, tree, now.as_ref(), &mut missing);
+                    for (key, tree) in missing {
+                        self.sys.reg_import_key(&key, tree, true)?;
+                    }
+                    Ok(())
                 }
                 None => Err(SysError::new(ErrorKind::NotFound, "the key's export")),
             },
@@ -3510,7 +3528,7 @@ impl<S: System> Engine<S> {
                 let copy = self.held_or_err(at, step)?;
                 // The file the change emptied, and no other.
                 let id = expect_id(step.id)?;
-                self.sys.write_back(&copy, path, id, !over)?;
+                self.sys.write_back(&copy, path, id, over != Over::All)?;
                 // The copy isn't needed any more; a purge removes it if this fails.
                 let _ = delete_copy(&mut self.sys, &copy);
                 Ok(())
@@ -4441,9 +4459,19 @@ fn tree_complete(tree: &RegTree) -> bool {
 enum UndoPlan {
     /// The target is already as before the change.
     AlreadyBefore,
-    /// Write the old state back (with the key's export for a key removal); with `true`, over
-    /// whatever is there.
-    Revert(Box<Step>, Option<RegTree>, bool),
+    /// Write the old state back (with the key's export for a key removal).
+    Revert(Box<Step>, Option<RegTree>, Over),
+}
+
+/// What an undo may write over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Over {
+    /// Nothing that isn't as the change left it.
+    Nothing,
+    /// Nothing either: a key that was removed in part gets what is missing of it.
+    Missing,
+    /// Whatever is there: the person said so ([`UndoOptions::force`]).
+    All,
 }
 
 /// The real key the system is handed ([`Hives::real`]); a merged view has none (and was
@@ -4566,6 +4594,22 @@ fn left_of(saved: &RegTree, now: &RegTree) -> bool {
             .subkeys
             .iter()
             .all(|sub| saved.subkey(&sub.name).is_some_and(|s| left_of(s, sub)))
+}
+
+/// The parts of a key's saved copy that aren't there any more, each with its place: the whole key, or
+/// subkeys at any depth.
+fn missing_of<'a>(
+    key: &RegKey,
+    saved: &'a RegTree,
+    now: Option<&RegTree>,
+    missing: &mut Vec<(RegKey, &'a RegTree)>,
+) {
+    let Some(now) = now else {
+        return missing.push((key.clone(), saved));
+    };
+    for sub in &saved.subkeys {
+        missing_of(&key.child(&sub.name), sub, now.subkey(&sub.name), missing);
+    }
 }
 
 /// Deletes a truncated file's copy, which the engine made in its own folder (its identity
