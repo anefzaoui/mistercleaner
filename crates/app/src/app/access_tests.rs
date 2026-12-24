@@ -319,11 +319,13 @@ fn faults(w: &Window) -> Vec<(&'static str, String)> {
             continue;
         }
         let has = |s: Option<&str>| s.is_some_and(|s| plain(s).contains(&wanted));
-        // Why a button is off is drawn beside it and told on the button itself.
-        let said = w
-            .nodes
-            .values()
-            .any(|n| has(n.description()) || (holds(n, *at) && (has(n.label()) || has(n.value()))));
+        // Why a button is off is drawn beside it, line by line, and told on the button itself.
+        let line = wanted.len() > 8;
+        let said = w.nodes.values().any(|n| {
+            let here = holds(n, *at);
+            let why = (here || (line && n.is_disabled())) && has(n.description());
+            why || (here && (has(n.label()) || has(n.value())))
+        });
         if !said {
             out.push(("unsaid", words.clone()));
         }
@@ -450,21 +452,19 @@ fn part_of_view(w: &Window, id: NodeId) -> bool {
 /// Fails for each fault in `found` (its page first) that [`KNOWN`] doesn't have, and for each line
 /// of [`KNOWN`] about one of `pages` that no fault needs.
 fn check(pages: &[String], found: Vec<(String, &'static str, String)>) {
-    let known = |f: &(String, &str, String)| KNOWN.contains(&(f.0.as_str(), f.1, f.2.as_str()));
+    let same = |(page, kind, what): &(String, &'static str, String), k: &(&str, &str, &str)| {
+        page == k.0 && *kind == k.1 && what == k.2
+    };
     let mut wrong: Vec<String> = found
         .iter()
-        .filter(|f| !known(f))
+        .filter(|f| !KNOWN.iter().any(|k| same(f, k)))
         .map(|(page, kind, what)| format!("{page}: {kind}: {what}"))
         .collect();
     wrong.extend(
         KNOWN
             .iter()
             .filter(|(page, ..)| pages.iter().any(|p| p == page))
-            .filter(|k| {
-                !found
-                    .iter()
-                    .any(|f| (f.0.as_str(), f.1, f.2.as_str()) == **k)
-            })
+            .filter(|k| !found.iter().any(|f| same(f, k)))
             .map(|(page, kind, what)| {
                 format!("{page}: {kind}: {what}: repaired, take its line out of KNOWN")
             }),
