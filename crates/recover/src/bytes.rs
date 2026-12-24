@@ -20,10 +20,6 @@ pub fn u64(b: &[u8], at: usize) -> Option<u64> {
     take(b, at).map(u64::from_le_bytes)
 }
 
-pub fn u16_be(b: &[u8], at: usize) -> Option<u16> {
-    take(b, at).map(u16::from_be_bytes)
-}
-
 pub fn u32_be(b: &[u8], at: usize) -> Option<u32> {
     take(b, at).map(u32::from_be_bytes)
 }

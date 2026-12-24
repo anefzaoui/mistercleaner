@@ -16,7 +16,7 @@ pub const FIRST: u64 = 200;
 /// The root folder's number.
 pub const ROOT: usize = 0;
 /// 2026-05-04 03:02:01 UTC as a Windows file time.
-pub const CHANGED: u64 = 134_223_013_210_000_000;
+pub const CHANGED: u64 = 134_223_373_210_000_000;
 
 const SECTOR: usize = 512;
 
@@ -121,8 +121,9 @@ impl Made {
     fn in_use(&self, own: u64, folders: bool) -> Vec<bool> {
         let mut map = vec![false; CLUSTERS];
         map[..own as usize].fill(true);
-        let live = self.items.iter().filter(|i| !i.deleted && !i.inside);
-        for i in live.filter(|i| folders || !i.folder) {
+        let live = self.items.iter().filter(|i| !i.deleted);
+        // On NTFS (`folders` false) small files and folders lie in their records.
+        for i in live.filter(|i| folders || !(i.folder || i.inside)) {
             for c in &i.clusters {
                 map[*c as usize] = true;
             }
@@ -220,7 +221,7 @@ impl Made {
         let clusters = count.div_ceil(CLUSTER / 1024) as u64;
         assert!(4 + clusters <= FIRST, "too many files");
         let own = [
-            (0, "$MFT", (4..4 + clusters).collect(), clusters * CLUSTER as u64),
+            (0usize, "$MFT", (4..4 + clusters).collect(), clusters * CLUSTER as u64),
             (5, ".", Vec::new(), 0),
             (6, "$Bitmap", vec![1], bits.len() as u64),
         ];
@@ -494,7 +495,7 @@ fn dos(t: u64) -> (u16, u16) {
     let secs = (t / 10_000_000) as i64 - 11_644_473_600;
     let ((y, m, d), s) = (civil(secs.div_euclid(86_400)), secs.rem_euclid(86_400));
     let date = (y - 1980) << 9 | m << 5 | d;
-    let time = (s / 3600) << 11 | (s / 60 % 60) << 5 | s % 60 / 2;
+    let time = (s / 3600) << 11 | (s / 60 % 60) << 5 | (s % 60 / 2);
     (date as u16, time as u16)
 }
 
@@ -544,7 +545,7 @@ fn fat_entries(n: usize, i: &Item) -> Vec<u8> {
         }
         for (k, u) in units.chunks(26).enumerate().rev() {
             let mut e = [0; 32];
-            e[0] = k as u8 + 1 | if k + 1 == parts { 0x40 } else { 0 };
+            e[0] = (k as u8 + 1) | if k + 1 == parts { 0x40 } else { 0 };
             (e[11], e[13]) = (0x0F, check);
             for (at, part) in [(1, &u[..10]), (14, &u[10..22]), (28, &u[22..])] {
                 put(&mut e, at, part);
