@@ -47,6 +47,37 @@ A search covers all 13 pages, and a filter shows what applies to this PC. There 
   and the filter for this PC, come with the pages whose items have a range of Windows versions.
 - Windows 7 has no Store apps: the page says so.
 
+### Removing apps
+
+Not open yet: in every version people get the button is off and the rows have no boxes. It works in a
+debug or `dev` build inside a virtual machine, until it has been measured there what goes with an
+app (`closed` in `crates/app/src/pages/debloat/work.rs`).
+
+- Tick apps, then **Remove...**. Several ticked at once (Space, the menu, a group) takes only apps
+  Windows says came from the Microsoft Store; any other is ticked by itself. There is no box for all.
+- An app that has to stay has no box, and its row says why: what Windows or other apps need, Linux
+  systems and the Android one, apps other packages add to, and whatever couldn't be read. A name
+  nobody has looked up yet stays when its publisher is the one of Windows' own parts. Microsoft Edge too: its package
+  is only its entry in Windows.
+- One question before every removal. What is lost stands first, then each app by its name: what the
+  person may lose with it, and whether it can come back. An app has its own box there, not ticked,
+  when it may hold work that is nowhere else (a game's progress too), when nobody has looked up what
+  it holds, or when no way back is known: without that box the app stays.
+- What apps hold is a table (`WORK` in `crates/debloat/src/apps.rs`): only in the app, in an account
+  the app needs, in files that stay, or settings only. Where sources differ, it counts as only in the
+  app. Of an app that isn't in it the question says that it isn't known.
+- Each app is read again before it goes. One that was updated, went, or comes back in another way
+  than the question said is left alone, and the result says so.
+- "Removed" is said only when the app is gone in every version. An app Windows gave no answer for is
+  "Not known yet"; that is looked at again whenever the results are opened, and settled after ten
+  minutes: an app that is still there then, and that Windows doesn't say it is at work on, wasn't removed.
+- An app that others run on, or add to, stays: Windows would remove those with it, without a word.
+- **Removed apps** lists what became of each, and the earlier removals from the journal. **Put back**
+  is a try with the files Windows may still have, never the app's data. **Open in the Store** opens
+  the app's page, only when pressed.
+- Started as administrator, or as another account, Mister Cleaner removes nothing here: apps belong
+  to the account that uses them.
+
 ## What lives elsewhere
 
 | Place | What lives there | What it only links to |

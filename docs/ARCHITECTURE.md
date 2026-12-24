@@ -706,6 +706,12 @@ which, are in [debloat.md](debloat.md). Its Apps page (`pages/debloat.rs`) reads
 visit on a thread of its own (`pages/debloat/read.rs`, through System Info's `Once`), then measures
 each app's folder on another, two minutes at most in all; an app not measured by then has no size.
 
+Removing apps from that page (not open in a version people get, [debloat.md](debloat.md)) has five
+parts in `pages/debloat/`: `removing.rs` keeps the step it is at and the ticks, `question.rs` and
+`removed.rs` are the question and the list of results, `words.rs` has the sentences, and `work.rs`
+speaks to the change engine. Each order opens the engine on the person's own journal, on a thread of
+its own, and closes it again; `closed` is asked by the page and again before the engine is opened.
+
 ## Custom Clean's definitions and Analyze (`crates/cleaners`)
 
 The items come from three open sources, each kept unchanged in `crates/cleaners/data/` with its
