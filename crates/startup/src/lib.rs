@@ -127,8 +127,17 @@ impl Row {
 /// once may only have been a slow moment, so that one comes right after; more often, or for one
 /// that is known, it comes last. So on a slow PC each reading goes on where the one before ended.
 pub fn order(rows: &[Row], known: &HashSet<String>, stuck: &HashMap<String, u32>) -> Vec<usize> {
-    let _ = (known, stuck);
-    (0..rows.len()).collect()
+    let turn = |row: &Row| {
+        let known = known.contains(&row.id);
+        match stuck.get(&row.id).copied().unwrap_or(0) {
+            0 if known => 2,
+            n @ (0 | 1) if !known => n,
+            n => n.saturating_add(2),
+        }
+    };
+    let mut out: Vec<usize> = (0..rows.len()).collect();
+    out.sort_by_key(|i| turn(&rows[*i]));
+    out
 }
 
 /// A list, and what is missing from it.
