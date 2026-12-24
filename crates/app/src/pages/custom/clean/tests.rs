@@ -294,9 +294,10 @@ fn a_clean_shows_how_far_it_is_and_stops_once() {
     assert!(h.button("Stop").is_none(), "it can't be pressed twice");
     let stops = h.orders().iter().filter(|o| **o == Order::Stop).count();
     assert_eq!(stops, 1);
-    h.demo.borrow_mut().answer(0);
-    h.settle();
+    h.answer(0);
     h.says("796 files weren't looked at any more.");
+    assert!(h.off("Undo"), "the list is read first");
+    h.answer(0);
     h.says("Kept, so you can undo.");
     h.click("Undo");
     assert!(h.orders().contains(&Order::Undo(vec![9])));
