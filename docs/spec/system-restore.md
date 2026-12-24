@@ -21,6 +21,8 @@ Pixels are client-area pixels at 100 % display scale, in a client area of 1008 x
 | A drive's protection | the registry's list of protected volumes, `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SPP\Clients`, and the policy `DisableSR` | expected not to be needed |
 | The room | WMI, `Win32_ShadowStorage` | needed |
 
+- It is read when the page opens, after an act and with F5; not each time the window is used again,
+  since asking a drive can wake a sleeping disk.
 - The points come in the order of their numbers, the newest first. The date is the PC's local time; one
   that is no date shows as "Not known", and the point stays in the list.
 - Without the rights an empty answer is never shown as "no restore points".
@@ -34,12 +36,19 @@ Pixels are client-area pixels at 100 % display scale, in a client area of 1008 x
 
 - **Restore** opens Windows' own System Restore (`rstrui.exe`, by its full path) as the desktop's user;
   Windows asks for the rights itself.
-- **Create** and **Remove** are off (`MAKE_RESTORE_POINT`, `REMOVE_RESTORE_POINT` with
-  `DELETE_FOR_GOOD` in `abilities.rs`), and the code that starts them asks the same constants.
+- **Create** and **Remove** are off (`MAKE_RESTORE_POINT` and `REMOVE_RESTORE_POINT` in
+  `abilities.rs`), and the code that starts them asks the same constants.
 - **The newest point can never be removed**, and the page says why. The newest is the one with the
   highest number. The list is read again right before a removal: a point that became the newest, that
   changed, or a list that isn't whole, and nothing is removed.
 - A removal has no way back, so it isn't in the change engine's journal; its question says so.
+
+## Before the acts are switched on
+
+- A removal goes through the change engine's restore point helper, with its COM security, a time limit
+  and its lock (`TURN_NAME`): today it would run in the app's own process.
+- Both acts are tried on Windows 7, 10 and 11 in test machines, and there it is looked up what WMI
+  answers without administrator rights and what the list of protected volumes holds.
 
 ## States for pictures
 
