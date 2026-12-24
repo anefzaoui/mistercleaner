@@ -428,6 +428,46 @@ mod tests {
         assert_eq!(c.note.unwrap(), "1 more is not known to be on or off.");
     }
 
+    /// "0 start" is said only when every place was read and every entry's state is known.
+    #[test]
+    fn no_program_starts_only_when_that_is_known() {
+        let unread = || vec!["HKLM:Run".to_string()];
+        for (off, unknown, unread) in [
+            (2, 0, unread()),
+            (0, 3, vec![]),
+            (2, 1, vec![]),
+            (0, 0, unread()),
+        ] {
+            let s = Startup {
+                off,
+                unknown,
+                unread,
+                ..Startup::default()
+            };
+            let c = speed(&Ok(s.clone()));
+            assert_eq!((&*c.number, &*c.counts), ("?", "not known"), "{s:?}");
+            assert!(c.note.is_some());
+        }
+        let c = speed(&Ok(Startup {
+            off: 2,
+            ..Startup::default()
+        }));
+        assert_eq!(c.number, "0");
+        assert!(c.looked.contains("tasks and services weren't looked at"));
+    }
+
+    #[test]
+    fn registry_entries_beside_files_are_counted_too() {
+        let c = found(Files {
+            items: 2,
+            files: 3,
+            registry: 6,
+            ..Files::default()
+        });
+        assert!(c.counts.starts_with("in 3 files"));
+        assert!(c.looked.contains("6 registry entries"), "{}", c.looked);
+    }
+
     fn protection(kind: Kind, standing: Standing) -> Protection {
         Protection {
             standing,
