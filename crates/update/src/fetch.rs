@@ -5,17 +5,23 @@
 //!
 //! Ported from Mister Download Manager's `crates/tools/src/update.rs` (`fetch`) and `lib.rs`
 //! (`signed_list`, `sum_for`) (ATTRIBUTION.md); MDM's download engine is replaced by one
-//! streamed request, without resuming.
+//! streamed request. What a lost connection leaves of a file stays, and the next fetch asks for the
+//! rest only ([`download_checked`]); the SHA-256 is always the whole file's, so what was there before
+//! is checked like the rest.
 //!
 //! A release file's name holds its version, and its checksum is looked up by that name in the
 //! signed list: a list of an older release, signed as it is, names no file of a newer one, so a
 //! server can't pass an old release off as a new one.
 
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use aws_lc_rs::digest;
-use tokio::io::AsyncWriteExt;
+use reqwest::StatusCode;
+use reqwest::header::{CONTENT_RANGE, RANGE};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 use crate::release::{SUMS, SUMS_SIG};
 use crate::{Error, Net, PART_SUFFIX, Route};
@@ -30,6 +36,8 @@ pub(crate) const MAX_FILE: u64 = 1 << 30;
 pub struct Progress {
     pub got: AtomicU64,
     pub total: AtomicU64,
+    /// The file is here, and is being checked and made ready.
+    pub arrived: AtomicBool,
 }
 
 impl Progress {
@@ -118,17 +126,77 @@ fn plain_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
+/// A release file that is what the signed list says, open so that no other program can write,
+/// rename or remove it while this lives (on Windows): what was checked is what is used.
+#[derive(Debug)]
+pub struct Checked {
+    path: PathBuf,
+    file: File,
+    sum: [u8; 32],
+}
+
+impl Checked {
+    /// Open the file at `path` and take it only if its SHA-256 is `sum`.
+    fn open(path: &Path, sum: [u8; 32]) -> Result<Checked, Error> {
+        let mut how = std::fs::OpenOptions::new();
+        how.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // FILE_SHARE_READ alone.
+            how.share_mode(1);
+        }
+        let checked = Checked {
+            file: how.open(path)?,
+            path: path.to_owned(),
+            sum,
+        };
+        checked.check()?;
+        Ok(checked)
+    }
+
+    /// Whether it is still the file that was checked, read again from its start.
+    pub fn check(&self) -> Result<(), Error> {
+        let mut file = &self.file;
+        file.seek(SeekFrom::Start(0))?;
+        let mut hash = digest::Context::new(&digest::SHA256);
+        let mut buf = vec![0; 256 * 1024];
+        loop {
+            match file.read(&mut buf)? {
+                0 => break,
+                n => hash.update(&buf[..n]),
+            }
+        }
+        if hash.finish().as_ref() == self.sum {
+            Ok(())
+        } else {
+            Err(Error::BadChecksum)
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn file(&self) -> &File {
+        &self.file
+    }
+}
+
 /// Fetch release file `name` from `assets` (name, download address) into `dir`, after checking
 /// the release's [`SUMS`] is signed by Mister Cleaner's release key ([`crate::signed_by_mcl`]),
-/// and check the file against it. Returns the file. While [`crate::RELEASE_KEY`] is the
-/// placeholder, every list fails ([`Error::BadSignature`]) and nothing is downloaded.
+/// and check the file against it. A program without a release key asks no server for anything
+/// ([`Error::NoKey`]).
 pub async fn fetch(
     net: &Net,
     assets: &[(String, String)],
     name: &str,
     dir: &Path,
     progress: &Progress,
-) -> Result<PathBuf, Error> {
+) -> Result<Checked, Error> {
+    if !crate::has_release_key() {
+        return Err(Error::NoKey);
+    }
     fetch_with(net, assets, name, dir, progress, &crate::signed_by_mcl).await
 }
 
@@ -140,7 +208,7 @@ pub(crate) async fn fetch_with(
     dir: &Path,
     progress: &Progress,
     signed: &(dyn Fn(&[u8], &[u8]) -> bool + Sync),
-) -> Result<PathBuf, Error> {
+) -> Result<Checked, Error> {
     if !plain_name(name) {
         return Err(Error::BadRelease(format!("{name:?} isn't a file's name")));
     }
@@ -157,30 +225,62 @@ pub(crate) async fn fetch_with(
     let from = url(name)?;
     tokio::fs::create_dir_all(dir).await?;
     let file = dir.join(name);
+    // Here already, from a try that ended later.
+    if let Ok(checked) = Checked::open(&file, expected) {
+        return Ok(checked);
+    }
     // Downloaded under a name of its own, renamed once it checks out.
-    let part = dir.join(format!("{name}{PART_SUFFIX}"));
+    let part = part_of(dir, name);
     download_checked(&net.client, &from, &part, expected, progress).await?;
+    progress.arrived.store(true, Ordering::Relaxed);
     tokio::fs::rename(&part, &file).await?;
-    Ok(file)
+    // Another program could have changed it since it was written.
+    Checked::open(&file, expected).inspect_err(|e| {
+        if matches!(e, Error::BadChecksum) {
+            let _ = std::fs::remove_file(&file);
+        }
+    })
 }
 
-/// Removes its file when dropped, unless kept: a download that failed, was refused or was
-/// cancelled (its future dropped) leaves nothing behind.
-struct Part<'a> {
-    path: &'a Path,
-    keep: bool,
+fn part_of(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}{PART_SUFFIX}"))
 }
 
-impl Drop for Part<'_> {
-    fn drop(&mut self) {
-        if !self.keep {
-            let _ = std::fs::remove_file(self.path);
+/// Remove what a fetch of `name` left in `dir`: the person cancelled it.
+pub fn discard(dir: &Path, name: &str) {
+    if !plain_name(name) {
+        return;
+    }
+    for file in [part_of(dir, name), dir.join(name)] {
+        if let Err(e) = std::fs::remove_file(&file)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("{}: not removed ({e})", file.display());
         }
     }
 }
 
-/// Download `url` into `part`, counting into `progress`, and keep it only when its SHA-256,
-/// computed as it arrives, is `expected`; otherwise it is deleted ([`Error::BadChecksum`]).
+/// Remove the release files in `dir` that no copy of version `current` needs any more: its own
+/// version's and older ones, whole or in part. Anything else there stays.
+pub fn tidy(dir: &Path, current: &str) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let whole = name.strip_suffix(PART_SUFFIX).unwrap_or(name);
+        let over = crate::release::version_in(whole)
+            .is_some_and(|version| !mcl_version::newer(version, current));
+        if over && entry.file_type().is_ok_and(|t| t.is_file()) {
+            discard(dir, whole);
+        }
+    }
+}
+
+/// Download `url` into `part`, counting into `progress`; there when this returns, its SHA-256 is
+/// `expected`. What an earlier try left in `part` is gone on from, when the server can. A lost
+/// connection (or this future dropped) leaves what has arrived for the next try. A file that isn't
+/// the right one is deleted, and so is one the disk has no room for.
 async fn download_checked(
     route: &Route,
     url: &str,
@@ -188,39 +288,128 @@ async fn download_checked(
     expected: [u8; 32],
     progress: &Progress,
 ) -> Result<(), Error> {
-    let mut guard = Part {
-        path: part,
-        keep: false,
+    let had = tokio::fs::metadata(part).await.map_or(0, |m| m.len());
+    let mut done = download(route, url, part, expected, progress).await;
+    if had > 0 && matches!(done, Err(Error::BadChecksum)) {
+        // What was there may have been the damaged part: once more, from the start.
+        tracing::info!("{url}: started over, as the file that was gone on with is damaged");
+        remove(part).await;
+        done = download(route, url, part, expected, progress).await;
+    }
+    let spoilt = match &done {
+        Err(Error::BadChecksum) => {
+            tracing::warn!("{url}: not the file the signed checksum list names; deleted");
+            true
+        }
+        Err(Error::TooLarge(_)) => true,
+        Err(e) => e.disk_full(),
+        Ok(()) => false,
     };
-    let mut resp = route.to(url).get(url).send().await?.error_for_status()?;
-    let total = resp.content_length();
+    if spoilt {
+        remove(part).await;
+    }
+    done
+}
+
+async fn remove(part: &Path) {
+    let _ = tokio::fs::remove_file(part).await;
+}
+
+/// One try of [`download_checked`].
+async fn download(
+    route: &Route,
+    url: &str,
+    part: &Path,
+    expected: [u8; 32],
+    progress: &Progress,
+) -> Result<(), Error> {
+    let mut out = tokio::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(part)
+        .await?;
+    // What is there counts for the checksum like the rest.
+    let mut hash = digest::Context::new(&digest::SHA256);
+    let mut got = 0u64;
+    let mut buf = vec![0; 256 * 1024];
+    loop {
+        let n = out.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+        got += n as u64;
+    }
+    let right = |hash: digest::Context| hash.finish().as_ref() == expected;
+    if got > 0 && right(hash.clone()) {
+        return Ok(());
+    }
+
+    let mut ask = route.to(url).get(url);
+    if got > 0 {
+        ask = ask.header(RANGE, format!("bytes={got}-"));
+    }
+    let mut resp = ask.send().await?;
+    // The server has no more than what is there: that isn't the file, or not all of it is good.
+    if got > 0 && resp.status() == StatusCode::RANGE_NOT_SATISFIABLE {
+        return Err(Error::BadChecksum);
+    }
+    resp = resp.error_for_status()?;
+    let goes_on = resp.status() == StatusCode::PARTIAL_CONTENT && got > 0;
+    if goes_on && !starts_at(&resp, got) {
+        tracing::warn!("{url}: the server sent another part than the one asked for");
+        return Err(Error::BadChecksum);
+    }
+    if !goes_on {
+        // The whole file, whatever was asked for.
+        out.set_len(0).await?;
+        out.seek(SeekFrom::Start(0)).await?;
+        hash = digest::Context::new(&digest::SHA256);
+        got = 0;
+    }
+    let total = resp.content_length().map(|rest| rest.saturating_add(got));
     if total.is_some_and(|t| t > MAX_FILE) {
         return Err(Error::TooLarge(url.to_owned()));
     }
     progress.total.store(total.unwrap_or(0), Ordering::Relaxed);
-    progress.got.store(0, Ordering::Relaxed);
-    let mut hash = digest::Context::new(&digest::SHA256);
-    let mut got = 0u64;
-    {
-        let mut out = tokio::fs::File::create(part).await?;
-        while let Some(chunk) = resp.chunk().await? {
-            got += chunk.len() as u64;
-            if got > MAX_FILE {
-                return Err(Error::TooLarge(url.to_owned()));
+    progress.got.store(got, Ordering::Relaxed);
+    loop {
+        let chunk = match resp.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => break,
+            Err(e) => {
+                // What has arrived stays: the next try goes on from there.
+                out.flush().await?;
+                return Err(e.into());
             }
-            hash.update(&chunk);
-            out.write_all(&chunk).await?;
-            progress.got.store(got, Ordering::Relaxed);
+        };
+        if got + chunk.len() as u64 > MAX_FILE {
+            return Err(Error::TooLarge(url.to_owned()));
         }
-        out.flush().await?;
-        out.sync_all().await?;
+        crate::exchange::disk::before("download", part)?;
+        out.write_all(&chunk).await?;
+        hash.update(&chunk);
+        got += chunk.len() as u64;
+        progress.got.store(got, Ordering::Relaxed);
     }
-    if hash.finish().as_ref() != expected {
-        tracing::warn!("{url}: not the file the signed checksum list names; deleted");
-        return Err(Error::BadChecksum);
+    out.flush().await?;
+    out.sync_all().await?;
+    if right(hash) {
+        Ok(())
+    } else {
+        Err(Error::BadChecksum)
     }
-    guard.keep = true;
-    Ok(())
+}
+
+/// Whether a partial answer starts at byte `at` (`Content-Range: bytes 100-199/200`).
+fn starts_at(resp: &reqwest::Response, at: u64) -> bool {
+    resp.headers()
+        .get(CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok()?.strip_prefix("bytes "))
+        .and_then(|v| v.split_once('-')?.0.trim().parse::<u64>().ok())
+        == Some(at)
 }
 
 #[cfg(test)]
