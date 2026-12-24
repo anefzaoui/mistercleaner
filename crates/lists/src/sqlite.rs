@@ -54,6 +54,8 @@ pub fn column(db: &[u8], wal: &[u8], table: &str, column: &str) -> Result<Vec<St
 
 struct File<'a> {
     db: &'a [u8],
+    /// The bytes of the file and its log together.
+    size: usize,
     page: usize,
     /// A page without the bytes at its end that SQLite leaves to extensions.
     usable: usize,
@@ -109,6 +111,7 @@ impl<'a> File<'a> {
         }
         let mut file = File {
             db,
+            size: db.len() + wal.len(),
             page,
             usable,
             newer: log(wal, page)?,
@@ -140,6 +143,8 @@ impl<'a> File<'a> {
         each: &mut dyn FnMut(&[u8]) -> Result<(), Broken>,
     ) -> Result<(), Broken> {
         let mut seen = HashSet::new();
+        // Each byte belongs to one row: more than the whole file means that rows share their pages.
+        let mut left = self.size;
         let mut open = vec![(top, 0)];
         while let Some((n, depth)) = open.pop() {
             if depth > DEEPEST || !seen.insert(n) {
@@ -163,7 +168,11 @@ impl<'a> File<'a> {
                 0x0d => {
                     for i in 0..cells {
                         let cell = be16(page, head + 8 + 2 * i)?;
-                        each(&self.row(page, cell)?)?;
+                        let row = self.row(page, cell)?;
+                        left = left
+                            .checked_sub(row.len())
+                            .ok_or(Broken("its rows are larger than the file"))?;
+                        each(&row)?;
                     }
                 }
                 _ => return Err(Broken("a page of another kind")),
