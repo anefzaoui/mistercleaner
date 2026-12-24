@@ -73,6 +73,7 @@ pub mod kinds {
     pub static OFFICE: Icon = icon!("kinds" / "office", false);
     pub static DEVELOPER: Icon = icon!("kinds" / "developer", false);
     pub static SYSTEM: Icon = icon!("kinds" / "system", false);
+    pub static ADDON: Icon = icon!("kinds" / "addon", false);
 }
 
 /// Health Check's heart (96 x 96 at 100 %).
@@ -302,6 +303,7 @@ mod tests {
             &kinds::OFFICE,
             &kinds::DEVELOPER,
             &kinds::SYSTEM,
+            &kinds::ADDON,
         ]);
         v.extend(
             SYSINFO

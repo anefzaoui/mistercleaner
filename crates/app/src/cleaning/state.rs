@@ -10,6 +10,7 @@ use super::account::Account;
 use super::catalog::{self, Row};
 use super::task::{Analyzing, Detecting, Polled, Report, Selected};
 use super::ticks::Ticks;
+use crate::appicons::Known;
 
 /// What a tab is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,6 +127,30 @@ impl Custom {
                 self.ticks.set(row, on, &|row| catalog::mark(row, defs()));
             }
         }
+    }
+
+    /// What the row the results call `name` ("Firefox - Cookies", [`Custom::selected`]) shows as its
+    /// icon: its own, or for a part of a program the program's, on its group; and the group's kind,
+    /// for our drawing of it where neither is known.
+    pub fn icon_of(&self, name: &str) -> Option<(Option<&Known>, catalog::Kind)> {
+        [&self.windows[..], self.apps.as_deref().unwrap_or(&[])]
+            .into_iter()
+            .find_map(|rows| {
+                let mut above = None;
+                rows.iter().find_map(|row| match row {
+                    Row::Group { kind, icon, .. } => {
+                        above = Some((icon.as_ref(), *kind));
+                        None
+                    }
+                    Row::Item {
+                        group, label, icon, ..
+                    } => {
+                        let rest = name.strip_prefix(group.as_str())?.strip_prefix(" - ")?;
+                        let (program, kind) = above.filter(|_| rest == label)?;
+                        Some((icon.as_ref().or(program), kind))
+                    }
+                })
+            })
     }
 
     /// Whether the installed applications are being looked for.
@@ -332,6 +357,32 @@ mod tests {
         let (apps, on) = c.rows(Tab::Applications);
         assert_eq!(apps.len(), 2);
         assert_eq!(on, [false, true]);
+    }
+
+    /// Every row of the results has an icon (#87): an application its own, a part of a program the
+    /// program's, a row of a group of a kind at least that kind.
+    #[test]
+    fn every_row_of_the_results_has_its_icon() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join(r"Program Files\Delta")).unwrap();
+        let mut c = custom(tmp.path());
+        let w = wake();
+        c.find_apps(&w);
+        settle(&mut c, &w);
+        for tab in [Tab::Windows, Tab::Applications] {
+            let all: Vec<usize> = (0..c.rows(tab).0.len()).collect();
+            c.set(tab, &all, true);
+        }
+        let names: Vec<String> = c.selected().into_iter().map(|s| s.label).collect();
+        assert!(names.len() > 5);
+        for name in &names {
+            let (known, kind) = c.icon_of(name).unwrap_or_else(|| panic!("{name}"));
+            assert!(known.is_some(), "{name}: only our drawing of {kind:?}");
+        }
+        let of = |name: &str| c.icon_of(name).unwrap().0.unwrap().name.as_str();
+        assert_eq!(of("Microsoft Edge - Cookies"), "Microsoft Edge");
+        assert_eq!(of("Utilities - Delta Logs"), "Delta Logs");
+        assert!(c.icon_of("Utilities - Gone").is_none());
     }
 
     /// The applications are found after the saved ticks are read: they get theirs then. An entry

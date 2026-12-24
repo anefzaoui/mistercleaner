@@ -35,7 +35,7 @@ use crate::tools::{Data, Hive, Look, MOST_ITEMS, Pc, Raw, Stored, Value, is_misr
 const MOST_DATA: u32 = 64 * 1024;
 
 /// A file kept online only: reading it would download it.
-const AWAY: u32 =
+pub(super) const AWAY: u32 =
     FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN;
 
 /// This PC, for the lists of the Tools pages.
