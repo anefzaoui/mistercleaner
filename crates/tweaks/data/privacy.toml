@@ -1141,3 +1141,32 @@ off = "not there"
 also-off = [0]
 policy = true
 from = 19041
+
+[[tweak]]
+id = "web-search-policy"
+name = "No web results in search by policy"
+does = "Windows' search sends nothing you type to the web and shows no results from there."
+loses = "Search finds no web pages and answers."
+page = "privacy"
+group = "Search and Bing"
+words = ["Bing", "internet"]
+level = "careful"
+after = "explorer"
+admin = true
+settings = "ms-settings:search-permissions"
+windows = [
+    { from = 17134, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#donotusewebresults" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#donotusewebresults", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+name = "ConnectedSearchUseWeb"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
