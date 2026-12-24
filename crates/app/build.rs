@@ -4,7 +4,8 @@
 
 /// Windows' own libraries, loaded at first use by full path (win32/first.rs), in every build.
 /// tests/start.rs fails when the program needs one that is neither here nor in its own list.
-const LATE: [&str; 15] = [
+const LATE: [&str; 16] = [
+    "advapi32",
     "bcrypt",
     "bcryptprimitives",
     "combase",
