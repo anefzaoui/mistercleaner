@@ -1,7 +1,7 @@
 //! The Graphics, Optical Drives, Audio and Peripherals pages (#77), from the one list of devices
 //! (`devices.rs`) and, for the adapters' load, memory and temperature, the live values.
 
-use crate::devices::{self, Device, Devices, Link, Printer, class};
+use crate::devices::{self, Device, Devices, Link, Printer, Screen, class};
 use crate::edid;
 use crate::live::{Gpu, Live};
 use crate::model::{Column, Page, Row, Section, Table, icon};
@@ -24,7 +24,7 @@ pub fn page(id: &str, got: Got<'_, Devices>, now: Option<&Live>) -> Option<Page>
         Got::Read(_) => Some("Windows didn't give its list of devices"),
         _ => Some(got.why()),
     };
-    let sections = match (got, why) {
+    let mut sections = match (got, why) {
         (Got::Read(d), None) => match id {
             "graphics" => graphics(d, now),
             "optical" => optical(d),
@@ -41,6 +41,13 @@ pub fn page(id: &str, got: Got<'_, Devices>, now: Option<&Live>) -> Option<Page>
             all
         }
     };
+    if got.get().is_some_and(|d| d.cut) {
+        let why = format!(
+            "not listed: Windows has more than the {} read here",
+            devices::MOST
+        );
+        sections.push(Section::new("The rest").row(Row::missing("Other devices", why)));
+    }
     Some(Page {
         id: id.into(),
         title: title.into(),
@@ -68,20 +75,24 @@ fn section(title: &str, d: &Device) -> Section {
     }
 }
 
-/// Whether a device's name may be one a person gave it: a Bluetooth device brings its own ("Sam's
-/// phone"), and Windows names its sound after it.
+/// Whether a device's name may be one a person gave it: a Bluetooth device and a phone on USB
+/// bring their own ("Sam's phone"), and Windows names other things after them, such as the sound.
 fn personal(all: &Devices, d: &Device) -> bool {
     let brought = |d: &Device| {
-        d.class == class::BLUETOOTH
-            && all.link(d) == Some(Link::Bluetooth)
-            && !d.base.name.is_empty()
+        let link = match d.class.as_str() {
+            class::BLUETOOTH => Link::Bluetooth,
+            // On USB: Windows lists each stick's volume as a portable device too, by software.
+            class::PORTABLE => Link::Usb,
+            _ => return false,
+        };
+        all.link(d) == Some(link) && !d.base.name.trim().is_empty()
     };
-    if all.link(d) == Some(Link::Bluetooth) {
+    if d.class == class::PORTABLE || all.link(d) == Some(Link::Bluetooth) {
         return true;
     }
     let name = d.base.name.to_lowercase();
     let mut all_of_it = all.devices.iter().flatten();
-    all_of_it.any(|b| brought(b) && name.contains(&b.base.name.to_lowercase()))
+    all_of_it.any(|b| brought(b) && name.contains(b.base.name.trim().to_lowercase().as_str()))
 }
 
 /// A table of devices, with their icons; a name a person may have given is private.
@@ -138,8 +149,9 @@ fn driver_row(d: &Device) -> Row {
 
 /// Whether it works, in words.
 fn state(d: &Device) -> Row {
-    match d.problem() {
-        None => Row::new("State", "works"),
+    match d.base.problem {
+        None => Row::missing("State", NOT_SAID),
+        Some(0) => Row::new("State", "works"),
         Some(code) => Row::new(
             "State",
             format!("{} (code {code})", devices::problem_text(code)),
@@ -199,15 +211,16 @@ fn monitor(all: &Devices, d: &Device) -> Section {
     let e = all.edid(d);
     let own = e.and_then(|e| e.name.as_deref());
     let mut s = section(own.unwrap_or(name(d)), d);
-    match all.screen(d) {
-        Some(on) => {
-            let hertz = on.hertz.map_or(String::new(), |h| format!(" at {h} Hz"));
+    let screen = all.screen(d);
+    match screen.and_then(|on| Some((on, on.mode?))) {
+        Some((on, mode)) => {
+            let hertz = mode.hertz.map_or(String::new(), |h| format!(" at {h} Hz"));
             s = s.row(Row::new(
                 "Shows",
-                format!("{} x {}{hertz}", on.width, on.height),
+                format!("{} x {}{hertz}", mode.width, mode.height),
             ));
             s = s.row(
-                Row::new("Colours", format!("{} bits for each pixel", on.bits))
+                Row::new("Colours", format!("{} bits for each pixel", mode.bits))
                     .hint("As Windows' desktop has them: 32 bits are 8 for each of red, green and blue, and 8 that aren't shown."),
             );
             let main = if on.primary {
@@ -215,7 +228,7 @@ fn monitor(all: &Devices, d: &Device) -> Section {
             } else {
                 "beside the main screen"
             };
-            let (x, y) = on.at;
+            let (x, y) = mode.at;
             s = s.row(
                 Row::new("On the desktop", format!("{main}, at {x}, {y}")).hint(
                     "Where its top left corner is, counted from the main screen's, in pixels.",
@@ -224,17 +237,22 @@ fn monitor(all: &Devices, d: &Device) -> Section {
             s = s.row(Row::new("Connected to", &on.adapter));
         }
         None => {
-            s = s.row(Row::missing(
-                "Shows",
-                "nothing now: the desktop doesn't use it",
-            ));
+            // Only a whole list says that this monitor isn't in it.
+            let whole = |all: &Vec<Screen>| all.iter().all(|s| s.monitor.is_some());
+            let unused = screen.is_none() && all.screens.as_ref().is_some_and(whole);
+            let why = if unused {
+                "nothing now: the desktop doesn't use it"
+            } else {
+                "not read: Windows didn't say what is on it"
+            };
+            s = s.row(Row::missing("Shows", why));
         }
     }
     let Some(e) = e else {
         return s
             .row(Row::missing(
                 "The monitor's own facts",
-                "it gave Windows no description of itself (EDID)",
+                "Windows has no description from it (EDID) that can be read",
             ))
             .row(driver_row(d))
             .row(state(d));
@@ -402,7 +420,7 @@ fn peripherals(all: &Devices) -> Vec<Section> {
         }
         out.push(with_table(Section::new(title), group(all, &these)));
     }
-    out.push(printers(&all.printers));
+    out.push(printers(all.printers.as_deref()));
     out.push(usb(all));
     out
 }
@@ -442,7 +460,11 @@ fn port_is_private(port: &str) -> bool {
     !plain.iter().any(|p| up.starts_with(p))
 }
 
-fn printers(all: &[Printer]) -> Section {
+fn printers(all: Option<&[Printer]>) -> Section {
+    let Some(all) = all else {
+        let why = "Windows' list of them couldn't be read";
+        return Section::new("Printers").row(Row::missing("Printers", why));
+    };
     if all.is_empty() {
         return Section::new("Printers").row(Row::new("Printers", "none"));
     }
@@ -513,6 +535,12 @@ fn usb(all: &Devices) -> Section {
             .hint("The maker's number and the product's, as the USB standard gives them."),
         Column::new("Serial number").private(),
     ];
-    let table = device_table(all, &these, columns, rows);
+    let mut table = device_table(all, &these, columns, rows);
+    for (n, d) in these.iter().enumerate() {
+        let on = d.parent.as_deref().and_then(|p| all.by_id(p));
+        if on.is_some_and(|on| personal(all, on)) {
+            table = table.private_cell(n, 1);
+        }
+    }
     with_table(Section::new("USB"), table)
 }
