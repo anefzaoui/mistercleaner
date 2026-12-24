@@ -960,3 +960,152 @@ kind = "dword"
 on = 0
 off = "not there"
 also-off = [1]
+
+# Notifications.
+
+[[tweak]]
+id = "notifications-center"
+name = "Remove the notification centre"
+does = "The list of past notifications is gone from the taskbar."
+loses = "You can no longer read a notification you missed."
+page = "taskbar"
+group = "Notifications"
+words = ["action center", "bell"]
+level = "careful"
+after = "sign-out"
+admin = true
+settings = "ms-settings:notifications"
+windows = [
+    { from = 10240, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-taskbar#disablenotificationcenter" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-taskbar#disablenotificationcenter", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "DisableNotificationCenter"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "notifications-all-apps"
+name = "Turn off notifications from all apps"
+does = "No app can show a notification any more."
+loses = "You miss messages, calendar reminders and calls that only a notification tells you about."
+warning = "Security programs also use notifications to tell you about a threat. You would no longer see those of apps. To silence a few apps only, use the Notifications page of Windows."
+page = "taskbar"
+group = "Notifications"
+words = ["toast", "pop-up", "banner"]
+kind = "confirm"
+level = "expert"
+after = "sign-out"
+admin = true
+settings = "ms-settings:notifications"
+windows = [
+    { from = 9600, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-wpn#notoastnotification" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-wpn#notoastnotification", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications'
+name = "NoToastApplicationNotification"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "notifications-tiles"
+name = "No live tiles in Start"
+does = "Tiles in the Windows 10 Start menu no longer change by themselves."
+loses = "Tiles no longer show weather, mail or news."
+page = "taskbar"
+group = "Notifications"
+words = ["live tile", "badge"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 9600, to = 16299, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 17134, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-notifications#disallowtilenotification" },
+    { from = 17134, to = 19045, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-notifications#disallowtilenotification", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications'
+name = "NoTileApplicationNotification"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "notifications-weak-charger"
+name = "No notice about a slow charger"
+does = "Windows no longer says that the PC charges slowly."
+loses = "You may not notice that a charger is too weak."
+page = "taskbar"
+group = "Notifications"
+words = ["USB", "battery"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:usb"
+windows = [
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Shell\USB'
+name = "NotifyOnWeakCharger"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "notifications-feature-ads"
+name = "No balloons that advertise features"
+does = "Windows no longer shows balloons that advertise its features."
+loses = "Nothing you would notice."
+page = "taskbar"
+group = "Notifications"
+words = ["ads", "tips"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 7601, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-taskbar#noballoonfeatureadvertisements" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-taskbar#noballoonfeatureadvertisements", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "NoBalloonFeatureAdvertisements"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
