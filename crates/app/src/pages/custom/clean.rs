@@ -560,14 +560,14 @@ impl Clean {
         let free = self.idle() && self.past_asked == 0 && self.unread.is_none();
         match act {
             Act::Back if self.files.is_some() => self.files = None,
-            Act::Back => {
+            Act::Back if self.idle() => {
                 self.view = if self.last.is_some() {
                     View::Done
                 } else {
                     View::Analyze
                 };
             }
-            Act::Past => {
+            Act::Past if self.idle() => {
                 if self.unread.is_some() {
                     if self.past_asked == 0 {
                         self.ask_past();
@@ -595,6 +595,7 @@ impl Clean {
             Act::AskDelete(cleans) if free && self.deletes => {
                 self.confirm = Confirm::delete(&self.past, &cleans);
             }
+            Act::Back | Act::Past => {}
             // The page knows what is ticked: [`Clean::panel`] looks again.
             Act::Again | Act::Undo(_) | Act::AskAnyway(_) | Act::AskDelete(_) => {}
             Act::Files(of, title) => {
@@ -795,7 +796,7 @@ impl Clean {
             _ => {
                 // Where Stop was a moment ago: a press that was meant for it starts nothing.
                 let since = self.stop_shown.map_or(f64::MAX, |at| now - at);
-                if button(ui, first, analyze) && since >= AFTER_STOP {
+                if button(ui, first, analyze) && since >= AFTER_STOP && self.idle() {
                     self.view = View::Analyze;
                     self.files = None;
                     self.last = None;
