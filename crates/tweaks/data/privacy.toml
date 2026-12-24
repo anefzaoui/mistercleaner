@@ -1683,3 +1683,33 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-camera"
+name = "Apps can't use the camera"
+does = "No app from the Store can use the camera. Other programs are not affected."
+loses = "Camera, Teams and other video apps from the Store show no picture."
+page = "privacy"
+group = "What apps may use"
+words = ["webcam"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-webcam"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesscamera" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesscamera", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessCamera"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
