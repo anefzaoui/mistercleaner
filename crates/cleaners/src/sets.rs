@@ -77,8 +77,13 @@ pub enum Group {
     Set(Set),
     /// Goes by itself, like any file.
     Single(PathBuf),
-    /// These stay.
-    Stays { files: Vec<PathBuf>, why: Why },
+    /// These stay. `database`: they are a database, a part of one, or named like one with its journal;
+    /// `false` also where that can't be told.
+    Stays {
+        files: Vec<PathBuf>,
+        why: Why,
+        database: bool,
+    },
 }
 
 /// Files that go together or not at all.
@@ -287,8 +292,21 @@ impl Sorter<'_> {
     }
 
     fn stay(&mut self, files: Vec<PathBuf>, why: Why) {
+        self.stay_as(files, why, false);
+    }
+
+    /// Files of a database stay.
+    fn database_stays(&mut self, files: Vec<PathBuf>, why: Why) {
+        self.stay_as(files, why, true);
+    }
+
+    fn stay_as(&mut self, files: Vec<PathBuf>, why: Why, database: bool) {
         if !files.is_empty() {
-            self.out.push(Group::Stays { files, why });
+            self.out.push(Group::Stays {
+                files,
+                why,
+                database,
+            });
         }
     }
 
@@ -532,13 +550,13 @@ impl Sorter<'_> {
         }
         while let Some(dir) = dirs.pop() {
             let Some(folder) = self.read(&dir) else {
-                return self.stay(listed, Why::Unreadable);
+                return self.database_stays(listed, Why::Unreadable);
             };
             for entry in folder.values() {
                 match entry.what {
                     What::Folder => dirs.push(entry.path.clone()),
                     What::File { .. } => members.push(entry.clone()),
-                    What::Link => return self.stay(listed, Why::Unreadable),
+                    What::Link => return self.database_stays(listed, Why::Unreadable),
                 }
             }
         }
@@ -577,7 +595,7 @@ impl Sorter<'_> {
             if level && is_leveldb(&name) {
                 table.push(path);
             } else if ese && is_ese_name(&name) {
-                self.stay(vec![path], Why::Ese);
+                self.database_stays(vec![path], Why::Ese);
             } else {
                 let main = match side_of(&name) {
                     Some((main, _)) if sides.contains_key(main) => main.to_string(),
@@ -595,14 +613,13 @@ impl Sorter<'_> {
         for (main, listed) in mains {
             match sides.remove(&main) {
                 Some(sides) => self.with_sides(dir, &folder, &main, sides, listed),
-                None => self.alone(dir, &folder, &main, listed, ese),
+                None => self.alone(dir, &folder, &main, listed),
             }
         }
     }
 
     /// A file with no file beside it that could be its own.
-    /// `ese`: there is an ESE database in its folder.
-    fn alone(&mut self, dir: &Path, folder: &Folder, name: &str, listed: Vec<PathBuf>, ese: bool) {
+    fn alone(&mut self, dir: &Path, folder: &Folder, name: &str, listed: Vec<PathBuf>) {
         let Some(entry) = folder.get(name) else {
             return self.single(listed);
         };
@@ -611,15 +628,14 @@ impl Sorter<'_> {
             return self.stay(listed, Why::NoFile);
         };
         if len > 0 && is_super_journal(name) {
-            return self.stay(listed, Why::Unfinished);
+            return self.database_stays(listed, Why::Unfinished);
         }
         if values_beside(folder, name) {
-            return self.stay(listed, Why::FilesBeside);
+            return self.database_stays(listed, Why::FilesBeside);
         }
-        // A database is written in pages of 512 bytes and more: without ESE logs beside it, other
-        // sizes needn't be opened, and a cache has thousands of them. What moves a single file
-        // looks at how it starts again ([`starts_like_a_database`]).
-        if len == 0 || (len % 512 != 0 && !ese) {
+        // Every file is opened that is long enough to start like a database: one that was cut off, or is
+        // being written to, can have any size.
+        if len < REGF.len() as u64 {
             return self.single(listed);
         }
         match self.contents.head(&entry.path, HEAD) {
@@ -630,7 +646,7 @@ impl Sorter<'_> {
                 let area = Area::beside(dir, name);
                 self.finish(Kind::Hive, vec![entry.clone()], listed, true, area);
             }
-            Head::Bytes(b) if is_ese_head(&b) => self.stay(listed, Why::Ese),
+            Head::Bytes(b) if is_ese_head(&b) => self.database_stays(listed, Why::Ese),
             Head::Bytes(_) => self.single(listed),
             Head::CloudOnly => self.stay(listed, Why::CloudOnly),
             Head::Unreadable | Head::NotThere => self.stay(listed, Why::Unreadable),
@@ -647,14 +663,18 @@ impl Sorter<'_> {
         listed: Vec<PathBuf>,
     ) {
         let entry = folder[main].clone();
+        // What it is can't be told then: named like a database it is, with a journal beside it.
+        let named = !sides.sqlite.is_empty();
         if entry.what == What::Link {
-            return self.stay(listed, Why::Unreadable);
+            return self.stay_as(listed, Why::Unreadable, named);
         }
         let head = match self.contents.head(&entry.path, HEAD) {
             Head::Bytes(b) => b,
-            Head::CloudOnly => return self.stay(listed, Why::CloudOnly),
+            Head::CloudOnly => return self.stay_as(listed, Why::CloudOnly, named),
             // Gone since its folder was read: something is at work there.
-            Head::Unreadable | Head::NotThere => return self.stay(listed, Why::Unreadable),
+            Head::Unreadable | Head::NotThere => {
+                return self.stay_as(listed, Why::Unreadable, named);
+            }
         };
         let mut members = vec![entry];
         members.extend(sides.sqlite.iter().cloned());
@@ -668,17 +688,19 @@ impl Sorter<'_> {
         let (logs, listed): (Vec<_>, Vec<_>) = listed
             .into_iter()
             .partition(|p| hive.contains(&fold_path(p)));
-        self.single(logs);
+        for log in logs {
+            self.alone(dir, folder, &folded_name(&log), vec![log]);
+        }
         if listed.is_empty() {
             return;
         }
         if values_beside(folder, main) {
-            return self.stay(listed, Why::FilesBeside);
+            return self.database_stays(listed, Why::FilesBeside);
         }
         if head.starts_with(SQLITE) {
             self.sqlite(dir, main, members, listed);
         } else if is_ese_head(&head) {
-            self.stay(listed, Why::Ese);
+            self.database_stays(listed, Why::Ese);
         } else if sides.sqlite.is_empty() {
             self.single(listed);
         } else {
@@ -724,7 +746,7 @@ impl Sorter<'_> {
             None
         };
         if let Some(why) = why {
-            return self.stay(listed, why);
+            return self.database_stays(listed, why);
         }
         let added: Vec<PathBuf> = members
             .iter()
@@ -745,7 +767,7 @@ impl Sorter<'_> {
         let unknown = unsure || (browsers && locks.is_empty());
         let open = self.open(&locks);
         match open.or(unknown.then_some(Why::BrowserUnknown)) {
-            Some(why) => self.stay(listed, why),
+            Some(why) => self.database_stays(listed, why),
             None => self.out.push(Group::Set(Set {
                 kind,
                 files,
@@ -820,8 +842,8 @@ pub fn starts_like_a_database(head: &[u8]) -> bool {
 }
 
 /// Whether a file is named like a part of a database that means nothing, or harm, without the rest: the
-/// side files of SQLite, the tables and logs of LevelDB, the logs of a registry hive. A hive's plain
-/// `.log` can't be told from any other log.
+/// side files of SQLite, the tables and logs of LevelDB, the logs of a registry hive, the numbered logs
+/// of ESE. A hive's plain `.log` and ESE's newest one (`V01.log`) can't be told from any other log.
 pub fn may_be_a_part(path: &Path) -> bool {
     let name = folded_name(path);
     matches!(side_of(&name), Some((_, side)) if side == Side::Sqlite || !name.ends_with(".log"))
@@ -830,6 +852,7 @@ pub fn may_be_a_part(path: &Path) -> bool {
             .iter()
             .any(|end| name.ends_with(end))
         || is_numbered_log(&name)
+        || ese_log_of(&name).is_some()
 }
 
 /// Whether a file is one of the large values that Firefox keeps in `1.files` for the database
@@ -960,7 +983,13 @@ fn read_folder(dir: &Path) -> std::io::Result<Folder> {
             analyze::Kind::Folder => What::Folder,
             analyze::Kind::Reparse => What::Link,
         };
-        folder.insert(folded_name(&path), Entry { path, what });
+        // Two names that count as one here, for Windows two files: which of them is meant can't be told.
+        if folder
+            .insert(folded_name(&path), Entry { path, what })
+            .is_some()
+        {
+            return Err(ErrorKind::InvalidData.into());
+        }
     }
     Ok(folder)
 }
@@ -1039,15 +1068,26 @@ fn rank(name: &str) -> u8 {
 }
 
 /// Whether a folder's names say that an ESE database is in it: a file only ESE makes, or a
-/// checkpoint with a log of the same base name. The database itself may have any name.
+/// checkpoint or a numbered log with a log of the same base name. The database itself may have any name.
 fn has_ese(folder: &Folder) -> bool {
     folder.keys().any(|n| {
         [".jrs", ".jtx", ".jcp", ".jfm"]
             .iter()
             .any(|e| n.ends_with(e))
             || n.strip_suffix(".chk")
+                .or_else(|| ese_log_of(n))
                 .is_some_and(|base| folder.contains_key(&format!("{base}.log")))
     })
+}
+
+/// The base name of a numbered log of ESE: three letters or digits, then 5 or 8 of a number in
+/// hexadecimal (`V0100012.log`).
+fn ese_log_of(name: &str) -> Option<&str> {
+    let (base, number) = name.strip_suffix(".log")?.split_at_checked(3)?;
+    (base.bytes().all(|c| c.is_ascii_alphanumeric())
+        && matches!(number.len(), 5 | 8)
+        && number.bytes().all(|c| c.is_ascii_hexdigit()))
+    .then_some(base)
 }
 
 /// In a folder with an ESE database: its database, logs and checkpoint.

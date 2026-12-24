@@ -1028,6 +1028,7 @@ fn no_part_of_a_database_goes_yet() {
         "000006.sst",
         "NTUSER.DAT{0a}.tm.blf",
         "NTUSER.DAT.LOG1",
+        "V0100012.log",
     ];
     for name in &lone[..6] {
         w.file(&format!(r"User Data\Default\{name}"), b"x");
@@ -1043,28 +1044,103 @@ fn no_part_of_a_database_goes_yet() {
         want(&[(r"Whole\plain.log", 0), (r"User Data\Default\plain.txt", 3)])
     );
     let whys = |why: Why| p.stays.iter().filter(|s| s.why == why).count();
-    // Whole: a.db with its three, one.db, the five of LevelDB. Parts: never whole anyway.
-    assert_eq!(whys(Why::Database), 10 + 6 + 8, "{p:?}");
-    assert_eq!(whys(Why::Set(sets::Why::Part)), 5, "{p:?}");
+    // Whole: a.db with its three, one.db, the five of LevelDB. Parts: the five that are listed.
+    assert_eq!(whys(Why::Database), 10 + 5 + 6 + 9, "{p:?}");
     assert_eq!(whys(Why::Holds), 1, "the folder of the lone ones");
     // The page has a sentence with their number for it, and none when no database is there.
     let stay = p.databases_stay().unwrap();
-    assert_eq!(stay.files, 24);
+    assert_eq!(stay.files, 30);
     // Two databases, and one byte in each of the others.
-    assert_eq!(stay.bytes, 2 * 512 + 22);
+    assert_eq!(stay.bytes, 2 * 512 + 28);
     assert!(
-        stay.sentence()
-            .starts_with("24 files belong to databases and stay: ")
+        stay.sentence().starts_with(
+            "30 files belong to databases or are named like a part of one, and stay: "
+        )
     );
     let one = DatabasesStay { files: 1, bytes: 1 };
     assert!(
-        one.sentence()
-            .starts_with("1 file belongs to a database and stays: ")
+        one.sentence().starts_with(
+            "1 file belongs to a database or is named like a part of one, and stays: "
+        )
     );
     let mut other = World::new(&[r"FileKey1=%AppData%\D|*.*"]);
     other.as_it_is = true;
     other.file(r"D\1.txt", b"x");
     assert_eq!(other.plan().databases_stay(), None);
+}
+
+/// While databases stay, each says that and nothing else: closing its browser or waiting would change
+/// nothing. What is none keeps its own reason, and so does what the person excluded.
+#[test]
+fn every_database_says_the_same_reason() {
+    let mut w = World::new(&[
+        r"FileKey1=%AppData%\Open|*.*",
+        r"FileKey1=%AppData%\Old|*.*",
+        r"FileKey1=%AppData%\P|*.*",
+        r"FileKey1=%AppData%\Not|*.*",
+    ]);
+    w.rules.databases = false;
+    w.open.insert(0);
+    for folder in ["Open", "Old", "Not"] {
+        // Of an odd size, and with a name that says nothing.
+        let cut = [&database()[..], b"cut"].concat();
+        w.file(&format!(r"{folder}\cookies"), &cut);
+        w.file(&format!(r"{folder}\a.txt"), b"x");
+    }
+    w.file(r"P\parent.lock", b"");
+    w.file(r"P\c.sqlite", &database());
+    w.excluded.paths = vec![w.data("Not")];
+    w.now += Duration::from_secs(48 * 3600);
+    w.items[1].min_age = Some(Duration::from_secs(24 * 3600));
+    let analysis = w.analyze();
+    for name in [r"Old\cookies", r"Old\a.txt"] {
+        let file = fs::File::options().write(true).open(w.data(name));
+        file.unwrap().set_modified(w.now).unwrap();
+    }
+    let p = w.plan_of(&analysis, &|| false).unwrap();
+    assert_eq!(w.goes(&p), []);
+    let lock = Why::Set(sets::Why::LockFile);
+    assert_eq!(
+        w.stays(&p),
+        left(&[
+            (r"Not\a.txt", 3, Why::Excluded),
+            (r"Not\cookies", 3, Why::Excluded),
+            (r"Old\a.txt", 1, Why::Recent),
+            (r"Old\cookies", 1, Why::Database),
+            (r"Open\a.txt", 0, Why::Open),
+            (r"Open\cookies", 0, Why::Database),
+            (r"P\c.sqlite", 2, Why::Database),
+            (r"P\parent.lock", 2, lock),
+        ])
+    );
+    assert_eq!(p.databases_stay().unwrap().files, 3);
+}
+
+/// What something else deleted since Analyze, or what a link leads to now, isn't said to be Mister
+/// Cleaner's own.
+#[test]
+fn what_is_gone_since_analyze_says_so() {
+    let w = World::new(&[
+        r"FileKey1=%AppData%\D|*.*",
+        r"FileKey1=%AppData%\E|*.*|REMOVESELF",
+    ]);
+    for name in [r"D\1.txt", r"D\2.txt", r"E\3.txt"] {
+        w.file(name, b"x");
+    }
+    let analysis = w.analyze();
+    fs::remove_file(w.data(r"D\1.txt")).unwrap();
+    fs::rename(w.data("E"), w.data("moved")).unwrap();
+    junction(&w.data("E"), &w.data("moved"));
+    let p = w.plan_of(&analysis, &|| false).unwrap();
+    assert_eq!(w.goes(&p), want(&[(r"D\2.txt", 0)]));
+    assert_eq!(
+        w.stays(&p),
+        left(&[
+            (r"D\1.txt", 0, Why::Gone),
+            (r"E\", 1, Why::Gone),
+            (r"E\3.txt", 1, Why::Gone),
+        ])
+    );
 }
 
 /// Whatever the files are called and however an item spells their folder: with the switch off nothing

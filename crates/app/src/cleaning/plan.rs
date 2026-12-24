@@ -93,6 +93,9 @@ pub enum NotPlanned {
 
 /// What a clean would change. Everything is said with the item it belongs to, by its place in
 /// [`Ask::items`]: of several that list the same file, the first that may take it.
+///
+/// **What the person is told goes isn't counted here** but from the engine's preview of these changes:
+/// it can still refuse a file, as one that has got in use, or whose own mark says that it is in the cloud.
 #[derive(Clone, Debug)]
 pub struct CleanPlan {
     /// In this order: files, item by item and a set's next to each other; folders, the deepest
@@ -168,7 +171,8 @@ impl CleanPlan {
     }
 }
 
-/// The listed files that stay as parts of databases: in no count of what goes.
+/// The listed files that stay as databases, as parts of one or as named like one: in no count of what
+/// goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DatabasesStay {
     pub files: usize,
@@ -179,8 +183,10 @@ impl DatabasesStay {
     /// For the page, once.
     pub fn sentence(&self) -> String {
         let who = match self.files {
-            1 => "1 file belongs to a database and stays".to_string(),
-            n => format!("{n} files belong to databases and stay"),
+            1 => {
+                "1 file belongs to a database or is named like a part of one, and stays".to_string()
+            }
+            n => format!("{n} files belong to databases or are named like a part of one, and stay"),
         };
         format!("{who}: Mister Cleaner leaves databases whole until it can put every one back.")
     }
@@ -258,6 +264,9 @@ pub struct Stay {
 pub enum Why {
     /// It is Mister Cleaner's own, or may be.
     Own,
+    /// It isn't there any more, or a link leads there now, or that can't be told
+    /// ([`mcl_cleaners::Plan::gone`]).
+    Gone,
     /// The program of an item that lists it runs.
     Open,
     /// The person or its item excludes it.
@@ -281,7 +290,9 @@ pub enum Why {
     Windows,
     /// It can't be told whether it is the person's.
     Nobodys,
-    /// It is a database, or a part of one, or named like one ([`SETS_PROVEN`]).
+    /// It is a database, or a part of one, or named like one ([`SETS_PROVEN`]). While databases stay it
+    /// is said of each, whatever else would keep it now: closing the browser or waiting changes
+    /// nothing. Only what the person or its item excludes, and what nobody has read, says that.
     Database,
     /// It isn't in a folder that its item names.
     NoFolder,
@@ -366,12 +377,14 @@ fn plan_with(ask: &Ask, rules: Rules) -> Result<CleanPlan, NotPlanned> {
         sets: Vec::new(),
         stays: Vec::new(),
     };
-    planner.decide(&checked.targets, &checked.left_out);
+    planner.decide(&checked.targets);
+    planner.leave(&checked.left_out, Why::Own);
+    planner.leave(&checked.gone, Why::Gone);
     planner.files(&checked.targets)?;
     planner.folders(&checked.targets);
     planner.registry(&checked.targets);
-    // Last, those that are Mister Cleaner's own: they aren't among the targets.
-    for target in &checked.left_out {
+    // Last, those that aren't among the targets.
+    for target in checked.left_out.iter().chain(&checked.gone) {
         planner.stay_as_decided(target);
     }
     if (ask.stop)() {
@@ -475,8 +488,8 @@ struct Planner<'a> {
 }
 
 impl Planner<'_> {
-    /// Decides on every target by itself.
-    fn decide(&mut self, targets: &[Target], own: &[Target]) {
+    /// The items that list each target.
+    fn listed_by(&self) -> HashMap<Name, Vec<usize>> {
         let mut by: HashMap<Name, Vec<usize>> = HashMap::new();
         for (n, report) in self.ask.analysis.items.iter().enumerate() {
             for target in &report.targets {
@@ -486,6 +499,12 @@ impl Planner<'_> {
                 }
             }
         }
+        by
+    }
+
+    /// Decides on every target by itself.
+    fn decide(&mut self, targets: &[Target]) {
+        let by = self.listed_by();
         let roots: Vec<HashMap<String, &PathBuf>> = self
             .ask
             .analysis
@@ -506,13 +525,20 @@ impl Planner<'_> {
             }
             self.listed.insert(name, decided);
         }
-        for target in own {
+    }
+
+    /// These were listed and aren't among the targets.
+    fn leave(&mut self, targets: &[Target], why: Why) {
+        if targets.is_empty() {
+            return;
+        }
+        let by = self.listed_by();
+        for target in targets {
             let name = Name::of(target);
-            let item = by[&name][0];
             let decided = Decided {
-                item,
+                item: by[&name][0],
                 takers: Vec::new(),
-                fate: Err(Why::Own),
+                fate: Err(why),
             };
             self.listed.insert(name, decided);
         }
@@ -715,6 +741,8 @@ impl Planner<'_> {
     /// The files, sorted into what goes together.
     fn files(&mut self, targets: &[Target]) -> Result<(), NotPlanned> {
         let mut listed = Vec::new();
+        // Those that stay anyway, and may be databases: that is said of them then.
+        let mut staying = Vec::new();
         let mut sizes: HashMap<String, &Target> = HashMap::new();
         for target in targets {
             let Target::File { path, .. } = target else {
@@ -723,21 +751,44 @@ impl Planner<'_> {
             sizes.insert(fold_path(path), target);
             match self.listed[&Name::of(target)].fate {
                 Ok(_) => listed.push(path.clone()),
-                Err(_) => self.stay_as_decided(target),
+                Err(Why::Excluded | Why::Unread) => self.stay_as_decided(target),
+                Err(_) if self.rules.databases => self.stay_as_decided(target),
+                Err(_) => staying.push(path.clone()),
             }
         }
         let stopped = Cell::new(false);
+        let stop = || {
+            stopped.set(stopped.get() || (self.ask.stop)());
+            stopped.get()
+        };
         let groups = sets::group(
             &listed,
-            &|path| {
-                stopped.set(stopped.get() || (self.ask.stop)());
-                stopped.get() || self.keeps(path)
-            },
+            &|path| stop() || self.keeps(path),
             self.ask.contents,
         );
+        let databases: HashSet<String> = sets::group(&staying, &|_| stop(), self.ask.contents)
+            .into_iter()
+            .flat_map(|group| match group {
+                Group::Set(set) if set.kind != Kind::BrowserFile => set.files,
+                Group::Stays {
+                    files,
+                    database: true,
+                    ..
+                } => files,
+                _ => Vec::new(),
+            })
+            .map(|path| fold_path(&path))
+            .collect();
         // What was sorted after a stop isn't to be used.
         if stopped.get() || (self.ask.stop)() {
             return Err(NotPlanned::Stopped);
+        }
+        for path in staying {
+            let folded = fold_path(&path);
+            match databases.contains(&folded) || self.may_be_a_part(&path) {
+                true => self.stay_all(&[path], Why::Database, &sizes),
+                false => self.stay_as_decided(sizes[&folded]),
+            }
         }
         let mut blocks = Vec::new();
         for group in groups {
@@ -760,7 +811,18 @@ impl Planner<'_> {
                     Ok(block) => blocks.push(block),
                     Err(files) => self.stay_all(&files, Why::NoFolder, &sizes),
                 },
-                Group::Stays { files, why } => self.stay_all(&files, Why::Set(why), &sizes),
+                Group::Stays {
+                    files,
+                    why,
+                    database,
+                } => {
+                    let (databases, others): (Vec<_>, Vec<_>) =
+                        files.into_iter().partition(|path| {
+                            !self.rules.databases && (database || self.may_be_a_part(path))
+                        });
+                    self.stay_all(&databases, Why::Database, &sizes);
+                    self.stay_all(&others, Why::Set(why), &sizes);
+                }
             }
         }
         // Item by item, as the page names the one being cleaned.
