@@ -7,6 +7,7 @@ pub mod board;
 pub mod copy;
 pub mod cpu;
 pub mod cpuid;
+pub mod edid;
 pub mod fmt;
 pub mod jedec;
 pub mod live;
