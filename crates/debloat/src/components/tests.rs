@@ -259,6 +259,77 @@ fn one_list_that_fails_leaves_the_other_and_nothing_becomes_off() {
     assert_eq!(item(&c, "OpenSSH.Client").state, State::On);
 }
 
+/// A management service that hides its rows gives an empty answer and no error.
+#[test]
+fn an_empty_list_of_features_is_one_that_couldnt_be_read() {
+    let c = found(7601, vec![], vec![]);
+    assert_eq!(c.no_features, Some(Why::Empty));
+    let nameless = found(7601, vec![feature(" ", 1)], vec![]);
+    assert_eq!(nameless.no_features, Some(Why::Empty));
+    let one = found(7601, vec![feature("TFTP", 2)], vec![]);
+    assert_eq!(one.no_features, None);
+}
+
+/// Without the version nobody knows whether this Windows has capabilities: the page says so, and
+/// sorts none by a version it doesn't have.
+#[test]
+fn without_windows_version_the_capabilities_couldnt_be_read() {
+    let c = found(0, vec![feature("TFTP", 2)], vec![]);
+    assert_eq!(c.no_packages, Some(Why::NoVersion));
+    assert!(c.items.iter().all(|i| i.kind == Kind::Feature));
+}
+
+/// What went from Windows may have stayed on a PC that was upgraded: only the packages tell.
+#[test]
+fn what_went_from_windows_is_gone_only_when_the_packages_were_read() {
+    let unread = |build| {
+        Components::new(Found {
+            build,
+            features: Ok(vec![feature("TFTP", 2)]),
+            packages: Err(Why::Denied),
+        })
+    };
+    let c = unread(WIN11);
+    let pad = item(&c, "Microsoft.Windows.WordPad");
+    assert_eq!((pad.state, pad.group), (State::NotKnown, Group::Old));
+    assert_eq!(
+        pad.why.as_deref(),
+        Some(
+            "Its state couldn't be read. Microsoft's list has it for Windows before \
+             Windows 11 version 24H2."
+        )
+    );
+    // Listed only when it is there: whether it is can't be told, and that is said.
+    assert_eq!(item(&c, "Tpm.TpmDiagnostics").state, State::NotKnown);
+    // One that came with a later Windows can't be here, read or not.
+    let old = unread(17763);
+    let pad = item(&old, "Microsoft.Windows.WordPad");
+    assert_eq!((pad.state, pad.group), (State::NotHere, Group::NotHere));
+    let snip = "Microsoft.Windows.SnippingTool";
+    assert!(old.items.iter().all(|i| i.id != snip));
+    // The one Windows tells only administrators about, on a Windows after its end.
+    let c = found(WIN11, vec![], vec![]);
+    let quick = item(&c, "App.Support.QuickAssist");
+    assert_eq!(
+        (quick.state, quick.group),
+        (State::NotKnown, Group::Optional)
+    );
+}
+
+/// "Not added" rests on a name that isn't in Windows' list: the row says which.
+#[test]
+fn a_capability_that_isnt_added_says_what_was_looked_for() {
+    let c = found(WIN11, vec![], vec![]);
+    let ssh = item(&c, "OpenSSH.Client");
+    assert_eq!(ssh.state, State::NotAdded);
+    assert_eq!(
+        ssh.why.as_deref(),
+        Some("Windows' list of packages has no OpenSSH-Client-Package.")
+    );
+    let absent = found(WIN11, vec![], vec![package("OpenSSH-Client-Package", 0)]);
+    assert_eq!(item(&absent, "OpenSSH.Client").why, None);
+}
+
 #[test]
 fn the_rows_are_in_order_and_the_search_finds_them() {
     let c = found(WIN10, vec![feature("TelnetClient", 2)], vec![]);

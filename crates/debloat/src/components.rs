@@ -162,6 +162,10 @@ pub enum Why {
     TimedOut,
     /// This Windows hasn't got the place to ask.
     Missing,
+    /// The list came without anything in it, which no Windows has.
+    Empty,
+    /// Windows' version couldn't be read, so nobody knows whether it has capabilities.
+    NoVersion,
     Failed,
 }
 
