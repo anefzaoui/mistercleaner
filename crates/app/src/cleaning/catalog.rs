@@ -96,10 +96,10 @@ pub fn page_rows(page: &[PageItem], tab: Tab, only_group: Option<&str>) -> Vec<R
         .iter()
         .filter(|p| p.tab == tab && only_group.is_none_or(|g| g == p.group))
     {
-        let sorted = page::sorted(p);
-        if sorted.kind == ItemKind::NotOffered {
+        if !page::offered(p) {
             continue;
         }
+        let sorted = page::sorted(p);
         if last != Some(p.group) {
             rows.push(Row::Group {
                 name: p.group.to_string(),
@@ -172,9 +172,10 @@ pub fn app_rows(
         .chain(windows_tab.iter().copied())
         .collect();
     // An entry one of the page's own items already does (Windows' temporary files) isn't
-    // listed a second time.
+    // listed a second time. An item that isn't shown does nothing for it.
     let on_page: HashSet<&str> = page
         .iter()
+        .filter(|p| page::offered(p))
         .flat_map(|p| p.definitions.iter().copied())
         .chain(page::repeated(page, page::own_code))
         .collect();
@@ -395,7 +396,15 @@ mod tests {
         let bin = page.iter().position(|p| p.id == ITEM).unwrap();
         page[bin].definitions = &[];
         assert!(listed(&page), "the only one that works");
+        page[bin].definitions = &["winapp2/Windows Logs"];
+        assert!(!listed(&page));
+        // Nobody has sorted this one, so the item isn't shown: the entry is the only one again.
         page[bin].definitions = &["bleachbit/made/up"];
+        assert!(!page::offered(&page[bin]) && listed(&page));
+        // The same for an entry that such an item has as its own definition.
+        page[bin].definitions = &[ENTRY, "bleachbit/made/up"];
+        assert!(listed(&page));
+        page[bin].definitions = &[ENTRY];
         assert!(!listed(&page));
         // Our own code counts as well.
         page[bin].definitions = &[];
@@ -420,6 +429,8 @@ mod tests {
             ("%tmp%", r"%localappdata%\temp"),
             (r"%userprofile%\appdata\local\", r"%localappdata%\"),
             (r"%userprofile%\appdata\roaming\", r"%appdata%\"),
+            ("%localappdatalow%", "%locallowappdata%"),
+            (r"%userprofile%\appdata\locallow\", r"%locallowappdata%\"),
             ("%commonappdata%", "%programdata%"),
             ("%systemroot%", "%windir%"),
             ("%windowssystem%", r"%windir%\system32"),
@@ -474,7 +485,35 @@ mod tests {
         }
     }
 
-    /// No entry the Applications tab lists does only what an item of the page does already (#86).
+    /// Whether the rules `by` together take all that `rule` takes: a rule for several names, or for a
+    /// folder and those in it, can have its parts in several of them.
+    fn done(by: &[&mcl_cleaners::Rule], rule: &mcl_cleaners::Rule) -> bool {
+        use mcl_cleaners::Rule;
+        if by.iter().any(|by| covers(by, rule)) {
+            return true;
+        }
+        let Rule::Files(whole) = rule else {
+            return false;
+        };
+        if whole.names.len() > 1 {
+            return whole.names.iter().all(|name| {
+                let mut part = whole.clone();
+                part.names = vec![name.clone()];
+                done(by, &Rule::Files(part))
+            });
+        }
+        whole.recurse && {
+            let (mut here, mut below) = (whole.clone(), whole.clone());
+            here.recurse = false;
+            below.folder = format!(r"{}\*", whole.folder.trim_end_matches('\\'));
+            [here, below]
+                .map(Rule::Files)
+                .iter()
+                .all(|part| by.iter().any(|by| covers(by, part)))
+        }
+    }
+
+    /// No entry the Applications tab lists, on any Windows, does only what an item of the page does already (#86).
     /// One found here, after an update of the definitions, is compared by hand and goes into
     /// `page::REPEATS`, or its item gets it as a definition.
     #[test]
@@ -489,29 +528,30 @@ mod tests {
             })
             .collect();
         let repeats = |entry: &Item| -> Vec<&str> {
-            let all = |by: &[&mcl_cleaners::Rule]| {
-                entry
-                    .rules
-                    .iter()
-                    .all(|rule| by.iter().any(|by| covers(by, rule)))
-            };
+            let all = |by: &[&mcl_cleaners::Rule]| entry.rules.iter().all(|rule| done(by, rule));
             jobs.iter()
                 .filter(|(_, by)| !entry.rules.is_empty() && all(by))
                 .map(|(id, _)| *id)
                 .collect()
         };
 
-        let mut met = 0;
-        for row in every_row(false) {
-            if let Row::Item { id, .. } = &row
-                && let Some(entry) = get(id)
-            {
-                let found = repeats(entry);
-                assert!(found.is_empty(), "{id} does what {found:?} does");
-                met += 1;
+        // Windows 7, 8, 8.1, and 10 with 11: some entries are for one of them only.
+        let mut met = HashSet::new();
+        let mut only_older = 0;
+        for windows in [WinVer(10, 0), WinVer(6, 3), WinVer(6, 2), WinVer(6, 1)] {
+            for row in every_row_on(windows, false) {
+                if let Row::Item { id, .. } = &row
+                    && let Some(entry) = get(id)
+                    && met.insert(id.clone())
+                {
+                    let found = repeats(entry);
+                    assert!(found.is_empty(), "{id} does what {found:?} does");
+                    only_older += usize::from(windows != WinVer(10, 0));
+                }
             }
         }
-        assert!(met > 1000, "{met}");
+        assert!(met.len() > 1000, "{}", met.len());
+        assert!(only_older > 0, "none is for an older Windows only");
 
         // The search finds one: made-up entries that do a part of an item's job, or more than it.
         let made = |keys: &str| {
@@ -528,6 +568,28 @@ mod tests {
         let run = r"RegKey1=HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU";
         assert_eq!(made(run), 1);
         assert_eq!(made(&format!("{run}Else")), 0);
+
+        // A job that several rules do together, and the names one folder has.
+        let rules = |keys: &str| {
+            let ini = format!("[Made up *]\nLangSecRef=3025\n{keys}\n");
+            let p = mcl_cleaners::winapp2::parse("made-up.ini", &ini);
+            p.items[0].rules.clone()
+        };
+        let together = |by: &str, rule: &str| {
+            let by = rules(by);
+            done(&by.iter().collect::<Vec<_>>(), &rules(rule)[0])
+        };
+        let two = "FileKey1=%AppData%\\A|*.log\nFileKey2=%AppData%\\A|*.tmp";
+        assert!(together(two, r"FileKey1=%AppData%\A|1.log;*.tmp"));
+        assert!(!together(two, r"FileKey1=%AppData%\A|1.log;*.bak"));
+        let here = r"FileKey1=%AppData%\A|*.*";
+        let below = format!("{here}\nFileKey2=%AppData%\\A\\*|*.*|RECURSE");
+        assert!(together(&below, r"FileKey1=%AppData%\A|*.log|RECURSE"));
+        assert!(!together(here, r"FileKey1=%AppData%\A|*.log|RECURSE"));
+        let low = r"FileKey1=%LocalLowAppData%\A|*.log";
+        for spelling in ["%LocalAppDataLow%", r"%UserProfile%\AppData\LocalLow"] {
+            assert!(together(low, &format!(r"FileKey1={spelling}\A|*.log")));
+        }
     }
 
     #[test]
@@ -628,6 +690,11 @@ mod tests {
 
     /// Every row there can be, of the vendored definitions, with `default_on` for all when told.
     fn every_row(all_on: bool) -> Vec<Row> {
+        every_row_on(WinVer(10, 0), all_on)
+    }
+
+    /// [`every_row`], on this Windows.
+    fn every_row_on(windows: WinVer, all_on: bool) -> Vec<Row> {
         use mcl_cleaners::page::{APP_GROUPS, PAGE_ITEMS, WINDOWS_TAB_HEADINGS};
         let on = |mut p: PageItem| {
             p.default_on |= all_on;
@@ -648,7 +715,7 @@ mod tests {
             if all_on { &[] } else { WINDOWS_TAB_HEADINGS },
             &defs,
             &found,
-            WinVer(10, 0),
+            windows,
         ));
         rows
     }
