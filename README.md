@@ -76,7 +76,8 @@ in light and dark. **Analyze** in Custom Clean lists what each ticked item would
 reads this PC's facts, Check for updates in the bottom bar asks GitHub for the latest version, and
 after a crash the next start offers a report. The theme and the last section are kept between runs.
 The change engine is built but not wired into the window yet. Nothing cleans, fixes or changes the system: Run Cleaner is off until
-the change engine is behind it, and the Registry and Tools pages show placeholders
+the change engine is behind it, and the Registry page and the Tools pages other than Uninstall and
+Startup show placeholders
 ([ROADMAP.md](ROADMAP.md)).
 
 ## Features
