@@ -200,7 +200,9 @@ Phase E, the classic cleaner's features done properly:
   - 📋 The scan and its list, each entry with why it is there, and Save to text file
   - 📋 Fixing the account's own entries: a backup file, one by one or all at once, and Undo
   - 📋 Fixing what is everyone's on the PC, with one question for administrator rights
-- 📋 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
+- 🔄 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
+  - ✅ The rules for what an uninstalled program left, each item with why it is that program's and how sure that is; for several programs in a row; and for an entry's Rename and Delete: tried on a made-up PC, switched off, and on no page yet
+  - 📋 The leftovers' list on the Uninstall page, and several programs one after another
 - 🔄 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
   - ✅ The Windows tab as a list that only reads: the Run keys and the Startup folders, on or off by Windows' own record, each program's icon, publisher and command, in the table the next program lists share
     - ✅ The entries read exactly as Windows has them, by its own rule for letter case, for the switch to come; the right folder on Windows 7 ([#223](https://github.com/anefzaoui/mistercleaner/issues/223))
