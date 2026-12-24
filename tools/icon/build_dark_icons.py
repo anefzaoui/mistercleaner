@@ -24,7 +24,9 @@ ICONS = {
     "debloat/taskbar": 0.36,
     "kinds/developer": 0.42,
     "options/smart": 0.40,
+    "sysinfo/cpu": 0.40,
     "sysinfo/graphics": 0.42,
+    "sysinfo/os": 0.40,
     "tools/restore": 0.40,
 }
 
