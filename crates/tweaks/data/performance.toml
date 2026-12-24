@@ -188,3 +188,33 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "performance-control-animations-off"
+name = "Turn off animations of menus and lists"
+does = "Menus, lists and buttons show at once. Microsoft says this can help speed and battery life in some cases."
+loses = "Menus and lists no longer fade or slide. Settings may show this choice as managed."
+page = "performance"
+group = "Visual effects"
+words = ["fade", "slide", "motion"]
+level = "safe"
+after = "sign-out"
+admin = true
+settings = "ms-settings:easeofaccess-visualeffects"
+windows = [
+    { from = 9600, to = 19040, proof = "to check: Microsoft's page begins with Windows 10 2004; Windows' policy file says older ones have it" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-explorer" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-explorer", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "TurnOffSPIAnimations"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
