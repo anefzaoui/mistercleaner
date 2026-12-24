@@ -453,7 +453,8 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut State) {
     let o = p.origin();
     let at = |x: f32, y: f32| p.at(x, y);
 
-    if !st.started {
+    let first = !st.started;
+    if first {
         st.started = true;
         st.open(ui.ctx());
     }
@@ -515,6 +516,11 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut State) {
     let mut own = std::mem::take(&mut st.issues);
     let out = table::show(ui, &issues, st, &mut own);
     st.issues = own;
+    // After the lists: the checks take the keys when the page opens.
+    if first && demo::asked_for().as_deref() == Some("focus") {
+        ui.memory_mut(|m| m.request_focus(table::all_id(issues_id())));
+        list::show_focus_marks(ui.ctx());
+    }
     if st.issues.all_clicked {
         if ids.is_empty() {
             st.all = !st.all;

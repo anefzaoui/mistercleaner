@@ -10,6 +10,8 @@ struct Page {
     ctx: Context,
     st: State,
     time: f64,
+    /// What the last frame drew.
+    shapes: Vec<egui::epaint::ClippedShape>,
 }
 
 impl Page {
@@ -19,6 +21,7 @@ impl Page {
             ctx: Context::default(),
             st: State::default(),
             time: 0.0,
+            shapes: Vec::new(),
         };
         page.st.started = true;
         page.st.account = Some("someone".into());
@@ -43,6 +46,7 @@ impl Page {
         let st = &mut self.st;
         let mut out = self.ctx.run_ui(input, |ui| registry(ui, area, st));
         out.textures_delta.clear();
+        self.shapes = out.shapes;
         take_drawn().into_iter().map(|s| (s.text, s.pos)).collect()
     }
 
@@ -56,6 +60,25 @@ impl Page {
         self.frame(vec![Event::PointerMoved(at)]);
         self.frame(vec![button(true)]);
         self.frame(vec![button(false)]);
+    }
+
+    fn key(&mut self, key: Key) {
+        let event = |pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![event(true), event(false)]);
+    }
+
+    /// Whether the last frame drew a focus mark around `r`.
+    fn marks(&self, r: Rect) -> bool {
+        self.shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Mesh(mesh) => mesh.calc_bounds() == r,
+            _ => false,
+        })
     }
 
     fn says(&mut self, want: &str) -> bool {
@@ -145,14 +168,7 @@ fn boxes_tick_one_all_and_with_space() {
     // A click on a row's text selects it and ticks nothing; Space ticks it.
     page.click(row_box(1) + vec2(60.0, 0.0));
     assert_eq!(page.st.scan.ticked(), 0);
-    let key = |pressed| Event::Key {
-        key: Key::Space,
-        physical_key: None,
-        pressed,
-        repeat: false,
-        modifiers: Modifiers::NONE,
-    };
-    page.frame(vec![key(true), key(false)]);
+    page.key(Key::Space);
     assert!(page.st.ticked(1));
     assert_eq!(page.st.scan.ticked(), 1);
 }
@@ -168,6 +184,29 @@ fn the_menu_ticks_by_kind_and_saves() {
     page.st.command(Command::UncheckKind, &[0]);
     page.st.command(Command::CheckAll, &[0]);
     assert_eq!(page.st.scan.ticked(), page.st.scan.issues.len());
+}
+
+/// The box beside the titles is a stop for Tab: who uses the keys sees where they are.
+#[test]
+fn the_box_for_all_shows_its_focus() {
+    let mut page = Page::shown("1");
+    let all = table::all_id(issues_id());
+    let mark = Rect::from_min_max(pos2(342.0, 125.0), pos2(359.0, 142.0));
+    let mut stops = 0;
+    while !page.ctx.memory(|m| m.has_focus(all)) {
+        assert!(!page.marks(mark), "not before Tab is there");
+        page.key(Key::Tab);
+        stops += 1;
+        assert!(stops < 20, "Tab never reached the box");
+    }
+    page.frame(vec![]);
+    assert!(page.marks(mark));
+    page.key(Key::Space);
+    assert!(page.st.scan.all_ticked(), "Space ticks all");
+    // The mouse again: no mark.
+    page.click(ALL_BOX);
+    assert_eq!(page.st.scan.ticked(), 0);
+    assert!(!page.marks(mark));
 }
 
 /// Every row says why it is listed, why it isn't ticked, and what a fix needs.
