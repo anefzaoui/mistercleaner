@@ -8,7 +8,7 @@
 use std::ffi::CStr;
 
 use mcl_sysinfo::cpu::RegValue;
-use mcl_sysinfo::devices::{self, Device, DeviceSystem, Screen};
+use mcl_sysinfo::devices::{self, Device, DeviceSystem, Mode, Screen};
 use mcl_sysinfo::os::View;
 use mcl_sysinfo::pci;
 use windows_sys::Win32::Foundation::DEVPROPKEY;
@@ -19,10 +19,10 @@ pub struct DevicesWin;
 
 impl DeviceSystem for DevicesWin {
     fn devices(&self) -> Option<Vec<Device>> {
-        list(None, devices::MOST)
+        list(None, devices::MOST + 1)
     }
 
-    fn screens(&self) -> Vec<Screen> {
+    fn screens(&self) -> Option<Vec<Screen>> {
         screens()
     }
 
@@ -30,8 +30,10 @@ impl DeviceSystem for DevicesWin {
         super::reg_in(view, key, value)
     }
 
-    fn subkeys(&self, view: View, key: &str) -> Vec<String> {
-        super::reg_names(view, key, false)
+    fn subkeys(&self, view: View, key: &str) -> Option<Vec<String>> {
+        use windows_sys::Win32::System::Registry::KEY_ENUMERATE_SUB_KEYS;
+        super::reg_open(view, key, KEY_ENUMERATE_SUB_KEYS)?;
+        Some(super::reg_names(view, key, false))
     }
 }
 
@@ -148,7 +150,7 @@ fn property_filetime(kind: u32, b: &[u8]) -> Option<u64> {
 }
 
 /// The desktop's screens, each with its monitor and the mode it is in now.
-fn screens() -> Vec<Screen> {
+fn screens() -> Option<Vec<Screen>> {
     use windows_sys::Win32::Graphics::Gdi::{
         DEVMODEW, DISPLAY_DEVICE_ATTACHED_TO_DESKTOP, DISPLAY_DEVICE_PRIMARY_DEVICE,
         DISPLAY_DEVICEW, ENUM_CURRENT_SETTINGS,
@@ -165,7 +167,7 @@ fn screens() -> Vec<Screen> {
     // SAFETY: a NUL-terminated name of a library the app has loaded for its window.
     let user32 = unsafe { GetModuleHandleW(user32.as_ptr()) };
     if user32.is_null() {
-        return Vec::new();
+        return None;
     }
     // SAFETY: a loaded module and a NUL-terminated name.
     let find = |name: &CStr| unsafe { GetProcAddress(user32, name.as_ptr().cast()) };
@@ -173,7 +175,7 @@ fn screens() -> Vec<Screen> {
         find(c"EnumDisplayDevicesW"),
         find(c"EnumDisplaySettingsExW"),
     ) else {
-        return Vec::new();
+        return None;
     };
     // SAFETY: both functions have these signatures (winuser.h).
     let (devices, settings) = unsafe {
@@ -205,19 +207,20 @@ fn screens() -> Vec<Screen> {
         let name = on.DeviceName.as_ptr();
         // SAFETY: the display's NUL-terminated name; `mode` has its size set, and no driver's
         // extra bytes are asked for.
-        if unsafe { settings(name, ENUM_CURRENT_SETTINGS, &mut mode, 0) } == 0 {
-            continue;
-        }
-        // SAFETY: for a display the union holds its place on the desktop.
+        let read = unsafe { settings(name, ENUM_CURRENT_SETTINGS, &mut mode, 0) } != 0;
+        // SAFETY: for a display the union holds its place on the desktop; plain numbers, zero when
+        // nothing was read.
         let at = unsafe { mode.Anonymous1.Anonymous2.dmPosition };
         let screen = Screen {
             monitor: None,
             adapter: icon::until_nul(&on.DeviceString),
-            width: mode.dmPelsWidth,
-            height: mode.dmPelsHeight,
-            hertz: Some(mode.dmDisplayFrequency).filter(|hz| *hz > 1),
-            bits: mode.dmBitsPerPel,
-            at: (at.x, at.y),
+            mode: read.then(|| Mode {
+                width: mode.dmPelsWidth,
+                height: mode.dmPelsHeight,
+                hertz: Some(mode.dmDisplayFrequency).filter(|hz| *hz > 1),
+                bits: mode.dmBitsPerPel,
+                at: (at.x, at.y),
+            }),
             primary: on.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0,
         };
         // Two monitors that show the same picture are two members of one display.
@@ -235,5 +238,6 @@ fn screens() -> Vec<Screen> {
             ..screen.clone()
         }));
     }
-    out
+    // A desktop has a screen: none at all is no answer.
+    (!out.is_empty()).then_some(out)
 }
