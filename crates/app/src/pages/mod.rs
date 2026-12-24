@@ -105,6 +105,22 @@ impl Default for PageState {
     }
 }
 
+impl PageState {
+    /// For the window's tests: what the pages list is made up, and nothing is read from this PC.
+    /// (Startup's entries are made up in every test already.)
+    #[cfg(test)]
+    pub fn made_up() -> PageState {
+        PageState {
+            sysinfo: sysinfo::read_by(
+                || Box::new(mcl_sysinfo::live::Live::default),
+                || Box::new(|_, _| storage_demo::snapshot()),
+            ),
+            debloat: debloat::State::made_up(),
+            ..PageState::default()
+        }
+    }
+}
+
 /// Draws the section; returns a newly picked sub-page index.
 pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -> Option<usize> {
     match s {
@@ -193,20 +209,22 @@ pub(super) fn bottom_bar(_ui: &Ui, r: Rect) -> Rect {
 
 pub(super) fn heading(ui: &Ui, r: Rect, title: &str, sub: &str) {
     let t = theme::get();
-    w::text(
+    let at = w::text(
         ui,
         r.min + vec2(16.0, 14.0),
         title,
         bold(m::FONT_HEADING),
         t.text,
     );
+    crate::said::heading(ui, "page-title", at, title);
     if !sub.is_empty() {
-        w::text(
+        let at = w::text(
             ui,
             r.min + vec2(16.0, 38.0),
             sub,
             font(m::FONT_UI),
             t.text_dim,
         );
+        crate::said::label(ui, "page-title-under", at, sub);
     }
 }
