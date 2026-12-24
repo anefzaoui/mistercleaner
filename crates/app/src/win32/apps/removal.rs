@@ -68,11 +68,12 @@ fn error(code: HRESULT) -> SysError {
 
 /// What the engine keeps of an app: its way back, and whether it has to stay. The page asks
 /// [`App::removable`] too, so both refuse the same ones.
-fn info(p: Package, kept: bool, from_store: bool) -> PackageInfo {
+fn info(p: Package, kept: bool) -> PackageInfo {
     let family = format!("{}_{}", p.name, p.publisher_id);
     let app = group(&p).map(|group| App { package: p, group });
     let needed = app.as_ref().is_none_or(|a| a.removable().is_err());
-    let back = match (kept, from_store) {
+    let in_store = app.as_ref().is_some_and(App::in_store);
+    let back = match (kept, in_store) {
         (true, _) => Back::Here,
         (false, true) => Back::Store,
         (false, false) => Back::Nowhere,
@@ -130,8 +131,7 @@ pub fn installed_all(full_names: &[&str]) -> Vec<SysResult<Option<PackageInfo>>>
             let (around, kept) = around.get_or_init(|| (Around::read(m), kept_here(m)));
             let kept = kept.contains(&package.Id()?.FamilyName()?.to_string());
             let package = read(&package, windows.as_deref(), around)?;
-            let from_store = package.from_store;
-            Ok(Some(info(package, kept, from_store)))
+            Ok(Some(info(package, kept)))
         };
         out.extend(
             full_names
@@ -282,10 +282,21 @@ mod tests {
             (false, true, Back::Store),
             (false, false, Back::Nowhere),
         ] {
-            let i = info(package(), kept, store);
+            let mut p = package();
+            p.from_store = store;
+            let i = info(p, kept);
             assert_eq!((i.back, i.needed), (back, false));
         }
-        let i = info(package(), false, true);
+        // Microsoft took it out of the Store.
+        let gone = Package {
+            name: "Microsoft.MSPaint".into(),
+            publisher_id: "8wekyb3d8bbwe".into(),
+            from_store: true,
+            ..package()
+        };
+        assert_eq!(info(gone.clone(), false).back, Back::Nowhere);
+        assert_eq!(info(gone, true).back, Back::Here);
+        let i = info(package(), false);
         assert_eq!(i.name, "Some App");
         assert_eq!(i.version, "1.2.3.0");
         assert_eq!(i.family.as_deref(), Some("Vendor.App_abcdefghjkmnp"));
@@ -297,7 +308,7 @@ mod tests {
         let with = |f: fn(&mut Package)| {
             let mut p = package();
             f(&mut p);
-            info(p, true, true).needed
+            info(p, true).needed
         };
         assert!(with(|p| p.signed = Signed::Unread));
         assert!(with(|p| p.signed = Signed::System));
