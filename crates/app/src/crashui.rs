@@ -705,12 +705,13 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("too long"))
         );
-        egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+        let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
             for line in SAID.iter().chain([&DUMP]) {
                 let w = text::width(ui, line, UI);
                 assert!(w <= SIZE.0 - 2.0 * PAD, "{w}: {line}");
             }
         });
+        out.textures_delta.clear();
     }
 
     /// Each button does its one thing, and the window remembers a copy and a report.
