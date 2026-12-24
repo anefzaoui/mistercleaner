@@ -3,9 +3,9 @@
 //! own text can't make ClearType's colour fringes; this stopgap goes once the egui fork can
 //! (notes/REQUESTS.md R2). Other systems fall back to egui's text.
 //!
-//! At every display scale GDI draws a string at its size in physical pixels (11 px Tahoma is
-//! 17 px at 150 %), as Windows draws a control's font at that DPI, and the image is placed one
-//! texel per physical pixel on the pixel grid: it is never stretched, so it stays sharp.
+//! At every display scale GDI draws a string at its size in physical pixels: 11 px x the scale (17
+//! at 150 %), a little more than the 16 Windows itself gives an 8 pt font there. The image is placed
+//! one texel per physical pixel on the pixel grid: it is never stretched, so it stays sharp.
 //! Positions, widths and cells stay in points, so the layout doesn't move.
 
 use std::cell::RefCell;
@@ -42,8 +42,9 @@ pub const TITLE: Style = Style {
     underline: false,
 };
 
-/// The font's height in physical pixels at `ppp` pixels per point, rounded as Windows rounds a
-/// font for a DPI (MulDiv: a half rounds up): 11 px is 14 at 125 %, 17 at 150 %, 22 at 200 %.
+/// The font's height in physical pixels at `ppp` pixels per point, a half rounded up as MulDiv
+/// does: 11 px is 14 at 125 %, 17 at 150 %, 22 at 200 %. The size in pixels is what grows: Windows'
+/// own controls start from the 8 points again, and get 13, 16 and 21.
 pub fn scaled_px(px: i32, ppp: f32) -> i32 {
     ((f64::from(px) * f64::from(ppp)).round() as i32).max(1)
 }
@@ -125,8 +126,7 @@ fn rgb(c: Color32) -> [u8; 3] {
     [c.r(), c.g(), c.b()]
 }
 
-/// `s` drawn by GDI in `st` for `ppp` pixels per point: the font at its size in physical pixels,
-/// as Windows draws a control's font at that DPI.
+/// `s` drawn by GDI in `st` for `ppp` pixels per point: the font at its size in physical pixels.
 #[cfg(windows)]
 fn render(s: &str, st: Style, fg: [u8; 3], bg: [u8; 3], ppp: f32) -> crate::win32::GdiText {
     crate::win32::gdi_text(
@@ -139,6 +139,19 @@ fn render(s: &str, st: Style, fg: [u8; 3], bg: [u8; 3], ppp: f32) -> crate::win3
         bg,
         scaled_pad(ppp),
     )
+}
+
+/// Keeps the first `most` pixels of each row of a drawn string. The graphics card takes no wider
+/// image, and egui stops the program at one: a path or a registry key of many hundred letters gets
+/// there at a high scale. What goes is beyond the edge of any screen; the string keeps its width in
+/// the layout.
+#[cfg(windows)]
+fn cut(g: &mut crate::win32::GdiText, most: usize) {
+    if g.w > most {
+        let rows = g.rgba.chunks_exact(g.w * 4);
+        g.rgba = rows.flat_map(|row| &row[..most * 4]).copied().collect();
+        g.w = most;
+    }
 }
 
 #[cfg(windows)]
@@ -158,7 +171,8 @@ fn with_drawn<R>(
             c.drawn.clear();
         }
         let d = c.drawn.entry(key(s, st, fg, bg, ppp)).or_insert_with(|| {
-            let g = render(s, st, rgb(fg), rgb(bg), ppp);
+            let mut g = render(s, st, rgb(fg), rgb(bg), ppp);
+            cut(&mut g, ctx.input(|i| i.max_texture_side));
             let img = egui::ColorImage::from_rgba_unmultiplied([g.w, g.h], &g.rgba);
             let tex = ctx.load_texture(format!("text:{s}"), img, egui::TextureOptions::NEAREST);
             Drawn {
@@ -576,13 +590,44 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn tahoma_at_8_points_is_drawn_at_windows_own_sizes() {
-        // Tahoma 8 pt's cell at 100, 125, 150 and 200 %: its 11, 14, 17 and 22 px fonts.
+    fn the_interface_font_is_drawn_at_11_px_times_the_scale() {
+        // Its cell at 100, 125, 150 and 200 %: fonts of 11, 14, 17 and 22 px.
         let h: Vec<usize> = [1.0, 1.25, 1.5, 2.0]
             .map(|ppp| render("Analyze", UI, [0, 0, 0], [255, 255, 255], ppp).h)
             .to_vec();
         assert_eq!(h[0], 13);
         assert!(h.windows(2).all(|p| p[0] < p[1]), "{h:?}");
+    }
+
+    /// A string wider than the largest image the graphics card takes is drawn cut, each row its
+    /// own beginning, and still measures its whole width.
+    #[cfg(windows)]
+    #[test]
+    fn a_very_long_string_is_cut_to_what_the_graphics_card_takes() {
+        let whole = render("Analyze it", UI, [0, 0, 0], [255, 255, 255], 1.0);
+        let mut part = render("Analyze it", UI, [0, 0, 0], [255, 255, 255], 1.0);
+        cut(&mut part, 20);
+        assert_eq!((part.w, part.h), (20, whole.h));
+        assert_eq!(part.rgba.len(), 20 * whole.h * 4);
+        for y in 0..whole.h {
+            let (a, b) = (y * 20 * 4, y * whole.w * 4);
+            assert_eq!(part.rgba[a..a + 80], whole.rgba[b..b + 80], "row {y}");
+        }
+
+        let ctx = egui::Context::default();
+        let long = "a name ".repeat(400);
+        let input = egui::RawInput {
+            max_texture_side: Some(2048),
+            ..Default::default()
+        };
+        let mut wide = 0.0;
+        // egui refuses a wider image with a panic.
+        let mut out = ctx.run_ui(input, |ui| {
+            let black = Color32::BLACK;
+            wide = draw(ui, pos2(0.0, 0.0), &long, UI, black, Color32::WHITE).width();
+        });
+        out.textures_delta.clear();
+        assert!(wide > 2048.0, "the layout has its whole width: {wide}");
     }
 
     #[cfg(windows)]

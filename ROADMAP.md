@@ -125,6 +125,7 @@ changelog says.
     - ✅ A cancelled restore point no longer costs an older one after one sleep of the PC or one hang of the disk: that time doesn't count as time the older ones have lasted, nor does a sleep use up the time Windows has to finish the point ([#152](https://github.com/anefzaoui/mistercleaner/issues/152))
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
   - ✅ Text sharp at every display scale: each string drawn at the display's own pixel size, not stretched ([#78](https://github.com/anefzaoui/mistercleaner/issues/78))
+    - ✅ Its follow-up: a string wider than the graphics card takes is cut at the edge of any screen and doesn't stop the program ([#89](https://github.com/anefzaoui/mistercleaner/issues/89))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
   - ✅ It says what can't be undone ([#229](https://github.com/anefzaoui/mistercleaner/issues/229))
   - ✅ Screenshots of the current build, in light and dark, and the features' status brought up to date (again on 2026-12-22, each status checked against the code)
