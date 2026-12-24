@@ -657,6 +657,20 @@ Still to do on the Windows side: services, scheduled tasks and app removal (they
 holding folder per volume (admin-only) so files on other drives can be taken; running an
 account's uninstaller de-elevated instead of refusing it.
 
+**Run Cleaner and its restore point (#152)** (`crates/app/src/cleaning/restore.rs`; off, as Run Cleaner
+is). A clean gets a point only when something of the computer's goes, and that part goes first: a "no"
+to going on without a point leaves the person's own files alone too. What a refusal leads to:
+
+| Windows says | The clean |
+|---|---|
+| a point was made in the last 24 hours (Windows 8 and later) | goes on, and its result says so: there is one to go back to |
+| System Restore is off, has no room (`ERROR_DISK_FULL`), isn't there, or Windows is in safe mode; an earlier point isn't finished; the new one isn't listed in time; any other error | asks each time whether to go on without; "Don't clean" is chosen beforehand, and nothing has changed yet |
+
+The page shows the stage, the time gone by and Cancel. After 90 seconds it says that the disk is slow
+and offers to go on without a point: the batch is cancelled, and the same preview run with
+`RunProgress::without_restore_point`, which asks neither Windows nor the caller. The report and the
+journal then say that the person chose so. The point Windows was making is treated as any cancelled one.
+
 **Custom Clean's hand-over (#19):** a `File { path, size, truncate }` target becomes `Remove`
 (or `Truncate` when `truncate`), with its declared root as `root`; a `Folder` target
 `RemoveEmptyFolder` (in the plan's order, deepest first), the files of one database as one set
