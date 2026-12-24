@@ -75,24 +75,28 @@ pub enum Doubt {
     OtherName,
     /// It isn't in one of the places programs are installed in.
     OddPlace,
-    /// Another program of the same publisher doesn't say where it is.
+    /// A program of the same publisher, or with a name like this one's, doesn't say where it is.
     SilentSibling,
     /// The program was installed for one account, and this is everyone's.
     OtherAccounts,
     /// A link is in it.
     HoldsLink,
-    /// It has the publisher's name too.
+    /// Its name could be the publisher's too.
     PublishersName,
     /// Programs are in it.
     HoldsPrograms,
     /// Files are in it that weren't there before the uninstall.
     Grown,
+    /// Files are in it that aren't known to be worth nothing.
+    UnknownFiles,
+    /// Windows may have kept tasks from this account that start something in it.
+    TasksHidden,
     /// It may hold settings the person wants to keep.
     Settings,
 }
 
 impl Doubt {
-    pub const ALL: [Doubt; 12] = [
+    pub const ALL: [Doubt; 14] = [
         Doubt::InUse,
         Doubt::StillWorks,
         Doubt::New,
@@ -104,6 +108,8 @@ impl Doubt {
         Doubt::PublishersName,
         Doubt::HoldsPrograms,
         Doubt::Grown,
+        Doubt::UnknownFiles,
+        Doubt::TasksHidden,
         Doubt::Settings,
     ];
 
@@ -117,9 +123,12 @@ impl Doubt {
             | Doubt::SilentSibling
             | Doubt::OtherAccounts
             | Doubt::HoldsLink => Level::LookYourself,
-            Doubt::PublishersName | Doubt::HoldsPrograms | Doubt::Grown | Doubt::Settings => {
-                Level::Likely
-            }
+            Doubt::PublishersName
+            | Doubt::HoldsPrograms
+            | Doubt::Grown
+            | Doubt::UnknownFiles
+            | Doubt::TasksHidden
+            | Doubt::Settings => Level::Likely,
         }
     }
 
@@ -131,14 +140,20 @@ impl Doubt {
             Doubt::OtherName => "The program's folder has another name than the program.",
             Doubt::OddPlace => "The program's folder isn't where programs usually are.",
             Doubt::SilentSibling => {
-                "Another program of this publisher doesn't say where it is installed."
+                "Another program that could share it doesn't say where it is installed."
             }
             Doubt::OtherAccounts => "Other accounts of this PC may use it.",
             Doubt::HoldsLink => "A link to another place is in it.",
-            Doubt::PublishersName => "It has the publisher's name too.",
+            Doubt::PublishersName => {
+                "It could be the folder or key of all its publisher's programs."
+            }
             Doubt::HoldsPrograms => "Program files are still in it.",
             Doubt::Grown => "Files were added to it since the uninstall began.",
-            Doubt::Settings => "It may hold settings you want to keep.",
+            Doubt::UnknownFiles => "Files are in it that you may want to keep.",
+            Doubt::TasksHidden => {
+                "Windows shows all scheduled tasks only to an administrator: one may still use it."
+            }
+            Doubt::Settings => "It may hold settings or a licence you want to keep.",
         }
     }
 }
