@@ -355,6 +355,41 @@ fn a_program_without_its_ending_isnt_ticked() {
     }
 }
 
+/// Without quotes a program can end at every blank, and Windows tries more than `.exe` there.
+#[test]
+fn a_blank_can_be_the_end_of_a_program_without_its_ending() {
+    let command = r"C:\Tools\sync job.exe";
+    let doubts = |there: Option<String>, command: &str| {
+        let mut pc = FakePc::default();
+        there.iter().for_each(|file| pc.put(file));
+        pc.value(&hkcu(&current("Run")), "A", RegValue::sz(command));
+        let name = hklm(&current("App Paths")).child("a.exe");
+        pc.value(&name, "", RegValue::sz(command));
+        let doubts: Vec<_> = found(&pc).iter().map(|f| (f.check, f.doubt)).collect();
+        doubts
+    };
+    let both = |doubt| vec![(Check::AppPaths, doubt), (Check::Startup, doubt)];
+    for end in ["com", "bat", "cmd", "lnk", "pif"] {
+        let there = Some(format!(r"C:\Tools\sync.{end}"));
+        let unclear = both(Some(Doubt::NotUnderstood));
+        assert_eq!(doubts(there, command), unclear, "sync.{end}");
+    }
+    // A blank alone is no doubt.
+    for (there, command) in [
+        (None, command),
+        (Some(r"C:\Tools\other.cmd".to_owned()), command),
+        (None, r"C:\Program Files\Gone Away\gone.exe"),
+    ] {
+        assert_eq!(doubts(there, command), both(None), "{command}");
+    }
+    let run = with_value(
+        &hkcu(&current("Run")),
+        "A",
+        RegValue::sz(r"C:\Program Files\Gone\gone.exe /quiet"),
+    );
+    assert_eq!(doubt(&run), None, "arguments");
+}
+
 /// This program knows such a variable as it was at its start; Windows may have another by now.
 #[test]
 fn a_path_with_another_variable_isnt_ticked() {

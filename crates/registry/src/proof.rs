@@ -180,10 +180,12 @@ impl Named {
             named.paths.push(text.to_owned());
         }
         named.paths.extend(files.iter().map(|f| (*f).to_owned()));
-        // A program whose ending isn't written can end at every blank.
+        // A program whose ending isn't written can end at every blank: `C:\Tools\sync job.exe` is
+        // `sync.cmd` with an argument too.
         let last = text.rfind('\\').unwrap_or(0);
         for (at, _) in text.match_indices(char::is_whitespace) {
-            named.near.push(format!("{}.exe", &text[..at]));
+            let ends = PROGRAMS.iter().map(|end| format!("{}.{end}", &text[..at]));
+            named.near.extend(ends);
             if at > last && files.is_empty() {
                 named.near.push(text[..at].to_owned());
             }
