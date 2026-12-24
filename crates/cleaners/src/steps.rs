@@ -21,6 +21,7 @@ pub enum Step {
     NetworkPasswords,
     RecycleBin,
     Clipboard,
+    DiskCheckFiles,
     DnsCache,
     TrayNotifications,
     EnvironmentPath,
@@ -49,10 +50,11 @@ pub struct Act {
 }
 
 impl Step {
-    pub const ALL: [Step; 7] = [
+    pub const ALL: [Step; 8] = [
         Step::NetworkPasswords,
         Step::RecycleBin,
         Step::Clipboard,
+        Step::DiskCheckFiles,
         Step::DnsCache,
         Step::TrayNotifications,
         Step::EnvironmentPath,
@@ -65,6 +67,7 @@ impl Step {
             Step::NetworkPasswords => "mcl/explorer/network-passwords",
             Step::RecycleBin => "mcl/system/empty-recycle-bin",
             Step::Clipboard => "mcl/system/clipboard",
+            Step::DiskCheckFiles => "mcl/system/chkdsk-file-fragments",
             Step::DnsCache => "mcl/system/dns-cache",
             Step::TrayNotifications => "mcl/advanced/tray-notifications-cache",
             Step::EnvironmentPath => "mcl/advanced/environment-path",
@@ -76,7 +79,8 @@ impl Step {
         Step::ALL.into_iter().find(|s| s.item() == item)
     }
 
-    pub fn act(self) -> Act {
+    /// None: it is shown and left alone, as what it takes can be a person's own files.
+    pub fn act(self) -> Option<Act> {
         let (does, way_back, admin) = match self {
             // Windows never gives such a password back, so nothing can be kept for an undo.
             Step::NetworkPasswords => (
@@ -95,6 +99,9 @@ impl Step {
                 WayBack::None,
                 false,
             ),
+            // A `FILEnnnn.CHK` can be a whole document that lost its name, and nothing here can tell.
+            // Whether to offer it all the same is an open question (#19).
+            Step::DiskCheckFiles => return None,
             Step::DnsCache => (
                 "the job of ipconfig /flushdns, without a window",
                 WayBack::ByItself,
@@ -119,11 +126,11 @@ impl Step {
                 true,
             ),
         };
-        Act {
+        Some(Act {
             does,
             way_back,
             admin,
-        }
+        })
     }
 }
 
@@ -244,6 +251,7 @@ pub fn read(
                 more: false,
             }),
         Step::Clipboard => there(system.clipboard()),
+        Step::DiskCheckFiles => disk_check_files(env, progress, SHORT_WALK),
         Step::DnsCache => there(system.dns_cache()),
         Step::NetworkPasswords => system
             .network_passwords()
@@ -256,7 +264,7 @@ pub fn read(
             Reading::entries(there.count() as u64)
         }
         Step::EnvironmentPath => environment_path(env, registry),
-        Step::OldWindows => old_windows(env, progress, OLD_WINDOWS),
+        Step::OldWindows => old_windows(env, progress, SHORT_WALK),
     }
 }
 
@@ -364,7 +372,7 @@ fn values(text: &str, env: &Env) -> Vec<String> {
         .collect()
 }
 
-/// What counting an old Windows may cost. It has a limit of its own, so that a large one doesn't
+/// What counting the files of a step may cost. It has a limit of its own, so that a large one doesn't
 /// stop the ticked items after it.
 #[derive(Clone, Copy)]
 struct Most {
@@ -372,10 +380,35 @@ struct Most {
     time: Duration,
 }
 
-const OLD_WINDOWS: Most = Most {
+const SHORT_WALK: Most = Most {
     entries: 300_000,
     time: Duration::from_secs(20),
 };
+
+/// Whether a folder's name is one Windows' disk check gives the folder it saves files in: `FOUND.000`.
+fn is_disk_check(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let number = name.strip_prefix("found.");
+    number.is_some_and(|n| n.len() == 3 && n.bytes().all(|c| c.is_ascii_digit()))
+}
+
+/// Whether a file's name is one the disk check gives a saved file: `FILE0000.CHK`, and with eight digits
+/// in newer Windows (TechNet, "Troubleshooting Tools and Strategies").
+fn is_saved_file(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let number = name
+        .strip_prefix("file")
+        .and_then(|n| n.strip_suffix(".chk"));
+    number.is_some_and(|n| matches!(n.len(), 4 | 8) && n.bytes().all(|c| c.is_ascii_digit()))
+}
+
+/// The saved files on Windows' drive. Not the folders saved beside them, which kept their names.
+fn disk_check_files(env: &Env, progress: &Progress, most: Most) -> Reading {
+    let Some(folders) = at_the_drives_top(env, is_disk_check) else {
+        return Reading::Unknown;
+    };
+    count(folders, false, is_saved_file, progress, most)
+}
 
 /// Whether a folder's name is one Setup gives the Windows it replaced: `Windows.old`, and
 /// `Windows.old.000` and so on when that was taken. Never `$Windows.~BT` or `$Windows.~WS`: an
@@ -392,26 +425,39 @@ fn is_old_windows(name: &str) -> bool {
 }
 
 fn old_windows(env: &Env, progress: &Progress, most: Most) -> Reading {
-    let Some(drive) = env.get("SystemDrive").and_then(|v| v.first()) else {
+    let Some(mut folders) = at_the_drives_top(env, is_old_windows) else {
         return Reading::Unknown;
     };
-    let root = PathBuf::from(format!("{drive}\\"));
-    let Ok(read) = fs::read_dir(&root) else {
-        return Reading::Unknown;
-    };
-    let mut waiting: Vec<PathBuf> = read
-        .flatten()
-        .filter(|e| is_old_windows(&e.file_name().to_string_lossy()))
-        .filter(|e| matches!(e.metadata().map(|m| kind_of(&m)), Ok(Kind::Folder)))
-        .map(|e| e.path())
-        .collect();
-    let started = Instant::now();
-    let (mut files, mut bytes, mut seen, mut more) = (0u64, 0u64, 0u64, false);
     // The running Windows is never the old one, whatever the names say.
     let windows = env.get("WinDir").and_then(|v| v.first());
     let running = windows.map(|w| fold_path(Path::new(w)));
-    waiting.retain(|w| running.as_deref().is_none_or(|r| !under(r, &fold_path(w))));
-    'walk: while let Some(dir) = waiting.pop() {
+    folders.retain(|w| running.as_deref().is_none_or(|r| !under(r, &fold_path(w))));
+    count(folders, true, |_| true, progress, most)
+}
+
+/// The plain folders right on Windows' drive with a name that `is` one; none when it can't be read.
+fn at_the_drives_top(env: &Env, is: fn(&str) -> bool) -> Option<Vec<PathBuf>> {
+    let drive = env.get("SystemDrive").and_then(|v| v.first())?;
+    let read = fs::read_dir(PathBuf::from(format!("{drive}\\"))).ok()?;
+    let found = read
+        .flatten()
+        .filter(|e| is(&e.file_name().to_string_lossy()))
+        .filter(|e| matches!(e.metadata().map(|m| kind_of(&m)), Ok(Kind::Folder)))
+        .map(|e| e.path());
+    Some(found.collect())
+}
+
+/// The files in `folders` with a name that `is` one, and with `deep` in every folder below.
+fn count(
+    mut folders: Vec<PathBuf>,
+    deep: bool,
+    is: fn(&str) -> bool,
+    progress: &Progress,
+    most: Most,
+) -> Reading {
+    let started = Instant::now();
+    let (mut files, mut bytes, mut seen, mut more) = (0u64, 0u64, 0u64, false);
+    'walk: while let Some(dir) = folders.pop() {
         let Ok(read) = fs::read_dir(&dir) else {
             more = true;
             continue;
@@ -424,13 +470,19 @@ fn old_windows(env: &Env, progress: &Progress, most: Most) -> Reading {
             }
             // Read without following a link: an old Windows is full of them, and they lead into the
             // new one.
-            match entry.and_then(|e| Ok((e.path(), kind_of(&e.metadata()?)))) {
-                Ok((_, Kind::File(size))) => {
-                    files += 1;
-                    bytes += size;
+            match entry.and_then(|e| Ok((kind_of(&e.metadata()?), e))) {
+                Ok((Kind::File(size), e)) => {
+                    if is(&e.file_name().to_string_lossy()) {
+                        files += 1;
+                        bytes += size;
+                    }
                 }
-                Ok((path, Kind::Folder)) => waiting.push(path),
-                Ok((_, Kind::Reparse)) => {}
+                Ok((Kind::Folder, e)) => {
+                    if deep {
+                        folders.push(e.path());
+                    }
+                }
+                Ok((Kind::Reparse, _)) => {}
                 Err(_) => more = true,
             }
         }
@@ -497,8 +549,9 @@ mod tests {
             assert_eq!(Step::of(item.id), Some(step));
             // What has no way back is never ticked by itself, and says what is lost.
             let safe = page::sorted(item).kind == crate::ItemKind::Safe;
-            assert_eq!(safe, step.act().way_back == WayBack::ByItself, "{step:?}");
-            assert!(!step.act().does.is_empty());
+            let by_itself = |a: Act| a.way_back == WayBack::ByItself;
+            assert_eq!(safe, step.act().is_some_and(by_itself), "{step:?}");
+            assert!(step.act().is_none_or(|a| !a.does.is_empty()));
         }
         assert_eq!(Step::of("mcl/advanced/wipe-free-space"), None);
     }
@@ -617,6 +670,42 @@ mod tests {
     }
 
     #[test]
+    fn what_the_disk_check_saved_is_counted_and_no_clean_takes_it() {
+        let pc = pc();
+        for rel in [
+            r"FOUND.000\FILE0000.CHK",
+            r"found.001\file0001.chk",
+            r"FOUND.001\FILE00000002.CHK",
+        ] {
+            pc.file(rel, 5);
+        }
+        for beside in [
+            r"FOUND.000\DIR0000.CHK\letter.docx",
+            r"FOUND.000\DIR0000.CHK\FILE0000.CHK",
+            r"FOUND.000\FILE0000.CHK.docx",
+            r"FOUND.000\FILEa000.CHK",
+            r"FOUND.000\FILE00000.CHK",
+            r"FOUND.old\FILE0000.CHK",
+            r"FOUND.0000\FILE0000.CHK",
+            r"Users\someone\FOUND.000\FILE0000.CHK",
+            "FILE0000.CHK",
+        ] {
+            pc.file(beside, 1000);
+        }
+        let system = MadeUpSystem::default();
+        assert_eq!(
+            pc.read(Step::DiskCheckFiles, &NoRegistry, &system),
+            Reading::Found {
+                files: 3,
+                bytes: 15,
+                entries: 0,
+                more: false
+            }
+        );
+        assert_eq!(Step::DiskCheckFiles.act(), None);
+    }
+
+    #[test]
     fn an_old_windows_is_counted_and_nothing_beside_it() {
         let pc = pc();
         let system = MadeUpSystem::default();
@@ -642,13 +731,13 @@ mod tests {
         // At its limit, and once cancelled, it says that there is more.
         let short = Most {
             entries: 1,
-            ..OLD_WINDOWS
+            ..SHORT_WALK
         };
         let cancelled = Progress::default();
         cancelled.cancel();
         for reading in [
             old_windows(&pc.env, &Progress::default(), short),
-            old_windows(&pc.env, &cancelled, OLD_WINDOWS),
+            old_windows(&pc.env, &cancelled, SHORT_WALK),
         ] {
             assert!(matches!(reading, Reading::Found { more: true, .. }));
         }
@@ -657,7 +746,7 @@ mod tests {
             "WinDir",
             pc.root.join(r"windows.old\Windows").display().to_string(),
         );
-        let left = old_windows(&env, &Progress::default(), OLD_WINDOWS);
+        let left = old_windows(&env, &Progress::default(), SHORT_WALK);
         assert!(matches!(left, Reading::Found { bytes: 11, .. }), "{left:?}");
     }
 }

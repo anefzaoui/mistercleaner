@@ -309,10 +309,7 @@ fn anywhere_on_the_drive(folder: &str, recurse: bool) -> bool {
 #[test]
 fn nothing_offered_searches_the_drive_for_a_folder_by_part_of_its_name() {
     // Ids with the reason why no person's folder can have such a name.
-    const ALLOWED: &[(&str, &str)] = &[(
-        "own/windows/chkdsk_fragments",
-        "`FOUND.` and three digits is Windows' disk check's name; of it only `FILE` and digits, `.CHK`",
-    )];
+    const ALLOWED: &[(&str, &str)] = &[];
     assert!(anywhere_on_the_drive(r"%SystemDrive%\Python*", true));
     assert!(anywhere_on_the_drive(r"C:\Python?\Lib", false));
     assert!(anywhere_on_the_drive("%SystemDrive%", true));

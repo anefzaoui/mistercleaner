@@ -302,8 +302,7 @@ da64fa53fabd6f68 cleanerml/teracopy/lastdir
 b5bfdaea7477e9a8 cleanerml/textsrch/startupdir
 6c789c8cc6edc8dc cleanerml/virtualdub/filespec
 e807192c2309fb04 cleanerml/virtualdub/mru
-b49b9f54e1fb28df own/windows/chkdsk_fragments
-4f9ab66664f34979 own/windows/desktop_shortcuts
+bad42c5a85ecb823 own/windows/desktop_shortcuts
 cd161d70b16e214a own/windows/folder_windows
 18ba7e5daf8443f2 own/windows/iis_logs
 925239bb14d3b9ae own/windows/memory_dumps

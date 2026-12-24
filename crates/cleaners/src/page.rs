@@ -88,7 +88,7 @@ pub const PAGE_ITEMS: &[PageItem] = &[
     item("mcl/system/temporary-files", W, "System", "Temporary Files", true, &["winapp2/Windows Temporary Files"]),
     item("mcl/system/clipboard", W, "System", "Clipboard", false, &[]),
     item("mcl/system/memory-dumps", W, "System", "Memory Dumps", false, &["own/windows/memory_dumps"]),
-    item("mcl/system/chkdsk-file-fragments", W, "System", "Chkdsk File Fragments", false, &["own/windows/chkdsk_fragments"]),
+    item("mcl/system/chkdsk-file-fragments", W, "System", "Chkdsk File Fragments", false, &[]),
     item("mcl/system/windows-log-files", W, "System", "Windows Log Files", false, &["winapp2/Windows Logs"]),
     item("mcl/system/windows-error-reporting", W, "System", "Windows Error Reporting", false, &["winapp2/Windows Error Reporting"]),
     item("mcl/system/dns-cache", W, "System", "DNS Cache", true, &[]),

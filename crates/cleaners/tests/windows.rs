@@ -35,6 +35,8 @@ fn pc() -> Pc {
         .with("ProgramData", at("ProgramData"))
         .with("Public", at(r"Users\Public"))
         .with("UserProfile", at(r"Users\tester"))
+        // Moved, as OneDrive does it.
+        .with("Desktop", at(r"Users\tester\OneDrive\Desktop"))
         .with("AppData", at(r"Users\tester\AppData\Roaming"))
         .with("LocalAppData", at(r"Users\tester\AppData\Local"));
     Pc {
@@ -108,27 +110,6 @@ fn memory_dumps() {
         r"Users\tester\AppData\Local\CrashDumps\app.exe.1.dmp",
     ]);
     assert_eq!(pc.listed("memory_dumps"), takes);
-}
-
-#[test]
-fn chkdsk_fragments() {
-    let pc = pc();
-    let takes = pc.files(&[
-        r"FOUND.000\FILE0000.CHK",
-        r"found.001\file0001.chk",
-        r"FOUND.001\FILE00000002.CHK",
-    ]);
-    pc.files(&[
-        // A folder the disk check saved, with the person's files in it.
-        r"FOUND.000\DIR0000.CHK\letter.docx",
-        r"FOUND.000\FILE0000.CHK.docx",
-        r"FOUND.000\FILEa000.CHK",
-        r"FOUND.old\FILE0000.CHK",
-        r"FOUND.0000\FILE0000.CHK",
-        r"Users\tester\FOUND.000\FILE0000.CHK",
-        "FILE0000.CHK",
-    ]);
-    assert_eq!(pc.listed("chkdsk_fragments"), takes);
 }
 
 #[test]
@@ -269,9 +250,9 @@ fn shortcuts_that_lead_nowhere() {
             "desktop_shortcuts",
             [
                 r"Users\Public\Desktop\Old.lnk",
-                r"Users\tester\Desktop\Old.lnk",
+                r"Users\tester\OneDrive\Desktop\Old.lnk",
             ],
-            r"Users\tester\Desktop",
+            r"Users\tester\OneDrive\Desktop",
         ),
     ] {
         let mut dead: Vec<PathBuf> = takes.iter().map(|t| pc.file(t, &gone)).collect();
@@ -286,7 +267,7 @@ fn shortcuts_that_lead_nowhere() {
         ] {
             pc.file(&format!(r"{beside}\{name}"), bytes);
         }
-        pc.file(r"Users\tester\Desktop\My folder\Old.lnk", &gone);
+        pc.file(r"Users\tester\OneDrive\Desktop\My folder\Old.lnk", &gone);
         assert_eq!(pc.listed(id), dead, "{id}");
     }
 
@@ -326,11 +307,11 @@ fn a_link_that_leads_nowhere_makes_no_shortcut_dead() {
     junction(&pc.root.join("Games"), &away);
     fs::remove_dir(&away).unwrap();
     let behind = shortcut(&pc.root.join(r"Games\x\x.exe"));
-    pc.file(r"Users\tester\Desktop\Behind.lnk", &behind);
+    pc.file(r"Users\tester\OneDrive\Desktop\Behind.lnk", &behind);
     assert_eq!(pc.listed("desktop_shortcuts"), Vec::<PathBuf>::new());
 
     let later = shortcut(&pc.root.join(r"Later\x\x.exe"));
-    let dead = pc.file(r"Users\tester\Desktop\Later.lnk", &later);
+    let dead = pc.file(r"Users\tester\OneDrive\Desktop\Later.lnk", &later);
     let registry = MemoryRegistry::default();
     let found = pc.analyze("desktop_shortcuts", &registry);
     assert_eq!(paths(&found.items[0].targets), [dead]);

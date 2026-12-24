@@ -16,6 +16,7 @@ Network Passwords = loses: The passwords saved for shared folders and other PCs 
 [page/System]
 Empty Recycle Bin = loses: The files in the Recycle Bin can no longer be restored.
 Clipboard = loses: What you copied last can no longer be pasted.
+Chkdsk File Fragments = loses: Left alone: what Windows' disk check saved can be whole files of yours.
 DNS Cache = safe
 
 [page/Advanced]

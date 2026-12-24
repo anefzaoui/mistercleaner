@@ -21,7 +21,6 @@ fn files(folder: &str, names: &[&str], recurse: bool) -> Rule {
         only: Some(EntryKind::File),
         filter: RegexFilter::default(),
         truncate: false,
-        // For its `[0-9]`.
         dialect: Dialect::CleanerMl,
     })
 }
@@ -87,22 +86,6 @@ pub fn items() -> Vec<Item> {
                 files(r"%WinDir%\LiveKernelReports\*", &["*.dmp"], false),
             ],
         ),
-        // What `chkdsk /f` saves as `FILEnnnn.CHK` (TechNet, "Troubleshooting Tools and Strategies"),
-        // in the folders `FOUND.nnn`; newer Windows writes eight digits. Never the `DIRnnnn.CHK`
-        // folders beside them: those hold whole files of the person, with their names. Windows'
-        // drive only.
-        item(
-            "chkdsk_fragments",
-            "Chkdsk File Fragments",
-            vec![files(
-                r"%SystemDrive%\FOUND.[0-9][0-9][0-9]",
-                &[
-                    "FILE[0-9][0-9][0-9][0-9].CHK",
-                    "FILE[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].CHK",
-                ],
-                false,
-            )],
-        ),
         dead_shortcuts(
             "start_menu_shortcuts",
             "Start Menu Shortcuts",
@@ -115,12 +98,13 @@ pub fn items() -> Vec<Item> {
                 ),
             ],
         ),
-        // Not in the folders on the desktop: those are the person's.
+        // The desktop where Windows says it is (moved, or OneDrive's). Not in the folders on it: those
+        // are the person's.
         dead_shortcuts(
             "desktop_shortcuts",
             "Desktop Shortcuts",
             vec![
-                files(r"%UserProfile%\Desktop", &["*.lnk"], false),
+                files("%Desktop%", &["*.lnk"], false),
                 files(r"%Public%\Desktop", &["*.lnk"], false),
             ],
         ),
