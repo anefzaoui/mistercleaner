@@ -210,6 +210,8 @@ pub struct Seen {
     pub pos: Pos2,
     pub style: Style,
     pub fg: Color32,
+    /// What can be seen of it: a view that scrolls cuts off the rest.
+    pub clip: Rect,
 }
 
 #[cfg(test)]
@@ -243,6 +245,7 @@ fn record(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32) {
             pos,
             style: st,
             fg,
+            clip: ui.clip_rect(),
         })
     });
 }

@@ -262,15 +262,16 @@ impl Harness {
     }
 }
 
-/// Every state is drawn inside the window, and each says something.
+/// Every state is drawn inside the window, or in a view that scrolls inside it, and each says something.
 #[test]
 fn every_state_keeps_inside_the_window() {
     for (name, state) in State::ALL {
         let h = Harness::at(state);
         assert!(!h.drawn.is_empty(), "{name}");
         for d in &h.drawn {
+            let scrolls = d.clip.min.y > 0.0 && d.clip.max.y < WINDOW.y;
             assert!(
-                d.pos.x >= 0.0 && d.pos.y + 13.0 <= WINDOW.y,
+                d.pos.x >= 0.0 && (scrolls || d.pos.y + 13.0 <= WINDOW.y),
                 "{name}: {}",
                 d.text
             );
