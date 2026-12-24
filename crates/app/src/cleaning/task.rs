@@ -331,7 +331,6 @@ fn run(
         let f = &mut findings[*row];
         f.files += report.files;
         f.bytes += report.bytes;
-        f.cut_short |= report.cut_short;
         f.registry += report
             .targets
             .iter()
@@ -343,6 +342,12 @@ fn run(
             + s.protected
             + s.too_deep
             + report.unresolved.len() as u64;
+        // Its numbers count for the first row that names it; that it isn't finished holds for each.
+        if report.cut_short {
+            for (f, s) in findings.iter_mut().zip(selected) {
+                f.cut_short |= s.defs.contains(&report.item);
+            }
+        }
     }
     Ok(Report {
         findings,
@@ -565,10 +570,14 @@ mod tests {
             file(root, &format!(r"Users\tester\AppData\Local\Gamma\f{i}"), 1);
         }
         let acc = account(root, "");
-        let selected = vec![Selected {
-            label: "Applications - Gamma".into(),
-            defs: vec!["winapp2/Gamma".into()],
-        }];
+        // The last row shares the first one's definition, as Internet Explorer's "Recently Typed
+        // URLs" does with its "History".
+        let selected = ["Applications - Gamma", "Again - Gamma"]
+            .map(|label| Selected {
+                label: label.into(),
+                defs: vec!["winapp2/Gamma".into()],
+            })
+            .to_vec();
         // The definitions are handed over only once the test says so: the cancel comes first.
         let (open, gate) = mpsc::channel::<()>();
         let fixture = defs(INI);
@@ -589,7 +598,9 @@ mod tests {
         open.send(()).unwrap();
         let report = wait(|| ready(a.poll())).unwrap();
         assert_eq!(report.stopped, Some(Stopped::Cancelled));
-        assert!(report.findings.iter().any(|f| f.cut_short));
+        // Neither row was finished, also the one whose numbers count for the other.
+        let cut: Vec<bool> = report.findings.iter().map(|f| f.cut_short).collect();
+        assert_eq!(cut, [true, true]);
         assert_eq!(report.files(), 0);
         // Once its items were handed over, the row it was on is known.
         assert_eq!(a.current(), Some("Applications - Gamma"));
