@@ -93,6 +93,8 @@ pub struct State {
     reading: Option<Reading<Listed, Details>>,
     /// How the last reading stands; none before the first.
     stands: Option<Stands>,
+    /// The last reading has told its list: the entries shown aren't an earlier one's.
+    fresh: bool,
     /// The last frame the page was drawn in, and whether the window had the focus in it.
     seen: Option<u64>,
     focused: bool,
@@ -134,6 +136,7 @@ impl State {
         self.unread = listed.unread;
         self.cut = listed.cut;
         self.account = listed.account;
+        self.fresh = true;
         self.table.changed();
     }
 
@@ -161,8 +164,20 @@ impl State {
         if (opened || back || asked) && self.reading.is_none() {
             self.start(ui.ctx());
         }
+        self.look(ui.ctx());
+    }
+
+    /// Reads the list as opening the page does, for Health Check (#29), unless it is being read.
+    pub(in crate::pages) fn read_now(&mut self, ctx: &egui::Context) {
+        if self.reading.is_none() {
+            self.start(ctx);
+        }
+    }
+
+    /// Takes in what the running reading has told; whether it goes on.
+    pub(in crate::pages) fn look(&mut self, ctx: &egui::Context) -> bool {
         let Some(reading) = &mut self.reading else {
-            return;
+            return false;
         };
         let (news, stands) = reading.look(Instant::now());
         for n in news {
@@ -171,14 +186,66 @@ impl State {
         self.stands = Some(stands);
         if stands == Stands::Reading {
             // The limit passes without news to wake the window.
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs(1));
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
         } else {
             self.reading = None;
         }
+        stands == Stands::Reading
+    }
+
+    /// What the last reading told, for Health Check: how many are on, or why that isn't known.
+    pub(in crate::pages) fn told(&self) -> Result<mcl_health::cards::Startup, String> {
+        let told = matches!(
+            self.stands,
+            Some(Stands::Done | Stands::Late | Stands::Failed)
+        );
+        // One that failed before it had anything has nothing to tell either.
+        let nothing = self.stands == Some(Stands::Failed) && self.items.is_empty();
+        if !self.fresh || !told || nothing {
+            return Err(match self.stands {
+                Some(Stands::Late) => "Windows didn't answer in time.",
+                _ => "The list of what starts with Windows couldn't be read.",
+            }
+            .into());
+        }
+        let count = |on| self.items.iter().filter(|i| i.entry.on == on).count();
+        Ok(mcl_health::cards::Startup {
+            on: count(Some(true)),
+            off: count(Some(false)),
+            unknown: count(None),
+            unread: (self.unread.iter().chain(&self.cut).map(|p| p.to_string())).collect(),
+        })
+    }
+
+    /// The table of the entries in `area`, `own` its state there: this page's, or Health Check's.
+    pub(in crate::pages) fn show_table(
+        &self,
+        ui: &mut Ui,
+        id: Id,
+        area: Rect,
+        take_keys: bool,
+        own: &mut table::State,
+    ) {
+        let ids: Vec<usize> = self.items.iter().map(|i| i.id).collect();
+        let table = Table {
+            id,
+            label: "Startup programs",
+            area,
+            head_h: 34.0,
+            row_h: 20.0,
+            cols: &COLS,
+            ids: &ids,
+            levels: &[],
+            message: self.message(),
+            menu: &[Command::Copy],
+            take_keys,
+            dev: "startup",
+        };
+        table::show(ui, &table, self, own);
     }
 
     fn start(&mut self, ctx: &egui::Context) {
+        self.fresh = false;
         if let Some(made_up) = demo::asked_for() {
             self.made_up(&made_up);
             return;
@@ -457,25 +524,9 @@ pub fn startup(ui: &mut Ui, r: Rect, st: &mut State) {
     let area = Rect::from_min_max(p.at(268.0, 141.0), frame.max - vec2(1.0, 1.0));
     let id = Id::unique("tools-startup");
     if st.tab == 0 {
-        let ids: Vec<usize> = st.items.iter().map(|i| i.id).collect();
-        let message = st.message();
-        let table = Table {
-            id,
-            label: "Startup programs",
-            area,
-            head_h: 34.0,
-            row_h: 20.0,
-            cols: &COLS,
-            ids: &ids,
-            levels: &[],
-            message,
-            menu: &[Command::Copy],
-            take_keys: picked,
-            dev: "startup",
-        };
         // The table borrows the page's rows while it has its own state.
         let mut own = std::mem::take(&mut st.table);
-        table::show(ui, &table, st, &mut own);
+        st.show_table(ui, id, area, picked, &mut own);
         st.table = own;
     } else {
         let at = area.min + vec2(12.0, 10.0);
