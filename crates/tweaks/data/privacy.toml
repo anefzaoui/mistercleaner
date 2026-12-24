@@ -2434,3 +2434,32 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "message-sync"
+name = "Don't save my text messages in the cloud"
+does = "Windows no longer copies text messages of a PC with a SIM card to Microsoft's cloud."
+loses = "A new device doesn't get your old text messages back."
+page = "privacy"
+group = "Account and sync"
+words = ["SMS"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-messaging#allowmessagesync" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-messaging#allowmessagesync", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Messaging'
+name = "AllowMessageSync"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
