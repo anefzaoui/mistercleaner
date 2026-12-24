@@ -5,12 +5,14 @@
 The allowed ones are `FROM_THE_START` in crates/app/tests/start.rs, which checks the test build the
 same way. The C runtime is none of them: it has to be in the program (docs/windows-7.md), so a plain
 `cargo build` is refused here. The program also has to carry the load flag crates/app/build.rs gives
-it.
+it, and each function it leaves for its first use has to lie in the table of its own library: the
+linker can get that wrong (`one_spelling` there), and the program then ends at that use.
 
 Windows' own libraries pass some functions on to another library, which Windows then loads before the
 program's first line too. These are followed in the libraries of the Windows this runs on: another
 Windows may pass on others, and elsewhere than on Windows it can't be told. Exit code 1 when a program
-needs another library, lacks the flag, or can't be read or followed.
+needs another library, lacks the flag, has a first use in the wrong place, or can't be read or
+followed.
 """
 
 from __future__ import annotations
@@ -35,6 +37,19 @@ NO_FILE = ("api-ms-", "ext-ms-")
 
 # A program for 32-bit Windows (its header's machine).
 X86 = 0x14C
+
+# The linker's instructions for a first use: the function's place, then a jump to those of its library,
+# which begin like this and name the library's description before they call the linker's helper.
+# 64-bit: `lea rax, [place]`, `jmp`; the four arguments are kept, `lea rcx, [description]`, `call`.
+WIDE_USE = re.compile(rb"\x48\x8d\x05(.{4})\xe9(.{4})", re.S)
+WIDE_LIBRARY = re.compile(
+    rb"\x48\x89\x4c\x24\x08\x48\x89\x54\x24\x10\x4c\x89\x44\x24\x18\x4c\x89\x4c\x24\x20\x48\x83\xec"
+    rb".{0,64}?\x48\x8d\x0d(.{4})\xe8",
+    re.S,
+)
+# 32-bit: `mov eax, place`, `jmp`; `push` of ecx, edx, eax and the description, `call`.
+X86_USE = re.compile(rb"\xb8(.{4})\xe9(.{4})", re.S)
+X86_LIBRARY = re.compile(rb"\x51\x52\x50\x68(.{4})\xe8", re.S)
 
 # A function by its name, or by its number.
 Function = str | int
@@ -111,6 +126,41 @@ class Pe:
         # The table says how long it is: an older one ends before this field.
         return self.read("H", start + field) if self.read("I", start) >= field + 2 else 0
 
+    def described(self) -> dict[int, tuple[str, int, int]]:
+        """The libraries of its first uses, by their description's place: the name, the place of the
+        table of functions, and how many it has."""
+        place, _ = self.table(13)
+        size, form = (8, "Q") if self.wide else (4, "I")
+        libraries = {}
+        while place and (name := self.read("I", (row := self.at(place)) + 4)):
+            names, count = self.at(self.read("I", row + 16)), 0
+            while self.read(form, names + size * count):
+                count += 1
+            libraries[place] = (self.text(name).lower(), self.read("I", row + 12), count)
+            place += 32
+        return libraries
+
+    def uses(self) -> list[tuple[int, int]]:
+        """The function's place and the library's description that each first use names."""
+        use, library = (WIDE_USE, WIDE_LIBRARY) if self.wide else (X86_USE, X86_LIBRARY)
+        base = 0 if self.wide else self.read("I", self.optional + 28)
+        found = []
+        for _, start, stored, there in self.places:
+            code = self.data[there : there + stored]
+            for m in use.finditer(code):
+                to = m.end() + struct.unpack("<i", m[2])[0]
+                its = library.match(code, to) if 0 <= to < len(code) else None
+                if not its:
+                    continue
+                if self.wide:
+                    # Told by their distance from the end of the instruction.
+                    place = start + m.end(1) + struct.unpack("<i", m[1])[0]
+                    description = start + its.end(1) + struct.unpack("<i", its[1])[0]
+                else:
+                    place, description = (struct.unpack("<I", x[1])[0] - base for x in (m, its))
+                found.append((place, description))
+        return found
+
     def functions(self) -> dict[Function, tuple[str, Function] | None]:
         """A library's functions: None for one of its own, or the library and the function it passes
         the caller on to."""
@@ -160,6 +210,26 @@ def passed_on(needs: dict[str, list[Function]], may: set[str], folder: Path) -> 
     return sorted(more)
 
 
+def wrong_uses(file: Pe) -> list[str]:
+    """What is wrong with the program's first uses. tests/late/mod.rs in crates/app checks the same."""
+    libraries, size = file.described(), 8 if file.wide else 4
+    wrong, met = [], set()
+    for place, description in file.uses():
+        if description not in libraries:
+            wrong.append(f"{place:#x}: its library isn't described")
+            continue
+        name, table, count = libraries[description]
+        if place in range(table, table + size * count, size):
+            met.add(place)
+        else:
+            wrong.append(f"{place:#x}: not in {name}'s table")
+    for name, table, count in libraries.values():
+        # One nobody uses can't be: then this doesn't know the linker's instructions.
+        if unmet := count - len(met & set(range(table, table + size * count, size))):
+            wrong.append(f"{name}: no first use found of {unmet}")
+    return wrong
+
+
 def windows_folder(machine: int) -> Path:
     """This Windows' own libraries, for a program of this kind."""
     root = os.environ.get("SystemRoot")
@@ -181,6 +251,7 @@ def main(programs: list[str], folder: Path | None = None) -> int:
             needs, flag = file.start(), file.flag()
             more = sorted(n for n in needs if n not in may)
             allowed_ones = {n: f for n, f in needs.items() if n in may}
+            uses = wrong_uses(file)
             more += passed_on(allowed_ones, may, folder or windows_folder(file.machine))
         except (OSError, ValueError, struct.error) as e:
             print(f"{Path(program).name}: can't be read: {e}")
@@ -188,6 +259,9 @@ def main(programs: list[str], folder: Path | None = None) -> int:
             continue
         if more:
             print(f"{Path(program).name}: needs from the start, and may not: {', '.join(more)}")
+            bad += 1
+        if uses:
+            print(f"{Path(program).name}: first uses that can't work: {'; '.join(uses)}")
             bad += 1
         if flag != FLAG:
             print(f"{Path(program).name}: its load flag is {flag:#x}, not {FLAG:#x}")
