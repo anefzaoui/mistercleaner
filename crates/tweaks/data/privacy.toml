@@ -1595,3 +1595,31 @@ kind = "dword"
 on = 0
 off = "not there"
 also-off = [1]
+
+[[tweak]]
+id = "typing-insights"
+name = "Turn off typing insights"
+does = "Windows no longer counts how often its suggestions and corrections helped you."
+loses = "The page with these numbers stays empty."
+page = "privacy"
+group = "Speech and typing"
+words = ["autocorrect", "statistics"]
+level = "safe"
+after = "nothing"
+admin = false
+settings = "ms-settings:typing"
+windows = [
+    { from = 19041, proof = "to check: undocumented; which value the switch in Settings writes" },
+]
+source = [
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Input\Settings'
+name = "InsightsEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
