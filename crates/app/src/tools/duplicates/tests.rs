@@ -76,6 +76,17 @@ fn saving_never_writes_over_a_file() {
     assert!(save(&tmp.path().join("missing"), "x").is_err());
 }
 
+#[test]
+fn a_list_is_saved_on_its_own_thread() {
+    let tmp = tempfile::tempdir().unwrap();
+    let saving = Saving::start(tmp.path().to_path_buf(), || "list".into(), || {}).unwrap();
+    let path = saving.0.recv().unwrap().expect("a file");
+    assert!(std::fs::read(path).unwrap().ends_with(b"list"));
+    let missing = tmp.path().join("missing");
+    let saving = Saving::start(missing, || "list".into(), || {}).unwrap();
+    assert_eq!(saving.0.recv().unwrap(), None);
+}
+
 fn plan() -> Plan {
     let found = search(&demo::disk(), &settings(), &[], &mut |_| true).unwrap();
     let mut choice = Choice::default();

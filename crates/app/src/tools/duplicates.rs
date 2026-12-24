@@ -102,7 +102,8 @@ pub fn on_this_pc(
     {
         use crate::win32::duplicates::{ThisPc, programs_folders};
         crate::win32::quiet_thread_errors();
-        search(&ThisPc, settings, &programs_folders(), tell)
+        // Made here, on the thread that reads.
+        search(&ThisPc::here(), settings, &programs_folders(), tell)
     }
     // Only Windows' disks are read.
     #[cfg(not(windows))]
@@ -199,6 +200,51 @@ pub fn question(plan: &Plan, size: impl Fn(u64) -> String) -> (String, Vec<Strin
 }
 
 // ---- Saving the list. ----
+
+/// A list being written, on a thread of its own: with a million files it takes a while.
+pub struct Saving(Receiver<Option<PathBuf>>);
+
+impl Saving {
+    /// Writes what `text` gives to a new file in `folder`. None when Windows gives no thread.
+    pub fn start(
+        folder: PathBuf,
+        text: impl FnOnce() -> String + Send + 'static,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> Option<Saving> {
+        let (send, end) = channel();
+        let run = move || {
+            let saved = match crate::caught::catch(|| save(&folder, &text())) {
+                Ok(Ok(path)) => Some(path),
+                Ok(Err(e)) => {
+                    tracing::warn!("Duplicate Finder: the list wasn't saved: {e}");
+                    None
+                }
+                Err(e) => {
+                    let e = crate::caught::text(&*e);
+                    tracing::error!("Duplicate Finder: saving broke off: {e}");
+                    None
+                }
+            };
+            let _ = send.send(saved);
+            wake();
+        };
+        std::thread::Builder::new()
+            .name("duplicates-save".into())
+            .spawn(run)
+            .map_err(|e| tracing::error!("no thread to save the list: {e}"))
+            .ok()?;
+        Some(Saving(end))
+    }
+
+    /// Once it ended: the file, or none when it couldn't be written.
+    pub fn ended(&self) -> Option<Option<PathBuf>> {
+        match self.0.try_recv() {
+            Ok(saved) => Some(saved),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(None),
+        }
+    }
+}
 
 /// The file's name; a second one gets a number.
 const NAME: &str = "Mister Cleaner duplicate files";
