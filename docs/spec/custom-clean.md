@@ -116,6 +116,10 @@ Download Manager's list:
   layout. Don't treat them as pixel-exact against the reference; observe that state (in a VM)
   before matching it.
 
+- **A result's icon.** Each result shows the icon its row has in the list, 16 x 16 at x 345, and its
+  name at x 369, the gap of the lists; a part of a program (Firefox's cookies) shows the program's
+  ([#87](https://github.com/anefzaoui/mistercleaner/issues/87)). Our own design, as the columns.
+
 - **Sorting (#111).** A click on a results header (Item, Size, Files, Registry) sorts by that
   column, ascending; a second click sorts descending, a third goes back to Analyze's own order.
   Sizes sort by their bytes and counts by their value, not by the text shown; names as Windows
