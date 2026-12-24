@@ -150,3 +150,29 @@ fn a_set_the_caller_refuses_stays_whole() {
         }
     }
 }
+
+/// A file of the set that is left before the first one moves isn't named: the caller sees that it is
+/// only a part, whichever of the engine's looks found it.
+#[test]
+fn a_caller_sees_that_a_part_of_the_set_stays_already() {
+    type Scene = fn(&FakeSystem);
+    let scenes: [(&str, Scene); 2] = [
+        ("between the two", |f| f.touch(&file(2), 9)),
+        ("as the first of the batch moves", |f| {
+            f.before_op(Op::Move, 0, |f| {
+                f.take_away(&file(2));
+            });
+        }),
+    ];
+    for (name, scene) in scenes {
+        let (env, changes) = files(4);
+        let mut engine = env.open();
+        let preview = engine.preview("Test", changes).together(2, 4);
+        scene(&env.fake);
+        let mut caller = Caller::new(&env, &[3]);
+        let report = engine.run(&preview, &mut caller).expect("batch runs");
+        assert_eq!(caller.log.borrow()[0], "[3, 4] asked after 1", "{name}");
+        assert_eq!(report.done, [1], "{name}");
+        assert!([3, 4].iter().all(|n| exists(&env, &file(*n))), "{name}");
+    }
+}
