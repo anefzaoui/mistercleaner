@@ -528,3 +528,28 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "telemetry-service"
+name = "Turn off the telemetry service"
+does = "The service \"Connected User Experiences and Telemetry\", which sends diagnostic data, no longer starts."
+loses = "Feedback Hub and Windows Insider builds stop working properly, and a company can't see this PC in its reports."
+page = "privacy"
+group = "Diagnostic data"
+words = ["DiagTrack"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 10240, proof = "to check: undocumented; how the service starts by default on each Windows" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+]
+
+[[tweak.service]]
+name = "DiagTrack"
+on = "disabled"
+off = "automatic"
