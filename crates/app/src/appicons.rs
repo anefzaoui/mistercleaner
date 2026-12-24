@@ -182,7 +182,7 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
         "Bundled(kind): the system has no icon of the program's own",
     ),
     (
-        "drive letters (System Info, Drive Wiper)",
+        "System Info's drive letters",
         "the shell's stock icon for the kind of drive: a drive's own icon comes from its \
          folder, whose autorun.inf may point anywhere, and the shell is never asked for a \
          folder's icon",

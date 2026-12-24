@@ -106,8 +106,8 @@ impl State {
             .map(|drive| {
                 let next = self.numbers.len();
                 let id = *self.numbers.entry(drive.volume.clone()).or_insert(next);
-                // The drive's own icon would come from its folder, whose autorun.inf can point
-                // anywhere (GENERIC_USES).
+                // Windows' icon for the kind of drive, as every list of drives shows it: one of the
+                // drive's own would come from its folder, whose autorun.inf can point anywhere.
                 let stock = if drive.removable {
                     Stock::DriveRemovable
                 } else {
