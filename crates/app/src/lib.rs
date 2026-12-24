@@ -23,6 +23,7 @@ mod nowindow;
 mod own_places;
 mod pages;
 mod prefs;
+mod said;
 mod startup;
 mod text;
 mod theme;
