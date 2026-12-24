@@ -2919,3 +2919,31 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "edge-tab-groups"
+name = "Edge sends no tabs to name groups"
+does = "Edge no longer sends addresses and titles of your tabs to Microsoft to sort and name tab groups."
+loses = "You have to name and sort tab groups yourself."
+page = "ai"
+group = "AI inside apps"
+words = ["Microsoft Edge", "browser", "Copilot"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/TabServicesEnabled" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/TabServicesEnabled", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "TabServicesEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
