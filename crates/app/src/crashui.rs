@@ -469,7 +469,7 @@ Display scale: 1
 
 // ---- The window, drawn over the main one in Mister Cleaner's own colours and fonts. ----
 
-use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
+use egui::{Rect, Sense, Ui, pos2, vec2};
 
 use crate::text::{self, Style, UI, UI_BOLD};
 use crate::theme;
@@ -502,8 +502,7 @@ pub fn show(ui: &mut Ui, full: Rect, offer: &mut Offer) -> Option<Effect> {
             ui.set_clip_rect(full);
             // The main window, dimmed, takes no clicks while the report is open.
             ui.allocate_rect(full, Sense::click_and_drag());
-            ui.painter()
-                .rect_filled(full, 0.0, Color32::from_black_alpha(120));
+            ui.painter().rect_filled(full, 0.0, theme::get().veil);
             let size = vec2(SIZE.0, SIZE.1);
             let ppp = ui.ctx().pixels_per_point();
             let c = full.center() - size / 2.0;

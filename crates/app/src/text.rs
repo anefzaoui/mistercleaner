@@ -202,7 +202,7 @@ pub fn width(ui: &Ui, s: &str, st: Style) -> f32 {
     }
 }
 
-/// A string a test saw drawn: its text, its pen, its style and colour.
+/// A string a test saw drawn: its text, its pen, its style, its colour and the one under it.
 #[cfg(test)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Seen {
@@ -210,6 +210,7 @@ pub struct Seen {
     pub pos: Pos2,
     pub style: Style,
     pub fg: Color32,
+    pub bg: Color32,
 }
 
 #[cfg(test)]
@@ -230,7 +231,7 @@ pub fn take_drawn() -> Vec<Seen> {
 
 /// Tests: notes a drawn string for [`take_drawn`].
 #[cfg(test)]
-fn record(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32) {
+fn record(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32, bg: Color32) {
     let frame = ui.ctx().cumulative_frame_nr();
     DRAWN.with(|d| {
         let (last, drawn) = &mut *d.borrow_mut();
@@ -243,6 +244,7 @@ fn record(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32) {
             pos,
             style: st,
             fg,
+            bg,
         })
     });
 }
@@ -250,7 +252,7 @@ fn record(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32) {
 /// Draws `s` with its text cell's top-left at `pos` on background `bg`; returns the cell.
 pub fn draw(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32, bg: Color32) -> Rect {
     #[cfg(test)]
-    record(ui, pos, s, st, fg);
+    record(ui, pos, s, st, fg, bg);
     #[cfg(windows)]
     {
         // Clipped at the pen on the left, as a control sized to its text clips it: the
@@ -272,7 +274,7 @@ pub fn draw_unclipped(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32, bg: C
     #[cfg(windows)]
     {
         #[cfg(test)]
-        record(ui, pos, s, st, fg);
+        record(ui, pos, s, st, fg, bg);
         paint(ui, pos, s, st, fg, bg, false)
     }
     #[cfg(not(windows))]

@@ -1894,11 +1894,7 @@ fn context_menu(
                 .accessibility_parent(id);
             let ui = &mut ui.new_child(inside);
             let p = ui.painter();
-            p.rect_filled(
-                rect.translate(vec2(2.0, 2.0)),
-                0.0,
-                Color32::from_black_alpha(40),
-            );
+            p.rect_filled(rect.translate(vec2(2.0, 2.0)), 0.0, t.shadow);
             p.rect_filled(rect, 0.0, t.content_bg);
             p.rect_stroke(rect, 0.0, Stroke::new(1.0, t.border), StrokeKind::Inside);
             let mut y = rect.min.y + 4.0;
@@ -1932,7 +1928,7 @@ fn context_menu(
                 } else if on {
                     t.text
                 } else {
-                    t.text_dim
+                    t.button_off_text
                 };
                 p.text(
                     pos2(ir.min.x + 12.0, ir.center().y),
@@ -2088,11 +2084,7 @@ fn tooltip(ui: &Ui, at: Pos2, text: &str) {
         .show(ui.ctx(), |ui| {
             let r = Rect::from_min_size(pos, size);
             let p = ui.painter();
-            p.rect_filled(
-                r.translate(vec2(2.0, 2.0)),
-                0.0,
-                Color32::from_black_alpha(40),
-            );
+            p.rect_filled(r.translate(vec2(2.0, 2.0)), 0.0, t.shadow);
             p.rect_filled(r, 0.0, t.content_bg);
             p.rect_stroke(r, 0.0, Stroke::new(1.0, t.border), StrokeKind::Inside);
             p.galley(pos + vec2(8.0, 5.0), g, t.text);

@@ -172,8 +172,7 @@ pub fn show(ui: &Ui, d: &Dialog, scroll: &mut f32, words: &mut dyn Words) -> Opt
     let shown = area.show(&ctx, |ui| {
         ui.set_clip_rect(full);
         ui.allocate_rect(full, Sense::CLICK | Sense::DRAG);
-        ui.painter()
-            .rect_filled(full, 0.0, egui::Color32::from_black_alpha(120));
+        ui.painter().rect_filled(full, 0.0, theme::get().veil);
         body(ui, full, d, scroll, words, opening)
     });
     if shown.inner.is_none() {

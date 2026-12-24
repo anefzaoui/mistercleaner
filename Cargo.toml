@@ -114,6 +114,8 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Services",
     # Whether anybody can see a message box (win32/message.rs, #99).
     "Win32_System_StationsAndDesktops",
+    # Windows' contrast themes (win32/contrast.rs, #39): structures only, no function.
+    "Win32_UI_Accessibility",
     # Whose desktop this is (win32/account.rs, #30): wtsapi32, as on Windows 7.
     "Win32_System_RemoteDesktop",
 ] }
