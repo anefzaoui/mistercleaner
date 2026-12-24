@@ -1711,6 +1711,34 @@ fn the_result_counts_folders() {
     assert!(rows.name(temp).contains("4 empty folders"));
 }
 
+/// A row of which nothing went shows why instead of four zeros, and a screen reader hears the same.
+#[test]
+fn a_row_of_which_nothing_went_is_read_without_counts() {
+    let h = Harness::at(State::Result);
+    let mut of = h.st.clean.last.clone().expect("a clean");
+    let shared = crate::cleaning::clean::ItemCleaned {
+        label: "Windows Explorer - Other".into(),
+        shared: 3,
+        ..Default::default()
+    };
+    of.items.push(shared);
+    let rows = ItemRows {
+        of: &of,
+        list: &h.st.custom,
+    };
+    let mut whole = 0;
+    for (n, i) in of.items.iter().enumerate() {
+        if rows.whole_row(n) {
+            whole += 1;
+            assert_eq!(rows.name(n), words::item(i));
+        } else {
+            assert!(rows.name(n).contains(" files, "), "{}", rows.name(n));
+        }
+    }
+    assert!(whole > 1, "the one that is open and the shared one");
+    assert!(rows.whole_row(of.items.len() - 1));
+}
+
 /// "Delete them now" that couldn't delete two files: they can only be deleted, and the line counts
 /// those two.
 #[test]

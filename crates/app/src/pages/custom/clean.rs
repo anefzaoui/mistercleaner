@@ -1116,6 +1116,9 @@ impl Rows for ItemRows<'_> {
 
     fn name(&self, id: usize) -> String {
         let c = |col| self.cell(id, col);
+        if self.whole_row(id) {
+            return c(0);
+        }
         format!(
             "{}, {}, {} files, {} empty folders, {} registry entries",
             c(0),
