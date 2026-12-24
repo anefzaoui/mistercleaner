@@ -105,8 +105,16 @@ pub enum State {
     StartDeletion,
     /// A deletion that was, with most of it still kept.
     StartDeletionCut,
+    /// A deletion that was, and that the start couldn't finish.
+    StartDeletionStuck,
+    /// A clean that was, in the middle of a registry key.
+    StartHalf,
+    /// An undo cut off between two steps: the record can't tell, so nothing is said.
+    StartUntold,
     /// The list of kept files is damaged.
     StartDamage,
+    /// A newer Mister Cleaner wrote it.
+    StartNewer,
     /// An undo that meets each thing that stands in its way for longer: a kept copy that is gone, one
     /// nobody knows about, one Windows doesn't allow, and another account's.
     UndoRefused,
@@ -115,7 +123,7 @@ pub enum State {
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 46] = [
+    pub const ALL: [(&'static str, State); 50] = [
         ("question", State::Question),
         ("delete-now", State::DeleteNow),
         ("one", State::One),
@@ -158,6 +166,10 @@ impl State {
         ("start-deletion", State::StartDeletion),
         ("start-deletion-cut", State::StartDeletionCut),
         ("start-damage", State::StartDamage),
+        ("start-deletion-stuck", State::StartDeletionStuck),
+        ("start-half", State::StartHalf),
+        ("start-untold", State::StartUntold),
+        ("start-newer", State::StartNewer),
         ("undo-refused", State::UndoRefused),
         ("delete-unsure", State::DeleteUnsure),
         ("question-files", State::QuestionFiles),
@@ -197,6 +209,7 @@ impl State {
                         registry: 18,
                     },
                     rest: Held::default(),
+                    stuck: Held::default(),
                 },
                 0,
             ),
@@ -205,16 +218,35 @@ impl State {
                     clean: 2,
                     gone: files(768, 2_040 << 20),
                     rest: files(1_236, 3_290 << 20),
+                    stuck: Held::default(),
+                },
+                0,
+            ),
+            State::StartDeletionStuck => (
+                Cutoff::Deletion {
+                    clean: 2,
+                    gone: files(2_002, 5_300 << 20),
+                    rest: Held::default(),
+                    stuck: files(2, 30 << 20),
+                },
+                0,
+            ),
+            State::StartHalf => (
+                Cutoff::Clean {
+                    clean: 5,
+                    files: 212,
+                    registry: 17,
                 },
                 0,
             ),
             State::StartDamage => (Cutoff::Damage, 0),
+            State::StartNewer => (Cutoff::Newer, 0),
             _ => return None,
         };
         Some(Found {
             what,
             unsure,
-            closed: false,
+            half: u64::from(self == State::StartHalf),
         })
     }
 
@@ -243,7 +275,6 @@ pub enum Order {
     Past,
     Files(Of),
     DamageSeen,
-    Closing,
 }
 
 #[derive(Clone, Debug)]
@@ -259,6 +290,7 @@ pub struct Demo {
     /// Answers wait until a test lets them through, in the order it likes.
     pub late: bool,
     pub waiting: Vec<(u64, News)>,
+    pub settling: bool,
     pub orders: Vec<Order>,
     wake: Option<Wake>,
     /// The items of each look, by their names.
@@ -331,10 +363,21 @@ impl Demo {
             };
             past.insert(0, newest);
         }
-        if state == State::StartClean {
+        if matches!(state, State::StartClean | State::StartHalf) {
             past[0].registry = 18;
         }
+        if state == State::StartUntold {
+            past[0].state = PastState::PartlyUndone(files(84, 38 << 20));
+        }
+        if state == State::StartDeletionStuck {
+            past[3].gone = Held::default();
+            past[3].state = PastState::PartlyDeleted {
+                kept: Held::default(),
+                stuck: files(2, 30 << 20),
+            };
+        }
         if state == State::StartDeletionCut {
+            past[3].gone = Held::default();
             past[3].state = PastState::PartlyDeleted {
                 kept: files(1_236, 3_290 << 20),
                 stuck: Held::default(),
@@ -347,6 +390,7 @@ impl Demo {
                 .collect(),
             late: false,
             waiting: Vec::new(),
+            settling: false,
             orders: Vec::new(),
             wake: None,
             looked: Vec::new(),
@@ -748,11 +792,20 @@ impl Cleaner for Demo {
             p.unsure = p.unsure.and(files(unsure, 0));
             let stay = of(|_| true) - gone - unsure;
             back.files += held.files - stay - gone - unsure;
-            back.registry += held.registry;
+            // The half done key: a plain undo leaves it.
+            let half = u64::from(self.state == State::StartHalf && held.registry > 0);
+            if half > 0 {
+                back.left_registry = vec![(Kept::Half, half)];
+            }
+            back.registry += held.registry - half;
             back.folders += held.folders;
             back.cut.extend(cut(p.clean, half));
             let kept = if stay == 0 { 0 } else { 7 << 20 };
-            p.state = after_undo(p, files(stay, kept));
+            let kept = Held {
+                registry: half,
+                ..files(stay, kept)
+            };
+            p.state = after_undo(p, kept);
             back.left = left;
         }
         self.tell(order, News::PutBack(back));
@@ -822,7 +875,9 @@ impl Cleaner for Demo {
         self.forget();
         self.tell(
             order,
-            if after && self.state == State::Unread {
+            if self.state == State::StartNewer {
+                News::Failed(Failed::NewerRecord)
+            } else if after && self.state == State::Unread {
                 News::Failed(Failed::InUse)
             } else {
                 News::Past(self.past.clone())
@@ -876,8 +931,8 @@ impl Cleaner for Demo {
         self.tell(order, News::Files(all));
     }
 
-    fn closing(&mut self) {
-        self.orders.push(Order::Closing);
+    fn settling(&self) -> bool {
+        self.settling
     }
 
     fn damage_seen(&mut self) {
@@ -923,8 +978,8 @@ impl Cleaner for std::rc::Rc<std::cell::RefCell<Demo>> {
     fn ask_files(&mut self, order: u64, of: Of) {
         (**self).borrow_mut().ask_files(order, of);
     }
-    fn closing(&mut self) {
-        (**self).borrow_mut().closing();
+    fn settling(&self) -> bool {
+        (**self).borrow().settling()
     }
     fn damage_seen(&mut self) {
         (**self).borrow_mut().damage_seen();
