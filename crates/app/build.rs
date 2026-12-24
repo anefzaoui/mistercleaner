@@ -86,11 +86,14 @@ mod one_spelling {
             let file = format!("{name}.lib");
             let Some(from) = folders.iter().map(|f| f.join(&file)).find(|f| f.is_file()) else {
                 let known = NOT_MICROSOFTS.contains(name);
+                let sdk = folders.iter().any(|f| f.join("kernel32.lib").is_file());
+                assert!(
+                    known || sdk,
+                    "\n\nNo Windows SDK was found: install it with the Visual Studio Installer, for \
+                     example with \"Desktop development with C++\". Looked in {folders:?}.\n"
+                );
                 if !known {
-                    stop(
-                        name,
-                        &format!("no {file} found in {folders:?}; is a Windows SDK installed?"),
-                    );
+                    stop(name, &format!("no {file} found in {folders:?}"));
                 }
                 continue;
             };
