@@ -104,6 +104,13 @@ pub enum Then {
     Scan,
 }
 
+// A person's program has no `Fixer`, so the button is off and starts nothing: only the made-up PC's
+// fixes in test builds.
+const _: () = assert!(
+    !crate::abilities::FIX_REGISTRY,
+    "nothing fixes a person's registry yet"
+);
+
 impl Fix {
     #[cfg(any(test, debug_assertions, feature = "dev"))]
     pub fn new(fixer: Box<dyn Fixer>) -> Fix {
