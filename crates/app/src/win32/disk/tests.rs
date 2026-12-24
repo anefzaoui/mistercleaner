@@ -219,6 +219,59 @@ fn an_answer_is_read_to_its_end_and_a_damaged_one_refused() {
     assert_eq!(read(&long, true).0, None);
 }
 
+/// How a list ends: with "no more files", or, on an empty FAT or exFAT drive, with "file not
+/// found". Anything else is an error, also after some entries.
+#[test]
+fn an_empty_drive_isnt_an_unread_one() {
+    let list = |codes: &[u32]| {
+        let mut codes = codes.iter();
+        let mut next = |buf: &mut [u64]| match codes.next().unwrap() {
+            0 => {
+                for (to, from) in buf.iter_mut().zip(answer("one", 0).chunks(8)) {
+                    let mut eight = [0; 8];
+                    eight[..from.len()].copy_from_slice(from);
+                    *to = u64::from_le_bytes(eight);
+                }
+                Ok(())
+            }
+            code => Err(std::io::Error::from_raw_os_error(*code as i32)),
+        };
+        let mut n = 0;
+        let mut each = |_| {
+            n += 1;
+            true
+        };
+        let end = answers(&mut next, &mut [0; 64], false, &mut each);
+        (end.is_ok(), n)
+    };
+    assert_eq!(list(&[ERROR_FILE_NOT_FOUND]), (true, 0));
+    assert_eq!(list(&[ERROR_NO_MORE_FILES]), (true, 0));
+    assert_eq!(list(&[0, ERROR_NO_MORE_FILES]), (true, 1));
+    const ERROR_ACCESS_DENIED: u32 = 5;
+    assert_eq!(list(&[ERROR_ACCESS_DENIED]), (false, 0));
+    assert_eq!(list(&[0, ERROR_ACCESS_DENIED]), (false, 1));
+}
+
+/// While a folder is listed, the thread sees cloud files as what they are; not before, nor after.
+#[test]
+fn a_walking_thread_sees_what_is_online_only() {
+    use super::super::changes::Exposed;
+    let dir = scratch();
+    std::fs::write(dir.path().join("a.jpg"), b"x").unwrap();
+    let (root, below) = place(dir.path()).unwrap();
+    let before = Exposed::now().before();
+    let mut inside = None;
+    below
+        .list(&root, &mut |_| {
+            inside = Some(Exposed::now().before());
+            true
+        })
+        .unwrap();
+    // None: this Windows has no such mode (and no such files before Windows 10 1709).
+    assert_eq!(inside, Some(before.map(|_| true)));
+    assert_eq!(Exposed::now().before(), before);
+}
+
 #[test]
 fn a_time_is_shown_and_none_isnt() {
     assert_eq!(time_text(0), None);
