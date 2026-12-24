@@ -76,6 +76,9 @@ pub fn button(ui: &mut Ui, r: Rect, label: &str, primary: bool, enabled: bool) -
         font(m::FONT_UI),
         fg,
     );
+    if resp.has_focus() && crate::list::keyboard_in_use(ui.ctx()) {
+        crate::list::focus_mark(ui, r.shrink(3.0), fg);
+    }
     resp
 }
 

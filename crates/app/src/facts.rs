@@ -906,11 +906,7 @@ pub fn show(
         Rect::from_min_size(pos2(r.max.x - PAD - 90.0, r.min.y + 12.0), vec2(90.0, 24.0));
     // Focus marks show only for someone using the keys.
     let keys_used = list::keyboard_in_use(&ctx);
-    let button = w::button(ui, copy_page, "Copy page", false, true);
-    if button.has_focus() && keys_used {
-        list::focus_mark(ui, copy_page.shrink(3.0), t.text);
-    }
-    if button.clicked() {
+    if w::button(ui, copy_page, "Copy page", false, true).clicked() {
         let text = copy::page_text(page, v.hide_private);
         copy_to(text, "the page", v);
     }

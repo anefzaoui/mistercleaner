@@ -469,8 +469,10 @@ Display scale: 1
 
 // ---- The window, drawn over the main one in Mister Cleaner's own colours and fonts. ----
 
-use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
+use egui::accesskit::Role;
+use egui::{Color32, Id, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
 
+use crate::said;
 use crate::text::{self, Style, UI, UI_BOLD};
 use crate::theme;
 
@@ -490,32 +492,64 @@ const HEADING: Style = Style {
     underline: false,
 };
 
+/// What happened and what the person can do.
+const LINES: [&str; 3] = [
+    "A report of what went wrong was saved on this computer. Nothing has been sent.",
+    "To help fix it, click Report on GitHub: your browser opens a new issue with the report filled in.",
+    "You can read and change it there before you submit it.",
+];
+
 /// Draw the report window over `full` (the main window's client area), the main window dimmed
 /// and out of reach behind it. What the person asked for, if anything, comes back for the app to
 /// do.
 pub fn show(ui: &mut Ui, full: Rect, offer: &mut Offer) -> Option<Effect> {
     let id = egui::Id::unique("crash-report");
-    egui::Area::new(id)
+    let ctx = ui.ctx().clone();
+    // What had the keys has them again when the window closes (as pages/dialog.rs does).
+    let before = id.with("before");
+    let now = ctx.cumulative_pass_nr();
+    let focused = ctx.memory(|m| m.focused());
+    let opening = ctx.data_mut(|m| {
+        let opening = m.get_temp::<u64>(id).is_none_or(|last| now > last + 1);
+        m.insert_temp(id, now);
+        if opening {
+            m.insert_temp(before, focused);
+        }
+        opening
+    });
+    let area = egui::Area::new(id)
         .order(egui::Order::Foreground)
-        .fixed_pos(full.min)
-        .show(ui.ctx(), |ui| {
+        .fixed_pos(full.min);
+    let layer = area.layer();
+    let effect = area
+        .show(&ctx, |ui| {
             ui.set_clip_rect(full);
             // The main window, dimmed, takes no clicks while the report is open.
-            ui.allocate_rect(full, Sense::click_and_drag());
+            // Not a place Tab stops at: there is nothing to do there.
+            let behind = ui.allocate_rect(full, Sense::CLICK | Sense::DRAG);
+            ui.ctx()
+                .accesskit_node_builder(behind.id, |b| b.set_hidden());
             ui.painter()
                 .rect_filled(full, 0.0, Color32::from_black_alpha(120));
             let size = vec2(SIZE.0, SIZE.1);
             let ppp = ui.ctx().pixels_per_point();
             let c = full.center() - size / 2.0;
             let o = pos2((c.x * ppp).round() / ppp, (c.y * ppp).round() / ppp);
-            body(ui, Rect::from_min_size(o, size), offer)
+            body(ui, Rect::from_min_size(o, size), offer, opening)
         })
-        .inner
+        .inner;
+    if effect != Some(Effect::Close) {
+        // Tab stays inside.
+        ctx.memory_mut(|m| m.set_modal_layer(layer));
+    } else if let Some(id) = ctx.data(|m| m.get_temp::<Option<Id>>(before)).flatten() {
+        ctx.memory_mut(|m| m.request_focus(id));
+    }
+    effect
 }
 
 /// The window itself at `r`: the title band, what happened and what the person can do, the
 /// report, the notes, the buttons.
-fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
+fn body(ui: &mut Ui, r: Rect, offer: &mut Offer, opening: bool) -> Option<Effect> {
     let t = theme::get();
     let bg = t.content_bg;
     let at = |x: f32, y: f32| r.min + vec2(x, y);
@@ -529,6 +563,26 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
     } else {
         offer.report.description.as_str()
     };
+    // The keys start on the window itself, which a screen reader reads out whole.
+    let when = offer.report.when();
+    let window = ui.interact(
+        r,
+        Id::unique("crash-box"),
+        Sense::focusable_noninteractive(),
+    );
+    ui.ctx().accesskit_node_builder(window.id, |b| {
+        b.set_role(Role::Dialog);
+        b.set_modal();
+        b.set_label(title);
+        b.set_description(format!("{when}. {}", LINES.join(" ")));
+    });
+    if opening || ui.memory(|m| m.focused()).is_none() {
+        window.request_focus();
+    }
+    let inside = egui::UiBuilder::new()
+        .max_rect(r)
+        .accessibility_parent(window.id);
+    let ui = &mut ui.new_child(inside);
     text::draw(
         ui,
         at(PAD, 12.0),
@@ -541,21 +595,17 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
         ui,
         r.max.x - PAD,
         r.min.y + 14.0,
-        &offer.report.when(),
+        &when,
         UI,
         t.header_sub,
         t.header_bg,
     );
-    let lines = [
-        "A report of what went wrong was saved on this computer. Nothing has been sent.",
-        "To help fix it, click Report on GitHub: your browser opens a new issue with the report filled in.",
-        "You can read and change it there before you submit it.",
-    ];
-    for (i, l) in lines.iter().enumerate() {
-        text::draw(ui, at(PAD, 54.0 + 18.0 * i as f32), l, UI, t.text, bg);
+    for (i, l) in LINES.iter().enumerate() {
+        let line = text::draw(ui, at(PAD, 54.0 + 18.0 * i as f32), l, UI, t.text, bg);
+        said::label(ui, ("crash-line", i), line, l);
     }
     let label = text::draw(ui, at(PAD, 114.0), "Signature:", UI_BOLD, t.text, bg);
-    text::draw(
+    let signature = text::draw(
         ui,
         pos2(label.max.x + 6.0, r.min.y + 114.0),
         &offer.report.signature,
@@ -563,6 +613,8 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
         t.text,
         bg,
     );
+    let whole = format!("Signature: {}", offer.report.signature);
+    said::label(ui, "crash-signature", label.union(signature), &whole);
     // What else the person needs to know, under the report.
     let mut notes = Vec::new();
     match offer.unopened {
@@ -613,7 +665,7 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
     for (i, n) in notes.iter().enumerate() {
         let said = (i == cut_note && offer.cut && offer.reported) || i < cut_note;
         let fg = if said { t.text } else { t.text_dim };
-        text::draw(
+        let line = text::draw(
             &notes_ui,
             pos2(r.min.x + PAD, notes_top + 18.0 * i as f32),
             n,
@@ -621,6 +673,7 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
             fg,
             bg,
         );
+        said::news(&notes_ui, ("crash-note", i), line, n);
     }
     // The buttons: the folder and a copy on the left, Close and Report on GitHub on the right.
     let button_at = |x: f32| Rect::from_min_size(pos2(x, bottom), vec2(BUTTON.0, BUTTON.1));
@@ -636,14 +689,15 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
         (true, false) => ("Copy path", Action::CopyPath),
         (true, true) => ("Path copied", Action::CopyPath),
     };
-    if button(ui, button_at(r.min.x + PAD), folder, false) {
+    if button(ui, button_at(r.min.x + PAD), "folder", folder, false) {
         action = Some(does);
     }
-    if button(ui, button_at(r.min.x + PAD + BUTTON.0 + GAP), copy, false) {
+    let second = button_at(r.min.x + PAD + BUTTON.0 + GAP);
+    if button(ui, second, "copy", copy, false) {
         action = Some(Action::Copy);
     }
-    if button(ui, button_at(right - BUTTON.0 - GAP), "Close", false)
-        || ui.input(|i| i.key_pressed(egui::Key::Escape))
+    let third = button_at(right - BUTTON.0 - GAP);
+    if button(ui, third, "close", "Close", false) || ui.input(|i| i.key_pressed(egui::Key::Escape))
     {
         action = Some(Action::Close);
     }
@@ -652,7 +706,7 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
         (true, false) => "Copy link",
         (true, true) => "Link copied",
     };
-    if button(ui, button_at(right), report_label, true) {
+    if button(ui, button_at(right), "report", report_label, true) {
         action = Some(Action::Report);
     }
     action.map(|a| offer.act(a))
@@ -665,6 +719,7 @@ fn report_box(ui: &mut Ui, r: Rect, text: &str) {
     crate::widgets::fill_px(ui, r, t.border);
     crate::widgets::fill_px(ui, r.shrink(1.0), t.content_bg);
     let inner = r.shrink2(vec2(6.0, 4.0));
+    let mut has_keys = false;
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(inner)
@@ -691,7 +746,7 @@ fn report_box(ui: &mut Ui, r: Rect, text: &str) {
         .max_height(inner.height())
         .show(&mut child, |ui| {
             let mut text = text;
-            ui.add(
+            let shown = ui.add(
                 egui::TextEdit::multiline(&mut text)
                     .font(egui::FontId::monospace(11.0))
                     .frame(egui::Frame::NONE)
@@ -699,18 +754,26 @@ fn report_box(ui: &mut Ui, r: Rect, text: &str) {
                     .background_color(t.content_bg)
                     .desired_width(f32::INFINITY),
             );
+            ui.ctx()
+                .accesskit_node_builder(shown.id, |b| b.set_label("The report"));
+            // Text that can't be changed has no caret to show that the keys are in it.
+            has_keys = shown.has_focus();
         });
+    if has_keys && crate::list::keyboard_in_use(ui.ctx()) {
+        crate::list::focus_mark(ui, r.shrink(2.0), t.text);
+    }
 }
 
 /// A button of the window's own: `primary` in the action colour, else a plain one. True when
-/// clicked.
-fn button(ui: &mut Ui, r: Rect, label: &str, primary: bool) -> bool {
+/// clicked. `key` is its own whatever it says: the keys stay on it when "Copy report" becomes
+/// "Copied", and a screen reader says so.
+fn button(ui: &mut Ui, r: Rect, key: &str, label: &str, primary: bool) -> bool {
     let t = theme::get();
-    let resp = ui.interact(
-        r,
-        ui.scope_id().with(("crash-button", label)),
-        Sense::click(),
-    );
+    let resp = ui.interact(r, Id::unique(("crash-button", key)), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    if label.ends_with("opied") {
+        said::announce(ui, resp.id);
+    }
     let hover = resp.hovered();
     let (bg, fg, border, style) = match (primary, hover) {
         (true, false) => (t.action, t.action_text, t.action, UI_BOLD),
@@ -721,6 +784,9 @@ fn button(ui: &mut Ui, r: Rect, label: &str, primary: bool) -> bool {
     crate::widgets::fill_px(ui, r, border);
     crate::widgets::fill_px(ui, r.shrink(1.0), bg);
     text::draw_centered(ui, r.center().x, r.min.y + 8.0, label, style, fg, bg);
+    if resp.has_focus() && crate::list::keyboard_in_use(ui.ctx()) {
+        crate::list::focus_mark(ui, r.shrink(3.0), fg);
+    }
     resp.clicked()
 }
 

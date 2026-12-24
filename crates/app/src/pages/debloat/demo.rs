@@ -50,6 +50,15 @@ pub fn source() -> Option<Source> {
     })
 }
 
+/// For the window's tests: the made-up apps, all of a size.
+#[cfg(test)]
+pub fn made_up() -> Source {
+    Source {
+        list: || Ok(packages().into()),
+        size: |_, _| Size::Bytes(MIB),
+    }
+}
+
 /// What the search box holds when the page is first shown.
 pub fn search() -> String {
     var("MCL_APPS_SEARCH").unwrap_or_default()

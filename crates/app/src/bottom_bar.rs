@@ -326,7 +326,8 @@ pub fn show(ui: &mut Ui, r: Rect, t: &Theme, version: &str, check: &mut UpdateCh
         let note_right = link_left - text::width(ui, &version, UI);
         draw_note(ui, note_right, top, &note, t);
     }
-    text::draw_right(ui, link_left, top, &version, UI, t.header_sub, t.header_bg);
+    let at = text::draw_right(ui, link_left, top, &version, UI, t.header_sub, t.header_bg);
+    crate::said::label(ui, "bar-version", at, version.trim_end_matches([' ', '·']));
     if bg != t.header_bg {
         crate::widgets::fill_px(ui, around, bg);
     }

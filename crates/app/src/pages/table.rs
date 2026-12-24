@@ -579,6 +579,8 @@ fn say(ui: &mut Ui, id: Id, at: Pos2, message: &str) {
     let r = text::draw(ui, at, message, UI, c.panel_dim, c.content_bg);
     ui.interact(r, id.with("message"), Sense::hover())
         .widget_info(|| WidgetInfo::labeled(accesskit::Role::Label, true, message));
+    // How the reading goes and what came of it is heard as it changes, wherever the reader is.
+    crate::said::announce(ui, id.with("message"));
 }
 
 /// Row `id` was rested on: the text of its cut cell (the one under the pointer; with the keys, the

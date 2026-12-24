@@ -8,6 +8,7 @@ use crate::metrics as m;
 use crate::nav::Section;
 use crate::navlist::NavList;
 use crate::pages;
+use crate::said;
 use crate::text::{self, TITLE, UI};
 use crate::theme;
 
@@ -161,7 +162,7 @@ impl App {
         let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
         ui.painter().image(logo.id(), at, uv, egui::Color32::WHITE);
         let bg = t.header_bg;
-        text::draw(
+        let name = text::draw(
             ui,
             o + vec2(m::TITLE_POS.0, m::TITLE_POS.1),
             "Mister Cleaner",
@@ -169,7 +170,7 @@ impl App {
             t.header_title,
             bg,
         );
-        text::draw(
+        let version = text::draw(
             ui,
             o + vec2(m::VERSION_POS.0, m::VERSION_POS.1),
             &self.version,
@@ -177,25 +178,18 @@ impl App {
             t.header_sub,
             bg,
         );
+        let whole = format!("Mister Cleaner {}", self.version);
+        said::label(ui, "header-name", name.union(version), &whole);
         let right = o.x + w - m::SYS_RIGHT_MARGIN;
-        text::draw_right(
-            ui,
-            right,
-            o.y + m::SYS_TOP.0,
-            &self.sys.0,
-            UI,
-            t.header_sub,
-            bg,
-        );
-        text::draw_right(
-            ui,
-            right,
-            o.y + m::SYS_TOP.1,
-            &self.sys.1,
-            UI,
-            t.header_sub,
-            bg,
-        );
+        for (n, line, top) in [
+            (0, &self.sys.0, m::SYS_TOP.0),
+            (1, &self.sys.1, m::SYS_TOP.1),
+        ] {
+            let at = text::draw_right(ui, right, o.y + top, line, UI, t.header_sub, bg);
+            if !line.is_empty() {
+                said::label(ui, ("header-pc", n), at, line);
+            }
+        }
     }
 
     fn sidebar(&mut self, ui: &mut Ui, o: Pos2, h: f32) {
@@ -469,6 +463,8 @@ fn system_lines() -> (String, String) {
     (String::new(), String::new())
 }
 
+#[cfg(all(test, windows))]
+mod access_tests;
 #[cfg(test)]
 mod settings_tests;
 

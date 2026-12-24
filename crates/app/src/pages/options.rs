@@ -5,6 +5,7 @@ use egui::{Id, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
 use super::heading;
 use crate::nav::Page;
 use crate::prefs::Kept;
+use crate::said;
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme::{self, Choice};
 use crate::widgets::fill_px;
@@ -30,7 +31,7 @@ pub fn options_page(ui: &mut Ui, r: Rect, pg: Page, theme: Choice, kept: Kept) -
 fn theme_picker(ui: &mut Ui, r: Rect, mut choice: Choice, kept: Kept) -> Option<Choice> {
     let mut picked = None;
     let t = theme::get();
-    text::draw(
+    let at = text::draw(
         ui,
         r.min + vec2(16.0, 72.0),
         "Theme",
@@ -38,6 +39,7 @@ fn theme_picker(ui: &mut Ui, r: Rect, mut choice: Choice, kept: Kept) -> Option<
         t.text,
         t.content_bg,
     );
+    said::label(ui, "theme", at, "Theme");
     const W: f32 = 110.0;
     const H: f32 = 26.0;
     for (i, c) in Choice::ALL.into_iter().enumerate() {
@@ -75,14 +77,15 @@ fn theme_picker(ui: &mut Ui, r: Rect, mut choice: Choice, kept: Kept) -> Option<
             crate::list::focus_mark(ui, cell.shrink(2.0), fg);
         }
     }
-    text::draw(
+    let at = text::draw(
         ui,
         pos2(r.min.x + 16.0, r.min.y + 128.0),
-        "Follow Windows uses the app mode set in Windows' Personalization settings.",
+        FOLLOWS,
         UI,
         t.text_dim,
         t.content_bg,
     );
+    said::label(ui, "theme-follows", at, FOLLOWS);
     let why = match kept {
         Kept::Yes => None,
         Kept::No => Some(NOT_KEPT),
@@ -90,10 +93,14 @@ fn theme_picker(ui: &mut Ui, r: Rect, mut choice: Choice, kept: Kept) -> Option<
     };
     if let Some(why) = why {
         let at = pos2(r.min.x + 16.0, r.min.y + 146.0);
-        text::draw(ui, at, why, UI, t.text, t.content_bg);
+        let at = text::draw(ui, at, why, UI, t.text, t.content_bg);
+        said::news(ui, "theme-kept", at, why);
     }
     picked
 }
+
+/// Under the theme's buttons.
+const FOLLOWS: &str = "Follow Windows uses the app mode set in Windows' Personalization settings.";
 
 /// Under a control whose choice can't be kept in this run, and while the last save failed.
 pub const NOT_KEPT: &str = "Not saved: this choice is lost when Mister Cleaner closes.";
