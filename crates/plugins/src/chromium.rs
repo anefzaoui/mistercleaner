@@ -16,17 +16,22 @@ use serde_json::{Map, Value};
 
 use crate::{
     By, Extension, Icon, MOST_EXTENSIONS, MOST_MANIFEST, MOST_PROFILES, MOST_SETTINGS, Pc, Profile,
-    ProfileAt, Unread, below, json, text, words,
+    ProfileAt, Profiles, Unread, Why, below, json, text, words,
 };
 
 /// The browser's own profiles, which nobody uses.
 const NOT_A_PERSONS: [&str; 2] = ["System Profile", "Guest Profile"];
 
-/// The profiles below `data`, and whether there are more than are read.
-pub fn profiles(pc: &dyn Pc, data: &Path) -> (Vec<ProfileAt>, bool) {
-    let state: Option<Value> = json(pc.read(&data.join("Local State"), MOST_SETTINGS))
-        .ok()
-        .flatten();
+/// The profiles below `data`.
+pub fn profiles(pc: &dyn Pc, data: &Path) -> Profiles {
+    let mut unread = Vec::new();
+    let state: Option<Value> = match json(pc.read(&data.join("Local State"), MOST_SETTINGS)) {
+        Ok(state) => state,
+        Err(why) => {
+            unread.push(Unread::new("", "Local State", why));
+            None
+        }
+    };
     let named = |folder: &str| -> Option<String> {
         let all = state.as_ref()?.get("profile")?.get("info_cache")?;
         text(all.get(folder)?, "name")
@@ -36,13 +41,23 @@ pub fn profiles(pc: &dyn Pc, data: &Path) -> (Vec<ProfileAt>, bool) {
         name: named("Default").unwrap_or_else(|| "Default".into()),
         folder: data.to_path_buf(),
     }];
-    let mut folders = pc.folders(data).unwrap_or_default();
-    folders.retain(|f| {
+    let names = pc.folders(data).unwrap_or_else(|| {
+        unread.push(Unread::new("", "the browser's folder", Why::Closed));
+        Default::default()
+    });
+    let a_profile = |f: &String| {
         let low = f.to_lowercase();
         // The names Chromium gives; a profile it knows by another name is in `Local State`.
         let own = low == "default" || low.starts_with("profile ") || named(f).is_some();
         own && !NOT_A_PERSONS.iter().any(|n| n.eq_ignore_ascii_case(f))
-    });
+    };
+    for (which, why) in [(&names.links, Why::Link), (&names.closed, Why::Closed)] {
+        for f in which.iter().filter(|f| a_profile(f)).take(MOST_PROFILES) {
+            let name = named(f).unwrap_or_else(|| f.clone());
+            unread.push(Unread::new(&name, "its folder", why));
+        }
+    }
+    let mut folders: Vec<String> = names.folders.into_iter().filter(a_profile).collect();
     // `Profile 2` before `Profile 10`.
     folders.sort_by_key(|f| (f.to_lowercase() != "default", f.len(), f.to_lowercase()));
     let cut = folders.len() > MOST_PROFILES;
@@ -51,7 +66,11 @@ pub fn profiles(pc: &dyn Pc, data: &Path) -> (Vec<ProfileAt>, bool) {
         name: named(&f).unwrap_or_else(|| f.clone()),
         folder: data.join(&f),
     }));
-    (out, cut)
+    Profiles {
+        all: out,
+        unread,
+        cut,
+    }
 }
 
 /// The part of a settings file that is used; the rest is skipped as it is read.
@@ -87,11 +106,7 @@ pub fn read(pc: &dyn Pc, at: &ProfileAt, language: &str) -> Option<Profile> {
             }
             Err(why) => {
                 there = true;
-                out.unread.push(Unread {
-                    profile: at.name.clone(),
-                    file,
-                    why,
-                });
+                out.unread.push(Unread::new(&at.name, file, why));
             }
         }
     }
@@ -125,7 +140,8 @@ fn by(entry: &Value) -> Option<By> {
         Some(2 | 3 | 6) => By::Program,
         Some(7 | 9) => By::Policy,
         Some(4 | 8) => By::Developer,
-        _ => By::Person,
+        Some(1) => By::Person,
+        _ => By::Unknown,
     })
 }
 
@@ -267,7 +283,6 @@ fn publisher(manifest: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Why;
     use crate::fake::FakePc;
 
     const DATA: &str = r"%local%\Google\Chrome\User Data";
@@ -314,14 +329,47 @@ mod tests {
             .file(&format!(r"{DATA}\Kid\Preferences"), b"{}")
             .file(&format!(r"{DATA}\ShaderCache\x"), b"")
             .file(&format!(r"{DATA}\Guest Profile\Preferences"), b"{}");
-        let (found, cut) = profiles(&pc, Path::new(DATA));
+        let found = profiles(&pc, Path::new(DATA));
         let names: Vec<&str> = found
+            .all
             .iter()
             .filter(|p| read(&pc, p, "en").is_some())
             .map(|p| p.name.as_str())
             .collect();
         assert_eq!(names, ["Home", "Sam", "Profile 2", "Profile 10"]);
-        assert!(!cut);
+        assert!(!found.cut);
+        assert_eq!(found.unread, []);
+    }
+
+    /// Each place that can't be looked at is named, and what can is still listed.
+    #[test]
+    fn a_profiles_place_that_tells_nothing_is_said() {
+        let state = format!(r"{DATA}\Local State");
+        let base = || FakePc::new().file(&format!(r"{DATA}\Default\Preferences"), b"{}");
+        let said = |pc: FakePc| profiles(&pc, Path::new(DATA));
+        for (pc, why) in [
+            (base().closed(&state), Why::Closed),
+            (base().huge(&state), Why::TooLarge),
+            (base().file(&state, b"{"), Why::NotUnderstood),
+        ] {
+            let got = said(pc);
+            assert_eq!(got.unread, [Unread::new("", "Local State", why)]);
+            assert_eq!(got.all.len(), 2, "the folder itself and Default");
+        }
+        let got = said(base().shut(DATA));
+        let folder = Unread::new("", "the browser's folder", Why::Closed);
+        assert_eq!(got.unread, [folder]);
+        let got = said(
+            base()
+                .link(&format!(r"{DATA}\Profile 1"), r"D:\Work")
+                .link(&format!(r"{DATA}\Cache"), r"D:\Cache")
+                .denied(&format!(r"{DATA}\Profile 2")),
+        );
+        let want = [
+            Unread::new("Profile 1", "its folder", Why::Link),
+            Unread::new("Profile 2", "its folder", Why::Closed),
+        ];
+        assert_eq!(got.unread, want);
     }
 
     #[test]
@@ -406,6 +454,8 @@ mod tests {
     fn who_added_it_is_marked() {
         for (entry, want) in [
             (r#""location":1"#, Some(By::Person)),
+            (r#""state":1"#, Some(By::Unknown)),
+            (r#""location":99"#, Some(By::Unknown)),
             (r#""location":3"#, Some(By::Program)),
             (r#""location":7"#, Some(By::Policy)),
             (
