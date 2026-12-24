@@ -295,6 +295,22 @@ fn an_act_without_orders_is_stopped_and_waited_for() {
     place.at_work(&progress);
     assert!(!finish_one(&T, Duration::from_millis(1)));
     assert!(progress.is_stopping(), "asked to stop");
+    // Its next part is stopped before it begins.
+    let next = RunProgress::new();
+    place.at_work(&next);
+    assert!(next.is_stopping(), "one that began after the end");
     drop(place);
     assert!(finish_one(&T, Duration::ZERO));
+}
+
+/// Once Mister Cleaner ends, an order that was still waiting doesn't open the engine any more.
+#[test]
+fn nothing_is_begun_once_mister_cleaner_ends() {
+    static T: One = One::new();
+    drop(Place::take(Act::Clean, None, &T, || {}).unwrap());
+    assert!(finish_one(&T, Duration::ZERO), "nobody had it");
+    for act in [Act::Clean, Act::DeleteCleans, Act::SwitchStartup] {
+        let late = Place::take(act, None, &T, || {});
+        assert_eq!(late.err(), Some(Refused::Ending));
+    }
 }

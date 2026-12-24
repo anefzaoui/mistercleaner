@@ -883,6 +883,7 @@ fn refused(r: Refused) -> String {
         Refused::NotAllowed => "Mister Cleaner doesn't make this change. Nothing was changed.",
         Refused::Closed(why) => shut(why),
         Refused::NoThread => "Mister Cleaner couldn't start this. Nothing was changed.",
+        Refused::Ending => "Mister Cleaner is closing. Nothing was changed.",
     }
     .into()
 }
@@ -902,7 +903,12 @@ fn not_looked_up(f: &Failure) -> String {
         Failure::Damaged(why) => format!(
             "The record of earlier changes is damaged, so nothing can be undone from here: {why}"
         ),
-        Failure::Other(why) => {
+        Failure::FolderInUse(why)
+        | Failure::Full(why)
+        | Failure::NoPlaces(why)
+        | Failure::Unwritten(why)
+        | Failure::Newer(why)
+        | Failure::Other(why) => {
             format!("What can be undone couldn't be looked up. F5 looks again. {why}")
         }
     }

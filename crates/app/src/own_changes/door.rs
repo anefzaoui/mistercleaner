@@ -16,6 +16,7 @@
 
 use std::collections::HashSet;
 use std::ffi::OsString;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -187,6 +188,8 @@ pub enum Refused {
     NotAllowed,
     /// There is no thread for it, or the session has ended.
     NoThread,
+    /// Mister Cleaner is ending: nothing new is begun ([`finish`]).
+    Ending,
 }
 
 /// Why the engine didn't open, or an order wasn't carried out: each needs something else of the
@@ -280,6 +283,8 @@ pub(super) struct Open {
 pub(super) struct One {
     open: Mutex<Option<Open>>,
     ended: Condvar,
+    /// Nobody gets the place any more. Written and read only while `open` is held.
+    ending: AtomicBool,
 }
 
 impl One {
@@ -287,6 +292,7 @@ impl One {
         One {
             open: Mutex::new(None),
             ended: Condvar::new(),
+            ending: AtomicBool::new(false),
         }
     }
 
@@ -316,6 +322,10 @@ impl Place {
             return Err(Refused::Closed(why));
         }
         let mut open = one.lock();
+        // An order that was given before the end, and is only taken up now, would be cut in the middle.
+        if one.ending.load(Ordering::Relaxed) {
+            return Err(Refused::Ending);
+        }
         if open.is_some() {
             return Err(Refused::Busy);
         }
@@ -326,9 +336,12 @@ impl Place {
         Ok(Place { act, one })
     }
 
-    /// The run that is to be stopped as Mister Cleaner ends.
+    /// The run that is to be stopped as Mister Cleaner ends; at once, when it is ending already.
     fn at_work(&self, progress: &Arc<RunProgress>) {
         if let Some(open) = &mut *self.one.lock() {
+            if self.one.ending.load(Ordering::Relaxed) {
+                progress.stop();
+            }
             open.progress = Some(progress.clone());
         }
     }
@@ -343,7 +356,7 @@ impl Drop for Place {
 
 /// As Mister Cleaner ends: asks a run to stop after the change it is at, and waits for the end of
 /// whoever has the place, at most `limit`. What is cut anyway is settled when the engine opens next.
-/// True when nothing is left running.
+/// Nobody gets the place from then on. True when nothing is left running.
 pub fn finish(limit: Duration) -> bool {
     finish_one(&ONE, limit)
 }
@@ -351,11 +364,13 @@ pub fn finish(limit: Duration) -> bool {
 pub(super) fn finish_one(one: &One, limit: Duration) -> bool {
     let until = Instant::now() + limit;
     let mut open = one.lock();
+    one.ending.store(true, Ordering::Relaxed);
     loop {
         let Some(at) = &*open else {
             return true;
         };
-        // An undo can't be stopped: it is waited for. One that has no order ends at once.
+        // A clean, its undo and a deletion stop after the change they are at; what has no progress of
+        // its own (a startup entry's undo) is waited for. One that has no order ends at once.
         if let Some(progress) = &at.progress {
             progress.stop();
         }
