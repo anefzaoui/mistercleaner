@@ -109,24 +109,27 @@ fn row(s: &Given, texts: &dyn Texts) -> Row {
             .push("Its name couldn't be loaded, so this is its key.".into()),
         Name::None => {}
     }
-    if s.deleted == Some(true) {
-        row.notes
-            .push("It is marked for deletion, and goes at the next restart.".into());
+    match s.deleted {
+        Some(true) => row
+            .notes
+            .push("It is marked for deletion, and goes at the next restart.".into()),
+        Some(false) => {}
+        None => row
+            .notes
+            .push("Whether it is marked for deletion couldn't be read.".into()),
     }
-    let (start, delayed, triggered, path, library) = match &s.settings {
+    row.given = s.parameters.clone();
+    if row.given.is_none() {
+        row.notes.push("Its parameters couldn't be read.".into());
+    }
+    let (start, delays, signals, path, library) = match &s.settings {
         Settings::Are {
             start,
             delayed,
             triggered,
             path,
             library,
-        } => (
-            *start,
-            *delayed == Some(true),
-            *triggered == Some(true),
-            path,
-            library.clone().unwrap_or_default(),
-        ),
+        } => (*start, *delayed, *triggered, path, library),
         other => {
             row.on = None;
             row.starts = "Unknown".into();
@@ -137,8 +140,16 @@ fn row(s: &Given, texts: &dyn Texts) -> Row {
             return row;
         }
     };
+    // What Windows refused to say isn't a "no".
+    let mut unsaid = |what: &str| row.notes.push(format!("{what} couldn't be read."));
+    if start == AUTOMATIC && delays.is_none() {
+        unsaid("Whether it waits a while after the start");
+    }
+    if start != DISABLED && signals.is_none() {
+        unsaid("Whether a signal starts it too");
+    }
     row.on = Some(start != DISABLED);
-    row.starts = match (start, delayed, triggered) {
+    row.starts = match (start, delays == Some(true), signals == Some(true)) {
         (AUTOMATIC, false, false) => "When Windows starts",
         (AUTOMATIC, true, false) => "A while after Windows starts",
         (AUTOMATIC, false, true) => "When Windows starts, or on a signal",
@@ -159,10 +170,11 @@ fn row(s: &Given, texts: &dyn Texts) -> Row {
     } else if !is_host(&command) {
         Runs::Command(command)
     } else {
-        match library.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
-            Some(library) => Runs::Library(library.into()),
+        match library.as_ref().map(|l| l.as_deref().map(str::trim)) {
+            Ok(Some(library)) if !library.is_empty() => Runs::Library(library.into()),
             // The host itself: whose service it is isn't known.
-            None => Runs::Command(command),
+            Ok(_) => Runs::Command(command),
+            Err(Unread) => Runs::Nothing("its library couldn't be read"),
         }
     }];
     row
