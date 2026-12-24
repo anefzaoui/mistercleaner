@@ -25,6 +25,10 @@ pub mod admin_home;
 /// own (`win32/own.rs`).
 pub mod own;
 
+/// What Mister Cleaner keeps on this PC, looked at and removed for the uninstaller (#249), in a file
+/// of its own.
+pub mod removal;
+
 /// A plain message box, for when there is no window (#99), in a file of its own too.
 pub mod message;
 

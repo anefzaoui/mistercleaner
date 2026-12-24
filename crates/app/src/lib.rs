@@ -105,6 +105,10 @@ const DUMP_ICONS: &str = "--dump-icons";
 /// a window; win32/changes.rs).
 const RESTORE_POINT: &str = "--restore-point";
 
+/// The switch the uninstaller starts the program with, to look at what Mister Cleaner keeps on this
+/// PC or to remove it (any build, never a window; win32/removal.rs).
+const REMOVE_KEPT: &str = "--remove-kept";
+
 /// The developer's switch that writes System Info's pages as text (pages/sysinfo.rs `dump`).
 const DUMP_SYSINFO: &str = "--dump-sysinfo";
 
@@ -128,6 +132,10 @@ enum Role {
     /// page as the text "Copy page" gives, identifying details hidden: to check the readers on a
     /// Windows with no screen to look at (a test VM). No window.
     DumpSysinfo,
+    /// `--remove-kept look|account|computer` (Windows): says by its exit code what Mister Cleaner
+    /// keeps on this PC, after removing the account's or the computer's part of it when asked
+    /// (win32/removal.rs), for the uninstaller. Never a window.
+    RemoveKept,
     /// The app's window (its own options: `--section`, `--theme`, `MCL_POS`, `MCL_THEME`,
     /// `MCL_SIZE`).
     App,
@@ -141,6 +149,7 @@ fn role(args: &[String]) -> Role {
         Some("--measure") if cfg!(windows) && args.len() >= 6 => Role::Measure,
         Some(CRASH_MONITOR) => Role::CrashMonitor,
         Some(RESTORE_POINT) if cfg!(windows) => Role::RestorePoint,
+        Some(REMOVE_KEPT) if cfg!(windows) => Role::RemoveKept,
         Some(DUMP_ICONS)
             if cfg!(all(windows, any(debug_assertions, feature = "dev"))) && args.len() >= 3 =>
         {
@@ -160,7 +169,10 @@ pub fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let role = role(&args);
     #[cfg(windows)]
-    if matches!(role, Role::CrashMonitor | Role::RestorePoint) {
+    if matches!(
+        role,
+        Role::CrashMonitor | Role::RestorePoint | Role::RemoveKept
+    ) {
         win32::own::system_dlls_only();
     }
     match role {
@@ -198,6 +210,10 @@ pub fn main() -> std::process::ExitCode {
         Role::RestorePoint => win32::changes::restore_point_main(&args),
         #[cfg(not(windows))]
         Role::RestorePoint => std::process::ExitCode::FAILURE,
+        #[cfg(windows)]
+        Role::RemoveKept => win32::removal::main(&args),
+        #[cfg(not(windows))]
+        Role::RemoveKept => std::process::ExitCode::FAILURE,
         Role::App => {
             // The running copy's lock is let go of last, after the log's last line: the next
             // copy, which takes the lock, never writes to the log while this one still does.
@@ -487,6 +503,15 @@ mod tests {
         // A description that is another role's switch stays the helper's description.
         assert_eq!(role(&line("--restore-point --crash-monitor")), helper);
         assert_eq!(role(&line("--restore-point --dump-icons out")), helper);
+        // The uninstaller's: in the first place, and never the window, whatever follows.
+        let remover = if cfg!(windows) {
+            Role::RemoveKept
+        } else {
+            Role::App
+        };
+        assert_eq!(role(&line("--remove-kept look")), remover);
+        assert_eq!(role(&line("--remove-kept")), remover);
+        assert_eq!(role(&line("--section custom --remove-kept x")), Role::App);
     }
 
     #[test]
