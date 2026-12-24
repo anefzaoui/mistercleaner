@@ -236,10 +236,20 @@ fn a_copy_with_rights_needs_the_setting() {
 /// A Windows that has the setting and doesn't take it.
 #[test]
 fn a_refused_setting_is_told_from_a_missing_one() {
-    unsafe extern "system" fn refuses() -> isize {
+    // It takes what the real one takes: in 32 bits, the function called takes its arguments off the stack.
+    unsafe extern "system" fn refuses(_flags: u32) -> i32 {
         0
     }
-    assert_eq!(system_dlls_only(|_| Some(refuses)), Search::Refused);
+    let refused = |_: &CStr| {
+        // SAFETY: a look-up's plain type; `system_dlls_only` gives the function its own back before the call.
+        Some(unsafe {
+            std::mem::transmute::<
+                unsafe extern "system" fn(u32) -> i32,
+                unsafe extern "system" fn() -> isize,
+            >(refuses)
+        })
+    };
+    assert_eq!(system_dlls_only(refused), Search::Refused);
     assert_eq!(system_dlls_only(|_| None), Search::AsBefore);
 }
 
