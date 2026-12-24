@@ -9,7 +9,7 @@
 //! - What an item of an open program lists stays, also when another ticked item lists it.
 //! - A list that Analyze didn't finish is never said to be the whole ([`CleanPlan::cut_short`]).
 //! - Only so many files go at once ([`Ask::room`]): the others wait, a database with all its files.
-//! - Databases stay for now, with every file named like a part of one ([`DATABASES_GO`]).
+//! - Databases stay for now, with every file named like a part of one ([`SETS_PROVEN`]).
 //! - An item's age limit goes with each of its changes ([`Step::older_than`]).
 //! - What Windows wants to move or replace at its next start stays.
 //! - Only the person's own places are in the plan: Windows' need a clean of their own.
@@ -35,14 +35,7 @@ pub mod places;
 
 use places::{Side, Sides};
 
-/// Whether databases go. The one switch: turn it on together with the change engine keeping a set
-/// whole in all four cases, or not at all: moved whole or not, one of its files in use, a crash on
-/// the way, and undo. Until then a database could be parted from its newest changes.
-pub const DATABASES_GO: bool = false;
-
-/// See [`CleanPlan::databases_stay`].
-const DATABASES_STAY: &str =
-    "Databases stay for now: Mister Cleaner can't yet promise to put every one back whole.";
+use crate::abilities::SETS_PROVEN;
 
 /// What holds for every plan. Tests change it, to see each rule by itself.
 #[derive(Clone, Copy)]
@@ -52,10 +45,15 @@ struct Rules {
     most: usize,
 }
 
-const RULES: Rules = Rules {
-    databases: DATABASES_GO,
-    most: MOST_FILES,
-};
+impl Rules {
+    /// Asked whenever a plan is made.
+    fn now() -> Rules {
+        Rules {
+            databases: SETS_PROVEN,
+            most: MOST_FILES,
+        }
+    }
+}
 
 /// What a plan is made from.
 pub struct Ask<'a> {
@@ -146,10 +144,16 @@ impl CleanPlan {
         self.wait.iter().sum()
     }
 
-    /// What the page says, once, when something stays because databases do ([`DATABASES_GO`]).
-    pub fn databases_stay(&self) -> Option<&'static str> {
-        let stays = self.stays.iter().any(|s| s.why == Why::Database);
-        stays.then_some(DATABASES_STAY)
+    /// What stays because databases do ([`Why::Database`]), for the page to say once.
+    pub fn databases_stay(&self) -> Option<DatabasesStay> {
+        let mut all = DatabasesStay { files: 0, bytes: 0 };
+        for stay in self.stays.iter().filter(|s| s.why == Why::Database) {
+            if let Target::File { size, .. } = &stay.target {
+                all.files += 1;
+                all.bytes += size;
+            }
+        }
+        (all.files > 0).then_some(all)
     }
 
     /// The engine's configuration with [`CleanPlan::own`] in it. The engine that runs this plan is
@@ -161,6 +165,24 @@ impl CleanPlan {
             }
         }
         config
+    }
+}
+
+/// The listed files that stay as parts of databases: in no count of what goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DatabasesStay {
+    pub files: usize,
+    pub bytes: u64,
+}
+
+impl DatabasesStay {
+    /// For the page, once.
+    pub fn sentence(&self) -> String {
+        let who = match self.files {
+            1 => "1 file belongs to a database and stays".to_string(),
+            n => format!("{n} files belong to databases and stay"),
+        };
+        format!("{who}: Mister Cleaner leaves databases whole until it can put every one back.")
     }
 }
 
@@ -259,7 +281,7 @@ pub enum Why {
     Windows,
     /// It can't be told whether it is the person's.
     Nobodys,
-    /// It is a database, or named like a part of one ([`DATABASES_GO`]).
+    /// It is a database, or a part of one, or named like one ([`SETS_PROVEN`]).
     Database,
     /// It isn't in a folder that its item names.
     NoFolder,
@@ -280,14 +302,17 @@ pub enum Refused {
 
 /// Makes the plan. Files are opened only by [`Ask::contents`].
 pub fn plan(ask: &Ask) -> Result<CleanPlan, NotPlanned> {
-    plan_with(ask, RULES)
+    plan_with(ask, Rules::now())
 }
 
 /// [`plan`] as it is once databases go: for tests of what comes after it.
 #[cfg(test)]
 pub(crate) fn plan_with_databases(ask: &Ask) -> Result<CleanPlan, NotPlanned> {
-    let databases = true;
-    plan_with(ask, Rules { databases, ..RULES })
+    let rules = Rules {
+        databases: true,
+        ..Rules::now()
+    };
+    plan_with(ask, rules)
 }
 
 fn plan_with(ask: &Ask, rules: Rules) -> Result<CleanPlan, NotPlanned> {
@@ -802,7 +827,7 @@ impl Planner<'_> {
     /// Whether a file by itself stays because databases do: by its name it can be the newest changes
     /// of a database whose main file isn't there just now, or isn't known as one.
     fn may_be_a_part(&self, path: &Path) -> bool {
-        !self.rules.databases && sets::may_be_a_part(path)
+        sets::is_a_large_value(path) || (!self.rules.databases && sets::may_be_a_part(path))
     }
 
     /// The changes for files that go together: each belongs to the item that takes it, and one that

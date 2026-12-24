@@ -677,7 +677,7 @@ The app's own files:
 | `crashui.rs` | the crash report window: the report to offer, the pre-filled issue's address, the window itself |
 | `app.rs` | the main window: header, sidebar, the selected section, bottom bar; picks the theme each frame (the user's choice or Windows' app mode) |
 | `nav.rs` | the sections and their sub-pages, with their ids and labels |
-| `abilities.rs` | six acts that change a PC (cleaning, fixing the registry, switching startup entries, uninstalling, removing Store apps, deleting for good), a constant for each: whether the app does it for people, all `false` today; the pages check them at build time |
+| `abilities.rs` | six acts that change a PC (cleaning, fixing the registry, switching startup entries, uninstalling, removing Store apps, deleting for good), a constant for each: whether the app does it for people, all `false` today; the pages check them at build time. One more, `SETS_PROVEN`, says whether files that belong together may go |
 | `metrics.rs` | every measured size and position of the window's frame |
 | `prefs.rs` | the settings kept between runs: opens mcl-settings' store, only in the copy that holds the single instance's lock; hands over what the person changed at each frame (never what the command line asked for); says what is wrong with the file or a save in the notice bar; saves at the end, before the lock goes, and when Windows ends the session (a second at most at its question, three at the end itself). A start doesn't reopen a section whose pages ask devices (`Section::asks_devices` in `nav.rs`: System Info), nor any after a crash or a freeze |
 | `notice.rs` | the bar above the page for what the person has to know about Mister Cleaner's own data ([docs/spec/notice-bar.md](spec/notice-bar.md)); debug and `dev` builds read `MCL_SETTINGS_BAR` for screenshots |
@@ -922,7 +922,7 @@ later. The rest is decided there:
 - A list that Analyze didn't finish gives a plan that says so (`cut_short`); a cancelled one gives none.
 - A plan has at most 50,000 files and folders, fewer when the engine has less room. A database that
   doesn't fit waits whole, and the plan counts what waits for the page.
-- **Databases stay for now** (`DATABASES_GO` in the app's `cleaning/plan.rs`, the one switch), and with
+- **Databases stay for now** (`SETS_PROVEN` in the app's `abilities.rs`, the one switch), and with
   them every file named like a part of one: `-wal`, `-journal`, `-shm`, a LevelDB log or table, a hive's
   logs, also where an item lists it by itself or its database isn't there. Undo, a crash or a file in
   use could still part a database from its newest changes. The switch is turned on in the change that

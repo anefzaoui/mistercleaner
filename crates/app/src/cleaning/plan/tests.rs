@@ -91,7 +91,7 @@ impl World {
             // As it will be: that databases stay until then has tests of its own.
             rules: Rules {
                 databases: true,
-                ..RULES
+                ..Rules::now()
             },
             as_it_is: false,
             moved: Vec::new(),
@@ -629,7 +629,7 @@ fn what_doesnt_fit_waits_and_is_counted() {
     w.rules.most = 6;
     w.room = usize::MAX;
     assert_eq!(w.plan().changes.len(), 6);
-    assert_eq!(RULES.most, 50_000);
+    assert_eq!(Rules::now().most, 50_000);
     // A database with more files than that would wait for ever.
     w.rules.most = 1;
     let p = w.plan();
@@ -988,11 +988,14 @@ fn what_waits_for_a_restart_stays() {
     }
 }
 
-/// Until the change engine keeps a set whole in every case, no part of a database goes, listed with
-/// the rest or by itself, its main file there or not.
+/// Until sets are proven, no part of a database goes, listed with the rest or by itself, its main file
+/// there or not. This is the plan as the app gets it.
 #[test]
 fn no_part_of_a_database_goes_yet() {
-    const { assert!(!DATABASES_GO, "turned on together with the engine's part") };
+    assert_eq!(Rules::now().databases, SETS_PROVEN);
+    if SETS_PROVEN {
+        return;
+    }
     let mut w = World::new(&[
         r"FileKey1=%AppData%\Whole|*.*|RECURSE",
         "FileKey1=%AppData%\\Parts|a.db-wal;a.db-journal;a.db-shm\nFileKey2=%AppData%\\Parts\\level|*.log;*.ldb",
@@ -1044,10 +1047,86 @@ fn no_part_of_a_database_goes_yet() {
     assert_eq!(whys(Why::Database), 10 + 6 + 8, "{p:?}");
     assert_eq!(whys(Why::Set(sets::Why::Part)), 5, "{p:?}");
     assert_eq!(whys(Why::Holds), 1, "the folder of the lone ones");
-    // The page has a sentence for it, and none when no database is there.
-    assert_eq!(p.databases_stay(), Some(DATABASES_STAY));
+    // The page has a sentence with their number for it, and none when no database is there.
+    let stay = p.databases_stay().unwrap();
+    assert_eq!(stay.files, 24);
+    // Two databases, and one byte in each of the others.
+    assert_eq!(stay.bytes, 2 * 512 + 22);
+    assert!(
+        stay.sentence()
+            .starts_with("24 files belong to databases and stay: ")
+    );
+    let one = DatabasesStay { files: 1, bytes: 1 };
+    assert!(
+        one.sentence()
+            .starts_with("1 file belongs to a database and stays: ")
+    );
     let mut other = World::new(&[r"FileKey1=%AppData%\D|*.*"]);
     other.as_it_is = true;
     other.file(r"D\1.txt", b"x");
     assert_eq!(other.plan().databases_stay(), None);
+}
+
+/// Whatever the files are called and however an item spells their folder: with the switch off nothing
+/// of a set goes, with it on only whole sets.
+#[cfg(windows)]
+#[test]
+fn a_set_never_goes_as_single_files() {
+    let folder = "A Rather Long Folder Name";
+    let mut w = World::new(&["FileKey1=%AppData%\\Placeholder|*.*|RECURSE"]);
+    let of = |rel: &str| format!(r"{folder}\{rel}");
+    let hive = {
+        let mut bytes = b"regf".to_vec();
+        bytes.resize(512, 0);
+        bytes
+    };
+    let db = database();
+    let parts: [(&str, &[u8]); 9] = [
+        ("HISTORY.Db", &db[..]),
+        ("history.DB-WAL", b"w"),
+        // No name that says it.
+        ("odd name.xyz", &db[..]),
+        ("no ending", &hive[..]),
+        (r"level\Current", b"x"),
+        (r"level\Lock", b"x"),
+        (r"level\Manifest-000001", b"x"),
+        (r"level\000003.LOG", b"x"),
+        (r"level\000005.LDB", b"x"),
+    ];
+    for (name, bytes) in parts {
+        w.file(&of(name), bytes);
+    }
+    // Its database isn't there. And large values whose database isn't listed.
+    w.file(&of("Gone.db-Wal"), b"w");
+    w.file(&of("plain.txt"), b"x");
+    let value = w.file(&of(r"values\1.FILES\7"), b"x");
+    w.file(&of(r"values\1.sqlite"), &database());
+    let short = crate::win32::tests::short_path(&w.data(folder));
+    let spelled = short.file_name().unwrap().to_string_lossy().to_lowercase();
+    if spelled == folder.to_lowercase() {
+        eprintln!("this volume makes no short names: only another case is tried");
+    }
+    let lines = format!("FileKey1=%AppData%\\{spelled}|*.*|RECURSE");
+    w.items = World::new(&[&lines]).items;
+    w.excluded.paths = vec![w.data(&of(r"values\1.sqlite"))];
+
+    w.as_it_is = !SETS_PROVEN;
+    w.rules.databases = false;
+    let p = w.plan();
+    assert_eq!(w.goes(&p), want(&[(of("plain.txt").as_str(), 0)]), "{p:?}");
+    assert_eq!(p.sets.len(), 0);
+    assert_eq!(p.databases_stay().unwrap().files, parts.len() + 2);
+
+    w.as_it_is = false;
+    w.rules.databases = true;
+    let p = w.plan();
+    let mut sizes: Vec<_> = p.sets.iter().map(|s| s.files.len()).collect();
+    sizes.sort();
+    assert_eq!(sizes, [1, 1, 2, 5], "{p:?}");
+    // Each file of a set is in the changes of its set, and of the others only these go.
+    let sets: usize = sizes.iter().sum();
+    assert_eq!(p.changes.len(), sets + 2, "{p:?}");
+    let goes = |path: &Path| p.changes.iter().any(|s| s.change.path().unwrap().0 == path);
+    assert!(goes(&w.data(&of("plain.txt"))) && goes(&w.data(&of("Gone.db-Wal"))));
+    assert!(!goes(&value), "its database stays");
 }
