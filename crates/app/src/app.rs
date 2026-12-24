@@ -366,8 +366,7 @@ impl App {
         self.prefs
             .keep(self.state.picked.take(), &self.section_id());
         // After the page: Tab reaches the bar last, as it is read.
-        self.updates
-            .by_itself(ui.ctx(), self.prefs.check_updates());
+        self.updates.by_itself(ui.ctx(), self.prefs.check_updates());
         bottom_bar::show(ui, bottom, theme::get(), &self.version, &mut self.updates);
         if let Some(release) = self.updates.to_open() {
             self.updater.show(release);

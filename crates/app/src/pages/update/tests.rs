@@ -84,7 +84,10 @@ fn each_state_says_what_it_is() {
         ("off", ["Mister Cleaner 9.9.9", "Update now"]),
     ] {
         let (drawn, _, _) = Shown::new(state).frame(None);
-        for words in says.iter().chain(&["What is new", "Dark mode follows", PAGE_LINK]) {
+        for words in says
+            .iter()
+            .chain(&["What is new", "Dark mode follows", PAGE_LINK])
+        {
             assert!(drawn.contains(words), "{state}: no {words:?} in {drawn}");
         }
     }

@@ -31,11 +31,9 @@ const POINT: f32 = 12.0;
 /// names for it is never opened.
 fn page_of(version: &str) -> String {
     match mcl_version::Version::parse(version) {
-        Ok(v) => mcl_update::github::release_page(
-            mcl_update::github::WEB,
-            mcl_update::REPO,
-            &v.tag(),
-        ),
+        Ok(v) => {
+            mcl_update::github::release_page(mcl_update::github::WEB, mcl_update::REPO, &v.tag())
+        }
         Err(_) => mcl_update::github::latest_page(mcl_update::github::WEB, mcl_update::REPO),
     }
 }
@@ -255,7 +253,8 @@ impl Words for Body {
                         });
                     }
                     if matches!(piece, Piece::Point(_)) {
-                        let dot = Rect::from_min_size(pos2(at.min.x + 3.0, y + 5.0), vec2(3.0, 3.0));
+                        let dot =
+                            Rect::from_min_size(pos2(at.min.x + 3.0, y + 5.0), vec2(3.0, 3.0));
                         fill_px(ui, dot, colour);
                     }
                     for line in lines {

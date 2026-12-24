@@ -135,11 +135,7 @@ fn a_file_in_use_undoes_it() {
     let (_dir, at) = waiting();
     // Held as another copy holds its program: nobody may take its name.
     let mut how = std::fs::OpenOptions::new();
-    let held = how
-        .read(true)
-        .share_mode(1)
-        .open(at.join(PROGRAM))
-        .unwrap();
+    let held = how.read(true).share_mode(1).open(at.join(PROGRAM)).unwrap();
     let mut started = Vec::new();
     let start = |_: &Path, args: &[String]| {
         started.push(args.to_vec());

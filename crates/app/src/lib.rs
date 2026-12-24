@@ -166,7 +166,10 @@ pub fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let role = role(&args);
     #[cfg(windows)]
-    if matches!(role, Role::CrashMonitor | Role::RestorePoint | Role::FinishUpdate) {
+    if matches!(
+        role,
+        Role::CrashMonitor | Role::RestorePoint | Role::FinishUpdate
+    ) {
         win32::own::system_dlls_only();
     }
     match role {
