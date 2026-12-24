@@ -7,10 +7,16 @@
 //! start where the words say ([`Words::start`]), else on the box itself, which a screen reader
 //! reads out whole. When it closes, what had them before has them again.
 //!
+//! A screen reader presses by name, wherever something is: while the box is open, what is behind it is
+//! told as off, on every page and in the lists on the left, and a press on it that comes anyway is
+//! dropped before the page sees it ([`Behind`]).
+//!
 //! For half a second after it opens, or after what it asks has changed, no click presses anything in
 //! it: the second click of a double-click would answer a question that nobody has read.
 
-use egui::accesskit::Role;
+use std::collections::{HashMap, HashSet};
+
+use egui::accesskit::{Node, NodeId, Role};
 use egui::{Id, Key, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 
 use crate::list;
@@ -197,6 +203,9 @@ pub fn show(ui: &Ui, d: &Dialog, scroll: &mut f32, words: &mut dyn Words) -> Opt
             .rect_filled(full, 0.0, egui::Color32::from_black_alpha(120));
         body(ui, full, d, scroll, words, (opening, unread))
     });
+    // Also when it was just answered: readers are told of the box once more, and what they ask for
+    // until they hear that it is gone was meant for this page.
+    ctx.plugin_or_default::<Behind>().lock().open = Some(d.id);
     if shown.inner.is_none() {
         // Tab stays inside, from the next pass on; not after it closes, as the page couldn't take
         // the keys back then.
@@ -205,6 +214,72 @@ pub fn show(ui: &Ui, d: &Dialog, scroll: &mut f32, words: &mut dyn Words) -> Opt
         ctx.memory_mut(|m| m.request_focus(id));
     }
     shown.inner
+}
+
+/// Keeps screen readers and UI Automation out of the page behind an open box. Their requests name a
+/// node, so neither the layer over the page nor the dimming stops them.
+#[derive(Default)]
+struct Behind {
+    /// The box this pass draws.
+    open: Option<Id>,
+    /// When the tree last told has a box: it and all in it. Nothing yet in the frame that lays it out.
+    inside: Option<HashSet<NodeId>>,
+}
+
+impl egui::Plugin for Behind {
+    fn debug_name(&self) -> &'static str {
+        "behind the open box"
+    }
+
+    /// Where the requests arrive, before any page asks for them.
+    fn input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        if let Some(inside) = &self.inside {
+            input.events.retain(|e| match e {
+                egui::Event::AccessKitActionRequest(r) => inside.contains(&r.target_node),
+                _ => true,
+            });
+        }
+    }
+
+    fn output_hook(&mut self, _: &egui::Context, output: &mut egui::FullOutput) {
+        // Said anew by each pass that has a box.
+        self.inside = self.open.take().map(|open| {
+            let tree = output.platform_output.accesskit_update.as_mut();
+            tree.map(|t| only_the_box(&mut t.nodes, open.accesskit_id()))
+                .unwrap_or_default()
+        });
+    }
+}
+
+/// Tells every node as off but the box's own and those it stands in; the box's own.
+fn only_the_box(nodes: &mut [(NodeId, Node)], open: NodeId) -> HashSet<NodeId> {
+    let children: HashMap<NodeId, Vec<NodeId>> = nodes
+        .iter()
+        .map(|(id, n)| (*id, n.children().to_vec()))
+        .collect();
+    let mut inside = HashSet::new();
+    let mut next = vec![open];
+    while let Some(id) = next.pop() {
+        if let Some(children) = children.get(&id)
+            && inside.insert(id)
+        {
+            next.extend(children);
+        }
+    }
+    let mut around = HashSet::new();
+    let mut at = open;
+    while let Some((id, _)) = children.iter().find(|(_, c)| c.contains(&at))
+        && around.insert(*id)
+    {
+        at = *id;
+    }
+    for (id, node) in nodes {
+        // The window itself is never off, also before the box has a node.
+        if !inside.contains(id) && !around.contains(id) && node.role() != Role::Window {
+            node.set_disabled();
+        }
+    }
+    inside
 }
 
 /// Whether nobody can have read yet what the box asks: it, its button or whether that can be pressed is

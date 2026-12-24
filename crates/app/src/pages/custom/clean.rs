@@ -120,6 +120,8 @@ pub struct Clean {
     /// When Stop or Cancel was last where Analyze is.
     stop_shown: Option<f64>,
     pub(super) question: Option<question::Question>,
+    /// What the last look was about: "Look again" in the question looks at the same.
+    looked_at: Vec<Selected>,
     pub(super) view: View,
     /// What the last clean did, while it can be gone back to.
     last: Option<Cleaned>,
@@ -301,9 +303,9 @@ impl Clean {
         self.question.is_some() && self.files.is_some()
     }
 
-    /// What is ticked stays as it is: an order is under way, or a question about it is open.
+    /// What is ticked stays as it is: an order is under way, or a question is open.
     pub(super) fn holds_ticks(&self) -> bool {
-        self.at_work() || self.reading()
+        self.at_work() || self.question.is_some() || self.confirm.is_some()
     }
 
     /// Nothing is under way and nothing is asked: an order can be given.
@@ -373,6 +375,7 @@ impl Clean {
         }
         self.files = None;
         self.view = View::Checking;
+        self.looked_at.clone_from(&items);
         self.look_asked = self.order(|c, n| c.look(n, items));
     }
 
@@ -560,14 +563,14 @@ impl Clean {
         let free = self.idle() && self.past_asked == 0 && self.unread.is_none();
         match act {
             Act::Back if self.files.is_some() => self.files = None,
-            Act::Back => {
+            Act::Back if self.idle() => {
                 self.view = if self.last.is_some() {
                     View::Done
                 } else {
                     View::Analyze
                 };
             }
-            Act::Past => {
+            Act::Past if self.idle() => {
                 if self.unread.is_some() {
                     if self.past_asked == 0 {
                         self.ask_past();
@@ -595,6 +598,7 @@ impl Clean {
             Act::AskDelete(cleans) if free && self.deletes => {
                 self.confirm = Confirm::delete(&self.past, &cleans);
             }
+            Act::Back | Act::Past => {}
             // The page knows what is ticked: [`Clean::panel`] looks again.
             Act::Again | Act::Undo(_) | Act::AskAnyway(_) | Act::AskDelete(_) => {}
             Act::Files(of, title) => {
@@ -620,8 +624,8 @@ impl Clean {
         self.work = self.order(|c, n| c.delete_for_good(n, cleans));
     }
 
-    /// Asks the question, if there is one, over the whole window. `items`: what it is about.
-    pub(super) fn ask(&mut self, ui: &Ui, items: impl FnOnce() -> Vec<Selected>) {
+    /// Asks the question, if there is one, over the whole window.
+    pub(super) fn ask(&mut self, ui: &Ui) {
         if let Some(c) = &mut self.confirm {
             let Some(yes) = past::confirm(ui, c) else {
                 return;
@@ -649,7 +653,7 @@ impl Clean {
         };
         match question::show(ui, q) {
             Some(question::Answer::LookAgain) => {
-                let items = items();
+                let items = self.looked_at.clone();
                 self.look_asked = self.order(|c, n| c.look(n, items));
             }
             Some(question::Answer::Files) => {
@@ -795,7 +799,7 @@ impl Clean {
             _ => {
                 // Where Stop was a moment ago: a press that was meant for it starts nothing.
                 let since = self.stop_shown.map_or(f64::MAX, |at| now - at);
-                if button(ui, first, analyze) && since >= AFTER_STOP {
+                if button(ui, first, analyze) && since >= AFTER_STOP && self.idle() {
                     self.view = View::Analyze;
                     self.files = None;
                     self.last = None;
