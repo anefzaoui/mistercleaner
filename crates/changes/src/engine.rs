@@ -894,8 +894,8 @@ impl fmt::Display for EngineError {
                 f.write_str("what is left can be deleted then")
             }
             EngineError::Poisoned => f.write_str(
-                "the change journal couldn't be written; Mister Cleaner needs to start again \
-                 before it changes anything",
+                "Mister Cleaner lost track of a change and needs to start again before it changes \
+                 anything",
             ),
             EngineError::NoRoom => f.write_str(
                 "too many files of earlier cleans are still kept: put them back or delete them for \
