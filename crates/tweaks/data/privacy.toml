@@ -633,3 +633,34 @@ source = [
 path = '\Microsoft\Windows\Application Experience\StartupAppTask'
 on = "disabled"
 off = "enabled"
+
+[[tweak]]
+id = "customer-experience-tasks"
+name = "Turn off the Customer Experience tasks"
+does = "The tasks that gather how Windows and its USB devices are used no longer run."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Diagnostic data"
+words = ["CEIP", "telemetry"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, proof = "to check: undocumented; on which Windows the tasks are there and on" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Customer Experience Improvement Program\Consolidator'
+on = "disabled"
+off = "enabled"
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Customer Experience Improvement Program\UsbCeip'
+on = "disabled"
+off = "enabled"
