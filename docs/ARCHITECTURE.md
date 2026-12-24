@@ -338,6 +338,17 @@ any more, so it is among the failed ones, for the next deletion.
 changes before it stay made; the rest of its chunk is journalled as not made; the caller offers
 `undo_batch`. The engine doesn't undo by itself: the person sees what was done and decides, and an
 automatic undo that failed in turn would leave a state nobody chose.
+The report has why as a value too (`BatchReport::halt`): the drive is full, or anything else. A stop and
+no room among the kept files are values of their own (`Outcome::Stopped`, `EngineError::NoRoom`).
+
+**Asked before a set moves** (`Ask::before_set`): right before the first file of a set
+(`Preview::together`) moves, its caller is asked, with the numbers of the changes of it that are still to be
+made. That is the last moment to see that its program started since the preview, or that a file of the
+set changed. What the caller gives back is kept until the set's last file has moved or was left (a
+program's lock file, held open so that it can't start into half a set), and let go before the next set is
+asked about. When the caller says no, all of them stay, with its reason, and the batch goes on. It comes
+after their intents are on the disk, so it is one more reason among those that leave a change unmade
+(`skipped`): no write, flush or move is added or changes its place.
 
 **The administrators' folder** (`win32/admin_home.rs`) is
 `%ProgramData%\Mister Cleaner-<16 random hex digits>`: what no program without administrator rights
