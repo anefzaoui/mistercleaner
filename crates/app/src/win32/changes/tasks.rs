@@ -12,7 +12,7 @@ use std::time::Duration;
 use mcl_changes::{ErrorKind, RegKey, RegRoot, SysError, SysResult, TaskCopy, TaskInfo};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::TaskScheduler::{
-    ITaskService, TASK_CREATE, TASK_CREATE_OR_UPDATE, TASK_CREATION, TASK_DONT_ADD_PRINCIPAL_ACE,
+    ITaskService, TASK_CREATE, TASK_CREATE_OR_UPDATE, TASK_DONT_ADD_PRINCIPAL_ACE,
     TASK_IGNORE_REGISTRATION_TRIGGERS, TASK_LOGON_GROUP, TASK_LOGON_INTERACTIVE_TOKEN,
     TASK_LOGON_SERVICE_ACCOUNT, TASK_LOGON_TYPE, TaskScheduler,
 };
@@ -309,9 +309,7 @@ fn how(new: bool) -> i32 {
     };
     // Its rule is the saved one, with nothing added for the account it runs as, and a task that
     // starts when it is registered doesn't start.
-    let TASK_CREATION(flags) =
-        made | TASK_DONT_ADD_PRINCIPAL_ACE | TASK_IGNORE_REGISTRATION_TRIGGERS;
-    flags
+    made.0 | TASK_DONT_ADD_PRINCIPAL_ACE.0 | TASK_IGNORE_REGISTRATION_TRIGGERS.0
 }
 
 pub(super) fn put_back(task: &str, saved: &TaskCopy, new: bool) -> SysResult<()> {
