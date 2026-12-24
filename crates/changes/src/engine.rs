@@ -2000,7 +2000,8 @@ impl<S: System> Engine<S> {
                     }
                 }
             }
-            // Before anything else is written, and before what was taken is deleted for good.
+            // Its files are where they go: the folders are free again before the registry is flushed, the
+            // outcomes are written down and what was taken is deleted for good.
             drop(kept);
             // A key gone from the disk before "done" is on it: a power cut leaves no half of it that
             // an undo takes for another program's change.
