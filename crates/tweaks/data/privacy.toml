@@ -2521,3 +2521,31 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "copilot-sidebar"
+name = "Turn off Copilot in Windows (old side panel)"
+does = "The Copilot that opens at the side of Windows 10 and Windows 11 up to 23H2 is off, with its button."
+loses = "You can't open this Copilot. The newer Copilot app is a normal app: remove it on the page Apps."
+page = "ai"
+group = "Copilot"
+words = ["assistant", "taskbar"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 19044, to = 22631, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#turnoffwindowscopilot" },
+    { from = 19044, to = 22631, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#turnoffwindowscopilot", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\WindowsCopilot'
+name = "TurnOffWindowsCopilot"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
