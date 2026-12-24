@@ -1,0 +1,24 @@
+[package]
+name = "mcl-duplicates"
+description = "Mister Cleaner's Duplicate Finder: which files are the same, and what may go"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[features]
+# The made-up disk, for the page's tests and pictures.
+fake = []
+
+[dependencies]
+# What the person picks goes through the change engine, and only through it.
+mcl-changes.workspace = true
+
+[dev-dependencies]
+mcl-changes = { workspace = true, features = ["fake"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
