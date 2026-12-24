@@ -299,3 +299,55 @@ fn shortcuts_that_lead_nowhere() {
     assert!(plan.targets.is_empty(), "{:?}", plan.targets);
     assert_eq!(plan.left_out.len(), 2);
 }
+
+/// Plants a junction (`mklink /J`, which needs no privilege), with no console window.
+#[cfg(windows)]
+fn junction(link: &Path, target: &Path) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = std::process::Command::new("cmd")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "mklink /J: {out:?}");
+}
+
+/// A folder that is a link to a drive that is away: what a shortcut names behind it may only be away
+/// too. It isn't listed, and one listed before the link was there isn't cleaned.
+#[cfg(windows)]
+#[test]
+fn a_link_that_leads_nowhere_makes_no_shortcut_dead() {
+    let pc = pc();
+    let away = pc.root.join("away");
+    fs::create_dir(&away).unwrap();
+    junction(&pc.root.join("Games"), &away);
+    fs::remove_dir(&away).unwrap();
+    let behind = shortcut(&pc.root.join(r"Games\x\x.exe"));
+    pc.file(r"Users\tester\Desktop\Behind.lnk", &behind);
+    assert_eq!(pc.listed("desktop_shortcuts"), Vec::<PathBuf>::new());
+
+    let later = shortcut(&pc.root.join(r"Later\x\x.exe"));
+    let dead = pc.file(r"Users\tester\Desktop\Later.lnk", &later);
+    let registry = MemoryRegistry::default();
+    let found = pc.analyze("desktop_shortcuts", &registry);
+    assert_eq!(paths(&found.items[0].targets), [dead]);
+    junction(&pc.root.join("Later"), &away);
+    let plan = found.plan(&registry).unwrap();
+    assert!(plan.targets.is_empty(), "{:?}", plan.targets);
+    assert_eq!(plan.left_out.len(), 1);
+}
+
+/// The `Path` entry behind such a link stays too.
+#[cfg(windows)]
+#[test]
+fn a_link_that_leads_nowhere_takes_nothing_from_the_path() {
+    let pc = pc();
+    junction(&pc.root.join("Tools"), &pc.root.join("away"));
+    let root = pc.root.display();
+    let text = format!(r"{root}\Tools;{root}\Tools\bin;{root}\Gone");
+    let list = mcl_cleaners::steps::without_missing(&text, &pc.env);
+    assert_eq!(list.gone, [format!(r"{root}\Gone")]);
+}
