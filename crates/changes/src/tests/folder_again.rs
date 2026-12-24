@@ -264,7 +264,7 @@ fn an_undo_cut_at_a_folder_goes_on_at_the_next_start() {
 }
 
 /// The clean was cut right after its folder went, and the program made it anew before Mister Cleaner started
-/// again: the journal can't say how it stands, and the files still come back.
+/// again: that start writes down that the folder went, and the files still come back.
 #[test]
 fn a_folder_of_a_cut_clean_is_in_nobodys_way() {
     let env = Env::new();
@@ -339,4 +339,22 @@ fn a_key_made_again_is_still_asked_about() {
         "{undo:?}"
     );
     assert_eq!(env.fake.value(&key, "v"), Some(RegValue::dword(2)));
+}
+
+/// A deletion for good left the held folder, as a program had put something in it: the journal can't say how
+/// it stands. Once that is gone and its program has made the folder anew, the undo is done with it.
+#[test]
+fn a_folder_the_deletion_left_is_settled_by_the_undo() {
+    let env = Env::new();
+    let mut engine = cleaned(&env);
+    let theirs = held(&env, 1, CACHE_GOES).join("new.tmp");
+    env.fake.put_file(&theirs, 1);
+    engine.purge_batch(1).expect("deletes");
+    let unknown = status(&engine, CACHE_GOES);
+    assert!(matches!(unknown, Status::Unknown(_)), "{unknown:?}");
+    assert!(env.fake.take_away(&theirs));
+    env.fake.put_dir(&p(CACHE));
+    assert_eq!(engine.undo_change(1, CACHE_GOES, PLAIN), Ok(()));
+    assert!(exists(&env, &p(CACHE)));
+    nothing_is_left(&env, &mut engine, 1);
 }
