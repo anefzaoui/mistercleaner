@@ -517,3 +517,90 @@ kind = "dword"
 on = 0
 off = "not there"
 also-off = [1]
+
+# Not for Windows 7: its own default there is TLS 1.0.
+[[tweak]]
+id = "net-strong-encryption"
+name = "Newer encryption for older .NET programs"
+does = "Older programs made with .NET use the encryption Windows has today instead of the one they were built with."
+loses = "Such a program may no longer reach a very old server."
+page = "security"
+group = "Network"
+words = [".NET", "TLS 1.2", "SchUseStrongCrypto"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 10240, proof = "https://learn.microsoft.com/en-us/dotnet/framework/network-programming/tls" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/dotnet/framework/network-programming/tls", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\.NETFramework\v2.0.50727'
+name = "SchUseStrongCrypto"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\.NETFramework\v2.0.50727'
+name = "SystemDefaultTlsVersions"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\.NETFramework\v2.0.50727'
+name = "SchUseStrongCrypto"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+view32 = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\.NETFramework\v2.0.50727'
+name = "SystemDefaultTlsVersions"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+view32 = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\.NETFramework\v4.0.30319'
+name = "SchUseStrongCrypto"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\.NETFramework\v4.0.30319'
+name = "SystemDefaultTlsVersions"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\.NETFramework\v4.0.30319'
+name = "SchUseStrongCrypto"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+view32 = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\.NETFramework\v4.0.30319'
+name = "SystemDefaultTlsVersions"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+view32 = true
