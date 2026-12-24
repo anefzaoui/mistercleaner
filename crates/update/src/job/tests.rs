@@ -77,7 +77,7 @@ fn read(path: impl AsRef<Path>) -> String {
 }
 
 #[tokio::test]
-async fn a_zip_copys_update_waits_beside_the_program_until_it_is_put_in_place() {
+async fn an_update_of_a_zip_copy_waits_beside_the_program_until_it_is_put_in_place() {
     let key = TestKey::ed25519();
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("program");
