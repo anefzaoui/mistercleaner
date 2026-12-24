@@ -1,7 +1,7 @@
 //! What Custom Clean says about a clean, in words: counts, reasons and days.
 
 use super::{
-    Cleaned, Counts, CutFile, Day, Deleted, End, Failed, Fate, Held, How, ItemCleaned, Kept,
+    Cleaned, Counts, CutFile, Day, Deleted, End, Failed, Fate, Goes, Held, How, ItemCleaned, Kept,
     Moment, NotDeleted, OpenProgram, Past, PastState, Progress, PutBack, Why,
 };
 use crate::pages::custom::{count_text, size_text};
@@ -26,7 +26,7 @@ pub fn entries(n: u64) -> String {
 /// The question: "Clean 412 files, about 2.1 GB?".
 pub fn question(c: &Counts, how: How) -> String {
     if c.files == 0 {
-        return format!("{} {}?", does(how), entries(c.registry));
+        return format!("{} {}?", does(how), all_of(c.held()));
     }
     let size = size_text(c.bytes);
     format!("{} {}, about {size}?", does(how), files(c.files))
@@ -41,8 +41,10 @@ fn does(how: How) -> &'static str {
 
 /// The button that starts it: "Clean 412 files", or "Delete 412 files".
 pub fn clean_button(c: &Counts, how: How) -> String {
-    if c.files == 0 {
-        return format!("{} {}", does(how), counted(c.registry, "entry", "entries"));
+    match (c.files, c.registry) {
+        (0, 0) => return format!("{} {}", does(how), empty_folders(c.folders)),
+        (0, r) => return format!("{} {}", does(how), counted(r, "entry", "entries")),
+        _ => {}
     }
     format!("{} {}", does(how), files(c.files))
 }
@@ -63,7 +65,7 @@ pub fn all_of(h: Held) -> String {
         kinds.push(files(h.files));
     }
     if h.folders > 0 {
-        kinds.push(counted(h.folders, "empty folder", "empty folders"));
+        kinds.push(empty_folders(h.folders));
     }
     if h.registry > 0 {
         kinds.push(entries(h.registry));
@@ -73,6 +75,38 @@ pub fn all_of(h: Held) -> String {
         0 => last,
         _ => format!("{} and {last}", kinds.join(", ")),
     }
+}
+
+fn empty_folders(n: u64) -> String {
+    counted(n, "empty folder", "empty folders")
+}
+
+/// An item's line in the question: "System - Temporary Files: 391 files, 1.9 GB".
+pub fn goes(g: &Goes) -> String {
+    let mut out = format!("{}: {}", g.label, all_of(g.what));
+    if g.what.files > 0 {
+        out.push_str(&format!(", {}", size_text(g.what.bytes)));
+    }
+    if !g.missing.is_empty() {
+        out.push_str(&format!(", but not {} yet", g.missing.join(" or ")));
+    }
+    out + "."
+}
+
+/// In the question's first line, beside the button that shows every file.
+pub fn listed(items: usize) -> String {
+    format!("{}, listed below.", counted(items as u64, "item", "items"))
+}
+
+/// Emptied folders, beside files. `undo`: the clean can be undone.
+pub fn folders_too(n: u64, undo: bool) -> String {
+    let them = if n == 1 { "it" } else { "them" };
+    let undo = if undo {
+        format!(" An undo makes {them} again.")
+    } else {
+        String::new()
+    };
+    format!("{}.{undo}", empty_folders(n))
 }
 
 /// How far an order is: "1,204 of 2,018 done." Files, folders and registry entries are counted together,
@@ -118,7 +152,7 @@ pub fn why(w: Why) -> &'static str {
         Why::Cloud => "in the cloud",
         Why::OtherDrive => "on another drive",
         Why::Excluded => "excluded",
-        Why::NotEmpty => "folder not empty",
+        Why::NotEmpty => "not empty",
         Why::Refused => "not a safe place",
         Why::Recent => "too recent",
         Why::Rights => "needs administrator rights",
@@ -138,6 +172,19 @@ fn stayed(left: &[(Why, u64)]) -> Vec<(Why, u64)> {
     out
 }
 
+/// What stays, files and folders apart: [`Why::NotEmpty`] counts folders.
+fn staying(left: &[(Why, u64)]) -> String {
+    let of = |folder| {
+        let some = left.iter().filter(|(w, _)| (*w == Why::NotEmpty) == folder);
+        some.map(|(_, n)| n).sum()
+    };
+    match (of(false), of(true)) {
+        (n, 0) => files(n),
+        (0, f) => counted(f, "folder", "folders"),
+        (n, f) => format!("{} and {}", files(n), counted(f, "folder", "folders")),
+    }
+}
+
 /// Nothing would be cleaned, and why: "Nothing to clean. 9 files stay: 6 too recent, 3
 /// read-only."
 pub fn nothing(c: &Counts) -> String {
@@ -153,7 +200,7 @@ pub fn nothing(c: &Counts) -> String {
         .collect();
     format!(
         "Nothing to clean. {} {stay}: {}.",
-        files(n),
+        staying(&left),
         reasons.join(", ")
     )
 }
@@ -190,13 +237,34 @@ fn line(w: Why, n: u64) -> String {
         Why::Cloud => format!("{is} kept in the cloud (OneDrive and others)."),
         Why::OtherDrive => format!("{is} on another drive and can't be kept."),
         Why::Excluded => format!("{is} on your list of exclusions."),
-        Why::NotEmpty => format!("{is} in a folder that isn't empty."),
+        Why::NotEmpty => {
+            let (folder, are, it) = if one {
+                ("folder", "isn't", "it stays")
+            } else {
+                ("folders", "aren't", "they stay")
+            };
+            return format!("{} {folder} {are} empty, so {it}.", count_text(n));
+        }
         Why::Refused => format!("{is} in places Mister Cleaner doesn't clean."),
         Why::Recent => format!("{was} made or changed in the last 24 hours."),
         Why::Rights => format!("{needs} administrator rights. That isn't possible yet."),
         Why::Unread => format!("{is} from entries nobody has checked yet."),
     };
     format!("{} {rest}", files(n))
+}
+
+/// What stays because this version leaves databases whole; none when nothing does.
+pub fn databases((n, bytes): (u64, u64)) -> Option<String> {
+    let (belong, stay) = match n {
+        0 => return None,
+        1 => ("belongs to a database", "stays"),
+        _ => ("belong to databases", "stay"),
+    };
+    Some(format!(
+        "{} {belong} and {stay} ({}): this version leaves databases whole.",
+        files(n),
+        size_text(bytes)
+    ))
 }
 
 /// Files of the question's number that Analyze doesn't list.
@@ -227,22 +295,14 @@ pub fn rest(now: u64, rest: u64) -> String {
     )
 }
 
-/// Not one more file fits, in two sentences. `deletes`: the kept ones can be deleted for good.
+/// Not one more file fits. `deletes`: a clean can be deleted for good. Room comes back only with a
+/// whole clean: the record tells of each of its files until then.
 pub fn full(held: u64, deletes: bool) -> String {
-    let (are, them) = if held == 1 {
-        ("is", "it")
-    } else {
-        ("are", "them")
-    };
-    let or = if deletes {
-        format!(" or delete {them} for good")
-    } else {
-        String::new()
-    };
+    let or = if deletes { " or deleted for good" } else { "" };
     format!(
-        "Nothing was cleaned: {} from earlier cleans {are} still kept, and no more fit. Put {them} \
-         back{or} first.",
-        files(held)
+        "Nothing was cleaned: no more files fit. Earlier cleans take up {}. A clean gives its places \
+         back once all of it is undone{or}.",
+        counted(held, "place", "places")
     )
 }
 
@@ -293,7 +353,7 @@ fn size_of(p: &OpenProgram) -> String {
 const ROW_REASONS: usize = 3;
 
 fn went(c: &Counts) -> String {
-    amount(c.files, c.registry)
+    all_of(c.held())
 }
 
 fn stayed_count(c: &Counts) -> u64 {
@@ -318,12 +378,24 @@ pub fn cleaned(c: &Cleaned) -> String {
         0 => String::new(),
         n => format!(" {} stayed.", count_text(n)),
     };
-    let none = c.all.files + c.all.registry == 0;
-    let verb = if c.all.files + c.all.registry == 1 {
-        "was"
-    } else {
-        "were"
-    };
+    if c.how == How::DeleteNow && c.kept.any() {
+        let gone = c.all.held().without(c.kept);
+        let gone = match gone.any() {
+            true => format!("Deleted for good: {}", all_of(gone)),
+            false => "Nothing was deleted for good".into(),
+        };
+        let (is, more) = if c.kept.one() {
+            ("is", "it")
+        } else {
+            ("are", "they")
+        };
+        return format!(
+            "Stopped. {gone}. {} {is} still kept, and {more} can be undone.{stay}",
+            all_of(c.kept)
+        );
+    }
+    let none = !c.all.any();
+    let verb = if c.all.held().one() { "was" } else { "were" };
     let done_so_far = if none {
         "Nothing was cleaned".to_string()
     } else {
@@ -391,7 +463,14 @@ pub fn cleaned_then(c: &Cleaned) -> Vec<String> {
         End::Whole | End::Stopped(_) => {}
     }
     match c.how {
-        _ if c.all.files + c.all.registry == 0 => {}
+        _ if !c.all.any() => {}
+        How::DeleteNow if c.kept.any() => {
+            let gone = c.all.held().without(c.kept);
+            out.push(format!("About {} freed.", size_text(gone.bytes)));
+        }
+        How::Keep if c.all.files + c.all.registry == 0 => {
+            out.push("An undo makes the folders again.".into());
+        }
         How::Keep if c.all.files == 0 => {
             out.push("A small backup is kept, so you can undo.".into());
         }
@@ -406,6 +485,7 @@ pub fn cleaned_then(c: &Cleaned) -> Vec<String> {
         )),
     }
     out.extend(OpenProgram::of(&c.items).iter().map(was_open));
+    out.extend(databases(c.databases));
     if c.rest > 0 {
         let (did, are) = if c.rest == 1 {
             ("didn't", "it is")
@@ -492,9 +572,13 @@ pub fn item(i: &ItemCleaned) -> String {
         };
         return format!("{} ({how}: {stayed})", i.label);
     }
+    let not_yet = match &i.missing[..] {
+        [] => String::new(),
+        some => format!(" (not built yet: {})", some.join(", ")),
+    };
     let left = stayed(&i.counts.left);
     if left.is_empty() {
-        return i.label.clone();
+        return format!("{}{not_yet}", i.label);
     }
     let n: u64 = left.iter().map(|(_, n)| n).sum();
     let mut reasons: Vec<String> = left
@@ -506,7 +590,7 @@ pub fn item(i: &ItemCleaned) -> String {
         reasons.push("others".into());
     }
     format!(
-        "{} ({} stayed: {})",
+        "{} ({} stayed: {}){not_yet}",
         i.label,
         count_text(n),
         reasons.join(", ")
@@ -520,7 +604,10 @@ pub fn failed(f: &Failed) -> String {
 
 /// Whether trying again may help.
 pub fn again(f: &Failed) -> bool {
-    *f != Failed::Raised
+    !matches!(
+        f,
+        Failed::Raised | Failed::Damaged | Failed::NewerRecord | Failed::Restart
+    )
 }
 
 /// An order that ended early, or nobody knows how far it came.
@@ -531,7 +618,12 @@ pub fn unfinished(f: &Failed) -> Vec<String> {
 /// The list of the earlier cleans, when it couldn't be read.
 pub fn list_unread(f: &Failed) -> String {
     let why = reason(f);
-    format!("The list of cleans couldn't be read. {why} Press Past cleans to try again.")
+    let then = if again(f) {
+        " Press Past cleans to try again."
+    } else {
+        ""
+    };
+    format!("The list of cleans couldn't be read. {why}{then}")
 }
 
 /// The files of a clean, when they couldn't be read.
@@ -546,6 +638,29 @@ fn reason(f: &Failed) -> String {
     match f {
         Failed::NoRoom(drive) => {
             format!("There isn't enough free space on {drive} to note what is moved.")
+        }
+        Failed::TooMany => {
+            "Other cleans took the places for kept files meanwhile. A new look counts \
+                            what still fits."
+                .into()
+        }
+        Failed::Unwritten => {
+            "Mister Cleaner can't write its own record of what it moves, and without \
+                              it nothing could be undone."
+                .into()
+        }
+        Failed::Damaged => "Mister Cleaner's own record of what it moved is damaged, so it moves \
+                            nothing more. What it kept is still there; the log has the details."
+            .into(),
+        Failed::NewerRecord => {
+            "A newer Mister Cleaner wrote the record of what is moved. Use that \
+                                one."
+                .into()
+        }
+        Failed::Restart => {
+            "Mister Cleaner lost track of its own record. Close it and start it again: \
+                            then it reads what was really done."
+                .into()
         }
         Failed::Insecure(folder) => format!(
             "Other accounts can write to the folder where Mister Cleaner keeps files: {folder}."
@@ -887,6 +1002,7 @@ pub fn fate(f: Fate) -> &'static str {
         Fate::Deleted => "Deleted",
         Fate::Stuck => "Not deleted yet, can't be undone",
         Fate::Back => "Back where it was",
+        Fate::Goes => "Goes",
         Fate::Stayed(w) => match w {
             Why::InUse => "Stayed: a program has it open",
             Why::Changed => "Stayed: changed after it was listed",
@@ -896,7 +1012,7 @@ pub fn fate(f: Fate) -> &'static str {
             Why::Cloud => "Stayed: it is kept in the cloud",
             Why::OtherDrive => "Stayed: on another drive, can't be kept",
             Why::Excluded => "Stayed: you excluded it",
-            Why::NotEmpty => "Stayed: the folder isn't empty",
+            Why::NotEmpty => "Stayed: it isn't empty",
             Why::Refused => "Stayed: not a place Mister Cleaner cleans",
             Why::Recent => "Stayed: made or changed in the last 24 hours",
             Why::Rights => "Stayed: needs administrator rights",
@@ -914,7 +1030,7 @@ mod tests {
             files,
             bytes,
             registry,
-            left: Vec::new(),
+            ..Counts::default()
         }
     }
 
@@ -1228,6 +1344,87 @@ mod tests {
         assert_eq!(stays(&[], false), (vec![], 0));
     }
 
+    /// A folder that isn't empty stays itself: no file is said to stay for it.
+    #[test]
+    fn folders_are_not_told_as_files() {
+        let left = [(Why::NotEmpty, 3), (Why::Recent, 6)];
+        assert_eq!(
+            stays(&left, false).0,
+            [
+                "6 files were made or changed in the last 24 hours.",
+                "3 folders aren't empty, so they stay."
+            ]
+        );
+        let c = |left: &[(Why, u64)]| Counts {
+            left: left.to_vec(),
+            ..Counts::default()
+        };
+        assert_eq!(
+            nothing(&c(&left)),
+            "Nothing to clean. 6 files and 3 folders stay: 6 too recent, 3 not empty."
+        );
+        assert_eq!(
+            nothing(&c(&[(Why::NotEmpty, 1)])),
+            "Nothing to clean. 1 folder stays: 1 not empty."
+        );
+        let folders = Counts {
+            folders: 4,
+            ..Counts::default()
+        };
+        assert_eq!(question(&folders, How::Keep), "Clean 4 empty folders?");
+        assert_eq!(clean_button(&folders, How::Keep), "Clean 4 empty folders");
+    }
+
+    /// What is left of an item after the clean is in its line, before and after.
+    #[test]
+    fn a_partly_built_item_says_what_stays() {
+        let missing = vec!["the cookies themselves"];
+        let g = Goes {
+            label: "Google Chrome - Cookies".into(),
+            what: held(2, 4 << 20, 0),
+            missing: missing.clone(),
+        };
+        assert_eq!(
+            goes(&g),
+            "Google Chrome - Cookies: 2 files, 4.0 MB, but not the cookies themselves yet."
+        );
+        let i = ItemCleaned {
+            label: "Google Chrome - Cookies".into(),
+            missing,
+            ..ItemCleaned::default()
+        };
+        assert_eq!(
+            item(&i),
+            "Google Chrome - Cookies (not built yet: the cookies themselves)"
+        );
+    }
+
+    /// Stopped in the middle of deleting: both numbers, and an undo only for what is kept.
+    #[test]
+    fn a_deletion_stopped_in_the_middle_has_both_numbers() {
+        let mut c = done(403, vec![]);
+        (c.how, c.clean) = (How::DeleteNow, Some(9));
+        c.end = End::Stopped(Held::default());
+        c.kept = held(203, 1_000 << 20, 18);
+        assert_eq!(
+            cleaned(&c),
+            "Stopped. Deleted for good: 200 files. 203 files and 18 registry entries are still \
+             kept, and they can be undone."
+        );
+        assert_eq!(cleaned_then(&c), ["About 1.2 GB freed."]);
+    }
+
+    #[test]
+    fn files_of_databases_are_said_to_stay() {
+        assert_eq!(databases((0, 0)), None);
+        assert_eq!(
+            databases((24, 90 << 20)).unwrap(),
+            "24 files belong to databases and stay (90 MB): this version leaves databases whole."
+        );
+        let one = databases((1, 4096)).unwrap();
+        assert!(one.starts_with("1 file belongs to a database and stays"));
+    }
+
     #[test]
     fn what_does_not_fit_is_said() {
         assert_eq!(
@@ -1236,11 +1433,10 @@ mod tests {
         );
         assert_eq!(
             full(50_000, true),
-            "Nothing was cleaned: 50,000 files from earlier cleans are still kept, and no more \
-             fit. Put them back or delete them for good first."
+            "Nothing was cleaned: no more files fit. Earlier cleans take up 50,000 places. A clean \
+             gives its places back once all of it is undone or deleted for good."
         );
-        assert!(full(1, true).contains("1 file from earlier cleans is still kept"));
-        assert!(full(9, false).ends_with("and no more fit. Put them back first."));
+        assert!(full(9, false).ends_with("once all of it is undone."));
     }
 
     #[test]
@@ -1579,18 +1775,43 @@ mod tests {
         );
     }
 
-    /// Trying again can't help someone who started as administrator.
+    /// Trying again is offered only where it can help: a full drive, too many files and a record that
+    /// can't be written have words of their own, and a damaged record isn't tried for ever.
     #[test]
-    fn only_a_raised_start_is_not_tried_again() {
-        assert!(!again(&Failed::Raised) && again(&Failed::InUse) && again(&Failed::Busy));
-    }
-
-    /// Whatever stops an order before it starts says that nothing was changed; after that, and of a
-    /// list, nothing does.
-    #[test]
-    fn only_an_order_that_never_started_changed_nothing() {
+    fn only_what_may_pass_is_tried_again() {
         for f in [
             Failed::NoRoom("C:".into()),
+            Failed::TooMany,
+            Failed::Unwritten,
+            Failed::InUse,
+            Failed::Busy,
+        ] {
+            assert!(again(&f), "{f:?}");
+        }
+        for f in [
+            Failed::Raised,
+            Failed::Damaged,
+            Failed::NewerRecord,
+            Failed::Restart,
+        ] {
+            assert!(!again(&f), "{f:?}");
+            assert!(!list_unread(&f).contains("try again"), "{f:?}");
+        }
+        let mut said: Vec<String> = every_failure().iter().map(failed).collect();
+        let all = said.len();
+        said.sort();
+        said.dedup();
+        assert_eq!(said.len(), all, "each has its own words");
+    }
+
+    fn every_failure() -> Vec<Failed> {
+        vec![
+            Failed::NoRoom("C:".into()),
+            Failed::TooMany,
+            Failed::Unwritten,
+            Failed::Damaged,
+            Failed::NewerRecord,
+            Failed::Restart,
             Failed::Insecure("X".into()),
             Failed::InUse,
             Failed::Busy,
@@ -1598,7 +1819,14 @@ mod tests {
             Failed::Raised,
             Failed::Folder("Documents".into()),
             Failed::Inside,
-        ] {
+        ]
+    }
+
+    /// Whatever stops an order before it starts says that nothing was changed; after that, and of a
+    /// list, nothing does.
+    #[test]
+    fn only_an_order_that_never_started_changed_nothing() {
+        for f in every_failure() {
             assert!(failed(&f).contains("Nothing was changed"), "{f:?}");
             let others = [unfinished(&f), files_unread(&f), vec![list_unread(&f)]];
             assert!(!others.concat().concat().contains("changed"), "{f:?}");
