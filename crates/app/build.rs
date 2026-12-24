@@ -120,34 +120,34 @@ mod one_spelling {
     /// and one member for each function; one built up in another way is an error.
     fn respell(library: &mut [u8], name: &str) -> Result<(), String> {
         let dll = format!("{name}.dll");
-        let (mut functions, mut names) = (0, 0);
+        let mut functions = 0;
         for member in members(library).ok_or("not an import library")? {
-            let data = &mut library[member];
+            let data = &library[member];
             if !data.starts_with(&[0, 0, 0xff, 0xff]) {
-                names += spelled(data, &dll);
                 continue;
             }
             // A function's: 20 bytes, its name, its library's.
-            let own = data.iter().skip(20).position(|b| *b == 0);
-            let at = own.map_or(data.len(), |own| 20 + own + 1);
-            let its = &mut data[at..];
-            let long = its.iter().position(|b| *b == 0).unwrap_or(0);
-            if !its[..long].eq_ignore_ascii_case(dll.as_bytes()) {
-                let its = String::from_utf8_lossy(&its[..long]);
+            let its = data.get(20..).and_then(|d| d.split(|b| *b == 0).nth(1));
+            let its = its.unwrap_or_default();
+            if !its.eq_ignore_ascii_case(dll.as_bytes()) {
+                let its = String::from_utf8_lossy(its);
                 return Err(format!("a function of {its:?}, not of {dll}"));
             }
-            its[..long].copy_from_slice(dll.as_bytes());
             functions += 1;
         }
+        // The name: in each function's member, once in two of the table's and twice in the
+        // description. It also is each member's own name; a long one is in a list, once for all.
+        let short = dll.len() < 16;
+        let awaited = functions + 4 + if short { functions + 3 } else { 1 };
+        let names = spelled(library, &dll);
         // The symbols that begin and end the table: in both indexes and where they are defined,
-        // the end also where the description asks for it. The name: in each of the three members,
-        // and once more in the description; a long one also in the list of long names.
+        // the end also where the description asks for it.
         let begin = spelled(library, &format!("__IMPORT_DESCRIPTOR_{name}\0"));
         let end = spelled(library, &format!("\x7f{name}_NULL_THUNK_DATA\0"));
-        if functions == 0 || !(4..=5).contains(&names) || (begin, end) != (3, 4) {
+        if functions == 0 || (names, begin, end) != (awaited, 3, 4) {
             return Err(format!(
-                "not built up as expected: {functions} functions, {dll} {names} times, the table's \
-                 begin {begin} times and its end {end} times"
+                "not built up as expected: {functions} functions, {dll} {names} times and not \
+                 {awaited}, the table's begin {begin} times and its end {end} times"
             ));
         }
         Ok(())
