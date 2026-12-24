@@ -1566,3 +1566,32 @@ kind = "dword"
 on = 1
 off = "not there"
 also-off = [0]
+
+[[tweak]]
+id = "typing-contacts"
+name = "Don't learn names from my contacts"
+does = "Windows no longer reads your contacts to learn names for typing and handwriting."
+loses = "Names of people you know are recognised less well."
+page = "privacy"
+group = "Speech and typing"
+words = ["inking", "people"]
+level = "safe"
+after = "nothing"
+admin = false
+settings = "ms-settings:privacy-speechtyping"
+windows = [
+    { from = 10240, proof = "to check: undocumented; the value comes from other projects" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\InputPersonalization\TrainedDataStore'
+name = "HarvestContacts"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
