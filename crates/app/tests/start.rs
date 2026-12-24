@@ -2,6 +2,8 @@
 //! needs: it starts as it does without them, since it takes Windows' own from Windows' folder.
 #![cfg(windows)]
 
+mod late;
+
 use std::collections::BTreeMap;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -229,6 +231,18 @@ fn the_program_needs_few_libraries_from_the_start() {
         .collect();
     assert!(more.is_empty(), "not in build.rs' LATE: {more:?}");
     assert!(later.iter().any(|n| n == "opengl32.dll"), "{later:?}");
+}
+
+/// A function left for its first use is looked up where the linker says: a wrong place there ends
+/// the program, at a use no other test may come to.
+#[test]
+fn every_first_use_finds_its_function() {
+    let (functions, wrong) = late::functions(Path::new(env!("CARGO_BIN_EXE_mistercleaner")));
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(functions > 20, "only {functions}");
+    // This program is linked the same way, and so is every other test's.
+    let (_, wrong) = late::functions(&std::env::current_exe().unwrap());
+    assert!(wrong.is_empty(), "this test's: {wrong:#?}");
 }
 
 /// Windows' own libraries pass some functions on to another library, which Windows then loads before

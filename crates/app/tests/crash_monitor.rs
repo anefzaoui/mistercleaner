@@ -4,6 +4,8 @@
 //! has none, and the program standing for the app is a console one started without its console.
 #![cfg(windows)]
 
+mod late;
+
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -42,6 +44,13 @@ fn app() -> Started {
     let said = app.0.stdout.as_mut().unwrap().read(&mut [0u8; 1]);
     assert_eq!(said.unwrap(), 1, "the app's process ended at once");
     app
+}
+
+/// This program asks two import libraries for one of Windows' (build.rs, `one_spelling`).
+#[test]
+fn this_tests_first_uses_find_their_functions() {
+    let (_, wrong) = late::functions(&std::env::current_exe().unwrap());
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// What the crashes folder of `data` has with the extension `ext`.
