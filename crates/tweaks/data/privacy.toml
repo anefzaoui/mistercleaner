@@ -2897,7 +2897,7 @@ policy = true
 [[tweak]]
 id = "edge-ai-themes"
 name = "No AI themes in Edge"
-does = "Edge no longer offers to make a theme with AI."
+does = "Edge no longer offers to make a theme with AI. This doesn't work while Edge is signed in with a personal Microsoft account."
 loses = "You can't make a theme from a description."
 page = "ai"
 group = "AI inside apps"
