@@ -220,13 +220,6 @@ pub fn record(pc: &dyn Reader, e: &Exact) -> Result<Option<Stored>, String> {
 }
 
 /// The bytes of the file an entry is; [`Contents::NoFile`] for an entry that is a value.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "for the process that switches the computer's entries (#22)"
-    )
-)]
 pub fn contents(pc: &dyn Reader, e: &Exact) -> Contents {
     match &e.holds {
         Holds::File(dir) => pc.raw_file(&pc.at(dir, &e.name), lnk::MOST_BYTES),
@@ -244,7 +237,6 @@ impl Exact {
 
     /// The name as text, when that is the whole of it; none for one with broken UTF-16 or a NUL,
     /// which can't be handed back to Windows as text.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for switching an entry (#22)"))]
     pub fn text(&self) -> Option<String> {
         String::from_utf16(&self.name)
             .ok()
