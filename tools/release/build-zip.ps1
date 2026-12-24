@@ -17,7 +17,11 @@ $older = ""
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out).TrimEnd("\")
 if ("$Out\".StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { throw "-Out is inside the repository" }
-if ((Test-Path $Out) -and (Get-ChildItem $Out -Force)) { throw "$Out isn't empty" }
+if ((Test-Path -LiteralPath $Out) -and (Get-ChildItem -LiteralPath $Out -Force)) { throw "$Out isn't empty" }
+# They change what is built (a crash report's lines, for one), and nothing would say so.
+if ($set = @(Get-ChildItem env: | Where-Object { $_.Name -like "CARGO_PROFILE_*" } | ForEach-Object Name)) {
+  throw "not while $($set -join ', ') is set: the program would be built otherwise than Cargo.toml says"
+}
 
 # The checkout is still $Commit, with nothing changed: what is packed is what was built. A draft may
 # have changes.
@@ -26,7 +30,7 @@ function Assert-Checkout([string]$Commit) {
   Assert-Done "git"
   if ($now -ne $Commit) { throw "the checkout moved from $Commit to $now" }
   if (-not $Draft) {
-    $changed = & git status --porcelain
+    $changed = & git status --porcelain --untracked-files=normal
     Assert-Done "git status"
     if ($changed) { throw "the checkout has changes that aren't committed" }
   }
@@ -56,12 +60,18 @@ try {
   # What a crash report says it was built from.
   $env:MCL_COMMIT = if ($Draft) { "$commit, a draft" } else { $commit }
   $more = @(if ($Draft) { "--draft" })
-  $symbols = New-Item -ItemType Directory -Force "$Out\symbols"
+  New-Item -ItemType Directory -Force "$Out\symbols" | Out-Null
+  $made = "$Out\build\zips"
   foreach ($a in $Arch) {
     $target = @{ x64 = "x86_64-win7-windows-msvc"; x86 = "i686-win7-windows-msvc" }[$a]
     & tools\win7\cargo.ps1 -Arch $a -ToShare build --release --locked -p mcl-app
     Assert-Done "the $a build"
     $built = "$Out\build\$target\release"
+    # Kept first, by its commit too: two copies of one number don't share it.
+    if (-not (Test-Path -LiteralPath "$built\mistercleaner.pdb")) { throw "the $a build left no mistercleaner.pdb" }
+    $kept = "$Out\symbols\mistercleaner-$version-$a-$($commit.Substring(0, 12)).pdb"
+    Copy-Item -LiteralPath "$built\mistercleaner.pdb" -Destination $kept
+    if (-not (Test-Path -LiteralPath $kept)) { throw "$kept wasn't kept" }
     # Starts on Windows 7: no import that system lacks.
     & python -I tools\ci\win7_imports.py check "$built\mistercleaner.exe"
     Assert-Done "the Windows 7 import check of $a"
@@ -70,12 +80,13 @@ try {
     # Builds take long: somebody may have changed the checkout meanwhile.
     Assert-Checkout $commit
     & python -I tools\release\pack.py --exe "$built\mistercleaner.exe" --arch $a --version $version `
-      --commit $commit --lists "$Out\build\lists-$a" --out "$Out\zips" @more
+      --commit $commit --lists "$Out\build\lists-$a" --out $made @more
     Assert-Done "packing $a"
-    Copy-Item "$built\mistercleaner.pdb" (Join-Path $symbols "mistercleaner-$version-$a.pdb")
   }
-  & python -I tools\release\pack.py --sums --out "$Out\zips"
+  & python -I tools\release\pack.py --sums --out $made
   Assert-Done "the checksums"
+  # Only now: a zip that lies there is one of a whole run.
+  Move-Item -LiteralPath $made -Destination "$Out\zips"
   if ($Draft) { Write-Warning "a draft: not for people" }
   if ($older) { Write-Warning $older }
 } finally {
