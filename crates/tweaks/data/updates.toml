@@ -200,3 +200,43 @@ on = 180
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "no-preview-updates"
+name = "No optional and preview updates"
+does = "Windows Update leaves out the optional previews at the end of the month and features that are still being rolled out."
+loses = "Fixes that are not about security come with the next monthly update instead, and you can no longer choose optional updates in Settings."
+warning = "Now and then an optional update repairs a fault before the next monthly one does."
+page = "updates"
+group = "Which updates and when"
+words = ["preview", "optional", "gradual rollout"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsupdate-optionalupdates"
+windows = [
+    { from = 19045, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-configure-wufb" },
+    { from = 19045, to = 19045, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+    { from = 22621, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-configure-wufb" },
+    { from = 22621, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#allowoptionalcontent", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-configure-wufb", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "SetAllowOptionalContent"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "AllowOptionalContent"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
