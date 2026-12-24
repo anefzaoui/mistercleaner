@@ -112,7 +112,14 @@ fn the_page_is_saved_with_its_details_hidden() {
 fn the_details_are_saved_when_the_person_says_so() {
     let mut h = harness();
     press(&mut h, Role::Button, "Save...");
-    // The page's own is behind the box: the last one is the box's.
+    untick(&mut h);
+    press(&mut h, Role::Button, "Save as...");
+    let all = asked();
+    assert!(all[0].1.contains(SECRET), "{}", all[0].1);
+}
+
+/// Unticks "Hide identifying details" in the open box: the page's own is behind it.
+fn untick(h: &mut Harness) {
     let boxes = h.role(Role::CheckBox);
     let own = boxes
         .iter()
@@ -122,9 +129,54 @@ fn the_details_are_saved_when_the_person_says_so() {
     h.click(own);
     h.frame(vec![]);
     assert!(!h.view.hide_private);
+}
+
+/// Unticked, and then left, in the box or in Windows' one, or after a failure: the page's own
+/// switch is as it was, so the next copy hides the details.
+#[test]
+fn a_cancelled_box_puts_the_switch_back() {
+    let mut h = harness();
+    press(&mut h, Role::Button, "Save...");
+    untick(&mut h);
+    h.key(Key::Escape, Modifiers::NONE);
+    h.frame(vec![]);
+    assert!(!is_open(&h) && h.view.hide_private, "left in the box");
+
+    press(&mut h, Role::Button, "Save...");
+    untick(&mut h);
+    answers(Outcome::Cancelled);
     press(&mut h, Role::Button, "Save as...");
-    let all = asked();
-    assert!(all[0].1.contains(SECRET), "{}", all[0].1);
+    h.frame(vec![]);
+    assert!(!is_open(&h) && h.view.hide_private, "left in Windows' box");
+
+    press(&mut h, Role::Button, "Save...");
+    untick(&mut h);
+    answers(Outcome::Failed("the disk is full.".into()));
+    press(&mut h, Role::Button, "Save as...");
+    h.frame(vec![]);
+    assert!(
+        is_open(&h) && !h.view.hide_private,
+        "the choice stays for the next try"
+    );
+    h.key(Key::Escape, Modifiers::NONE);
+    h.frame(vec![]);
+    assert!(!is_open(&h) && h.view.hide_private, "left after a failure");
+    asked();
+}
+
+/// The thread that saves stopped on an error of its own: the box doesn't say that nothing was
+/// saved, which nobody knows.
+#[test]
+fn an_error_of_our_own_claims_nothing_about_the_file() {
+    let mut h = harness();
+    h.view.saving = Saving::asking(|_, _, _| channel().1);
+    press(&mut h, Role::Button, "Save...");
+    press(&mut h, Role::Button, "Save as...");
+    h.frame(vec![]);
+    assert!(is_open(&h));
+    assert!(find(&h, Role::Label, "Mister Cleaner had an error").is_some());
+    assert!(find(&h, Role::Label, "Nothing was saved").is_none());
+    assert!(h.view.flash.is_none());
 }
 
 /// The file has the values the page had when the box opened, not those a second later.
