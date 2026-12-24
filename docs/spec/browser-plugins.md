@@ -12,7 +12,8 @@ The strip, the frame, the table and the buttons are [Startup](startup.md)'s, but
 - **The tabs:** one for each browser found, 36 px high, as wide as its icon and name need: 14 px, the
   browser's own icon (16 px), 7 px, the name, 14 px. Tabs that don't fit go on another line, and
   the list starts lower. Their order is fixed: the well-known browsers
-  first, Internet Explorer last.
+  first, Internet Explorer last. Of two installations with one name, the Store app says so ("Firefox
+  (Store app)"), others get a number.
 - **The button beside the list:** 119 x 33 at x 879, y 103. Under it, from y 146, why nothing is
   switched here and what the button does.
 - **Internet Explorer's tab** has Enable, Disable and Delete instead, all off, with the reason.
@@ -27,7 +28,8 @@ The strip, the frame, the table and the buttons are [Startup](startup.md)'s, but
 
 - Which browsers there are comes from the definitions Custom Clean uses (`crates/cleaners`).
 - **Name** is in Windows' display language when the extension has it, else in its own.
-- **Added by** says who added it: you, a policy, a program, the browser, or a folder (a developer's).
+- **Added by** says who added it: you, a policy, a program, the browser, a folder (a developer's),
+  or Unknown when the browser's record doesn't say.
 - **Publisher** is what the extension says of itself, or the company its program file names. Nobody
   checked it.
 - **The icon** is the extension's own; when it names none that can be read, our drawing for a program.
@@ -35,9 +37,10 @@ The strip, the frame, the table and the buttons are [Startup](startup.md)'s, but
 - Hidden parts of a browser, themes, languages and dictionaries aren't listed.
 
 The files can be written by any program, so nothing in them is trusted. Only paths on this PC's drives
-are read, no link below a browser's folder is followed, each file has a size limit, and every text
+are read, no link below a browser's folder is followed but the one a whole `Profiles` or `User Data` was
+moved behind, each file has a size limit, and every text
 is made fit for one line. A file that is broken, locked, too large or not understood is named in the
-strip; the rest is listed all the same.
+strip, and so is a folder or registry key that can't be looked at; the rest is listed all the same.
 
 ## Why nothing is switched here
 
