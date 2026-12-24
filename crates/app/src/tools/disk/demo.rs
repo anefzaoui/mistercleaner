@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use mcl_disk::{Entry, Kinds, Progress, Source, What};
+use mcl_disk::{Entry, Kinds, LeftOut, Progress, Source, What};
 
 use super::{Drive, End};
 use crate::appicons::Stock;
@@ -131,7 +131,7 @@ impl Source for Files {
 }
 
 /// What a search of `root` finds, whatever it is.
-pub fn found(root: &Path, kinds: Kinds, left_out: Vec<PathBuf>, progress: &Progress) -> End {
+pub fn found(root: &Path, kinds: Kinds, left_out: Vec<LeftOut>, progress: &Progress) -> End {
     let files = Files(root.to_path_buf());
     super::through(&files, root.to_path_buf(), kinds, left_out, progress)
 }

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
-use mcl_disk::{Ask, Kinds, Outcome, Progress, Report, Source, walk};
+use mcl_disk::{Ask, Kinds, LeftOut, Outcome, Progress, Report, Source, walk};
 
 use crate::appicons::Stock;
 
@@ -162,7 +162,7 @@ impl Search {
 }
 
 /// Looks through `folder` of this PC, on the calling thread and a few more.
-pub fn search(folder: &Path, kinds: Kinds, left_out: Vec<PathBuf>, progress: &Progress) -> End {
+pub fn search(folder: &Path, kinds: Kinds, left_out: Vec<LeftOut>, progress: &Progress) -> End {
     #[cfg(windows)]
     match crate::win32::disk::place(folder) {
         Ok((root, below)) => through(&below, root, kinds, left_out, progress),
@@ -181,7 +181,7 @@ pub fn through(
     source: &dyn Source,
     root: PathBuf,
     kinds: Kinds,
-    left_out: Vec<PathBuf>,
+    left_out: Vec<LeftOut>,
     progress: &Progress,
 ) -> End {
     let ask = Ask {
