@@ -29,6 +29,9 @@ when Windows starts.
   "You lose". One that nothing can be done of isn't in the question.
 - This version leaves every database whole. The question and the result say once how many files stay for
   that ("24 files belong to databases and stay"); they are in no other number.
+- That a clean went to its end says nothing of what it did. The result goes by the numbers: what went,
+  what stayed, what was skipped, what was left half done and what nobody knows about. "Nothing was cleaned"
+  is said only when nothing was begun either.
 - Emptied folders are counted as folders, never as files. A folder that isn't empty stays itself; no
   file is said to stay for it.
 - Room for kept files comes back only when a whole clean is undone or deleted: until then the record
@@ -117,7 +120,7 @@ Tables start under them and are the shared one (`pages/table.rs`), rows 18 px hi
 | Looking | `checking` | the bar, the item, how many are done of all: files and registry entries together, as the engine counts them, so neither is named |
 | Cleaning | `cleaning` | the same |
 | Not done | `failed` | why, that nothing was changed, and "Try again" where that can help |
-| Result | `result`, `deleted`, `deleted-partly`, `delete-now-stopped`, `stopped`, `broke`, `background-result` | what went, what stayed, how many files weren't looked at any more, Undo and (with the switch) "Delete for good now", then the items with their icons from the list and the reasons behind their names |
+| Result | `result`, `deleted`, `deleted-partly`, `delete-now-stopped`, `stopped`, `broke`, `all-skipped`, `clean-unsettled`, `background-result` | what went, what stayed, how many files weren't looked at any more, Undo and (with the switch) "Delete for good now", then the items with their icons from the list and the reasons behind their names |
 | Files | `files`, `question-files` | each file, its size, what became of it, its folder |
 | Past cleans | `past`, `past-selected`, `past-registry` | date, files, size, registry entries and state of each. Undo and (with the switch) "Delete for good now" are always above the list, off until a clean that still keeps something is selected; then the line above says what deleting frees, or without it what is still kept |
 | The second question | `delete-kept`, with the switch | the number of files, and of cleans when there are several, the date and size of each clean, what it frees, that it can't be undone |
