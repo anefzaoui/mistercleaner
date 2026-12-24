@@ -69,3 +69,5 @@ LinkedInforWindows = "LinkedInforWindows"
 # A Windows licence channel: a Multiple Activation Key, as Windows' licensing names it
 # ("VOLUME_MAK", crates/sysinfo, the Operating System page).
 "MAK" = "MAK"
+# The Bengali script's four-letter code in Unicode (crates/language/src/fonts.rs).
+"Beng" = "Beng"
