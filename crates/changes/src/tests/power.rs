@@ -358,6 +358,29 @@ fn a_change_comes_back_though_the_disk_never_takes_it() {
     }
 }
 
+/// The undo of an open removal stops partway: the step stays open, neither "done" nor asked about, and
+/// the next undo completes what is there.
+#[test]
+fn an_open_step_whose_undo_fails_stays_open() {
+    let env = with_key();
+    env.fake
+        .put_value(&app().child("Tail"), "y", RegValue::sz("two"));
+    env.fake.registry_written();
+    let before = env.fake.snapshot();
+    let mut engine = env.open();
+    the_disk_says_no(&env);
+    run(&mut engine, vec![Change::DeleteKey { key: app() }]);
+    env.fake.fail_import_partway();
+    let undo = engine.undo_change(1, 1, UndoOptions::default());
+    assert!(matches!(undo, Err(UndoError::System(_))), "{undo:?}");
+    assert_eq!(status(&engine), Status::Undoing);
+    assert!(env.fake.key_exists(&app()), "a part is back");
+    engine
+        .undo_change(1, 1, UndoOptions::default())
+        .expect("undone");
+    assert_eq!(env.fake.snapshot(), before);
+}
+
 /// A half removed key that is on the disk as it is.
 fn half_removed(env: &Env) -> Engine<FakeSystem> {
     let mut engine = env.open();
