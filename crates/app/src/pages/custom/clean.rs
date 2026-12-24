@@ -1062,6 +1062,12 @@ impl Rows for ItemRows<'_> {
         }
     }
 
+    /// Nothing of it went, and why takes more room than four zeros.
+    fn whole_row(&self, id: usize) -> bool {
+        let i = &self.of.items[id];
+        !i.counts.held().any() && words::item(i) != i.label
+    }
+
     fn key(&self, id: usize, col: usize) -> SortKey {
         let i = &self.of.items[id];
         match col {

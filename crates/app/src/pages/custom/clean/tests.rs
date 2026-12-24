@@ -1273,7 +1273,9 @@ fn a_program_without_a_window_says_what_stays() {
         "{}",
         h.said()
     );
-    h.says("Microsoft Edge - Internet Cache (still running in the background: 812 files stayed");
+    h.says(
+        "Microsoft Edge - Internet Cache (still running in the background: 812 files stayed, 340 MB)",
+    );
     assert!(!flat(&h).contains("open:"), "{}", h.said());
 
     h = Harness::at(State::OnlyBackground);
@@ -1288,6 +1290,44 @@ fn a_program_without_a_window_says_what_stays() {
     // Closed meanwhile: now it can be asked about.
     h.click("Look again");
     assert!(h.st.clean.question.is_some());
+}
+
+/// A result's rows say why something stayed, to the last word, at each scale; the counts of a row of
+/// which something went stand beside it.
+#[test]
+fn a_results_reasons_are_whole() {
+    for scale in [1.0, 1.25, 1.5] {
+        for (state, want, count) in [
+            (
+                State::BackgroundResult,
+                "Microsoft Edge - Internet Cache (still running in the background: 812 files \
+                 stayed, 340 MB)",
+                None,
+            ),
+            (
+                State::Result,
+                "System - Temporary Files (9 stayed: 6 in use, 3 too recent)",
+                Some("391"),
+            ),
+            (
+                State::AllSkipped,
+                "Windows Explorer - Thumbnail Cache (10 stayed: 10 changed since)",
+                None,
+            ),
+        ] {
+            let mut h = Harness::at(state);
+            h.ctx.set_pixels_per_point(scale);
+            h.settle();
+            let row = h.drawn.iter().find(|s| s.text == want);
+            let row = row.unwrap_or_else(|| panic!("{scale}, {want}: {}", h.said()));
+            let beside = |s: &&text::Seen| s.pos.y == row.pos.y && s.pos.x > row.pos.x;
+            let beside: Vec<_> = h.drawn.iter().filter(beside).map(|s| &s.text).collect();
+            match count {
+                Some(n) => assert!(beside.iter().any(|s| *s == n), "{scale}: {beside:?}"),
+                None => assert!(beside.is_empty(), "{scale}, {want}: {beside:?}"),
+            }
+        }
+    }
 }
 
 /// An answer closes the box in the same pass: the keys are never on the page behind an open one.

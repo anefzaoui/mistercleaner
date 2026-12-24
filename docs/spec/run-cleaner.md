@@ -42,6 +42,7 @@ when Windows starts.
 - "Freed" is said only of files that are deleted. Kept files are "kept": no space is free yet.
 - What stayed adds up: the first line of a result has the files left for running programs and those
   its rows name, together.
+- A row of which nothing went says why over its whole width, without counts: they would be zeros.
 - Mister Cleaner never closes or touches a program. One with a window is called open, and the
   person is asked to close it. One without a window (Edge for a while after its last one closed) is
   "still running in the background", never open.
