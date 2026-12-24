@@ -2283,6 +2283,59 @@ fn points_of(rows: &[mcl_sysinfo::os::WmiRow]) -> Result<Vec<Point>, mcl_sysinfo
         .collect()
 }
 
+/// How long ago the newest restore point in the list was made; none when there is none, the list
+/// can't be read, or a clock was set back. Reads the list only.
+pub fn newest_restore_point_age() -> Option<std::time::Duration> {
+    let rows = super::wmi::query_whole(
+        r"ROOT\DEFAULT",
+        "SELECT CreationTime FROM SystemRestore",
+        &|| false,
+    );
+    newest_age(&rows.ok()?, std::time::SystemTime::now())
+}
+
+/// [`newest_restore_point_age`] of these rows. One without a time that can be read doesn't count.
+fn newest_age(
+    rows: &[mcl_sysinfo::os::WmiRow],
+    now: std::time::SystemTime,
+) -> Option<std::time::Duration> {
+    use mcl_sysinfo::os::Wmi;
+    let newest = rows
+        .iter()
+        .filter_map(|row| match row.get("CreationTime") {
+            Some(Wmi::Text(text)) => wmi_time(text),
+            _ => None,
+        })
+        .max()?;
+    now.duration_since(newest).ok()
+}
+
+/// A time as WMI writes it: `20261224033012.000000+060`, the last part the minutes that local time
+/// is ahead of UTC. To the second.
+fn wmi_time(text: &str) -> Option<std::time::SystemTime> {
+    let (time, rest) = text.split_at_checked(14)?;
+    if !time.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let part = |at: std::ops::Range<usize>| time[at].parse::<i64>().ok();
+    let (year, month, day) = (part(0..4)?, part(4..6)?, part(6..8)?);
+    let (hour, minute, second) = (part(8..10)?, part(10..12)?, part(12..14)?);
+    let ahead = rest.get(7..)?.parse::<i64>().ok()?;
+    if year < 1970 || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // The days since 1970: years counted from March, so that a leap day is a year's last.
+    let (y, m) = if month > 2 {
+        (year, month - 3)
+    } else {
+        (year - 1, month + 9)
+    };
+    let days = y * 365 + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + day - 1 - 719_468;
+    let seconds = ((days * 24 + hour) * 60 + minute - ahead) * 60 + second;
+    let since = std::time::Duration::from_secs(u64::try_from(seconds).ok()?);
+    std::time::SystemTime::UNIX_EPOCH.checked_add(since)
+}
+
 /// A Windows without System Restore (Server editions).
 fn no_system_restore() -> SysError {
     SysError::new(ErrorKind::Unsupported, "this Windows has no System Restore")
@@ -2318,7 +2371,7 @@ fn numbered_list_error(sequence: i64, e: mcl_sysinfo::os::WmiError) -> SysError 
     let error = SysError::new(
         ErrorKind::Other,
         format!(
-            "Windows numbered the restore point {sequence}, but System Restore's list can't say \
+            "{RESTORE_POINT_NUMBERED} {sequence}, but System Restore's list can't say \
              whether it was made: {why}"
         ),
     );
@@ -2799,11 +2852,7 @@ fn ask_helper(
     };
     let answer = cancel::await_answer(&lines, before, time, progress, || run.cancel(before));
     let Some(answer) = answer else {
-        return Err(SysError::new(
-            ErrorKind::Other,
-            "the restore point helper didn't answer in time",
-        )
-        .into());
+        return Err(SysError::new(ErrorKind::Other, RESTORE_POINT_NO_ANSWER).into());
     };
     Ok((answer?, run))
 }
@@ -3794,16 +3843,12 @@ fn asked_for(
             return Err(asked_error(status, "the restore point couldn't be made").into());
         }
         Helper::Begun { sequence, ended } if ended != 0 => {
-            let what = format!("the restore point couldn't be finished (its number: {sequence})");
+            let what = format!("{RESTORE_POINT_UNFINISHED} (its number: {sequence})");
             return Err(asked_error(ended, &what).into());
         }
         Helper::Begun { sequence, .. } => sequence,
         Helper::Asking | Helper::Listed(_) | Helper::Removed(_) | Helper::Left { .. } => {
-            return Err(SysError::new(
-                ErrorKind::Other,
-                "the restore point helper gave no answer it could be read by",
-            )
-            .into());
+            return Err(SysError::new(ErrorKind::Other, RESTORE_POINT_UNREADABLE).into());
         }
     };
     // Made: listed now, not before, with this description.
@@ -3958,6 +4003,31 @@ pub const RESTORE_POINT_NO_TURN: &str = "an earlier restore point may not be fin
 /// What a restore point Windows didn't make (its daily limit: it answered with the number of a
 /// point already listed) is reported with.
 pub const RESTORE_POINT_SKIPPED: &str = "restore point skipped: Windows allows one a day";
+
+/// Windows numbered the point, and its list couldn't be read then; the number follows.
+const RESTORE_POINT_NUMBERED: &str = "Windows numbered the restore point";
+
+/// The helper, which may have asked Windows, said nothing in time.
+pub const RESTORE_POINT_NO_ANSWER: &str = "the restore point helper didn't answer in time";
+
+/// The helper, which may have asked Windows, ended without an answer.
+const RESTORE_POINT_UNREADABLE: &str =
+    "the restore point helper gave no answer it could be read by";
+
+/// Windows began the point and said that it couldn't finish it. It may be there all the same.
+const RESTORE_POINT_UNFINISHED: &str = "the restore point couldn't be finished";
+
+/// Whether `error`, from asking for a restore point, leaves it open whether Windows made one.
+pub fn restore_point_may_exist(error: &SysError) -> bool {
+    [
+        RESTORE_POINT_NUMBERED,
+        RESTORE_POINT_NO_ANSWER,
+        RESTORE_POINT_UNREADABLE,
+        RESTORE_POINT_UNFINISHED,
+    ]
+    .iter()
+    .any(|start| error.detail.starts_with(start))
+}
 
 /// What a restore point Windows numbered but didn't list in time is reported with, its number
 /// after it (Windows 7 has no daily limit; a slow disk may take minutes).

@@ -8,6 +8,7 @@ use crate::fake::Op;
 use crate::journal::{End, RestorePointRecord};
 use crate::{
     BatchReport, CancelledPoint, ErrorKind, Outcome, RegValue, RunProgress, RunStage, SysError,
+    WITHOUT_POINT,
 };
 
 fn task() -> Change {
@@ -284,4 +285,58 @@ fn files_can_be_looked_at_while_an_engine_on_another_thread_moves_them() {
     let report = work.join().expect("the thread ends");
     assert_eq!(report.done.len(), files.len(), "{report:?}");
     assert!(files.iter().all(|f| env.fake.file(f).is_none()));
+}
+
+/// The person went on without a restore point: Windows isn't asked for one, nobody is asked anything,
+/// the change is made, and the journal says why there is none.
+#[test]
+fn a_batch_without_a_restore_point_asks_windows_for_none() {
+    let env = Env::new();
+    env.fake.put_task(r"\T", true);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", vec![task()]);
+    let run = |engine: &mut Engine<FakeSystem>, progress: &RunProgress| {
+        engine
+            .run_with_progress(
+                &preview,
+                &mut |e: &SysError| -> bool { panic!("asked about {e}") },
+                progress,
+            )
+            .expect("runs")
+    };
+    // The point took too long: that batch is cancelled, and the same preview run anew.
+    let slow = RunProgress::new();
+    assert!(slow.cancel());
+    assert_eq!(run(&mut engine, &slow).outcome, Outcome::Cancelled);
+    assert_eq!(env.fake.task(r"\T"), Some(true));
+    let before = env.fake.restore_points().len();
+
+    let report = run(&mut engine, &RunProgress::without_restore_point());
+    assert_eq!(report.outcome, Outcome::Complete);
+    assert_eq!(env.fake.task(r"\T"), Some(false));
+    assert_eq!(env.fake.restore_points().len(), before);
+    let said = Some(RestorePointRecord::Failed {
+        error: WITHOUT_POINT.to_owned(),
+        continued: true,
+    });
+    assert_eq!(report.restore_point, said);
+    drop(engine);
+    let batch = report.batch.unwrap();
+    assert_eq!(env.open().batch(batch).unwrap().restore_point, said);
+}
+
+/// It can still be cancelled before its changes start.
+#[test]
+fn a_batch_without_a_restore_point_can_be_cancelled() {
+    let env = Env::new();
+    env.fake.put_task(r"\T", true);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", vec![task()]);
+    let progress = RunProgress::without_restore_point();
+    assert!(progress.cancel());
+    let report = engine
+        .run_with_progress(&preview, &mut |_: &SysError| -> bool { true }, &progress)
+        .expect("runs");
+    assert_eq!(report.outcome, Outcome::Cancelled);
+    assert_eq!(env.fake.task(r"\T"), Some(true));
 }

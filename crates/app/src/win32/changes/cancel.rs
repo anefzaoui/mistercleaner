@@ -90,7 +90,7 @@ pub(super) fn await_answer(
             Some(None) => {
                 return Some(Err(SysError::new(
                     ErrorKind::Other,
-                    "the restore point helper gave no answer it could be read by",
+                    super::RESTORE_POINT_UNREADABLE,
                 )
                 .into()));
             }

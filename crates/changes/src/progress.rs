@@ -34,9 +34,14 @@ pub struct RunProgress {
     /// comes before the changes start or is refused, never lost in between.
     state: AtomicU8,
     stop: AtomicBool,
+    /// The person said to go on without a restore point: none is asked for.
+    without_point: bool,
 }
 
 const CANCELLED: u8 = 0x80;
+
+/// Why a batch of [`RunProgress::without_restore_point`] has none, in its report and the journal.
+pub const WITHOUT_POINT: &str = "the person went on without a restore point";
 
 /// How often a wait looks whether it was cancelled.
 const LOOK: Duration = Duration::from_millis(50);
@@ -55,6 +60,21 @@ impl RunStage {
 impl RunProgress {
     pub fn new() -> Arc<RunProgress> {
         Arc::new(RunProgress::default())
+    }
+
+    /// Of a batch the person wants without a restore point, after one was refused or took too long.
+    /// Windows isn't asked for one, and neither is the caller's [`Ask`](crate::Ask): the report and the
+    /// journal say [`WITHOUT_POINT`]. A batch that waits for its point is cancelled first, then run
+    /// anew with this.
+    pub fn without_restore_point() -> Arc<RunProgress> {
+        Arc::new(RunProgress {
+            without_point: true,
+            ..RunProgress::default()
+        })
+    }
+
+    pub(crate) fn wants_no_point(&self) -> bool {
+        self.without_point
     }
 
     pub fn stage(&self) -> RunStage {

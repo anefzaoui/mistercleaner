@@ -16,7 +16,7 @@ use crate::model::{
     BatchKind, Change, Exclusions, PackageInfo, PathInfo, Pos, RegKey, RegRoot, RegTree, State,
     TargetIndex, Undo, path_text, size,
 };
-use crate::progress::{CancelledPoint, NoRestorePoint, RunProgress};
+use crate::progress::{CancelledPoint, NoRestorePoint, RunProgress, WITHOUT_POINT};
 use crate::protect::{self, Protected};
 use crate::system::{
     EntryKind, ErrorKind, FileId, HELD_SECURITY, OnDisk, SysError, SysResult, System, Taken,
@@ -1894,7 +1894,31 @@ impl<S: System> Engine<S> {
         ask: &mut dyn Ask,
         progress: &RunProgress,
     ) -> Result<RestorePointRecord, EngineError> {
-        let rp = match self
+        let rp = if progress.wants_no_point() {
+            RestorePointRecord::Failed {
+                error: WITHOUT_POINT.to_owned(),
+                continued: true,
+            }
+        } else {
+            self.ask_for_a_point(batch, title, ask, progress)
+        };
+        let time = self.now();
+        self.append(Record::RestorePoint {
+            batch,
+            time,
+            result: rp.clone(),
+        })?;
+        Ok(rp)
+    }
+
+    fn ask_for_a_point(
+        &mut self,
+        batch: u64,
+        title: &str,
+        ask: &mut dyn Ask,
+        progress: &RunProgress,
+    ) -> RestorePointRecord {
+        match self
             .sys
             .create_restore_point(&format!("Mister Cleaner: {}", title), progress)
         {
@@ -1926,14 +1950,7 @@ impl<S: System> Engine<S> {
                     continued,
                 }
             }
-        };
-        let time = self.now();
-        self.append(Record::RestorePoint {
-            batch,
-            time,
-            result: rp.clone(),
-        })?;
-        Ok(rp)
+        }
     }
 
     /// Deletes for good, from the holding area, the files among these changes just made.
