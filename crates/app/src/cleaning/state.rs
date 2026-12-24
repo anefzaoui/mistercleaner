@@ -6,8 +6,10 @@ use std::sync::Arc;
 
 use mcl_cleaners::{Item, NotProtected};
 
+use crate::appicons::Known;
+
 use super::account::Account;
-use super::catalog::{self, Row};
+use super::catalog::{self, Kind, Row};
 use super::task::{Analyzing, Detecting, Polled, Report, Selected};
 use super::ticks::Ticks;
 
@@ -30,6 +32,20 @@ pub enum Run {
     /// It didn't run: Mister Cleaner's own folders can't be made sure of. The page says which and
     /// why, as only the person can put it right.
     Refused(NotProtected),
+}
+
+/// An item Health Check may look at ([`Custom::safe`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SafeItem {
+    pub group: String,
+    pub label: String,
+    /// What a browser keeps; else a leftover of Windows or a program.
+    pub browser: bool,
+    /// Still ticked on Custom Clean, or never touched.
+    pub ticked: bool,
+    /// Its own icon, or its group's program's.
+    pub icon: Known,
+    pub defs: Vec<String>,
 }
 
 /// Calls for the window to be drawn again (a thread's work is ready).
@@ -169,15 +185,55 @@ impl Custom {
     }
 
     fn start(&mut self, wake: &Wake) {
+        self.run = Run::Running(self.analyze_only(self.selected(), wake));
+    }
+
+    /// Analyze of `selected` alone, whatever is ticked and beside the page's own (Health Check's).
+    /// Like every Analyze, it only looks.
+    pub fn analyze_only(&mut self, selected: Vec<Selected>, wake: &Wake) -> Analyzing {
         let account = self.account();
         let wake = wake.clone();
-        let defs = self.defs;
-        self.run = Run::Running(Analyzing::start(
-            self.selected(),
-            Box::new(defs),
-            account,
-            move || wake(),
-        ));
+        Analyzing::start(selected, Box::new(self.defs), account, move || wake())
+    }
+
+    /// The items Health Check may look at (#29), of both tabs: sorted as safe, ticked as they
+    /// start, and doing their job today. One that loses something, or that nobody has read, is
+    /// never among them, also when the person ticked it. The Applications tab's are there once
+    /// its applications are found.
+    pub fn safe(&self) -> Vec<SafeItem> {
+        let mut safe = Vec::new();
+        for tab in [Tab::Windows, Tab::Applications] {
+            let (rows, on) = self.rows(tab);
+            let mut program: Option<&Known> = None;
+            for (row, on) in rows.iter().zip(on) {
+                match row {
+                    Row::Group { icon, .. } => program = icon.as_ref(),
+                    Row::Item {
+                        group,
+                        label,
+                        default_on: true,
+                        loses: None,
+                        unread: false,
+                        defs,
+                        icon,
+                        ..
+                    } if !defs.is_empty() => safe.push(SafeItem {
+                        group: group.clone(),
+                        label: label.clone(),
+                        browser: catalog::kind_of(group) == Kind::Browser,
+                        ticked: *on,
+                        icon: icon.as_ref().or(program).cloned().unwrap_or_else(|| Known {
+                            name: label.clone(),
+                            kind: super::icons::kind_of(group, label),
+                            ..Known::default()
+                        }),
+                        defs: defs.clone(),
+                    }),
+                    Row::Item { .. } => {}
+                }
+            }
+        }
+        safe
     }
 
     /// The ticked rows of both tabs, Windows first.
@@ -253,6 +309,13 @@ impl Custom {
     }
 }
 
+/// Custom Clean of a made-up PC under `root`, and a wait until it is through, for other pages'
+/// tests.
+#[cfg(test)]
+pub(crate) mod made_up {
+    pub(crate) use super::tests::{read_page as page, settle};
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,6 +338,18 @@ mod tests {
         })
     }
 
+    /// The same, as if somebody had read what each entry deletes.
+    fn read() -> &'static [Item] {
+        static DEFS: OnceLock<Vec<Item>> = OnceLock::new();
+        DEFS.get_or_init(|| {
+            let mut defs = fixture().to_vec();
+            for d in &mut defs {
+                d.unread = false;
+            }
+            defs
+        })
+    }
+
     fn custom(root: &Path) -> Custom {
         let root = mcl_cleaners::real_path(root).unwrap();
         let account = Account {
@@ -290,7 +365,7 @@ mod tests {
         Custom::new(fixture, Some(Arc::new(account)))
     }
 
-    fn settle(c: &mut Custom, wake: &Wake) {
+    pub(crate) fn settle(c: &mut Custom, wake: &Wake) {
         let until = Instant::now() + Duration::from_secs(30);
         while c.tick(wake) {
             assert!(Instant::now() < until, "still busy");
@@ -334,20 +409,64 @@ mod tests {
         assert_eq!(on, [false, true]);
     }
 
+    /// Health Check's items: safe ones only, also when the person ticked others; one they unticked
+    /// is still named, as unticked.
+    #[test]
+    fn health_check_gets_the_safe_items_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        for app in ["Delta", "Epsilon"] {
+            std::fs::create_dir_all(tmp.path().join("Program Files").join(app)).unwrap();
+        }
+        let mut c = custom_with(tmp.path(), read);
+        let w = wake();
+        c.find_apps(&w);
+        settle(&mut c, &w);
+        for tab in [Tab::Windows, Tab::Applications] {
+            let all: Vec<usize> = (0..c.rows(tab).0.len()).collect();
+            c.set(tab, &all, true);
+        }
+        let safe = c.safe();
+        assert!(safe.iter().all(|i| i.ticked && !i.defs.is_empty()));
+        let named = |i: &SafeItem| format!("{} - {}", i.group, i.label);
+        let names: Vec<String> = safe.iter().map(named).collect();
+        for want in ["Microsoft Edge - Internet Cache", "Utilities - Delta Logs"] {
+            assert!(names.iter().any(|n| n == want), "{want} in {names:?}");
+        }
+        for (tab, item) in [
+            (Tab::Windows, "Cookies"),
+            (Tab::Windows, "Empty Recycle Bin"),
+            (Tab::Applications, "Epsilon"),
+        ] {
+            let listed = c.rows(tab).0.iter();
+            let mut listed =
+                listed.filter(|r| matches!(r, Row::Item { label, .. } if label == item));
+            assert!(listed.next().is_some(), "{item} is on the page");
+            assert!(!names.iter().any(|n| n.ends_with(item)), "{item}");
+        }
+        let edge = safe.iter().find(|i| i.group == "Microsoft Edge").unwrap();
+        assert!(edge.browser);
+        assert!(
+            !safe
+                .iter()
+                .find(|i| i.label == "Delta Logs")
+                .unwrap()
+                .browser
+        );
+
+        let cache = c.rows(Tab::Windows).0.iter();
+        let mut cache = cache.enumerate().filter_map(|(i, r)| {
+            matches!(r, Row::Item { label, .. } if label == "Internet Cache").then_some(i)
+        });
+        let cache = cache.next().unwrap();
+        c.set(Tab::Windows, &[cache], false);
+        let unticked: Vec<String> = c.safe().iter().filter(|i| !i.ticked).map(named).collect();
+        assert_eq!(unticked, ["Microsoft Edge - Internet Cache"]);
+    }
+
     /// The applications are found after the saved ticks are read: they get theirs then. An entry
     /// that isn't on this PC, or that nobody has read, is ticked by no saved word (#19).
     #[test]
     fn saved_ticks_reach_the_applications_once_they_are_found() {
-        fn read() -> &'static [Item] {
-            static DEFS: OnceLock<Vec<Item>> = OnceLock::new();
-            DEFS.get_or_init(|| {
-                let mut defs = fixture().to_vec();
-                for d in &mut defs {
-                    d.unread = false;
-                }
-                defs
-            })
-        }
         let tmp = tempfile::tempdir().unwrap();
         for app in ["Delta", "Epsilon"] {
             std::fs::create_dir_all(tmp.path().join("Program Files").join(app)).unwrap();
@@ -508,6 +627,11 @@ mod tests {
         assert!(matches!(c.run, Run::Idle));
         settle(&mut c, &w);
         assert!(matches!(c.run, Run::Idle));
+    }
+
+    /// The page of a PC under `root` whose entries somebody has read.
+    pub(crate) fn read_page(root: &Path) -> Custom {
+        custom_with(root, read)
     }
 
     /// A page with its own definitions (a test's, which may panic on purpose).
