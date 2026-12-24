@@ -1,0 +1,536 @@
+//! Removing apps from the page, run headless: the boxes, the question, the result.
+
+use std::sync::Mutex;
+
+use mcl_changes::{Back, PackageInfo};
+use mcl_debloat::apps::{Additions, Linux, Place, Signed};
+
+use super::super::work::{
+    Asked, At, Closed, Failure, Fate, NotBack, Past, PastState, Remover, Stay, family,
+};
+use super::*;
+
+/// What the page asked for, by the apps' names.
+#[derive(Default)]
+struct Log {
+    asked: Vec<Vec<String>>,
+    removed: Vec<Vec<String>>,
+    returned: Vec<At>,
+    past: Vec<Past>,
+}
+
+type Shared = Arc<Mutex<Log>>;
+
+struct By(Shared);
+
+fn names_of<'a>(apps: impl Iterator<Item = &'a App>) -> Vec<String> {
+    apps.map(|a| a.name().to_owned()).collect()
+}
+
+impl Remover for By {
+    fn look(&mut self) -> Result<Vec<Past>, Failure> {
+        Ok(self.0.lock().unwrap().past.clone())
+    }
+
+    fn ask(&mut self, apps: &[App]) -> Result<Vec<Asked>, Failure> {
+        self.0.lock().unwrap().asked.push(names_of(apps.iter()));
+        let goes = |a: &App| match a.name() {
+            "Lamp" => Ok(Back::Nowhere),
+            "Weather" => Err(Stay::Updated),
+            _ => Ok(Back::Store),
+        };
+        Ok(apps.iter().map(|a| Asked::made_up(a, goes(a))).collect())
+    }
+
+    fn remove(&mut self, agreed: &[Asked]) -> Result<Vec<Fate>, Failure> {
+        let mut log = self.0.lock().unwrap();
+        log.removed.push(names_of(agreed.iter().map(|a| &a.app)));
+        let mut fates = Vec::new();
+        for (a, seq) in agreed.iter().zip(1..) {
+            if a.app.name() == "Paint" {
+                fates.push(Fate::Stays(Stay::InUse));
+                continue;
+            }
+            log.past.push(past((7, seq), &a.app, PastState::Removed));
+            fates.push(Fate::Removed((7, seq)));
+        }
+        Ok(fates)
+    }
+
+    fn put_back(&mut self, at: At) -> Result<(), NotBack> {
+        self.0.lock().unwrap().returned.push(at);
+        Err(NotBack::Failed)
+    }
+}
+
+fn past(at: At, app: &App, state: PastState) -> Past {
+    Past {
+        at,
+        time: 1_796_122_800_000,
+        full_name: app.package.full_name.clone(),
+        info: PackageInfo {
+            name: app.name().into(),
+            publisher: String::new(),
+            version: app.version(),
+            family: Some(family(app)),
+            back: Back::Store,
+            needed: false,
+            work: None,
+        },
+        state,
+    }
+}
+
+fn package(name: &str, shown: &str) -> Package {
+    Package {
+        name: name.into(),
+        full_name: format!("{name}_1"),
+        publisher_id: "8wekyb3d8bbwe".into(),
+        signed: Signed::Other,
+        from_store: shown != "Lamp" && shown != "Kite",
+        additions: Additions::None,
+        linux: Linux::No,
+        place: Place::Elsewhere,
+        ..app(shown, "Works")
+    }
+}
+
+fn packages() -> Vec<Package> {
+    vec![
+        package("Microsoft.WindowsCalculator", "Calculator"),
+        package("Microsoft.MicrosoftEdge.Stable", "Edge"),
+        package("Microsoft.MicrosoftStickyNotes", "Notes"),
+        package("Microsoft.Paint", "Paint"),
+        package("Microsoft.BingWeather", "Weather"),
+        package("MadeUp.Kite", "Kite"),
+        package("MadeUp.Lamp", "Lamp"),
+        package("Microsoft.WindowsStore", "Store"),
+    ]
+}
+
+fn whole() -> Result<Found, NoList> {
+    Ok(packages().into())
+}
+
+static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn page(closed: Option<Closed>, list: read::ReadList) -> (Page, Shared) {
+    page_after(closed, list, Vec::new())
+}
+
+/// The page with these removals in the journal.
+fn page_after(closed: Option<Closed>, list: read::ReadList, past: Vec<Past>) -> (Page, Shared) {
+    let log = Shared::default();
+    log.lock().unwrap().past = past;
+    let mut p = Page::of(list);
+    let by = log.clone();
+    p.st.removing = Some(Removing::new(Way {
+        closed,
+        make: Arc::new(move || Ok(Box::new(By(by.clone())))),
+        open: |page| OPENED.lock().unwrap().push(page.to_owned()),
+    }));
+    p.until("measured", |p| p.st.facts.sizes_changed() >= 8);
+    p.frame(vec![]);
+    p.frame(vec![]);
+    (p, log)
+}
+
+impl Page {
+    /// The box left of the app `name`.
+    fn tick(&mut self, name: &str) {
+        let at = self.at(name);
+        let left = self.at("Name").x - 25.0;
+        self.click(pos2(left, at.y));
+        self.frame(vec![]);
+    }
+
+    fn ticked(&self) -> Vec<String> {
+        let ticked = self.st.removing.as_ref().unwrap().ticked();
+        let rows = self.st.view.rows.iter();
+        let rows = rows.filter(|r| ticked.contains(&r.app.package.full_name));
+        rows.map(|r| r.app.name().to_owned()).collect()
+    }
+
+    fn node(&self, name: &str) -> &Node {
+        let found = self.nodes.iter().find(|n| n.name == name);
+        found.unwrap_or_else(|| panic!("no {name}: {:?}", self.said))
+    }
+
+    /// Clicks a button or box by its name for screen readers.
+    fn press(&mut self, name: &str) {
+        let at = self.node(name).place.center();
+        self.click(at);
+        self.frame(vec![]);
+    }
+
+    fn ask(&mut self, names: &[&str]) {
+        for n in names {
+            self.tick(n);
+        }
+        self.press(words::REMOVE);
+        self.until("asked", |p| p.said.iter().any(|s| s == "Cancel"));
+    }
+
+    fn says(&self, words: &str) -> bool {
+        self.said.iter().any(|s| s.contains(words))
+    }
+
+    fn key(&mut self, key: Key) {
+        self.frame(vec![Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        self.frame(vec![]);
+    }
+}
+
+#[test]
+fn a_closed_page_has_no_box_and_a_button_that_does_nothing() {
+    for why in [Closed::NotYet, Closed::NotHere, Closed::Raised] {
+        let (mut p, log) = page(Some(why), whole);
+        assert!(p.nodes.iter().all(|n| n.toggled.is_none()), "{why:?}");
+        assert!(!p.node(words::REMOVE).on, "{why:?}");
+        assert!(p.says(words::closed(why)), "{why:?}");
+        p.tick("Calculator");
+        p.press(words::REMOVE);
+        assert!(p.ticked().is_empty());
+        assert!(log.lock().unwrap().asked.is_empty());
+    }
+}
+
+/// Without a way of its own the page of a test is closed, whatever machine it runs on.
+#[test]
+fn a_test_never_reaches_this_pc() {
+    let mut p = Page::of(whole);
+    p.until("measured", |p| p.st.facts.sizes_changed() == 8);
+    p.frame(vec![]);
+    assert!(!p.node(words::REMOVE).on);
+}
+
+#[test]
+fn another_accounts_apps_cant_be_ticked() {
+    let (mut p, _) = page(None, || {
+        Ok(Found {
+            packages: packages(),
+            unread: 0,
+            account: Some(("Office Admin".into(), "Sam".into())),
+        })
+    });
+    p.tick("Calculator");
+    assert!(p.ticked().is_empty() && !p.node(words::REMOVE).on);
+    assert!(p.says("the apps of Office Admin, not of Sam"));
+}
+
+#[test]
+fn edge_and_what_windows_needs_have_no_box_and_say_why() {
+    let (mut p, _) = page(None, whole);
+    for name in ["Edge", "Store"] {
+        p.tick(name);
+        let row = p
+            .nodes
+            .iter()
+            .find(|n| n.name.starts_with(&format!("{name}, ")));
+        let row = row.expect("a row");
+        assert_eq!(row.toggled, None, "{name}");
+        assert!(row.name.contains("Can't be removed here."), "{}", row.name);
+    }
+    assert!(p.ticked().is_empty());
+    p.tick("Calculator");
+    assert_eq!(p.ticked(), ["Calculator"]);
+    let row = p.nodes.iter().find(|n| n.name.starts_with("Calculator, "));
+    assert_eq!(row.unwrap().toggled, Some(true));
+    assert!(p.says("Ticked: 1 app"));
+    p.tick("Calculator");
+    assert!(p.ticked().is_empty());
+}
+
+#[test]
+fn ticking_is_apart_from_selecting() {
+    let (mut p, _) = page(None, whole);
+    p.click(p.at("Paint"));
+    p.tick("Calculator");
+    assert_eq!(p.ticked(), ["Calculator"]);
+    let paint = p.st.view.rows.iter().find(|r| r.app.name() == "Paint");
+    let selected = &p.st.table.list.sel;
+    assert!(selected.contains(paint.unwrap().id), "still selected");
+}
+
+/// Many at once: only those the Store may have again.
+#[test]
+fn an_app_not_from_the_store_is_ticked_only_by_itself() {
+    let (mut p, _) = page(None, whole);
+    p.click(p.at("Calculator"));
+    p.frame(vec![
+        Event::ModifiersChanged(Modifiers::COMMAND),
+        Event::Key {
+            key: Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        },
+    ]);
+    p.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+    p.key(Key::Space);
+    assert_eq!(p.ticked(), ["Calculator", "Notes", "Paint", "Weather"]);
+    assert!(p.says("2 apps weren't ticked"));
+    p.key(Key::Space);
+    assert!(p.ticked().is_empty(), "a second time unticks them");
+    p.click(p.at("Lamp"));
+    p.key(Key::Space);
+    assert_eq!(p.ticked(), ["Lamp"]);
+}
+
+#[test]
+fn a_tick_the_search_hides_is_counted_and_said() {
+    let (mut p, _) = page(None, whole);
+    p.tick("Calculator");
+    p.tick("Paint");
+    p.st.search = "paint".into();
+    p.frame(vec![]);
+    p.frame(vec![]);
+    assert!(
+        p.says("Ticked: 2 apps. The search hides 1 of them."),
+        "{:?}",
+        p.said
+    );
+}
+
+/// The list keeps its columns, and so what it is sorted by, while the search finds nothing.
+#[test]
+fn a_search_without_a_match_keeps_the_order() {
+    let (mut p, _) = page(None, whole);
+    let windows = ["Calculator", "Notes", "Paint"];
+    p.click(p.at("Name"));
+    p.click(p.at("Name"));
+    p.frame(vec![]);
+    let order = p.order(&windows);
+    assert_eq!(order, ["Paint", "Notes", "Calculator"]);
+    let left = p.at("Name").x;
+    p.st.search = "nothing like it".into();
+    p.frame(vec![]);
+    p.frame(vec![]);
+    assert!(p.shows("No app matches the search."));
+    assert_eq!(p.at("Name").x, left);
+    p.st.search.clear();
+    p.frame(vec![]);
+    p.frame(vec![]);
+    assert_eq!(p.order(&windows), order);
+}
+
+#[test]
+fn the_question_names_each_app_what_is_lost_and_the_way_back() {
+    let (mut p, log) = page(None, whole);
+    p.ask(&["Calculator", "Notes", "Lamp", "Weather"]);
+    assert_eq!(
+        log.lock().unwrap().asked,
+        [["Calculator", "Notes", "Lamp", "Weather"]]
+    );
+    assert!(log.lock().unwrap().removed.is_empty());
+    let at = |words: &str| {
+        let found = p.said.iter().position(|s| s.contains(words));
+        found.unwrap_or_else(|| panic!("{words}: {:?}", p.said))
+    };
+    let paragraph = |start: &str| {
+        let mut all = p.nodes.iter().filter(|n| !n.name.contains('\n'));
+        let one = all.find(|n| n.name.starts_with(start) && n.name.contains(". "));
+        one.unwrap_or_else(|| panic!("no {start}")).place.min.y
+    };
+    // The loss comes first, above the apps.
+    assert!(paragraph("What these apps keep") < paragraph("Notes, 0.0.0.0"));
+    at("You may lose your notes");
+    at("As far as is known, only its settings are lost.");
+    at("It isn't known what this app keeps.");
+    at("other accounts of this PC keep them");
+    at("if the Store still offers it");
+    at("knows no way to get it back");
+    at("It was updated meanwhile, so it stays.");
+}
+
+/// The safe answer is there beforehand: what can't be made good stays until its own box is ticked.
+#[test]
+fn a_loss_that_cant_be_made_good_needs_its_own_yes() {
+    let (mut p, log) = page(None, whole);
+    p.ask(&["Calculator", "Notes", "Lamp", "Weather"]);
+    let notes = "Remove it, although your notes may be lost";
+    let lamp = "Remove it, although it can't be put back, and it isn't known what is lost with it";
+    assert_eq!(p.node(notes).toggled, Some(false));
+    assert_eq!(p.node(lamp).toggled, Some(false));
+    p.press(notes);
+    assert_eq!(p.node(notes).toggled, Some(true));
+    p.press("Remove 2 apps");
+    p.until("removed", |p| p.says("Back to the apps"));
+    assert_eq!(log.lock().unwrap().removed, [["Calculator", "Notes"]]);
+}
+
+#[test]
+fn a_question_with_nothing_agreed_removes_nothing() {
+    let (mut p, log) = page(None, whole);
+    p.ask(&["Lamp"]);
+    assert!(!p.node("Remove").on);
+    p.press("Remove");
+    p.press("Cancel");
+    p.frame(vec![]);
+    assert!(!p.says("Cancel"));
+    assert_eq!(p.ticked(), ["Lamp"], "it stays ticked");
+    assert!(log.lock().unwrap().removed.is_empty());
+}
+
+#[test]
+fn enter_and_escape_never_remove() {
+    let (mut p, log) = page(None, whole);
+    p.ask(&["Calculator"]);
+    p.key(Key::Enter);
+    assert!(p.says("Cancel"), "still asked");
+    p.key(Key::Escape);
+    assert!(!p.says("Cancel"));
+    assert!(log.lock().unwrap().removed.is_empty());
+}
+
+#[test]
+fn the_result_says_what_became_of_each_app_and_reads_the_list_again() {
+    static READS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    use std::sync::atomic::Ordering::SeqCst;
+    let (mut p, log) = page(None, || {
+        let mut all = packages();
+        if READS.fetch_add(1, SeqCst) > 0 {
+            all.retain(|p| p.name != "Microsoft.WindowsCalculator");
+        }
+        Ok(all.into())
+    });
+    p.ask(&["Calculator", "Paint"]);
+    p.press("Remove 2 apps");
+    p.until("removed", |p| p.says("Back to the apps"));
+    p.until("read again", |_| READS.load(SeqCst) == 2);
+    assert!(
+        p.says("Just now: 1 removed, 1 not removed."),
+        "{:?}",
+        p.said
+    );
+    assert!(p.shows("Stays: it is open"));
+    assert_eq!(p.order(&["Calculator", "Paint"]), ["Calculator", "Paint"]);
+
+    // One that is gone can be tried again; one that stayed has nothing to put back.
+    p.click(p.at("Paint"));
+    p.frame(vec![]);
+    assert!(!p.node("Put back").on && !p.node("Open in the Store").on);
+    p.click(p.at("Calculator"));
+    p.frame(vec![]);
+    p.press("Open in the Store");
+    let page = "ms-windows-store://pdp/?PFN=Microsoft.WindowsCalculator_8wekyb3d8bbwe";
+    assert!(OPENED.lock().unwrap().iter().any(|s| s == page));
+    p.press("Put back");
+    p.until("tried", |p| p.says("Calculator couldn't be put back"));
+    assert_eq!(log.lock().unwrap().returned, [(7, 1)]);
+
+    p.press("Back to the apps");
+    p.until("listed", |p| p.shows("Paint"));
+    assert!(!p.shows("Calculator"));
+    assert_eq!(p.ticked(), ["Paint"], "what stayed is still ticked");
+}
+
+#[test]
+fn an_app_that_is_there_again_is_said_so_and_a_strange_name_opens_nothing() {
+    use super::super::removed::{FIRST, List, What};
+    let apps = Apps::new(packages());
+    let app = &apps.apps[0];
+    let mut old = past((1, 1), app, PastState::Removed);
+    let list = |old: &Past, there: bool| {
+        List::new(
+            &[],
+            std::slice::from_ref(old),
+            &|_| there,
+            &|_| String::new(),
+            &|_| Known::default(),
+        )
+    };
+    let again = list(&old, true);
+    let again = again.entry(FIRST).unwrap();
+    assert_eq!(again.what, What::Again);
+    assert!(!again.can_return() && again.store_page().is_none());
+    let gone = list(&old, false);
+    assert!(gone.entry(FIRST).unwrap().can_return());
+    assert!(gone.entry(FIRST).unwrap().store_page().is_some());
+    old.info.family = Some("App&x=1 https://example.com/".into());
+    assert_eq!(list(&old, false).entry(FIRST).unwrap().store_page(), None);
+}
+
+/// Only an app's last removal can be taken back, and only what the Store may have is said of it.
+#[test]
+fn an_older_removal_of_the_same_app_offers_nothing() {
+    use super::super::removed::{FIRST, Just, List};
+    let apps = Apps::new(packages());
+    let app = &apps.apps[0];
+    let all = [
+        past((9, 1), app, PastState::Removed),
+        past((2, 1), app, PastState::Removed),
+    ];
+    let none = |_: &Past| Known::default();
+    let list = List::new(&[], &all, &|_| false, &|_| String::new(), &none);
+    let (newer, older) = (list.entry(FIRST).unwrap(), list.entry(FIRST + 1).unwrap());
+    assert!(newer.can_return() && !older.can_return());
+    assert!(older.sentence().contains("removed again later"));
+
+    for (back, store) in [(Back::Store, true), (Back::Nowhere, false)] {
+        let just = Just {
+            full_name: String::new(),
+            name: "Lamp".into(),
+            version: String::new(),
+            icon: Known::default(),
+            back: Some(back),
+            family: "MadeUp.Lamp_abc".into(),
+            fate: Fate::Unwritten,
+            time: 0,
+        };
+        let list = List::new(&[just], &[], &|_| false, &|_| String::new(), &none);
+        let said = list.entry(FIRST).unwrap().sentence();
+        assert_eq!(said.contains("Store"), store, "{said}");
+    }
+}
+
+/// "Not known yet" is looked at again each time the results are opened, and the list of apps too.
+#[test]
+fn the_results_are_read_anew_when_they_are_opened() {
+    static READS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    use std::sync::atomic::Ordering::SeqCst;
+    let apps = Apps::new(packages());
+    let mut old = past((1, 1), &apps.apps[0], PastState::NotKnown);
+    old.info.family = Some("MadeUp.Gone_abc".into());
+    let list: read::ReadList = || {
+        READS.fetch_add(1, SeqCst);
+        whole()
+    };
+    let (mut p, log) = page_after(None, list, vec![old.clone()]);
+    p.until("looked", |p| {
+        p.nodes.iter().any(|n| n.name == "Removed apps" && n.on)
+    });
+    p.press("Removed apps");
+    p.until("not known", |p| p.shows("Not known yet"));
+    p.until("read again", |_| READS.load(SeqCst) == 2);
+    p.press("Back to the apps");
+    p.until("listed", |p| {
+        p.shows("Calculator") && READS.load(SeqCst) == 3
+    });
+    old.state = PastState::Gone;
+    log.lock().unwrap().past = vec![old];
+    p.until("ready", |p| p.node("Removed apps").on);
+    p.press("Removed apps");
+    p.until("settled", |p| p.shows("Is gone"));
+}
+
+/// Found gone later: whoever did it, never "removed".
+#[test]
+fn what_was_only_found_gone_isnt_said_to_be_removed() {
+    use super::super::removed::{FIRST, List};
+    let apps = Apps::new(packages());
+    let old = past((1, 1), &apps.apps[0], PastState::Gone);
+    let list = List::new(&[], &[old], &|_| false, &|_| String::new(), &|_| {
+        Known::default()
+    });
+    assert_eq!(list.cell(FIRST, 2), "Is gone");
+    let said = list.entry(FIRST).unwrap().sentence();
+    assert!(said.contains("whoever removed it"), "{said}");
+}
