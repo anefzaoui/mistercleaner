@@ -67,6 +67,11 @@ pub fn standing() -> Standing {
     Standing::read(&read, pc.windows(), is_11)
 }
 
+thread_local! {
+    /// A job of this thread's was left behind while it goes on ([`Waited::Left`]).
+    static COM_STAYS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// `f` with COM started on this thread, in the multithreaded apartment: Windows Update calls back
 /// from threads of its own, and this one only sleeps between two looks. Ended after `f`; an error
 /// leaves as its code, its COM object released before (#108).
@@ -74,6 +79,11 @@ fn on_com<T>(f: impl FnOnce() -> Result<T>) -> std::result::Result<T, Fail> {
     struct Com;
     impl Drop for Com {
         fn drop(&mut self) {
+            // A job that goes on still runs Windows Update's code, which the last end of COM would
+            // unload: then it stays started, for as long as the app runs.
+            if COM_STAYS.get() {
+                return;
+            }
             // SAFETY: paired with the successful CoInitializeEx below, on the same thread.
             unsafe { CoUninitialize() };
         }
@@ -178,6 +188,15 @@ fn wait(
     abort: impl Fn() -> Result<()>,
     stop: &dyn Fn() -> bool,
 ) -> Result<Waited> {
+    wait_for(done, abort, stop, LET_GO)
+}
+
+fn wait_for(
+    done: impl Fn() -> Result<bool>,
+    abort: impl Fn() -> Result<()>,
+    stop: &dyn Fn() -> bool,
+    let_go: Duration,
+) -> Result<Waited> {
     let mut stopped: Option<Instant> = None;
     loop {
         if done()? {
@@ -187,7 +206,10 @@ fn wait(
             });
         }
         match stopped {
-            Some(since) if since.elapsed() > LET_GO => return Ok(Waited::Left),
+            Some(since) if since.elapsed() > let_go => {
+                COM_STAYS.set(true);
+                return Ok(Waited::Left);
+            }
             Some(_) => {}
             None if stop() => {
                 stopped = Some(Instant::now());
