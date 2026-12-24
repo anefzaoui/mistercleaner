@@ -1093,6 +1093,7 @@ fn plural(n: u64, one: &str, many: &str) -> String {
 pub(super) fn button(ui: &mut Ui, r: Rect, label: &str) -> bool {
     let t = theme::get();
     let resp = ui.interact(r, ui.scope_id().with(("cbtn", label)), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, label));
     let bg = if resp.hovered() {
         t.action_hover
     } else {
