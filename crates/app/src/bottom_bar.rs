@@ -1,13 +1,15 @@
 //! The bottom bar: the running version and "Check for updates", a link that starts the update
 //! check (mcl-update's) on a thread of its own and says in the bar how it goes, on one line left
-//! of the version (docs/spec/bottom-bar.md). The window that shows a new version, and downloading
-//! or installing one, are #17's: nothing here downloads an update.
+//! of the version (docs/spec/bottom-bar.md). Looking by itself as the app starts and once a day
+//! ([`UpdateCheck::by_itself`]) is written and switched off ([`crate::abilities::LOOK_FOR_UPDATES`]);
+//! it says something only when there is a newer version. The
+//! window that shows one is selfupdate.rs's: nothing here downloads an update.
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::{Event, Id, Key, Rect, Sense, Ui, WidgetInfo, accesskit, pos2};
-use mcl_update::{Found, Install, Net, Sources};
+use mcl_update::{Found, Install, Net, Release, Sources};
 
 use crate::metrics as m;
 use crate::text::{self, LINK, UI};
@@ -25,8 +27,8 @@ const TIME_LIMIT: Duration = Duration::from_secs(60);
 pub enum Outcome {
     /// Nothing newer is published (or nothing is published yet).
     NoNewer,
-    /// This version is published, newer than the running one.
-    Newer(String),
+    /// This one is published, newer than the running one.
+    Newer(Box<Release>),
     /// No answer: the log says why.
     Failed,
 }
@@ -35,19 +37,30 @@ pub enum Outcome {
 /// that failed.
 type Start = Box<dyn Fn(&egui::Context) -> Receiver<Outcome>>;
 
-/// The update check behind the link: at most one runs at a time, and only when it is asked for.
+/// The update check behind the link: at most one runs at a time.
 pub struct UpdateCheck {
     start: Start,
     /// The check now running.
     running: Option<Receiver<Outcome>>,
+    /// The person asked for it: the bar says how it goes, and a newer version opens its window. Else
+    /// it runs by itself, and only a newer version is said.
+    asked: bool,
     /// How the last one ended.
     last: Option<Outcome>,
+    /// When this run last looked, asked or not.
+    looked: Option<Instant>,
+    /// Whether it may look by itself at all ([`looks_by_itself`]).
+    may_look: bool,
+    /// The release whose window is to open.
+    open: Option<Box<Release>>,
     demo: Option<Demo>,
 }
 
 impl Default for UpdateCheck {
     fn default() -> Self {
-        UpdateCheck::with(Box::new(|ctx| start(ctx, sources()))).demo()
+        let mut check = UpdateCheck::with(Box::new(|ctx| start(ctx, sources())));
+        check.may_look = looks_by_itself();
+        check.demo()
     }
 }
 
@@ -57,17 +70,49 @@ impl UpdateCheck {
         UpdateCheck {
             start,
             running: None,
+            asked: false,
             last: None,
+            looked: None,
+            may_look: false,
+            open: None,
             demo: None,
         }
     }
 
-    /// Starts a check, unless one runs.
+    /// The person asks: a check starts, unless one runs, which is then theirs.
     fn ask(&mut self, ctx: &egui::Context) {
+        self.asked = true;
+        self.last = None;
+        self.begin(ctx);
+    }
+
+    fn begin(&mut self, ctx: &egui::Context) {
         if self.running.is_none() {
-            self.last = None;
+            self.looked = Some(Instant::now());
             self.running = Some((self.start)(ctx));
         }
+    }
+
+    /// Looks without being asked when it is time ([`mcl_update::when`]) and the person's switch is
+    /// `on`. Called at each frame.
+    pub fn by_itself(&mut self, ctx: &egui::Context, on: bool) {
+        if !self.may_look || self.running.is_some() {
+            return;
+        }
+        match mcl_update::when::due(on, self.looked, Instant::now()) {
+            Ok(()) => {
+                self.asked = false;
+                self.begin(ctx);
+            }
+            Err(Some(left)) => ctx.request_repaint_after(left),
+            Err(None) => {}
+        }
+    }
+
+    /// The release whose window is to open now: one the person's check found, or whose line they
+    /// clicked.
+    pub fn to_open(&mut self) -> Option<Release> {
+        self.open.take().map(|release| *release)
     }
 
     /// Takes the running check's outcome once it is there.
@@ -75,25 +120,59 @@ impl UpdateCheck {
         let Some(running) = &self.running else {
             return;
         };
-        self.last = match running.try_recv() {
-            Ok(outcome) => Some(outcome),
-            Err(TryRecvError::Disconnected) => Some(Outcome::Failed),
+        let outcome = match running.try_recv() {
+            Ok(outcome) => outcome,
+            Err(TryRecvError::Disconnected) => Outcome::Failed,
             Err(TryRecvError::Empty) => return,
         };
         self.running = None;
+        let asked = std::mem::take(&mut self.asked);
+        match &outcome {
+            Outcome::Newer(release) if asked => self.open = Some(release.clone()),
+            // By itself, only news is said; what the bar said before stays.
+            Outcome::NoNewer | Outcome::Failed if !asked => return,
+            _ => {}
+        }
+        self.last = Some(outcome);
+    }
+
+    /// The newer release the line names, for a click on it.
+    fn newer(&self) -> Option<&Release> {
+        match &self.last {
+            Some(Outcome::Newer(release)) if !(self.asked && self.running.is_some()) => {
+                Some(release)
+            }
+            _ => None,
+        }
     }
 
     /// The line beside the version; none before the first check.
     fn note(&self) -> Option<String> {
-        if self.running.is_some() {
+        if self.asked && self.running.is_some() {
             return Some("Checking for updates...".to_owned());
         }
         Some(match self.last.as_ref()? {
             Outcome::NoNewer => "No newer version found".to_owned(),
-            Outcome::Newer(version) => format!("Version {version} is available"),
+            Outcome::Newer(release) => format!("Version {} is available", release.version),
             Outcome::Failed => "Couldn't check for updates. Try again later.".to_owned(),
         })
     }
+}
+
+/// Whether this build looks for a newer version by itself: none does until that is switched on
+/// ([`crate::abilities::LOOK_FOR_UPDATES`]), then every build people get does. A debug or
+/// `dev` build doesn't, except at a made-up release on this computer ([`all_loopback`]), so that no
+/// test copy asks GitHub at each start.
+fn looks_by_itself() -> bool {
+    may_look(
+        crate::abilities::LOOK_FOR_UPDATES,
+        cfg!(any(debug_assertions, feature = "dev")),
+        &sources(),
+    )
+}
+
+fn may_look(switched_on: bool, test_build: bool, sources: &Sources) -> bool {
+    switched_on && (!test_build || all_loopback(sources))
 }
 
 /// Where the check reads: GitHub. The variables that point it elsewhere (mcl-update's
@@ -158,7 +237,7 @@ fn look(sources: &Sources) -> Outcome {
         }
         Ok(Found::Newer(release)) => {
             tracing::info!("update check: version {} is available", release.version);
-            Outcome::Newer(release.version)
+            Outcome::Newer(Box::new(release))
         }
         Err(why) => {
             tracing::warn!("update check: {why}");
@@ -195,10 +274,11 @@ impl UpdateCheck {
                 let (answer, answered) = channel();
                 // Never answered, nor closed, which would read as a failed check.
                 std::mem::forget(answer);
+                self.asked = true;
                 self.running = Some(answered);
             }
             Ok("latest") => self.last = Some(Outcome::NoNewer),
-            Ok("newer") => self.last = Some(Outcome::Newer("9.9.9".to_owned())),
+            Ok("newer") => self.last = Some(Outcome::Newer(Box::new(example()))),
             Ok("failed") => self.last = Some(Outcome::Failed),
             _ => {}
         }
@@ -206,8 +286,24 @@ impl UpdateCheck {
     }
 }
 
+/// The made-up release that development's switches show (`MCL_UPDATE_BAR=newer`,
+/// `MCL_UPDATE_WINDOW`).
+pub fn example() -> Release {
+    Release {
+        version: "9.9.9".to_owned(),
+        date: "2027-03-04".to_owned(),
+        notes:
+            "### Added\n\n- **Dark mode** follows Windows, and can be picked by hand in Options > \
+                Settings.\n- System Info shows the temperature of each drive that gives one.\n\n\
+                ### Fixed\n\n- The list of programs keeps its place when it is read again.\n"
+                .to_owned(),
+        page: String::new(),
+        assets: Vec::new(),
+    }
+}
+
 /// Whether every address of `sources` is a server on this computer: the only ones
-/// `MCL_UPDATE_BAR=check` may ask. All three, as a refusal from the feed sends the check on to the
+/// `MCL_UPDATE_BAR=check` may ask, and that a test copy looks at by itself. All three, as a refusal from the feed sends the check on to the
 /// other two.
 fn all_loopback(sources: &Sources) -> bool {
     [&sources.feed, &sources.web, &sources.raw]
@@ -298,7 +394,7 @@ pub fn show(ui: &mut Ui, r: Rect, t: &Theme, version: &str, check: &mut UpdateCh
         }
         _ => {}
     }
-    let busy = check.running.is_some();
+    let busy = check.asked && check.running.is_some();
     link.widget_info(|| WidgetInfo::labeled(accesskit::Role::Link, true, LINK_TEXT));
     if busy {
         ui.ctx()
@@ -324,7 +420,9 @@ pub fn show(ui: &mut Ui, r: Rect, t: &Theme, version: &str, check: &mut UpdateCh
     let version = version_text(version);
     if let Some(note) = check.note() {
         let note_right = link_left - text::width(ui, &version, UI);
-        draw_note(ui, note_right, top, &note, t);
+        if draw_note(ui, note_right, top, &note, t, check.newer().is_some()) {
+            check.open = check.newer().cloned().map(Box::new);
+        }
     }
     text::draw_right(ui, link_left, top, &version, UI, t.header_sub, t.header_bg);
     if bg != t.header_bg {
@@ -339,17 +437,42 @@ pub fn show(ui: &mut Ui, r: Rect, t: &Theme, version: &str, check: &mut UpdateCh
     crate::icons::size_grip(ui.painter(), r.max, t.grip_light, t.grip_dark);
 }
 
-/// How the check goes, in a line that ends at `right`; a screen reader says it when it changes.
-fn draw_note(ui: &Ui, right: f32, top: f32, note: &str, t: &Theme) {
-    let shown = format!("{note} · ");
-    text::draw_right(ui, right, top, &shown, UI, t.bar_note, t.header_bg);
+/// How the check goes, in a line that ends at `right`; a screen reader says it when it changes. A
+/// newer version's is a link that opens its window (`opens`); whether it was clicked.
+fn draw_note(ui: &Ui, right: f32, top: f32, note: &str, t: &Theme, opens: bool) -> bool {
+    const AFTER: &str = " · ";
+    let shown = format!("{note}{AFTER}");
     let left = right - text::width(ui, &shown, UI);
-    let line = Rect::from_min_max(pos2(left, top), pos2(right, top + m::LINK_H));
-    let line = ui.interact(line, Id::unique("mcl-update-note"), Sense::hover());
-    line.widget_info(|| WidgetInfo::labeled(accesskit::Role::Label, true, note));
+    let end = if opens {
+        right - text::width(ui, AFTER, UI)
+    } else {
+        right
+    };
+    let line = Rect::from_min_max(pos2(left, top), pos2(end, top + m::LINK_H));
+    let (sense, role) = if opens {
+        (Sense::click(), accesskit::Role::Link)
+    } else {
+        (Sense::hover(), accesskit::Role::Label)
+    };
+    let line = ui.interact(line, Id::unique("mcl-update-note"), sense);
+    if opens {
+        let colour = if line.hovered() { t.link_hover } else { t.link };
+        text::draw_right(ui, right, top, AFTER, UI, t.bar_note, t.header_bg);
+        text::draw_right(ui, end, top, note, LINK, colour, t.header_bg);
+    } else {
+        text::draw_right(ui, right, top, &shown, UI, t.bar_note, t.header_bg);
+    }
+    line.widget_info(|| WidgetInfo::labeled(role, true, note));
     ui.ctx().accesskit_node_builder(line.id, |node| {
         node.set_live(accesskit::Live::Polite);
     });
+    if opens && line.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if opens && line.has_focus() && crate::list::keyboard_in_use(ui.ctx()) {
+        crate::list::focus_mark(ui, line.rect.expand(2.0), t.link);
+    }
+    opens && line.clicked()
 }
 
 #[cfg(test)]

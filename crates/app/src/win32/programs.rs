@@ -604,6 +604,21 @@ mod tests {
         s.encode_utf16().flat_map(u16::to_le_bytes).collect()
     }
 
+    /// The folders setups wrote down, and nothing else that is in such a list (the updater's; own.rs).
+    #[test]
+    fn a_setups_folder_is_found_in_the_list_of_programs() {
+        use crate::win32::own::setup_folders_in;
+        let k = TestKey::new("setups");
+        let folder = "Inno Setup: App Path";
+        let text = |s: &str| bytes(&format!("{s}\0"));
+        k.set(r"\{ours}_is1", folder, REG_SZ, &text(r"C:\Mister Cleaner"));
+        k.set(r"\{number}_is1", folder, REG_DWORD, &[1, 0, 0, 0]);
+        k.set(r"\{none}_is1", "DisplayName", REG_SZ, &text("Another"));
+        k.set(r"\{other}", folder, REG_SZ, &text(r"C:\Other"));
+        let found = setup_folders_in(mcl_sysinfo::os::View::User, &k.0);
+        assert_eq!(found, [r"C:\Mister Cleaner"]);
+    }
+
     /// Names, types and bytes come back as they were written, and Windows finds each value by its
     /// own rule for letter case.
     #[test]

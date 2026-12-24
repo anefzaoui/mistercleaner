@@ -9,7 +9,7 @@ are libraries:
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), wired into the app by `crash.rs` and `crashui.rs` |
 | `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
 | `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own, a way to start anew with the old files kept) and `Settings`. A file over 8 MiB counts as damaged. The app keeps the theme, the last section and Custom Clean's ticks in it (`prefs.rs`) |
-| `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests; through the system's proxy, except to this computer itself, which is asked directly), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app runs the release check from the bottom bar's link (`bottom_bar.rs`), and downloads nothing yet; the cleaners must leave `<data>\updates` alone |
+| `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests; through the system's proxy, except to this computer itself, which is asked directly), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), one file downloaded into `<name>.download`, which a lost connection leaves for the next try to go on from, and used only when its SHA-256 matches (`fetch.rs`), the way from "Update now" to an update that waits (`job.rs`), a zip copy's files exchanged and put back (`exchange.rs`), and the notes and the errors in words. The app is [its own update](#mister-cleaners-own-update)'s other half, and downloads nothing yet; the cleaners must leave `<data>\updates` alone |
 | `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
 | `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app's Custom Clean page uses it through `crates/app/src/cleaning/` |
 | `crates/debloat` (`mcl-debloat`) | the Debloat section's data (#30, #143): the Store apps' groups, by package name (`data/store-apps.tsv`) and publisher, the search and the totals. Plain values only: the app reads Windows (`win32/apps.rs`) |
@@ -95,8 +95,9 @@ written that file, so it is only read (`win32.rs` `persons_file`): its folder re
 handles as above, with no look at the path before (one would follow a link to another computer), the
 file by its name alone, shared for everything, only when it is a plain file with no other name, at
 most 1 MiB, and never waiting for a program that has it open or holds an oplock on it. Only values
-this version knows are used (`mcl-settings`' `carry.rs`), and neither whether updates are looked for
-nor Custom Clean's ticks are among them.
+this version knows are used (`mcl-settings`' `carry.rs`), and Custom Clean's ticks are never among them.
+Of whether updates are looked for only the person's "off" counts: going online against their word would
+be worse than a program keeping this copy from looking by itself.
 
 The window's title then starts with "Administrator:", as Windows' own command windows do: a normal
 copy and one started as administrator can run side by side, each with its own folder, lock and
@@ -689,7 +690,8 @@ The app's own files:
 | `navlist.rs` | what the window's two lists of places, the sections (`app.rs`) and a section's pages (`pages/mod.rs`), have in common for screen readers and the keys (#130): each place's name, state and number, and the focus mark |
 | `facts.rs` | the one view of System Info's pages: foldable sections (some start folded, each remembered by its key), chips, tables (across the card in a frame, a dim dash with its reason on hover for a missing fact), each listed item's own icon (through `appicons.rs`, from the key `pages/sysinfo.rs` turns into what the icon layer needs), share bars, small graphs of the last minute, hover explanations, copy buttons, the selection, Ctrl+A and Ctrl+C, the context menu; `facts/sorting.rs` its tables' sort (#111): each table's state, by its page and section, on the shared list's headers and sort; `facts/stops.rs` the places the keys stop at (a heading, a fact, a table's row, and the chips and cells in them), each known by what it is and not by where it is; `facts/keys.rs` the keys that go through them (one stop for Tab; arrows, Enter, Ctrl+C, the menu), with or without a screen reader; `facts/access.rs` the page for screen readers (#130), made only while one listens: headings, facts, tables with their rows and cells, in words of `mcl-sysinfo`'s `speak.rs`, the focused one keeping its words while the values change, and announced when asked for again. The page is drawn, selected and copied as `mcl-sysinfo`'s `order.rs` puts its rows |
 | `text.rs` | text drawn by GDI (ClearType) and shown 1:1, until the egui fork can (#2) |
-| `bottom_bar.rs` | the bottom bar: the version, and the "Check for updates" link, which runs mcl-update's check on a thread of its own and says in the bar how it goes; debug and `dev` builds read `MCL_UPDATE_FEED`, `_WEB` and `_RAW`, and `MCL_UPDATE_BAR` for screenshots of its states |
+| `bottom_bar.rs` | the bottom bar: the version, and the "Check for updates" link, which runs mcl-update's check on a thread of its own and says in the bar how it goes; the same check at start and once a day is switched off (`LOOK_FOR_UPDATES` in `abilities.rs`); debug and `dev` builds read `MCL_UPDATE_FEED`, `_WEB` and `_RAW`, and `MCL_UPDATE_BAR` for screenshots of its states |
+| `selfupdate.rs`, `selfupdate/finish.rs`, `pages/update.rs` | Mister Cleaner's own update: whether this copy can update itself and how far it is, the helper that exchanges the files once the app has ended (`--finish-update`), and the window of a newer version (`MCL_UPDATE_WINDOW` for screenshots of its states); see [its own update](#mister-cleaners-own-update) |
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`; the fallback icons by kind of program in `kinds/` drawn by `tools/icon/draw_kind_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
 | `appicons.rs` | the own icons of what MCL lists (#87): where each item's icon comes from (`Source`: a file and index, the shell, a stock icon, a device or its class, a packaged app's logo, a browser extension's icon from its profile's own folder, our own drawing by kind), the resolver that orders an item's sources (what was found for it: its program, its `DetectFile`; then what names it elsewhere: its Uninstall entry's `DisplayIcon`, App Paths, install folder; then a Windows item's stock icon, then ours; local paths only, never a network or device path; a file read from a package's or an extension's folder is opened first and checked where it really is, on the handle it is read from), a loader thread that resolves items and reads icons off the window's thread, holding the window's loader only weakly, and caches by item and by source and size in physical pixels (bounded), drawn one texel per pixel; `GENERIC_USES`, where a generic icon is still shown; `--dump-icons <folder>` (debug and `dev` builds) writes a fixed list's icons as PNG files |
 | `win32.rs` | the only module with `unsafe` (crash test programs aside, see below): Windows calls (the icons of files, the shell's stock icons, devices and packaged apps, as pixels at the size asked, with what Windows 7 lacks looked up at run time; GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward, the session's end, the crash handler, the clipboard, links and folders opened by the desktop's shell, unelevated; System Info's readers, among them `LiveReader`, which `pages/sysinfo.rs` runs on a thread of its own about once a second while the page is on screen, and `OsWin`, `RamWin` and `BoardWin`, read once per visit on threads of their own (Windows Update's times on one more, with a limit of their own, so the other slow facts don't wait for them; a read past its limit is read anew on the next visit), `win32/storage.rs`'s `StorageWin`, asked with the live values while the Storage or the Summary page shows, on threads of its own: `LiveReader` asks no drive, and `win32/network.rs`'s `NetWin`, read once when the Network page opens and then with each live sample while that page is on screen (wlanapi.dll looked up at run time; from Windows 11 24H2 on it never makes the Wi-Fi calls that ask the user for the PC's location, and asks for the connection's quality instead, which needs no permission); WMI goes through its one helper, `wmi`, with COM started per thread, a time limit (its method calls too) and `Win32_Product` refused) |
@@ -712,6 +714,47 @@ shows placeholder or read-only content. The Debloat section's pages, and what go
 which, are in [debloat.md](debloat.md). Its Apps page (`pages/debloat.rs`) reads the list once per
 visit on a thread of its own (`pages/debloat/read.rs`, through System Info's `Once`), then measures
 each app's folder on another, two minutes at most in all; an app not measured by then has no size.
+
+## Mister Cleaner's own update
+
+**Switched off**: `INSTALL_UPDATE` in `abilities.rs` is `false`, and no release key exists yet. Without
+either, nothing is downloaded and nothing in the program's folder is touched: `selfupdate::may_install`
+is asked where the button is drawn, where a download starts, where the helper is started, by the helper
+itself, and before an earlier update is put in order at a start.
+
+1. **The check** (`bottom_bar.rs`, `mcl-update`'s `check.rs` and `when.rs`): on a click. Looking as
+   the app starts and once a day is written and switched off (`LOOK_FOR_UPDATES`); an "off" of the
+   person's counts in every copy, and a copy with no settings to read doesn't look. The network is only
+   asked over https. A test version is never offered, nor one that isn't newer. Debug and `dev`
+   builds look without being asked only when all three addresses are on this computer.
+2. **The download** (`fetch.rs`, `job.rs`): the signed list first; then the file, going on from what an
+   earlier try left. The checksum is always the whole file's. The finished file is opened shared for
+   reading only, and read again through that handle: what was checked can't be changed until it is used.
+3. **Beside the program** (`exchange.rs`): a zip copy's new files are unpacked into `.mcl-update` in the
+   program's folder and written out. A full disk ends it here, with nothing changed; so does a file of
+   somebody's own that has the name of one the release brings.
+4. **"Restart and update"**: the app starts the setup, or itself as a helper (`selfupdate/finish.rs`), and
+   closes. The helper waits for the running copy's lock, so it knows that the app has ended, and holds it
+   while files move. The program itself is held by the app until then (`win32/own.rs`), so the helper is
+   the first that can replace it. It ends no program: a lock that stays taken, or a file in use (a
+   restore point being made), leaves everything as it was.
+5. **The new version** starts, and says so once its window is there (`exchange::confirm`): only then the
+   old files go. When it ends before, the helper puts them back and starts the old version, which says
+   why.
+
+The program is the last file put in place and the first put back. So whatever moment the computer
+stops at, the program that starts next is the version that the rest is brought to
+(`exchange::settle`, by the copy that holds the lock). One case can't repair itself: on a disk with one
+name to a file (FAT32, exFAT) a program that runs, the helper, has to be moved away before the new one
+is moved in. A power cut between those two steps leaves no `mistercleaner.exe`; the old one is then
+`.mcl-update\old\mistercleaner.exe`, to be copied back by hand.
+
+The setup's switches (`job::setup_args`) are a contract with the setup program (#302). They name
+the copy to update, `/ALLUSERS` or `/CURRENTUSER` and `/DIR=<its folder>`, because a PC can have one of
+each: the one whose folder the setup wrote down in Windows' list of installed programs, everyone's list
+first. A copy that is in neither list, such as one started by another account, isn't updated and says
+so. The app closes only once the setup is at work, which its mutex tells. When the setup ends before
+that, because Windows' question for administrator rights was refused, the app is still open and says so.
 
 ## Custom Clean's definitions and Analyze (`crates/cleaners`)
 

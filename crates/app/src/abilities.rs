@@ -1,4 +1,4 @@
-//! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
+//! Seven acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
 //! `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as Browser
 //! Plugins and System Restore; their acts aren't here yet.)
 //!
@@ -26,6 +26,18 @@ const _: () = assert!(!REMOVE_APPS, "nothing in the app starts it yet");
 
 /// Deleting something for good, with no way back: Tools > Drive Wiper's "Wipe".
 pub const DELETE_FOR_GOOD: bool = false;
+
+/// Mister Cleaner's own update: downloading it, and putting it in the program's place (#17). What
+/// starts either asks `selfupdate::may_install`, which wants the release key too. Everything behind
+/// it is written; it stays off until a real update has run in a test machine, from one build to the
+/// next, with the maintainer's key and setup.
+pub const INSTALL_UPDATE: bool = false;
+
+/// Not an act that changes a PC, but one that goes online by itself: looking for a new version as the app
+/// starts and once a day. The maintainer agreed to it on 2026-12-24, on by default, from the first
+/// signed release on: `false` until that release, and `true` with it, not before. Until then GitHub is
+/// asked only when the person clicks "Check for updates".
+pub const LOOK_FOR_UPDATES: bool = false;
 
 #[cfg(all(test, windows))]
 mod tests {

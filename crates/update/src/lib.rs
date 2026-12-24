@@ -6,20 +6,31 @@
 //! - [`fetch`]: the release's `SHA256SUMS.txt`, accepted only with a valid signature by the
 //!   release key built into the program ([`RELEASE_KEY`], checked by [`openpgp`]), then one file
 //!   downloaded into `<name>.download` with its SHA-256 computed as it arrives, renamed to its
-//!   name when it matches the list and deleted when it doesn't.
+//!   name when it matches the list and deleted when it doesn't;
+//! - [`exchange`]: the files of a zip copy exchanged for the new ones, and back;
+//! - [`job`]: the way from "Update now" to an update that is ready, on a thread of its own;
+//! - [`notes`] and [`say`]: what is new, and what went wrong, in words for the window;
+//! - [`when`]: when to look for a new version without being asked.
 //!
-//! Nothing here contacts a server on its own: the app calls [`check`] when the user asks, or at
-//! start only when the user's setting says so. The update window, putting the update in place and
-//! restarting are the app's, after wiring.
+//! Nothing here contacts a server on its own: the app calls [`check`] when the user asks, or when
+//! [`when::due`] says so and the user's setting allows it, and starts a [`job`] only when the user
+//! presses "Update now". The window, the helper and the restart are the app's
+//! (`crates/app/src/selfupdate.rs`).
 //!
 //! A cleaner must never clean its own update: the app downloads into [`UPDATES_FOLDER`] of its
 //! data folder, and the cleaners leave that folder (and any `*`[`PART_SUFFIX`] file in it) alone.
 
 pub mod check;
+pub mod exchange;
 pub mod fetch;
 pub mod github;
+pub mod job;
+pub mod notes;
 pub mod openpgp;
 pub mod release;
+pub mod say;
+mod unpack;
+pub mod when;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
@@ -27,7 +38,7 @@ use std::time::Duration;
 use reqwest::redirect::Policy;
 
 pub use check::{Found, Release, Sources, check};
-pub use fetch::{Progress, fetch, sum_for};
+pub use fetch::{Checked, Progress, fetch, sum_for};
 pub use release::{Arch, Install};
 
 /// The repository on GitHub (`owner/name`): its releases, its pages, its files.
@@ -54,8 +65,8 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 /// **PLACEHOLDER: the maintainer's release key goes here.** Only the maintainer creates it (never
 /// a contributor or an agent, and never in this repository's history as a private key); its
 /// public half replaces this empty text, with its fingerprint in this comment. Until then no
-/// signature verifies against it, so every update offers the release's page instead of
-/// installing itself ([`has_release_key`]).
+/// signature verifies against it, nothing is downloaded ([`Error::NoKey`]), and every update offers
+/// the release's page instead of installing itself ([`has_release_key`]).
 pub const RELEASE_KEY: &str = "";
 
 /// Whether [`RELEASE_KEY`] holds a key yet; without one, no update can be checked, so none is
@@ -86,6 +97,14 @@ pub enum Error {
     /// the API's refusal.
     #[error("GitHub refused too many requests from this network for now: {0}")]
     RateLimited(reqwest::Error),
+    #[error("this program has no release key to check an update with")]
+    NoKey,
+    /// The path of a file beside the program that isn't Mister Cleaner's.
+    #[error("{0} is somebody's own file, and the release has one of that name")]
+    NameTaken(String),
+    /// The release offered, and the running version.
+    #[error("version {0} is not a release newer than {1}")]
+    NotNewer(String, String),
     #[error("the release's checksum list is not signed by Mister Cleaner's release key")]
     BadSignature,
     #[error("the downloaded file doesn't match its signed checksum")]
@@ -99,8 +118,17 @@ pub enum Error {
     TooLarge(String),
 }
 
+impl Error {
+    /// Whether a disk had no room (or an account's share of it).
+    pub fn disk_full(&self) -> bool {
+        use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+        matches!(self, Error::Io(e) if matches!(e.kind(), StorageFull | QuotaExceeded))
+    }
+}
+
 /// The connections updates are checked and downloaded with: through the system's proxy, except to
-/// this computer itself ([`Route`]), with [`USER_AGENT`], 20 s to connect and 20 s for each read.
+/// this computer itself ([`Route`]), over https alone, with [`USER_AGENT`], 20 s to connect and 20 s
+/// for each read.
 pub struct Net {
     /// Follows redirects (GitHub sends a release file on to where it is kept).
     pub(crate) client: Route,
@@ -142,24 +170,46 @@ fn on_this_computer(url: &reqwest::Url) -> bool {
 }
 
 /// Follows redirects as reqwest does, but none between this computer and the network: a redirect
-/// is asked by the same client, so it would go to the proxy, or past it, against [`Route`].
+/// is asked by the same client, so it would go to the proxy, or past it, against [`Route`]. Nor from
+/// https to http.
 fn redirects() -> Policy {
     Policy::custom(|attempt| {
-        let here = attempt.previous().last().is_some_and(on_this_computer);
-        if here != on_this_computer(attempt.url()) {
-            return attempt.error("a redirect between this computer and the network");
+        let from = attempt.previous().last();
+        if let Some(why) = from.and_then(|from| refused(from, attempt.url())) {
+            return attempt.error(why);
         }
         Policy::default().redirect(attempt)
     })
 }
 
+/// Why a redirect between these two isn't followed, if it isn't.
+fn refused(from: &reqwest::Url, to: &reqwest::Url) -> Option<&'static str> {
+    if on_this_computer(from) != on_this_computer(to) {
+        Some("a redirect between this computer and the network")
+    } else if from.scheme() == "https" && to.scheme() != "https" {
+        Some("a redirect from https to a connection that isn't encrypted")
+    } else {
+        None
+    }
+}
+
+/// What may be asked of the network. This computer itself may always be asked without encryption.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ask {
+    /// https alone, redirects included.
+    Https,
+    /// http too: tests, whose proxy on this computer answers for the network.
+    #[cfg(test)]
+    Any,
+}
+
 impl Net {
     pub fn new() -> Result<Net, Error> {
-        Net::build(None)
+        Net::build(None, Ask::Https)
     }
 
     /// Through `proxy` instead of the system's (tests).
-    pub(crate) fn build(proxy: Option<reqwest::Proxy>) -> Result<Net, Error> {
+    pub(crate) fn build(proxy: Option<reqwest::Proxy>, ask: Ask) -> Result<Net, Error> {
         let localhost = [
             SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
             SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
@@ -182,7 +232,7 @@ impl Net {
                     .resolve_to_addrs("localhost", &localhost)
                     .resolve_to_addrs("localhost.", &localhost)
                     .build()?,
-                proxied: proxied.build()?,
+                proxied: proxied.https_only(ask == Ask::Https).build()?,
             })
         };
         Ok(Net {

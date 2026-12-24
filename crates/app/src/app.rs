@@ -31,6 +31,11 @@ pub struct App {
     version: String,
     /// The bottom bar's update check.
     updates: UpdateCheck,
+    /// The window of a newer version, and its update.
+    updater: crate::selfupdate::Updater,
+    /// This is a new version that an update just put in place: once its window is there, it says so
+    /// ([`crate::selfupdate::confirm`]), and the old version's files go.
+    pub confirm_update: bool,
     /// The settings kept between runs, and the bar above the page.
     prefs: crate::prefs::Prefs,
 }
@@ -70,6 +75,8 @@ impl App {
             crash_report: None,
             version: version_line(),
             updates: UpdateCheck::default(),
+            updater: pages::update::demo(),
+            confirm_update: false,
             prefs: crate::prefs::Prefs::default(),
         };
         app.state.theme = choice;
@@ -286,6 +293,13 @@ impl eframe::App for App {
         self.apply_theme(ui.ctx(), frame);
         self.window(ui);
         copy_requests(ui.ctx());
+        // The second frame: the first one is on the screen.
+        if self.confirm_update && ui.ctx().cumulative_frame_nr() > 0 {
+            self.confirm_update = false;
+            crate::selfupdate::confirm();
+        } else if self.confirm_update {
+            ui.ctx().request_repaint();
+        }
         #[cfg(windows)]
         crate::crash::state(
             &self.section_id(),
@@ -339,20 +353,71 @@ impl App {
         let s = self.section;
         let idx = self.page[s as usize];
         self.state.kept = self.prefs.kept();
+        self.state.check_updates = self.prefs.check_updates();
         if let Some(new) = pages::show(ui, content, s, idx, &mut self.state) {
             self.page[s as usize] = new;
         }
         if let Some(ticks) = self.state.custom.ticks_to_save() {
             self.prefs.keep_ticks(ticks);
         }
+        if let Some(on) = self.state.check_updates_picked.take() {
+            self.prefs.set_check_updates(on);
+        }
         self.prefs
             .keep(self.state.picked.take(), &self.section_id());
         // After the page: Tab reaches the bar last, as it is read.
+        self.updates.by_itself(ui.ctx(), self.prefs.check_updates());
         bottom_bar::show(ui, bottom, theme::get(), &self.version, &mut self.updates);
+        if let Some(release) = self.updates.to_open() {
+            self.updater.show(release);
+        }
+        // A crash report is asked about first.
+        if self.crash_report.is_none()
+            && let Some(asked) = pages::update::show(ui, &mut self.updater)
+        {
+            self.updated(ui.ctx(), asked);
+        }
         if let Some(offer) = &mut self.crash_report {
             offer.poll();
             if let Some(effect) = crate::crashui::show(ui, full, offer) {
                 self.run(ui.ctx(), effect);
+            }
+        }
+    }
+
+    /// What the person asked of the update window.
+    fn updated(&mut self, ctx: &egui::Context, asked: pages::update::Asked) {
+        use pages::update::Asked;
+        match asked {
+            Asked::GoOn => {
+                if self.updater.go_on(ctx) {
+                    self.updated(ctx, Asked::Close);
+                }
+                ctx.request_repaint();
+            }
+            Asked::Close => {
+                tracing::info!("update: closing for it");
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Asked::Cancel => {
+                self.updater.cancel();
+                ctx.request_repaint();
+            }
+            Asked::Page(address) => {
+                let spawned = std::thread::Builder::new()
+                    .name("update: open the page".into())
+                    .spawn(move || {
+                        #[cfg(windows)]
+                        match crate::win32::open_as_desktop(address.as_ref()) {
+                            Ok(()) => tracing::info!("update: its page opened by the desktop"),
+                            Err(e) => tracing::warn!("update: its page wasn't opened ({e})"),
+                        }
+                        #[cfg(not(windows))]
+                        let _ = address;
+                    });
+                if let Err(e) = spawned {
+                    tracing::warn!("update: no thread to open its page ({e})");
+                }
             }
         }
     }

@@ -429,3 +429,22 @@ fn vm_a_normal_programs_link_is_refused_in_a_start_with_one_token() {
         &open_dir(system_dll().parent().unwrap(), false).unwrap()
     ));
 }
+
+/// A setup at work is known by its mutex, as long as that is there.
+#[test]
+fn a_mutex_is_there_until_its_holder_is_gone() {
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    let name = format!(r"Local\MisterCleanerTest-setup-{}", std::process::id());
+    let is_there = super::super::mutex_is_there;
+    assert!(!is_there(&name));
+    let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: a NUL-terminated name; the handle is owned, and closed when dropped.
+    let held = unsafe {
+        let mutex = CreateMutexW(std::ptr::null(), 0, wide.as_ptr());
+        assert!(!mutex.is_null());
+        OwnedHandle::from_raw_handle(mutex)
+    };
+    assert!(is_there(&name));
+    drop(held);
+    assert!(!is_there(&name));
+}

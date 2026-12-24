@@ -11,7 +11,7 @@ pub const MOST: u64 = 1024 * 1024;
 
 /// The keys used. **A new setting is not added here unless its worst value does no harm**:
 /// never one that decides what is cleaned, kept, scheduled, downloaded or sent, nor whether updates
-/// are looked for (a program could keep a correction away).
+/// are looked for. Of that only the person's "off" counts ([`Old::updates_off`]).
 const TAKEN: [&str; 3] = ["theme", "language", "last_section"];
 
 /// What [`old`] found in such a file: words for the app to check against the ones it knows.
@@ -20,6 +20,11 @@ pub struct Old {
     pub theme: Option<String>,
     pub language: Option<String>,
     pub last_section: Option<String>,
+    /// The person switched looking for updates off. That counts in every copy: going online against
+    /// their word is the worse harm, since the most a program does with it is keep a copy started as
+    /// administrator from looking by itself; "Check for updates" still asks. "On" is never taken
+    /// from here.
+    pub updates_off: bool,
 }
 
 /// Read `bytes`, a settings file nobody vouches for. No other key is looked at, and none is
@@ -40,6 +45,7 @@ pub fn old(bytes: &[u8]) -> Option<Old> {
         theme,
         language,
         last_section,
+        updates_off: object.get("check_updates_at_start") == Some(&Value::Bool(false)),
     })
 }
 

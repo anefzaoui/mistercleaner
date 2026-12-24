@@ -21,6 +21,9 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use mcl_sysinfo::cpu::RegValue;
+use mcl_sysinfo::os::View;
+
 use super::{
     CHANGE_RIGHTS, Kind, admin_without_split_token, entry_kind, final_path, is_elevated,
     kept_owner, open_dir, open_path, owner_of, programs_rights, user_sid,
@@ -45,6 +48,31 @@ impl Program {
             Program::Other(exe) => Ok(exe.clone()),
         }
     }
+}
+
+/// Windows' list of installed programs.
+const INSTALLED: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+
+/// The folders that programs with a setup like Mister Cleaner's (Inno Setup) were put in, as those
+/// wrote them down for everyone (`View::Native`) or for this account (`View::User`). Only read, and
+/// what they say isn't looked at: any program may write the account's.
+pub fn setup_folders(view: View) -> Vec<String> {
+    setup_folders_in(view, INSTALLED)
+}
+
+pub(super) fn setup_folders_in(view: View, list: &str) -> Vec<String> {
+    let ours = |key: &String| key.ends_with("_is1");
+    super::reg_names(view, list, false)
+        .iter()
+        .filter(|key| ours(key))
+        .filter_map(|key| {
+            let key = format!(r"{list}\{key}");
+            match super::reg_in(view, &key, "Inno Setup: App Path")? {
+                RegValue::Str(folder) => Some(folder),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 /// This program's file, held.

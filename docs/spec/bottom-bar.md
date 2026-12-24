@@ -28,10 +28,10 @@ Only the link at rest was measured. Its other looks are ours (`theme.rs`):
 
 ## How the check goes
 
-Our addition, not on the reference screen. A click has to show that something happens, and the
-window that shows the answer is still to come
-([#17](https://github.com/anefzaoui/mistercleaner/issues/17)). Until then one line of text left of
-the version says it, from the first click on: nothing is there before it.
+Our addition, not on the reference screen. A click has to show that something happens: one line of
+text left of the version says it, from the first click on. The check that runs by itself, at start and
+once a day, is switched off for now; it would only be heard of when there is a newer version
+([#17](https://github.com/anefzaoui/mistercleaner/issues/17)).
 
 | When | The line |
 |---|---|
@@ -41,8 +41,11 @@ the version says it, from the first click on: nothing is there before it.
 | There was no answer | Couldn't check for updates. Try again later. |
 
 The line is `#E6E6E6` (light) or `#E0E0E0` (dark), Tahoma 11 px, and ends with the same middle dot
-as the version. Screen readers say it when it changes. The log says why a check failed. Nothing is
-downloaded or installed.
+as the version. Screen readers say it when it changes. The log says why a check failed.
+
+"Version 0.2.0 is available" is a link, underlined and in the link colours, which opens the window with
+what is new; the dot after it isn't part of it. A check the person asked for opens that window by
+itself.
 
 ## Deliberate difference: the running version
 

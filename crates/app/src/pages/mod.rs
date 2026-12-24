@@ -11,13 +11,6 @@ use crate::theme;
 
 mod custom;
 mod debloat;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Startup's switch (#22) and Run Cleaner (#19) ask with it"
-    )
-)]
 pub mod dialog;
 mod health;
 pub(crate) mod options;
@@ -27,7 +20,9 @@ pub(crate) mod storage_demo;
 pub(crate) mod sysinfo;
 mod table;
 mod tools;
+pub mod update;
 use crate::widgets::{self as w, bold, font};
+pub use custom::size_text;
 
 /// A list item's icon, square, at 100 % (scaled with the window at higher display scales).
 pub(super) const LIST_ICON: f32 = 16.0;
@@ -75,6 +70,10 @@ pub struct PageState {
     pub theme: theme::Choice,
     pub picked: Option<theme::Choice>,
     pub kept: crate::prefs::Kept,
+    /// Options > Updates: whether a newer version is looked for without being asked, as the settings
+    /// have it; and the person's new answer, for prefs.rs to keep.
+    pub check_updates: bool,
+    pub check_updates_picked: Option<bool>,
     /// System Info's facts, read when first needed, and its view's state.
     pub sysinfo: sysinfo::State,
     /// Debloat's facts, read when its page is first shown.
@@ -99,6 +98,8 @@ impl Default for PageState {
             theme: theme::Choice::default(),
             picked: None,
             kept: crate::prefs::Kept::Yes,
+            check_updates: true,
+            check_updates_picked: None,
             sysinfo: sysinfo::State::default(),
             debloat: debloat::State::default(),
         }
@@ -122,6 +123,16 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
             } else if s == Section::Tools {
                 let list = st.tools_lists.entry(pg.id).or_default();
                 tools::tools_page(ui, body, pg, list);
+            } else if pg.id == "updates" {
+                let on = st.check_updates;
+                st.check_updates_picked = options::updates_page(
+                    ui,
+                    body,
+                    pg,
+                    on,
+                    st.kept,
+                    crate::abilities::LOOK_FOR_UPDATES,
+                );
             } else if let Some(c) = options::options_page(ui, body, pg, st.theme, st.kept) {
                 st.theme = c;
                 st.picked = Some(c);

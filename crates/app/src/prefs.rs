@@ -87,6 +87,10 @@ pub struct Prefs {
     /// In a copy started as administrator: the person's options that do no harm, for those never
     /// changed here ([`Prefs::follow`]).
     persons: Settings,
+    /// Whether updates are looked for may be switched off somewhere this copy knows of: in the
+    /// person's own settings, or in a file that couldn't be read whole. Then it doesn't look by
+    /// itself, until the person switches it on in this run.
+    updates_off: bool,
     /// The bar above the page.
     pub bar: Bar,
     /// The section as last seen: a change of it is the person's.
@@ -132,6 +136,8 @@ impl Prefs {
             });
         }
         let earlier = store.report().source.is_earlier(store.path());
+        // Damaged, read in part, or an earlier copy: an "off" may be lost with it.
+        prefs.updates_off = store.report().notice(store.path()).is_some();
         let path = store.path().to_path_buf();
         prefs.store = Some(store);
         prefs.check_ticks(earlier, &path);
@@ -198,18 +204,24 @@ impl Prefs {
 
     /// Use the person's options, from their own copy's `file`, wherever none was picked in this one,
     /// which was started as administrator (#177). Any program could have written that file: only the
-    /// options that do no harm are looked at, and only values this version knows are used. Whether
-    /// updates are looked for is not one of them: this copy's own answer counts. Nothing is saved.
+    /// options that do no harm are looked at, and only values this version knows are used. Of
+    /// whether updates are looked for, only their "off" counts, and a file that can't be used may say
+    /// so. Nothing is saved.
     /// What was found, for the log.
     pub fn follow(&mut self, file: &PersonsFile) -> String {
         let bytes = match file {
             PersonsFile::None => return "none are saved".to_owned(),
-            PersonsFile::Left(why) => return format!("not used: {why}"),
+            PersonsFile::Left(why) => {
+                self.updates_off = true;
+                return format!("not used: {why}");
+            }
             PersonsFile::Read(bytes) => bytes,
         };
         let Some(theirs) = carry::old(bytes) else {
+            self.updates_off = true;
             return "not used: the file is damaged".to_owned();
         };
+        self.updates_off |= theirs.updates_off;
         // As this version writes them, whatever the file has.
         self.persons = Settings {
             theme: theirs
@@ -253,6 +265,24 @@ impl Prefs {
         }
         let own = self.own().and_then(|s| s.last_section.as_deref());
         nav::reopened(own.or(self.persons.last_section.as_deref())?)
+    }
+
+    /// Whether a newer version is looked for at start and once a day. An "off" counts wherever the
+    /// person said it ([`Prefs::follow`]), and without any settings to read, nothing is looked for.
+    pub fn check_updates(&self) -> bool {
+        !self.updates_off && self.own().is_some_and(|s| s.check_updates_at_start)
+    }
+
+    /// The person switched that; [`Prefs::keep`] saves it, in the same frame. Without a file to keep
+    /// it in, it counts for this run.
+    pub fn set_check_updates(&mut self, on: bool) {
+        self.updates_off = false;
+        match &mut self.store {
+            Some(store) => store.get_mut().check_updates_at_start = on,
+            None => {
+                self.looked.get_or_insert_default().check_updates_at_start = on;
+            }
+        }
     }
 
     /// Custom Clean's ticks of the earlier runs ([`crate::cleaning::ticks`]): this copy's own.
@@ -617,6 +647,54 @@ mod tests {
             }
             assert!(crashed || !file.exists(), "saved without a crash");
         }
+    }
+
+    /// The person's "off" counts in every copy: one started as administrator, one whose settings
+    /// can't be read or are damaged, and one with no settings at all. Their "on" is no copy's but
+    /// theirs, and what is switched in this run counts in it.
+    #[test]
+    fn an_off_for_updates_counts_everywhere() {
+        let off = r#"{ "version": 1, "check_updates_at_start": false }"#;
+        let on = r#"{ "version": 1, "check_updates_at_start": true }"#;
+        let tmp = tempfile::tempdir().unwrap();
+        for (theirs, looks) in [
+            (PersonsFile::None, true),
+            (read(on), true),
+            (read(off), false),
+            (read("{ cut off"), false),
+            (PersonsFile::Left("it is a link".into()), false),
+        ] {
+            let mut prefs = Prefs::with(Store::open(tmp.path()));
+            prefs.follow(&theirs);
+            assert_eq!(prefs.check_updates(), looks, "{theirs:?}");
+        }
+        assert!(!Prefs::default().check_updates(), "no settings");
+        let mut nowhere = Prefs::without_a_place("the disk is full");
+        nowhere.follow(&read(on));
+        assert!(!nowhere.check_updates(), "no place for settings");
+        nowhere.set_check_updates(true);
+        assert!(nowhere.check_updates(), "switched on in this run");
+
+        let file = tmp.path().join("settings.json");
+        std::fs::write(&file, off).unwrap();
+        assert!(!Prefs::with(Store::open(tmp.path())).check_updates());
+        assert!(!Prefs::without_rights(tmp.path()).check_updates());
+        std::fs::write(&file, "{ cut off").unwrap();
+        assert!(!Prefs::with(Store::open(tmp.path())).check_updates());
+    }
+
+    /// The person's switch is saved, and there at the next start.
+    #[test]
+    fn the_switch_for_updates_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        for on in [false, true] {
+            let mut prefs = Prefs::with(Store::open(tmp.path()));
+            assert_eq!(prefs.check_updates(), !on);
+            prefs.set_check_updates(on);
+            prefs.keep(None, "health");
+            prefs.finish();
+        }
+        assert!(Prefs::with(Store::open(tmp.path())).check_updates());
     }
 
     /// The person's ticks decide what is cleaned: a copy started as administrator uses its own.

@@ -14,8 +14,10 @@ base64.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util"] }
+tokio = { workspace = true, features = ["fs", "io-util", "rt", "sync", "time"] }
 tracing.workspace = true
+# A zip copy's update, unpacked beside the program.
+zip.workspace = true
 # GitHub's latest-release answer.
 serde_json.workspace = true
 # The data folder's portable mode (how this copy was installed), and the running version.

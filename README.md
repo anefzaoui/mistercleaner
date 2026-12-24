@@ -173,7 +173,7 @@ licence is adapted, and it is credited.
   - ✅ wired into the app: a second launch brings the running window forward; the data folder refuses links, gets its own access rule and is held in place while the app runs ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
   - ✅ a crash watcher: after a crash or a freeze, the next start offers the report to read, copy or open as a GitHub issue; nothing is sent by itself ([#15](https://github.com/anefzaoui/mistercleaner/issues/15)).
   - 🔄 settings: the theme and the last section are kept, with backups, and the window says when they can't be; each other option comes with the feature it changes ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
-  - 🔄 a signed update check and download: the check runs from the bottom bar's link, and the verified download is built; the window and applying the update come next ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
+  - 🔄 updating itself: "Check for updates" opens a window that says what is new. Looking by itself at start and once a day, the checked download, and putting an update in place with a way back are built and switched off ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
 - 📋 Translations: every visible text through one catalogue ([#45](https://github.com/anefzaoui/mistercleaner/issues/45)).
 - ✅ One build for Windows 7 SP1 to 11, 64-bit and 32-bit
   ([#91](https://github.com/anefzaoui/mistercleaner/issues/91)); a PC without OpenGL 2.0 gets a message
@@ -269,7 +269,7 @@ A Cargo workspace; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the
 | [`mcl-ipc`](crates/ipc) | The data folder, the single instance, and the commands a second launch hands to the running copy |
 | [`mcl-settings`](crates/settings) | The settings file: backups, damaged files set aside, migrations, written on its own thread |
 | [`mcl-sysinfo`](crates/sysinfo) | System Info's facts: each category's readers, pages and copies |
-| [`mcl-update`](crates/update) | The signed update check and download: GitHub's latest release, verified against its signed checksums (the app runs the check from its bottom bar; the download isn't used yet) |
+| [`mcl-update`](crates/update) | Mister Cleaner's own update: GitHub's latest release, verified against its signed checksums, and a zip copy's files exchanged with a way back (the app runs the check; the rest is switched off yet) |
 | [`mcl-version`](crates/version) | The version and its forms: Windows' four numbers, the release tag, which version is newer; the program's version info |
 
 ## Contributing
