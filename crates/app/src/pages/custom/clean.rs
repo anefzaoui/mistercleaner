@@ -198,6 +198,7 @@ impl Clean {
     /// An answer is waited for.
     fn waits(&self) -> bool {
         self.at_work()
+            || self.settling()
             || self.look_asked > 0
             || self.past_asked > 0
             || (self.files.as_ref()).is_some_and(|f| f.all.is_none() && f.unread.is_none())
@@ -226,6 +227,7 @@ impl Clean {
         }
         match state {
             S::Past
+            | S::StartUntold
             | S::Selected
             | S::PastRegistry
             | S::DeleteKept
@@ -247,7 +249,7 @@ impl Clean {
                     return;
                 };
                 match state {
-                    S::Past => {}
+                    S::Past | S::StartUntold => {}
                     S::Selected | S::PastRegistry => {
                         self.past_table.list.sel.set(newest as usize);
                     }
@@ -330,7 +332,11 @@ impl Clean {
 
     /// Nothing is under way and nothing is asked: an order can be given.
     fn idle(&self) -> bool {
-        !self.at_work() && self.look_asked == 0 && self.question.is_none() && self.confirm.is_none()
+        !self.at_work()
+            && !self.settling()
+            && self.look_asked == 0
+            && self.question.is_none()
+            && self.confirm.is_none()
     }
 
     /// Why nothing can be ordered now; `busy`: Analyze runs.
@@ -340,6 +346,7 @@ impl Clean {
             View::Cleaning { .. } => "Off while it cleans.",
             View::PuttingBack { .. } => "Off while files are put back.",
             View::Deleting { .. } => "Off while files are deleted.",
+            _ if self.settling() => "Off while it settles what was cut off.",
             _ if self.reading() => "Go back to answer the question.",
             _ if busy => "Off while Analyze runs.",
             _ => return None,
@@ -428,14 +435,11 @@ impl Clean {
     /// look changes nothing, so nobody waits for it. Asked again when that takes very long, it may:
     /// the next start then settles what was cut off.
     pub fn may_close(&mut self) -> bool {
-        if self.work == 0 || self.closing.is_some_and(|at| at.elapsed() >= CLOSING) {
+        if !self.ending() || self.overdue() {
             return true;
         }
         if self.closing.is_none() {
             self.closing = Some(Instant::now());
-            if let Some(cleaner) = &mut self.cleaner {
-                cleaner.closing();
-            }
             self.stop_work();
         }
         false
@@ -443,7 +447,21 @@ impl Clean {
 
     /// Whether the window that waited is to close now: once, when the order has ended.
     pub fn closes(&mut self) -> bool {
-        self.work == 0 && self.closing.take().is_some()
+        !self.ending() && self.closing.take().is_some()
+    }
+
+    /// Something is under way that changes files: an order, or what the start settles.
+    fn ending(&self) -> bool {
+        self.work > 0 || self.settling()
+    }
+
+    fn settling(&self) -> bool {
+        self.cleaner.as_ref().is_some_and(|c| c.settling())
+    }
+
+    /// The window has waited so long that it closes when it is asked again.
+    fn overdue(&self) -> bool {
+        self.closing.is_some_and(|at| at.elapsed() >= CLOSING)
     }
 
     /// The window is wanted after all.
@@ -560,15 +578,21 @@ impl Clean {
                             self.noticed.push((About::CutUndo, clean));
                             (About::CutUndo, Some(notice::Act::GoOn(clean)))
                         }
-                        Cutoff::Deletion { clean, rest, .. } => {
+                        Cutoff::Deletion {
+                            clean, rest, stuck, ..
+                        } => {
                             self.noticed.push((About::CutDeletion, clean));
                             let act = notice::Act::PastCleans(About::CutDeletion);
-                            (About::CutDeletion, rest.any().then_some(act))
+                            (
+                                About::CutDeletion,
+                                (rest.any() || stuck.any()).then_some(act),
+                            )
                         }
                         Cutoff::Damage => {
                             let act = notice::Act::PastCleans(About::KeptList);
                             (About::KeptList, Some(act))
                         }
+                        Cutoff::Newer => (About::NewerList, None),
                     };
                     self.for_bar.push(ForBar::Say(Notice {
                         about,
@@ -646,8 +670,12 @@ impl Clean {
             }
             notice::Act::PastCleans(about) => {
                 self.files = None;
+                // Damage is read once the list is: until then the notice stays.
+                let read = self.past_asked == 0 && self.unread.is_none();
                 self.act(Act::Past);
-                self.notice_closed(about);
+                if read || about != About::KeptList {
+                    self.notice_closed(about);
+                }
             }
             notice::Act::StartFresh | notice::Act::SaveAgain => {}
         }
@@ -864,7 +892,23 @@ impl Clean {
             Some(why) => Listed::Unread(why),
             None => Listed::True(&self.past),
         };
-        let act = if let Some(f) = &mut self.files {
+        // Said only when it is true: before, closing again changes nothing.
+        let progress = Progress {
+            item: if self.overdue() {
+                Some(words::CLOSE_AGAIN.into())
+            } else {
+                progress.item
+            },
+            ..progress
+        };
+        let act = if self.closing.is_some() && self.work == 0 && self.settling() {
+            at_work(
+                ui,
+                p,
+                "Settling what was cut off, then Mister Cleaner closes...",
+                &progress,
+            )
+        } else if let Some(f) = &mut self.files {
             files(ui, p, f)
         } else {
             match &self.view {
