@@ -23,6 +23,7 @@ use super::{
 use crate::appicons::Known;
 
 pub mod exact;
+pub mod switch;
 
 use exact::{Exact, Holds};
 
@@ -83,6 +84,8 @@ pub struct Entry {
     /// What it starts, as written there; for a file in a Startup folder, the file.
     pub command: String,
     source: Source,
+    /// The entry as Windows has it, for switching it; none for one that System Configuration took out.
+    exact: Option<Exact>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,7 +107,22 @@ impl Entry {
 
     /// An entry that is nowhere, for pictures and tests (demo.rs).
     pub fn made_up(place: Place, on: bool, name: &str, command: &str) -> Entry {
-        entry(place, Some(on), name, Source::Command(command.into()))
+        Entry {
+            exact: Some(Exact {
+                place,
+                name: name.encode_utf16().collect(),
+                holds: Holds::Value(Stored::Whole {
+                    kind: Stored::TEXT,
+                    data: command
+                        .encode_utf16()
+                        .chain(Some(0))
+                        .flat_map(u16::to_le_bytes)
+                        .collect(),
+                }),
+                alone: true,
+            }),
+            ..entry(place, Some(on), name, Source::Command(command.into()))
+        }
     }
 }
 
@@ -174,12 +192,7 @@ pub fn entries(pc: &dyn Pc) -> Listed {
         Place::AccountFolder,
         Place::EveryonesFolder,
     ] {
-        let held = match place {
-            Place::AccountFolder => folder(pc, place, accounts_folder(pc)),
-            Place::EveryonesFolder => folder(pc, place, pc.everyones_folder()),
-            _ => exact::in_key(pc, place),
-        };
-        let Ok(held) = held else {
+        let Ok(held) = held(pc, place) else {
             out.unread.push(place.label());
             continue;
         };
@@ -224,6 +237,7 @@ pub(crate) fn listed(pc: &dyn Pc, e: &Exact) -> Option<Entry> {
         source,
     );
     shown.id = e.id();
+    shown.exact = Some(e.clone());
     if matches!(e.holds, Holds::File(_)) {
         without_lnk(&mut shown.name);
     }
@@ -248,6 +262,7 @@ fn entry(place: Place, on: Option<bool>, name: &str, source: Source) -> Entry {
             Source::TooLong => String::new(),
         },
         source,
+        exact: None,
     }
 }
 
@@ -256,6 +271,15 @@ fn entry(place: Place, on: Option<bool>, name: &str, source: Source) -> Entry {
 fn folder(pc: &dyn Pc, place: Place, dir: Option<PathBuf>) -> Result<exact::Held, String> {
     let dir = dir.ok_or("it isn't on this PC")?;
     exact::in_folder(pc, place, &dir)
+}
+
+/// What a place holds.
+fn held(pc: &dyn Pc, place: Place) -> Result<exact::Held, String> {
+    match place {
+        Place::AccountFolder => folder(pc, place, accounts_folder(pc)),
+        Place::EveryonesFolder => folder(pc, place, pc.everyones_folder()),
+        _ => exact::in_key(pc, place),
+    }
 }
 
 /// The account's Startup folder, where its registry says it is.

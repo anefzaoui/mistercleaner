@@ -27,6 +27,11 @@ window stays the default size; the reference size is reached only by a test copy
 (`tools/dev/shot.ps1 -Size 1008x669`, debug and `dev` builds), to compare with the reference
 screen.
 
+On a screen too small for the default window, the window opens inside the screen's free space (without
+the taskbar) and can be made as small as that. Down to the reference size its lists show fewer rows;
+below it everything is drawn smaller, by as much as the reference size needs to fit
+(`crates/app/src/fit.rs`).
+
 ## Checking it
 
 `tools/dev/shot.ps1 -Size WxH` shoots a page at a given client size (it refuses one that wouldn't
