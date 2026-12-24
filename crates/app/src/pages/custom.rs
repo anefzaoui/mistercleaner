@@ -25,6 +25,7 @@ pub enum GroupIcon {
     System,
     Advanced,
     Applications,
+    Multimedia,
     Internet,
     Utilities,
     Windows,
@@ -32,14 +33,15 @@ pub enum GroupIcon {
 
 use GroupIcon::*;
 
-/// A group's icon by its kind. Multimedia has no drawing of its own yet: it shows Applications'.
+/// A group's icon by its kind.
 fn icon_of(kind: Kind) -> GroupIcon {
     match kind {
         Kind::Browser => Browser,
         Kind::Explorer => Explorer,
         Kind::System => System,
         Kind::Advanced => Advanced,
-        Kind::Applications | Kind::Multimedia => Applications,
+        Kind::Applications => Applications,
+        Kind::Multimedia => Multimedia,
         Kind::Internet => Internet,
         Kind::Utilities => Utilities,
         Kind::Windows => Windows,
@@ -264,7 +266,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         }
         Run::Done(report) => {
             progress_bar(ui, p, 1.0);
-            results(ui, p, report, &mut st.custom_results);
+            results(ui, p, report, &st.custom, &mut st.custom_results);
         }
     }
 
@@ -726,6 +728,9 @@ const RES_HEAD_Y: f32 = 160.0;
 const RES_HEAD_TOP: f32 = 154.0;
 const RES_TOP: f32 = 182.0;
 const RES_BOTTOM: f32 = 566.0;
+/// A result's icon, and its name after it.
+const RES_ICON_X: f32 = 345.0;
+const RES_TEXT_X: f32 = RES_ICON_X + super::LIST_ICON + super::ICON_TEXT_GAP;
 const COL_SIZE: f32 = 790.0;
 const COL_FILES: f32 = 880.0;
 const COL_REGISTRY: f32 = 985.0;
@@ -861,7 +866,13 @@ fn left_out_text(folders: &[&str]) -> String {
 /// What Analyze found: a summary, then each ticked item's files, size and registry entries, in
 /// the shared list ([`crate::list`]): rows are selected with the mouse and the keys, Ctrl+C or
 /// the context menu copies them, and a scroll bar shows when they don't all fit.
-fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListState) {
+fn results(
+    ui: &mut Ui,
+    p: Place,
+    report: &Report,
+    custom: &crate::cleaning::Custom,
+    st: &mut crate::list::ListState,
+) {
     use crate::list::{self, BarShow, Command, Geometry, List};
     let t = theme::get();
     let o = p.origin();
@@ -938,7 +949,7 @@ fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListSta
     }
     text::draw(
         ui,
-        o + vec2(345.0, RES_HEAD_Y),
+        o + vec2(RES_ICON_X, RES_HEAD_Y),
         "Item",
         UI_BOLD,
         t.panel_text,
@@ -990,7 +1001,15 @@ fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListSta
             )
             .intersect(clip),
         );
-        let cell = text::draw(ui, o + vec2(345.0, y + 2.0), &f.label, UI, fg, bg);
+        // The icon the row has in the list on the left (#87).
+        if let Some((icon, kind)) = custom.icon_of(&f.label) {
+            let at = o + vec2(RES_ICON_X, y);
+            match icon {
+                Some(k) => crate::appicons::draw(ui, k, icon_rect(at)),
+                None => group_icon(ui, at, icon_of(kind)),
+            }
+        }
+        let cell = text::draw(ui, o + vec2(RES_TEXT_X, y + 2.0), &f.label, UI, fg, bg);
         let mut end = cell.max.x;
         // What it had to leave out (unreadable folders, links, unusable paths): its numbers may
         // be short, and a "0 bytes" may not mean empty. And whether it was looked at to the end.
@@ -1016,7 +1035,7 @@ fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListSta
         ui.set_clip_rect(clip);
         row.ends_at(ui, end.min(o.x + COL_SIZE - shift - 80.0));
         if end > o.x + COL_SIZE - shift - 80.0 {
-            cut.push((row.id, o + vec2(345.0, y + 2.0)));
+            cut.push((row.id, o + vec2(RES_TEXT_X, y + 2.0)));
         }
         if let Some(instead) = instead {
             text::draw_right(
@@ -1145,6 +1164,7 @@ fn group_drawing(icon: GroupIcon) -> &'static crate::icons::Icon {
         System => &g::SYSTEM,
         Advanced => &g::ADVANCED,
         Applications => &g::APPLICATIONS,
+        Multimedia => &crate::icons::kinds::MEDIA,
         Internet => &g::INTERNET,
         Utilities => &g::UTILITIES,
         Windows => &g::WINDOWS,
