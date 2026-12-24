@@ -102,6 +102,9 @@ Name: "{autodesktop}\{#ShownName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopi
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Start Mister Cleaner"; Flags: nowait postinstall skipifsilent unchecked
+; The program's own update runs this setup silently with /relaunch=1 and closes (its switches:
+; crates/update/src/job.rs). Mister Cleaner starts again with the rights it had, not the setup's.
+Filename: "{app}\{#AppExe}"; Flags: nowait runasoriginaluser; Check: Relaunch
 
 [Code]
 const
@@ -112,6 +115,23 @@ const
   KeptOff = 4;
   { How long a copy that was asked to close, and its crash monitor after it, are waited for. }
   CloseSeconds = 20;
+  { The same for a copy that started this setup as its own update: it is closing already. }
+  UpdateSeconds = 60;
+  { What Windows answers for a file in use: ERROR_SHARING_VIOLATION. }
+  InUse = 32;
+  { A folder that is a link to another place: FILE_ATTRIBUTE_REPARSE_POINT. }
+  LinkAttribute = $400;
+
+var
+  { Why the program's file couldn't be opened, as ProgramFree found it last: Windows' number, 0 for none. }
+  OpenError: Integer;
+  { Whether this setup put the program in place. }
+  Installed: Boolean;
+
+function CreateFile(Name: String; Access, Share: LongWord; Security: LongWord; How, Flags: LongWord; Template: LongWord): LongInt;
+  external 'CreateFileW@kernel32.dll stdcall';
+function CloseHandle(Handle: LongInt): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
 
 function ProgramFile: String;
 begin
@@ -123,17 +143,33 @@ end;
   of every account, and with administrator rights or not. Nothing is written. }
 function ProgramFree: Boolean;
 var
-  Stream: TFileStream;
+  Handle: LongInt;
 begin
+  OpenError := 0;
   Result := True;
   if not FileExists(ProgramFile) then
     Exit;
-  try
-    Stream := TFileStream.Create(ProgramFile, fmOpenReadWrite or fmShareDenyNone);
-    Stream.Free;
-  except
-    Log('The program is in use: ' + GetExceptionMessage);
+  { GENERIC_READ and GENERIC_WRITE, sharing everything, OPEN_EXISTING }
+  Handle := CreateFile(ProgramFile, $C0000000, 7, 0, 3, 0, 0);
+  if Handle <> -1 then
+    CloseHandle(Handle)
+  else
+  begin
+    OpenError := DLLGetLastError;
+    Log('The program''s file can''t be opened: ' + SysErrorMessage(OpenError));
     Result := False;
+  end;
+end;
+
+procedure WaitUntilFree(Seconds: Integer);
+var
+  Waited: Integer;
+begin
+  Waited := 0;
+  while (Waited < Seconds * 4) and not ProgramFree do
+  begin
+    Sleep(250);
+    Waited := Waited + 1;
   end;
 end;
 
@@ -142,16 +178,20 @@ end;
   make the administrators' folder. }
 procedure AskToClose;
 var
-  Code, Waited: Integer;
+  Code: Integer;
 begin
   if not IsAdmin then
     Exec(ProgramFile, '/exit', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Waited := 0;
-  while (Waited < CloseSeconds * 4) and not ProgramFree do
-  begin
-    Sleep(250);
-    Waited := Waited + 1;
-  end;
+  WaitUntilFree(CloseSeconds);
+end;
+
+{ Why the program can't be replaced or removed, after ProgramClosed gave up. }
+function WhyNotClosed: String;
+begin
+  if OpenError = InUse then
+    Result := 'Mister Cleaner is still open.'
+  else
+    Result := 'Windows doesn''t let the program''s file be changed: ' + SysErrorMessage(OpenError);
 end;
 
 { True once nothing runs from the program's file; False when the person cancels, or, with nobody to
@@ -161,7 +201,8 @@ var
   Text: String;
 begin
   Result := ProgramFree;
-  if Result then
+  { Another reason than a running copy: closing something wouldn't help. }
+  if Result or (OpenError <> InUse) then
     Exit;
   if Quiet then
   begin
@@ -181,7 +222,7 @@ begin
     'No window to be seen? It may be open in another account on this PC, or still finishing a restore point, ' +
     'which can take up to 20 minutes. Nothing is closed by force.';
   Result := ProgramFree;
-  while not Result do
+  while not Result and (OpenError = InUse) do
   begin
     if MsgBox(Text, mbInformation, MB_RETRYCANCEL) <> IDRETRY then
       Exit;
@@ -191,23 +232,163 @@ end;
 
 { ---- Setup ---- }
 
-{ A portable copy keeps its settings beside itself, and so would a program installed over it. }
+{ This setup was started by the program's own update, which closed the program for it. }
+function Relaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') = '1');
+end;
+
+{ What Setup wrote down of the copy that is installed, for this account or for everyone as this setup
+  runs; empty for none. }
+function Noted(Name: String): String;
+begin
+  if not RegQueryStringValue(HKA, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#AppId}}_is1', Name, Result) then
+    Result := '';
+end;
+
+function OurFolder: String;
+begin
+  Result := RemoveBackslashUnlessRoot(Noted('Inno Setup: App Path'));
+end;
+
+{ Whether the installed copy is newer than the one in this setup. A program without a readable version
+  is a damaged one, which this setup may repair. }
+function NewerInstalled: Boolean;
+var
+  Theirs, Mine: Int64;
+begin
+  Result := False;
+  if (OurFolder <> '') and GetPackedVersion(AddBackslash(OurFolder) + '{#AppExe}', Theirs) and
+    StrToVersion('{#FileVersion}', Mine) then
+    Result := ComparePackedVersion(Theirs, Mine) > 0;
+end;
+
+function InitializeSetup: Boolean;
+begin
+  Result := False;
+  if NewerInstalled then
+    SuppressibleMsgBox('A newer version, Mister Cleaner ' + Noted('DisplayVersion') + ', is already installed. ' +
+      'This setup has the older version {#AppVersion}, so nothing was changed.' + #13#10#13#10 +
+      'If you want the older one, remove the newer one first.', mbError, MB_OK, IDOK)
+  else if Relaunch and (OurFolder = '') then
+    Log('An update, and no installed copy to update: nothing was changed')
+  else
+    Result := True;
+end;
+
+function IsOurs(Dir: String): Boolean;
+begin
+  Result := (OurFolder <> '') and (CompareText(Dir, OurFolder) = 0);
+end;
+
+{ A folder that is there and can't be looked into isn't an empty one. }
+function IsEmpty(Dir: String): Boolean;
+var
+  Entry: TFindRec;
+begin
+  Result := not DirExists(Dir);
+  if Result or not FindFirst(AddBackslash(Dir) + '*', Entry) then
+    Exit;
+  try
+    Result := True;
+    repeat
+      if (Entry.Name <> '.') and (Entry.Name <> '..') then
+        Result := False;
+    until not Result or not FindNext(Entry);
+  finally
+    FindClose(Entry);
+  end;
+end;
+
+{ Only administrators can make or change a folder right inside Program Files. Almost anywhere else, other
+  accounts and programs could put another program in this one's place, and it may later be run as
+  administrator. A folder further inside may have been opened to everyone by its own program. }
+function KeptFromOthers(Dir: String): Boolean;
+var
+  Entry: TFindRec;
+begin
+  Result := CompareText(ExtractFileDir(Dir), ExpandConstant('{commonpf}')) = 0;
+  if Result and FindFirst(Dir, Entry) then
+  begin
+    Result := (Entry.Attributes and LinkAttribute) = 0;
+    FindClose(Entry);
+  end;
+end;
+
+{ Why Mister Cleaner can't be installed in this folder, in a sentence; empty when it can. }
+function FolderProblem(Chosen: String): String;
+var
+  Dir: String;
+begin
+  Result := '';
+  Dir := RemoveBackslashUnlessRoot(ExpandFileName(Chosen));
+  { A portable copy keeps its settings beside itself, and so would a program installed over it. }
+  if FileExists(AddBackslash(Dir) + 'mistercleaner.portable') then
+    Result := 'This folder holds a portable copy of Mister Cleaner. Please choose another folder; ' +
+      'the portable copy stays as it is.'
+  { Files of the same names would be replaced now, and deleted when Mister Cleaner is removed. }
+  else if not IsOurs(Dir) and not IsEmpty(Dir) then
+    Result := 'There are other files in this folder. Please choose an empty folder or a new one, ' +
+      'so that none of them is replaced.'
+  else if IsAdminInstallMode and not KeptFromOthers(Dir) then
+    Result := 'For everyone on this PC, Mister Cleaner has to be in a folder of its own right inside ' +
+      ExpandConstant('{commonpf}') + '. Elsewhere, other programs could change it. ' +
+      'To use another folder, install it for your account only.';
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Problem: String;
 begin
   Result := True;
-  if (CurPageID = wpSelectDir) and FileExists(AddBackslash(WizardDirValue) + 'mistercleaner.portable') then
+  if CurPageID <> wpSelectDir then
+    Exit;
+  Problem := FolderProblem(WizardDirValue);
+  if Problem <> '' then
   begin
-    SuppressibleMsgBox('This folder holds a portable copy of Mister Cleaner. Please choose another folder; ' +
-      'the portable copy stays as it is.', mbError, MB_OK, IDOK);
+    SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
     Result := False;
   end;
 end;
 
+{ An update doesn't show the folder's page, so its folder is judged here. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  Result := '';
+  Result := FolderProblem(WizardDirValue);
+  if Result <> '' then
+    Exit;
+  if Relaunch then
+    WaitUntilFree(UpdateSeconds);
   if not ProgramClosed(WizardSilent) then
-    Result := 'Mister Cleaner is still open, so nothing was changed. Close it, then start this setup again.';
+    Result := WhyNotClosed + #13#10#13#10 + 'Nothing was changed. Once that is solved, start this setup again.';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    Installed := True;
+end;
+
+{ The program closed for its update. When the update stops, the copy that is there starts again and says
+  so (its words: crates/app/src/selfupdate/finish.rs). }
+procedure DeinitializeSetup;
+var
+  Why, Exe: String;
+  Code: Integer;
+begin
+  if Relaunch and not Installed and (OurFolder <> '') then
+  begin
+    Exe := AddBackslash(OurFolder) + '{#AppExe}';
+    Why := 'other';
+    if OpenError = InUse then
+      Why := 'in-use';
+    try
+      if not ExecAsOriginalUser(Exe, '/update-undone=' + Why, '', SW_SHOWNORMAL, ewNoWait, Code) then
+        Log('The program didn''t start again: ' + SysErrorMessage(Code));
+    except
+      Log('The program didn''t start again: ' + GetExceptionMessage);
+    end;
+  end;
 end;
 
 { ---- Uninstall ---- }
@@ -263,8 +444,11 @@ end;
 function InitializeUninstall: Boolean;
 begin
   Result := ProgramClosed(UninstallSilent);
-  if not Result then
-    Log('Mister Cleaner is still open: nothing was removed');
+  if Result then
+    Exit;
+  Log('Nothing was removed. ' + WhyNotClosed);
+  if (OpenError <> InUse) and not UninstallSilent then
+    MsgBox(WhyNotClosed + #13#10#13#10 + 'Nothing was removed.', mbError, MB_OK);
 end;
 
 procedure AskAboutKept;

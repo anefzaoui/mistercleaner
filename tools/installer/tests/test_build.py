@@ -4,6 +4,7 @@ but Inno Setup's compiler, and that only where it is installed."""
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import struct
 import sys
@@ -155,8 +156,9 @@ class Script(Case):
         parts = dict(zip(sections[1::2], sections[2::2]))
         for line in re.findall(r"^Name:.*$", parts["Tasks"], re.MULTILINE):
             self.assertIn("unchecked", line)
+        # Started without being asked only for the program's own update, which closed it.
         for line in re.findall(r"^Filename:.*$", parts["Run"], re.MULTILINE):
-            self.assertIn("unchecked", line)
+            self.assertRegex(line, "unchecked|Check: Relaunch$")
         self.assertEqual(len(re.findall(r"^Source:", parts["Files"], re.MULTILINE)), 1)
         self.assertIn("CloseApplications=no", parts["Setup"])
         for word in ("CreateDownloadPage", "DownloadTemporaryFile", "taskkill", "TerminateProcess", "DelTree"):
@@ -166,10 +168,58 @@ class Script(Case):
         self.assertIn("MB_YESNO or MB_DEFBUTTON2", self.text)
         self.assertRegex(self.text, r"if UninstallSilent then\s+begin\s+RemoveKept := ToldToRemoveKept;")
 
+    def code(self, name: str) -> str:
+        """A function of the script, from its name to its end."""
+        found = re.search(rf"^(?:function|procedure) {name}\b.*?^end;$", self.text, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(found, name)
+        return found[0]
+
+    def test_a_folder_is_judged_on_every_way_in(self):
+        # The folder's page is skipped by an update, and by nobody else.
+        self.assertIn("FolderProblem(WizardDirValue)", self.code("NextButtonClick"))
+        ready = self.code("PrepareToInstall")
+        self.assertIn("FolderProblem(WizardDirValue)", ready)
+        self.assertLess(ready.index("FolderProblem"), ready.index("ProgramClosed"))
+        judge = self.code("FolderProblem")
+        self.assertIn("mistercleaner.portable", judge)
+        self.assertRegex(judge, r"not IsOurs\(Dir\) and not IsEmpty\(Dir\)")
+        self.assertRegex(judge, r"IsAdminInstallMode and not KeptFromOthers\(Dir\)")
+        self.assertIn("{commonpf}", self.code("KeptFromOthers"))
+        # A folder that can't be looked into isn't an empty one.
+        self.assertRegex(self.code("IsEmpty"), r"Result := not DirExists\(Dir\);")
+
+    def test_an_older_setup_stops_before_anything_else(self):
+        start = self.code("InitializeSetup")
+        self.assertIn("NewerInstalled", start)
+        newer = self.code("NewerInstalled")
+        self.assertIn("StrToVersion('{#FileVersion}'", newer)
+        self.assertRegex(newer, r"ComparePackedVersion\(Theirs, Mine\) > 0")
+
+    def test_an_update_of_the_program_itself(self):
+        # The switch the program starts it with, and a silent run only.
+        self.assertRegex(self.code("Relaunch"), r"WizardSilent and \(ExpandConstant\('\{param:relaunch\|0\}'\) = '1'\)")
+        self.assertRegex(self.text, r'(?m)^Filename: "\{app\}\\\{#AppExe\}"; Flags: nowait runasoriginaluser; Check: Relaunch$')
+        # Said there in the program's own code, once its update is in (#17).
+        job = (ROOT / "crates/update/src/job.rs")
+        if job.is_file() and "SETUP_ARGS" in job.read_text("utf-8"):
+            self.assertIn('"/relaunch=1"', job.read_text("utf-8"))
+        # It closed itself for the update: when that stops, the version from before starts again.
+        self.assertRegex(self.code("DeinitializeSetup"), r"if Relaunch and not Installed")
+        self.assertIn("/update-undone=", self.code("DeinitializeSetup"))
+
+    def test_only_a_file_in_use_counts_as_open(self):
+        self.assertRegex(self.text, r"InUse = 32;")
+        self.assertNotIn("TFileStream", self.text)
+        self.assertRegex(self.code("ProgramClosed"), r"OpenError <> InUse")
+
     def test_it_compiles(self):
         try:
             build.compiler()
         except build.Stop as why:
+            # Said where it is seen; where the compiler has to be there, NEED_INNO_SETUP=1 makes it a failure.
+            self.assertNotEqual(os.environ.get("NEED_INNO_SETUP"), "1", why)
+            mark = "::warning::" if os.environ.get("GITHUB_ACTIONS") == "true" else "\nWarning: "
+            print(f"{mark}The installer's script was not compiled here. {why}", flush=True)
             self.skipTest(str(why))
         self.put(self.files())
         self.put(self.files() | {build.PROGRAM: program(0x014C)}, "x86")
