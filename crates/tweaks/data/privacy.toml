@@ -1743,3 +1743,33 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-location"
+name = "Apps can't use my location"
+does = "No app from the Store can ask where you are. Other programs are not affected."
+loses = "Maps and weather apps don't know where you are."
+page = "privacy"
+group = "What apps may use"
+words = ["GPS"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-location"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesslocation" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesslocation", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessLocation"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
