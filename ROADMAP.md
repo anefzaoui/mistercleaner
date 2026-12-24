@@ -175,7 +175,8 @@ Phase E, the classic cleaner's features done properly:
     - 📋 Winapp2's other 2,069 entries read one by one: until then an unread one says so and is never ticked, or isn't offered when it may delete a backup, saved passwords or keys, files in Documents, Pictures and the like, everything a Store app keeps, conversations, mail, unfinished downloads or work not saved yet
   - ✅ A Winapp2 entry that only repeats an item of the page is left out of the Applications tab once that item works; every listed entry is compared with the page's items in a test, and today only "Windows Recycle Bin" repeats one, which stays until "Empty Recycle Bin" works ([#86](https://github.com/anefzaoui/mistercleaner/issues/86))
   - 🔄 The Windows tab's items that had no cleaning code (Explorer, System, Advanced: 18) ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
-    - ✅ Nine have definitions of our own, listed by Analyze: memory dumps, the disk check's fragments, dead shortcuts in the Start menu and on the desktop, old prefetch data, IIS logs, and Explorer's menu order, window places and user assist lists
+    - ✅ Eight have definitions of our own, listed by Analyze: memory dumps, dead shortcuts in the Start menu and on the desktop, old prefetch data, IIS logs, and Explorer's menu order, window places and user assist lists
+    - ✅ Chkdsk File Fragments shows how many files Windows' disk check saved and their size, and leaves them alone: one can be a person's whole file
     - 🔄 Seven are read by Analyze and can't be cleaned yet: the Recycle Bin, the clipboard, the DNS cache, network passwords, the tray's icon list, missing folders in the Path, an old Windows; their acts are described and switched off
     - 📋 Custom Files and Folders (needs the person's list in Options) and Wipe Free Space (with Drive Wiper)
   - 📋 The registry, read for the account being cleaned: entries found by a registry key, and `RegKey` values in Analyze
