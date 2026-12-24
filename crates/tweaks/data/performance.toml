@@ -218,3 +218,32 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "performance-game-recording-off"
+name = "Turn off Windows' game recording"
+does = "Windows no longer records games in the background or on request."
+loses = "The Game Bar can't record or stream any more. Other recorders still work."
+page = "performance"
+group = "Games and graphics"
+words = ["Game DVR", "Game Bar", "capture", "Xbox"]
+level = "careful"
+after = "restart"
+admin = true
+settings = "ms-settings:gaming-gamedvr"
+windows = [
+    { from = 10240, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-applicationmanagement" },
+    { from = 10240, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-applicationmanagement", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\GameDVR'
+name = "AllowGameDVR"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
