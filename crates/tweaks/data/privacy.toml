@@ -443,3 +443,29 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "error-reporting"
+name = "Turn off Windows Error Reporting"
+does = "When a program crashes, Windows no longer makes a report for Microsoft."
+loses = "Windows no longer finds solutions for crashes, and there are no reports to look at later."
+page = "privacy"
+group = "Diagnostic data"
+words = ["crash reports", "WER"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/windows/win32/wer/wer-settings" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/win32/wer/wer-settings", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting'
+name = "Disabled"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
