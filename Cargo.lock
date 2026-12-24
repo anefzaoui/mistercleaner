@@ -2283,6 +2283,7 @@ checksum = "4facc753ae494aeb6e3c22f839b158aebd4f9270f55cd3c79906c45476c47ab4"
 name = "mcl-app"
 version = "0.1.0-pre.1"
 dependencies = [
+ "chrono",
  "eframe",
  "egui",
  "image",
@@ -2291,6 +2292,7 @@ dependencies = [
  "mcl-crash",
  "mcl-debloat",
  "mcl-ipc",
+ "mcl-lists",
  "mcl-registry",
  "mcl-settings",
  "mcl-sysinfo",
@@ -2367,6 +2369,16 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
+]
+
+[[package]]
+name = "mcl-lists"
+version = "0.1.0-pre.1"
+dependencies = [
+ "idna",
+ "mcl-cleaners",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

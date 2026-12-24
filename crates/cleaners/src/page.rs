@@ -152,10 +152,13 @@ pub fn sorted(p: &PageItem) -> Sorted {
 }
 
 /// The page's items whose job Mister Cleaner's own code does, by id, each with a word for what that
-/// code deletes. None does yet. **An item is added here in the same change that makes it do
+/// code deletes. **An item is added here in the same change that makes it do
 /// something, and its word changes whenever it deletes more**: a saved tick counts only for what
 /// it was given to ([`crate::mark`]), so one set while the item did nothing doesn't count then.
-pub const OWN_CODE: &[(&str, &str)] = &[];
+pub const OWN_CODE: &[(&str, &str)] = &[(
+    "mcl/advanced/custom-files-and-folders",
+    "deletes the files and folders on the person's list in Options > Include",
+)];
 
 /// The word of [`OWN_CODE`] for the item `id`; none while no code of ours does its job.
 pub fn own_code(id: &str) -> Option<&'static str> {

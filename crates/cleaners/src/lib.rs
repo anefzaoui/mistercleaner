@@ -13,6 +13,8 @@
 //! - [`page`] maps the Custom Clean page's own items onto the definitions.
 //!
 //! - [`own`] keeps every item off Mister Cleaner's own folders: Analyze doesn't run without them.
+//! - [`person`] keeps every item off what the person excluded, and off a file that holds something
+//!   they keep (a cookie).
 //! - [`sets`] says which listed files are one database, and go together or stay.
 //!
 //! Cleaning itself is not here: [`Analysis::plan`] checks the list again and gives the [`Target`]s
@@ -27,6 +29,7 @@ pub mod model;
 pub mod own;
 pub mod page;
 pub mod pattern;
+pub mod person;
 pub mod registry;
 pub mod sets;
 pub mod sources;
@@ -43,6 +46,7 @@ pub use env::Env;
 pub use kinds::ItemKind;
 pub use model::{Detect, Exclude, FileRule, FolderPolicy, Item, Rule, WinVer, WindowsRange};
 pub use own::{Copies, HardLinks, Links, NotProtected, OwnFolders};
+pub use person::{KeepsFile, Person};
 pub use registry::{Hive, MemoryRegistry, NoRegistry, RegKey, RegistryView, ValueText};
 pub use sources::Source;
 

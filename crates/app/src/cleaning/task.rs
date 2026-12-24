@@ -7,10 +7,12 @@ use std::time::{Duration, Instant};
 
 use mcl_cleaners::page::{APP_GROUPS, PAGE_ITEMS, WINDOWS_TAB_HEADINGS};
 use mcl_cleaners::{Item, Limits, NotProtected, Options, Progress, Stopped, Target};
+use mcl_lists::Lists;
 
 use super::account::Account;
 use super::catalog::{self, Row};
 use super::icons;
+use super::person;
 
 /// Gives the definitions, on the background thread: reading them all takes a moment.
 pub type Loader = Box<dyn FnOnce() -> &'static [Item] + Send>;
@@ -199,11 +201,24 @@ pub struct Analyzing {
 }
 
 impl Analyzing {
-    /// Starts Analyze of `selected` on its own thread; `wake` is called once it is done.
+    /// [`Analyzing::start_with`] empty lists.
+    #[cfg(test)]
     pub fn start(
         selected: Vec<Selected>,
         defs: Loader,
         account: Arc<Account>,
+        wake: impl Fn() + Send + 'static,
+    ) -> Analyzing {
+        Analyzing::start_with(selected, defs, account, Lists::default(), wake)
+    }
+
+    /// Starts Analyze of `selected` on its own thread, by Options' `lists`; `wake` is called once it
+    /// is done.
+    pub fn start_with(
+        selected: Vec<Selected>,
+        defs: Loader,
+        account: Arc<Account>,
+        lists: Lists,
         wake: impl Fn() + Send + 'static,
     ) -> Analyzing {
         let progress = Progress::new();
@@ -213,7 +228,7 @@ impl Analyzing {
         let rx = spawn(
             "mcl-analyze",
             move || {
-                let report = run(&selected, defs(), &account, p, &o)?;
+                let report = run(&selected, defs(), &account, &lists, p, &o)?;
                 tracing::info!(
                     "Analyze: {} items, {} files, {} bytes, {} registry entries, stopped: {:?}, {} ms",
                     report.findings.len(),
@@ -281,16 +296,22 @@ fn run(
     selected: &[Selected],
     defs: &[Item],
     account: &Account,
+    lists: &Lists,
     progress: Arc<Progress>,
     owners_out: &OnceLock<Vec<usize>>,
 ) -> Result<Report, NotProtected> {
     let started = Instant::now();
+    let ready = person::ready(lists, account)?;
     let by_id: HashMap<&str, &Item> = defs.iter().map(|d| (d.id.as_str(), d)).collect();
     let mut items: Vec<&Item> = Vec::new();
     let mut owners: Vec<usize> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for (row, s) in selected.iter().enumerate() {
         for id in &s.defs {
+            if id == person::INCLUDE && seen.insert(id.as_str()) {
+                items.extend(&ready.include);
+                owners.extend(ready.include.iter().map(|_| row));
+            }
             if let Some(item) = by_id.get(id.as_str())
                 && seen.insert(id.as_str())
             {
@@ -303,11 +324,12 @@ fn run(
     let options = Options {
         limits: Limits::default(),
         progress: Some(progress),
-        now: None,
+        person: ready.person,
+        ..Options::default()
     };
     let analysis = mcl_cleaners::analyze(
         &items,
-        &account.env,
+        &ready.env,
         &*account.registry,
         account.protected.as_ref().map_err(Clone::clone)?,
         &options,
@@ -317,6 +339,11 @@ fn run(
         .map(|s| Finding {
             label: s.label.clone(),
             not_yet: s.defs.is_empty(),
+            // The person's own files and folders that are refused now.
+            skipped: match s.defs.iter().any(|d| d == person::INCLUDE) {
+                true => ready.refused.len() as u64 + ready.include_unread as u64,
+                false => 0,
+            },
             ..Finding::default()
         })
         .collect();
@@ -338,7 +365,10 @@ fn run(
         // Its numbers count for the first row that names it; that it isn't finished holds for each.
         if report.cut_short {
             for (f, s) in findings.iter_mut().zip(selected) {
-                f.cut_short |= s.defs.contains(&report.item);
+                f.cut_short |= s
+                    .defs
+                    .iter()
+                    .any(|d| *d == report.item || person::is_include(d, &report.item));
             }
         }
     }
@@ -377,6 +407,7 @@ mod tests {
             protected: protect(&root.join("Mister Cleaner")),
             own: false,
             left_out: Vec::new(),
+            folders: Some(mcl_lists::Folders::default()),
         })
     }
 
@@ -524,6 +555,79 @@ mod tests {
         // Nothing changed on the disk.
         assert!(root.join(local).join(r"Alpha\a.log").exists());
         assert!(root.join(roaming).join(r"Beta\sub\y.tmp").exists());
+    }
+
+    /// Options' lists count: the person's own folder goes with its row only, what they excluded stays
+    /// in every item, and a place that is refused is counted as left out.
+    #[test]
+    fn options_lists_decide_what_is_found() {
+        use mcl_lists::{Entry, Exclusion, Inclusion, List, Look};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+        let mine = root.join(r"Users\tester\old");
+        file(&root, r"Users\tester\old\a.log", 5);
+        file(&root, r"Users\tester\old\keep\b.log", 7);
+        file(&root, r"Users\tester\AppData\Local\Alpha\c.log", 11);
+        let at = |p: &Path| p.display().to_string();
+        let folder = |p: &Path| Inclusion {
+            drive: person::DISK.drive(&at(p)),
+            ..Inclusion::folder(&at(p), "", true, false).unwrap()
+        };
+        let lists = Lists {
+            include: List(vec![
+                Entry::Known(folder(&mine)),
+                Entry::Known(folder(&root.join("Windows"))),
+            ]),
+            exclude: List(vec![
+                Entry::Known(Exclusion::folder(&at(&mine.join("keep"))).unwrap()),
+                Entry::Known(Exclusion::kinds("", "c.*").unwrap()),
+            ]),
+            ..Lists::default()
+        };
+        let selected = |job: &str| {
+            vec![Selected {
+                label: "a row".into(),
+                defs: vec![job.to_owned()],
+            }]
+        };
+        let found = |job: &str, lists: &Lists| {
+            let account = account(&root, "");
+            let a = Analyzing::start_with(
+                selected(job),
+                loader(defs(INI)),
+                account,
+                lists.clone(),
+                || {},
+            );
+            let report = wait(|| ready(a.poll())).unwrap();
+            let f = &report.findings[0];
+            (f.files, f.bytes, f.skipped, f.not_yet)
+        };
+        assert_eq!(found(person::INCLUDE, &lists), (1, 5, 1, false));
+        assert_eq!(found("winapp2/Alpha Logs", &lists), (0, 0, 0, false));
+        let none = Lists::default();
+        assert_eq!(found("winapp2/Alpha Logs", &none), (1, 11, 0, false));
+        assert_eq!(found(person::INCLUDE, &none), (0, 0, 0, false));
+
+        // An exclusion that isn't understood: nothing is analyzed, and it says where to look.
+        let unread = Lists {
+            exclude: List(vec![Entry::Unknown(serde_json::json!(7))]),
+            ..Lists::default()
+        };
+        let jobs = selected("winapp2/Alpha Logs");
+        let a = Analyzing::start_with(jobs, loader(defs(INI)), account(&root, ""), unread, || {});
+        let why = wait(|| ready(a.poll())).unwrap_err();
+        assert!(why.0.contains("Options > Exclude"), "{why}");
+
+        // Nor while the settings couldn't be read, and the lists may miss something.
+        let unsure = Lists {
+            unsure: true,
+            ..Lists::default()
+        };
+        let jobs = selected("winapp2/Alpha Logs");
+        let a = Analyzing::start_with(jobs, loader(defs(INI)), account(&root, ""), unsure, || {});
+        let why = wait(|| ready(a.poll())).unwrap_err();
+        assert_eq!(why.0, mcl_lists::UNSURE);
     }
 
     /// Asked for by its id (a saved setting's, an older version's), an item that isn't offered
@@ -706,6 +810,7 @@ mod tests {
             protected: protect(&local.join(r"Gamma\own")),
             own: false,
             left_out: Vec::new(),
+            folders: Some(mcl_lists::Folders::default()),
         });
         let a = Analyzing::start(
             vec![

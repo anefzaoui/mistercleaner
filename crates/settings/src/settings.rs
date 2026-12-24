@@ -44,6 +44,20 @@ pub struct Settings {
     /// (`crates/app/src/cleaning/ticks.rs`). Any value, kept as it came, so that a wrong one costs
     /// no other setting: read it with [`Settings::ticks`].
     pub custom_ticks: Value,
+    /// Options > Exclude: what no clean touches. A list, as the next two: the app says what an entry
+    /// is (`mcl-lists`), and any value is kept as it came. One the app can't read counts as the more
+    /// careful thing: nothing is analyzed with an exclusion it doesn't understand.
+    pub exclude: Value,
+    /// Options > Include: the person's own files and folders to clean.
+    pub include: Value,
+    /// Options > Cookies: the sites whose cookies stay.
+    pub kept_cookies: Value,
+    /// The three lists above may miss something: a start found the settings unreadable, or took an
+    /// earlier copy of them, and the person hasn't looked at the lists since. Nothing is analyzed.
+    pub lists_unsure: bool,
+    /// Options > Scheduling: when Windows would start a clean; `null` for never. Nothing starts by
+    /// it yet.
+    pub schedule: Value,
     /// Settings this version doesn't know, as they were read: a newer Mister Cleaner's, written
     /// back as they came, so they are there again once it is updated.
     #[serde(flatten)]
@@ -59,6 +73,11 @@ impl Default for Settings {
             last_section: None,
             theme: None,
             custom_ticks: Value::Object(Object::new()),
+            exclude: Value::Array(Vec::new()),
+            include: Value::Array(Vec::new()),
+            kept_cookies: Value::Array(Vec::new()),
+            lists_unsure: false,
+            schedule: Value::Null,
             extra: Object::new(),
         }
     }

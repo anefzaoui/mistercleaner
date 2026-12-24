@@ -21,6 +21,7 @@ pub mod catalog;
 )]
 pub mod contents;
 pub mod icons;
+pub mod person;
 pub mod state;
 pub mod task;
 pub mod ticks;

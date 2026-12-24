@@ -26,6 +26,7 @@ use crate::kinds::ItemKind;
 use crate::model::{Detect, EntryKind, Exclude, FileRule, FolderPolicy, Item, Rule};
 use crate::own::{NotProtected, OwnFolders, Settled, is_still_real, opens_as_another};
 use crate::pattern::{self, Dialect, Glob, PathPattern};
+use crate::person::Person;
 use crate::registry::{RegKey, RegistryView, ValueText};
 
 /// One thing to clean: the hand-over to the change engine, which backs it up and applies it.
@@ -128,6 +129,8 @@ pub struct Options {
     pub progress: Option<Arc<Progress>>,
     /// The time an item's age limit ([`Item::min_age`]) counts back from; `None`: now.
     pub now: Option<SystemTime>,
+    /// What the person wants left alone, whichever item covers it.
+    pub person: Person,
 }
 
 /// What was left out, and why: each place once per item, however many of its rules meet it
@@ -178,6 +181,8 @@ pub struct Analysis {
     env: Env,
     /// The folders of the other copies met ([`crate::Copies`]).
     copies: Vec<PathBuf>,
+    /// What the person wants left alone ([`Options::person`]).
+    person: Person,
 }
 
 /// What to clean, checked again when it was asked for ([`Analysis::plan`]).
@@ -186,7 +191,8 @@ pub struct Plan {
     /// Every target once, in the order to apply them: files, then folders deepest first, then
     /// registry values, then keys.
     pub targets: Vec<Target>,
-    /// Listed by Analyze, and no longer sure not to be Mister Cleaner's own.
+    /// Listed by Analyze, and since then the person's to keep ([`Options::person`]), or no longer
+    /// sure not to be Mister Cleaner's own.
     pub left_out: Vec<Target>,
     /// Mister Cleaner's own folders, and what other copies met keep ([`crate::Copies`]): the change
     /// engine protects these too.
@@ -206,13 +212,15 @@ impl Analysis {
     }
 
     /// The one way from what was listed to what may be cleaned: every target once, each checked
-    /// against Mister Cleaner's own folders again, as they are now. Ask for it when cleaning
-    /// starts, not when the list is shown: a folder can become a link in between, and a file a
-    /// hard link. Refused when the own folders can't be made sure of.
+    /// against Mister Cleaner's own folders and what the person keeps again, as they are now. Ask
+    /// for it when cleaning starts, not when the list is shown: a folder can become a link in
+    /// between, a file a hard link, and a browser can get a cookie the person keeps. Refused when
+    /// the own folders, or an exclusion of the person's, can't be made sure of.
     pub fn plan(&self, registry: &dyn RegistryView) -> Result<Plan, NotProtected> {
         let mut disk = Disk::default();
         let mut own = self.own.settle(&mut disk)?;
         own.met(&self.copies);
+        let keeps = Excludes::of_person(&self.person, &self.env, &mut disk)?;
         let mut seen = HashSet::new();
         let (mut targets, left_out): (Vec<Target>, Vec<Target>) = self
             .items
@@ -222,22 +230,27 @@ impl Analysis {
             .cloned()
             .partition(|t| match t {
                 Target::File { path, .. } => {
-                    is_still_real(path, &mut disk)
+                    !keeps.path(path)
+                        && !self.person.keeps(path)
+                        && is_still_real(path, &mut disk)
                         && !own.holds(path, false)
                         && !own.is_in_a_copy(path, &mut disk)
                         && !own.is_other_name(path, &mut disk)
                 }
                 Target::Folder { path } => {
-                    is_still_real(path, &mut disk)
+                    !keeps.path(path)
+                        && is_still_real(path, &mut disk)
                         && !own.holds(path, true)
                         && !own.is_in_a_copy(path, &mut disk)
                         && !own.has_a_copy(path, &mut disk)
                 }
                 Target::RegistryValue { key, name } => {
-                    !names_own(key, Some(name), registry, &own, &self.env, &mut disk)
+                    !keeps.keeps_key(key, Some(name))
+                        && !names_own(key, Some(name), registry, &own, &self.env, &mut disk)
                 }
                 Target::RegistryKey { key } => {
-                    !names_own(key, None, registry, &own, &self.env, &mut disk)
+                    !keeps.keeps_key(key, None)
+                        && !names_own(key, None, registry, &own, &self.env, &mut disk)
                 }
             });
         targets.sort_by_key(|t| match t {
@@ -304,7 +317,8 @@ fn is_child_of(child: &Path, dir: &Path) -> bool {
 }
 
 /// Lists what `items` would clean, never anything of Mister Cleaner's own (`own`). Reads folders
-/// and asks `registry`; changes nothing. Refused when the own folders can't be made sure of.
+/// and asks `registry`; changes nothing. Refused when the own folders can't be made sure of, or an
+/// exclusion of the person's can't be placed.
 pub fn analyze(
     items: &[&Item],
     env: &Env,
@@ -317,6 +331,8 @@ pub fn analyze(
     let mut walk = Walk::new(env, options.limits, Some(settled));
     walk.disk = disk;
     walk.progress = options.progress.clone();
+    walk.person = options.person.clone();
+    let person = Excludes::of_person(&options.person, env, &mut walk.disk)?;
     let now = options.now.unwrap_or_else(SystemTime::now);
     let mut out = Analysis {
         items: Vec::new(),
@@ -326,6 +342,7 @@ pub fn analyze(
         own: own.clone(),
         env: env.clone(),
         copies: Vec::new(),
+        person: options.person.clone(),
     };
     for (n, item) in items.iter().enumerate() {
         if let Some(p) = &walk.progress {
@@ -342,7 +359,8 @@ pub fn analyze(
             item: item.id.clone(),
             ..ItemReport::default()
         };
-        let excludes = Excludes::new(item, env, &mut walk.disk, &mut report);
+        let mut excludes = Excludes::new(item, env, &mut walk.disk, &mut report);
+        excludes.also(&person);
         for rule in &item.rules {
             // What it must leave alone has to be known before anything is listed.
             if walk.stopped.is_some() || item.kind == ItemKind::NotOffered || excludes.unknown {
@@ -427,7 +445,7 @@ fn registry_target(
 
 /// An item's exclusions on this computer: what Analyze leaves out, and what cleaning has to leave
 /// alone. They are the item's own: another ticked item may take the same file.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Excludes {
     files: Vec<(PathPattern, Vec<Glob>)>,
     trees: Vec<(PathPattern, Vec<Glob>)>,
@@ -461,13 +479,40 @@ impl Excludes {
     }
 
     fn new(item: &Item, env: &Env, disk: &mut Disk, report: &mut ItemReport) -> Excludes {
-        let mut x = Excludes {
-            files: Vec::new(),
-            trees: Vec::new(),
-            registry: Vec::new(),
-            unknown: false,
-        };
-        for e in &item.excludes {
+        Excludes::placed(&item.excludes, env, disk, &mut report.unresolved)
+    }
+
+    /// The person's own exclusions. One that can't be placed refuses everything: without it, what
+    /// it keeps would be listed.
+    fn of_person(person: &Person, env: &Env, disk: &mut Disk) -> Result<Excludes, NotProtected> {
+        let mut unresolved = Vec::new();
+        let x = Excludes::placed(&person.excludes, env, disk, &mut unresolved);
+        match x.unknown {
+            true => Err(NotProtected(format!(
+                "one of your exclusions can't be used ({})",
+                unresolved.join("; ")
+            ))),
+            false => Ok(x),
+        }
+    }
+
+    /// These and `more`.
+    fn also(&mut self, more: &Excludes) {
+        self.files.extend(more.files.iter().cloned());
+        self.trees.extend(more.trees.iter().cloned());
+        self.registry.extend(more.registry.iter().cloned());
+        self.unknown |= more.unknown;
+    }
+
+    /// `excludes` on this computer; why one can't be placed goes to `unresolved`.
+    fn placed(
+        excludes: &[Exclude],
+        env: &Env,
+        disk: &mut Disk,
+        unresolved: &mut Vec<String>,
+    ) -> Excludes {
+        let mut x = Excludes::default();
+        for e in excludes {
             let (folder, names, tree) = match e {
                 Exclude::Files { folder, names } => (folder, names, false),
                 Exclude::Tree { folder, names } => (folder, names, true),
@@ -493,7 +538,7 @@ impl Excludes {
                 }
                 Err(e) => {
                     x.unknown = true;
-                    report.unresolved.push(format!("exclude: {e}"));
+                    unresolved.push(format!("exclude: {e}"));
                 }
             }
         }
@@ -527,12 +572,7 @@ impl Excludes {
     /// An exclusion at or below `key`, which deleting `key` whole would take with it.
     fn registry_inside(&self, key: &RegKey) -> Option<String> {
         self.registry.iter().find_map(|(k, v)| {
-            let inside = k.hive == key.hive
-                && (k.path.eq_ignore_ascii_case(&key.path)
-                    || k.path
-                        .to_lowercase()
-                        .starts_with(&format!("{}\\", key.path.to_lowercase())));
-            inside.then(|| match v {
+            key_under(k, key).then(|| match v {
                 Some(v) => format!("{k}|{v}"),
                 None => k.to_string(),
             })
@@ -541,19 +581,23 @@ impl Excludes {
 
     fn registry(&self, key: &RegKey, value: Option<&str>) -> bool {
         self.registry.iter().any(|(k, v)| {
-            let under = key.hive == k.hive
-                && (key.path.eq_ignore_ascii_case(&k.path)
-                    || key
-                        .path
-                        .to_lowercase()
-                        .starts_with(&format!("{}\\", k.path.to_lowercase())));
-            under
+            key_under(key, k)
                 && match v {
                     None => true,
                     Some(v) => value.is_some_and(|value| value.eq_ignore_ascii_case(v)),
                 }
         })
     }
+}
+
+/// Whether `key` is `top` or below it, letter case aside. Below a root (no name of its own) is
+/// every key of it.
+fn key_under(key: &RegKey, top: &RegKey) -> bool {
+    let (key_path, top_path) = (key.path.to_lowercase(), top.path.to_lowercase());
+    key.hive == top.hive
+        && (top_path.is_empty()
+            || key_path == top_path
+            || key_path.starts_with(&format!("{top_path}\\")))
 }
 
 /// The pattern with its leading literal names replaced by the real path of the deepest of them
@@ -639,6 +683,9 @@ struct Walk<'a> {
     seen: HashMap<PathBuf, Place>,
     /// The drives asked about so far, a few at most.
     drives: Vec<(String, Drive)>,
+    /// What the person keeps, and what was answered for each file asked about.
+    person: Person,
+    kept: HashMap<PathBuf, bool>,
 }
 
 /// What a drive letter stands for.
@@ -1105,7 +1152,7 @@ impl Walk<'_> {
                     self.skip(&mut report.skipped.protected, &path)
                 }
                 Ok(Kind::File(size)) => {
-                    let excluded = excludes.path(&path);
+                    let excluded = excludes.path(&path) || self.person_keeps(&path);
                     keeps |= excluded;
                     if !name_ok(&name) || rule.only == Some(EntryKind::Folder) {
                         continue;
@@ -1167,6 +1214,20 @@ impl Walk<'_> {
                 }
             }
         }
+        keeps
+    }
+
+    /// Whether the person keeps this file for what is in it ([`Person::keeps`]), asked once in an
+    /// analysis.
+    fn person_keeps(&mut self, path: &Path) -> bool {
+        if !self.person.asks_about(path) {
+            return false;
+        }
+        if let Some(known) = self.kept.get(path) {
+            return *known;
+        }
+        let keeps = self.person.keeps(path);
+        self.kept.insert(path.to_path_buf(), keeps);
         keeps
     }
 
@@ -1309,6 +1370,8 @@ impl<'a> Walk<'a> {
             settled: None,
             seen: HashMap::new(),
             drives: Vec::new(),
+            person: Person::default(),
+            kept: HashMap::new(),
         }
     }
 }

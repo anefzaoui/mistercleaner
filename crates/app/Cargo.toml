@@ -36,6 +36,10 @@ mcl-debloat.workspace = true
 # The Registry section's rules (#20): the page's scan takes them next.
 mcl-registry.workspace = true
 mcl-ipc.workspace = true
+# The lists of Options and the plan for a clean by itself (#19).
+mcl-lists.workspace = true
+# The time by the clock on the wall, for the plan's next times.
+chrono.workspace = true
 # The settings, kept between runs (prefs.rs, #16).
 mcl-settings.workspace = true
 mcl-version.workspace = true

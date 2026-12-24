@@ -43,8 +43,6 @@ pub struct OwnPlaces {
 
 impl OwnPlaces {
     /// The places: full paths, there or not. The first is the program's folder.
-    // For the tests, and the change engine once Run Cleaner opens it.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn paths(&self) -> &[PathBuf] {
         &self.paths
     }

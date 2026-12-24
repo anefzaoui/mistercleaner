@@ -1,0 +1,21 @@
+[package]
+name = "mcl-lists"
+description = "Mister Cleaner's Options lists: what a clean leaves alone, what it takes besides, the cookies it keeps, and when it would start"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+# A site's name in other letters, as browsers write it (the update check's `url` has it already).
+idna = "1.1.0"
+mcl-cleaners.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

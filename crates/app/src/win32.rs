@@ -3170,14 +3170,87 @@ pub fn machine_folders() -> crate::cleaning::account::Machine {
 /// This account's Local AppData, from Windows itself: never from the environment, which any
 /// program of the account can set for what it starts.
 pub fn local_app_data() -> Option<std::path::PathBuf> {
+    use windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData;
+    known_folder(&FOLDERID_LocalAppData, 0)
+}
+
+/// Where Windows says this account's main folders are, moved or not, there or not: what Options >
+/// Include refuses. None when it doesn't say it of one that every account has.
+pub fn main_folders() -> Option<mcl_lists::Folders> {
+    use windows_sys::Win32::UI::Shell as sh;
+    let at = |id: &windows_sys::core::GUID| {
+        // Not whether it is there: one on a drive that is away is refused too.
+        let path = known_folder(id, sh::KF_FLAG_DONT_VERIFY as u32)?;
+        path.to_str().map(str::to_owned)
+    };
+    let all = |ids: &[windows_sys::core::GUID]| ids.iter().map(at).collect::<Option<Vec<_>>>();
+    let mut personal = all(&[
+        sh::FOLDERID_Desktop,
+        sh::FOLDERID_Documents,
+        sh::FOLDERID_Downloads,
+        sh::FOLDERID_Music,
+        sh::FOLDERID_Pictures,
+        sh::FOLDERID_Videos,
+        sh::FOLDERID_SavedGames,
+        sh::FOLDERID_Contacts,
+        sh::FOLDERID_Favorites,
+        sh::FOLDERID_Links,
+        sh::FOLDERID_SavedSearches,
+    ])?;
+    // Not on every Windows: OneDrive's folder, 3D Objects, and the ones for everyone.
+    let more = [
+        sh::FOLDERID_SkyDrive,
+        sh::FOLDERID_Objects3D,
+        sh::FOLDERID_PublicDesktop,
+        sh::FOLDERID_PublicDocuments,
+        sh::FOLDERID_PublicDownloads,
+        sh::FOLDERID_PublicMusic,
+        sh::FOLDERID_PublicPictures,
+        sh::FOLDERID_PublicVideos,
+    ];
+    personal.extend(more.iter().filter_map(at));
+    // OneDrive tells its programs so. Another program could set these, which only refuses more.
+    let clouds = ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"];
+    personal.extend(clouds.iter().filter_map(|name| std::env::var(name).ok()));
+    let data = all(&[
+        sh::FOLDERID_RoamingAppData,
+        sh::FOLDERID_LocalAppData,
+        sh::FOLDERID_LocalAppDataLow,
+    ])?;
+    Some(mcl_lists::Folders { personal, data })
+}
+
+/// The number the volume of `path`'s drive letter got when it was formatted. Only for a place that was
+/// just looked at: a drive with no medium in it could ask for one.
+pub fn volume_serial(path: &str) -> Option<u32> {
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW;
+    let root = wide(path.get(..3).filter(|root| root.ends_with(r":\"))?);
+    let mut serial = 0u32;
+    // SAFETY: root is NUL-terminated; `serial` outlives the call; nothing else is asked for.
+    let ok = unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            &mut serial,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (ok != 0).then_some(serial)
+}
+
+/// Where this account's folder `id` is, asked with `flags` (`KF_FLAG_...`).
+fn known_folder(id: &windows_sys::core::GUID, flags: u32) -> Option<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath};
+    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
     let mut at: *mut u16 = std::ptr::null_mut();
-    // SAFETY: the folder's id is a constant; no token: this process's account; `at` receives the
-    // path, or null.
-    let r =
-        unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, std::ptr::null_mut(), &mut at) };
+    // SAFETY: `id` outlives the call; no token: this process's account; `at` receives the path, or
+    // null.
+    let r = unsafe { SHGetKnownFolderPath(id, flags, std::ptr::null_mut(), &mut at) };
     let path = (r >= 0 && !at.is_null()).then(|| {
         // SAFETY: Windows gave a NUL-terminated path; it is read up to its NUL.
         let units = unsafe {
