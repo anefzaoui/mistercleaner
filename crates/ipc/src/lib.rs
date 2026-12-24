@@ -70,8 +70,9 @@ pub struct Incoming {
 
 /// Which Mister Cleaner a program is, as two of them tell each other (#270): the one that is open
 /// takes the command of any other, so what a person started may not be what they see. Only told to
-/// the person: nothing is allowed or refused by it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// the person: nothing is allowed or refused by it, not even one this program can't read (a later
+/// version may write it otherwise), which counts as another program with no version.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Program {
     /// Its version as Cargo.toml has it.
     pub version: String,
@@ -89,7 +90,24 @@ impl Program {
     }
 }
 
+/// A [`Program`] as another one wrote it: never an error, which would lose what is beside it.
+fn any_program<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Program>, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok((!value.is_null()).then(|| serde_json::from_value(value).unwrap_or_default()))
+}
+
+/// A session's number as another program wrote it; none when it isn't one.
+fn any_session<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(value.as_u64().and_then(|n| n.try_into().ok()))
+}
+
 static SESSION: OnceLock<u32> = OnceLock::new();
+
+/// The session given to [`set_session`].
+pub fn session() -> Option<u32> {
+    SESSION.get().copied()
+}
 
 /// The Windows session this program runs in: set once, by the app at its start. A command from
 /// another session is then answered `other-session` and not taken (#178), except `/exit`: the
@@ -109,7 +127,7 @@ struct Endpoint {
     #[serde(default)]
     pid: u32,
     /// The app's version; none in the file of one older than this field.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "any_program")]
     program: Option<Program>,
 }
 
@@ -137,10 +155,18 @@ struct Envelope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<String>,
     /// The program that sends it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "any_program"
+    )]
     from: Option<Program>,
     /// The Windows session it is sent from ([`set_session`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "any_session"
+    )]
     session: Option<u32>,
     #[serde(flatten)]
     cmd: Command,
@@ -833,7 +859,7 @@ pub enum SendError {
     /// An app answered but didn't take it (`too-large`, `busy`, `gone` while it quits, …), or
     /// stopped answering: starting another can't help.
     Refused(String),
-    /// The app runs in another Windows session of this account and didn't take it
+    /// The app runs in another Windows session and didn't take it
     /// ([`set_session`]): asking again can't help.
     OtherSession,
 }
@@ -843,7 +869,7 @@ impl std::fmt::Display for SendError {
         match self {
             SendError::NotRunning(e) => write!(f, "not running: {e}"),
             SendError::Refused(e) => write!(f, "refused: {e}"),
-            SendError::OtherSession => write!(f, "it runs in another session of this account"),
+            SendError::OtherSession => write!(f, "it runs in another Windows session"),
         }
     }
 }
@@ -902,7 +928,7 @@ fn exchange_at(
         token,
         id: id.map(str::to_owned),
         from: Some(Program::this()),
-        session: SESSION.get().copied(),
+        session: session(),
         cmd: cmd.clone(),
     })
     .map_err(|e| SendError::Refused(e.to_string()))?;
@@ -1076,7 +1102,7 @@ fn handle(
             return;
         }
     };
-    let elsewhere = env.belongs_elsewhere(SESSION.get().copied());
+    let elsewhere = env.belongs_elsewhere(session());
     let id = env.id.filter(|id| valid_id(id));
     // Taken or not, under the lock: two attempts of one hand-over arriving together (the first
     // slow to answer) give it to the app once.

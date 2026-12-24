@@ -741,6 +741,34 @@ fn an_older_app_takes_a_newer_programs_line() {
     assert_eq!(older.cmd, show("tools"));
 }
 
+/// What a later version may write otherwise is no reason to refuse a command, or not to find the app:
+/// it is another program, whose version isn't known.
+#[test]
+fn a_program_written_otherwise_loses_nothing() {
+    let (port, rx) = test_server("secret");
+    for from in [
+        "\"9.8.7\"",
+        "{\"version\":[9,8],\"bits\":\"64\"}",
+        "{}",
+        "7",
+    ] {
+        let line = format!(
+            "{{\"token\":\"secret\",\"from\":{from},\"session\":\"two\",\"show\":\"custom\"}}\n"
+        );
+        assert_eq!(exchange(port, line.as_bytes()), "ok\n", "{from}");
+        let inc = rx.recv().unwrap();
+        assert_eq!(
+            (inc.cmd, inc.from),
+            (show("custom"), Some(Program::default()))
+        );
+        let file = format!("{{\"port\":1,\"token\":\"t\",\"program\":{from}}}");
+        let found: Endpoint = serde_json::from_str(&file).unwrap();
+        assert_eq!(found.program, Some(Program::default()), "{from}");
+    }
+    let old: Endpoint = serde_json::from_str("{\"port\":1,\"token\":\"t\"}").unwrap();
+    assert_eq!((old.program, old.pid), (None, 0));
+}
+
 /// Only a command that wants the window, from a session known to be another, belongs elsewhere.
 #[test]
 fn a_command_belongs_to_the_session_it_was_started_in() {
