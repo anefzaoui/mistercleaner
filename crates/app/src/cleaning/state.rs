@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use mcl_cleaners::steps::Step;
 use mcl_cleaners::{Item, NotProtected};
 
 use super::account::Account;
@@ -190,10 +191,15 @@ impl Custom {
             .flat_map(|(rows, on)| rows.iter().zip(on.iter()))
             .filter_map(|(row, on)| match row {
                 Row::Item {
-                    group, label, defs, ..
+                    id,
+                    group,
+                    label,
+                    defs,
+                    ..
                 } if *on => Some(Selected {
                     label: format!("{group} - {label}"),
                     defs: defs.clone(),
+                    step: Step::of(id),
                 }),
                 _ => None,
             })
