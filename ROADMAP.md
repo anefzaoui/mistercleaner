@@ -234,6 +234,7 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
   - 📋 Edge, OneDrive and old Teams where they aren't Store apps
 - 🔄 Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
   - ✅ The page: Windows' optional features and capabilities by group, each with its icon and state, with a search (it only shows them)
+  - 📋 Its answers compared with Windows' own tools on real Windows 7, 10 and 11
   - 📋 Turning them on and off, previewed and with a way back
 - 📋 Privacy; AI features, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
 - 📋 Edge and other programs ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
