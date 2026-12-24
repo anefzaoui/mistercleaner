@@ -4,9 +4,11 @@
 //! browser. Nothing is ever sent by itself: the person reads it, and sends it or not.
 //!
 //! Each report is offered once (`offered.txt` in the crashes folder lists those already shown);
-//! the others stay in the folder, which the window opens.
+//! the others stay in the folder, which the window opens. Those shown at an earlier start are removed
+//! once they are old or many ([`at_start`], #271).
 
 use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
 
 /// The list of reports already offered, in the crashes folder.
 const OFFERED: &str = "offered.txt";
@@ -109,7 +111,7 @@ fn reports_in(crashes: &Path) -> Vec<String> {
 }
 
 /// The names already offered (the list read to [`MAX_OFFERED`]).
-fn offered(crashes: &Path) -> Vec<String> {
+pub(crate) fn offered(crashes: &Path) -> Vec<String> {
     read(&crashes.join(OFFERED), MAX_OFFERED)
         .map(|s| s.lines().map(str::to_owned).collect())
         .unwrap_or_default()
@@ -148,6 +150,35 @@ pub fn take_offer(crashes: &Path) -> Option<(Report, usize)> {
     }
     tracing::info!("crash report offered: {first}");
     Some((Report::parse(path, text), new.len() - 1))
+}
+
+/// What a start does with the reports in `crashes`: [`take_offer`], and those over mcl-crash's limits
+/// go, on a thread of its own (given back for the tests). Only one that an earlier start offered goes,
+/// so what this start shows stays while it runs.
+pub fn at_start(crashes: PathBuf) -> (Option<(Report, usize)>, Option<JoinHandle<()>>) {
+    let seen = offered(&crashes);
+    let offer = take_offer(&crashes);
+    let tidy = move || match mcl_crash::tidy::tidy(&crashes, &seen, crate::win32::DUMP_FILE) {
+        Ok(gone) if gone.reports > 0 => {
+            tracing::info!("crash reports: {} old ones removed", gone.reports);
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!("crash reports: old ones weren't looked for: {e}"),
+    };
+    let started = std::thread::Builder::new()
+        .name("crash reports tidy".into())
+        .spawn(tidy)
+        .inspect_err(|e| tracing::warn!("crash reports: no thread to remove old ones ({e})"));
+    (offer, started.ok())
+}
+
+/// How long a report stays, as the window says it.
+fn how_long() -> String {
+    use mcl_crash::tidy::{DAYS, MOST};
+    format!(
+        "Mister Cleaner removes this report when it is {DAYS} days old or {MOST} newer ones are kept. \
+         Options > Privacy deletes it sooner."
+    )
 }
 
 /// Where reports go: a new issue on the project's bug form (`.github/ISSUE_TEMPLATE/bug.yml`).
@@ -599,6 +630,7 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
         1 => notes.push("1 more report from before is in the folder.".to_owned()),
         n => notes.push(format!("{n} more reports from before are in the folder.")),
     }
+    notes.push(how_long());
     // The report, to read, select and copy, taking the room the notes leave.
     let bottom = r.max.y - PAD - BUTTON.1;
     let notes_top = bottom - 12.0 - 18.0 * notes.len() as f32;
@@ -972,6 +1004,26 @@ mod tests {
         assert_eq!((r.description.as_str(), more), ("next day", 0));
         let list = std::fs::read_to_string(dir.join(OFFERED)).unwrap();
         assert!(!list.contains("2026-12-16"), "{list}");
+    }
+
+    /// Reports over the limit stay for the start that offers them, with what it says is in the folder,
+    /// and go at the next one.
+    #[test]
+    fn a_start_keeps_what_it_offers() {
+        use mcl_crash::tidy::MOST;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for n in 0..MOST + 2 {
+            let text = "---- Mister Cleaner crash report ----\nDescription: x\n";
+            std::fs::write(dir.join(format!("2026-12-17_09-41-{n:02}-crash.txt")), text).unwrap();
+        }
+        let start = || {
+            let (offer, tidy) = at_start(dir.to_owned());
+            tidy.expect("a thread").join().unwrap();
+            (offer.map(|(_, more)| more), reports_in(dir).len())
+        };
+        assert_eq!(start(), (Some(MOST + 1), MOST + 2));
+        assert_eq!(start(), (None, MOST));
     }
 
     /// The made-up report reads as a real one: every field the window shows is filled.

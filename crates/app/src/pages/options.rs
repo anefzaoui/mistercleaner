@@ -9,6 +9,8 @@ use crate::text::{self, UI, UI_BOLD};
 use crate::theme::{self, Choice};
 use crate::widgets::fill_px;
 
+pub mod privacy;
+
 /// Draws the page, with the theme in use; the one just picked, if any.
 pub fn options_page(ui: &mut Ui, r: Rect, pg: Page, theme: Choice, kept: Kept) -> Option<Choice> {
     heading(
