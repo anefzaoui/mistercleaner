@@ -2285,6 +2285,7 @@ version = "0.1.0-pre.1"
 dependencies = [
  "eframe",
  "egui",
+ "find-msvc-tools",
  "image",
  "mcl-changes",
  "mcl-cleaners",
