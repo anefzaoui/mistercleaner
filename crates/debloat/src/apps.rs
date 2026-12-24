@@ -62,6 +62,19 @@ pub enum Linux {
     Unread,
 }
 
+/// Where the program a package starts is. One that is elsewhere has a setup of its own, and stays when
+/// the package goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Program {
+    /// In the package, or it has none (a web app, a codec).
+    Here,
+    /// Not in the package, which is only the app's entry in Windows.
+    Elsewhere,
+    /// What the package starts, or whether that is there, couldn't be read.
+    #[default]
+    Unread,
+}
+
 /// One package as Windows describes it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Package {
@@ -83,6 +96,7 @@ pub struct Package {
     pub part: Part,
     pub additions: Additions,
     pub linux: Linux,
+    pub program: Program,
     pub place: Place,
     /// Where it is installed: for its size, never shown.
     pub folder: Option<PathBuf>,
@@ -277,12 +291,14 @@ pub enum Kept {
     Files(&'static str),
     /// The app shows things or does one job, and keeps its settings only.
     Nothing,
+    /// It lets the PC open a kind of picture, video or sound: the files stay, and may no longer open.
+    Opens,
 }
 
 /// What the person may have made in an app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Work {
-    /// "your notes"; empty for [`Kept::Nothing`].
+    /// "your notes"; empty for [`Kept::Nothing`] and [`Kept::Opens`].
     pub what: &'static str,
     pub kept: Kept,
 }
@@ -408,6 +424,8 @@ pub enum Keep {
     MaybeLinux,
     /// It is Microsoft Edge, which isn't removed by removing its package.
     Edge,
+    /// It is only its entry in Windows: "removed" would be said of a program that stays.
+    Entry,
 }
 
 impl Keep {
@@ -415,7 +433,8 @@ impl Keep {
         match self {
             Keep::Needed => "Windows or other apps rely on it.",
             Keep::Unread => {
-                "Windows didn't say enough about it: it may be a part of Windows, so it stays."
+                "Windows didn't say enough about it: it may be a part of Windows, or only the entry of a \
+                 program installed elsewhere, so it stays."
             }
             Keep::Linux => {
                 "It holds a system of its own, such as Linux: removing it here would delete every \
@@ -432,6 +451,10 @@ impl Keep {
             Keep::Edge => {
                 "This is only Edge's entry in Windows; the browser is installed elsewhere. \
                  Mister Cleaner can't remove Edge yet."
+            }
+            Keep::Entry => {
+                "This is only its entry in Windows; the program is installed elsewhere, and would \
+                 stay. Uninstall the program itself, and its entry goes with it."
             }
             Keep::Additions => {
                 "Other packages may add to it or run on it, and what becomes of them isn't known."
@@ -467,6 +490,11 @@ impl App {
         if p.additions != Additions::None {
             return Err(Keep::Additions);
         }
+        match p.program {
+            Program::Here => {}
+            Program::Elsewhere => return Err(Keep::Entry),
+            Program::Unread => return Err(Keep::Unread),
+        }
         Ok(())
     }
 
@@ -490,10 +518,9 @@ impl App {
                 what: "your progress in the game",
                 kept: Kept::InTheApp,
             }),
-            // They only let other apps open a kind of file.
             Group::Codecs => Some(Work {
                 what: "",
-                kept: Kept::Nothing,
+                kept: Kept::Opens,
             }),
             _ => None,
         }
@@ -705,6 +732,7 @@ mod tests {
             place: Place::Elsewhere,
             additions: Additions::None,
             linux: Linux::No,
+            program: Program::Here,
             ..package(name)
         }
     }
@@ -893,7 +921,7 @@ mod tests {
             "a line of the table isn't checked here"
         );
         let codec = kept("Microsoft.HEIFImageExtension", STORE);
-        assert_eq!(codec, Some(Kept::Nothing));
+        assert_eq!(codec, Some(Kept::Opens));
         // Nobody has looked these up, or their maker isn't the one of the table.
         for (name, id) in [
             ("Microsoft.YourPhone", STORE),
@@ -982,6 +1010,27 @@ mod tests {
             assert_eq!(group, Group::Windows);
             assert_eq!(App { package, group }.removable(), Err(Keep::Edge));
         }
+    }
+
+    /// The program would stay, and be said to be removed; one that can't be told may be such a one.
+    #[test]
+    fn a_package_that_is_only_an_entry_is_never_offered() {
+        for (program, want) in [
+            (Program::Here, Ok(())),
+            (Program::Elsewhere, Err(Keep::Entry)),
+            (Program::Unread, Err(Keep::Unread)),
+        ] {
+            for (name, id) in [
+                ("Somebody.TheirApp", "abc"),
+                ("Microsoft.BingWeather", STORE),
+            ] {
+                let mut package = whole(name, id);
+                package.program = program;
+                let group = group(&package).expect("an app");
+                assert_eq!(App { package, group }.removable(), want, "{name}");
+            }
+        }
+        assert!(Keep::Entry.why().contains("installed elsewhere"));
     }
 
     /// What Windows does with an app's additions when it goes isn't known.
