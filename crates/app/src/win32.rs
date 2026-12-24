@@ -5264,7 +5264,7 @@ pub fn flash(h: &impl raw_window_handle::HasWindowHandle) {
     unsafe { FlashWindowEx(&flash) };
 }
 
-/// One of the account's own folders as Explorer names it in `Shell Folders` ("Personal" is
+/// One of the account's own folders as Explorer names it in `Shell Folders` ("Desktop"; "Personal" is
 /// Documents, "My Music", "My Pictures", "My Video"): the folder's real place, moved or not.
 /// Read only, for the account Mister Cleaner runs as.
 pub fn shell_folder(name: &str) -> Option<String> {

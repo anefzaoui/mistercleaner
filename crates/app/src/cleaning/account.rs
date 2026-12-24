@@ -262,7 +262,7 @@ pub fn account_env(
 }
 
 /// The variables that name an account's own folders, each with the name the page gives it.
-const ACCOUNT_FOLDERS: [(&str, &str); 12] = [
+const ACCOUNT_FOLDERS: [(&str, &str); 13] = [
     ("UserProfile", PROFILE),
     ("AppData", r"AppData\Roaming"),
     ("LocalAppData", r"AppData\Local"),
@@ -270,6 +270,7 @@ const ACCOUNT_FOLDERS: [(&str, &str); 12] = [
     ("LocalAppDataLow", r"AppData\LocalLow"),
     ("Temp", "Temp"),
     ("Tmp", "Temp"),
+    ("Desktop", "Desktop"),
     ("Documents", "Documents"),
     ("Music", "Music"),
     ("Pictures", "Pictures"),
@@ -405,6 +406,7 @@ pub fn test_env(root: &Path) -> Env {
     };
     let shell = |name: &str| -> Option<String> {
         Some(match name {
+            "Desktop" => user("Desktop"),
             "Personal" => user("Documents"),
             "My Music" => user("Music"),
             "My Pictures" => user("Pictures"),
@@ -452,6 +454,7 @@ pub fn env_from(
     set("Temp", vec![temp.clone()]);
     set("Tmp", vec![get("TMP").or(temp)]);
     for (var, shell_name, fallback) in [
+        ("Desktop", "Desktop", "Desktop"),
         ("Documents", "Personal", "Documents"),
         ("Music", "My Music", "Music"),
         ("Pictures", "My Pictures", "Pictures"),
@@ -599,6 +602,7 @@ mod tests {
 
         fn shell(&self, name: &str) -> Option<String> {
             Some(self.at(match name {
+                "Desktop" => r"Users\tester\Desktop",
                 "Personal" => r"Users\tester\Documents",
                 "My Music" => r"Users\tester\Music",
                 "My Pictures" => r"Users\tester\Pictures",
@@ -631,7 +635,7 @@ mod tests {
     }
 
     /// The settings of an account that say where a folder is.
-    const SETTINGS: [&str; 21] = [
+    const SETTINGS: [&str; 22] = [
         "USERPROFILE",
         "APPDATA",
         "LOCALAPPDATA",
@@ -649,6 +653,7 @@ mod tests {
         "COMMONPROGRAMFILES",
         "COMMONPROGRAMW6432",
         "COMMONPROGRAMFILES(X86)",
+        "Desktop",
         "Personal",
         "My Music",
         "My Pictures",
@@ -746,6 +751,7 @@ mod tests {
                 "APPDATA" => &[r"AppData\Roaming"],
                 "LOCALAPPDATA" => &[r"AppData\Local", r"AppData\LocalLow"],
                 "TEMP" | "TMP" => &["Temp"],
+                "Desktop" => &["Desktop"],
                 "Personal" => &["Documents"],
                 "My Music" => &["Music"],
                 "My Pictures" => &["Pictures"],

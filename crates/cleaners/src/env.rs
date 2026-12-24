@@ -26,6 +26,7 @@ pub const VARIABLES: &[(&str, &str)] = &[
     ),
     ("Temp", "the account's temporary folder"),
     ("Tmp", "the same folder as Temp"),
+    ("Desktop", "the account's desktop, where Windows says it is"),
     ("Documents", "the account's Documents folder"),
     ("Music", "the account's Music folder"),
     ("Pictures", "the account's Pictures folder"),
