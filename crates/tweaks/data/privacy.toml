@@ -91,3 +91,32 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "diagnostic-dumps-limit"
+name = "Send only small crash dumps"
+does = "Crash reports to Microsoft hold a small dump, never a full copy of a program's memory."
+loses = "Microsoft has less to go on when it looks into a crash."
+page = "privacy"
+group = "Diagnostic data"
+words = ["telemetry", "memory"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-feedback"
+windows = [
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#limitdumpcollection" },
+    { from = 22000, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#limitdumpcollection", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
+name = "LimitDumpCollection"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
