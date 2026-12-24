@@ -93,9 +93,16 @@ pub fn target(id: &str) -> Option<(Section, Option<String>)> {
 }
 
 /// [`target`] for the section saved in the settings, whoever wrote it there: none when it
-/// [asks devices](Section::asks_devices).
+/// [asks devices](Section::asks_devices), and not the page when only that does.
 pub fn reopened(id: &str) -> Option<(Section, Option<String>)> {
-    target(id).filter(|(s, _)| !s.asks_devices())
+    let (s, page) = target(id).filter(|(s, _)| !s.asks_devices())?;
+    Some((s, page.filter(|p| !page_asks_devices(s, p))))
+}
+
+/// Whether page `page` asks this PC's drives something when it is shown, in a section whose other
+/// pages don't: Disk Analyzer shows each drive's space.
+fn page_asks_devices(s: Section, page: &str) -> bool {
+    s == Section::Tools && page == "analyzer"
 }
 
 /// A sub-page of a section: its command-line id and label.
@@ -180,6 +187,12 @@ mod tests {
                 assert_eq!(reopened(&id).is_some(), wanted, "{id}");
             }
         }
+        // Of a section that doesn't, a page that does: the section alone.
+        assert_eq!(reopened("tools/analyzer"), Some((Section::Tools, None)));
+        assert_eq!(
+            reopened("tools/startup"),
+            Some((Section::Tools, Some("startup".into())))
+        );
         assert_eq!(reopened("sysinfo/storage"), None);
         assert_eq!(reopened("sysinfo/nothing"), None);
     }
