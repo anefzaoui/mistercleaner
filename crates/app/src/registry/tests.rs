@@ -216,3 +216,28 @@ fn the_list_is_saved_as_text_never_over_another_file() {
     assert_eq!(read, [b"\xEF\xBB\xBF", text.as_bytes()].concat());
     assert!(save::write(&folder.path().join("gone"), "x").is_err());
 }
+
+#[test]
+fn a_save_without_an_answer_is_left_behind() {
+    let now = Instant::now();
+    let (go, wait_for) = std::sync::mpsc::channel::<()>();
+    let folder = move || {
+        let _ = wait_for.recv();
+        None
+    };
+    let mut saving = save::Saving::start("x".into(), folder, || {}).unwrap();
+    assert_eq!(saving.look(now), None);
+    let late = Instant::now() + crate::tools::reading::LIMIT;
+    let said = saving.look(late).unwrap();
+    assert!(said.contains("doesn't answer"), "{said}");
+    drop(go);
+
+    let mut broken = save::Saving::start("x".into(), || panic!("made up"), || {}).unwrap();
+    let said = loop {
+        if let Some(said) = broken.look(now) {
+            break said;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!(said, save::FAILED);
+}

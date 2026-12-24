@@ -3,7 +3,8 @@
 //! profile (`MCL_TEST_PROFILE`) and the app's own tests don't even then.
 //!
 //! `MCL_REGISTRY_DEMO=1` opens the page with the scan of the made-up PC done; `none`, `scanning`,
-//! `stopped`, `late`, `failed`, `unread` and `focus` show its other states.
+//! `stopped`, `late`, `failed`, `unread`, `saving` and `focus` show its other
+//! states.
 
 use mcl_registry::fake::{FakePc, hkcu, hklm};
 
