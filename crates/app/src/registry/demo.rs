@@ -3,7 +3,7 @@
 //! profile (`MCL_TEST_PROFILE`) and the app's own tests don't even then.
 //!
 //! `MCL_REGISTRY_DEMO=1` opens the page with the scan of the made-up PC done; `none`, `scanning`,
-//! `stopped`, `late`, `failed` and `unread` show its other states. Of a fix: `fix` (the question),
+//! `stopped`, `late`, `failed`, `unread`, `saving` and `focus` show its other states. Of a fix: `fix` (the question),
 //! `fix-each`, `fix-running`, `fix-no-file`, `fixed`, `undone`, `fix-stays-out` and `fix-off`; of the
 //! earlier fixes: `past-fixes`, `past-entries` and `past-undone`.
 

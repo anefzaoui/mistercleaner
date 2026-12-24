@@ -10,6 +10,8 @@ struct Page {
     ctx: Context,
     st: State,
     time: f64,
+    /// What the last frame drew.
+    shapes: Vec<egui::epaint::ClippedShape>,
 }
 
 impl Page {
@@ -19,6 +21,7 @@ impl Page {
             ctx: Context::default(),
             st: State::default(),
             time: 0.0,
+            shapes: Vec::new(),
         };
         page.st.started = true;
         page.st.account = Some("someone".into());
@@ -43,6 +46,7 @@ impl Page {
         let st = &mut self.st;
         let mut out = self.ctx.run_ui(input, |ui| registry(ui, area, st));
         out.textures_delta.clear();
+        self.shapes = out.shapes;
         take_drawn().into_iter().map(|s| (s.text, s.pos)).collect()
     }
 
@@ -56,6 +60,25 @@ impl Page {
         self.frame(vec![Event::PointerMoved(at)]);
         self.frame(vec![button(true)]);
         self.frame(vec![button(false)]);
+    }
+
+    fn key(&mut self, key: Key) {
+        let event = |pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![event(true), event(false)]);
+    }
+
+    /// Whether the last frame drew a focus mark around `r`.
+    fn marks(&self, r: Rect) -> bool {
+        self.shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Mesh(mesh) => mesh.calc_bounds() == r,
+            _ => false,
+        })
     }
 
     fn says(&mut self, want: &str) -> bool {
@@ -145,29 +168,92 @@ fn boxes_tick_one_all_and_with_space() {
     // A click on a row's text selects it and ticks nothing; Space ticks it.
     page.click(row_box(1) + vec2(60.0, 0.0));
     assert_eq!(page.st.scan.ticked(), 0);
-    let key = |pressed| Event::Key {
-        key: Key::Space,
-        physical_key: None,
-        pressed,
-        repeat: false,
-        modifiers: Modifiers::NONE,
-    };
-    page.frame(vec![key(true), key(false)]);
+    page.key(Key::Space);
     assert!(page.st.ticked(1));
     assert_eq!(page.st.scan.ticked(), 1);
 }
 
 #[test]
-fn the_menu_ticks_by_kind_and_saves() {
+fn the_menu_ticks_by_kind() {
     let mut page = Page::shown("1");
-    page.st.command(Command::UncheckAll, &[0]);
+    page.st.command(&page.ctx, Command::UncheckAll, &[0]);
     assert_eq!(page.st.scan.ticked(), 0);
-    page.st.command(Command::CheckKind, &[0]);
+    page.st.command(&page.ctx, Command::CheckKind, &[0]);
     let dlls = page.st.scan.same_kind(&[0]).len();
     assert_eq!(page.st.scan.ticked(), dlls);
-    page.st.command(Command::UncheckKind, &[0]);
-    page.st.command(Command::CheckAll, &[0]);
+    page.st.command(&page.ctx, Command::UncheckKind, &[0]);
+    page.st.command(&page.ctx, Command::CheckAll, &[0]);
     assert_eq!(page.st.scan.ticked(), page.st.scan.issues.len());
+}
+
+/// The box beside the titles is a stop for Tab: who uses the keys sees where they are.
+#[test]
+fn the_box_for_all_shows_its_focus() {
+    let mut page = Page::shown("1");
+    let all = table::all_id(issues_id());
+    let mark = Rect::from_min_max(pos2(342.0, 125.0), pos2(359.0, 142.0));
+    // Focus that no key brought (a screen reader sets it) shows none, as in the rows.
+    page.ctx.memory_mut(|m| m.request_focus(all));
+    page.frame(vec![]);
+    assert!(page.ctx.memory(|m| m.has_focus(all)));
+    assert!(!page.marks(mark));
+    page.ctx.memory_mut(|m| m.surrender_focus(all));
+    let mut stops = 0;
+    while !page.ctx.memory(|m| m.has_focus(all)) {
+        assert!(!page.marks(mark), "not before Tab is there");
+        page.key(Key::Tab);
+        stops += 1;
+        assert!(stops < 20, "Tab never reached the box");
+    }
+    page.frame(vec![]);
+    assert!(page.marks(mark));
+    page.key(Key::Space);
+    assert!(page.st.scan.all_ticked(), "Space ticks all");
+    // The mouse again: no mark.
+    page.click(ALL_BOX);
+    assert_eq!(page.st.scan.ticked(), 0);
+    assert!(!page.marks(mark));
+}
+
+/// A Documents folder that doesn't answer, on a server that is off: the page goes on.
+#[test]
+fn saving_never_holds_the_page_up() {
+    let mut page = Page::shown("1");
+    let folder = tempfile::tempdir().unwrap();
+    let files = || std::fs::read_dir(folder.path()).unwrap().count();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let documents = folder.path().to_owned();
+    page.st.save(&page.ctx, move || {
+        let _ = wait.recv();
+        Some(documents)
+    });
+    assert!(page.says("Saving the list..."));
+    // One at a time; a new scan leaves the save and what is said about it.
+    let other = folder.path().to_owned();
+    page.st.save(&page.ctx, move || Some(other));
+    page.st.start(&page.ctx);
+    assert!(page.says("Saving the list..."));
+    assert_eq!(files(), 0);
+
+    drop(go);
+    while page.st.saving.is_some() {
+        page.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let said = page.st.saved.clone().unwrap();
+    assert!(said.starts_with("Saved as "), "{said}");
+    assert_eq!(files(), 1);
+    // The next one is free to start, and a new scan takes the note away.
+    page.st.save(&page.ctx, || None);
+    assert!(page.st.saving.is_some());
+    while page.st.saving.is_some() {
+        page.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let said = page.st.saved.clone().unwrap();
+    assert!(said.contains("didn't say where"), "{said}");
+    page.st.start(&page.ctx);
+    assert_eq!(page.st.saved, None);
 }
 
 /// Every row says why it is listed, why it isn't ticked, and what a fix needs.

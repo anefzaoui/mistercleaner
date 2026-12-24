@@ -24,17 +24,16 @@ use self::fix::Became;
 use crate::tools::reading::{News, Reading, Stands};
 
 /// The scans that haven't ended, those left behind among them.
-#[cfg(not(test))]
-fn threads() -> &'static AtomicUsize {
-    static THREADS: AtomicUsize = AtomicUsize::new(0);
-    &THREADS
-}
+static SCANS: AtomicUsize = AtomicUsize::new(0);
 
-/// Tests run at the same time in one program: each scan of theirs counts alone, so that the others
-/// take no place from it.
-#[cfg(test)]
-fn threads() -> &'static AtomicUsize {
-    Box::leak(Box::default())
+/// The count that a new thread is one of: `all`. Tests run at the same time in one program: each
+/// thread of theirs counts alone, so that the others take no place from it.
+fn counted_in(all: &'static AtomicUsize) -> &'static AtomicUsize {
+    if cfg!(test) {
+        Box::leak(Box::default())
+    } else {
+        all
+    }
 }
 
 /// How often the page hears how far a scan is.
@@ -117,7 +116,7 @@ impl Scan {
             );
             tell(News::Rows(report));
         };
-        self.reading = Reading::start(threads(), Instant::now(), work, wake);
+        self.reading = Reading::start(counted_in(&SCANS), Instant::now(), work, wake);
         self.stand = match self.reading {
             Some(_) => Stand::Scanning,
             None => Stand::Failed,

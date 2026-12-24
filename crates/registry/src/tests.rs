@@ -355,6 +355,41 @@ fn a_program_without_its_ending_isnt_ticked() {
     }
 }
 
+/// Without quotes a program can end at every blank, and Windows tries more than `.exe` there.
+#[test]
+fn a_blank_can_be_the_end_of_a_program_without_its_ending() {
+    let command = r"C:\Tools\sync job.exe";
+    let doubts = |there: Option<String>, command: &str| {
+        let mut pc = FakePc::default();
+        there.iter().for_each(|file| pc.put(file));
+        pc.value(&hkcu(&current("Run")), "A", RegValue::sz(command));
+        let name = hklm(&current("App Paths")).child("a.exe");
+        pc.value(&name, "", RegValue::sz(command));
+        let doubts: Vec<_> = found(&pc).iter().map(|f| (f.check, f.doubt)).collect();
+        doubts
+    };
+    let both = |doubt| vec![(Check::AppPaths, doubt), (Check::Startup, doubt)];
+    for end in ["com", "bat", "cmd", "lnk", "pif"] {
+        let there = Some(format!(r"C:\Tools\sync.{end}"));
+        let unclear = both(Some(Doubt::NotUnderstood));
+        assert_eq!(doubts(there, command), unclear, "sync.{end}");
+    }
+    // A blank alone is no doubt.
+    for (there, command) in [
+        (None, command),
+        (Some(r"C:\Tools\other.cmd".to_owned()), command),
+        (None, r"C:\Program Files\Gone Away\gone.exe"),
+    ] {
+        assert_eq!(doubts(there, command), both(None), "{command}");
+    }
+    let run = with_value(
+        &hkcu(&current("Run")),
+        "A",
+        RegValue::sz(r"C:\Program Files\Gone\gone.exe /quiet"),
+    );
+    assert_eq!(doubt(&run), None, "arguments");
+}
+
 /// This program knows such a variable as it was at its start; Windows may have another by now.
 #[test]
 fn a_path_with_another_variable_isnt_ticked() {
@@ -610,6 +645,8 @@ fn what_can_be_windows_own_isnt_ticked() {
         r"C:\Program Files\Reference Assemblies\a.exe",
         r"C:\Program Files\ModifiableWindowsApps\a.exe",
         r"C:\Program Files\Uninstall Information\a.exe",
+        r"C:\Program Files\IIS\a.exe",
+        r"C:\Program Files\RUXIM\a.exe",
         r"C:\Program Files\Common Files\Designer\a.exe",
         r"C:\Program Files\Common Files\ODBC\a.exe",
         r"C:\Program Files (x86)\Common Files\SpeechEngines\a.exe",
@@ -622,6 +659,7 @@ fn what_can_be_windows_own_isnt_ticked() {
     }
     for path in [
         r"C:\Program Files\Winner\a.exe",
+        r"C:\Program Files\IIS Tools\a.exe",
         r"C:\Program Files\Common Files\Gone\a.exe",
         r"C:\Users\someone\AppData\Local\Gone\a.exe",
     ] {
@@ -641,6 +679,34 @@ fn the_uninstallers_folder_in_both_places() {
     let old = ("InstallLocation", RegValue::sz(r"C:\Old"));
     let data = r"C:\Program Files\Gone\data.txt";
     assert_eq!(entry(&[uninstaller(), old], &[data]), []);
+}
+
+/// Setup may have run from Temp and written its own place down: that says nothing of the program's.
+#[test]
+fn an_uninstall_entry_that_names_only_temp_isnt_ticked() {
+    let temp = r"C:\Users\someone\AppData\Local\Temp\is-1";
+    // The account's: in everyone's entry %TEMP% says nothing.
+    let own = hkcu(&current("Uninstall")).child("Gone");
+    let elsewhere = r"C:\Program Files\Gone";
+    for (uninstaller, location, why) in [
+        (temp, temp, Some(Doubt::NoFolder)),
+        (r"%TEMP%\is-1", r"%ProgramFiles%\Tmp", Some(Doubt::NoFolder)),
+        (elsewhere, temp, Some(Doubt::NoFolder)),
+        (temp, elsewhere, None),
+        (elsewhere, r"C:\Program Files\Temperature", None),
+    ] {
+        let mut pc = FakePc::default();
+        pc.variable("TEMP", r"C:\Users\someone\AppData\Local\Temp");
+        pc.value(&own, "DisplayName", RegValue::sz("Gone"));
+        let expand = |text: &str| RegValue {
+            kind: RegValue::EXPAND_SZ,
+            ..RegValue::sz(text)
+        };
+        let command = format!("\"{uninstaller}\\unins000.exe\"");
+        pc.value(&own, "UninstallString", expand(&command));
+        pc.value(&own, "InstallLocation", expand(location));
+        assert_eq!(doubt(&found(&pc)), why, "{uninstaller} {location}");
+    }
 }
 
 /// The uninstaller's folder is asked for whatever the uninstaller's ending is, or without one.

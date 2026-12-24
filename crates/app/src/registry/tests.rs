@@ -228,3 +228,28 @@ fn a_backup_file_is_always_a_new_one() {
     assert_eq!(std::fs::read(first).unwrap(), b"one");
     assert_eq!(std::fs::read(second).unwrap(), b"two");
 }
+
+#[test]
+fn a_save_without_an_answer_is_left_behind() {
+    let now = Instant::now();
+    let (go, wait_for) = std::sync::mpsc::channel::<()>();
+    let folder = move || {
+        let _ = wait_for.recv();
+        None
+    };
+    let mut saving = save::Saving::start("x".into(), folder, || {}).unwrap();
+    assert_eq!(saving.look(now), None);
+    let late = Instant::now() + crate::tools::reading::LIMIT;
+    let said = saving.look(late).unwrap();
+    assert!(said.contains("doesn't answer"), "{said}");
+    drop(go);
+
+    let mut broken = save::Saving::start("x".into(), || panic!("made up"), || {}).unwrap();
+    let said = loop {
+        if let Some(said) = broken.look(now) {
+            break said;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!(said, save::FAILED);
+}

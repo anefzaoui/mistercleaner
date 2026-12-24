@@ -5,6 +5,7 @@
 
 mod fix;
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use egui::{Id, Rect, Ui, pos2, vec2};
@@ -16,7 +17,8 @@ use super::custom::{
 use super::table::{self, Col, Rows, Table};
 use crate::list::{self, Command, Geometry, List, ListState, SortKey};
 use crate::metrics::Place;
-use crate::registry::{Scan, Stand, demo, problem, save, whose, why};
+use crate::registry::save::{self, Saving};
+use crate::registry::{Scan, Stand, demo, problem, whose, why};
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
 
@@ -91,7 +93,8 @@ pub struct State {
     issues: table::State,
     /// The box beside the titles while there are no issues.
     all: bool,
-    /// What became of the last "Save to text file".
+    /// A "Save to text file" that hasn't ended, and what the page says about the last one.
+    saving: Option<Saving>,
     saved: Option<String>,
     account: Option<String>,
     fixing: fix::Fix,
@@ -109,6 +112,7 @@ impl Default for State {
             scan: Scan::default(),
             issues: table::State::default(),
             all: true,
+            saving: None,
             saved: None,
             account: None,
             fixing: fix::Fix::default(),
@@ -382,8 +386,6 @@ impl State {
 
     /// Waits for the made-up PC's scan, then shows the state `which`.
     fn show_state(&mut self, which: &str) {
-        // No time limit: on a busy PC the scan's thread can wait for seconds. The made-up PC's scan
-        // always ends, also when it fails.
         while self.scan.stand == Stand::Scanning {
             self.scan.look(Instant::now());
             std::thread::sleep(Duration::from_millis(1));
@@ -424,6 +426,9 @@ impl State {
                 }
             }
         }
+        if which == "saving" {
+            self.saved = Some(Saving::RUNS.into());
+        }
     }
 
     fn start(&mut self, ctx: &egui::Context) {
@@ -435,7 +440,9 @@ impl State {
         let Some(pc) = self.fixing.pc().or_else(crate::registry::pc) else {
             return;
         };
-        self.saved = None;
+        if self.saving.is_none() {
+            self.saved = None;
+        }
         self.fixing.forget();
         self.fixing.past.close();
         self.new_rows();
@@ -482,8 +489,16 @@ impl State {
         s
     }
 
-    /// Writes the issues, in the order shown, to a text file.
-    fn save(&mut self) {
+    /// Writes the issues, in the order shown, to a text file in the folder that `folder` gives; one
+    /// save at a time.
+    fn save(
+        &mut self,
+        ctx: &egui::Context,
+        folder: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+    ) {
+        if self.saving.is_some() {
+            return;
+        }
         let ids: Vec<usize> = (0..self.scan.issues.len()).collect();
         // The rows are read while the table's own state sorts them.
         let mut own = std::mem::take(&mut self.issues);
@@ -498,24 +513,21 @@ impl State {
                 whose(&i.finding, self.account.as_deref()),
             ]
         });
-        let folder = save::folder();
-        self.saved = Some(match folder.map(|f| save::write(&f, &text)) {
-            Some(Ok(path)) => format!("Saved as {}", path.display()),
-            Some(Err(e)) => {
-                tracing::warn!("Registry: the list couldn't be saved: {}", e.kind());
-                "The list couldn't be saved in your Documents folder.".into()
-            }
-            None => "The list wasn't saved: Windows didn't say where your Documents are.".into(),
+        let ctx = ctx.clone();
+        self.saving = Saving::start(text, folder, move || ctx.request_repaint());
+        self.saved = Some(match self.saving {
+            Some(_) => Saving::RUNS.into(),
+            None => save::FAILED.into(),
         });
     }
 
-    fn command(&mut self, command: Command, ids: &[usize]) {
+    fn command(&mut self, ctx: &egui::Context, command: Command, ids: &[usize]) {
         match command {
             Command::CheckAll => self.scan.tick_all(true),
             Command::UncheckAll => self.scan.tick_all(false),
             Command::CheckKind => self.scan.tick(&self.scan.same_kind(ids), true),
             Command::UncheckKind => self.scan.tick(&self.scan.same_kind(ids), false),
-            Command::SaveText => self.save(),
+            Command::SaveText => self.save(ctx, save::folder),
             // The table copies by itself; the others are for lists with groups.
             Command::Copy
             | Command::Check
@@ -537,7 +549,8 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut State) {
     let o = p.origin();
     let at = |x: f32, y: f32| p.at(x, y);
 
-    if !st.started {
+    let first = !st.started;
+    if first {
         st.started = true;
         st.open(ui.ctx());
     }
@@ -550,8 +563,12 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut State) {
     if st.fixing.busy() {
         ui.ctx().request_repaint_after(Duration::from_millis(50));
     }
+    if let Some(said) = st.saving.as_mut().and_then(|s| s.look(Instant::now())) {
+        st.saving = None;
+        st.saved = Some(said);
+    }
     let scanning = st.scan.stand == Stand::Scanning;
-    if scanning {
+    if scanning || st.saving.is_some() {
         // The limit passes without news to wake the window.
         ui.ctx().request_repaint_after(Duration::from_secs(1));
     }
@@ -694,6 +711,11 @@ fn issues(ui: &mut Ui, p: Place, st: &mut State) {
     let mut own = std::mem::take(&mut st.issues);
     let out = table::show(ui, &issues, st, &mut own);
     st.issues = own;
+    // After the lists: the checks take the keys when the page opens.
+    if first && demo::asked_for().as_deref() == Some("focus") {
+        ui.memory_mut(|m| m.request_focus(table::all_id(issues_id())));
+        list::show_focus_marks(ui.ctx());
+    }
     if st.issues.all_clicked {
         if ids.is_empty() {
             st.all = !st.all;
@@ -709,7 +731,7 @@ fn issues(ui: &mut Ui, p: Place, st: &mut State) {
         st.scan.tick(ids, on);
     }
     if let Some((command, ids)) = &out.command {
-        st.command(*command, ids);
+        st.command(ui.ctx(), *command, ids);
     }
 }
 

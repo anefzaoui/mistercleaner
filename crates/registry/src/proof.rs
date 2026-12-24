@@ -29,14 +29,17 @@ const FOR_ALL: [&str; 12] = [
 const PROGRAMS: [&str; 8] = ["exe", "com", "bat", "cmd", "scr", "pif", "lnk", "msc"];
 
 /// Folders that Windows has or may have, wherever they are, besides those named `Windows...` and
-/// `Microsoft...`.
-const OF_WINDOWS: [&str; 7] = [
+/// `Microsoft...`. "IIS" holds Microsoft's additions to the web server, as its documentation says.
+/// "RUXIM" is a folder of Windows Update's: Microsoft names only the files in it (KB5001716).
+const OF_WINDOWS: [&str; 9] = [
     "dvd maker",
     "hyper-v",
+    "iis",
     "internet explorer",
     "modifiablewindowsapps",
     "msbuild",
     "reference assemblies",
+    "ruxim",
     "uninstall information",
 ];
 
@@ -180,10 +183,12 @@ impl Named {
             named.paths.push(text.to_owned());
         }
         named.paths.extend(files.iter().map(|f| (*f).to_owned()));
-        // A program whose ending isn't written can end at every blank.
+        // A program whose ending isn't written can end at every blank: `C:\Tools\sync job.exe` is
+        // `sync.cmd` with an argument too.
         let last = text.rfind('\\').unwrap_or(0);
         for (at, _) in text.match_indices(char::is_whitespace) {
-            named.near.push(format!("{}.exe", &text[..at]));
+            let ends = PROGRAMS.iter().map(|end| format!("{}.{end}", &text[..at]));
+            named.near.extend(ends);
             if at > last && files.is_empty() {
                 named.near.push(text[..at].to_owned());
             }
@@ -398,6 +403,12 @@ fn can_be_windows_own(path: &str) -> bool {
                 .iter()
                 .any(|(folder, own)| above == Some(*folder) && own.contains(part))
     })
+}
+
+/// Whether `path` is in a folder for temporary files, or is one.
+pub(crate) fn is_temporary(path: &str, pc: &dyn Pc) -> bool {
+    let path = low(&pc.expand(path));
+    path.split('\\').any(|part| part == "temp" || part == "tmp")
 }
 
 /// The folders that `paths` are in; none when one of them is at its drive's top.
