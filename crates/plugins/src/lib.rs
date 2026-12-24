@@ -45,6 +45,30 @@ pub enum File {
     Closed,
 }
 
+/// A folder, as far as it could be looked at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Dir {
+    /// Where it really is, every link on the way followed.
+    At(PathBuf),
+    /// Surely nothing is there.
+    Nothing,
+    /// It is there and can't be looked at, or may be: no right to, not on this PC's drives.
+    Closed,
+}
+
+/// What is in a folder; its files aren't named.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Names {
+    pub folders: Vec<String>,
+    pub links: Vec<String>,
+    /// What can't be looked at: it may be a folder.
+    pub closed: Vec<String>,
+}
+
+/// A registry key that is there and can't be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refused;
+
 /// Whose registry, and which programs' view of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Hive {
@@ -56,20 +80,19 @@ pub enum Hive {
 
 /// What is asked of a PC, for reading only.
 pub trait Pc {
-    /// Where the folder at `path` really is, when it is on this PC's drives.
-    fn folder(&self, path: &Path) -> Option<PathBuf>;
-    /// The names of the real folders (no links) in a folder that [`Pc::folder`] gave, or that is
-    /// below one. None when it can't be read.
-    fn folders(&self, dir: &Path) -> Option<Vec<String>>;
+    /// The folder at `path`, when it is on this PC's drives.
+    fn folder(&self, path: &Path) -> Dir;
+    /// What is in a folder that [`Pc::folder`] gave. None when it can't be read.
+    fn folders(&self, dir: &Path) -> Option<Names>;
     /// The file at `path`, when it has at most `most` bytes. No link on the way is followed.
     fn read(&self, path: &Path, most: u64) -> File;
     /// The names of the keys directly in a key; none in one that isn't there.
-    fn keys(&self, hive: Hive, key: &str) -> Vec<String>;
+    fn keys(&self, hive: Hive, key: &str) -> Result<Vec<String>, Refused>;
     /// The names of a key's values.
-    fn values(&self, hive: Hive, key: &str) -> Vec<String>;
+    fn values(&self, hive: Hive, key: &str) -> Result<Vec<String>, Refused>;
     /// A value's text; its default one's by an empty name.
-    fn text(&self, hive: Hive, key: &str, value: &str) -> Option<String>;
-    fn number(&self, hive: Hive, key: &str, value: &str) -> Option<u32>;
+    fn text(&self, hive: Hive, key: &str, value: &str) -> Result<Option<String>, Refused>;
+    fn number(&self, hive: Hive, key: &str, value: &str) -> Result<Option<u32>, Refused>;
     /// `s` with its `%Variables%` replaced.
     fn expand(&self, s: &str) -> String;
     /// The company a program file names.
@@ -91,6 +114,8 @@ pub enum Why {
     TooLarge,
     /// It isn't what the browser writes, as far as is known: cut off, damaged, or newer.
     NotUnderstood,
+    /// A link below a browser's folder: nothing says that what it leads to is the browser's.
+    Link,
 }
 
 impl Why {
@@ -99,29 +124,50 @@ impl Why {
             Why::Closed => "couldn't be read",
             Why::TooLarge => "is too large to be read",
             Why::NotUnderstood => "couldn't be understood",
+            Why::Link => "is a link, which isn't followed",
         }
     }
 }
 
-/// A profile's file that told nothing: its extensions may be missing from the list.
+/// A place that told nothing: extensions, or whole browsers, may be missing from the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unread {
-    /// The profile, by the name the person gave it.
+    /// The profile, by the name the person gave it; empty when it is about more than one.
     pub profile: String,
-    pub file: &'static str,
+    /// The file, folder or key.
+    pub file: String,
     pub why: Why,
+}
+
+impl Unread {
+    pub(crate) fn new(profile: &str, file: &str, why: Why) -> Unread {
+        Unread {
+            profile: profile.into(),
+            file: file.into(),
+            why,
+        }
+    }
+}
+
+/// What the page is told: the browsers, and the places where one may be that couldn't be looked at.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    pub browsers: Vec<Browser>,
+    pub unread: Vec<Unread>,
 }
 
 /// A browser on this PC.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Browser {
-    /// "Google Chrome", "Brave".
+    /// "Google Chrome", "Brave". Never the same for two of them.
     pub name: String,
     /// What the definitions call it ("Brave Web Browser").
     pub heading: String,
     pub family: Family,
-    /// Where it keeps its data; empty for Internet Explorer.
+    /// Where it keeps its data; empty for Internet Explorer. No two have the same.
     pub folder: PathBuf,
+    /// It is installed as a Store app is, its data in the app's own folder.
+    pub packaged: bool,
     pub profiles: usize,
     pub extensions: Vec<Extension>,
     pub unread: Vec<Unread>,
@@ -141,6 +187,8 @@ pub enum By {
     Browser,
     /// Loaded from a folder, as developers do.
     Developer,
+    /// The browser's record doesn't say, or says something newer.
+    Unknown,
 }
 
 /// Where an extension's own icon is.
@@ -188,6 +236,15 @@ pub struct Extension {
 pub struct ProfileAt {
     pub name: String,
     pub folder: PathBuf,
+}
+
+/// A browser's profiles.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Profiles {
+    pub all: Vec<ProfileAt>,
+    pub unread: Vec<Unread>,
+    /// There are more than are read.
+    pub cut: bool,
 }
 
 /// What one profile's files told.
@@ -243,27 +300,28 @@ pub fn read(
     env: &Env,
     language: &str,
     windows: (u32, u32),
-    tell: &mut dyn FnMut(&[Browser]) -> bool,
+    tell: &mut dyn FnMut(&Found) -> bool,
 ) {
     let mut all = places::find(pc, env);
     if !tell(&all) {
         return;
     }
-    for i in 0..all.len() {
-        let (folder, family) = (all[i].folder.clone(), all[i].family);
-        let (profiles, cut) = match family {
+    for i in 0..all.browsers.len() {
+        let (folder, family) = (all.browsers[i].folder.clone(), all.browsers[i].family);
+        let profiles = match family {
             Family::Chromium => chromium::profiles(pc, &folder),
             Family::Firefox => firefox::profiles(pc, &folder),
             Family::InternetExplorer => continue,
         };
-        all[i].cut |= cut;
-        for p in profiles {
+        all.browsers[i].cut |= profiles.cut;
+        all.browsers[i].unread.extend(profiles.unread);
+        for p in profiles.all {
             let read = match family {
                 Family::Chromium => chromium::read(pc, &p, language),
                 _ => firefox::read(pc, &p, language),
             };
             let Some(read) = read else { continue };
-            let b = &mut all[i];
+            let b = &mut all.browsers[i];
             b.profiles += 1;
             b.extensions.extend(read.extensions);
             b.unread.extend(read.unread);
@@ -275,7 +333,7 @@ pub fn read(
     }
     // Later Windows has no window of Internet Explorer's to add anything to.
     if windows < (6, 4) {
-        all.push(explorer::read(pc));
+        all.browsers.push(explorer::read(pc));
     }
     tell(&all);
 }
@@ -300,7 +358,7 @@ mod tests {
     fn all(windows: (u32, u32)) -> Vec<Browser> {
         let mut last = Vec::new();
         read(&made_up(), &env(), "en", windows, &mut |b| {
-            last = b.to_vec();
+            last = b.browsers.clone();
             true
         });
         last
