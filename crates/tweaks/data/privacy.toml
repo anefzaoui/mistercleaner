@@ -2869,7 +2869,7 @@ policy = true
 [[tweak]]
 id = "edge-new-tab-chat"
 name = "No Copilot on Edge's new tab page"
-does = "The new tab page of Edge no longer offers the AI chat in and below its search box."
+does = "The new tab page of Edge no longer offers the AI chat in and below its search box. This doesn't work while Edge is signed in with a personal Microsoft account."
 loses = "You have to open the chat yourself."
 page = "ai"
 group = "AI inside apps"
