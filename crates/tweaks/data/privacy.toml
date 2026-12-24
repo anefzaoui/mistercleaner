@@ -2643,3 +2643,27 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "ai-service"
+name = "Start the AI service only when needed"
+does = "The service that runs Windows' AI models no longer starts with the PC, only when something needs it."
+loses = "The first use of an AI feature can take longer."
+page = "ai"
+group = "AI parts of Windows"
+words = ["WSAIFabricSvc", "Copilot+"]
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 26100, proof = "to check: undocumented; how the service starts by default" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+]
+
+[[tweak.service]]
+name = "WSAIFabricSvc"
+on = "manual"
+off = "automatic"
