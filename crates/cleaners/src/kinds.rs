@@ -187,7 +187,7 @@ pub const WAY_BACK: &[&str] = &[
 pub const BACKUP: &[&str] = &["backup", "bkp", ".bak", "_bak"];
 
 /// The backup copies `item` deletes, by name: `folder|name` for each name with a mark of
-/// [`BACKUP`], and `folder|*` for a folder with one. Only names are looked at: a rule that empties
+/// [`BACKUP`], and for every name in a folder with one (`folder|*` when the rule names none). Only names are looked at: a rule that empties
 /// a folder without a mark can take copies too, which only reading it shows. Registry values
 /// aren't files, and a rule left out isn't the item's any more.
 pub fn backup_copies(item: &Item) -> Vec<String> {
@@ -198,13 +198,18 @@ pub fn backup_copies(item: &Item) -> Vec<String> {
     let mut copies = Vec::new();
     for rule in &item.rules {
         match rule {
-            Rule::Files(f) if marked(&f.folder) => copies.push(format!("{}|*", f.folder)),
-            Rule::Files(f) => copies.extend(
-                f.names
-                    .iter()
-                    .filter(|n| marked(n) || n.ends_with('~'))
-                    .map(|n| format!("{}|{n}", f.folder)),
-            ),
+            Rule::Files(f) => {
+                let all = marked(&f.folder);
+                if all && f.names.is_empty() {
+                    copies.push(format!("{}|*", f.folder));
+                }
+                copies.extend(
+                    f.names
+                        .iter()
+                        .filter(|n| all || marked(n) || n.ends_with('~'))
+                        .map(|n| format!("{}|{n}", f.folder)),
+                );
+            }
             Rule::InFile { path, .. } if marked(path) => copies.push(path.clone()),
             Rule::InFile { .. } | Rule::Registry { .. } => {}
         }

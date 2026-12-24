@@ -8,6 +8,25 @@ use mcl_cleaners::{Item, ItemKind, definitions, kinds, winapp2};
 /// nobody misses them.
 const ONLY_CALLED_SO: &[(&str, &str, &str)] = &[
     ("winapp2/Crysis", r"\logbackups|*", "the game's old logs"),
+    // Programs that make backups: only the folder is called so.
+    ("winapp2/AOMEI Backupper", r"\log|*", "the program's logs"),
+    ("winapp2/AOMEI Backupper", r"\cache|*", "a cache"),
+    ("winapp2/Cobian Backup", r"\logs|*", "the program's logs"),
+    (
+        "winapp2/Cobian Backup",
+        "|cobian backup*last updated.ini",
+        "a date, by its name",
+    ),
+    (
+        "winapp2/EaseUS ToDo Backup",
+        r"\bin|easeus.log",
+        "the program's log",
+    ),
+    (
+        "winapp2/EaseUS ToDo Backup",
+        r"\bin|tblogsysclient.tblog",
+        "the program's log",
+    ),
     (
         "winapp2/IObit Advanced SystemCare",
         r"\logbackup*|*",
@@ -78,16 +97,23 @@ fn embedded_browsers(copy: &str) -> bool {
 }
 
 /// Whether the sentence says that copies go, or that what they are for can't be brought back. What
-/// it says stays doesn't count.
+/// it says stays doesn't count, nor a log of copies the person made.
 fn says_copies_go(sentence: &str) -> bool {
     let goes = match sentence.split_once(". ") {
         Some((goes, _stays)) => goes,
         None => sentence,
     }
     .to_lowercase();
-    ["backup", "copy", "copies", "spare", "brought back"]
-        .iter()
-        .any(|w| goes.contains(w))
+    [
+        "spare cop",
+        "backup cop",
+        "copy of",
+        "copies of",
+        "backups of",
+        "brought back",
+    ]
+    .iter()
+    .any(|w| goes.contains(w))
 }
 
 /// The backup copies `item` takes without saying so.
@@ -215,7 +241,10 @@ fn only_a_loss_that_says_so_may_take_copies() {
     assert!(silent(ItemKind::Safe, Some("Its spare copies go.")));
     assert!(silent(ItemKind::Loses, Some("The program's logs go.")));
     // Logs of copies and of backups aren't the copies.
-    for logs in ["The logs of your copies go.", "The logs of past backups go."] {
+    for logs in [
+        "The logs of your copies go.",
+        "The logs of past backups go.",
+    ] {
         assert!(silent(ItemKind::Loses, Some(logs)), "{logs}");
     }
     // The copies that go aren't the ones it says stay.

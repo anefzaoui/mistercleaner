@@ -768,7 +768,7 @@ a part of a database, whose rest stays, is left out as well.
 item deletes whose name, or whose folder's name, marks a copy (`backup`, `bkp`, `.bak`, `_bak`, a `~`
 at the end). An offered item that takes any is a loss whose sentence says that the copies go, or
 that what they are for can't be brought back. Copies of what a person made (contacts, mail filters,
-saved comparisons) and Windows' own way back stay: that rule is left out, or the item isn't offered.
+saved comparisons, connections) and Windows' own way back stay: that rule is left out, or the item isn't offered.
 `tests/backups.rs` fails when an update brings a copy no sentence names; the files that are only
 called a backup (a cache, a log) are listed there, each with its reason. An unread entry that takes a
 copy isn't offered. What the names can't show is a rule that empties a folder with copies in it:

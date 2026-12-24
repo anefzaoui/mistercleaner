@@ -909,7 +909,7 @@ a2bc7a9fdab018c6 winapp2/EA App
 dc66f021e54f2774 winapp2/EA Games Battlefield 2042 Screenshots
 2ad017e7466e6823 winapp2/EA Games Battlefield 5
 99ded3ae4235398c winapp2/ESET
-a822198c3c57031b winapp2/EVE Online
+ba87d2b8dfdc20cb winapp2/EVE Online
 08fa975198443c01 winapp2/EaseUS Data Recovery Wizard
 967fd1f7be1b1e76 winapp2/EaseUS MobiSaver
 dc378b0143c73b9a winapp2/EaseUS Partition Master
@@ -1559,7 +1559,7 @@ bfde7c9547b8d39f winapp2/Nexon Launcher
 c95cb14b9048cffc winapp2/Nextcloud
 93a9cf1b2cb4f485 winapp2/Nexus Mod Manager
 1f3548e13ff1d915 winapp2/Nexus Mods App
-409451b579997ff7 winapp2/Nicotine+
+56dbefd851fe9134 winapp2/Nicotine+
 8087a9edfb9b5cfc winapp2/Nikon Capture NX2
 3c6ad22d77a59e84 winapp2/Nikon ViewNX 2 Pic Viewer
 4b90277b34aa789f winapp2/Nitro PDF Reader
@@ -1879,7 +1879,7 @@ c9c18ddb8dbd2c52 winapp2/Sleipnir Web Browsing Session
 58fb350714480e3d winapp2/Snagit
 bd3461d0b41a2648 winapp2/Sniper: Ghost Warrior
 02101c6d036c6c3c winapp2/Soda PDF
-070b88268c31f22d winapp2/SoftEther VPN
+903638cfec2971d0 winapp2/SoftEther VPN
 da06a4aa3193d349 winapp2/Softube Central
 b9a710301f44fc3c winapp2/Software Informer
 cfdb2118aa9545e7 winapp2/Solid Edge
