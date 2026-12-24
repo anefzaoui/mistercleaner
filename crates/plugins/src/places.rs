@@ -145,7 +145,7 @@ pub fn find(pc: &dyn Pc, env: &Env) -> Vec<Browser> {
                 Family::Chromium => has("User Data").or_else(|| {
                     // Opera keeps its profile in the folder itself, a newer one in `Default` there.
                     let own = has("Default").is_some() || has("Extensions").is_some();
-                    (p.editions && own).then_some(at)
+                    (p.editions && own).then(|| at.clone())
                 }),
                 _ => has("Profiles").map(|_| at),
             };
