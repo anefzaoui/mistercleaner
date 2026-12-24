@@ -1201,3 +1201,33 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "cloud-search"
+name = "Don't search my files in the cloud"
+does = "Windows' search no longer looks into your OneDrive, Outlook and SharePoint."
+loses = "You find files that are only in the cloud on their website, not in Start."
+page = "privacy"
+group = "Search and Bing"
+words = ["OneDrive", "Outlook"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:search-permissions"
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#allowcloudsearch" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#allowcloudsearch", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+name = "AllowCloudSearch"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
