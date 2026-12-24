@@ -22,9 +22,11 @@ const STARTED: [&str; 2] = ["exe", "com"];
 /// The endings of a script that a command line can name.
 const SCRIPTS: [&str; 2] = ["bat", "cmd"];
 
-/// Windows' own programs (and PowerShell's) that run what their arguments say: a script, or
-/// another program. What would happen can't be told from the program's name, so none is started.
-const RUNNERS: [&str; 21] = [
+/// Windows' own programs (and PowerShell's) that do what their arguments say: run a script or
+/// another program, or change Windows. What would happen can't be told from the program's name. In
+/// the Windows folder none is started but the ones we know ([`is_known`]); this is for a copy
+/// somewhere else.
+const RUNNERS: [&str; 27] = [
     "bash",
     "cmd",
     "cmstp",
@@ -34,19 +36,34 @@ const RUNNERS: [&str; 21] = [
     "explorer",
     "forfiles",
     "hh",
+    "installutil",
+    "msbuild",
     "msdt",
     "mshta",
     "pcalua",
     "powershell",
     "powershell_ise",
     "pwsh",
+    "reg",
+    "regasm",
+    "regsvcs",
     "regsvr32",
     "runonce",
+    "sc",
     "schtasks",
     "wmic",
     "wscript",
     "wsl",
 ];
+
+/// Uninstallers that old installers put into the Windows folder itself: InstallShield's, Visual
+/// Basic's, Installer VISE's and Setup Factory's. InstallShield's also come with a language's
+/// number ([`OLD_WITH_A_LANGUAGE`]).
+const OLD: [&str; 7] = [
+    "isuninst", "uninst", "st5unst", "st6unst", "unvise32", "iun506", "iun6002",
+];
+/// `IsUn0407`, `unin0407`: this and four digits of a language's number.
+const OLD_WITH_A_LANGUAGE: [&str; 2] = ["isun", "unin"];
 
 /// The one of Windows' own libraries that `rundll32` may carry: it uninstalls programs that came
 /// from a website (ClickOnce). Others start any program they are told, or do what a file says.
@@ -141,8 +158,11 @@ pub enum Cant {
     Misread,
     /// The entry names no program.
     NoProgram,
-    /// It is a script, or a program that runs whatever it is told.
+    /// It is a script, or a library's function that starts whatever it is told.
     Script,
+    /// It is one of Windows' own programs that isn't known to be an uninstaller, or a copy of one
+    /// that does whatever it is told.
+    Tool,
     /// The command has characters in it that the question couldn't show.
     Unshown,
     TooLong,
@@ -182,6 +202,11 @@ impl Cant {
             Cant::Script => {
                 "This program is uninstalled by a script. Mister Cleaner starts no scripts: use \
                  Windows' own list of programs."
+            }
+            Cant::Tool => {
+                "This program is uninstalled by one of Windows' own tools, which does whatever it is \
+                 told. Mister Cleaner doesn't start it: uninstall this program from Windows' own \
+                 list of programs."
             }
             Cant::Unshown => {
                 "This program's uninstall command has characters in it that can't be shown, so it \
@@ -265,12 +290,17 @@ pub fn start(p: &Program, here: Here, pc: &dyn Pc) -> Result<Start, Cant> {
         Line::Several => return Err(Cant::Several),
         Line::Not(found) => return Err(found.into()),
     };
-    let one_of = |all: &[&str], name: Option<&OsStr>| {
-        name.is_some_and(|n| all.iter().any(|a| n.eq_ignore_ascii_case(a)))
-    };
+    // By the name it has: a short one (`POWERS~1.EXE`) says nothing.
+    let file = pc.long_name(&file);
     let (name, ending) = (file.file_stem(), file.extension());
-    if one_of(&SCRIPTS, ending) || one_of(&RUNNERS, name) {
+    if one_of(&SCRIPTS, ending) {
         return Err(Cant::Script);
+    }
+    if one_of(&RUNNERS, name) || (carries(&file, here.windows) && !is_known(&file, here.windows)) {
+        return Err(Cant::Tool);
+    }
+    if is_short(&file) {
+        return Err(Cant::Misread);
     }
     if !one_of(&STARTED, ending) {
         return Err(Cant::NoProgram);
@@ -332,7 +362,13 @@ fn carried(file: &Path, library: &str, windows: &Path, pc: &dyn Pc) -> Result<Pa
     }
     match file_to_start(&path, pc) {
         // `rundll32` gets the text, not what a link in it led to when it was judged.
-        Found::File(found) if low(&found) == low(&path) => Ok(found),
+        Found::File(found) if low(&found) == low(&path) => {
+            let long = pc.long_name(&found);
+            if is_short(&long) {
+                return Err(Cant::Misread);
+            }
+            Ok(long)
+        }
         Found::File(_) => Err(Cant::Misread),
         other => Err(other.into()),
     }
@@ -463,6 +499,37 @@ fn same(a: &Program, b: &Program) -> bool {
 fn says_it_all(line: &str) -> bool {
     let path = line.trim_start().trim_start_matches('"').as_bytes();
     !line.contains('%') && path.get(1) == Some(&b':') && matches!(path.get(2), Some(b'\\' | b'/'))
+}
+
+fn one_of(all: &[&str], name: Option<&OsStr>) -> bool {
+    name.is_some_and(|n| all.iter().any(|a| n.eq_ignore_ascii_case(a)))
+}
+
+/// Whether `file`, in the Windows folder, is a program we know there: Windows' installer and
+/// `rundll32`, whose arguments are judged, and old uninstallers in the folder itself.
+fn is_known(file: &Path, windows: &Path) -> bool {
+    let name = file.file_stem();
+    if one_of(&["msiexec", "rundll32"], name) {
+        return true;
+    }
+    let low_name = name.unwrap_or_default().to_string_lossy().to_lowercase();
+    let with_language = |start: &&str| {
+        let number = low_name.strip_prefix(*start);
+        number.is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    file.parent()
+        .is_some_and(|folder| low(folder) == low(windows))
+        && (one_of(&OLD, name) || OLD_WITH_A_LANGUAGE.iter().any(|s| with_language(&s)))
+}
+
+/// Whether a part of `path` still looks like one of the short names that drives keep beside the long
+/// ones (`PROGRA~1`): what it stands for isn't known then.
+fn is_short(path: &Path) -> bool {
+    path.components().any(|part| {
+        let part = part.as_os_str().to_string_lossy();
+        let mut after = part.split('~').skip(1);
+        after.any(|s| s.starts_with(|c: char| c.is_ascii_digit()))
+    })
 }
 
 /// Whether `file` is one of Windows' own programs: as an uninstaller it only carries something
