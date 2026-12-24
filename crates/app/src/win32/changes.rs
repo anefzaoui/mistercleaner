@@ -17,9 +17,12 @@
 //!   window), which calls `SRSetRestorePointW` with the COM security it needs; one is reported
 //!   only when System Restore's own list (WMI) has it, new, with its description.
 //!
-//! Services, scheduled tasks and app removal are not supported yet: they answer
-//! [`ErrorKind::Unsupported`], so the engine refuses those changes in the preview. Their own
-//! steps come after Run Cleaner (#19), which needs files and the registry only.
+//! - **Services** ([`services`]) are read, set and put on the disk through the service manager and
+//!   their own key, **scheduled tasks** ([`tasks`]) through the task scheduler, its file and its
+//!   key (#237). Nothing in the app asks for either yet.
+//!
+//! The removal of desktop and provisioned apps is not supported yet: it answers
+//! [`ErrorKind::Unsupported`], so the engine refuses it in the preview.
 #![allow(
     dead_code,
     reason = "Run Cleaner (#19) is the first caller; its tests and the test machines' use it now"
@@ -39,12 +42,15 @@ use mcl_changes::{
 };
 use mcl_changes::{
     ErrorKind, FileId, KeyInfo, NamedValue, PackageId, PackageInfo, PackageKind, PathInfo, RegKey,
-    RegRoot, RegTree, RegValue, RegView, RestorePoint, StartType, SysError, SysResult, System,
+    RegRoot, RegTree, RegValue, RegView, RestorePoint, ServiceInfo, StartType, SysError, SysResult,
+    System, TaskCopy, TaskInfo,
 };
 
 mod cancel;
+mod services;
 mod start;
 mod take;
+mod tasks;
 
 /// Windows' error `code` (a Win32 error) as the engine's error; `what` says, for the person,
 /// what was being done.
@@ -2884,7 +2890,7 @@ impl Win32System {
     }
 }
 
-/// Services, scheduled tasks and app removal: their own steps, after Run Cleaner (#19).
+/// The removal of some kinds of apps: a step of its own, after Run Cleaner (#19).
 fn not_yet(what: &str) -> SysError {
     SysError::new(ErrorKind::Unsupported, format!("{what}: not supported yet"))
 }
@@ -3671,23 +3677,45 @@ impl System for Win32System {
         )
     }
 
-    // ---- Services, scheduled tasks, apps: their own steps, after Run Cleaner (#19) ----
+    // ---- Services and scheduled tasks ----
 
-    fn service_start(&self, _service: &str) -> SysResult<Option<StartType>> {
-        Err(not_yet("services"))
+    fn service(&self, service: &str) -> SysResult<Option<ServiceInfo>> {
+        services::read(service)
     }
 
-    fn set_service_start(&mut self, _service: &str, _start: StartType) -> SysResult<()> {
-        Err(not_yet("services"))
+    fn set_service_start(&mut self, service: &str, start: StartType) -> SysResult<()> {
+        services::set_start(service, start)
     }
 
-    fn task_enabled(&self, _task: &str) -> SysResult<Option<bool>> {
-        Err(not_yet("scheduled tasks"))
+    fn service_on_disk(&mut self, service: &str, start: StartType) -> SysResult<()> {
+        services::on_disk(service, start)
     }
 
-    fn set_task_enabled(&mut self, _task: &str, _enabled: bool) -> SysResult<()> {
-        Err(not_yet("scheduled tasks"))
+    fn set_service_running(&mut self, service: &str, run: bool) -> SysResult<()> {
+        services::set_running(service, run)
     }
+
+    fn task(&self, task: &str) -> SysResult<Option<TaskInfo>> {
+        tasks::read(task)
+    }
+
+    fn set_task_enabled(&mut self, task: &str, enabled: bool) -> SysResult<()> {
+        tasks::set_enabled(task, enabled)
+    }
+
+    fn delete_task(&mut self, task: &str, saved: &TaskCopy) -> SysResult<()> {
+        tasks::delete(task, saved)
+    }
+
+    fn put_task_back(&mut self, task: &str, saved: &TaskCopy, new: bool) -> SysResult<()> {
+        tasks::put_back(task, saved, new)
+    }
+
+    fn task_on_disk(&mut self, task: &str, now: Option<bool>) -> SysResult<()> {
+        tasks::on_disk(task, now)
+    }
+
+    // ---- Apps: some kinds are a step of their own, after Run Cleaner (#19) ----
 
     fn package(&self, package: &PackageId) -> SysResult<Option<PackageInfo>> {
         match package.kind {
