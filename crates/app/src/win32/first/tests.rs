@@ -36,8 +36,13 @@ fn copied(names: &[&str]) -> (Scratch, PathBuf) {
     (dir, exe)
 }
 
-/// What the stand-in `name`, run from `exe`, says.
+/// What the stand-in `name`, run from `exe`, says; its working folder is the program's.
 fn says(exe: &Path, name: &str, set: &[(&str, &str)]) -> String {
+    says_in(exe.parent().unwrap(), exe, name, set)
+}
+
+/// [`says`], with this working folder.
+fn says_in(folder: &Path, exe: &Path, name: &str, set: &[(&str, &str)]) -> String {
     let out = Command::new(exe)
         .args([
             "--exact",
@@ -48,7 +53,7 @@ fn says(exe: &Path, name: &str, set: &[(&str, &str)]) -> String {
         ])
         .env_remove("MCL_FIRST_STEP")
         .envs(set.iter().copied())
-        .current_dir(exe.parent().unwrap())
+        .current_dir(folder)
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -280,7 +285,6 @@ fn with_work(names: &[&str]) -> (Scratch, PathBuf, PathBuf) {
 fn stand_in_work() {
     quiet_errors();
     let search = step_as_told();
-    std::env::set_current_dir(std::env::var_os("MCL_TEST_FOLDER").unwrap()).unwrap();
     by_name(NOT_WINDOWS);
     println!("{SAID}{search:?}: {}", from(NOT_WINDOWS));
 }
@@ -294,10 +298,7 @@ fn the_working_folder_isn_t_looked_in() {
         ("lacks", "Some(AsBefore): nowhere"),
         ("has it", "Some(Windows): nowhere"),
     ] {
-        let set = [
-            ("MCL_TEST_WINDOWS", windows),
-            ("MCL_TEST_FOLDER", folder.to_str().unwrap()),
-        ];
-        assert_eq!(says(&exe, name, &set), said, "{windows}");
+        let set = [("MCL_TEST_WINDOWS", windows)];
+        assert_eq!(says_in(&folder, &exe, name, &set), said, "{windows}");
     }
 }
