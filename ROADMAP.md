@@ -204,7 +204,9 @@ Phase E, the classic cleaner's features done properly:
 - 🔄 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
   - ✅ The Windows tab as a list that only reads: the Run keys and the Startup folders, on or off by Windows' own record, each program's icon, publisher and command, in the table the next program lists share
     - ✅ The entries read exactly as Windows has them, by its own rule for letter case, for the switch to come; the right folder on Windows 7 ([#223](https://github.com/anefzaoui/mistercleaner/issues/223))
-  - 📋 The Scheduled Tasks, Context Menu and Windows Services tabs
+  - 🔄 The Scheduled Tasks, Context Menu and Windows Services tabs, only reading: what starts each, its publisher, file and icon; Windows' own behind a tick; damaged, refused and deleted ones say so
+    - 📋 The three lists compared with Windows' own tools in the test machines (Windows 11, 10 and 7)
+    - 📋 Switching their entries, as designed in [docs/spec/startup.md](docs/spec/startup.md#switching-them-designed-not-built)
   - 📋 Switching an entry on or off and deleting it, through the change engine with an exact undo; saving the list to a file
 - 📋 Browser Plugins ([#23](https://github.com/anefzaoui/mistercleaner/issues/23))
 - 📋 Software Updater (winget) ([#24](https://github.com/anefzaoui/mistercleaner/issues/24))
