@@ -4,25 +4,37 @@
 use super::super::tests::scratch;
 use super::*;
 
-/// Not opened: only a test build, and only in a virtual machine; and a release doesn't even ask.
+/// Not opened: only a test build that was asked to, and only in a virtual machine: somebody's work
+/// machine may be one too. A release doesn't even ask.
 #[test]
-fn it_is_closed_outside_a_test_build_in_a_virtual_machine() {
-    for (opened, test_build, machine, may) in [
-        (false, false, false, false),
-        (false, false, true, false),
-        (false, true, false, false),
-        (false, true, true, true),
-        (true, false, false, true),
+fn it_is_closed_outside_a_test_build_asked_to_in_a_virtual_machine() {
+    for (opened, test_build, asked, machine, may) in [
+        (false, false, true, true, false),
+        (false, true, false, true, false),
+        (false, true, true, false, false),
+        (false, true, true, true, true),
+        (true, false, false, false, true),
     ] {
-        assert_eq!(may_start(opened, test_build, &|| machine), may);
+        let may_it = may_start(opened, test_build, &|| asked, &|| machine);
+        assert_eq!(may_it, may, "{opened} {test_build} {asked} {machine}");
     }
-    may_start(false, false, &|| panic!("a release asks nothing"));
+    let nothing = || panic!("a release asks nothing");
+    may_start(false, false, &nothing, &nothing);
 }
 
-/// This very build, a test build, on the PC it runs on.
+#[test]
+fn only_a_plain_yes_asks_for_it() {
+    assert!(is_yes(Some(OsStr::new("1"))));
+    for no in [None, Some(""), Some("0"), Some("yes"), Some(" 1")] {
+        assert!(!is_yes(no.map(OsStr::new)), "{no:?}");
+    }
+}
+
+/// This very build, a test build, on the PC it runs on: nobody asked, so a Hyper-V machine is closed
+/// as well.
 #[test]
 fn this_pc_starts_none() {
-    assert_eq!(is_open(), in_a_test_machine());
+    assert!(!is_open());
 }
 
 #[test]
@@ -39,7 +51,7 @@ fn only_a_hyper_v_machine_is_a_test_machine() {
 }
 
 /// The real starter refuses by itself, whatever page or rule asked it. The program doesn't exist, so
-/// one that forgot to refuse says so. (In a test machine it is open, and says that too.)
+/// one that forgot to refuse says so.
 #[test]
 fn a_closed_starter_starts_nothing() {
     let what = Start {
@@ -49,7 +61,7 @@ fn a_closed_starter_starts_nothing() {
         product: None,
     };
     let said = Windows.start(&what).err().unwrap();
-    assert_eq!(said == Not::Closed, !in_a_test_machine(), "{said:?}");
+    assert_eq!(said, Not::Closed);
 }
 
 /// With an administrator's rights a program isn't "opened": what that starts, the account's
@@ -162,8 +174,9 @@ fn one_place_starts_and_one_place_says_yes() {
     let text = |name| &all.iter().find(|(p, _)| p.ends_with(name)).unwrap().1;
     assert_eq!(text(page).matches(".yes()").count(), 1);
     // The constant is asked where the start is, not only at the button.
+    let packed: String = text(starter).split_whitespace().collect();
     let asks = "may_start(crate::abilities::UNINSTALL,";
-    assert_eq!(text(starter).matches(asks).count(), 1);
+    assert_eq!(packed.matches(asks).count(), 1);
     assert_eq!(text(starter).matches("may_start(").count(), 2);
     assert_eq!(text(starter).matches("by_the_shell(").count(), 2);
     assert_eq!(text(starter).matches("by_its_path(").count(), 2);
@@ -178,6 +191,7 @@ fn vm_made_up_uninstallers() {
     use crate::tools::uninstall::programs;
     use crate::tools::uninstall::run::Question;
     assert!(in_a_test_machine(), "only in a test machine");
+    assert!(is_open(), "only where the script asked for it");
     let starts = std::env::var("MCL_VM_NAME").expect("what the made-up programs' names start with");
     assert!(
         starts.starts_with("Mister Cleaner Test"),

@@ -24,17 +24,43 @@ use crate::tools::uninstall::run::{self, News, Not, Open, Starter, Yes};
 use crate::tools::uninstall::start::{self, Cant, Here, Start};
 
 /// Whether this Mister Cleaner may start an uninstaller: when [`crate::abilities::UNINSTALL`] says
-/// so, and until the way is proven only a test build in a test machine ([`may_start`]).
+/// so, and until the way is proven only a test build that was asked to, in a test machine
+/// ([`may_start`]).
 pub fn is_open() -> bool {
     let test_build = cfg!(any(debug_assertions, feature = "dev"));
-    may_start(crate::abilities::UNINSTALL, test_build, &|| {
-        in_a_test_machine()
-    })
+    may_start(
+        crate::abilities::UNINSTALL,
+        test_build,
+        &asked,
+        &in_a_test_machine,
+    )
 }
 
-/// Once it is opened, everywhere; before, only a test build in a virtual machine.
-fn may_start(opened: bool, test_build: bool, in_a_machine: &dyn Fn() -> bool) -> bool {
-    opened || (test_build && in_a_machine())
+/// Once it is opened, everywhere; before, only a test build that was asked to, in a virtual machine:
+/// somebody's own work may be in one too.
+fn may_start(
+    opened: bool,
+    test_build: bool,
+    asked: &dyn Fn() -> bool,
+    in_a_machine: &dyn Fn() -> bool,
+) -> bool {
+    opened || (test_build && asked() && in_a_machine())
+}
+
+/// Whether a test machine's script asked for it. Not in a release, not even the name.
+#[cfg(any(debug_assertions, feature = "dev"))]
+fn asked() -> bool {
+    is_yes(std::env::var_os("MCL_UNINSTALL_START").as_deref())
+}
+
+#[cfg(not(any(debug_assertions, feature = "dev")))]
+fn asked() -> bool {
+    false
+}
+
+#[cfg(any(debug_assertions, feature = "dev"))]
+fn is_yes(value: Option<&OsStr>) -> bool {
+    value.is_some_and(|v| v == "1")
 }
 
 /// Whether this Windows runs in a Hyper-V machine, as the machine itself says.
