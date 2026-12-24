@@ -126,9 +126,10 @@ static DEBLOAT: [(&str, Icon); 13] = [
     ("desktop", icon!("debloat" / "desktop", false)),
 ];
 
-static TOOLS: [(&str, Icon); 8] = [
+static TOOLS: [(&str, Icon); 9] = [
     ("uninstall", icon!("tools" / "uninstall", false)),
     ("updater", icon!("tools" / "updater", false)),
+    ("winupdate", icon!("tools" / "winupdate", false)),
     ("startup", icon!("tools" / "startup", false)),
     ("plugins", icon!("tools" / "plugins", false)),
     ("analyzer", icon!("tools" / "diskanalyzer", false)),
