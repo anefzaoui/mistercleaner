@@ -568,6 +568,9 @@ fn a_library_that_starts_anything_isnt_carried() {
     for arguments in [
         r"shell32.dll,ShellExec_RunDLL C:\Example\any.exe",
         r"shell32.dll,#1 C:\Example\any.exe",
+        // Windows' own library, whole path, and a function that says nothing.
+        r"C:\Windows\System32\shell32.dll,Remove C:\Example\any.exe",
+        r"C:\Windows\System32\advpack.dll,DelNodeRunDLL32 C:\Example",
         r"C:\Windows\SysWOW64\shell32.dll,Control_RunDLL C:\Example\any.cpl",
         r"url.dll,FileProtocolHandler C:\Example\any.exe",
         r"advpack.dll,LaunchINFSection C:\Example\any.inf,x",
