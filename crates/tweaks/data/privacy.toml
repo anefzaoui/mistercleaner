@@ -31,3 +31,34 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "diagnostic-data-required"
+name = "Send only required diagnostic data"
+does = "Windows sends Microsoft the smallest set of diagnostic data that every edition allows, and nobody can choose more in Settings."
+loses = "Tailored tips stop, and Windows Insider builds can ask for optional data before they come."
+page = "privacy"
+group = "Diagnostic data"
+words = ["telemetry", "spying"]
+level = "careful"
+after = "restart"
+admin = true
+settings = "ms-settings:privacy-feedback"
+windows = [
+    { from = 10240, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#allowtelemetry" },
+    { from = 10240, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#allowtelemetry", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
+name = "AllowTelemetry"
+kind = "dword"
+on = 1
+off = "not there"
+also-on = [0]
+also-off = [3]
+policy = true
