@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
-use mcl_cleaners::page::{APP_GROUPS, PAGE_ITEMS, WINDOWS_TAB_HEADINGS};
+use mcl_cleaners::page::{APP_GROUPS, Built, PAGE_ITEMS, WINDOWS_TAB_HEADINGS};
 use mcl_cleaners::{Item, Limits, NotProtected, Options, Progress, Stopped, Target};
 
 use super::account::Account;
@@ -163,6 +163,9 @@ pub struct Finding {
     pub skipped: u64,
     /// The row needs Mister Cleaner's own code, which isn't written yet: nothing was looked at.
     pub not_yet: bool,
+    /// The parts of the row that nothing does yet, so its numbers are without them
+    /// ([`mcl_cleaners::page::Built::Partly`]).
+    pub missing: Vec<&'static str>,
     /// Analyze stopped before it was through with this row: there may be more.
     pub cut_short: bool,
 }
@@ -314,10 +317,21 @@ fn run(
     )?;
     let mut findings: Vec<Finding> = selected
         .iter()
-        .map(|s| Finding {
-            label: s.label.clone(),
-            not_yet: s.defs.is_empty(),
-            ..Finding::default()
+        .map(|s| {
+            let named = s
+                .defs
+                .iter()
+                .filter_map(|id| by_id.get(id.as_str()).copied());
+            let built = mcl_cleaners::page::built(named, None);
+            Finding {
+                label: s.label.clone(),
+                not_yet: built == Built::Not,
+                missing: match built {
+                    Built::Partly(missing) => missing,
+                    Built::Not | Built::Whole => Vec::new(),
+                },
+                ..Finding::default()
+            }
         })
         .collect();
     for (report, row) in analysis.items.iter().zip(&owners) {
@@ -524,6 +538,43 @@ mod tests {
         // Nothing changed on the disk.
         assert!(root.join(local).join(r"Alpha\a.log").exists());
         assert!(root.join(roaming).join(r"Beta\sub\y.tmp").exists());
+    }
+
+    /// An edit inside a database is no file and no registry entry: the row says that it isn't built,
+    /// or which part of it isn't. Its zeros would read as "nothing to clean".
+    #[test]
+    fn what_is_inside_a_database_is_told() {
+        let tmp = tempfile::tempdir().unwrap();
+        let row = |id: &str| Selected {
+            label: id.into(),
+            defs: vec![format!("bleachbit/{id}")],
+        };
+        let selected = vec![
+            row("google_chrome/form_history"),
+            row("firefox/vacuum"),
+            row("firefox/cookies"),
+            row("firefox/session"),
+        ];
+        let a = Analyzing::start(
+            selected,
+            Box::new(|| &mcl_cleaners::definitions().items[..]),
+            account(tmp.path(), ""),
+            || {},
+        );
+        let report = wait(|| ready(a.poll())).unwrap();
+        let told: Vec<_> = report
+            .findings
+            .iter()
+            .map(|f| (f.not_yet, f.missing.clone()))
+            .collect();
+        let cookies = vec!["the cookies themselves"];
+        let wanted = [
+            (true, vec![]),
+            (true, vec![]),
+            (false, cookies),
+            (false, vec![]),
+        ];
+        assert_eq!(told, wanted);
     }
 
     /// Asked for by its id (a saved setting's, an older version's), an item that isn't offered
