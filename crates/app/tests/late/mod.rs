@@ -1,7 +1,8 @@
 //! Whether a program finds the functions it leaves for their first use (build.rs, `LATE`). The
 //! linker writes a few instructions for each: they name the function's place in its library's table,
 //! and the library's description. A place that isn't in that library's table is looked up wrong,
-//! and the program ends at the first use. tools/release/start_libraries.py checks the same.
+//! and the program ends at the first use. A library of `LATE` that is loaded at the start is wrong
+//! too. tools/release/start_libraries.py checks the same.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -67,8 +68,6 @@ impl Program<'_> {
         let mut all = BTreeMap::new();
         while place != 0 && self.number(self.at(place) + 4) != 0 {
             let row = self.at(place);
-            let name = &self.file[self.at(self.number(row + 4))..];
-            let name = name.split(|b| *b == 0).next().unwrap();
             // The names' table has the functions' number: the other one is filled in memory.
             let names = self.at(self.number(row + 16));
             let long = self.slot();
@@ -79,7 +78,7 @@ impl Program<'_> {
                 })
                 .count();
             let library = Library {
-                name: String::from_utf8_lossy(name).into_owned(),
+                name: self.text(self.number(row + 4)),
                 table: self.number(row + 12),
                 functions,
             };
@@ -87,6 +86,22 @@ impl Program<'_> {
             place += 32;
         }
         all
+    }
+
+    /// The libraries Windows loads before the program's first line.
+    fn at_the_start(&self) -> Vec<String> {
+        let first = self.number(self.header + if self.wide { 112 } else { 96 } + 8);
+        (0..)
+            .map(|i| self.at(first) + 20 * i)
+            .take_while(|row| self.number(row + 12) != 0)
+            .map(|row| self.text(self.number(row + 12)).to_lowercase())
+            .collect()
+    }
+
+    fn text(&self, place: usize) -> String {
+        let text = &self.file[self.at(place)..];
+        let text = text.split(|b| *b == 0).next().unwrap();
+        String::from_utf8_lossy(text).into_owned()
     }
 
     fn slot(&self) -> usize {
@@ -153,7 +168,12 @@ pub fn functions(path: &Path) -> (usize, Vec<String>) {
     program.wide = program.short(program.header) == 0x20b;
     let libraries = program.libraries();
     let slot = program.slot();
-    let mut wrong = Vec::new();
+    let start = program.at_the_start();
+    let late = env!("MCL_LATE").split(' ').map(|n| format!("{n}.dll"));
+    let mut wrong: Vec<String> = late
+        .filter(|n| start.contains(n))
+        .map(|n| format!("{n}: loaded at the start"))
+        .collect();
     let mut met = BTreeSet::new();
     for (place, description) in program.uses() {
         match libraries.get(&description) {
