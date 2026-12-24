@@ -13,7 +13,16 @@ use std::time::{Duration, Instant};
 const MOST: usize = 3;
 
 /// This page's threads that haven't ended.
-pub static THREADS: AtomicUsize = AtomicUsize::new(0);
+static THREADS: AtomicUsize = AtomicUsize::new(0);
+
+/// The count a page's state goes by. Each test's state has its own: tests run at the same time.
+pub fn threads() -> &'static AtomicUsize {
+    if cfg!(test) {
+        Box::leak(Box::default())
+    } else {
+        &THREADS
+    }
+}
 
 pub struct Job<T> {
     answer: Receiver<T>,

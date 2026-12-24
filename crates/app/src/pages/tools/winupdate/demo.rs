@@ -54,7 +54,7 @@ pub fn show(st: &mut State, which: &str) {
         "new" => st.offered = Asked::Not,
         "asking" => {
             st.offered = super::Job::start(
-                &super::job::THREADS,
+                st.threads,
                 |stop| {
                     while !stop() {
                         std::thread::sleep(std::time::Duration::from_millis(50));

@@ -10,6 +10,7 @@
 //! ([`is_on`]): their buttons are drawn off with the reason, and what starts one asks again.
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -136,11 +137,11 @@ enum Asked<T> {
 impl<T: Send + 'static> Asked<T> {
     fn start(
         ctx: &egui::Context,
+        threads: &'static AtomicUsize,
         ask: impl FnOnce(Stop) -> Result<T, Fail> + Send + 'static,
     ) -> Asked<T> {
         let ctx = ctx.clone();
-        Job::start(&job::THREADS, ask, move || ctx.request_repaint())
-            .map_or(Asked::Full, Asked::Going)
+        Job::start(threads, ask, move || ctx.request_repaint()).map_or(Asked::Full, Asked::Going)
     }
 
     /// Takes in an answer that has come, or lets go of a question that was stopped and hasn't ended
@@ -209,6 +210,8 @@ pub struct State {
     source: Source,
     /// Whether an act may be started; a test says yes, with a made-up system behind it.
     on: fn(Act) -> bool,
+    /// The threads its questions and acts have, those left behind among them.
+    threads: &'static AtomicUsize,
     /// How long a stopped question may still take before it is let go of.
     patience: Duration,
     tab: Tab,
@@ -230,6 +233,7 @@ impl Default for State {
         State {
             source: demo::SOURCE,
             on: is_on,
+            threads: job::threads(),
             patience: PATIENCE,
             tab: Tab::default(),
             standing: Standing::default(),
@@ -302,16 +306,20 @@ impl State {
         let source = self.source;
         match self.tab {
             Tab::Offered | Tab::Hidden => {
-                self.offered = Asked::start(ctx, move |s| (source.search)(What::Offered, s));
+                self.offered = Asked::start(ctx, self.threads, move |s| {
+                    (source.search)(What::Offered, s)
+                });
                 self.lay(Tab::Offered);
                 self.lay(Tab::Hidden);
             }
             Tab::Installed => {
-                self.installed = Asked::start(ctx, move |s| (source.search)(What::Installed, s));
+                self.installed = Asked::start(ctx, self.threads, move |s| {
+                    (source.search)(What::Installed, s)
+                });
                 self.lay(Tab::Installed);
             }
             Tab::History => {
-                self.history = Asked::start(ctx, move |s| (source.history)(s));
+                self.history = Asked::start(ctx, self.threads, move |s| (source.history)(s));
                 self.lay(Tab::History);
             }
         }
@@ -409,7 +417,7 @@ impl State {
         let (change, told, wake) = (self.source.change, at.clone(), ctx.clone());
         let does = plan.clone();
         let started = Job::start(
-            &job::THREADS,
+            self.threads,
             move |stop| {
                 let tell = |i: usize, percent: u8| {
                     *told.lock().unwrap_or_else(|e| e.into_inner()) = (i, percent);

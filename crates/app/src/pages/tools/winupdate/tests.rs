@@ -2,7 +2,7 @@
 //! act's whole way against a made-up system. This PC's Windows Update is never asked: a test's
 //! page has the made-up source from the start.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 
 use egui::{Context, RawInput};
 
