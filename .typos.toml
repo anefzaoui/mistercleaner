@@ -47,6 +47,10 @@ extend-ignore-re = [
   '"dwnldata"',
   # The file name ending of a registry hive (`Amcache.hve`; the same file, `HIVE_LOGS`).
   '\.hve\b',
+  # Microsoft's package names for features on demand (`Microsoft-Windows-WordPad-FoD-Package`), and
+  # its Connection Manager Administration Kit, CMAK (crates/debloat/data/capabilities.tsv).
+  '-FoD-Package',
+  'RasCMAK',
   # A chat program, mIRC (the same file, `TALK`).
   '"mirc"',
   # Items' names in crates/cleaners/kinds/*.txt, copied from the vendored files; what is said about
