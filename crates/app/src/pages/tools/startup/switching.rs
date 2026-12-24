@@ -30,6 +30,8 @@ const BUSY: &str = "Another page of Mister Cleaner is at work. This goes on by i
 const CUT: &str = "Mister Cleaner was stopped in the middle of the last switch.";
 const NO_SWITCH: &str = "There is no switch to undo.";
 const OPEN: &str = "It isn't known yet whether the last switch, or its undo, will hold: Windows couldn't put it on the disk, so a restart may take it back. Look at the list. Undo puts the old record back.";
+/// The same after [`was_cut`]'s words, which have said the rest: both have to fit beside the list.
+const CUT_OPEN: &str = "Windows couldn't put it on the disk, so a restart may take it back.";
 const NOTHING_LEFT: &str = "There is nothing left to undo of the last switch. Look at the list.";
 const KEPT: &str = "Only Windows' record of whether an entry is on is written, as Task Manager does. The entry itself isn't touched. Undo puts the old record back.";
 const STAY: &str = "These stay as they are:";
@@ -504,16 +506,15 @@ impl Switching {
                     recovery.interrupted.contains(&b.id) && b.title.starts_with(TITLE)
                 };
                 let undo = self.undo.as_ref().map(|(id, _)| *id);
-                let cut = batches.iter().rev().find(cut).map(|b| was_cut(b, undo));
+                let cut = batches.iter().rev().find(cut);
                 let looks = matches!(want, Want::Look);
-                let open = batches
-                    .iter()
-                    .any(|b| Some(b.id) == undo && b.steps.values().any(unsettled));
+                let stands =
+                    still_open(cut.map(|b| b.id), undo, &open_ones(&batches, &self.passed));
+                let cut = cut.map(|b| was_cut(b, undo));
                 self.order(want, &batches);
-                if looks && cut.is_some() {
-                    self.said = cut;
-                } else if looks && open && self.said.is_none() {
-                    self.said = Some(OPEN.into());
+                if looks && (cut.is_some() || self.said.is_none()) {
+                    let all: Vec<String> = cut.into_iter().chain(stands).collect();
+                    self.said = (!all.is_empty()).then(|| all.join(" "));
                 }
             }
             (News::Looked(now), Step::Looking(wanted)) => self.looked(now, wanted),
@@ -734,6 +735,51 @@ fn stale(changed: &[(u32, Now)], names: &Names) -> String {
 /// Windows couldn't put the change, or its undo, on the disk, not even as the engine opened again.
 fn unsettled(s: &StepView) -> bool {
     matches!(s.status, Status::Pending | Status::Undoing)
+}
+
+/// Startup's switches that Windows couldn't put on the disk, but for those in `passed`: something
+/// else has written over them since.
+fn open_ones<'a>(batches: &'a [BatchView], passed: &[u64]) -> Vec<(u64, &'a str)> {
+    let ours = batches.iter().filter(|b| !passed.contains(&b.id));
+    let open = ours.filter(|b| b.steps.values().any(unsettled));
+    open.filter_map(|b| Some((b.id, b.title.strip_prefix(TITLE)?)))
+        .collect()
+}
+
+/// What is said as the page opens of every one of the [`open_ones`]:
+/// the one that is told anyway (it was `cut`, else Undo takes it back: `undo`), and the others.
+fn still_open(cut: Option<u64>, undo: Option<u64>, open: &[(u64, &str)]) -> Vec<String> {
+    let told = cut.or(undo);
+    let mut said = Vec::new();
+    if open.iter().any(|(id, _)| Some(*id) == told) {
+        said.push(if cut.is_some() { CUT_OPEN } else { OPEN }.to_string());
+    }
+    let others: Vec<&str> = open
+        .iter()
+        .filter(|(id, _)| Some(*id) != told)
+        .map(|(_, what)| *what)
+        .collect();
+    match others.as_slice() {
+        [] => {}
+        [what] => said.push(format!(
+            "Another switch, or its undo, may not hold after a restart: {}.",
+            cut_short(what)
+        )),
+        all => said.push(format!(
+            "{} other switches, or their undos, may not hold after a restart.",
+            all.len()
+        )),
+    }
+    said
+}
+
+/// A switch's name as it fits beside the list.
+fn cut_short(what: &str) -> String {
+    const MOST: usize = 60;
+    match what.char_indices().nth(MOST) {
+        Some((at, _)) => format!("{}…", what[..at].trim_end()),
+        None => what.into(),
+    }
 }
 
 /// What is said of a switch that Mister Cleaner's end cut. `undo`: the switch that Undo takes back.

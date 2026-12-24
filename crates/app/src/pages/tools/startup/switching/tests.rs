@@ -891,6 +891,72 @@ fn an_open_switch_is_told_when_the_page_opens() {
     assert_eq!(p.switching.undoable(), Some("switch off Chat"));
 }
 
+/// Stopped in the middle, and as the page opens the disk still says no: both are said.
+#[test]
+fn a_cut_switch_that_isnt_on_the_disk_says_both() {
+    let mut p = Page::new();
+    p.press(&["Chat", "Notes"], false);
+    p.until(Switching::shows_a_question);
+    p.system.crash_after(0);
+    // As the engine opens after it.
+    the_disk_says_no(&p, 1);
+    p.switching.answer(true);
+    p.until(Switching::idle);
+    let both = format!("{CUT} What it had already switched can be undone. {CUT_OPEN}");
+    assert_eq!(p.switching.said(), Some(&*both));
+    assert_eq!(p.switching.undoable(), Some("switch off 2 entries"));
+}
+
+/// Undo is offered for the last switch; one before it that isn't on the disk is told all the same.
+#[test]
+fn an_older_open_switch_is_told_too() {
+    let mut p = not_on_the_disk();
+    // As the engine opens for the next switch, whose own record reaches the disk.
+    the_disk_says_no(&p, 1);
+    p.press(&["Notes"], false);
+    p.until(Switching::shows_a_question);
+    assert_eq!(p.yes(), "Notes is switched off.");
+    p.switching.said = None;
+    the_disk_says_no(&p, 1);
+    p.switching.look(&p.ctx);
+    p.until(Switching::idle);
+    let told = "Another switch, or its undo, may not hold after a restart: switch off Chat.";
+    assert_eq!(p.switching.said(), Some(told));
+    assert_eq!(p.switching.undoable(), Some("switch off Notes"));
+    // What was said of the last order isn't written over.
+    p.switching.said = Some("something".into());
+    the_disk_says_no(&p, 1);
+    p.switching.look(&p.ctx);
+    p.until(Switching::idle);
+    assert_eq!(p.switching.said(), Some("something"));
+    // On the disk by now: nothing to say.
+    p.switching.said = None;
+    p.switching.look(&p.ctx);
+    p.until(Switching::idle);
+    assert_eq!(p.switching.said(), None);
+}
+
+/// Each open switch is told once, by the one sentence that is about it.
+#[test]
+fn several_open_ones_are_told_together() {
+    let long = "switch off ".to_string() + &"x".repeat(200);
+    let all = [(1, &*long), (2, "switch off B"), (3, "switch off C")];
+    assert!(still_open(None, Some(9), &[]).is_empty());
+    assert_eq!(still_open(None, Some(1), &all[..1]), [OPEN]);
+    assert_eq!(still_open(Some(1), Some(1), &all[..1]), [CUT_OPEN]);
+    // The one that was cut wrote nothing, and an older one is open.
+    let older = still_open(Some(9), Some(2), &all[1..2]);
+    assert_eq!(older.len(), 1);
+    assert!(older[0].ends_with("switch off B."), "{older:?}");
+    let two = still_open(None, Some(2), &all[..2]);
+    assert_eq!((two.len(), &*two[0]), (2, OPEN));
+    assert!(two[1].contains("switch off xxx"), "{two:?}");
+    assert!(two[1].chars().count() < 140, "it fits: {two:?}");
+    let more = still_open(None, Some(9), &all);
+    let three = "3 other switches, or their undos, may not hold after a restart.";
+    assert_eq!(more, [three]);
+}
+
 /// The undo is written and isn't on the disk: it is said, and offered again until it is.
 #[test]
 fn an_undo_that_isnt_on_the_disk_is_said_and_offered_again() {
