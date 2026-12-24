@@ -21,9 +21,11 @@ pub struct App {
     logo: Option<egui::TextureHandle>,
     /// Whether Windows' apps are dark, read at start and again when Windows' theme changes.
     system_dark: bool,
+    /// The colours of Windows' contrast theme while one is on, read with it.
+    contrast: Option<theme::contrast::Colours>,
     /// Windows' theme as the window last reported it (it reports a change of the app theme).
     seen_system: Option<egui::Theme>,
-    /// The theme the window and its title bar were last set to.
+    /// The theme the title bar was last set to.
     applied: Option<bool>,
     /// The crash report offered at this start (crashui.rs), until the person closes it.
     pub crash_report: Option<crate::crashui::Offer>,
@@ -65,6 +67,7 @@ impl App {
             state: pages::PageState::default(),
             logo: None,
             system_dark: system_dark(),
+            contrast: contrast_colours(),
             seen_system: None,
             applied: None,
             crash_report: None,
@@ -104,23 +107,28 @@ impl App {
         }
     }
 
-    /// Picks the theme for this frame: the user's choice, or Windows' app theme (read again when
-    /// the window reports that Windows' theme changed). On a change, the window's title bar follows.
+    /// Picks the theme for this frame: the colours of Windows' contrast theme while one is on, else
+    /// the user's choice, or Windows' app theme (all read again when Windows says that its settings
+    /// or its theme changed). On a change, the window's title bar follows.
     fn apply_theme(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let seen = ctx.system_theme();
-        if seen != self.seen_system {
-            self.seen_system = seen;
+        let windows_changed = seen != self.seen_system;
+        if windows_changed || settings_changed() {
             self.system_dark = system_dark();
+            self.contrast = contrast_colours();
+        }
+        if windows_changed {
+            self.seen_system = seen;
             // Windows' change may have redrawn the title bar in its own theme: set ours again.
             self.applied = None;
         }
-        let dark = self.state.theme.dark(self.system_dark);
+        // egui's own visuals stay light (lib.rs): the app draws every pixel from theme.rs, and
+        // egui's dark visuals would change how it shades the edges of small circles.
+        let (theme, dark) = theme::wanted(self.state.theme, self.system_dark, self.contrast);
+        theme::set(theme);
         let changed = self.applied != Some(dark);
         if changed {
             self.applied = Some(dark);
-            // egui's own visuals stay light (lib.rs): the app draws every pixel from theme.rs,
-            // and egui's dark visuals would change how it shades the edges of small circles.
-            theme::set(dark);
             // The title bar: winit's window theme (it themes the window as Windows' app mode at
             // start and at every change of it, and would win over the DWM attribute alone), then
             // the DWM attribute below. Neither activates the window.
@@ -237,6 +245,11 @@ impl App {
             } else {
                 t.sidebar_bg
             };
+            let label = if sel {
+                t.sidebar_sel_label
+            } else {
+                t.sidebar_label
+            };
             let p = ui.painter();
             if sel {
                 p.rect_filled(item.with_max_y(item.max.y + 1.0), 0.0, bg);
@@ -266,17 +279,26 @@ impl App {
                 o + vec2(m::SIDEBAR_ICON_CX + d, top + icon_cy + d),
                 vec2(32.0, 32.0),
             );
-            crate::icons::draw(ui, crate::icons::section(s), icon, t.icons.sidebar);
+            crate::icons::draw(
+                ui,
+                crate::icons::section(s),
+                icon,
+                if sel {
+                    t.sidebar_sel_label
+                } else {
+                    t.icons.sidebar
+                },
+            );
             text::draw_centered(
                 ui,
                 o.x + m::SIDEBAR_CX + d,
                 o.y + top + label_top + d,
                 s.label(),
                 UI,
-                t.sidebar_label,
+                label,
                 bg,
             );
-            nav.mark(&resp, item.shrink(4.0), t.sidebar_label);
+            nav.mark(&resp, item.shrink(4.0), label);
         }
     }
 }
@@ -456,6 +478,30 @@ pub fn system_dark() -> bool {
 #[cfg(not(windows))]
 pub fn system_dark() -> bool {
     false
+}
+
+/// Whether Windows said, since the last frame, that its settings or colours changed.
+fn settings_changed() -> bool {
+    #[cfg(windows)]
+    let changed = crate::win32::contrast::take_changed();
+    #[cfg(not(windows))]
+    let changed = false;
+    changed
+}
+
+/// The colours of Windows' contrast theme while one is on. `MCL_CONTRAST=<name>` (debug and `dev`
+/// builds) shows one of theme/contrast.rs's known ones instead, for shots.
+fn contrast_colours() -> Option<theme::contrast::Colours> {
+    #[cfg(any(debug_assertions, feature = "dev"))]
+    if let Ok(name) = std::env::var("MCL_CONTRAST") {
+        let known = theme::contrast::KNOWN.iter().find(|(n, _)| *n == name);
+        return known.map(|(_, c)| *c);
+    }
+    #[cfg(windows)]
+    let colours = crate::win32::contrast::colours();
+    #[cfg(not(windows))]
+    let colours = None;
+    colours
 }
 
 #[cfg(windows)]
