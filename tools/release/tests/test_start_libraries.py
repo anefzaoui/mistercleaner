@@ -22,10 +22,11 @@ def program(
     wide: bool = True,
     flag: int | None = 0x800,
     gives: dict[str, str | None] | None = None,
+    later: str | None = None,
 ) -> bytes:
     """A program's headers, an import table with these names (and functions), the load flag (none: a
-    table that ends before it) and the functions it gives (to whom it passes each on), in one
-    section."""
+    table that ends before it), the functions it gives (to whom it passes each on) and two first uses
+    (see `first_uses`), in one section."""
     size = 240 if wide else 224
     section, there = 0x1000, 0x400
     functions = names if isinstance(names, dict) else {n: [] for n in names}
@@ -55,6 +56,10 @@ def program(
     struct.pack_into("<H", table, field, 0xFFFF if flag is None else flag)
     body += table
     optional = bytearray(size)
+    if later:
+        described = section + len(body) if later != "undescribed" else 0
+        struct.pack_into("<I", optional, (112 if wide else 96) + 104, described)
+        body += first_uses(section + len(body), wide, later)
     struct.pack_into("<H", optional, 0, 0x20B if wide else 0x10B)
     if gives:
         struct.pack_into("<II", optional, 112 if wide else 96, export, exported)
@@ -64,6 +69,41 @@ def program(
     head += b"PE\0\0" + struct.pack("<HHIIIHH", 0, 1, 0, 0, 0, size, 0) + bytes(optional)
     head += b".rdata\0\0" + struct.pack("<IIII", len(body), section, len(body), there) + bytes(16)
     return head.ljust(there, b"\0") + body
+
+
+def first_uses(at: int, wide: bool, how: str) -> bytes:
+    """The description of a library `late.dll` with two functions, its table, and the linker's
+    instructions for the first use of each. `how`: "right"; "outside", one place lies before the
+    table; "between", one is no function's place; "unknown", instructions of another kind."""
+    size, form = (8, "<Q") if wide else (4, "<I")
+    # The description and an empty one, the name, the names' table, the functions' table.
+    name = at + 64
+    names = name + 16
+    table = names + 3 * size + size  # one place before the table that isn't in it
+    code = table + 3 * size
+    head = struct.pack("<8I", 1, name, 0, table, names, 0, 0, 0) + bytes(32)
+    head += b"late.dll".ljust(16, b"\0") + struct.pack(form, 1) + struct.pack(form, 2)
+    head = head.ljust(code - at, b"\0")
+    first = {"outside": table - size, "between": table + 1}.get(how, table)
+    # The library's instructions come after the two uses'.
+    long = 12 if wide else 10
+    library = code + 2 * long
+    text = b""
+    for i, place in enumerate((first, table + size)):
+        end = code + (i + 1) * long
+        if wide:
+            text += b"\x48\x8d\x05" + struct.pack("<i", place - (end - 5))
+        else:
+            text += b"\xb8" + struct.pack("<I", place)
+        text += b"\xe9" + struct.pack("<i", library - end)
+    if how == "unknown":
+        return head + text + bytes(96)
+    if wide:
+        text += bytes.fromhex("48894c2408 4889542410 4c89442418 4c894c2420 4883ec68")
+        text += b"\x48\x8d\x0d" + struct.pack("<i", at - (code + len(text) + 7))
+    else:
+        text += b"\x51\x52\x50\x68" + struct.pack("<I", at)
+    return head + text + b"\xe8" + bytes(96)
 
 
 def exports(gives: dict[str, str | None], at: int) -> bytes:
@@ -138,6 +178,20 @@ class StartLibraries(unittest.TestCase):
                 code, said = self.says(program(["KERNEL32.dll"], wide, flag))
                 self.assertEqual(code, 1)
                 self.assertIn("load flag", said)
+
+    def test_each_first_use_lies_in_its_librarys_table(self):
+        for wide in (True, False):
+            right = program(["KERNEL32.dll"], wide, later="right")
+            self.assertEqual(self.says(right), (0, ""))
+            for how, why in (
+                ("outside", "not in late.dll's table"),
+                ("between", "not in late.dll's table"),
+                ("undescribed", "its library isn't described"),
+                ("unknown", "late.dll: no first use found of 2"),
+            ):
+                code, said = self.says(program(["KERNEL32.dll"], wide, later=how))
+                self.assertEqual(code, 1, (wide, how))
+                self.assertIn(why, said)
 
     def test_what_cant_be_read_is_refused(self):
         for data in (b"", b"text", program([]), program(["KERNEL32.dll"])[:0x100]):
