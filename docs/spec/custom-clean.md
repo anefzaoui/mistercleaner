@@ -60,7 +60,12 @@ than an unticked one's, its icon faded, its box filled with the list's grey. No 
 heading's icon ticks it; a heading's icon ticks the others of its group. Its tip, where the others
 say what goes, says "Not built yet.", and screen readers hear that and that it is off. A tick saved
 for it stays in the settings and counts once the item is built, except where the item then loses
-something: nobody could agree to that before.
+something: nobody could agree to that before. An item that is only an edit inside a database (Compact
+Databases, Edge's and Chrome's Saved Form Information) is such an item too.
+
+An item of which a part is such an edit (Cookies and Internet History of Edge, Firefox and Chrome) can be
+ticked. Under what goes, its tip has a second line: "Not built yet, so still there after a clean: the
+cookies themselves." Its row in the results names the same part behind its name.
 
 ## Checking it against the reference
 

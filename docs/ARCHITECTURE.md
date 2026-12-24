@@ -1142,7 +1142,10 @@ of the definitions. A safe entry keeps its tick when they change: it deletes onl
 itself, and an update of the definitions would otherwise untick harmless boxes for no reason a person could
 see. An item of the page that does nothing yet has the mark `nothing`; `OWN_CODE` in `page.rs` ends
 that on the day our own code does its job. Whether an item is built is asked in one place, `built` in
-`page.rs`: a definition does its job, or code of ours in `OWN_CODE`.
+`page.rs`: it goes by the rules of its definitions, and by `OWN_CODE`. Files and registry entries can be
+carried out; an edit inside a file can't yet (`Rule::not_built`). So an item is built by itself once a
+definition of files does its job, one that is only such edits isn't, and one that is partly such edits
+says which part is missing. The change that writes an edit takes its command out of `Rule::not_built`.
 
 What isn't used stays in the file: another word, an id of a newer version, an application that
 isn't on this PC. When the list itself can't be used, the bar above the page says so:
