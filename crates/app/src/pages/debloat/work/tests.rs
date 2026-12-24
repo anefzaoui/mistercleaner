@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use mcl_changes::fake::{FakeSystem, Op};
-use mcl_debloat::apps::{Additions, Linux, Package, Place, Signed, group};
+use mcl_debloat::apps::{Additions, Linux, Package, Place, Program, Signed, group};
 
 use super::*;
 
@@ -25,6 +25,7 @@ fn app_of(name: &str, version: u16) -> App {
         from_store: true,
         additions: Additions::None,
         linux: Linux::No,
+        program: Program::Here,
         place: Place::Elsewhere,
         ..Package::default()
     };
@@ -246,6 +247,101 @@ fn the_question_knows_an_app_that_was_updated_or_went() {
     let asked = env.by().ask(&[updated, gone]).expect("asked");
     let why: Vec<_> = asked.iter().map(|a| a.goes.clone().err()).collect();
     assert_eq!(why, [Some(Stay::Updated), Some(Stay::Gone)]);
+}
+
+/// "Updated" and "gone" are said of what was seen: an app that couldn't be read is neither.
+#[test]
+fn an_app_that_couldnt_be_read_is_never_said_to_be_updated() {
+    let env = Env::new();
+    let app = env.install("App.One", Back::Store);
+    let mut by = env.by();
+    let asked = by.ask(std::slice::from_ref(&app)).expect("asked");
+    env.fake.no_app_read(true);
+    let fates = by.remove(&asked).expect("no removal");
+    assert_eq!(fates, [Fate::Stays(Stay::Unread)]);
+    assert_eq!(by.missing(&app), Stay::Unread);
+    let again = by.ask(std::slice::from_ref(&app)).expect("asked");
+    assert_eq!(again[0].goes.as_ref().err(), Some(&Stay::Unread));
+    // This version is known to be gone; whether another is there isn't.
+    env.fake.no_app_read(false);
+    env.fake.take_package(&package(&app));
+    env.fake.hide_apps(true);
+    assert_eq!(by.missing(&app), Stay::Unread);
+    env.fake.hide_apps(false);
+    assert_eq!(by.missing(&app), Stay::Gone);
+}
+
+/// The program would stay, and be said to be removed: neither asked about nor removed.
+#[test]
+fn a_package_that_is_only_an_entry_never_goes() {
+    for program in [Program::Elsewhere, Program::Unread] {
+        let env = Env::new();
+        let mut app = env.install("App.One", Back::Store);
+        app.package.program = program;
+        let mut by = env.by();
+        let asked = by.ask(std::slice::from_ref(&app)).expect("asked");
+        assert_eq!(asked[0].goes.as_ref().err(), Some(&Stay::Needed));
+        let fates = by.remove(&asked).expect("no removal");
+        assert_eq!(fates, [Fate::Stays(Stay::Needed)]);
+        assert!(env.has(&app));
+    }
+}
+
+/// Mister Cleaner ended in the middle: the journal tells the page, which says it by itself.
+#[test]
+fn a_removal_that_was_cut_is_told_with_what_became_of_its_apps() {
+    use super::super::words::unfinished;
+    let env = Env::new();
+    let (first, second) = (
+        env.install("App.One", Back::Store),
+        env.install("App.Two", Back::Store),
+    );
+    let mut by = env.by();
+    let asked = by.ask(&[first, second.clone()]).expect("asked");
+    env.fake.crash_before(Op::RemovePackage);
+    let crash = std::panic::AssertUnwindSafe(|| by.remove(&asked));
+    assert!(std::panic::catch_unwind(crash).is_err());
+    let past = env.by().look().expect("the journal");
+    // The second one's turn never came.
+    let told: Vec<_> = past.iter().map(|p| (p.state, p.cut)).collect();
+    assert_eq!(told, [(PastState::NotKnown, true)]);
+    assert!(env.has(&second));
+    let time = past[0].time;
+    let said = unfinished(&past, time + 60_000).expect("told");
+    assert!(said.contains("ended while it removed apps"), "{said}");
+    // Long after it is old news; what isn't known still isn't.
+    let said = unfinished(&past, time + (8 * 24 * 60 * 60 * 1000)).expect("told");
+    assert!(said.contains("hasn't said yet") && said.contains("App.One"));
+}
+
+/// What isn't known after a put-back that was cut is whether it is back.
+#[test]
+fn a_put_back_that_was_cut_isnt_called_a_removal_nobody_knows_of() {
+    let env = Env::new();
+    let app = env.install("App.One", Back::Here);
+    let mut by = env.by();
+    let asked = by.ask(std::slice::from_ref(&app)).expect("asked");
+    let fates = by.remove(&asked).expect("a removal");
+    let [Fate::Removed(at)] = fates[..] else {
+        panic!("{fates:?}");
+    };
+    env.fake.crash_before(Op::RegisterApp);
+    let crash = std::panic::AssertUnwindSafe(|| by.put_back(at));
+    assert!(std::panic::catch_unwind(crash).is_err());
+    env.fake.no_app_read(true);
+    let past = env.by().look().expect("the journal");
+    assert_eq!(past[0].state, PastState::MaybeBack);
+    use super::super::removed::{FIRST, List, What};
+    let icon = |_: &Past| crate::appicons::Known::default();
+    let list = List::new(&[], &past, &|_| false, &|_| String::new(), &icon);
+    let row = list.entry(FIRST).expect("a row");
+    assert_eq!(row.what, What::MaybeBack);
+    let said = row.sentence();
+    assert!(!said.contains("whether it removed") && said.contains("whether it is back"));
+    assert!(!row.can_return());
+    // Read again: it isn't back, and its removal stands.
+    env.fake.no_app_read(false);
+    assert_eq!(states(&mut env.by()), [PastState::Removed]);
 }
 
 #[test]

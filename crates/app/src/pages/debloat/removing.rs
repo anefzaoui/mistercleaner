@@ -106,6 +106,8 @@ pub struct Removing {
     picked: Vec<usize>,
     /// What the last order or tick has to say.
     note: Option<String>,
+    /// What an earlier removal left open was said, or its result seen: once is enough.
+    told: bool,
     /// How many of the pictures' steps are done ([`Removing::play`]).
     played: u8,
 }
@@ -127,6 +129,7 @@ impl Removing {
             table: table::State::default(),
             picked: Vec::new(),
             note: None,
+            told: false,
             played: 0,
         }
     }
@@ -148,14 +151,18 @@ impl Removing {
     /// The pictures' steps, one a frame: ticks some made-up apps, asks, says yes, and so on. What it
     /// does goes through the same doors as a click.
     pub fn play(&mut self, ctx: &egui::Context, step: &str, apps: &[App]) {
-        const TICKED: [&str; 6] = [
+        const TICKED: [&str; 7] = [
             "Weather",
             "Paint",
             "To Do",
             "Clock",
             "Night Lamp",
             "Power Automate",
+            "HEIF Image Extensions",
         ];
+        if step == "cut" {
+            return;
+        }
         if self.closed.is_some() || self.doing != Doing::Nothing || self.played > 3 {
             return;
         }
@@ -280,7 +287,15 @@ impl Removing {
         };
         let did = std::mem::take(&mut self.doing);
         match news {
-            News::Looked(past) => self.take(past),
+            News::Looked(past) => {
+                let read = past.is_ok();
+                self.take(past);
+                // Nobody need open the results to hear of a removal that was cut.
+                if read && !self.told && !self.results && self.note.is_none() {
+                    self.note = words::unfinished(&self.past, now());
+                    self.told = true;
+                }
+            }
             News::Asked(Ok(asked)) => {
                 let with = |a: Asked| {
                     let icon = icons(&a.app);
@@ -295,7 +310,7 @@ impl Removing {
                 match fates {
                     Ok(fates) => {
                         self.took(asked, fates, icons);
-                        self.results = true;
+                        (self.results, self.told) = (true, true);
                     }
                     Err(why) => self.note = Some(words::removal_failed(&why)),
                 }
@@ -328,8 +343,7 @@ impl Removing {
 
     /// What became of each app: one that is gone isn't ticked any more, one that stayed is.
     fn took(&mut self, asked: Vec<Asked>, fates: Vec<Fate>, icons: &dyn Fn(&App) -> Known) {
-        let time = SystemTime::now().duration_since(UNIX_EPOCH);
-        let time = time.map_or(0, |t| t.as_millis() as u64);
+        let time = now();
         let one = |(a, fate): (Asked, Fate)| Just {
             full_name: a.app.package.full_name.clone(),
             name: a.app.name().to_owned(),
@@ -432,7 +446,7 @@ impl Removing {
                 self.still(),
             )
         {
-            (self.results, self.note) = (true, None);
+            (self.results, self.told, self.note) = (true, true, None);
             // What Windows hadn't said before, and what came or went since, is read again.
             (self.looked, self.again) = (false, true);
         }
@@ -571,6 +585,12 @@ fn lines(ui: &mut Ui, r: Rect, right: f32, words: &str) {
     // Said by a screen reader as it changes, wherever the keys are.
     ui.ctx()
         .accesskit_node_builder(id, |b| b.set_live(egui::accesskit::Live::Polite));
+}
+
+/// Now, in milliseconds since 1970.
+fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |t| t.as_millis() as u64)
 }
 
 /// "2026-12-23 21:40", in this PC's time.

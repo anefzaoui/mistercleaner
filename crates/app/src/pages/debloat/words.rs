@@ -6,7 +6,7 @@ use mcl_changes::Back;
 use mcl_debloat::apps::{App, Kept, Work};
 
 use super::apps_text;
-use super::work::{Asked, Closed, Failure, NotBack, Stay};
+use super::work::{Asked, Closed, Failure, NotBack, Past, PastState, Stay};
 use crate::pages::custom::size_text;
 
 /// Why the button is closed.
@@ -123,6 +123,11 @@ pub fn loses(app: &App) -> String {
             "Files you saved stay, {what} too: they are usually in {place}. Its settings go."
         ),
         Kept::Nothing => "As far as is known, only its settings are lost.".to_owned(),
+        Kept::Opens => {
+            "Your files stay, but this PC may no longer open the photos, videos or sounds \
+                        that need it, in any app. Its settings go."
+                .to_owned()
+        }
     }
 }
 
@@ -145,11 +150,14 @@ pub fn comes_back(back: Back) -> &'static str {
     }
 }
 
-/// The box an app needs before it goes: when what is lost with it may be nowhere else, when nobody
-/// knows what is lost, or when no way back is known. None for one that goes with the button alone.
+/// The box an app needs before it goes: when what is lost with it may be nowhere else, when files may
+/// no longer open without it, when nobody knows what is lost, or when no way back is known. None for one that goes with the button alone.
 pub fn although(app: &App, back: Back) -> Option<String> {
     let lost = match app.made() {
         None => Some("it isn't known what is lost with it".to_owned()),
+        Some(w) if w.kept == Kept::Opens => {
+            Some("some photos, videos or sounds may no longer open".to_owned())
+        }
         Some(_) => app.work().map(|what| format!("{what} may be lost")),
     };
     let why = match (back, lost) {
@@ -172,6 +180,9 @@ pub fn stays(why: &Stay) -> String {
         Stay::Changed => "Something about it changed meanwhile, so it stays. Tick it again if you \
                           still want it gone."
             .to_owned(),
+        Stay::Unread => {
+            "It stays: Windows couldn't be asked about it just now. Try again later.".to_owned()
+        }
         Stay::InUse => "It stays: it is open. Close it and try again.".to_owned(),
         Stay::Denied => "It stays: Windows, or a rule of this PC's owner, doesn't allow removing \
                          it."
@@ -192,6 +203,7 @@ pub fn stays_short(why: &Stay) -> &'static str {
         Stay::Gone => "Was already gone",
         Stay::Needed => "Stays: needed",
         Stay::Changed => "Stays: changed meanwhile",
+        Stay::Unread => "Stays: couldn't be read",
         Stay::InUse => "Stays: it is open",
         Stay::Denied => "Stays: not allowed",
         Stay::NotTried => "Still there: not tried",
@@ -228,6 +240,36 @@ pub fn removal_failed(why: &Failure) -> String {
             .to_owned(),
         why => format!("No app was removed. {}", failure(why)),
     }
+}
+
+/// A removal that was cut is told of this long after it, in milliseconds.
+const TOLD_FOR: u64 = 7 * 24 * 60 * 60 * 1000;
+
+/// What the page says by itself of the removals in the journal, the newest first: one that was cut,
+/// and what isn't known yet. None when there is nothing to tell.
+pub fn unfinished(past: &[Past], now: u64) -> Option<String> {
+    let last = past.first()?;
+    if last.cut && now.abs_diff(last.time) < TOLD_FOR {
+        return Some(
+            "Mister Cleaner ended while it removed apps. \"Removed apps\" shows what became of \
+             them; one that isn't there wasn't tried, and is still installed."
+                .to_owned(),
+        );
+    }
+    let mut open = past.iter().filter_map(|p| match p.state {
+        PastState::NotKnown => Some((p, "Windows hasn't said yet whether it removed")),
+        PastState::MaybeBack => Some((p, "It isn't known yet whether Windows put back")),
+        _ => None,
+    });
+    let (p, what) = open.next()?;
+    let more = match open.count() {
+        0 => String::new(),
+        n => format!(", nor what became of {} more", apps_text(n)),
+    };
+    Some(format!(
+        "{what} {}{more}. Open \"Removed apps\" to look again.",
+        p.info.name
+    ))
 }
 
 /// Why an app wasn't put back, for the one named `name`.
@@ -337,6 +379,12 @@ mod tests {
                 MS,
                 "only its settings are lost",
                 false,
+            ),
+            (
+                "Microsoft.HEVCVideoExtension",
+                MS,
+                "may no longer open the photos, videos or sounds",
+                true,
             ),
             (
                 "Somebody.TheirApp",

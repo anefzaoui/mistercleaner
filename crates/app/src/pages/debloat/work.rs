@@ -13,9 +13,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use mcl_changes::{
-    Action, Back, BatchKind, Change, Config, Engine, EngineError, ErrorKind, JournalError, Left,
-    PackageId, PackageInfo, PackageKind, Refusal, Side, State, Status, SysError, System, UndoError,
-    UndoOptions,
+    Action, Back, BatchKind, Change, Config, End, Engine, EngineError, ErrorKind, JournalError,
+    Left, PackageId, PackageInfo, PackageKind, Refusal, Side, State, Status, SysError, System,
+    UndoError, UndoOptions,
 };
 use mcl_debloat::apps::App;
 
@@ -96,6 +96,8 @@ pub enum Stay {
     Needed,
     /// What is known of it isn't what the question said any more.
     Changed,
+    /// It couldn't be read.
+    Unread,
     /// It is open.
     InUse,
     /// Windows, or a rule of the PC's owner, doesn't allow it.
@@ -157,6 +159,8 @@ pub struct Past {
     pub full_name: String,
     pub info: PackageInfo,
     pub state: PastState,
+    /// Mister Cleaner ended in the middle of that removal of apps.
+    pub cut: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +175,8 @@ pub enum PastState {
     Stayed,
     /// It was put back.
     Returned,
+    /// Putting it back was cut, and whether it is back isn't known yet.
+    MaybeBack,
 }
 
 /// Why an app wasn't put back.
@@ -239,12 +245,30 @@ impl<S: System, F: Fn() -> S> ByEngine<F> {
         Ok(engine)
     }
 
-    /// Why an app the engine doesn't find by its full name isn't there: another version is, or none.
+    /// Why an app isn't as the engine or the question had it: "updated" only when this very version is
+    /// known to be gone, and another there.
     fn missing(&self, app: &App) -> Stay {
-        match (self.system)().has_app(&family(app)) {
+        let sys = (self.system)();
+        match sys.package(&package(app)) {
+            // Something else about it changed.
+            Ok(Some(_)) => return Stay::Changed,
+            Ok(None) => {}
+            Err(_) => return Stay::Unread,
+        }
+        match sys.has_app(&family(app)) {
             Ok(true) => Stay::Updated,
             Ok(false) => Stay::Gone,
-            Err(e) => Stay::Other(e.to_string()),
+            Err(_) => Stay::Unread,
+        }
+    }
+
+    /// Why an app of a preview stays that doesn't go as it was shown.
+    fn stays(&self, app: &App, action: &Action) -> Stay {
+        match action {
+            Action::Refused(Refusal::Needed) => Stay::Needed,
+            Action::Refused(Refusal::Unchecked(_)) | Action::Unreadable(_) => Stay::Unread,
+            Action::Refused(why) => Stay::Other(why.to_string()),
+            _ => self.missing(app),
         }
     }
 
@@ -259,7 +283,7 @@ impl<S: System, F: Fn() -> S> ByEngine<F> {
             let mut new = past.iter().filter(|p| p.at.0 > before);
             let found = new.find(|p| p.full_name == app.package.full_name)?;
             Some(match found.state {
-                PastState::NotKnown => Fate::NotKnown(found.at),
+                PastState::NotKnown | PastState::MaybeBack => Fate::NotKnown(found.at),
                 PastState::Stayed => Fate::Stays(Stay::NotTried),
                 _ => Fate::Removed(found.at),
             })
@@ -322,7 +346,9 @@ impl<S: System, F: Fn() -> S> Remover for ByEngine<F> {
                     Status::Done if step.looked => PastState::Gone,
                     Status::Done => PastState::Removed,
                     Status::Undone => PastState::Returned,
-                    Status::Unknown(_) | Status::Pending | Status::Undoing => PastState::NotKnown,
+                    Status::Undoing => PastState::MaybeBack,
+                    Status::Unknown(_) if step.undoing => PastState::MaybeBack,
+                    Status::Unknown(_) | Status::Pending => PastState::NotKnown,
                     // Only one that wasn't known before: one left as it was has no step.
                     Status::Failed { .. } => PastState::Stayed,
                     // Of files only.
@@ -335,6 +361,7 @@ impl<S: System, F: Fn() -> S> Remover for ByEngine<F> {
                         full_name: package.id.clone(),
                         info: info.clone(),
                         state,
+                        cut: batch.end == Some(End::Interrupted),
                     });
                 }
             }
@@ -356,10 +383,7 @@ impl<S: System, F: Fn() -> S> Remover for ByEngine<F> {
                     back: info.back,
                     old: item.old.clone(),
                 }),
-                (Action::Refused(Refusal::Needed), _) => Err(Stay::Needed),
-                (Action::Refused(why), _) => Err(Stay::Other(why.to_string())),
-                (Action::Unreadable(why), _) => Err(Stay::Other(why.clone())),
-                _ => Err(self.missing(app)),
+                (action, _) => Err(self.stays(app, action)),
             };
             Asked {
                 app: app.clone(),
@@ -392,15 +416,12 @@ impl<S: System, F: Fn() -> S> Remover for ByEngine<F> {
             let mut items = preview.items().iter();
             going.retain(|n| {
                 let shown = agreed[*n].goes.as_ref().ok();
-                let same = items.next().is_some_and(|i| {
+                let item = items.next();
+                let same = item.is_some_and(|i| {
                     i.action == Action::Apply && shown.is_some_and(|s| s.old == i.old)
                 });
-                if !same {
-                    fates[*n] = Fate::Stays(match self.missing(&agreed[*n].app) {
-                        // Its full name may be the same one, with something else about it changed.
-                        Stay::Updated if self.there(&agreed[*n].app) => Stay::Changed,
-                        why => why,
-                    });
+                if let Some(i) = item.filter(|_| !same) {
+                    fates[*n] = Fate::Stays(self.stays(&agreed[*n].app, &i.action));
                 }
                 same
             });
@@ -435,10 +456,7 @@ impl<S: System, F: Fn() -> S> Remover for ByEngine<F> {
                 let left = report.left.iter().find(|(s, _)| *s == seq).map(|l| l.1);
                 let why = report.skipped.iter().find(|(s, _)| *s == seq);
                 Fate::Stays(match left {
-                    Some(Left::Changed) => match self.there(&agreed[n].app) {
-                        true => Stay::Changed,
-                        false => Stay::Updated,
-                    },
+                    Some(Left::Changed) => self.missing(&agreed[n].app),
                     Some(Left::Gone) => Stay::Gone,
                     Some(Left::InUse) => Stay::InUse,
                     Some(Left::Denied) => Stay::Denied,
@@ -468,13 +486,6 @@ impl<S: System, F: Fn() -> S> Remover for ByEngine<F> {
         }
         // Never by force: what is there by now stays.
         Ok(engine.undo_change(batch, seq, UndoOptions { force: false })?)
-    }
-}
-
-impl<S: System, F: Fn() -> S> ByEngine<F> {
-    /// Whether this very package is there.
-    fn there(&self, app: &App) -> bool {
-        matches!((self.system)().package(&package(app)), Ok(Some(_)))
     }
 }
 

@@ -5,7 +5,8 @@
 //! `account` (another account's apps, two of them unread),
 //! `error`, `reading`. `MCL_APPS_STATE` is a step of removing them, all made up, nothing is
 //! removed: `closed`, `raised` and `nothere` (why it is off), `ticked`, `question`, `removing`,
-//! `removed`, `busy` (the removal couldn't start), `notback` (one couldn't be put back). Without it
+//! `removed`, `busy` (the removal couldn't start), `notback` (one couldn't be put back),
+//! `cut` (an earlier removal was cut). Without it
 //! every step can be gone through by hand. `MCL_APPS_SEARCH` fills the search box. `MCL_APPS_ICONS` is a folder with
 //! an icon for each made-up app (`Paper Boat.ico`).
 
@@ -13,7 +14,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mcl_changes::{Back, PackageInfo};
-use mcl_debloat::apps::{Additions, App, Found, Linux, NoList, Package, Part, Place, Signed, Size};
+use mcl_debloat::apps::{
+    Additions, App, Found, Linux, NoList, Package, Part, Place, Program, Signed, Size,
+};
 
 use super::read::{ReadList, Source};
 use super::removing::{Removing, Way};
@@ -137,16 +140,31 @@ fn made<T>(f: impl FnOnce(&mut Made) -> T) -> T {
                 work: None,
             },
             state,
+            cut: false,
         }
+    };
+    let cut = || Past {
+        time: now(),
+        cut: true,
+        ..old(3, "Moon Clock", Back::Store, PastState::NotKnown)
     };
     let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
     f(made.get_or_insert_with(|| Made {
-        past: vec![
-            old(2, "Rain Radio", Back::Store, PastState::Removed),
-            old(1, "Garden Planner", Back::Here, PastState::Returned),
-        ],
+        past: (step() == "cut")
+            .then(cut)
+            .into_iter()
+            .chain([
+                old(2, "Rain Radio", Back::Store, PastState::Removed),
+                old(1, "Garden Planner", Back::Here, PastState::Returned),
+            ])
+            .collect(),
         gone: Vec::new(),
     }))
+}
+
+fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |t| t.as_millis() as u64)
 }
 
 /// How a made-up app comes back.
@@ -180,8 +198,7 @@ impl Remover for MadeUp {
             "busy" => return Err(Failure::InUse),
             _ => std::thread::sleep(Duration::from_millis(300)),
         }
-        let time = SystemTime::now().duration_since(UNIX_EPOCH);
-        let time = time.map_or(0, |t| t.as_millis() as u64);
+        let time = now();
         let one = |m: &mut Made, app: &App, at: At| {
             let state = match app.name() {
                 "Paint" => return Fate::Stays(Stay::InUse),
@@ -204,6 +221,7 @@ impl Remover for MadeUp {
                         work: None,
                     },
                     state,
+                    cut: false,
                 },
             );
             if state == PastState::NotKnown {
@@ -298,6 +316,10 @@ fn packages() -> Vec<Package> {
                 _ => Additions::None,
             },
             linux: Linux::No,
+            program: match name {
+                EDGE => Program::Elsewhere,
+                _ => Program::Here,
+            },
             ..Package::default()
         }
     });

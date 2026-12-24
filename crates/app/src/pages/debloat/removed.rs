@@ -35,6 +35,8 @@ pub enum What {
     /// Not known for a while, then found still there.
     Stayed,
     Returned,
+    /// Putting it back was cut, and whether it is back isn't known yet.
+    MaybeBack,
     /// It was removed, and is there again.
     Again,
     Stays(Stay),
@@ -69,6 +71,7 @@ impl Entry {
             What::NotKnown => "Not known yet",
             What::Stayed => "Not removed",
             What::Returned => "Put back",
+            What::MaybeBack => "Maybe put back",
             What::Again => "Installed again",
             What::Stays(why) => words::stays_short(why),
         }
@@ -107,6 +110,10 @@ impl Entry {
                  well after."
             ),
             What::Returned => format!("{name} was put back, without the data it had."),
+            What::MaybeBack => format!(
+                "Mister Cleaner ended while it put {name} back, and whether it is back isn't known \
+                 yet. Open this list again to look once more."
+            ),
             What::Again => format!("{name} was removed, and is installed again."),
             What::Stays(why) => format!("{name}: {}", words::stays(why)),
         }
@@ -162,6 +169,7 @@ impl List {
         let of = |state: PastState, family: &str| match state {
             PastState::Returned => What::Returned,
             PastState::NotKnown => What::NotKnown,
+            PastState::MaybeBack => What::MaybeBack,
             PastState::Stayed => What::Stayed,
             // The page's own list has it: put there from the Store, or by a new Windows.
             _ if !family.is_empty() && there(family) => What::Again,
@@ -261,7 +269,10 @@ impl List {
         let all = [
             (of(&|w| *w == What::Removed), "removed"),
             (of(&|w| *w == What::Unwritten), "gone, not recorded"),
-            (of(&|w| *w == What::NotKnown), "not known yet"),
+            (
+                of(&|w| matches!(w, What::NotKnown | What::MaybeBack)),
+                "not known yet",
+            ),
             (of(&|w| *w == What::Returned), "put back"),
             (of(&|w| *w == What::Again), "installed again"),
             (

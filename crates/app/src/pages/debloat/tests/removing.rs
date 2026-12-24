@@ -1,9 +1,10 @@
 //! Removing apps from the page, run headless: the boxes, the question, the result.
 
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use mcl_changes::{Back, PackageInfo};
-use mcl_debloat::apps::{Additions, Linux, Place, Signed};
+use mcl_debloat::apps::{Additions, Linux, Place, Program, Signed};
 
 use super::super::work::{
     Asked, At, Closed, Failure, Fate, NotBack, Past, PastState, Remover, Stay, family,
@@ -78,6 +79,7 @@ fn past(at: At, app: &App, state: PastState) -> Past {
             work: None,
         },
         state,
+        cut: false,
     }
 }
 
@@ -90,6 +92,10 @@ fn package(name: &str, shown: &str) -> Package {
         from_store: shown != "Lamp" && shown != "Kite",
         additions: Additions::None,
         linux: Linux::No,
+        program: match shown {
+            "Edge" => Program::Elsewhere,
+            _ => Program::Here,
+        },
         place: Place::Elsewhere,
         ..app(shown, "Works")
     }
@@ -519,6 +525,37 @@ fn the_results_are_read_anew_when_they_are_opened() {
     p.until("ready", |p| p.node("Removed apps").on);
     p.press("Removed apps");
     p.until("settled", |p| p.shows("Is gone"));
+}
+
+/// Without opening the results: a removal that was cut is said on the list's page, once.
+#[test]
+fn a_cut_removal_is_said_by_the_page_itself_once() {
+    let apps = Apps::new(packages());
+    let mut old = past((1, 1), &apps.apps[0], PastState::Gone);
+    old.time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("after 1970")
+        .as_millis() as u64;
+    old.cut = true;
+    let words = "Mister Cleaner ended while it removed apps.";
+    let (mut p, _) = page_after(None, whole, vec![old.clone()]);
+    p.until("told", |p| p.says(words));
+    assert!(p.shows("Calculator"), "the list is there");
+    p.press("Removed apps");
+    p.until("listed", |p| p.says("Back to the apps"));
+    assert!(!p.says(words));
+    p.press("Back to the apps");
+    p.until("ready", |p| {
+        p.nodes.iter().any(|n| n.name == "Removed apps" && n.on)
+    });
+    assert!(!p.says(words), "said once");
+    // One that ended by itself is no news.
+    old.cut = false;
+    let (mut p, _) = page_after(None, whole, vec![old]);
+    p.until("looked", |p| {
+        p.nodes.iter().any(|n| n.name == "Removed apps" && n.on)
+    });
+    assert!(!p.says(words));
 }
 
 /// Found gone later: whoever did it, never "removed".
