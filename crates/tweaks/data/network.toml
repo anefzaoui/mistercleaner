@@ -64,3 +64,32 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "network-projection-to-pc-off"
+name = "Turn off projecting to this PC"
+does = "Other phones and PCs can't find this PC to show their screen on it."
+loses = "You can't use this PC as a wireless screen."
+page = "network"
+group = "Sharing and discovery"
+words = ["Miracast", "Wireless Display", "Connect"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:project"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-wirelessdisplay" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-wirelessdisplay", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\Connect'
+name = "AllowProjectionToPC"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
