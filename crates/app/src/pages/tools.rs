@@ -3,15 +3,15 @@
 use egui::{Rect, Ui, pos2, vec2};
 
 pub mod startup;
+pub mod wiper;
 
 use super::{bottom_bar, heading};
 use crate::list::{self, BarShow, Geometry, List, ListState};
 use crate::nav::Page;
 use crate::widgets::{self as w};
 
-// Uninstall's button and Drive Wiper's "Wipe" are drawn off, and start nothing.
+// Uninstall's button is drawn off, and starts nothing.
 const _: () = assert!(!crate::abilities::UNINSTALL, "no button uninstalls yet");
-const _: () = assert!(!crate::abilities::DELETE_FOR_GOOD, "no button wipes yet");
 
 pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
     heading(ui, r, pg.label, "");
@@ -100,7 +100,6 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
         "plugins" => "Disable",
         "analyzer" | "duplicates" => "Search",
         "restore" => "Remove",
-        "wiper" => "Wipe",
         _ => "Run",
     };
     w::button(

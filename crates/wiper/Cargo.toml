@@ -1,0 +1,24 @@
+[package]
+name = "mcl-wiper"
+description = "Mister Cleaner's Drive Wiper: which drives may be wiped, the plan, and free space filled and given back"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[features]
+# The made-up drive, for other crates' tests.
+fake = []
+
+# What Windows says and does is in the app's win32/wiper.rs (the only module allowed `unsafe`).
+[dependencies]
+# The folder's name nobody can guess, and what the files are filled with.
+getrandom.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

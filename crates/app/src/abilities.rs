@@ -1,6 +1,6 @@
-//! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
+//! The acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
 //! `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as Browser
-//! Plugins and System Restore; their acts aren't here yet.)
+//! Plugins; their acts aren't here yet.)
 //!
 //! A page whose button for an act does nothing yet checks at build time that the act's constant is
 //! `false`. So a constant can't be set alone, in front of a button that does nothing: the change
@@ -19,6 +19,14 @@ pub const SWITCH_STARTUP: bool = false;
 
 /// Tools > Uninstall: starting a program's own uninstaller.
 pub const UNINSTALL: bool = false;
+
+/// Tools > Drive Wiper's "Wipe" for free space. The code that starts a wipe asks it, and so does the
+/// one that removes a cut wipe's files at the next start (tools/wiper.rs).
+pub const WIPE_FREE_SPACE: bool = false;
+const _: () = assert!(
+    DELETE_FOR_GOOD || !WIPE_FREE_SPACE,
+    "nothing brings back what it wipes: that has to be on as well"
+);
 
 /// Removing Store apps (Debloat > Apps). No page has a button for it.
 pub const REMOVE_APPS: bool = false;
@@ -90,7 +98,7 @@ mod tests {
             ("custom", "Run Cleaner", CLEAN),
             ("registry", "Fix selected Issues...", FIX_REGISTRY),
             ("tools/uninstall", "Uninstall", UNINSTALL),
-            ("tools/wiper", "Wipe", DELETE_FOR_GOOD),
+            ("tools/wiper", "Wipe", WIPE_FREE_SPACE),
         ] {
             assert!(there || !takes_a_click(id, label), "{id}: {label:?}");
         }
