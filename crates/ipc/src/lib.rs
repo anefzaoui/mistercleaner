@@ -4,11 +4,10 @@
 //! only), else the `data` folder beside a portable copy (one with [`PORTABLE_MARKER`] beside the
 //! program), else the profile's `AppData\Roaming\MisterCleaner`, else its
 //! `AppData\Local\MisterCleaner` (fixed places in the profile the app finds,
-//! [`set_profile_folder`]). Mister Cleaner runs as administrator, so a place that is or passes
+//! [`set_profile_folder`]). A copy started as administrator has a place of its own
+//! ([`set_elevated_place`]). A place that is or passes
 //! through a link (junction, symbolic link, mount point) an administrator doesn't keep is refused
-//! ([`trust`]), and the app holds the folder it takes for the run ([`take_dir`]); a profile's
-//! folder an elevated copy refuses only for who made it or who can change it is set aside and made
-//! new ([`set_folder_set_aside`]), rather than lost for good. The running app holds
+//! ([`trust`]), and the app holds the folder it takes for the run ([`take_dir`]). The running app holds
 //! `instance.lock` there ([`instance_lock`]) and listens on a loopback port ([`serve`]), written
 //! with a random token to `ipc.json`; a second launch sends its command line ([`parse_args`])
 //! there as one JSON line carrying the token ([`Handover`]), and ends. Only connections from
@@ -161,15 +160,16 @@ fn full(dir: PathBuf) -> PathBuf {
 /// 2. the `data` folder beside a portable copy ([`PORTABLE_MARKER`]), when it can be written;
 /// 3. the profile's `AppData\Roaming\MisterCleaner`, then its `AppData\Local\MisterCleaner`:
 ///    fixed places in the profile folder the app finds ([`set_profile_folder`]), not where the
-///    account's own settings say (#83). One busy only for a moment (another copy setting it
-///    aside) is waited for, up to a second (#84). One an elevated copy refuses only for who made
-///    it or who can change it is set aside (renamed `MisterCleaner.refused-<n>`) and made new,
-///    empty, rather than passed over for the next: settings never split between the two
-///    ([`set_folder_set_aside`]).
+///    account's own settings say (#83). One busy only for a moment (another program has it open)
+///    is waited for, up to a second (#84).
 ///
-/// Why a place was passed over is kept for the app's log ([`data_dir_refused`]), and so is what
-/// was set aside ([`data_dir_set_aside`]) and whether the folder was made now
-/// ([`data_dir_made`]); `None` when no place can be used (the app runs on without settings, log or
+/// A copy started as administrator has a place of its own instead of 2 and 3
+/// ([`set_elevated_place`]), and no other when that can't be used: the person's folder is theirs, and
+/// what an elevated copy goes by isn't kept where their programs can change it (#177). It reads the
+/// person's options at [`person_places`].
+///
+/// Why a place was passed over is kept for the app's log ([`data_dir_refused`]), and so is whether
+/// the folder was made now ([`data_dir_made`]); `None` when no place can be used (the app runs on without settings, log or
 /// single instance).
 ///
 /// Worked out once per run and kept: the window may ask for it often, and the portable check
@@ -193,59 +193,13 @@ struct Resolved {
     /// The folder is a portable copy's `data` folder (its path may be written otherwise than
     /// the program's: the path the hold gives, links resolved).
     portable: bool,
-    /// The profile's folders set aside on the way ([`SetAside`]).
-    set_aside: Vec<SetAside>,
     /// The folder wasn't there before it was taken: made now.
     made: bool,
 }
 
-/// A profile's data folder an elevated copy refused for who made it or who can change it, and
-/// renamed aside so that a new one could be made in its place ([`set_folder_set_aside`]): where it
-/// was, its path now, and its settings file as it was read then. Nothing of it is in the new folder:
-/// what may be taken of those bytes, which any program could have written, is the app's to say.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SetAside {
-    pub was: PathBuf,
-    pub now: PathBuf,
-    pub settings: OldFile,
-}
-
-/// A file of a folder set aside, read through the handle the folder was renamed by.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum OldFile {
-    /// There is none.
-    #[default]
-    None,
-    /// Its bytes (shared: what [`data_dir`] worked out is copied each time it is asked).
-    Read(std::sync::Arc<[u8]>),
-    /// There is one that wasn't read: why, in words for the person ("it is a link").
-    Left(String),
-}
-
-/// What [`set_folder_set_aside`]'s function gives: the folder's path now, and its settings file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Aside {
-    pub now: PathBuf,
-    pub settings: OldFile,
-}
-
-impl From<PathBuf> for Aside {
-    /// A folder with no settings file.
-    fn from(now: PathBuf) -> Aside {
-        let settings = OldFile::None;
-        Aside { now, settings }
-    }
-}
-
-/// The profile's data folders this run set aside, in order ([`SetAside`]): the app tells the
-/// person (the log, and a note for the window).
-pub fn data_dir_set_aside() -> Vec<SetAside> {
-    resolved().set_aside
-}
-
 /// Whether the data folder wasn't there before this run took it, and was made now: a first start,
-/// a folder set aside ([`data_dir_set_aside`]), or one renamed or removed since the last run (by
-/// one of the account's own programs, as likely as by the person), which the log says.
+/// or one renamed or removed since the last run (by one of the account's own programs, as likely as
+/// by the person), which the log says.
 pub fn data_dir_made() -> bool {
     resolved().made
 }
@@ -253,6 +207,11 @@ pub fn data_dir_made() -> bool {
 fn resolved() -> Resolved {
     static RESOLVED: OnceLock<Resolved> = OnceLock::new();
     once(&RESOLVED, || {
+        if chosen_dir().is_none()
+            && let Some(place) = ELEVATED.get()
+        {
+            return elevated_place(place(), take);
+        }
         let profile = profile();
         // The profile's places were looked for, and there was no profile to look in.
         let lost = std::cell::Cell::new(None);
@@ -267,7 +226,6 @@ fn resolved() -> Resolved {
             },
             take,
             writable::probe,
-            set_aside,
             pause_while_busy(BUSY_WAIT),
         );
         if let Some(why) = lost.take() {
@@ -279,9 +237,66 @@ fn resolved() -> Resolved {
     })
 }
 
+/// The data folder of a copy started as administrator: `place` (or why there is none), or none.
+fn elevated_place(
+    place: Result<PathBuf, String>,
+    take: impl Fn(&Path) -> Result<PathBuf, Refused>,
+) -> Resolved {
+    let made = place.as_ref().is_ok_and(|dir| missing(dir));
+    match place.and_then(|dir| take(&dir).map_err(|refused| refused.why)) {
+        Ok(dir) => Resolved {
+            dir: Some(dir),
+            made,
+            ..Resolved::default()
+        },
+        Err(why) => Resolved {
+            refused: vec![why],
+            ..Resolved::default()
+        },
+    }
+}
+
+/// Whether nothing is at `dir`.
+fn missing(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir).is_err()
+}
+
+/// Where a copy started as administrator keeps its data ([`set_elevated_place`]).
+type ElevatedPlace = fn() -> Result<PathBuf, String>;
+
+static ELEVATED: OnceLock<ElevatedPlace> = OnceLock::new();
+
+/// This copy was started as administrator, and keeps its data in the folder `place` gives from now
+/// on, or nowhere when it gives none ([`data_dir`]): set once, by the app at its start. Unset (a
+/// normal copy, tests, tools): the usual places. False when one was set already.
+pub fn set_elevated_place(place: ElevatedPlace) -> bool {
+    ELEVATED.set(place).is_ok()
+}
+
+/// Whether this copy keeps its data in a place of its own as it was started as administrator
+/// ([`set_elevated_place`]): not with `MCL_DATA_DIR`.
+pub fn in_elevated_place() -> bool {
+    ELEVATED.get().is_some() && chosen_dir().is_none()
+}
+
+/// Where the person's own copy, one not started as administrator, keeps its data, in order: a
+/// portable copy's `data` folder, then the profile's places. Nothing is looked at or made there.
+pub fn person_places() -> Vec<PathBuf> {
+    let portable = program_dir().and_then(|dir| portable_folder(&dir));
+    portable
+        .into_iter()
+        .chain(profile_places(&profile()))
+        .collect()
+}
+
+/// `MCL_PROFILE_DIR`'s folder, in a build that reads it: a test copy's stand-in for the account's
+/// profile, and for the computer's places too.
+pub fn test_profile_dir() -> Option<PathBuf> {
+    chosen_from(std::env::var_os(PROFILE_DIR_VAR), DATA_DIR_VAR_READ).map(full)
+}
+
 /// How long a copy waits, in all, for a profile's place that another program holds without
-/// sharing it (another copy setting it aside at that very moment: a matter of microseconds),
-/// before it passes over to the next place (#84).
+/// sharing it, before it passes over to the next place (#84).
 const BUSY_WAIT: Duration = Duration::from_secs(1);
 
 /// A pause between two tries of a busy place ([`choose_waiting`]): a short sleep, as long as
@@ -343,8 +358,8 @@ pub(crate) enum Profile {
 /// Where the profile's places are in this copy: [`PROFILE_DIR_VAR`] when read and set, else the
 /// app's way of finding the profile ([`set_profile_folder`]), else the system's folders.
 pub(crate) fn profile() -> Profile {
-    if let Some(dir) = chosen_from(std::env::var_os(PROFILE_DIR_VAR), DATA_DIR_VAR_READ) {
-        return Profile::In(full(dir));
+    if let Some(dir) = test_profile_dir() {
+        return Profile::In(dir);
     }
     match PROFILE.get() {
         Some(find) => find().map_or_else(Profile::Unknown, Profile::In),
@@ -386,15 +401,14 @@ fn profile_places(profile: &Profile) -> Vec<PathBuf> {
 
 /// [`choose_waiting`] that never waits for a busy place (the order's own tests).
 #[cfg(test)]
-fn choose_data_dir<E: Into<Refused>, A: Into<Aside>>(
+fn choose_data_dir<E: Into<Refused>>(
     chosen: Option<PathBuf>,
     portable: impl FnOnce() -> Option<PathBuf>,
     profile: impl FnOnce() -> Vec<PathBuf>,
     take: impl Fn(&Path) -> Result<PathBuf, E>,
     probe: impl Fn(&Path) -> Result<(), String>,
-    set_aside: impl Fn(&Path) -> Option<Result<A, String>>,
 ) -> Resolved {
-    choose_waiting(chosen, portable, profile, take, probe, set_aside, || false)
+    choose_waiting(chosen, portable, profile, take, probe, || false)
 }
 
 /// [`data_dir`]'s order: the folder chosen with `MCL_DATA_DIR`, else the portable one, else the
@@ -402,32 +416,28 @@ fn choose_data_dir<E: Into<Refused>, A: Into<Aside>>(
 /// when `probe` can write in it), by the path `take` gives. Each later place is looked for only
 /// when the earlier ones aren't there or were refused.
 ///
-/// A profile's place refused only for being busy ([`Refused::busy`]: another copy starting at the
-/// same moment is setting it aside) is tried again for as long as `pause` says yes (it waits a
-/// moment each time), so that the two copies don't end up in different folders (#84); then it is
-/// refused as any other.
-fn choose_waiting<E: Into<Refused>, A: Into<Aside>>(
+/// A profile's place refused only for being busy ([`Refused::busy`]) is tried again for as long as
+/// `pause` says yes (it waits a moment each time), so that two copies don't end up in different
+/// folders (#84); then it is refused as any other.
+fn choose_waiting<E: Into<Refused>>(
     chosen: Option<PathBuf>,
     portable: impl FnOnce() -> Option<PathBuf>,
     profile: impl FnOnce() -> Vec<PathBuf>,
     take: impl Fn(&Path) -> Result<PathBuf, E>,
     probe: impl Fn(&Path) -> Result<(), String>,
-    set_aside: impl Fn(&Path) -> Option<Result<A, String>>,
     mut pause: impl FnMut() -> bool,
 ) -> Resolved {
     let mut refused = Vec::new();
-    let mut aside = Vec::new();
-    let found = |(dir, made), refused, portable, set_aside| Resolved {
+    let found = |(dir, made), refused, portable| Resolved {
         dir: Some(dir),
         refused,
         portable,
-        set_aside,
         made,
     };
     // Taken, and whether it was made now (it wasn't there before).
     let take = |dir: &Path| {
-        let there = std::fs::symlink_metadata(dir).is_ok();
-        take(dir).map(|held| (held, !there)).map_err(Into::into)
+        let made = missing(dir);
+        take(dir).map(|held| (held, made)).map_err(Into::into)
     };
     // A profile's place, tried again while it is busy and `pause` says to.
     let mut take_waiting = |dir: &Path| loop {
@@ -439,7 +449,7 @@ fn choose_waiting<E: Into<Refused>, A: Into<Aside>>(
     let take = |dir: &Path| take(dir).map_err(|refused| refused.why);
     if let Some(dir) = chosen {
         return match take(&full(dir)) {
-            Ok(dir) => found(dir, refused, false, aside),
+            Ok(dir) => found(dir, refused, false),
             Err(why) => {
                 refused.push(format!("{DATA_DIR_VAR}: {why}"));
                 Resolved {
@@ -451,41 +461,18 @@ fn choose_waiting<E: Into<Refused>, A: Into<Aside>>(
     }
     if let Some(dir) = portable() {
         match take(&dir).and_then(|dir| probe(&dir.0).map(|()| dir)) {
-            Ok(dir) => return found(dir, refused, true, aside),
+            Ok(dir) => return found(dir, refused, true),
             Err(why) => refused.push(format!("portable copy: {why}")),
         }
     }
     for dir in profile() {
         match take_waiting(&dir) {
-            Ok(dir) => return found(dir, refused, false, aside),
+            Ok(dir) => return found(dir, refused, false),
             Err(why) => refused.push(why),
-        }
-        // Refused: set aside when it was only for who made it or who can change it (an elevated
-        // copy's), so that the place is made new rather than the next one used, and settings
-        // don't split between two folders. Once: a folder made there again meanwhile is passed.
-        let Some(set) = set_aside(&dir) else {
-            continue;
-        };
-        let was_set = set.is_ok();
-        match set {
-            Ok(done) => {
-                let Aside { now, settings } = done.into();
-                let was = dir.clone();
-                aside.push(SetAside { was, now, settings });
-            }
-            Err(why) => refused.push(why),
-        }
-        // Taken again: made new once set aside, or, when it wasn't, the new folder another copy
-        // starting at the same time made in its place (once its set-aside is over).
-        match take_waiting(&dir) {
-            Ok(dir) => return found(dir, refused, false, aside),
-            Err(why) if was_set => refused.push(why),
-            Err(_) => {}
         }
     }
     Resolved {
         refused,
-        set_aside: aside,
         ..Resolved::default()
     }
 }
@@ -510,19 +497,62 @@ pub fn set_folder_maker(make: FolderMaker) -> bool {
 
 /// Why a folder wasn't taken ([`take_dir`]), in words for the log; `busy` when it was only because
 /// another program had it open without sharing it (Windows' sharing violation), which passes once
-/// that program lets go of it: another copy of Mister Cleaner setting it aside at that very moment
-/// (#84), or one of the account's own programs.
+/// that program lets go of it (#84). `cause`: which reason it is, for a text a person reads (`why`
+/// can hold Windows' own words, in the language of the computer).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refused {
     pub why: String,
     pub busy: bool,
+    pub cause: Cause,
+}
+
+/// The reasons a folder isn't taken ([`Refused::cause`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause {
+    /// It is a link, or is reached through one, that an administrator doesn't keep.
+    Link,
+    /// It is reached through a link that can't be followed, or through too many.
+    LinkNotFollowed,
+    /// A folder on the way was changed while it was walked.
+    Changed,
+    /// A file is where it, or a folder above it, should be.
+    NotAFolder,
+    /// Its owner isn't the Administrators or the system.
+    Owner,
+    /// Programs that aren't elevated can change it.
+    Rights,
+    /// It, or a folder above it, is open in another program that doesn't share it.
+    Busy,
+    /// It can't be opened, or a folder above it can't.
+    NotReached,
+    /// What it is, or who can change it, can't be told.
+    NotChecked,
+    /// It isn't there and can't be made.
+    NotMade,
+    /// Its path isn't one to use (not a full one, `..` in it).
+    Path,
+    /// None of these is known.
+    Other,
+}
+
+impl Refused {
+    /// Refused for `cause`: `why`, in words for the log.
+    pub fn new(cause: Cause, why: impl Into<String>) -> Refused {
+        Refused {
+            why: why.into(),
+            busy: cause == Cause::Busy,
+            cause,
+        }
+    }
 }
 
 impl From<String> for Refused {
     fn from(why: String) -> Refused {
-        Refused { why, busy: false }
+        Refused::new(Cause::Other, why)
     }
 }
+
+impl std::error::Error for Refused {}
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -548,29 +578,6 @@ pub fn set_folder_hold(hold: FolderHold) -> bool {
     HOLD.set(hold).is_ok()
 }
 
-/// How a profile's data folder the hold refused is set aside ([`set_folder_set_aside`]): its path
-/// now and its settings file, or why it was left as it is.
-type FolderSetAside = fn(&Path) -> Result<Aside, String>;
-
-static SET_ASIDE: OnceLock<FolderSetAside> = OnceLock::new();
-
-/// How a profile's data folder ([`data_dir`]'s third place) that the hold refused is set aside
-/// from now on: set once, by an elevated app at its start (Windows: renamed
-/// `MisterCleaner.refused-<n>` beside it when it was refused only for who made it or who can
-/// change it, checked through the handle it is renamed by; anything else left as it is). The
-/// place is then made new and taken, empty; the old settings file's bytes come with
-/// [`data_dir_set_aside`]. Unset (tests, tools, a
-/// copy that isn't elevated): nothing is set aside. False when one was set already.
-pub fn set_folder_set_aside(set_aside: FolderSetAside) -> bool {
-    SET_ASIDE.set(set_aside).is_ok()
-}
-
-/// The profile's data folder `dir` set aside as [`set_folder_set_aside`] says; `None` when nothing
-/// is set aside in this copy.
-fn set_aside(dir: &Path) -> Option<Result<Aside, String>> {
-    SET_ASIDE.get().map(|set_aside| set_aside(dir))
-}
-
 /// The folder `dir` taken as a data folder: `Ok` with the path to use for it, or why not (in
 /// words for the log). It must be trusted ([`trust::trusted`]: the path's text, a first look);
 /// in the app ([`set_folder_hold`]) it is then made and held for the rest of the run by the hold,
@@ -580,8 +587,8 @@ pub fn take_dir(dir: &Path) -> Result<PathBuf, String> {
     take(dir).map_err(|refused| refused.why)
 }
 
-/// [`take_dir`], saying whether a refusal was only because the folder was busy ([`Refused`]).
-fn take(dir: &Path) -> Result<PathBuf, Refused> {
+/// [`take_dir`], saying which reason a refusal has, and whether it passes ([`Refused`]).
+pub fn take(dir: &Path) -> Result<PathBuf, Refused> {
     trust::trusted(dir)?;
     let Some(hold) = HOLD.get() else {
         return Ok(dir.to_owned());
@@ -602,7 +609,10 @@ pub fn private_dir(dir: &Path) -> std::io::Result<()> {
     let not_a_folder = || {
         std::io::Error::new(
             std::io::ErrorKind::NotADirectory,
-            format!("{} is not a folder", dir.display()),
+            Refused::new(
+                Cause::NotAFolder,
+                format!("{} is not a folder", dir.display()),
+            ),
         )
     };
     trusted()?;
@@ -658,6 +668,11 @@ pub fn portable_dir() -> Option<PathBuf> {
     resolved.dir.filter(|_| resolved.portable)
 }
 
+/// Whether the program is a portable copy ([`PORTABLE_MARKER`]), wherever its data is.
+pub fn is_portable() -> bool {
+    program_dir().is_some_and(|dir| portable_folder(&dir).is_some())
+}
+
 /// The folder the program is in.
 fn program_dir() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.to_owned())
@@ -674,9 +689,9 @@ fn portable_folder(program_dir: &Path) -> Option<PathBuf> {
 
 /// A portable copy whose `data` folder can't be used (a write-protected USB stick, a link): that
 /// folder, while the profile's is used instead ([`data_dir`]), so the app can say so. `None` for
-/// an installed copy, a working portable one, or `MCL_DATA_DIR`.
+/// an installed copy, a working portable one, one started as administrator, or `MCL_DATA_DIR`.
 pub fn portable_read_only() -> Option<PathBuf> {
-    if chosen_dir().is_some() || portable_dir().is_some() {
+    if chosen_dir().is_some() || in_elevated_place() || portable_dir().is_some() {
         return None;
     }
     portable_folder(&program_dir()?)

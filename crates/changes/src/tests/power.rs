@@ -1,0 +1,233 @@
+//! The power goes while the registry is only in memory: Windows puts it on the disk seconds after a
+//! write, the journal at once. What the journal says must be true after the cut too.
+
+use super::*;
+use crate::fake::Op;
+use crate::journal::Found;
+use crate::system::ErrorKind;
+use crate::{BatchKind, RegValue, Status, UndoError, UndoOptions};
+use std::time::Duration;
+
+fn app() -> RegKey {
+    hkcu(r"Software\Cut")
+}
+
+/// A key with something under it, on the disk.
+fn with_key() -> Env {
+    let env = Env::new();
+    env.fake.put_value(&app(), "top", RegValue::dword(1));
+    env.fake
+        .put_value(&app().child("Sub"), "x", RegValue::sz("one"));
+    env.fake.registry_written();
+    env
+}
+
+/// The changes to try: a key removed, a value set, a value removed, a value made in a new key.
+fn kinds() -> Vec<Change> {
+    vec![
+        Change::DeleteKey { key: app() },
+        Change::SetValue {
+            key: app(),
+            name: "top".to_owned(),
+            value: RegValue::dword(2),
+        },
+        Change::DeleteValue {
+            key: app(),
+            name: "top".to_owned(),
+        },
+        Change::SetValue {
+            key: app().child("New"),
+            name: "made".to_owned(),
+            value: RegValue::dword(3),
+        },
+    ]
+}
+
+/// The change made, and Windows has had the time to put it on the disk.
+fn made(env: &Env, change: &Change) -> Engine<FakeSystem> {
+    let mut engine = env.open();
+    let report = run(&mut engine, vec![change.clone()]);
+    assert_eq!(report.done, vec![1], "{report:?}");
+    env.fake.registry_written();
+    engine
+}
+
+fn status(engine: &Engine<FakeSystem>) -> Status {
+    engine.batch(1).expect("batch").steps[&1].status.clone()
+}
+
+fn undo_dying(engine: Engine<FakeSystem>) {
+    let mut engine = engine;
+    let died = catch_unwind(AssertUnwindSafe(|| {
+        engine.undo_change(1, 1, UndoOptions::default())
+    }));
+    assert!(died.is_err(), "it was to die");
+}
+
+#[test]
+fn what_is_undone_is_still_undone_after_a_power_cut() {
+    for change in kinds() {
+        let env = with_key();
+        let before = env.fake.snapshot();
+        let mut engine = made(&env, &change);
+        engine
+            .undo_change(1, 1, UndoOptions::default())
+            .expect("undone");
+        drop(engine);
+        env.fake.power_cut();
+        assert_eq!(status(&env.open()), Status::Undone);
+        assert_eq!(env.fake.snapshot(), before, "{change:?}");
+    }
+}
+
+#[test]
+fn a_power_cut_between_the_write_and_the_flush_leaves_the_undo_to_do() {
+    for change in kinds() {
+        let env = with_key();
+        let before = env.fake.snapshot();
+        let engine = made(&env, &change);
+        env.fake.crash_before(Op::FlushKey);
+        undo_dying(engine);
+        env.fake.power_cut();
+        let (mut engine, recovery) = env.reopen();
+        assert_eq!(recovery.found, vec![(1, 1, Found::NotUndone)]);
+        engine
+            .undo_change(1, 1, UndoOptions::default())
+            .expect("undone");
+        assert_eq!(env.fake.snapshot(), before, "{change:?}");
+    }
+}
+
+/// The program dies first, its next start finds the undo made; then the power goes.
+#[test]
+fn an_undo_the_next_start_settles_is_on_the_disk_before_it_says_so() {
+    for change in kinds() {
+        let env = with_key();
+        let before = env.fake.snapshot();
+        let engine = made(&env, &change);
+        env.fake.crash_before(Op::FlushKey);
+        undo_dying(engine);
+        let (engine, recovery) = env.reopen();
+        assert_eq!(recovery.found, vec![(1, 1, Found::Undone)]);
+        drop(engine);
+        env.fake.power_cut();
+        assert_eq!(status(&env.open()), Status::Undone);
+        assert_eq!(env.fake.snapshot(), before, "{change:?}");
+    }
+}
+
+#[test]
+fn an_undo_that_cant_reach_the_disk_isnt_undone_and_can_be_tried_again() {
+    let no = || SysError::new(ErrorKind::Other, "the disk said no");
+    for change in kinds() {
+        let env = with_key();
+        let before = env.fake.snapshot();
+        let mut engine = made(&env, &change);
+        env.fake.fail(Op::FlushKey, 0, no());
+        let e = engine
+            .undo_change(1, 1, UndoOptions::default())
+            .expect_err("not undone");
+        assert!(matches!(e, UndoError::System(_)), "{e}");
+        assert_eq!(status(&engine), Status::Done);
+        // Again, without force, also when it is found as it was before: on the disk this time.
+        engine
+            .undo_change(1, 1, UndoOptions::default())
+            .expect("undone");
+        drop(engine);
+        env.fake.power_cut();
+        assert_eq!(status(&env.open()), Status::Undone);
+        assert_eq!(env.fake.snapshot(), before, "{change:?}");
+    }
+    // The same when the next start finds it: it stands until its undo is on the disk.
+    let env = with_key();
+    let engine = made(&env, &kinds()[0]);
+    env.fake.crash_before(Op::FlushKey);
+    undo_dying(engine);
+    env.fake.fail(Op::FlushKey, 0, no());
+    let (engine, recovery) = env.reopen();
+    assert_eq!(recovery.found, vec![(1, 1, Found::NotUndone)]);
+    assert_eq!(status(&engine), Status::Done);
+}
+
+/// Its saved copy and its line are on the disk before the key goes, and it is gone from the disk
+/// before it says so: no cut leaves half a key behind a "done".
+#[test]
+fn a_removed_key_is_gone_from_the_disk_before_it_says_so() {
+    let env = with_key();
+    let mut engine = env.open();
+    let report = run(&mut engine, vec![Change::DeleteKey { key: app() }]);
+    assert_eq!(report.done, vec![1]);
+    drop(engine);
+    env.fake.power_cut();
+    assert!(!env.fake.key_exists(&app()));
+    let mut engine = env.open();
+    engine
+        .undo_change(1, 1, UndoOptions::default())
+        .expect("undone");
+    assert!(env.fake.key_exists(&app().child("Sub")));
+}
+
+/// The program dies right after the removal, its next start finds the key gone; then the power goes.
+#[test]
+fn a_removal_the_next_start_settles_is_on_the_disk_before_it_says_so() {
+    let env = with_key();
+    let before = env.fake.snapshot();
+    let engine = env.open();
+    let preview = engine.preview("Test", vec![Change::DeleteKey { key: app() }]);
+    env.fake.crash_before(Op::FlushKey);
+    run_crashing(engine, &preview);
+    let (engine, recovery) = env.reopen();
+    assert_eq!(recovery.found, vec![(1, 1, Found::Applied)]);
+    drop(engine);
+    env.fake.power_cut();
+    assert!(!env.fake.key_exists(&app()), "back behind a \"done\"");
+    env.open()
+        .undo_change(1, 1, UndoOptions::default())
+        .expect("undone");
+    assert_eq!(env.fake.snapshot(), before);
+    // A flush that fails there changes nothing: the key is gone, and its undo works.
+    let engine = env.open();
+    let preview = engine.preview("Test", vec![Change::DeleteKey { key: app() }]);
+    env.fake.crash_before(Op::FlushKey);
+    run_crashing(engine, &preview);
+    env.fake
+        .fail(Op::FlushKey, 0, SysError::new(ErrorKind::Other, "no"));
+    let (mut engine, recovery) = env.reopen();
+    assert_eq!(recovery.found, vec![(2, 1, Found::Applied)]);
+    engine
+        .undo_change(2, 1, UndoOptions::default())
+        .expect("undone");
+    assert_eq!(env.fake.snapshot(), before);
+}
+
+/// A key that isn't removed after all needs no saved copy, and no purge would find it.
+#[test]
+fn a_key_left_as_it_is_leaves_no_saved_copy() {
+    let env = with_key();
+    let other = hkcu(r"Software\Cut2");
+    env.fake.put_value(&other, "v", RegValue::dword(1));
+    let mut engine = env.open();
+    let preview = engine.preview(
+        "Test",
+        vec![
+            Change::DeleteKey { key: other },
+            Change::DeleteKey { key: app() },
+        ],
+    );
+    // Another program writes in the second one after both copies were saved.
+    let key = app();
+    env.fake.after_op(Op::DeleteKey, 0, move |fake| {
+        fake.put_value(&key, "top", RegValue::dword(9));
+    });
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!((report.done.len(), report.skipped.len()), (1, 1));
+    assert!(env.fake.key_exists(&app()));
+    let saved = |seq: u32| env.dir().join(format!(r"holding\b1\{seq}.key.json"));
+    assert!(saved(1).exists());
+    assert!(!saved(2).exists(), "its copy is still held");
+    env.fake.advance(Duration::from_secs(60));
+    engine
+        .purge(BatchKind::Other, env.fake.now())
+        .expect("purge");
+    assert_eq!(engine.stray_items(), vec![]);
+}

@@ -95,6 +95,9 @@ struct Run {
     text: String,
     /// The files of the crashes folder, by name.
     files: Vec<String>,
+    /// The dump, when there is one.
+    #[cfg(feature = "native-symbols")]
+    dump: Option<Vec<u8>>,
 }
 
 /// How a run of crashy is started.
@@ -203,6 +206,8 @@ fn left_in(crashes: &Path, done: impl FnOnce()) -> Run {
         .collect();
     files.sort();
     Run {
+        #[cfg(feature = "native-symbols")]
+        dump: std::fs::read(report.with_extension("dmp")).ok(),
         text: std::fs::read_to_string(report).unwrap(),
         files,
     }
@@ -341,6 +346,65 @@ fn a_native_crash_reports_where_it_crashed() {
         ),
         "{t}"
     );
+}
+
+/// A report whose program had no symbols where it ran, as every tester's, is read with the .pdb kept
+/// from its build: the crash gets its function, file and line. Another build's .pdb is refused.
+#[cfg(feature = "native-symbols")]
+#[test]
+fn a_report_is_named_with_the_kept_pdb() {
+    let r = run("crash", How::default());
+    let temp = tempfile::tempdir().unwrap();
+    // The report again, from the dump alone: places only.
+    let dump = temp.path().join("x-crash.dmp");
+    std::fs::write(&dump, r.dump.expect("a dump")).unwrap();
+    let a = mcl_crash::analyze::analyze_with(&dump, &[], false).unwrap();
+    let input = mcl_crash::report::Input {
+        kind: Some(mcl_crash::protocol::Kind::Crash),
+        analysis: Some(&a),
+        ..Default::default()
+    };
+    let bare = mcl_crash::report::text(&input, &mcl_crash::logs::Homes::of_this_account());
+    assert!(!bare.contains("crashy_crashes_here"), "{bare}");
+    let report = temp.path().join("report.txt");
+    std::fs::write(&report, &bare).unwrap();
+
+    let read = |pdb: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_mcl-symbolicate"))
+            .arg(&report)
+            .arg(pdb)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .unwrap()
+    };
+    let out = read(&crashy().with_extension("pdb"));
+    let said = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+    assert!(out.status.success(), "{out:?}");
+    let source = include_str!("../examples/crashy.rs");
+    let line = 1 + source
+        .lines()
+        .position(|l| l.contains("write_volatile"))
+        .unwrap();
+    let crashed = said.split_once("-- Thread that crashed").unwrap().1;
+    let crashed = crashed.split_once("\n\n").unwrap().0;
+    assert!(
+        crashed.contains("crashy::windows::crashy_crashes_here"),
+        "{crashed}"
+    );
+    assert!(
+        crashed.contains(&format!("examples/crashy.rs:{line}\n")),
+        "{crashed}"
+    );
+    // All else stays as it was.
+    let tail = |t: &str| t.split_once("-- Modules --").unwrap().1.to_owned();
+    assert_eq!(tail(&said), tail(&bare));
+
+    // This test's own .pdb: of a program that isn't in the report.
+    let other = std::env::current_exe().unwrap().with_extension("pdb");
+    let out = read(&other);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not of a program in this report"));
+    assert!(out.stdout.is_empty());
 }
 
 /// A crash on another thread than the main one is reported too.

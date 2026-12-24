@@ -46,9 +46,9 @@ pub struct Report {
     pub signature: String,
     /// When it happened (RFC 3339, UTC).
     pub time: String,
-    /// "0.1.0 (commit)", from the report's system details.
+    /// "0.1.0 (commit), 64-bit program (x86_64)", from the report's system details.
     pub version: String,
-    /// "Windows 11 Pro 64-bit (24H2, build 26100) (x86_64)".
+    /// "Windows 11 Pro 64-bit (24H2, build 26100)".
     pub system: String,
 }
 
@@ -207,7 +207,7 @@ fn issue_url(report: &Report, cap: usize) -> Option<(String, bool)> {
         let mut w = format!("{description}.\n\nSignature: {signature}\nReport: {file}\n");
         if cut {
             w.push_str(
-                "\nThe report below is cut to fit in the link: the whole file is attached.\n",
+                "\nThe report below is cut to fit in the link: the whole one is attached, or pasted at the end.\n",
             );
         }
         w
@@ -268,6 +268,11 @@ pub struct Offer {
     pub unopened: Option<Opened>,
     /// The issue's address was copied (Copy link).
     pub link_copied: bool,
+    /// The report is where only administrators can open it (a copy started as one): the desktop
+    /// can't open the folder, nor the browser attach the file. The window says where it is.
+    pub closed: bool,
+    /// The folder's path was copied (Copy path).
+    pub path_copied: bool,
 }
 
 /// What the window asks the desktop to open.
@@ -285,6 +290,7 @@ pub enum Action {
     Report,
     Copy,
     OpenFolder,
+    CopyPath,
     Close,
 }
 
@@ -314,6 +320,8 @@ impl Offer {
             opening: None,
             unopened: None,
             link_copied: false,
+            closed: mcl_ipc::in_elevated_place(),
+            path_copied: false,
         }
     }
 
@@ -368,6 +376,10 @@ impl Offer {
                 Effect::Copy(self.report.text.clone())
             }
             Action::OpenFolder => Effect::OpenFolder(self.folder()),
+            Action::CopyPath => {
+                self.path_copied = true;
+                Effect::Copy(self.folder().display().to_string())
+            }
             Action::Close => Effect::Close,
         }
     }
@@ -375,11 +387,23 @@ impl Offer {
 
 /// The made-up report `MCL_CRASH_TEST=report` shows (crash.rs): the window as a real report
 /// fills it, with nothing crashed. Its file is in `crashes` by name only; nothing is written.
-pub fn example(crashes: &Path) -> Offer {
+/// `closed` (`report-admin`): as in a copy started as administrator, with a folder as long as a real
+/// one.
+pub fn example(crashes: &Path, closed: bool) -> Offer {
+    let crashes = match closed {
+        true => Path::new(EXAMPLE_CLOSED),
+        false => crashes,
+    };
     let text = EXAMPLE.replace("{version}", &mcl_version::Version::current().display());
     let report = Report::parse(crashes.join("example-panic.txt"), text);
-    Offer::new(report, 2)
+    Offer {
+        closed: closed || mcl_ipc::in_elevated_place(),
+        ..Offer::new(report, 2)
+    }
 }
+
+const EXAMPLE_CLOSED: &str = "C:\\ProgramData\\Mister Cleaner-0123456789abcdef\\\
+    S-1-5-21-1111111111-2222222222-3333333333-1001\\crashes";
 
 /// [`example`]'s text, in the monitor's own form (report.rs).
 const EXAMPLE: &str = "---- Mister Cleaner crash report ----
@@ -421,9 +445,9 @@ crash test: a panic on purpose (an example report: nothing crashed)
 2026-12-17T09:41:07.405Z ERROR main mcl_app::crash: panic: crash test: a panic on purpose at crates\\app\\src\\crash.rs:412:23 (main)
 
 -- System details --
-Mister Cleaner: {version} (not recorded)
+Mister Cleaner: {version} (not recorded), 64-bit program (x86_64)
 Installed with: Built from source (debug)
-System: Windows 11 Pro 64-bit (24H2, build 26100) (x86_64)
+System: Windows 11 Pro 64-bit (24H2, build 26100)
 Language: English
 Theme: light
 Program: ~\\MisterCleaner\\mistercleaner.exe
@@ -552,8 +576,19 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
         )),
         None => {}
     }
+    if offer.closed {
+        notes.push("It is in a folder only administrators can open:".to_owned());
+        // A line of its own: beside the words, its end wouldn't fit.
+        notes.push(offer.folder().display().to_string());
+    }
     let cut_note = notes.len();
-    if offer.cut {
+    if offer.cut && offer.closed {
+        notes.push(
+            "Too long for a link: only its start is filled in. Please copy the report and paste it \
+             into the issue."
+                .to_owned(),
+        );
+    } else if offer.cut {
         notes.push(format!(
             "Too long for a link: only its start is filled in. Please attach {} to the issue.",
             offer.report.file_name()
@@ -596,8 +631,13 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
         "Copy report"
     };
     let mut action = None;
-    if button(ui, button_at(r.min.x + PAD), "Open folder", false) {
-        action = Some(Action::OpenFolder);
+    let (folder, does) = match (offer.closed, offer.path_copied) {
+        (false, _) => ("Open folder", Action::OpenFolder),
+        (true, false) => ("Copy path", Action::CopyPath),
+        (true, true) => ("Path copied", Action::CopyPath),
+    };
+    if button(ui, button_at(r.min.x + PAD), folder, false) {
+        action = Some(does);
     }
     if button(ui, button_at(r.min.x + PAD + BUTTON.0 + GAP), copy, false) {
         action = Some(Action::Copy);
@@ -723,7 +763,7 @@ mod tests {
             text.push_str(&format!("  {i}: some::function & more = 100% <here>\n"));
         }
         text.push_str(
-            "-- System details --\nMister Cleaner: 0.1.0 (abc123)\nSystem: Windows 7 Professional 64-bit (build 7601) (x86_64)\n",
+            "-- System details --\nMister Cleaner: 0.1.0 (abc123), 32-bit program (x86)\nSystem: Windows 7 Professional 64-bit (build 7601)\n",
         );
         Report::parse(PathBuf::from(r"E:\data\crashes").join(name), text)
     }
@@ -733,11 +773,8 @@ mod tests {
         let r = report("2026-12-17_09-41-07-freeze.txt", 3);
         assert_eq!(r.description, "The window stopped responding");
         assert_eq!(r.signature, "freeze in mcl_app::pages::show");
-        assert_eq!(r.version, "0.1.0 (abc123)");
-        assert_eq!(
-            r.system,
-            "Windows 7 Professional 64-bit (build 7601) (x86_64)"
-        );
+        assert_eq!(r.version, "0.1.0 (abc123), 32-bit program (x86)");
+        assert_eq!(r.system, "Windows 7 Professional 64-bit (build 7601)");
         assert_eq!(r.when(), "2026-12-17 09:41 UTC");
         assert_eq!(r.file_name(), "2026-12-17_09-41-07-freeze.txt");
         // A report without those lines still opens, with nothing filled in.
@@ -760,7 +797,10 @@ mod tests {
             field(&url, "title"),
             "Crash report: freeze in mcl_app::pages::show"
         );
-        assert_eq!(field(&url, "version"), "0.1.0 (abc123)");
+        assert_eq!(
+            field(&url, "version"),
+            "0.1.0 (abc123), 32-bit program (x86)"
+        );
         assert!(field(&url, "system").starts_with("Windows 7"));
         let what = field(&url, "what");
         assert!(what.contains("The window stopped responding"), "{what}");
@@ -798,7 +838,7 @@ mod tests {
         for line in body.lines() {
             assert!(r.text.lines().any(|l| l == line), "{line:?}");
         }
-        assert!(field(&url, "what").contains("the whole file is attached"));
+        assert!(field(&url, "what").contains("the whole one is attached"));
         let mut offer = Offer::new(r, 0);
         assert!(offer.cut);
         assert_eq!(offer.act(Action::Report), Effect::OpenUrl(url));
@@ -822,6 +862,12 @@ mod tests {
             offer.act(Action::OpenFolder),
             Effect::OpenFolder(PathBuf::from(r"E:\data\crashes"))
         );
+        assert!(!offer.path_copied);
+        assert_eq!(
+            offer.act(Action::CopyPath),
+            Effect::Copy(r"E:\data\crashes".into())
+        );
+        assert!(offer.path_copied);
         assert_eq!(offer.act(Action::Close), Effect::Close);
         assert_eq!(offer.more, 2);
     }
@@ -931,7 +977,8 @@ mod tests {
     /// The made-up report reads as a real one: every field the window shows is filled.
     #[test]
     fn the_example_report_fills_the_window() {
-        let offer = example(Path::new(r"E:\data\crashes"));
+        let offer = example(Path::new(r"E:\data\crashes"), false);
+        assert!(!offer.closed && example(Path::new(""), true).closed);
         let r = &offer.report;
         assert!(!r.description.is_empty() && !r.signature.is_empty());
         assert_eq!(r.when(), "2026-12-17 09:41 UTC");

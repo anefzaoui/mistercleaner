@@ -129,7 +129,8 @@ pub fn bounds(r: Rect) -> egui::accesskit::Rect {
     }
 }
 
-/// Tells screen readers of header `id`: its title and, sorted by it, which way.
+/// Tells screen readers of header `id`: its title and, sorted by it, which way, before what the
+/// table already said of the column.
 fn describe(ui: &Ui, id: Id, col: &Column, sorted: Option<bool>) {
     ui.ctx().accesskit_node_builder(id, |b| {
         b.set_role(Role::ColumnHeader);
@@ -144,6 +145,10 @@ fn describe(ui: &Ui, id: Id, col: &Column, sorted: Option<bool>) {
             };
             b.set_sort_direction(dir);
             // In words too, for readers that don't tell the direction.
+            let words = match b.description() {
+                Some(about) => format!("{words}. {about}"),
+                None => words.to_string(),
+            };
             b.set_description(words);
         }
     });

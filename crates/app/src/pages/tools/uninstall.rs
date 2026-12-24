@@ -36,6 +36,9 @@ const COLS: [Col; 5] = [
 /// Why the buttons beside the list are off.
 const OFF: &str = "Not available yet. Mister Cleaner only shows this list for now.";
 
+// The buttons are drawn off, and start nothing.
+const _: () = assert!(!crate::abilities::UNINSTALL, "no button uninstalls yet");
+
 /// What this list leaves out.
 const STORE: &str = "Store apps aren't listed here. They are in Debloat > Apps.";
 

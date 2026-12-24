@@ -9,6 +9,7 @@ fn fixture() -> Page {
     Page {
         id: "cpu".into(),
         title: "CPU".into(),
+        note: None,
         sections: vec![
             Section::new("Processor")
                 .row(Row::new("Name", "Example 8-Core").hint("What the maker calls it."))
@@ -73,6 +74,7 @@ fn private_parts() -> Page {
     Page {
         id: "network".into(),
         title: "Network".into(),
+        note: None,
         sections: vec![
             Section::new("Wi-Fi").chips(
                 "Networks in range",
@@ -324,6 +326,7 @@ fn a_table_cell_without_a_fact_says_why_and_still_copies_its_words() {
     let page = Page {
         id: "x".into(),
         title: "X".into(),
+        note: None,
         sections: vec![Section::new("Ports").table(t)],
     };
     let text = copy::page_text(&page, false);
@@ -353,7 +356,39 @@ fn a_table_cell_can_carry_the_number_it_sorts_by() {
     let page = Page {
         id: "x".into(),
         title: "X".into(),
+        note: None,
         sections: vec![Section::new("Caches").table(t)],
     };
     assert!(!copy::page_text(&page, false).contains("49152"));
+}
+
+/// A page with an earlier look's values says how old they are, in its copy too.
+#[test]
+fn old_values_say_how_old_they_are() {
+    let note = |s| {
+        let p = Page::default().from_before(std::time::Duration::from_secs(s));
+        p.note.expect("a note")
+    };
+    for (seconds, age) in [
+        (0, "under a minute ago"),
+        (59, "under a minute ago"),
+        (60, "1 minute ago"),
+        (3599, "59 minutes ago"),
+        (3600, "1 hour ago"),
+        (86_399, "23 hours ago"),
+        (86_400, "1 day ago"),
+        (3 * 86_400, "3 days ago"),
+    ] {
+        assert_eq!(
+            note(seconds),
+            format!("Values from {age}. Reading again...")
+        );
+    }
+    let page = fixture().from_before(std::time::Duration::from_secs(120));
+    let text = crate::copy::page_text(&page, false);
+    assert_eq!(
+        text.lines().nth(2),
+        Some("Values from 2 minutes ago. Reading again...")
+    );
+    assert!(!crate::copy::section_text(&page, 0, false).contains("ago."));
 }

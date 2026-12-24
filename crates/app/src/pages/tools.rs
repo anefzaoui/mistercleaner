@@ -11,6 +11,9 @@ use crate::list::{self, BarShow, Geometry, List, ListState};
 use crate::nav::Page;
 use crate::widgets::{self as w};
 
+// Drive Wiper's "Wipe" is drawn off, and starts nothing.
+const _: () = assert!(!crate::abilities::DELETE_FOR_GOOD, "no button wipes yet");
+
 pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
     heading(ui, r, pg.label, "");
     let cols: &[(&str, f32)] = match pg.id {

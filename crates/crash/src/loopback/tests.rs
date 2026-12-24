@@ -33,11 +33,11 @@ impl Handler for Record {
         let path = self.1.join(format!("test-{n}.dmp"));
         Ok((File::create(&path)?, path))
     }
-    fn on_minidump_created(&self, result: Result<(File, PathBuf), String>) -> LoopAction {
+    fn on_minidump_created(&self, result: Result<(File, PathBuf), NoDump>) -> LoopAction {
         let mut h = self.0.lock().unwrap();
         match result {
             Ok(_) => h.dumps += 1,
-            Err(e) => h.failed.push(e),
+            Err(e) => h.failed.push(e.to_string()),
         }
         LoopAction::Continue
     }
@@ -190,14 +190,16 @@ fn a_dump_request_reads_back() {
         process_id: 42,
         thread_id: 7,
         exception_code: 0xC000_0005_u32 as i32,
+        number: 9,
     };
     let mut b = [0u8; DUMP_REQUEST];
     b[..8].copy_from_slice(&req.exception_pointers.to_le_bytes());
     b[8..12].copy_from_slice(&req.process_id.to_le_bytes());
     b[12..16].copy_from_slice(&req.thread_id.to_le_bytes());
     b[16..20].copy_from_slice(&req.exception_code.to_le_bytes());
+    b[20..].copy_from_slice(&req.number.to_le_bytes());
     assert_eq!(DumpRequest::read(&b), Some(req));
-    assert_eq!(DumpRequest::read(&b[..19]), None);
+    assert_eq!(DumpRequest::read(&b[..DUMP_REQUEST - 1]), None);
 }
 
 /// The app's messages reach the handler in order, a ping waits for them, and the app's leaving
@@ -746,6 +748,7 @@ fn the_dump_is_given_up_once_the_app_left() {
         process_id: child.id(),
         thread_id: 0,
         exception_code: 0,
+        number: 1,
     };
     let dump = |name: &str| {
         let file = File::create(dir.path().join(name)).unwrap();
@@ -791,4 +794,156 @@ fn only_the_app_changing_is_a_reason_to_try_again() {
         assert!(!transient(&code(not)), "{not:#x}");
     }
     assert!(!transient(&io::Error::other("no code")));
+}
+
+/// A monitor's side that hangs on each message until the test lets it go on.
+struct Hangs(Mutex<mpsc::Receiver<()>>);
+
+impl Handler for Hangs {
+    fn create_minidump_file(&self) -> io::Result<(File, PathBuf)> {
+        Err(io::Error::other("no dumps are written here"))
+    }
+    fn on_minidump_created(&self, _: Result<(File, PathBuf), NoDump>) -> LoopAction {
+        LoopAction::Continue
+    }
+    fn on_message(&self, _: u32, _: Vec<u8>) {
+        let _ = self.0.lock().unwrap().recv();
+    }
+}
+
+/// A connection to a monitor that hangs on each message, and what lets it go on.
+fn hanging() -> (Client, mpsc::Sender<()>) {
+    let key = new_key().unwrap();
+    let (go, held) = mpsc::channel();
+    let (told, port) = mpsc::channel();
+    std::thread::spawn(move || {
+        serve(
+            key,
+            std::process::id(),
+            None,
+            Box::new(Hangs(Mutex::new(held))),
+            move |p| told.send(p).map_err(io::Error::other),
+        )
+    });
+    let port = port.recv_timeout(Duration::from_secs(30)).unwrap();
+    (Client::connect(port, &key).unwrap(), go)
+}
+
+const BRIEF: Duration = Duration::from_millis(300);
+
+/// The answer of a ping that was given up comes late: it is no later ping's (what was sent since
+/// isn't read yet), nor a dump's, which would end a crashed app before its dump is written.
+#[test]
+fn a_late_answer_is_taken_for_no_other() {
+    let (client, go) = hanging();
+    client.send_message(1, b"").unwrap();
+    assert!(client.ping_for(BRIEF).is_err(), "answered while it hangs");
+    // Told of the session's end meanwhile, it isn't waited for again: no other ping is sent.
+    assert!(client.owes());
+    assert!(client.tell_at_session_end(3, b"").is_err());
+    assert_eq!(client.pings.load(Ordering::Acquire), 1);
+    // The first ping's answer comes now, and the monitor hangs on the next message.
+    client.send_message(2, b"").unwrap();
+    go.send(()).unwrap();
+    assert!(
+        client.ping_for(BRIEF).is_err(),
+        "an earlier ping's answer was taken for this one's"
+    );
+    go.send(()).unwrap();
+    go.send(()).unwrap();
+    // Another process's dump is refused, and answered: after both late answers.
+    client.request_dump(&context(0)).unwrap();
+    client.ping().unwrap();
+    assert!(!client.owes());
+}
+
+/// The answer of a dump that was given up (a freeze's, on a disk that hung) comes late: it is not the
+/// next dump's. A crashed app that took it for its own would end before its dump is written.
+#[test]
+fn a_late_dumps_answer_is_not_the_next_dumps() {
+    let (mut client, go) = hanging();
+    client.dump_within = BRIEF;
+    // Another process's dump is refused, and answered.
+    client.send_message(1, b"").unwrap();
+    assert!(client.request_dump(&context(0)).is_err(), "answered early");
+    // The first dump's answer comes now, and the monitor hangs on the next message.
+    client.send_message(2, b"").unwrap();
+    go.send(()).unwrap();
+    assert!(
+        client.request_dump(&context(0)).is_err(),
+        "the first dump's answer was taken for the second's"
+    );
+    go.send(()).unwrap();
+    client.dump_within = Duration::from_secs(60);
+    client.request_dump(&context(0)).unwrap();
+}
+
+/// An answer that never comes to the ping that asked for it (it was lost, or another thread that waits
+/// read it) costs that ping only: the next one's is still known for its own.
+#[test]
+fn a_lost_answer_costs_no_later_ping() {
+    let (client, go) = hanging();
+    client.send_message(1, b"").unwrap();
+    assert!(client.ping_for(BRIEF).is_err(), "answered while it hangs");
+    go.send(()).unwrap();
+    let mut lost = [0u8; 8];
+    let mut stream = &client.stream;
+    stream.set_read_timeout(None).unwrap();
+    stream.read_exact(&mut lost).unwrap();
+    assert_eq!(lost[..4], PONG.to_ne_bytes());
+    for _ in 0..2 {
+        client.ping_for(Duration::from_secs(60)).unwrap();
+    }
+}
+
+/// Two threads that wait at once each get their own answer, whichever of them reads it: one waits for
+/// a ping's, the other for a dump's.
+#[test]
+fn threads_that_wait_at_once_each_get_their_answer() {
+    const WITHIN: Duration = Duration::from_secs(20);
+    let (mut client, go) = hanging();
+    client.dump_within = WITHIN;
+    for _ in 0..20 {
+        client.send_message(1, b"").unwrap();
+        std::thread::scope(|s| {
+            let ping = s.spawn(|| client.ping_for(WITHIN));
+            let dump = s.spawn(|| client.request_dump(&context(0)));
+            // Both wait by now, or will: either way the answers come one after the other.
+            std::thread::sleep(Duration::from_millis(20));
+            go.send(()).unwrap();
+            ping.join().unwrap().unwrap();
+            dump.join().unwrap().unwrap();
+        });
+    }
+}
+
+/// A thread that waits for its own answer notes another's that comes first, for whoever waits for it:
+/// the ping's answer reaches the thread that waits for a dump, and the dump's the one that waits for a
+/// ping. The answers come in the order they were asked for, so this one always reads both.
+#[test]
+fn an_answer_read_by_another_thread_is_kept_for_its_own() {
+    const WITHIN: Duration = Duration::from_secs(60);
+    let (mut client, go) = hanging();
+    client.dump_within = WITHIN;
+    let number = client.pings.fetch_add(1, Ordering::AcqRel) + 1;
+    client.send_message(1, b"").unwrap();
+    client.send(PING, &number.to_ne_bytes()).unwrap();
+    std::thread::scope(|s| {
+        let dump = s.spawn(|| client.request_dump(&context(0)));
+        go.send(()).unwrap();
+        dump.join().unwrap().unwrap();
+    });
+    // Nothing is left to read: what was noted is all there is.
+    let noted = || client.answered.load(Ordering::Acquire) >= number;
+    assert!(noted(), "the ping's answer was lost to the other thread");
+
+    let number = client.dumps.fetch_add(1, Ordering::AcqRel) + 1;
+    let mut asked = [0u8; DUMP_REQUEST];
+    asked[20..].copy_from_slice(&number.to_le_bytes());
+    client.send(CRASH, &asked).unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| client.ping_for(WITHIN)).join().unwrap().unwrap();
+    });
+    let noted = client.dumped.load(Ordering::Acquire) & dump_bit(number) != 0;
+    assert!(noted, "the dump's answer was lost to the other thread");
 }
