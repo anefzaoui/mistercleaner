@@ -100,7 +100,7 @@ changelog says.
     - ✅ Whether a link is an administrator's no longer depends on what started the app, and one token alone doesn't make every program of the account an administrator's ([#104](https://github.com/anefzaoui/mistercleaner/issues/104))
   - 🔄 Signed update check and download ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
     - ✅ The check, the signed list and the checked download as a crate; the check behind the bottom bar's link
-    - 🔄 The check at start and once a day with its switch, the window that says what is new, a download that goes on after a lost connection, and a zip copy's files exchanged with a way back until the new version has shown its window; downloading and installing are switched off ([#5](https://github.com/anefzaoui/mistercleaner/issues/5))
+    - 🔄 The check at start and once a day with its switch, the window that says what is new, a download that goes on after a lost connection, and a zip copy's files exchanged with a way back until the new version has shown its window; looking by itself, downloading and installing are switched off ([#5](https://github.com/anefzaoui/mistercleaner/issues/5))
     - 📋 The maintainer's release key, the setup program, and a real update in the test machines; then it is switched on
   - ✅ The assistants' rules name the AI Rulebook's pages on common rules, checks and enforcement ([#131](https://github.com/anefzaoui/mistercleaner/issues/131))
     - ✅ A guard refuses what can't be taken back in Claude Code sessions here: lost work, force pushes, secrets, a subagent's merge ([#138](https://github.com/anefzaoui/mistercleaner/issues/138))

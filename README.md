@@ -173,7 +173,7 @@ licence is adapted, and it is credited.
   - ✅ wired into the app: a second launch brings the running window forward; the data folder refuses links, gets its own access rule and is held in place while the app runs ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
   - ✅ a crash watcher: after a crash or a freeze, the next start offers the report to read, copy or open as a GitHub issue; nothing is sent by itself ([#15](https://github.com/anefzaoui/mistercleaner/issues/15)).
   - 🔄 settings: the theme and the last section are kept, with backups, and the window says when they can't be; each other option comes with the feature it changes ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
-  - 🔄 updating itself: Mister Cleaner looks for a new version at start and once a day (a switch in Options > Updates), and its window says what is new. The checked download and putting it in place, with a way back, are built and switched off until releases are signed ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
+  - 🔄 updating itself: "Check for updates" opens a window that says what is new. Looking by itself at start and once a day, the checked download, and putting an update in place with a way back are built and switched off ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
 - 📋 Translations: every visible text through one catalogue ([#45](https://github.com/anefzaoui/mistercleaner/issues/45)).
 - ✅ One build for Windows 7 SP1 to 11, 64-bit and 32-bit
   ([#91](https://github.com/anefzaoui/mistercleaner/issues/91)); a PC without OpenGL 2.0 gets a message

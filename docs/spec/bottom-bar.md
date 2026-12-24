@@ -30,7 +30,7 @@ Only the link at rest was measured. Its other looks are ours (`theme.rs`):
 
 Our addition, not on the reference screen. A click has to show that something happens: one line of
 text left of the version says it, from the first click on. The check that runs by itself, at start and
-once a day, is only heard of when there is a newer version
+once a day, is switched off for now; it would only be heard of when there is a newer version
 ([#17](https://github.com/anefzaoui/mistercleaner/issues/17)).
 
 | When | The line |
