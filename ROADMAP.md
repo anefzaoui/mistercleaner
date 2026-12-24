@@ -157,6 +157,7 @@ Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issue
   - ✅ The build for Windows 7 SP1 to 11, 64-bit and 32-bit (Rust's Windows 7 targets), and CI's check that Windows 7 SP1 has every function it imports ([#91](https://github.com/anefzaoui/mistercleaner/issues/91))
     - ✅ CI's Windows 7 checks tightened: the debug and test programs' imports too, the windows-link fork read as Cargo reads it, NASM from its pinned file only ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
     - ✅ The Windows 7 import list has the functions the next pages need, and CI knows the folders of the release and installer scripts and runs their tests ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+    - ✅ The Windows 7 import list has the six functions that tell which programs are running, for Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
       - ✅ The list knows the function a test of the restore points' COM uses; the two changes had passed apart, not together
     - ✅ The check of the tests' programs fails when it finds none ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
     - ✅ The tests of the app and of System Info's readers check what the code did, not how fast the machine is, and the review asks it of every new test ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
