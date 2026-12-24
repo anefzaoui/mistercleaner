@@ -577,3 +577,34 @@ source = [
 name = "dmwappushservice"
 on = "disabled"
 off = "manual"
+
+[[tweak]]
+id = "compatibility-appraiser"
+name = "Turn off the daily compatibility appraiser"
+does = "The task that looks through your programs every day and reports whether they fit the next Windows no longer runs."
+loses = "Windows can offer a new version later, or without a warning about a program that won't work."
+page = "privacy"
+group = "Diagnostic data"
+words = ["CompatTelRunner", "processor use"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, proof = "to check: undocumented; on which Windows the tasks are there and on" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser'
+on = "disabled"
+off = "enabled"
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Application Experience\ProgramDataUpdater'
+on = "disabled"
+off = "enabled"
