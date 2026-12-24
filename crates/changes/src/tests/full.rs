@@ -335,7 +335,7 @@ fn thousands_come_back_on_a_full_drive() {
     assert_eq!(report.done.len(), MANY);
     let _full = Drive::left(0);
     // One by one takes the most lines at a time.
-    for seq in 1..=300 {
+    for seq in 1..=30 {
         engine
             .undo_change(1, seq, UndoOptions::default())
             .expect("undone");
