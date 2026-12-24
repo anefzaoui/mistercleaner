@@ -8,6 +8,9 @@
 //!   own trees), the wheel with Shift.
 //! - A text that doesn't fit ends in "…", and shows whole when the pointer or the keys rest on it.
 //! - Rows may stand under headings; a sort then works inside each group.
+//! - Rows may form a tree of any depth ([`Rows::tree`]): the page gives the rows that show in their
+//!   order and does the sort itself; an arrow before a row's icon opens and closes it.
+//! - A column may show a bar beside its text ([`Rows::bar`]).
 //!
 //! A page gives its rows by ids that belong to the item, not to its place ([`Rows`]), so a new
 //! reading keeps the selection.
@@ -34,6 +37,20 @@ pub trait Rows {
     /// The row's own icon, in the column that has one.
     fn icon(&self, _id: usize) -> Option<&Known> {
         None
+    }
+    /// How full the bar beside column `col`'s text is, from 0 to 1, and its colour. A column has bars
+    /// when its first row has one.
+    fn bar(&self, _id: usize, _col: usize) -> Option<(f32, Color32)> {
+        None
+    }
+    /// Whether the rows are a tree's, in the order the page gives them.
+    fn tree(&self) -> bool {
+        false
+    }
+    /// In a tree: how deep row `id` is, and whether it is open; none: there is nothing in it. A click
+    /// on its arrow comes back as [`Output::box_clicked`], Space as [`Output::space`].
+    fn fold(&self, _id: usize) -> (usize, Option<bool>) {
+        (0, None)
     }
     /// Drawn in the quieter ink: an item that is off.
     fn dim(&self, _id: usize) -> bool {
@@ -67,6 +84,41 @@ impl Col {
             right: false,
             icon: false,
             fill: false,
+        }
+    }
+}
+
+/// A bar beside a text: its width and height, and the room it takes.
+const BAR: egui::Vec2 = vec2(56.0, 8.0);
+const BAR_ROOM: f32 = BAR.x + 8.0;
+
+/// In a tree: how much further in each step is, and the room of a row's arrow.
+const STEP_IN: f32 = 14.0;
+const FOLD_W: f32 = 16.0;
+
+/// Draws a tree row's arrow in the middle of `r`: to the right closed, down open.
+fn arrow(ui: &Ui, r: Rect, open: bool, ink: Color32) {
+    let c = r.center().round();
+    for i in 0..4 {
+        let (along, half) = (i as f32, 3.0 - i as f32);
+        if open {
+            px(
+                ui,
+                c.x - half,
+                c.y - 1.0 + along,
+                2.0 * half + 1.0,
+                1.0,
+                ink,
+            );
+        } else {
+            px(
+                ui,
+                c.x - 1.0 + along,
+                c.y - half,
+                1.0,
+                2.0 * half + 1.0,
+                ink,
+            );
         }
     }
 }
@@ -232,6 +284,9 @@ fn bars(t: &Table, natural: &[f32], n: usize) -> (bool, bool, Vec<f32>) {
 
 /// The rows in the order shown and their levels: sorted, inside each group when there are groups.
 fn order(t: &Table, rows: &dyn Rows, st: &mut ListState) -> (Vec<usize>, Vec<u8>) {
+    if rows.tree() {
+        return (t.ids.to_vec(), Vec::new());
+    }
     if t.levels.is_empty() {
         return (st.sorted(t.ids, |id, col| rows.key(id, col)), Vec::new());
     }
@@ -288,7 +343,9 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
     let bottom = t.area.bottom() - if across { BAR_W } else { 0.0 };
     let view = Rect::from_min_max(t.area.min, pos2(right, bottom));
     if across {
-        sideways(ui, t, view, &mut st.x);
+        // In a table with groups, and in a tree, the keys alone go between a row and what is in it.
+        let alone = t.levels.is_empty() && !rows.tree();
+        sideways(ui, t, alone, view, &mut st.x);
         let band = Rect::from_min_max(pos2(view.left(), bottom), pos2(right, t.area.bottom()));
         let id = t.id.with("across");
         let bar = list::across(ui, id, band, total, view.width(), STEP, &mut st.x);
@@ -322,6 +379,15 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
     let top = view.top() + t.head_h;
     let area = Rect::from_min_max(pos2(view.left(), top), pos2(t.area.right(), bottom));
     let name = |id: usize| rows.name(id);
+    // The column a row is known by: right of its text there, a drag starts a selection box.
+    let main = t.cols.iter().position(|c| c.icon).unwrap_or(0);
+    let tree = rows.tree();
+    // A tree row's arrow, in the row at `r`.
+    let fold_at = |id: usize, r: Rect| {
+        let left = lanes.get(main)?.0 + text_x(main) - 4.0 + STEP_IN * rows.fold(id).0 as f32;
+        let at = Rect::from_min_size(pos2(left, r.top()), vec2(FOLD_W, r.height()));
+        (tree && rows.fold(id).1.is_some()).then_some(at)
+    };
     let shared = List {
         id: t.id,
         label: t.label,
@@ -340,7 +406,7 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
         },
         rows: &ids,
         levels: &levels,
-        check_box: &|_, _| None,
+        check_box: &fold_at,
         checked: &|_| None,
         name: &name,
         menu: t.menu,
@@ -350,8 +416,6 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
     let heading = |id: usize| place.get(&id).and_then(|i| levels.get(*i)) == Some(&0);
     let mut cut: Vec<Cut> = Vec::new();
     let mut seen: Vec<(usize, Rect)> = Vec::new();
-    // The column a row is known by: right of its text there, a drag starts a selection box.
-    let main = t.cols.iter().position(|c| c.icon).unwrap_or(0);
     let out = list::show(ui, &mut st.list, &shared, |ui, row| {
         seen.push((row.id, row.rect));
         // Every second row is tinted, by its place.
@@ -385,6 +449,22 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
                 }
                 ui.set_clip_rect(cell.intersect(clip));
                 let mut left = x0 + text_x(n);
+                if tree && n == main {
+                    if let Some(at) = fold_at(row.id, row.rect) {
+                        arrow(ui, at, rows.fold(row.id).1 == Some(true), fg);
+                    }
+                    left += STEP_IN * rows.fold(row.id).0 as f32 + FOLD_W - 4.0;
+                }
+                if let Some((full, ink)) = rows.bar(row.id, n) {
+                    let y = row.rect.top() + ((t.row_h - BAR.y) / 2.0).floor();
+                    px(ui, left, y, BAR.x, BAR.y, c.progress_track);
+                    let ppp = ui.ctx().pixels_per_point();
+                    let wide = (BAR.x * full.clamp(0.0, 1.0) * ppp).round() / ppp;
+                    // What is there shows, however small its part.
+                    let wide = if full > 0.0 { wide.max(1.0) } else { 0.0 };
+                    px(ui, left, y, wide, BAR.y, ink);
+                    left += BAR_ROOM;
+                }
                 if col.icon {
                     if let Some(k) = rows.icon(row.id) {
                         let y = row.rect.top() + ((t.row_h - LIST_ICON) / 2.0).floor();
@@ -463,12 +543,21 @@ fn natural(ui: &Ui, t: &Table, ids: &[usize], levels: &[u8], rows: &dyn Rows) ->
         } else {
             0.0
         };
+        let further_in = |id: usize| {
+            if rows.tree() && col.icon {
+                STEP_IN * rows.fold(id).0 as f32 + FOLD_W - 4.0
+            } else {
+                0.0
+            }
+        };
         let text = ids
             .iter()
             .enumerate()
             .filter(|(i, _)| levels.get(*i) != Some(&0))
-            .map(|(_, id)| measure_to(ui, &rows.cell(*id, n), col.max))
+            .map(|(_, id)| measure_to(ui, &rows.cell(*id, n), col.max) + further_in(*id))
             .fold(0.0, f32::max);
+        let barred = ids.first().is_some_and(|id| rows.bar(*id, n).is_some());
+        let text = text + if barred { BAR_ROOM } else { 0.0 };
         let text = text + icon + TEXT_ROOM + text_x(n) - TEXT_X;
         title.max(text).ceil()
     };
@@ -477,10 +566,8 @@ fn natural(ui: &Ui, t: &Table, ids: &[usize], levels: &[u8], rows: &dyn Rows) ->
 
 /// The Left and Right keys while the table has the keys (with Ctrl, always; alone, where the rows
 /// have no headings), and the wheel over it with Shift, or tilted: they move the columns.
-fn sideways(ui: &Ui, t: &Table, view: Rect, x: &mut f32) {
+fn sideways(ui: &Ui, t: &Table, alone: bool, view: Rect, x: &mut f32) {
     if ui.memory(|m| m.has_focus(t.id)) {
-        // In a table with groups the keys alone go between a heading and its rows.
-        let alone = t.levels.is_empty();
         let (left, right) = ui.input(|i| {
             let held = i.modifiers.command_only() || (alone && i.modifiers.is_none());
             let k = |key| held && i.key_pressed(key);
