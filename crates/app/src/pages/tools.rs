@@ -2,6 +2,7 @@
 
 use egui::{Rect, Ui, pos2, vec2};
 
+pub mod restore;
 pub mod startup;
 
 use super::{bottom_bar, heading};
@@ -35,7 +36,6 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
             ("Name", 200.0),
             ("Publisher", 200.0),
         ],
-        "restore" => &[("Description", 420.0), ("Date", 200.0)],
         _ => &[],
     };
     let list = Rect::from_min_max(
@@ -99,7 +99,6 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
         "updater" => "Update",
         "plugins" => "Disable",
         "analyzer" | "duplicates" => "Search",
-        "restore" => "Remove",
         "wiper" => "Wipe",
         _ => "Run",
     };

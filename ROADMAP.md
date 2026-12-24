@@ -208,7 +208,10 @@ Phase E, the classic cleaner's features done properly:
   - 📋 Switching an entry on or off and deleting it, through the change engine with an exact undo; saving the list to a file
 - 📋 Browser Plugins ([#23](https://github.com/anefzaoui/mistercleaner/issues/23))
 - 📋 Software Updater (winget) ([#24](https://github.com/anefzaoui/mistercleaner/issues/24))
-- 📋 System Restore ([#25](https://github.com/anefzaoui/mistercleaner/issues/25))
+- 🔄 System Restore ([#25](https://github.com/anefzaoui/mistercleaner/issues/25))
+  - 🔄 The restore points with their kind, date and number, each drive's protection and the room it takes, and a button for Windows' own System Restore; not yet tried on a real Windows
+  - 🔄 Making a restore point and removing one (never the newest): written, with tests on a made-up Windows; switched off until tried in the test machines
+  - 📋 Reading everything through Windows' prompt for administrator rights ([#217](https://github.com/anefzaoui/mistercleaner/issues/217))
 - 📋 Disk Analyzer ([#26](https://github.com/anefzaoui/mistercleaner/issues/26))
 - 📋 Duplicate Finder ([#27](https://github.com/anefzaoui/mistercleaner/issues/27))
 - 📋 Drive Wiper ([#28](https://github.com/anefzaoui/mistercleaner/issues/28))

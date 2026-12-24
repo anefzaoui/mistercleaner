@@ -1,6 +1,6 @@
-//! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
+//! The acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
 //! `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as Browser
-//! Plugins and System Restore; their acts aren't here yet.)
+//! Plugins; their acts aren't here yet.)
 //!
 //! A page whose button for an act does nothing yet checks at build time that the act's constant is
 //! `false`. So a constant can't be set alone, in front of a button that does nothing: the change
@@ -26,6 +26,13 @@ const _: () = assert!(!REMOVE_APPS, "nothing in the app starts it yet");
 
 /// Deleting something for good, with no way back: Tools > Drive Wiper's "Wipe".
 pub const DELETE_FOR_GOOD: bool = false;
+
+/// Tools > System Restore: making a restore point.
+pub const MAKE_RESTORE_POINT: bool = false;
+
+/// Tools > System Restore: removing one. There is no way back from it. What has to be there before it
+/// is `true`: docs/spec/system-restore.md, "Before the acts are switched on".
+pub const REMOVE_RESTORE_POINT: bool = false;
 
 #[cfg(all(test, windows))]
 mod tests {
