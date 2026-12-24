@@ -36,6 +36,20 @@ pub fn text(issues: &[&Issue], cells: impl Fn(&Issue) -> [String; 4]) -> String 
 
 /// Writes `text` to a new file in `folder` and gives its path.
 pub fn write(folder: &Path, text: &str) -> std::io::Result<PathBuf> {
+    write_with(folder, |file| {
+        // Marked as UTF-8, for Windows 7's Notepad.
+        file.write_all(b"\xEF\xBB\xBF")?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()
+    })
+}
+
+/// Makes a new file in `folder` and lets `fill` write it. When that fails half way (a full disk),
+/// the cut file goes: it would look like a whole list.
+pub(super) fn write_with(
+    folder: &Path,
+    fill: impl FnOnce(&mut File) -> std::io::Result<()>,
+) -> std::io::Result<PathBuf> {
     for n in 1..1000 {
         let name = match n {
             1 => format!("{NAME}.txt"),
@@ -44,11 +58,14 @@ pub fn write(folder: &Path, text: &str) -> std::io::Result<PathBuf> {
         let path = folder.join(name);
         match File::create_new(&path) {
             Ok(mut file) => {
-                // Marked as UTF-8, for Windows 7's Notepad.
-                file.write_all(b"\xEF\xBB\xBF")?;
-                file.write_all(text.as_bytes())?;
-                file.sync_all()?;
-                return Ok(path);
+                let filled = fill(&mut file);
+                drop(file);
+                if filled.is_err()
+                    && let Err(e) = std::fs::remove_file(&path)
+                {
+                    tracing::warn!("Registry: a cut list is left in Documents: {}", e.kind());
+                }
+                return filled.map(|()| path);
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),

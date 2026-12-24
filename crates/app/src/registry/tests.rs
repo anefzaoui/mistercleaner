@@ -217,6 +217,22 @@ fn the_list_is_saved_as_text_never_over_another_file() {
     assert!(save::write(&folder.path().join("gone"), "x").is_err());
 }
 
+/// A disk that fills up during the save: no cut list stays, and no other file goes.
+#[test]
+fn a_save_that_fails_half_way_leaves_no_file() {
+    use std::io::Write;
+    let folder = tempfile::tempdir().unwrap();
+    let whole = save::write(folder.path(), "whole").unwrap();
+    let cut = save::write_with(folder.path(), |file| {
+        file.write_all(b"half of")?;
+        Err(std::io::ErrorKind::StorageFull.into())
+    });
+    assert_eq!(cut.unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+    let left = std::fs::read_dir(folder.path()).unwrap();
+    let left: Vec<_> = left.map(|f| f.unwrap().path()).collect();
+    assert_eq!(left, [whole]);
+}
+
 #[test]
 fn a_save_without_an_answer_is_left_behind() {
     let now = Instant::now();
