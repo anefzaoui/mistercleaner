@@ -216,3 +216,34 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "defender-protected-folders"
+name = "Let only known programs change your documents"
+does = "Defender lets only programs it trusts write in Documents, Pictures, the desktop and the like, which stops ransomware."
+loses = "Games, small tools and backup programs may fail to save until you allow each of them in Windows Security."
+warning = "Programs you use may no longer save files in your folders until you allow them one by one."
+page = "security"
+group = "Windows"
+words = ["controlled folder access", "ransomware", "CFA"]
+kind = "confirm"
+level = "expert"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#enablecontrolledfolderaccess" },
+    { from = 16299, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#enablecontrolledfolderaccess", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/defender-endpoint/controlled-folder-access-configure", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access'
+name = "EnableControlledFolderAccess"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
