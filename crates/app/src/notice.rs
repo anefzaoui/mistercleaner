@@ -39,6 +39,8 @@ pub enum About {
     Unsaved,
     /// How starting with new settings went.
     NewStart,
+    /// How an update of Mister Cleaner itself ended (selfupdate.rs).
+    Update,
 }
 
 /// What its button does.

@@ -2305,6 +2305,7 @@ dependencies = [
  "windows",
  "windows-sys 0.61.2",
  "winit",
+ "zip",
 ]
 
 [[package]]
@@ -2407,6 +2408,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "zip",
 ]
 
 [[package]]

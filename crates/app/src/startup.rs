@@ -35,6 +35,18 @@ pub fn harden() {
 #[cfg(windows)]
 fn harden_as(elevated: bool) {
     crate::win32::own::settle();
+    folders_as(elevated);
+}
+
+/// The folders' half of [`harden`], for the update's helper (selfupdate/finish.rs): it finds the
+/// lock where the app has it, and doesn't hold the program, which it is about to replace.
+pub fn harden_helper() {
+    #[cfg(windows)]
+    folders_as(crate::win32::is_elevated() == Some(true));
+}
+
+#[cfg(windows)]
+fn folders_as(elevated: bool) {
     mcl_ipc::set_profile_folder(crate::win32::profile_dir);
     mcl_ipc::set_folder_maker(crate::win32::make_private_dir);
     mcl_ipc::trust::set_link_check(crate::win32::link_kept_by_admin);

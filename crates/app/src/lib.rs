@@ -23,6 +23,7 @@ mod nowindow;
 mod own_places;
 mod pages;
 mod prefs;
+mod selfupdate;
 mod startup;
 mod text;
 mod theme;
@@ -128,6 +129,10 @@ enum Role {
     /// page as the text "Copy page" gives, identifying details hidden: to check the readers on a
     /// Windows with no screen to look at (a test VM). No window.
     DumpSysinfo,
+    /// `--finish-update`: puts a downloaded update in the program's place once the app has ended, and
+    /// starts the new version (selfupdate/finish.rs). Never a window. It does nothing while
+    /// updates are switched off (abilities.rs).
+    FinishUpdate,
     /// The app's window (its own options: `--section`, `--theme`, `MCL_POS`, `MCL_THEME`,
     /// `MCL_SIZE`).
     App,
@@ -140,6 +145,7 @@ fn role(args: &[String]) -> Role {
     match args.get(1).map(String::as_str) {
         Some("--measure") if cfg!(windows) && args.len() >= 6 => Role::Measure,
         Some(CRASH_MONITOR) => Role::CrashMonitor,
+        Some(selfupdate::finish::FINISH) => Role::FinishUpdate,
         Some(RESTORE_POINT) if cfg!(windows) => Role::RestorePoint,
         Some(DUMP_ICONS)
             if cfg!(all(windows, any(debug_assertions, feature = "dev"))) && args.len() >= 3 =>
@@ -160,7 +166,7 @@ pub fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let role = role(&args);
     #[cfg(windows)]
-    if matches!(role, Role::CrashMonitor | Role::RestorePoint) {
+    if matches!(role, Role::CrashMonitor | Role::RestorePoint | Role::FinishUpdate) {
         win32::own::system_dlls_only();
     }
     match role {
@@ -198,6 +204,7 @@ pub fn main() -> std::process::ExitCode {
         Role::RestorePoint => win32::changes::restore_point_main(&args),
         #[cfg(not(windows))]
         Role::RestorePoint => std::process::ExitCode::FAILURE,
+        Role::FinishUpdate => selfupdate::finish::main(),
         Role::App => {
             // The running copy's lock is let go of last, after the log's last line: the next
             // copy, which takes the lock, never writes to the log while this one still does.
@@ -270,12 +277,22 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
         log,
         sweep: _sweep,
     } = startup::begin(instance.alone());
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Before anything else is started from the program's folder: what an update left there.
+    let (updated, confirm_update) = selfupdate::at_start(instance.alone().is_none(), &args);
     let mut prefs = startup::options(&instance);
+    if let Some(text) = updated {
+        prefs.bar.put(notice::Notice {
+            about: notice::About::Update,
+            text,
+            hint: None,
+            act: None,
+        });
+    }
     prefs.demo();
     prefs.save_at_session_end();
     // `--theme light|dark|system`, else MCL_THEME (shots take both), else the theme picked in
     // Options: the theme this run starts with.
-    let args: Vec<String> = std::env::args().skip(1).collect();
     let choice = theme::start_choice(&args, std::env::var("MCL_THEME").ok().as_deref())
         .or_else(|| prefs.theme())
         .unwrap_or_default();
@@ -325,6 +342,7 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
             let last = prefs.section(crashed);
             let mut app = app::App::new(asked.or(last), choice);
             app.crash_report = report;
+            app.confirm_update = confirm_update;
             prefs.window_is(&cc.egui_ctx);
             app.keep_in(prefs);
             let shell = instance::Shell::new(app, inbox);
@@ -453,6 +471,8 @@ mod tests {
             role(&line("--crash-monitor s --data d --parent 42")),
             Role::CrashMonitor
         );
+        assert_eq!(role(&line("--finish-update")), Role::FinishUpdate);
+        assert_eq!(role(&line("--section custom --finish-update")), Role::App);
         // Only in the first place: the monitor is always started so.
         assert_eq!(role(&line("--section custom --crash-monitor")), Role::App);
         // The icon dump: a developer's switch, in the first place, with its folder.
