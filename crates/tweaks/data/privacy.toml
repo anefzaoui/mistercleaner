@@ -1863,3 +1863,33 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-tasks"
+name = "Apps can't read my tasks"
+does = "No app from the Store can read your list of tasks. Other programs are not affected."
+loses = "To-do apps from the Store can't share their tasks with each other."
+page = "privacy"
+group = "What apps may use"
+words = ["to-do"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-tasks"
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesstasks" },
+    { from = 15063, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesstasks", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessTasks"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
