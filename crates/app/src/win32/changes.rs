@@ -1383,14 +1383,14 @@ fn set_key_sddl(h: &RegKeyHandle, sddl: &str) -> SysResult<()> {
 }
 
 /// `tree` written into the key open as `h` (which `made` says this import made): each value over
-/// what is there, each subkey opened or made (its class, volatility and security descriptor), a
-/// link met inside refused ([`ErrorKind::AccessDenied`]). Each key is given its security
+/// what is there, each subkey opened or made (its class, volatility and security descriptor; with
+/// `must_make` only made), a link met inside refused ([`ErrorKind::AccessDenied`]). Each key is given its security
 /// descriptor exactly at the end, once everything in it is written: one this import made on its
 /// handle; one that was there (an earlier try's) only where its own differs, opened again for it
 /// by `reopen`.
 fn import_tree(
     h: &RegKeyHandle,
-    made: bool,
+    (made, must_make): (bool, bool),
     tree: &RegTree,
     view: u32,
     reopen: &dyn Fn(u32) -> SysResult<RegKeyHandle>,
@@ -1419,12 +1419,15 @@ fn import_tree(
         let (s, made) = create_part(h.0, &sub.name, view, IMPORT_RIGHTS, &new, || {
             SysError::new(ErrorKind::AccessDenied, "a link key inside the key")
         })?;
+        if must_make && !made {
+            return Err(changed("another program made a subkey there meanwhile"));
+        }
         let name = reg_name(&sub.name)?;
         let reopen = |access: u32| {
             open_part(h.0, &name, access, view)
                 .map_err(|c| win_error(c, "a key couldn't be opened to set its security"))
         };
-        import_tree(&s, made, sub, view, &reopen)?;
+        import_tree(&s, (made, must_make), sub, view, &reopen)?;
     }
     if let Some(sddl) = &tree.security {
         if made {
@@ -1503,15 +1506,14 @@ impl Maker {
         })
     }
 
-    /// Whether each key of `tree` could be made with its owner, and its subkeys in it: Windows asks the
-    /// key's own permissions for each of them, also where this program has just made the key.
+    /// Whether each key of `tree` could be made with its owner, and written into under its own
+    /// permissions: Windows asks them for each subkey, also where this program has just made the key, and
+    /// for all of it at the next try after an import that was cut.
     fn could_make(&self, tree: &RegTree) -> SysResult<bool> {
         if let Some(sddl) = &tree.security {
             let sd = super::Descriptor::of(sddl)
                 .map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
-            if !(self.restores || self.may_own(&sd)?)
-                || !tree.subkeys.is_empty() && !self.makes_subkeys(&sd)?
-            {
+            if !(self.restores || self.may_own(&sd)?) || !self.may_go_on(&sd)? {
                 return Ok(false);
             }
         }
@@ -1561,11 +1563,11 @@ impl Maker {
             .any(|g| g.Attributes & SE_GROUP_OWNER != 0 && is_owner(g.Sid)))
     }
 
-    /// Whether a key with this descriptor lets this program make subkeys in it.
-    fn makes_subkeys(&self, sd: &super::Descriptor) -> SysResult<bool> {
+    /// Whether a key with this descriptor lets this program do all that an import and its check do.
+    fn may_go_on(&self, sd: &super::Descriptor) -> SysResult<bool> {
         use windows_sys::Win32::Security::{AccessCheck, GENERIC_MAPPING};
         use windows_sys::Win32::System::Registry::{
-            KEY_ALL_ACCESS, KEY_CREATE_SUB_KEY, KEY_EXECUTE, KEY_READ, KEY_WRITE,
+            KEY_ALL_ACCESS, KEY_EXECUTE, KEY_READ, KEY_WRITE,
         };
         let mapping = GENERIC_MAPPING {
             GenericRead: KEY_READ,
@@ -1582,7 +1584,7 @@ impl Maker {
             AccessCheck(
                 sd.0,
                 self.token.as_raw_handle(),
-                KEY_CREATE_SUB_KEY,
+                IMPORT_RIGHTS.0 | IMPORT_RIGHTS.1 | KEY_READ,
                 &mapping,
                 privileges.as_mut_ptr().cast(),
                 &mut privileges_len,
@@ -3625,7 +3627,7 @@ impl System for Win32System {
             return Err(SysError::new(ErrorKind::AlreadyExists, why));
         }
         let reopen = |access: u32| open_key(key, access)?.ok_or_else(|| changed("the key is gone"));
-        import_tree(&h, made, tree, view_flag(key.view), &reopen)
+        import_tree(&h, (made, must_make), tree, view_flag(key.view), &reopen)
     }
 
     fn reg_flush(&mut self, key: &RegKey) -> SysResult<()> {

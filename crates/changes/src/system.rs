@@ -297,8 +297,8 @@ pub trait System {
     fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>>;
 
     /// Whether [`System::reg_import_key`] could make `key` again as `tree` (its export) says, were it gone:
-    /// this program may make a key at its place, give each its owner, and make each key's subkeys under the
-    /// permissions that key has. Windows lets an account remove keys that it couldn't make again: one that
+    /// this program may make a key at its place, give each its owner, and go on with each under the
+    /// permissions it then has, as the next try after a cut import has to. Windows lets an account remove keys that it couldn't make again: one that
     /// belongs to the Administrators, for a program that isn't an administrator's. Nothing is written.
     fn reg_can_make(&self, key: &RegKey, tree: &RegTree) -> SysResult<bool>;
 
@@ -323,7 +323,9 @@ pub trait System {
     /// that stopped partway, too, but for those two.
     ///
     /// With `new` the key has to be made: when one is there (`RegCreateKeyExW` says whether it made
-    /// it), it is [`ErrorKind::AlreadyExists`] and nothing is written in it.
+    /// it), it is [`ErrorKind::AlreadyExists`] and nothing is written in it. The same goes for each key
+    /// below it: one that another program made meanwhile is [`ErrorKind::Changed`], what was made before it
+    /// stays.
     fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree, new: bool) -> SysResult<()>;
 
     /// Puts on the disk what was written at `key` or removed there (`RegFlushKey`, which writes the
