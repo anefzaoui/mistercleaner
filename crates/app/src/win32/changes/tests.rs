@@ -178,7 +178,9 @@ fn a_key_whose_cut_undo_couldnt_go_on_is_left() {
     let mut half = before.clone();
     half.values.truncate(1);
     let copy = w.key.child("copy");
-    sys.reg_import_key(&copy, &half, true).unwrap();
+    // Under this rule even the first try can't end: the key is made, its rule not set exactly.
+    let _ = sys.reg_import_key(&copy, &half, true);
+    assert!(sys.reg_key(&copy).unwrap().is_some());
     assert!(sys.reg_import_key(&copy, &before, false).is_err());
     let (mut engine, _) = Engine::open(w.system(), w.config()).expect("engine opens");
     let preview = engine.preview("Test", vec![Change::DeleteKey { key: key.clone() }]);
