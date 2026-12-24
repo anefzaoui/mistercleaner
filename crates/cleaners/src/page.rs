@@ -185,8 +185,13 @@ pub const REPEATS: &[Repeat] = &[Repeat {
     why: "it deletes the files in the system drive's Recycle Bin; the item empties every drive's",
 }];
 
-/// The entries of [`REPEATS`] to leave out beside the items `page`: those whose item has a
-/// definition, or code of ours (`own_code`, [`own_code`] in the app).
+/// Whether the page shows the item: one that is [`ItemKind::NotOffered`] does nobody's job.
+pub fn offered(p: &PageItem) -> bool {
+    sorted(p).kind != ItemKind::NotOffered
+}
+
+/// The entries of [`REPEATS`] to leave out beside the items `page`: those whose item is shown and has
+/// a definition, or code of ours (`own_code`, [`own_code`] in the app).
 pub fn repeated(
     page: &[PageItem],
     own_code: fn(&str) -> Option<&'static str>,
@@ -194,8 +199,10 @@ pub fn repeated(
     REPEATS
         .iter()
         .filter(move |r| {
-            page.iter()
-                .any(|p| p.id == r.item && (!p.definitions.is_empty() || own_code(p.id).is_some()))
+            page.iter().any(|p| {
+                let works = !p.definitions.is_empty() || own_code(p.id).is_some();
+                p.id == r.item && works && offered(p)
+            })
         })
         .map(|r| r.entry)
 }
