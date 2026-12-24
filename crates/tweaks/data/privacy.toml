@@ -825,3 +825,30 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "account-offers"
+name = "No Microsoft 365 and account ads in Settings"
+does = "Windows no longer shows offers and reminders that depend on your Microsoft account, such as Microsoft 365 in Settings."
+loses = "A reminder about your subscription or storage no longer shows in Settings either."
+page = "privacy"
+group = "Ads and tips"
+words = ["Copilot", "OneDrive", "subscription"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 22000, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#disableconsumeraccountstatecontent" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#disableconsumeraccountstatecontent", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent'
+name = "DisableConsumerAccountStateContent"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
