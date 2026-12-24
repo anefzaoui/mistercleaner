@@ -432,3 +432,34 @@ kind = "dword"
 on = 1
 off = 0
 also-off = ["not there"]
+
+[[tweak]]
+id = "ntlmv2-only"
+name = "Refuse the oldest sign-in methods in the network"
+does = "This PC uses and accepts only the newest form of the old Windows network sign-in (NTLMv2)."
+loses = "Very old network drives, printers and PCs can no longer sign in here or be signed in to."
+warning = "If you open files on an old network drive or server, check right after that it still lets you in."
+page = "security"
+group = "Network"
+words = ["NTLM", "LM", "LmCompatibilityLevel", "NAS"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 10240, to = 19045, proof = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-security-lan-manager-authentication-level" },
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-localpoliciessecurityoptions#networksecurity_lanmanagerauthenticationlevel" },
+    { from = 22000, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+    { from = 7601, to = 9600, proof = "to check: no page found that names this Windows" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-security-lan-manager-authentication-level", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-localpoliciessecurityoptions#networksecurity_lanmanagerauthenticationlevel", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa'
+name = "LmCompatibilityLevel"
+kind = "dword"
+on = 5
+off = "not there"
+also-off = [3]
