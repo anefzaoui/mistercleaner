@@ -2072,3 +2072,33 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-radios"
+name = "Apps can't switch Bluetooth and Wi-Fi"
+does = "No app from the Store can turn Bluetooth and other radios on or off. Other programs are not affected."
+loses = "An app that turns on Bluetooth for you can't do it any more."
+page = "privacy"
+group = "What apps may use"
+words = ["radio"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-radios"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessradios" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessradios", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessRadios"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
