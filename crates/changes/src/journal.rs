@@ -422,8 +422,8 @@ pub(crate) fn unseen(found: &mut Vec<Damage>, record: &Record) {
 /// Where a rewritten journal is written before it takes the journal's place.
 const NEW: &str = "journal.jsonl.new";
 
-/// Room the journal keeps for itself, given up when the drive is full: without a few lines of it, what is
-/// held could be neither put back nor deleted, and that is what would make room.
+/// Room the journal keeps for itself, used when the drive is full: without lines in the journal, what is held
+/// could be neither put back nor deleted for good.
 const SPARE: &str = "journal.spare";
 /// More than a cut write saved aside, the last lines of a clean that ran out of room and the lines of a few
 /// failed tries take.
