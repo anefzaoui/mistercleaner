@@ -5,9 +5,11 @@
 use std::sync::Arc;
 
 use mcl_cleaners::{Item, NotProtected};
+use mcl_lists::Lists;
 
 use super::account::Account;
 use super::catalog::{self, Row};
+use super::person;
 use super::task::{Analyzing, Detecting, Polled, Report, Selected};
 use super::ticks::Ticks;
 
@@ -52,6 +54,8 @@ pub struct Custom {
     pub run: Run,
     defs: fn() -> &'static [Item],
     account: Option<Arc<Account>>,
+    /// Options' lists: what is left alone, and what the person's own item takes.
+    lists: Lists,
 }
 
 impl Default for Custom {
@@ -81,7 +85,22 @@ impl Custom {
             run: Run::Idle,
             defs,
             account,
+            lists: Lists::default(),
         }
+    }
+
+    /// Go by `lists` from now on. Results worked out with other ones no longer hold: they go.
+    pub fn use_lists(&mut self, lists: Lists) {
+        if lists == self.lists {
+            return;
+        }
+        self.lists = lists;
+        match &self.run {
+            Run::Running(a) => a.cancel(),
+            Run::Done(_) | Run::Refused(_) => {}
+            Run::Idle | Run::Finding | Run::Failed => return,
+        }
+        self.run = Run::Idle;
     }
 
     fn account(&mut self) -> Arc<Account> {
@@ -172,10 +191,11 @@ impl Custom {
         let account = self.account();
         let wake = wake.clone();
         let defs = self.defs;
-        self.run = Run::Running(Analyzing::start(
+        self.run = Run::Running(Analyzing::start_with(
             self.selected(),
             Box::new(defs),
             account,
+            self.lists.clone(),
             move || wake(),
         ));
     }
@@ -190,10 +210,17 @@ impl Custom {
             .flat_map(|(rows, on)| rows.iter().zip(on.iter()))
             .filter_map(|(row, on)| match row {
                 Row::Item {
-                    group, label, defs, ..
+                    id,
+                    group,
+                    label,
+                    defs,
+                    ..
                 } if *on => Some(Selected {
                     label: format!("{group} - {label}"),
-                    defs: defs.clone(),
+                    defs: match id.as_str() {
+                        person::ROW => vec![person::INCLUDE.to_owned()],
+                        _ => defs.clone(),
+                    },
                 }),
                 _ => None,
             })

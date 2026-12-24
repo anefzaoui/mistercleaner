@@ -671,7 +671,7 @@ fn progress_bar(ui: &Ui, p: Place, fraction: f32) {
 /// The panel's text lines: 18 px apart from (345, 116).
 /// What the page says when Analyze didn't run; between the two, the reason.
 const REFUSED: &str =
-    "Analyze didn't run: Mister Cleaner can't make sure that it leaves its own files alone.";
+    "Analyze didn't run: Mister Cleaner can't make sure that it leaves alone what it has to.";
 const REFUSED_THEN: &str =
     "Nothing was changed. Once this is put right, close Mister Cleaner and start it again.";
 
