@@ -19,12 +19,6 @@ fn it_is_closed_outside_a_test_build_in_a_virtual_machine() {
     may_start(false, false, &|| panic!("a release asks nothing"));
 }
 
-/// The main session opens it, after the runs in test machines: then this test goes with it.
-#[test]
-fn it_is_not_opened_yet() {
-    const { assert!(!OPENED) };
-}
-
 /// This very build, a test build, on the PC it runs on.
 #[test]
 fn this_pc_starts_none() {
@@ -167,6 +161,10 @@ fn one_place_starts_and_one_place_says_yes() {
     assert_eq!(only("QuietUninstallString"), [""; 0]);
     let text = |name| &all.iter().find(|(p, _)| p.ends_with(name)).unwrap().1;
     assert_eq!(text(page).matches(".yes()").count(), 1);
+    // The constant is asked where the start is, not only at the button.
+    let asks = "may_start(crate::abilities::UNINSTALL,";
+    assert_eq!(text(starter).matches(asks).count(), 1);
+    assert_eq!(text(starter).matches("may_start(").count(), 2);
     assert_eq!(text(starter).matches("by_the_shell(").count(), 2);
     assert_eq!(text(starter).matches("by_its_path(").count(), 2);
 }

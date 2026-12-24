@@ -1,9 +1,10 @@
 use super::*;
-use crate::loopback::{Handler, LoopAction};
+use crate::loopback::{Handler, LoopAction, NoDump};
 use std::io::Read;
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -41,7 +42,7 @@ impl Handler for Record {
     fn create_minidump_file(&self) -> std::io::Result<(std::fs::File, PathBuf)> {
         Err(std::io::Error::other("no dumps are asked for here"))
     }
-    fn on_minidump_created(&self, _: Result<(std::fs::File, PathBuf), String>) -> LoopAction {
+    fn on_minidump_created(&self, _: Result<(std::fs::File, PathBuf), NoDump>) -> LoopAction {
         LoopAction::Continue
     }
     fn on_message(&self, kind: u32, buffer: Vec<u8>) {
@@ -53,18 +54,19 @@ impl Handler for Record {
 /// the monitor's standard output does.
 fn serve_for(reporter: &Reporter) -> Received {
     let seen: Received = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let (key, port, handler) = (
-        reporter.key,
-        Arc::clone(&reporter.port),
-        Box::new(Record(Arc::clone(&seen))),
-    );
+    serve_with(reporter, Box::new(Record(Arc::clone(&seen))));
+    seen
+}
+
+/// [`serve_for`], what arrives going to `handler`.
+fn serve_with(reporter: &Reporter, handler: Box<dyn Handler>) {
+    let (key, port) = (reporter.key, Arc::clone(&reporter.port));
     std::thread::spawn(move || {
         let _ = loopback::serve(key, std::process::id(), None, handler, move |p| {
             let _ = port.set(p);
             Ok(())
         });
     });
-    seen
 }
 
 /// How long this thread has been made to wait between tries, in whole milliseconds (a sleep may end a
@@ -215,6 +217,108 @@ fn windows_ending_the_session_before_the_connection_is_told_first() {
     let kinds: Vec<u32> = seen.iter().map(|(k, _)| *k).collect();
     assert_eq!(kinds, [kind::ENDING, kind::SESSION]);
     assert_eq!(seen[0].1, b"true");
+}
+
+/// A monitor's side that says what arrives, then hangs until the test lets it go.
+struct Hangs(Sender<u32>, std::sync::Mutex<Receiver<()>>);
+
+impl Handler for Hangs {
+    fn create_minidump_file(&self) -> std::io::Result<(std::fs::File, PathBuf)> {
+        Err(std::io::Error::other("no dumps are asked for here"))
+    }
+    fn on_minidump_created(&self, _: Result<(std::fs::File, PathBuf), NoDump>) -> LoopAction {
+        LoopAction::Continue
+    }
+    fn on_message(&self, kind: u32, _: Vec<u8>) {
+        let _ = self.0.send(kind);
+        let _ = self.1.lock().unwrap().recv();
+    }
+}
+
+/// A monitor that hangs right after the connection doesn't hold it back: the wait for its answer
+/// comes once the connection is there for everyone, with nothing locked.
+#[test]
+fn a_monitor_that_hangs_as_windows_ends_the_session_holds_nothing_back() {
+    let reporter = reporter(None);
+    reporter.ending(true);
+    let (says, said) = channel();
+    let (go, held) = channel::<()>();
+    serve_with(
+        &reporter,
+        Box::new(Hangs(says, std::sync::Mutex::new(held))),
+    );
+    Reporter::connect_in_background(&reporter, Instant::now() + CONNECT_FOR, Tries::new());
+    // Only a wait for its answer reaches this limit: a ping gives up later still in tests.
+    const HANGS: Duration = Duration::from_secs(60);
+    let first = said.recv_timeout(HANGS).unwrap();
+    assert_eq!(first, kind::ENDING);
+    // It hangs now. The connector may still hold the lock for a moment after the connection is
+    // there, so both are looked at together.
+    let limit = Instant::now() + HANGS;
+    while !(reporter.connected() && reporter.kept.try_lock().is_ok()) {
+        assert!(Instant::now() < limit, "something waits for its answer");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drop(go);
+}
+
+/// Windows asks before it ends the session, then ends it, and gives a window five seconds for each: a
+/// monitor that never answers holds neither up. In this crate's tests an ordinary wait for an
+/// answer is far longer than the limit here.
+#[test]
+fn a_monitor_that_never_answers_does_not_hold_up_the_end_of_the_session() {
+    let reporter = reporter(None);
+    let (says, said) = channel();
+    let (go, held) = channel::<()>();
+    serve_with(
+        &reporter,
+        Box::new(Hangs(says, std::sync::Mutex::new(held))),
+    );
+    let mut tries = Tries::new();
+    assert!(!reporter.connect_until(tries.started + CONNECT_FOR, &mut tries));
+    assert!(reporter.connected());
+    let (done, returned) = channel();
+    let app = Arc::clone(&reporter);
+    std::thread::spawn(move || {
+        app.ending(true);
+        app.ending(true);
+        let _ = done.send(());
+    });
+    // The word was sent, and the monitor hangs on it.
+    let first = said.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert_eq!(first, kind::ENDING);
+    returned
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the end of the session waits for a monitor that never answers");
+    drop(go);
+}
+
+/// The end of the session is also said over the monitor's standard input, where it isn't lost when
+/// the app ends before the monitor reads it; not before the monitor has said its port, as it looks at
+/// that pipe until then.
+#[test]
+fn the_end_of_the_session_goes_over_the_monitors_standard_input_too() {
+    for port_said in [true, false] {
+        // Windows' own sort in the monitor's place: it gives back what it read once its input closes.
+        let system = std::env::var_os("SystemRoot").unwrap();
+        let sort = std::process::Command::new(Path::new(&system).join(r"System32\sort.exe"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
+        let reporter = reporter(Some(sort));
+        if port_said {
+            // No one listens on it: nothing here connects.
+            reporter.port.set(1).unwrap();
+        }
+        reporter.ending(true);
+        reporter.ending(false);
+        let sort = reporter.lock_monitor().take().unwrap();
+        let read = sort.wait_with_output().unwrap().stdout;
+        let read = String::from_utf8(read).unwrap();
+        assert_eq!(read.trim(), if port_said { "EG" } else { "" });
+    }
 }
 
 /// A monitor that never says its port is ended when the time is up, not waited for past it, and

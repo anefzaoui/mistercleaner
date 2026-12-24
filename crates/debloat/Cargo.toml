@@ -1,0 +1,16 @@
+[package]
+name = "mcl-debloat"
+description = "Mister Cleaner's Debloat section: the Store apps of its Apps page, their groups and totals"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+# None: what Windows says is read in the app's win32/apps.rs (the only module allowed `unsafe`)
+# and handed over as plain values.
+[dependencies]
+
+[lints]
+workspace = true

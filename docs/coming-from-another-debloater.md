@@ -1,6 +1,7 @@
 # Coming from another debloater
 
-**Planned, not built yet.** Mister Cleaner debloats nothing today. This page says where each menu
+**Planned, mostly not built yet.** Mister Cleaner debloats nothing today: Debloat > Apps lists
+your Store apps and doesn't remove them yet. This page says where each menu
 of the tools people use now is planned to be, on the layout agreed on
 [#143](https://github.com/anefzaoui/mistercleaner/issues/143). What each page holds is in
 [Debloat: where everything goes](debloat.md); what is built is in the [roadmap](../ROADMAP.md).
@@ -12,6 +13,7 @@ isn't affiliated with any of them.
 ## What is different here
 
 - **Nothing runs everything at once.** Each tweak is its own switch, previewed, with an exact undo.
+  Before an app is removed, the preview says whether and how it can come back.
 - **Protections are never turned off**, only shown and turned back on. That holds for every menu
   below, also where a row doesn't repeat it.
 - **Security updates are never blocked, hidden or uninstalled** by a setting of ours. Update

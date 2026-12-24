@@ -443,6 +443,12 @@ pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
     st.shown = shown;
 
     let others = [("Repair", 141.0), ("Rename", 179.0), ("Delete", 217.0)];
+    // The button and the start behind it are there, and open in a test machine only. This goes, and
+    // the constant is set, once the start is proven there.
+    const _: () = assert!(
+        !crate::abilities::UNINSTALL,
+        "the start of an uninstaller isn't proven yet"
+    );
     let open = st.asking.is_open();
     let chosen = st.table.list.sel.ids_in(&st.shown);
     let why = match open {

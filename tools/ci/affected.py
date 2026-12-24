@@ -81,8 +81,10 @@ INERT = [
     "notes/**",
     "art/**",
     "LICENSE*",
-    # Rules files AI coding assistants read (.github/rulebook/ai_rules.py writes them).
+    # Claude Code's own files: the verify skill, its settings and the guard (.claude/hooks), whose
+    # tests run in CI's analyzer job on every run, whatever the plan says.
     ".claude/**",
+    # Rules files AI coding assistants read (.github/rulebook/ai_rules.py writes them).
     ".aider.conf.yml",
     ".augment-guidelines",
     ".clinerules",

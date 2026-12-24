@@ -1289,6 +1289,7 @@ pub fn page(f: &CpuFacts) -> Page {
     Page {
         id: "cpu".into(),
         title: "CPU".into(),
+        note: None,
         sections,
     }
 }

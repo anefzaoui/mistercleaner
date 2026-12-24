@@ -61,8 +61,8 @@ fn now_ms() -> u64 {
 /// Start the monitor and catch crashes, panics and freezes. Called on the window thread, once
 /// this process is the running copy and its log has started; `data` is the data folder, whose
 /// `crashes` folder the monitor writes in. `dark`: the theme the window starts with, for the
-/// report. False when crash reports are off for this run (the log says why).
-pub fn start(data: &Path, dark: bool) -> bool {
+/// report. The error is why crash reports are off for this run, for the person and the log.
+pub fn start(data: &Path, dark: bool) -> Result<(), String> {
     let _ = EPOCH.set(Instant::now());
     let _ = UI_THREAD.set(crate::win32::thread_id());
     // A crash test opens no error box of Windows' own; the monitor inherits the mode.
@@ -72,18 +72,20 @@ pub fn start(data: &Path, dark: bool) -> bool {
     // The monitor's place, made now with the data folder's own rule (it only checks it).
     let crashes = mcl_crash::report::crashes_dir(data);
     if let Err(e) = mcl_ipc::private_dir(&crashes) {
-        tracing::warn!("crash reports are off: their folder can't be made ({e})");
-        return false;
+        let why = format!("their folder can't be made ({e})");
+        tracing::warn!("crash reports are off for this run: {why}");
+        return Err(why);
     }
     let exe = match crate::win32::own::to_start() {
         Ok(exe) => exe,
         Err(why) => {
             tracing::warn!("crash reports are off for this run: {why}");
-            return false;
+            return Err(why);
         }
     };
-    let Some(reporter) = Reporter::start(&exe, data) else {
-        return false;
+    // One whose pipes didn't open is given up at once, and has no monitor any more.
+    let Some(reporter) = Reporter::start(&exe, data).filter(|r| r.monitor_pid().is_some()) else {
+        return Err("the program that writes them didn't start (the log says why)".to_owned());
     };
     reporter.session(&session(Some(dark)));
     if !crate::win32::attach_crash_handler(reporter.clone()) {
@@ -100,12 +102,12 @@ pub fn start(data: &Path, dark: bool) -> bool {
     }
     crate::win32::on_session_end(ending);
     tracing::info!("crash reports on: monitor {pid}");
-    true
+    Ok(())
 }
 
 /// The session's description for the report.
 fn session(dark: Option<bool>) -> Session {
-    let install = if mcl_ipc::portable_dir().is_some() {
+    let install = if mcl_ipc::is_portable() {
         "A portable copy"
     } else if cfg!(debug_assertions) {
         "Built from source (debug)"
@@ -423,9 +425,10 @@ pub fn clean_exit() {
     }
 }
 
-/// Windows is ending the session (`true`) or called it off (`false`), from the main window's
-/// procedure (win32.rs): the app may be ended without its clean mark, which is no crash.
-fn ending(ending: bool) {
+/// Windows is ending the session or called it off, from the main window's procedure (win32.rs): the
+/// app may be ended without its clean mark, which is no crash.
+fn ending(said: crate::win32::SessionEnd) {
+    let ending = said != crate::win32::SessionEnd::CalledOff;
     if let Some(r) = REPORTER.get() {
         if ending {
             // Twice: when Windows asks, and when it does.
@@ -457,6 +460,8 @@ pub enum Test {
     SpinThenCrash,
     /// The report window, shown at once from a made-up report (`report`): nothing crashes.
     Report,
+    /// The same as a copy started as administrator shows it (`report-admin`).
+    ReportAdmin,
     /// The crash monitor itself panics as it starts (`monitor-panic`): its log says why.
     MonitorPanic,
 }
@@ -470,6 +475,7 @@ impl Test {
             "spin" => Test::Spin,
             "spin-crash" => Test::SpinThenCrash,
             "report" => Test::Report,
+            "report-admin" => Test::ReportAdmin,
             "monitor-panic" => Test::MonitorPanic,
             _ => return None,
         })
@@ -501,7 +507,8 @@ const CRASH_AFTER_SPIN: u64 = 4_000;
 /// The crash test, once its time came (each frame's logic): the monitor connected and
 /// [`TEST_AFTER`] past the start. Until then the window asks for frames to come back.
 pub fn test_tick(ctx: &egui::Context) {
-    let Some(t) = test().filter(|t| !matches!(t, Test::Report | Test::MonitorPanic)) else {
+    let own = |t: &Test| !matches!(t, Test::Report | Test::ReportAdmin | Test::MonitorPanic);
+    let Some(t) = test().filter(own) else {
         return;
     };
     if TEST_DONE.load(Ordering::Acquire) {
@@ -540,7 +547,7 @@ pub fn test_tick(ctx: &egui::Context) {
             CRASH_AT.store(now_ms() + CRASH_AFTER_SPIN, Ordering::Release);
             ctx.request_repaint_after(Duration::from_millis(250));
         }
-        Test::Report | Test::MonitorPanic => {}
+        Test::Report | Test::ReportAdmin | Test::MonitorPanic => {}
     }
 }
 
@@ -810,6 +817,7 @@ mod tests {
         assert_eq!(Test::parse("spin"), Some(Test::Spin));
         assert_eq!(Test::parse("spin-crash"), Some(Test::SpinThenCrash));
         assert_eq!(Test::parse("report"), Some(Test::Report));
+        assert_eq!(Test::parse("report-admin"), Some(Test::ReportAdmin));
         assert_eq!(Test::parse("monitor-panic"), Some(Test::MonitorPanic));
         assert_eq!(Test::parse("1"), None);
         assert_eq!(Test::parse(""), None);

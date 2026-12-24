@@ -218,9 +218,17 @@ pub fn settle(
 
 /// `what`'s folder (`backups`, `tools`...), `original` in the data folder, settled in Mister
 /// Cleaner's places ([`app_places`]) as [`settle`] does, each taken and proved by
-/// [`take_writable`]: the way the app settles a folder of its own.
+/// [`take_writable`]: the way the app settles a folder of its own. A copy started as administrator
+/// has no other place: programs without its rights can change all of these (#177).
 pub fn settle_own(what: &str, original: &Path, remembered: &mut Vec<Moved>) -> Settled {
-    settle(what, original, &app_places(what), remembered, take_writable)
+    let others = other_places(crate::in_elevated_place(), || app_places(what));
+    settle(what, original, &others, remembered, take_writable)
+}
+
+/// The places tried after a folder's own: `places`, none for a copy with a place of its own as
+/// administrator (`elevated`).
+fn other_places(elevated: bool, places: impl FnOnce() -> Vec<PathBuf>) -> Vec<PathBuf> {
+    if elevated { Vec::new() } else { places() }
 }
 
 /// The places for a folder of Mister Cleaner's own (`sub`: `backups`...) when its data folder's
@@ -272,6 +280,20 @@ mod tests {
 
     fn paths(v: &[&str]) -> Vec<PathBuf> {
         v.iter().map(PathBuf::from).collect()
+    }
+
+    /// Started as administrator, a folder that can't be written has no other place: the usual ones are
+    /// open to the person's other programs.
+    #[test]
+    fn as_administrator_there_is_no_other_place() {
+        let none = other_places(true, || panic!("looked for"));
+        assert_eq!(none, paths(&[]));
+        assert_eq!(other_places(false, || paths(&["there"])), paths(&["there"]));
+        let mut remembered = Vec::new();
+        let refuse = |_: &Path| Err::<PathBuf, _>("it is read-only".to_owned());
+        let got = settle("backups", Path::new("own"), &none, &mut remembered, refuse);
+        assert!(matches!(got, Settled::AllFailed(_)), "{got:?}");
+        assert!(remembered.is_empty());
     }
 
     #[test]

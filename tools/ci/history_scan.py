@@ -94,7 +94,7 @@ class Finding(NamedTuple):
 
     def __str__(self) -> str:
         # A name may hold a line feed: in a runner's log, what follows could be a command.
-        path = "".join(c if c.isprintable() else ascii(c)[1:-1] for c in self.path)
+        path = "".join(c if c.isprintable() else ascii(c)[1:-1] for c in self.path).replace("##[", "##\\[")
         return f"{self.commit}:{path}:{self.line}: {self.kind}"
 
 

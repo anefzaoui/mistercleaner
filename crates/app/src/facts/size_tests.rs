@@ -15,6 +15,7 @@ fn painted(area: Rect) -> Vec<Rect> {
     let page = Page {
         id: "made-up".into(),
         title: "Made up".into(),
+        note: None,
         sections: vec![section],
     };
     let mut view = View::default();

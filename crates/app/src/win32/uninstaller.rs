@@ -23,14 +23,13 @@ use crate::tools::uninstall::Program;
 use crate::tools::uninstall::run::{self, News, Not, Open, Starter, Yes};
 use crate::tools::uninstall::start::{self, Cant, Here, Start};
 
-/// Whether every Mister Cleaner starts uninstallers. Until the way is proven in test machines only
-/// a test build in one of them does ([`may_start`]).
-const OPENED: bool = false;
-
-/// Whether this Mister Cleaner may start an uninstaller.
+/// Whether this Mister Cleaner may start an uninstaller: when [`crate::abilities::UNINSTALL`] says
+/// so, and until the way is proven only a test build in a test machine ([`may_start`]).
 pub fn is_open() -> bool {
     let test_build = cfg!(any(debug_assertions, feature = "dev"));
-    may_start(OPENED, test_build, &|| in_a_test_machine())
+    may_start(crate::abilities::UNINSTALL, test_build, &|| {
+        in_a_test_machine()
+    })
 }
 
 /// Once it is opened, everywhere; before, only a test build in a virtual machine.
