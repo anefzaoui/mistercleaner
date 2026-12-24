@@ -34,6 +34,8 @@ pub struct Question {
     how: How,
     /// Every reason has its line.
     all_reasons: bool,
+    /// Whether everything that nobody can see in use is named.
+    all_names: bool,
     /// Being looked at anew: the numbers shown aren't the ones a clean would use.
     looking: bool,
     scroll: f32,
@@ -47,6 +49,7 @@ const ANSWER: f32 = 20.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Does {
     Reasons,
+    Names,
     LookAgain,
     Files,
 }
@@ -78,6 +81,7 @@ impl Question {
             deletes,
             how: How::Keep,
             all_reasons: false,
+            all_names: false,
             looking: false,
             scroll: 0.0,
         }
@@ -191,6 +195,14 @@ impl Question {
                 ..Part::default()
             });
         }
+        if let Some((text, more)) = words::close_first(&l.unseen, self.all_names) {
+            out.push(Part {
+                label: "Close",
+                text,
+                button: (more > 0).then(|| (format!("and {more} more"), Does::Names)),
+                ..Part::default()
+            });
+        }
         if let Some(text) = words::databases(l.databases) {
             out.push(Part {
                 label: "Stays",
@@ -207,7 +219,7 @@ impl Question {
                 ..Part::default()
             });
         }
-        let (stays, more) = words::stays(&l.all.left, self.all_reasons);
+        let (stays, more) = words::stays(&l.all, self.all_reasons);
         let last = stays.len().saturating_sub(1);
         for (n, text) in stays.into_iter().enumerate() {
             let what = if more == 1 { "reason" } else { "reasons" };
@@ -260,7 +272,7 @@ impl Question {
             };
             let head = p.answer.map(|(_, h)| format!("{h} ")).unwrap_or_default();
             let more = match &p.button {
-                Some((b, Does::Reasons)) => format!(" {b}"),
+                Some((b, Does::Reasons | Does::Names)) => format!(" {b}"),
                 _ => String::new(),
             };
             format!("{label}{head}{}{more}", p.text)
@@ -276,6 +288,7 @@ impl Question {
     fn act(&mut self, does: Does) -> Option<Answer> {
         match does {
             Does::Reasons => self.all_reasons = true,
+            Does::Names => self.all_names = true,
             Does::LookAgain if !self.looking => {
                 self.looking = true;
                 return Some(Answer::LookAgain);

@@ -1,14 +1,14 @@
 //! Files cleaned away one by one ([`Change::Clean`], #19) on this computer, in a test's own
 //! folder: what "alone" means to Windows, what a move keeps, what counts as changed.
 
-use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::os::windows::fs::{FileTimesExt, MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use mcl_changes::{
-    Action, BatchReport, Change, Engine, EngineError, ErrorKind, Left, OnDisk, Outcome, Refusal,
-    SysError, System, Taken, UndoOptions,
+    Action, BatchReport, Change, Engine, EngineError, EntryKind, ErrorKind, Left, OnDisk, Outcome,
+    Refusal, SysError, System, Taken, UndoOptions,
 };
 
 use super::super::super::tests::scratch;
@@ -384,25 +384,33 @@ fn a_file_is_compared_again_on_the_handle_that_moves_it() {
     ];
     let own = Some(rule.as_str());
     for expected in &differs {
-        let r = sys.take_file(&file, &into.join("1"), expected, own, folder, own);
+        let r = sys.take_file(&file, &into.join("1"), expected, own, folder, own, false);
         assert_eq!(kind(r), ErrorKind::Changed);
     }
     // Other rights than the journal's.
     let other = Some("O:BAG:BAD:P(A;;FA;;;WD)");
-    let r = sys.take_file(&file, &into.join("1"), &seen, other, folder, own);
+    let r = sys.take_file(&file, &into.join("1"), &seen, other, folder, own, false);
     assert_eq!(kind(r), ErrorKind::Changed);
     // Not the folder the engine checked.
-    let r = sys.take_file(&file, &into.join("1"), &seen, own, seen.id, own);
+    let r = sys.take_file(&file, &into.join("1"), &seen, own, seen.id, own, false);
     assert_eq!(kind(r), ErrorKind::Changed);
     // A file already there is never replaced.
     std::fs::write(into.join("1"), b"held before").unwrap();
-    let r = sys.take_file(&file, &into.join("1"), &seen, own, folder, own);
+    let r = sys.take_file(&file, &into.join("1"), &seen, own, folder, own, false);
     assert_eq!(kind(r), ErrorKind::AlreadyExists);
     assert_eq!(std::fs::read(into.join("1")).unwrap(), b"held before");
     assert_eq!(std::fs::read(&file).unwrap(), b"one");
     assert_eq!(sys.look(&file).unwrap(), Some(seen));
     // A security that isn't one: nothing is moved.
-    let r = sys.take_file(&file, &into.join("2"), &seen, own, folder, Some("nonsense"));
+    let r = sys.take_file(
+        &file,
+        &into.join("2"),
+        &seen,
+        own,
+        folder,
+        Some("nonsense"),
+        false,
+    );
     assert!(r.is_err(), "{r:?}");
     assert_eq!(sys.look(&file).unwrap(), Some(seen));
     // One that can't be given (an owner this account may not name; elevated it may): the file goes
@@ -410,14 +418,14 @@ fn a_file_is_compared_again_on_the_handle_that_moves_it() {
     let foreign = Some("O:S-1-5-21-1-2-3-1001D:P(A;;FA;;;WD)");
     let elevated = super::super::super::is_elevated() == Some(true);
     if !elevated {
-        let r = sys.take_file(&file, &into.join("2"), &seen, own, folder, foreign);
+        let r = sys.take_file(&file, &into.join("2"), &seen, own, folder, foreign, false);
         assert!(r.is_err(), "{r:?}");
         assert_eq!(std::fs::read(&file).unwrap(), b"one");
         assert_eq!(sddl(&sys, &file), rule);
     }
     // As it is now, it goes.
     let seen = sys.look(&file).unwrap().expect("there");
-    let r = sys.take_file(&file, &into.join("2"), &seen, own, folder, own);
+    let r = sys.take_file(&file, &into.join("2"), &seen, own, folder, own, false);
     assert_eq!(r.unwrap(), Taken::Held);
     assert!(!file.exists() && sys.look(&file).unwrap().is_none());
 }
@@ -692,5 +700,265 @@ fn a_file_with_a_devices_name_goes_as_a_file() {
         let content = std::fs::read_to_string(exact(&w, name)).unwrap();
         assert_eq!(content, format!("content of {name}"));
         std::fs::remove_file(exact(&w, name)).unwrap();
+    }
+}
+
+/// How a file starts is read on the very handle that moves it: a database that nobody took for one
+/// stays, whatever its size, with the files beside it. One known for a database goes.
+#[test]
+fn a_file_that_starts_like_a_database_is_left() {
+    let ese = [0, 0, 0, 0, 0xef, 0xcd, 0xab, 0x89, 1, 2, 3];
+    let starts: [(&str, &[u8]); 6] = [
+        ("sqlite.tmp", b"SQLite format 3\0 and more"),
+        ("hive.tmp", b"regf and more"),
+        ("ese.tmp", &ese),
+        ("nearly.tmp", b"SQLite format 3, a text"),
+        ("empty.tmp", b""),
+        ("known.tmp", b"SQLite format 3\0 and more"),
+    ];
+    let w = world(&[]);
+    for (name, bytes) in starts {
+        std::fs::write(w.work().join(name), bytes).unwrap();
+    }
+    let before = files(&w);
+    let mut engine = open(&w);
+    let changes = starts.map(|(name, _)| clean(&w, name)).to_vec();
+    let preview = engine.preview("Test", changes).known_database(6, 6);
+    assert!(preview.items().iter().all(|i| i.action == Action::Apply));
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
+    assert_eq!(report.done, vec![4, 5, 6]);
+    let left: Vec<_> = (1..=3).map(|n| (n, Left::Changed)).collect();
+    assert_eq!(report.left, left);
+    for (name, bytes) in &starts[..3] {
+        assert_eq!(std::fs::read(w.work().join(name)).unwrap(), *bytes);
+    }
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(files(&w), before);
+}
+
+/// What can't be read may be a database.
+#[test]
+fn a_file_whose_start_cant_be_read_is_no_plain_one() {
+    use mcl_cleaners::sets::Head;
+    let no_database = super::super::take::no_database;
+    assert!(no_database(Head::Bytes(b"plain".to_vec())).is_ok());
+    let r = no_database(Head::Bytes(b"regf".to_vec()));
+    assert_eq!(kind(r), ErrorKind::Changed);
+    for head in [Head::Unreadable, Head::NotThere, Head::CloudOnly] {
+        assert_eq!(kind(no_database(head)), ErrorKind::Other);
+    }
+}
+
+/// A folder that took a listed file's place, by the preview or after it, stays with all that is in it.
+#[test]
+fn a_folder_in_a_files_place_is_left() {
+    for after in [false, true] {
+        let w = world(&["1.tmp"]);
+        let place = w.work().join("1.tmp");
+        let swap = || {
+            std::fs::remove_file(&place).unwrap();
+            std::fs::create_dir(&place).unwrap();
+            std::fs::write(place.join("kept.txt"), b"kept").unwrap();
+        };
+        let mut engine = open(&w);
+        if !after {
+            swap();
+        }
+        let preview = engine.preview("Test", vec![clean(&w, "1.tmp")]);
+        let want = match after {
+            false => Action::Refused(Refusal::NotAFile),
+            true => Action::Apply,
+        };
+        assert_eq!(preview.items()[0].action, want);
+        if after {
+            swap();
+        }
+        let report = engine.run(&preview, &mut yes).expect("batch runs");
+        assert!(report.done.is_empty(), "{report:?}");
+        assert_eq!(std::fs::read(place.join("kept.txt")).unwrap(), b"kept");
+    }
+}
+
+/// The same at the move itself, on the system: a folder isn't taken although it is just what was seen, nor
+/// one that was told to be a file; and neither is a read-only file.
+#[test]
+fn only_a_file_is_ever_taken() {
+    let s = scratch();
+    let (into, place) = (s.path().join("into"), s.path().join("place"));
+    std::fs::create_dir(&into).unwrap();
+    std::fs::create_dir(&place).unwrap();
+    std::fs::write(place.join("kept.txt"), b"kept").unwrap();
+    let mut sys = Win32System::new();
+    let folder = id_of(&sys, &into);
+    let seen = sys.look(&place).unwrap().expect("there");
+    assert_eq!(seen.kind, EntryKind::Folder);
+    let as_file = OnDisk {
+        kind: EntryKind::File,
+        ..seen
+    };
+    for told in [seen, as_file] {
+        let r = sys.take_file(&place, &into.join("1"), &told, None, folder, None, false);
+        assert_eq!(kind(r), ErrorKind::Changed);
+        assert_eq!(std::fs::read(place.join("kept.txt")).unwrap(), b"kept");
+    }
+    let file = s.path().join("f");
+    std::fs::write(&file, b"one").unwrap();
+    set_attributes(&file, READ_ONLY);
+    let seen = sys.look(&file).unwrap().expect("there");
+    let r = sys.take_file(&file, &into.join("1"), &seen, None, folder, None, false);
+    assert_eq!(kind(r), ErrorKind::Changed);
+    assert!(file.exists());
+    set_attributes(&file, 0x80);
+}
+
+/// A log that its program opened after it was emptied can't be put back: nothing is written, its copy
+/// stays, also over a restart, and it comes back once the program is done.
+#[test]
+fn an_emptied_log_its_program_has_open_comes_back_later() {
+    for shares in [0, SHARE_ALL] {
+        let w = world(&["app.log"]);
+        let log = w.work().join("app.log");
+        let before = files(&w);
+        let mut engine = open(&w);
+        let change = Change::Truncate {
+            path: log.clone(),
+            root: Some(w.work()),
+        };
+        let preview = engine.preview("Test", vec![change]);
+        let report = engine.run(&preview, &mut yes).expect("batch runs");
+        assert_eq!(report.done, vec![1], "{report:?}");
+        let theirs = std::fs::OpenOptions::new()
+            .append(true)
+            .share_mode(shares)
+            .open(&log)
+            .unwrap();
+        for force in [false, true] {
+            let undo = engine.undo_batch(1, UndoOptions { force });
+            assert_eq!((undo.undone.len(), undo.failed.len()), (0, 1), "{undo:?}");
+            assert_eq!(theirs.metadata().unwrap().len(), 0);
+        }
+        let held = engine.holding_dir().join("b1").join("1");
+        assert_eq!(std::fs::read(&held).unwrap(), b"content of app.log");
+        drop(engine);
+        let mut engine = open(&w);
+        drop(theirs);
+        let undo = engine.undo_batch(1, UndoOptions::default());
+        assert!(undo.failed.is_empty(), "{undo:?}");
+        assert_eq!(files(&w), before);
+        assert!(!held.exists());
+    }
+}
+
+/// A log's copy is on the disk before the log is emptied, and its content before the copy goes.
+#[test]
+fn a_logs_copy_is_put_on_the_disk() {
+    let count = || super::super::TO_DISK.get();
+    let w = world(&["app.log"]);
+    let log = w.work().join("app.log");
+    let mut engine = open(&w);
+    let change = Change::Truncate {
+        path: log,
+        root: Some(w.work()),
+    };
+    let preview = engine.preview("Test", vec![change]);
+    let before = count();
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1], "{report:?}");
+    assert_eq!(count(), before + 1);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{undo:?}");
+    assert_eq!(count(), before + 2);
+}
+
+/// In a folder that Windows packs, the journal's spare room takes its place all the same.
+#[test]
+fn the_spare_room_takes_its_place_in_a_packed_folder() {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::Storage::FileSystem::GetCompressedFileSizeW;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const COMPRESSED: u32 = 0x800;
+    let w = world(&[]);
+    let packed = std::process::Command::new("compact.exe")
+        .arg("/c")
+        .arg(w.data())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .unwrap();
+    assert!(packed.status.success(), "{packed:?}");
+    let engine = open(&w);
+    let spare = w.config().dir.join("journal.spare");
+    let meta = std::fs::metadata(&spare).unwrap();
+    assert_ne!(meta.file_attributes() & COMPRESSED, 0, "it isn't packed");
+    let wide = super::super::super::wide(spare.to_str().unwrap());
+    let mut high = 0;
+    // SAFETY: a NUL-terminated path; `high` outlives the call.
+    let low = unsafe { GetCompressedFileSizeW(wide.as_ptr(), &mut high) };
+    let takes = (u64::from(high) << 32) | u64::from(low);
+    assert!(takes >= meta.len(), "{takes} of {}", meta.len());
+    drop(engine);
+}
+
+/// The item's limit, asked of real files: one with old dates that came here today is as recent as one
+/// written today, since the file system's own time of any change can't be set back.
+#[test]
+fn a_file_that_only_looks_old_is_left() {
+    let w = world(&["written.tmp", "dated-back.tmp"]);
+    let old = std::time::SystemTime::now() - Duration::from_secs(30 * 86_400);
+    let back = std::fs::File::options()
+        .write(true)
+        .open(w.work().join("dated-back.tmp"))
+        .unwrap();
+    let times = std::fs::FileTimes::new().set_modified(old).set_created(old);
+    back.set_times(times).unwrap();
+    drop(back);
+    let mut engine = open(&w);
+    let changes = || vec![clean(&w, "written.tmp"), clean(&w, "dated-back.tmp")];
+    let limit = std::time::SystemTime::now() - Duration::from_secs(86_400);
+    for item in engine
+        .preview("Test", changes())
+        .settled_before(1, 2, limit)
+        .items()
+    {
+        assert_eq!(
+            item.action,
+            Action::Refused(Refusal::Recent),
+            "{}",
+            item.text()
+        );
+    }
+    // The same two, for an item whose limit they are older than.
+    let later = std::time::SystemTime::now() + Duration::from_secs(60);
+    let preview = engine
+        .preview("Test", changes())
+        .settled_before(1, 2, later);
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1, 2], "{report:?}");
+}
+
+/// The cleaned folder itself was removed since: its files come back all the same, with it.
+#[test]
+fn files_come_back_when_their_folder_is_gone() {
+    let w = World::new();
+    let root = w.work().join("App").join("Cache");
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    let files = [root.join("1.tmp"), root.join("sub").join("2.tmp")];
+    for file in &files {
+        std::fs::write(file, b"content").unwrap();
+    }
+    let clean = |path: &PathBuf| Change::Clean {
+        path: path.clone(),
+        root: root.clone(),
+    };
+    let mut engine = open(&w);
+    let preview = engine.preview("Test", files.iter().map(clean).collect());
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1, 2], "{report:?}");
+    std::fs::remove_dir_all(w.work().join("App")).unwrap();
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    for file in &files {
+        assert_eq!(std::fs::read(file).unwrap(), b"content");
     }
 }

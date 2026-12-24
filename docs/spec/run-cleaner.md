@@ -43,9 +43,17 @@ when Windows starts.
 - What stayed adds up: the first line of a result has the files left for running programs and those
   its rows name, together.
 - A row of which nothing went says why over its whole width, without counts: they would be zeros.
+  A screen reader hears the same. Files that went and are counted for another item are such a why, too.
 - Mister Cleaner never closes or touches a program. One with a window is called open, and the
   person is asked to close it. One without a window (Edge for a while after its last one closed) is
   "still running in the background", never open.
+- One started after the look is named with what was left for it: "was started meanwhile". Two programs
+  with the same file name, as Chrome and Helium have, are both named when both are on the PC.
+- Of a program whose file names aren't known nobody can see whether it runs. The question names those of
+  which something goes, and asks the person to close them first; an undo of such files asks the same
+  before it begins, with all of the names. An undo without them isn't asked about. The words fit what is no
+  program too, as a shader cache.
+- Registry entries that stay have their reason as files have, each in a line of its own.
 - What can't be undone asks every time, names the number of files, and isn't done by Enter alone.
 - No day or date says how long a clean can be undone, until the engine ends that time by the person's
   own setting.
@@ -95,6 +103,7 @@ a double-click would answer what nobody has read.
 | Keep them, so you can undo. | always, "it" for one file; a choice only with deleting for good |
 | Delete them now. | only then, never chosen beforehand |
 | You lose | everything, by its name |
+| Close | what goes of which nobody can see whether it is in use, by name: please close what uses it first. Five names at most, "and 2 more" opens the rest |
 | Stays | one for each running program, with its files and their size; "Look again" makes the question new |
 | Stays | one for each reason, four at most, "and 2 more reasons" opens the rest |
 | Also | files that no item listed and that go all the same, as they belong to a database: Analyze doesn't count them |
@@ -115,7 +124,7 @@ Tables start under them and are the shared one (`pages/table.rs`), rows 18 px hi
 
 | State | `MCL_CLEAN_DEMO` | What it shows |
 |---|---|---|
-| Asking | `question`, `delete-now`, `one`, `registry`, `too-many`, `long`, `background` | the question |
+| Asking | `question`, `delete-now`, `one`, `registry`, `too-many`, `long`, `waits`, `background`, `unseen` | the question |
 | Nothing to clean | `nothing`, `only-background`, `full` | why; "Look again" for a running program, "Past cleans" when no more files can be kept. Beside a running program it says that the other ticked items have nothing |
 | Finding the applications | `finding` | that they are looked for |
 | Looking | `checking` | the bar, the item, how many are done of all: files and registry entries together, as the engine counts them, so neither is named |
@@ -125,6 +134,7 @@ Tables start under them and are the shared one (`pages/table.rs`), rows 18 px hi
 | Files | `files`, `question-files` | each file, its size, what became of it, its folder |
 | Past cleans | `past`, `past-selected`, `past-registry` | date, files, size, registry entries and state of each. Undo and (with the switch) "Delete for good now" are always above the list, off until a clean that still keeps something is selected; then the line above says what deleting frees, or without it what is still kept |
 | The second question | `delete-kept`, with the switch | the number of files, and of cleans when there are several, the date and size of each clean, what it frees, that it can't be undone |
+| The question before an undo | `undo-unseen` | only with programs nobody can see: the date and size of each clean, and which programs to close first |
 | Deleted for good | `delete-partly`, `delete-unsure`, with the switch | how many are gone, and a line for each reason something is still there, with whether it can be undone |
 | Putting back, deleting | `putting-back`, `deleting` (with the switch) | the bar, how many are done of all |
 | Stopped | `undo-stopped`, `delete-stopped` (with the switch) | what was done, and that the rest wasn't begun: it is still kept, and can be undone |

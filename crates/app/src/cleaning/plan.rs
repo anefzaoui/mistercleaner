@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use mcl_changes::{Change, Config, Exclusions, MOST_FILES, RegKey as EngineKey, RegRoot};
+use mcl_changes::{Change, Exclusions, MOST_FILES, RegKey as EngineKey, RegRoot};
 use mcl_cleaners::sets::{self, Contents, Group, Kind, Set};
 use mcl_cleaners::{
     Analysis, Env, Excludes, Hive, Item, NotProtected, OwnFiles, RegKey, RegistryView, Stopped,
@@ -132,6 +132,7 @@ pub struct Step {
 impl CleanPlan {
     /// The items that something goes for, by their place in [`Ask::items`]: "You lose" names these,
     /// also one whose files are all counted for another.
+    #[cfg(test)]
     pub fn takers(&self) -> Vec<usize> {
         let all: BTreeSet<usize> = self
             .changes
@@ -158,17 +159,6 @@ impl CleanPlan {
         }
         (all.files > 0).then_some(all)
     }
-
-    /// The engine's configuration with [`CleanPlan::own`] in it. The engine that runs this plan is
-    /// opened with it: it then refuses these places again right before each change.
-    pub fn protected(&self, mut config: Config) -> Config {
-        for path in &self.own {
-            if !config.protected_paths.contains(path) {
-                config.protected_paths.push(path.clone());
-            }
-        }
-        config
-    }
 }
 
 /// The listed files that stay as databases, as parts of one or as named like one: in no count of what
@@ -177,19 +167,6 @@ impl CleanPlan {
 pub struct DatabasesStay {
     pub files: usize,
     pub bytes: u64,
-}
-
-impl DatabasesStay {
-    /// For the page, once.
-    pub fn sentence(&self) -> String {
-        let who = match self.files {
-            1 => {
-                "1 file belongs to a database or is named like a part of one, and stays".to_string()
-            }
-            n => format!("{n} files belong to databases or are named like a part of one, and stay"),
-        };
-        format!("{who}: Mister Cleaner leaves databases whole until it can put every one back.")
-    }
 }
 
 /// What has to hold right before the first file of a set moves (`Together::hold`).
@@ -1156,7 +1133,7 @@ fn within(inner: &str, outer: &str) -> bool {
 }
 
 /// The key as the engine names it.
-fn engine_key(key: &RegKey) -> EngineKey {
+pub(super) fn engine_key(key: &RegKey) -> EngineKey {
     let root = match key.hive {
         Hive::CurrentUser => RegRoot::CurrentUser,
         Hive::LocalMachine => RegRoot::LocalMachine,

@@ -32,6 +32,8 @@ pub mod message;
 pub mod network;
 /// What the Tools pages' lists ask Windows (#22), in a file of its own too.
 pub mod programs;
+/// Which programs run (#19), in a file of its own too.
+pub mod running;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
 
@@ -47,19 +49,28 @@ fn reg_string(key: &str, value: &str) -> Option<String> {
     reg_string_in(HKEY_LOCAL_MACHINE, key, value)
 }
 
-/// Whether this Windows says of its own computer that it is a Hyper-V virtual machine, which is
-/// what the test machines are.
+/// Whether this Windows runs in a Hyper-V virtual machine, which is what the test machines are, as
+/// the computer's firmware says. Not what the registry says of it: on Windows 7 nothing is there.
 pub fn in_a_virtual_machine() -> bool {
-    let bios = r"HARDWARE\DESCRIPTION\System\BIOS";
-    let of = |name| reg_string(bios, name);
-    names_a_virtual_machine(of("SystemManufacturer"), of("SystemProductName"))
+    names_a_virtual_machine(smbios_table().as_deref())
 }
 
-/// By the maker and the model of the computer. A PC that only runs such machines has its own
-/// maker's; what can't be read is no.
-fn names_a_virtual_machine(maker: Option<String>, model: Option<String>) -> bool {
-    let is = |v: Option<String>, want| v.is_some_and(|v| v.trim() == want);
-    is(maker, "Microsoft Corporation") && is(model, "Virtual Machine")
+/// By the maker and the model of the one system the firmware's `table` describes, exactly as such a
+/// machine gives them. A PC that only runs such machines has its own maker's, and a computer
+/// Microsoft makes its own model; what can't be read is no.
+fn names_a_virtual_machine(table: Option<&[u8]>) -> bool {
+    let Some(table) = table.and_then(mcl_sysinfo::smbios::parse) else {
+        return false;
+    };
+    let mut systems = table.of_kind(1);
+    let (Some(system), None) = (systems.next(), systems.next()) else {
+        return false;
+    };
+    let says = |at| {
+        let nth = usize::from(system.byte(at)?).checked_sub(1)?;
+        system.strings.get(nth).map(String::as_str)
+    };
+    (says(4), says(5)) == (Some("Microsoft Corporation"), Some("Virtual Machine"))
 }
 
 /// A REG_SZ value under `root`, if present.
@@ -3336,14 +3347,43 @@ pub fn machine_folders() -> crate::cleaning::account::Machine {
 /// This account's Local AppData, from Windows itself: never from the environment, which any
 /// program of the account can set for what it starts.
 pub fn local_app_data() -> Option<std::path::PathBuf> {
+    use windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData;
+    known_folder(&FOLDERID_LocalAppData, 0)
+}
+
+/// The folders of this account's own things, and the one Windows starts programs from, each with its
+/// name for the person: where Windows has them now, there or not. None for one it doesn't tell.
+pub fn personal_folders() -> Vec<(&'static str, Option<std::path::PathBuf>)> {
+    use windows_sys::Win32::UI::Shell::{
+        FOLDERID_Contacts, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads,
+        FOLDERID_Favorites, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_SavedGames,
+        FOLDERID_Startup, FOLDERID_Videos, KF_FLAG_DONT_VERIFY,
+    };
+    [
+        ("Documents", FOLDERID_Documents),
+        ("Desktop", FOLDERID_Desktop),
+        ("Downloads", FOLDERID_Downloads),
+        ("Music", FOLDERID_Music),
+        ("Pictures", FOLDERID_Pictures),
+        ("Videos", FOLDERID_Videos),
+        ("Favorites", FOLDERID_Favorites),
+        ("Contacts", FOLDERID_Contacts),
+        ("Saved Games", FOLDERID_SavedGames),
+        ("Startup", FOLDERID_Startup),
+    ]
+    .map(|(name, id)| (name, known_folder(&id, KF_FLAG_DONT_VERIFY as u32)))
+    .into()
+}
+
+/// A folder of this account's, as Windows itself says; `how`: `KF_FLAG_*`.
+fn known_folder(id: &windows_sys::core::GUID, how: u32) -> Option<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath};
+    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
     let mut at: *mut u16 = std::ptr::null_mut();
-    // SAFETY: the folder's id is a constant; no token: this process's account; `at` receives the
-    // path, or null.
-    let r =
-        unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, std::ptr::null_mut(), &mut at) };
+    // SAFETY: `id` is a folder's id; no token: this process's account; `at` receives the path, or
+    // null.
+    let r = unsafe { SHGetKnownFolderPath(id, how, std::ptr::null_mut(), &mut at) };
     let path = (r >= 0 && !at.is_null()).then(|| {
         // SAFETY: Windows gave a NUL-terminated path; it is read up to its NUL.
         let units = unsafe {
@@ -7380,10 +7420,10 @@ pub(crate) mod tests {
     /// rule doesn't matter (on another disk it often lets the account change what it holds, not
     /// remove it). See [`clear`] for how it is emptied. Anything left behind fails the test: no
     /// test leaves a folder only an administrator can remove.
-    pub(super) struct Scratch(std::path::PathBuf);
+    pub(crate) struct Scratch(std::path::PathBuf);
 
     impl Scratch {
-        pub(super) fn path(&self) -> &std::path::Path {
+        pub(crate) fn path(&self) -> &std::path::Path {
             &self.0
         }
     }
@@ -7413,7 +7453,7 @@ pub(crate) mod tests {
 
     /// A [`Scratch`] folder, new. On a disk without access rules (FAT, exFAT) these tests can't
     /// run (they check access rules and make junctions): the test fails, saying so.
-    pub(super) fn scratch() -> Scratch {
+    pub(crate) fn scratch() -> Scratch {
         let dir = tempfile::Builder::new()
             .prefix("mcl-win32-")
             .tempdir()
@@ -7714,19 +7754,82 @@ pub(crate) mod tests {
         assert_eq!(found.items[0].skipped.protected, 1);
     }
 
-    /// The PC that runs the machines, a computer Microsoft makes and an answer that can't be read
-    /// are none.
+    /// The firmware's table with these systems (maker and model), as Windows hands it over.
+    fn firmware(systems: &[(&str, &str)]) -> Vec<u8> {
+        let mut table = Vec::new();
+        for (maker, model) in systems {
+            table.extend([1, 6, 0, 0, 1, 2]);
+            for text in [maker, model] {
+                table.extend(text.bytes().chain([0]));
+            }
+            table.push(0);
+        }
+        table.extend([127, 4, 0, 0, 0, 0]);
+        let mut raw = vec![0, 3, 1, 0];
+        raw.extend((table.len() as u32).to_le_bytes());
+        raw.extend(table);
+        raw
+    }
+
+    /// The PC that runs the machines and a computer Microsoft makes are none.
     #[test]
     fn only_a_virtual_machine_names_itself_one() {
-        let is = |maker: Option<&str>, model: Option<&str>| {
-            names_a_virtual_machine(maker.map(Into::into), model.map(Into::into))
-        };
-        let (microsoft, machine) = (Some("Microsoft Corporation"), Some("Virtual Machine"));
-        assert!(is(microsoft, machine));
-        assert!(!is(Some("Example Boards Ltd"), Some("Desktop 1")));
-        assert!(!is(microsoft, Some("Surface Pro")));
-        assert!(!is(Some("Example Boards Ltd"), machine));
-        assert!(!is(None, machine) && !is(microsoft, None) && !is(None, None));
+        let is = |systems: &[(&str, &str)]| names_a_virtual_machine(Some(&firmware(systems)));
+        let machine = ("Microsoft Corporation", "Virtual Machine");
+        assert!(is(&[machine]));
+        for other in [
+            ("Example Boards Ltd", "Desktop 1"),
+            ("Microsoft Corporation", "Surface Pro"),
+            ("Example Boards Ltd", "Virtual Machine"),
+            // Exactly these texts, each in its place.
+            ("microsoft corporation", "virtual machine"),
+            ("Microsoft Corporation ", "Virtual Machine"),
+            ("Microsoft Corporation", "Virtual Machine 2"),
+            ("Virtual Machine", "Microsoft Corporation"),
+        ] {
+            assert!(!is(&[other]), "{other:?}");
+            // Two systems: which one this is isn't said.
+            assert!(
+                !is(&[machine, other]) && !is(&[other, machine]),
+                "{other:?}"
+            );
+        }
+        assert!(!is(&[machine, machine]) && !is(&[]));
+    }
+
+    /// Firmware that can't be asked, or whose table is cut or names nothing.
+    #[test]
+    fn firmware_that_doesnt_say_it_is_no_virtual_machine() {
+        assert!(!names_a_virtual_machine(None));
+        let whole = firmware(&[("Microsoft Corporation", "Virtual Machine")]);
+        // Up to the end of the model's text; then only the table's own end is missing.
+        let model = whole.len() - 6 - 2;
+        for end in 0..=model {
+            assert!(
+                !names_a_virtual_machine(Some(&whole[..end])),
+                "cut at {end}"
+            );
+        }
+        for nth in [0, 3, 255] {
+            for at in [4, 5] {
+                let mut other = whole.clone();
+                other[8 + at] = nth;
+                assert!(!names_a_virtual_machine(Some(&other)), "text {nth} at {at}");
+            }
+        }
+    }
+
+    /// This computer's own table is read, and the answer is what its two texts say: a computer that
+    /// builds this may be such a machine too. A failure tells nothing of what the table holds.
+    #[test]
+    fn this_computers_answer_is_what_its_firmware_says() {
+        let table = smbios_table().and_then(|t| mcl_sysinfo::smbios::parse(&t));
+        let table = table.expect("the firmware's table");
+        let systems: Vec<_> = table.of_kind(1).collect();
+        assert!(systems.len() == 1, "{} systems", systems.len());
+        let says = |at, want: &str| systems[0].string(at).is_some_and(|text| text == want);
+        let is = says(4, "Microsoft Corporation") && says(5, "Virtual Machine");
+        assert!(in_a_virtual_machine() == is, "not what the two texts say");
     }
 
     #[test]

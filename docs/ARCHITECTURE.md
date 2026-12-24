@@ -5,7 +5,7 @@ are libraries:
 
 | Crate | What it holds |
 |---|---|
-| `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`changes\journal.jsonl` in the administrators' folder), holding area, exact undo; Windows behind its `System` trait (see below). No act is open in a release yet (`abilities.rs`); debug and `dev` builds switch a startup entry with it in a test machine (`own_changes/door.rs`) |
+| `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`changes\journal.jsonl` in the administrators' folder), holding area, exact undo; Windows behind its `System` trait (see below). No act is open in a release yet (`abilities.rs`); debug and `dev` builds switch a startup entry with it, and clean, in a test machine (`own_changes/door.rs`) |
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), wired into the app by `crash.rs` and `crashui.rs` |
 | `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
 | `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own, a way to start anew with the old files kept) and `Settings`. A file over 8 MiB counts as damaged. The app keeps the theme, the last section and Custom Clean's ticks in it (`prefs.rs`) |
@@ -310,16 +310,64 @@ journal and flushed to the disk; then each change is checked once more right bef
 (the checks below, nothing remembered from the changes before it) and made through a handle
 the system checks against the file id that check read; their outcomes are written and flushed.
 Two disk flushes per chunk, not per change: 4,000 file moves take about 0.2 s against the fake.
-The registry is put on the disk too (`System::reg_flush`) before the journal says that a key is
-removed or that a change of it is undone: Windows does that only seconds later, and a power cut in
-between would make the journal's word untrue. If it can't be, the undo isn't done and can be tried again.
-A change whose undo can't be saved whole (a key whose security can't be read) is skipped, not
-made without it.
+The registry is put on the disk too (`System::reg_flush`: each hive a chunk wrote in, once) before the
+journal says that a value or key is changed, or that a change of it is undone: Windows does that only seconds later, and a power cut in
+between would make the journal's word untrue. If it can't be, neither
+a change nor its undo gets an outcome: the step stays open and its saved copy is kept. Open steps are settled
+at the next start and before the next batch, by the same look at what is there once it is on the disk; until
+then a new change at the same place is skipped. An undo of an open step puts back what is there to put back
+in the running Windows, and stays open itself until that is on the disk. As long as no write to the disk
+succeeds, only the newest of two changes at the same place comes back so: the older one waits, with its saved
+copy ([#328](https://github.com/anefzaoui/mistercleaner/issues/328)). Such a write has no time limit: on a slow
+disk the engine waits for it.
+A change whose undo can't be saved whole (a key whose security can't be read, or that
+this program couldn't make again, or couldn't go on with after a cut undo: Windows lets an account remove a key of its own registry that belongs to
+the Administrators, and refuses to let it make one, `reg_can_make`) is skipped, not
+made without it. Not noticed: a key's own integrity label, which its copy doesn't have, and permissions that change
+between that question and the removal.
+
+**Counted, and stopped** (`RunProgress::counted`, `RunProgress::stop`): a preview, a batch, an undo and a
+deletion for good each count their changes from 0, those left or failed too, for a page to show
+(`preview_counted`, `run_with_progress`, `undo_batch_counted`, `purge_batch_counted`; a `RunProgress` of
+its own for each). All four can be stopped, never inside a set. A stopped preview is none: a part would
+look like the whole. A batch stops between two changes. An undo and a deletion stop between two chunks,
+since a chunk's intents are written first, and what they didn't begin is in their report (`not_begun`):
+it stands as before, to be undone or deleted later. What a deletion says it freed (`PurgeReport::bytes`)
+is what the drive gets back: a file counts when its last name goes, in a folder too. One whose deletion had begun earlier can't be undone
+any more, so it is among the failed ones, for the next deletion.
 
 **Failure halfway:** the first change that fails stops the batch (`Outcome::Halted`). The
 changes before it stay made; the rest of its chunk is journalled as not made; the caller offers
 `undo_batch`. The engine doesn't undo by itself: the person sees what was done and decides, and an
 automatic undo that failed in turn would leave a state nobody chose.
+The report has why as a value too (`BatchReport::halt`): the drive is full, or anything else. A stop and
+no room among the kept files are values of their own (`Outcome::Stopped`, `EngineError::NoRoom`).
+
+**Asked before a set moves** (`Ask::before_set`): right before the first file of a set
+(`Preview::together`) moves, its caller is asked, with the numbers of the changes of it that are to be made. That is the last
+moment to see that its program started since the preview. What the caller gives back is kept until the set's last file has moved or was left (a
+program's lock file, held open so that it can't start into half a set), and let go before the next set is
+asked about. When the caller says no, all of them stay, with its reason, and the batch goes on. After a yes
+all of the set is looked at once more, as the caller may have taken its time: when one of its files,
+values, services or tasks isn't as it was, that counts as a no for all of them, and nothing of the set is
+made. A panic in the caller's code
+closes the engine until it is opened again. The question comes
+after their intents are on the disk, so it is one more reason among those that leave a change unmade
+(`skipped`): no write, flush or move is added or changes its place.
+
+**While nothing of a set is made, one keeps all.** The preview refuses the others of a set with a change that
+can't be made (`Refusal::ItsSet`), so that a page doesn't count them. When one was changed, replaced or
+refused since, before the intents or right before the first is made, all stay and the caller isn't asked.
+The same when the first one can't be moved, because a program has it open for one, and nothing of it was
+moved. The journal names the change the others stay for, and they have a word of their own (`Left::ItsSet`):
+a page doesn't say "in use" of a file that nobody has open. An engine from before that word can't read a
+line with it: to it the journal is damaged, so it doesn't open and changes nothing, and the line is never
+passed over. One that is so already, or that wasn't there at the
+preview, keeps nobody. The copy of a key
+that was saved for such a set is deleted before the journal says that the key stays; one that couldn't be
+deleted is no sign of a lost line. **The limit:** whether a file is in use shows only as it is moved, and a file can be
+written to after the first one moved. A later file of the set then stays alone and the set ends half made: the
+journal and the report name the one that stayed, and an undo brings the others back.
 
 **The administrators' folder** (`win32/admin_home.rs`) is
 `%ProgramData%\Mister Cleaner-<16 random hex digits>`: what no program without administrator rights
@@ -406,8 +454,14 @@ aside, untouched, so that a new one can start.
 nothing is left to do for, so it grows with what can still be undone, not with history.
 
 **After a crash**, opening replays the journal and looks at the system for each change with an
-intent and no outcome: as after → applied; as before → not applied; a key partly removed → partial
-(its undo imports what is missing); anything else → unknown (undo needs `force`). An undo or purge
+intent and no outcome: as after → applied; as before → not applied; a key partly removed, or put back but for some of its subkeys → partial
+(its undo makes only the subkeys that are missing, each first one where nothing is, and looks at the whole
+key after it); anything else → unknown (undo needs `force`). A key is only partly
+removed when all that is left of it is in its saved copy, unchanged; one that its program wrote into, or
+made again, since the crash is unknown, since what is there is newer than the copy. The undo asks the same
+again, also right before it writes and after; one that isn't whole then stays unknown, with its copy, also
+when a deletion for good comes by. A value, a service or a task whose change failed is never half made: when it is
+neither as before nor as changed, a plain undo asks. An undo or purge
 cut short is settled the same way. A file or folder that was moved is known by its id in the
 holding area, whatever is at its old place by then (a program makes its cache file again at once).
 Windows 7 has only the low half of a drive's number, so after an upgrade that half is compared.
@@ -443,17 +497,51 @@ writes the old state over it), when the holding item was purged, or when the tar
 fails the checks below, made right before each undo with the batch's own exclusions (kept in its
 journal record): an undo never puts a file back through a junction made since. An undo that
 fails partway is recorded as partly undone: its holding item is kept, and the next undo needs
-`force`.
+`force`. An emptied folder that is there again, as a cache's is once its program has run, counts as already
+as before when a plain folder is at its place (no link, nothing kept in the cloud) and the held one is
+still empty: the new folder stays, with its own rights and dates, the held one is deleted (Windows
+refuses that when something is in it), and the change is undone. Its files then go back into the new
+folder; one whose name is taken there stays held, by itself. A held folder that something was put into
+stays held too, for a person to look at, and isn't in its files' way. A file that comes back has its own
+rights, whatever folder it goes into. When the new folder vanishes right before the held one is deleted,
+the files still come back, into a folder that Windows makes for them, but the old folder's own rights are
+lost, and without a file in it no folder is back.
 
 **The holding area** (`<dir>\holding\b<batch>\<n>`, and `<n>.key.json` exports) is emptied only by
 `Engine::purge(kind, before)`, for batches of one kind (`BatchKind`: what frees the space of a
-clean never ends a tweak's undo) older than a time whose changes are all settled, and by a batch
-that deletes at once; a change cut by a crash, of unknown outcome, partly undone, or of a batch
-that hasn't ended keeps its item. Once a purge's intent is written, the change can't be undone any
+clean never ends a tweak's undo) older than a time whose changes are all settled, by
+`Engine::purge_batch` for one batch the person names, and by a batch that deletes at once; a change cut by a crash, of unknown outcome, partly undone, or of a batch
+that hasn't ended keeps its item. A file that a crash cut before its move and that its program wrote
+since is `NotApplied`: nothing of it is held, so it never went. One that is neither at its place nor held
+stays unknown, and a purge writes it off, so it doesn't keep its set or its batch for ever. Once a purge's intent is written, the change can't be undone any
 more. An item's place is worked out from its batch and number, never read from the journal's text,
 so an edited journal can't point a purge or an undo elsewhere. Each batch makes its `b<batch>`
 folder when it starts and takes the next number while one is there, so a lost journal never starts
 again over items still held.
+
+**Deleted for good** goes for registry values too. What a value held is only in the journal, so a
+purge marks it like a held file, and ends with a rewrite of the journal without that batch
+(`Engine::compact`). First the removal itself is put on the disk: Windows writes its registry some
+seconds late, and a power cut would bring back what nothing knows of any more. A removal that can't
+be written stays, with its undo. (A clean whose flush Windows refuses goes on, with a line in the log: a power
+cut soon after can leave a part of the key, and its undo then asks for `force`. The saved copy is there.)
+What "for good" doesn't reach:
+
+- the copies kept of a damaged journal (`journal.damaged-*`, `journal.cut-*`): they hold the old data
+  of values until the person deletes them;
+- a batch of which something is left (a held file another program has open, a change that isn't
+  settled): the journal keeps all its lines until the rest is purged, and the report says so
+  (`PurgeReport::still_told`). After a purge that a crash cut and the next start finished, the
+  caller rewrites the journal (`Recovery::found` has `Purged`);
+- the disk itself: a deleted file's content stays on it until Windows writes something there.
+
+Changes with nothing to delete (a service, a task, an app) are reported as kept, never passed over.
+**Never by age yet:** `Engine::purge` goes by the clock alone, and a clock that stood in the past and is put
+right would end the undo of a clean made a minute ago. Nothing calls it. A caller has to count the days
+that the app has really seen pass; until there is one, room is made only when the person asks for it.
+The files of one set go whole or not at all: their lines reach the disk in one write, one of them
+that isn't settled keeps all, and when a cut leaves only the first lines, the next start deletes the
+rest too.
 
 A file to clean (`Change::Clean`) goes as the preview saw it, or stays. The preview keeps all the file
 system says of it (`System::look`: its id, names, size, three times and the time of any change) and refuses
@@ -466,8 +554,9 @@ A file whose streams can't be listed or opened stays. A program can also close a
 in its memory: one that can write there keeps the file where it is, one that only reads doesn't (it goes
 on reading what it had). A program that opens its file anew for each write, and has it closed at that
 moment, isn't seen; nor is one that has a stream open only for its attributes, or makes a new stream between
-the list and the move. A folder
-to clean and what a tweak removes are still moved in three steps, each checked against the file id.
+the list and the move. A
+folder that took a listed file's place is refused, at the preview (`Refusal::NotAFile`) and as it is moved:
+it would go with all that is in it. What a tweak removes is still moved in three steps, each checked against the file id.
 
 Only what is on the holding area's volume is taken: a move there is a
 rename, which keeps rights, streams, attributes and hard links and can't fill another drive (a
@@ -504,7 +593,8 @@ untouched, when:
 - it is there but its file system gives no file id (FAT, exFAT, a share): nothing above could
   be checked;
 - it is on another volume than the holding area;
-- it isn't inside the root its cleaner declared (`root`, by identity);
+- it isn't inside the root its cleaner declared (`root`, by identity; when neither is there any more,
+  by the names written below it, so an undo makes a cleaned folder again that was removed since);
 - it empties a file with more than one hard link (the others would be emptied too).
 
 The file id the preview read is pinned in the change's step: a target swapped for another
@@ -518,6 +608,37 @@ file id, volume and final path on that handle with what the engine checked, and 
 by handle), copies, empties or writes back through it. A swap between the check and the call is
 `ErrorKind::Changed`: nothing done, the change skipped. Within a batch, two changes overlap when
 their paths do or their file ids do (a short 8.3 name and the long one are one place).
+
+**No database by mistake.** Every file to clean has its first 16 bytes read on the handle that moves it
+(`System::take_file`), and one that starts like a database (SQLite, a registry hive, ESE) stays
+(`Left::Changed`), as does one that can't be read (`Left::Refused`): its log or its index would stay
+behind. It can have become one since the files were sorted, or have a size for which `group` below doesn't
+open a file. Only the files of a real set go without this look, and the caller has to name them
+(`Preview::known_database`): forgetting it keeps a file and never loses one. A browser's other file
+(`Kind::BrowserFile`) is a set of one and is never named so.
+
+**Too recent, asked of the file itself.** An item's limit (24 hours for most) is given to the engine with
+the changes it is for (`Preview::settled_before`), which asks it of what `System::look` read: a file made,
+written or changed in any way after it stays (`Refusal::Recent`), as does one without all three dates. The
+time of any change is the file system's own: an old file that a program put there today has a new one. The
+file that moves must still have the very times the limit was asked of, so the limit holds for it too. A
+folder that was moved in today, with old files in it, isn't seen here: its files keep all their times.
+
+**Written by another program meanwhile.** A chunk is checked together and made one after another, and
+so is its undo, so each place is looked at again right before it is written. A registry value, a
+service or a task that isn't what the undo would bring back is left (`Left::Changed`, `Left::Gone`)
+and the batch goes on. A file to empty must have the size and write time its copy was made at, read
+from the handle that empties it. The copy gets that write time last, after its content is on the disk: one
+without it was cut by a crash, before anything was emptied, and is never written back, forced or not. An undo that finds something new in its place leaves it
+(`UndoError::Drifted`; only `force` writes over it), and three calls refuse by themselves at the very
+last moment: a file is never moved onto another, a key has to be newly made, and an emptied file must
+still be empty on a handle that lets no one else write. A key goes from its subkeys up, and each of
+them is compared with the saved copy again right before it goes (`System::reg_delete_key_as`). When
+something newer is found after a part went, the batch stops there, the key is "unknown", and only the
+person can say that the copy may be written over what is there. Three gaps stay, since Windows has no
+call for them: a registry value written between that last look and the write, a value written into a key
+between its last look and its removal, and a line that a program adds to its own open log between the
+look and the emptying.
 
 **Registry keys** are compared in one spelling (`hives.rs`): `HKCU` as `HKU\<SID>` (the SID from
 `System::user_sid`), `HKCU\Software\Classes` as `HKU\<SID>_Classes`, the 32-bit view as
@@ -696,7 +817,7 @@ The app's own files:
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`; the fallback icons by kind of program in `kinds/` drawn by `tools/icon/draw_kind_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
 | `appicons.rs` | the own icons of what MCL lists (#87): where each item's icon comes from (`Source`: a file and index, the shell, a stock icon, a device or its class, a packaged app's logo, a browser extension's icon from its profile's own folder, our own drawing by kind), the resolver that orders an item's sources (what was found for it: its program, its `DetectFile`; then what names it elsewhere: its Uninstall entry's `DisplayIcon`, App Paths, install folder; then a Windows item's stock icon, then ours; local paths only, never a network or device path; a file read from a package's or an extension's folder is opened first and checked where it really is, on the handle it is read from), a loader thread that resolves items and reads icons off the window's thread, holding the window's loader only weakly, and caches by item and by source and size in physical pixels (bounded), drawn one texel per pixel; `GENERIC_USES`, where a generic icon is still shown; `--dump-icons <folder>` (debug and `dev` builds) writes a fixed list's icons as PNG files |
 | `win32.rs` | the only module with `unsafe` (crash test programs aside, see below): Windows calls (the icons of files, the shell's stock icons, devices and packaged apps, as pixels at the size asked, with what Windows 7 lacks looked up at run time; GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward, the session's end, the crash handler, the clipboard, links and folders opened by the desktop's shell, unelevated; System Info's readers, among them `LiveReader`, which `pages/sysinfo.rs` runs on a thread of its own about once a second while the page is on screen, and `OsWin`, `RamWin` and `BoardWin`, read once per visit on threads of their own (Windows Update's times on one more, with a limit of their own, so the other slow facts don't wait for them; a read past its limit is read anew on the next visit), `win32/storage.rs`'s `StorageWin`, asked with the live values while the Storage or the Summary page shows, on threads of its own: `LiveReader` asks no drive, and `win32/network.rs`'s `NetWin`, read once when the Network page opens and then with each live sample while that page is on screen (wlanapi.dll looked up at run time; from Windows 11 24H2 on it never makes the Wi-Fi calls that ask the user for the PC's location, and asks for the connection's quality instead, which needs no permission); WMI goes through its one helper, `wmi`, with COM started per thread, a time limit (its method calls too) and `Win32_Product` refused) |
-| `own_changes/door.rs` | the one door to the change engine with the person's own rights, for every act on the account's own (switching a startup entry today; fixing the registry and removing apps come through it). Each act has its constant in `abilities.rs`, asked each time, and its own list of changes: one that isn't on it is neither shown, made nor undone. Never as administrator. One act at a time in a process, stopped and waited for as the app ends; the journal is where `own_places.rs` says. Beside the constant, debug and `dev` builds open an act in a test machine when its variable asks for it |
+| `own_changes/door.rs` | the one door to the change engine with the person's own rights, for every act on the account's own (switching a startup entry, cleaning, deleting for good what cleans keep; fixing the registry and removing apps come through it). Each act has its constant in `abilities.rs`, asked each time, and its own list of changes: one that isn't on it is neither shown, made nor undone. Never as administrator. One act at a time in a process, stopped and waited for as the app ends; the journal is where `own_places.rs` says. Beside the constant, debug and `dev` builds open an act in a test machine when its variable asks for it |
 | `own_changes.rs` | a session behind that door for a page without a thread of its own: one order after the other. Right before and right after each change it looks again at what the record belongs to; a switch that hit another entry is taken back at once |
 | `pages/tools/startup/switching.rs` | Startup's Enable, Disable and Undo: the questions, the orders to `own_changes.rs`, and what came of them. What a switch writes, and what an entry is at one moment, is in `tools/startup/switch.rs`, from the exact entry (`tools/startup/exact.rs`) |
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
@@ -778,9 +899,16 @@ of them in that rule's folder. A rule that takes the whole folder is left as it 
 
 `unread` goes with the item into the page's rows (`catalog::Row`): Run Cleaner has to refuse it.
 
-`Item::close_first` names the programs BleachBit's files say to close first (`<running>`), for Run
-Cleaner to warn with. Winapp2 names none, and a name proves nothing about a file: whether a database
-is in use is found out by opening it, as below.
+`Item::close_first` names the programs to close first, by their files' names: BleachBit's files have
+them (`<running>`). Winapp2 names none. For its most common entries, and for the browsers under a
+heading of their own, a small list of ours has them (`programs.rs`): a name is in it only when the
+program's own source or a page of its maker has it, or BleachBit does, and the page is noted beside it.
+A program of which only some names are known (`Part`) is left alone when one of them runs, and named otherwise. Other sources' items of
+a listed program get its names too. Winapp2's file itself isn't changed. Of all other entries nobody can
+tell whether their program runs (`Item::program_unknown`), and Run Cleaner says so by name; also of the
+apps that come with Windows. Only the entries of Windows itself that have no program to close, each read
+(`NO_PROGRAM`), are passed over. A name proves nothing about a file: whether
+a database is in use is found out by opening it, as below.
 
 Three things the items can't say, which Run Cleaner (#19) has to look at itself: which files are
 one database, whether its program has it open, and whether a folder is empty. Databases are decided
@@ -842,10 +970,21 @@ changes. A set can't lie on two volumes: its files are
 in one folder, or in folders side by side, and no link is followed.
 
 **A full drive.** A rename copies nothing, so a set needs no room for its size. The journal does
-need room, on the engine's own drive: when the intents can't be written, nothing has moved, and the
-batch stops with "the drive is full". When a rename fails because the holding folder can't grow,
+need room, on the engine's own drive: when the intents can't be written, what was written of them is
+taken off again, nothing has moved, and the batch stops with "the drive is full" (`EngineError::Full`
+when none of it was begun). An undo (which frees no room: its files go back as they came), a deletion for good and the start after a
+crash need lines too, and the drive may be full by then. The journal keeps room for them beforehand
+(`journal.spare`): 1 MB, and 256 bytes for each change that can still be undone, 13.8 MB for the 50,000
+files that can be held at most. A clean whose undo doesn't fit in there is refused before it starts
+(`EngineError::Full`). When Windows says that the drive is full, the lines get of it what they need, and no
+more; it is filled up again at every start and after every batch, undo and deletion, as far as there is room.
+It is filled with bytes that can't be packed, so it takes its place in a compressed folder too. A clean never
+uses it for what it is about to do. What it doesn't cover: the content of an emptied log, which is copied
+back, and what is written back into the registry, need room of their own; without it they fail, are said to
+have failed, and can be tried again. When a rename fails because the holding folder can't grow,
 2 applies: going back needs next to no room. When an outcome
-can't be written after its move, the engine stops, and 3 settles the set at the next start. The
+can't be written after its move, the engine stops, and 3 settles the set at the next start; the error then
+has the batch's report with it (`EngineError::NotWritten`), and says that something was made. The
 page must not promise free space for what is only held: it comes with the purge.
 
 **Which files are a set** is told by `mcl_cleaners::sets::group`, which only reads. It gets the files
@@ -973,6 +1112,53 @@ and has only locked some of its bytes; so does a browser that was started meanwh
 later, and anything that can't be read. The files are let go at the end, as the engine opens each alone
 again; until the engine moves them by the handles they were held by, another program can open one in
 between, and the engine then finds it in use.
+
+**Who really cleans** (the app's `cleaning/real.rs`) stands between Custom Clean's page and the engine. The
+page orders and reads the answers (`cleaning/clean.rs`), one thread does the orders, one after the other,
+and the engine is opened for each and closed after it, through `own_changes/door.rs` alone. The door asks
+for every order anew whether cleaning is open; without that there is no such thread, and the page's button
+is off.
+
+- **A look** runs Analyze, asks which programs run (`win32/running.rs`: names from Windows' own list, no
+  program is opened), makes the plan and has the engine preview it. Everything the page is told, the
+  numbers of what goes, what stays and why, comes from that one preview and that one plan. It is kept under
+  the look's number. No two of the plan's sets may share a change: the engine doesn't refuse that yet, so
+  the look does, as a fault of our own, and there is nothing to clean.
+- **A clean** makes that preview, once: a file that came later isn't in it, and one that isn't as it was
+  stays. Right before a set moves, the engine asks (`Ask::before_set`): the set is looked at once more
+  (`cleaning/hold.rs`), and it stays when a part of it does. Each file and entry of an item that belongs to
+  a program is a set of one, so a program that was started since the look keeps what is left of its items.
+  Of a file that several ticked items name, the programs of all of them are asked about.
+  Which programs run is read again for that when the last answer is older than a quarter of a second; a file
+  that such a program has open in between is refused by the engine, which opens each alone.
+- **What came of each change** is read from the engine's report: gone, stayed and why, not tried as a
+  registry entry had changed, partly gone, not known, or not begun as the clean ended before it. An error in
+  the middle comes with what was done until then, and is told with it. Only an order that failed before its
+  first change says that nothing was changed; after a panic nobody knows, and the page says that. What
+  stayed for a program that was started since the look is told with its name, registry entries too, and
+  what couldn't be told is never said to be a place that isn't cleaned (`Why::Untold`).
+- **Programs nobody can see.** A program is known by its files' names, and of most of Winapp2's entries
+  nobody knows them. When something of such an item goes, the question names it and asks the person to
+  close what uses it first, also when the same row has a program that is known; so does a question before an undo of such files, found again by the items' own folders
+  and keys. Several programs can have the same file name (Chrome, Chromium and Helium are all
+  `chrome.exe`): then all of them that are on this PC are named.
+- **An undo** takes the newest clean first, and never writes over something newer. The engine doesn't ask
+  which programs run before it puts back, so this side does: a clean that took files of a program that runs
+  now stays as it is, whole, and the page names the program to close. **Deleting for good** is
+  an act of its own behind the door (`Act::DeleteCleans`), with its own switch: it makes and undoes nothing,
+  and sees only batches that were made as a clean. What it deleted is read from the journal after it, not
+  from its report, which counts what it only wrote off too.
+- Nothing is looked at when Windows doesn't say where one of the person's own folders is (Documents,
+  Desktop, Downloads, Music, Pictures, Videos, Favorites, Contacts, Saved Games, Startup), which programs run, or where Mister Cleaner's own
+  folders are.
+- Notes and texts that were never saved are left alone like those folders (`NEVER_SAVED`: Notepad's open tabs,
+  Sticky Notes, Voice Recorder, snips, the mail store, Office's unsaved files; and, as they are on the disk at each order, the
+  script editor's own saves and Word's `*.asd` files), whatever a definition says.
+- When the window closes, or Windows ends the session, `own_changes::finish` stops what is at work after
+  the change it is at and waits, 5 seconds and 2; at Windows' question before the session ends nothing is
+  stopped, as another program may refuse. No order opens the engine after that. What is cut all the same
+  is settled when the engine opens next.
+- A test profile has only the stand-in: its registry is made up, and the engine's is the account's.
 
 **A SQLite database** starts with `SQLite format 3` and a zero byte. It may have side files beside
 it, which have its name and
@@ -1157,7 +1343,8 @@ failure, and a thread that ends without an answer counts as one too: the log say
 says so in its own words, and the tab (or Analyze) tries again; nothing waits forever. Both
 threads, like the icon loader's and System Info's, fail a call on a drive with no media in it
 quietly (`win32::quiet_thread_errors`, for the calling thread only) instead of raising Windows'
-"No Disk" box. Run Cleaner stays off until the change engine is wired to the system.
+"No Disk" box. Run Cleaner stays off in every build people get until it has cleaned and undone in the test
+machines (`abilities.rs`).
 
 Each row that names a program or a Windows item shows its own icon (`icons.rs`, then
 `appicons.rs`): a group heading's in the left column, an item's between its check box and its

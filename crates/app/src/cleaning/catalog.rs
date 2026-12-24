@@ -957,4 +957,20 @@ mod tests {
         assert!(off.iter().all(|r| r.reach_said().is_some()));
         assert!(on.iter().any(|r| r.reach_said().is_some()), "a part stays");
     }
+
+    /// Prints `<id>|<mark>` for the entries of `MCL_TEST_ITEMS`, comma between: a test machine's settings
+    /// tick them with it, as a person would have.
+    #[test]
+    #[ignore = "prints marks for a test machine"]
+    fn marks_for_a_test_machine() {
+        let rows = every_row(false);
+        for id in std::env::var("MCL_TEST_ITEMS").unwrap().split(',') {
+            let row = rows
+                .iter()
+                .find(|r| matches!(r, Row::Item { id: i, .. } if i == id));
+            let row = row.unwrap_or_else(|| panic!("no row {id}"));
+            assert!(row.built(), "{id}");
+            println!("{id}|{}", mark(row, &mcl_cleaners::definitions().items));
+        }
+    }
 }

@@ -27,6 +27,7 @@ pub mod model;
 pub mod own;
 pub mod page;
 pub mod pattern;
+pub mod programs;
 pub mod reach;
 pub mod registry;
 pub mod sets;
@@ -78,6 +79,7 @@ impl Definitions {
                 }
             }
         }
+        programs::name_them(&mut out.items);
         (out.items, out.not_offered) = kinds::sort(out.items);
         out
     }

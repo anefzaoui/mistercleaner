@@ -17,6 +17,9 @@ pub struct Item {
     pub file: &'static str,
     /// The application, or the heading it shows under: "Microsoft Edge", "Games".
     pub application: String,
+    /// The program it belongs to, where that isn't `application`: "Steam" under "Games"
+    /// ([`Item::program_name`]).
+    pub program: Option<String>,
     /// The item's own name: "Cache", "Google Chrome Caches".
     pub name: String,
     pub description: Option<String>,
@@ -40,8 +43,9 @@ pub struct Item {
     pub detect: Vec<Detect>,
     /// The programs its definition says to close first, as file names (`firefox.exe`; BleachBit's
     /// `<running>`): cleaning under a running one can fail or damage what it has open. Winapp2
-    /// names none. Not shown yet; for Run Cleaner to warn with. It proves nothing about files: a
-    /// database is still opened to see whether it is in use.
+    /// names none; those of its most common entries are our own list's ([`crate::programs`]), and
+    /// of the others nobody can say whether their program runs ([`Item::program_unknown`]). It proves
+    /// nothing about files: a database is still opened to see whether it is in use.
     pub close_first: Vec<String>,
     /// What it cleans.
     pub rules: Vec<Rule>,

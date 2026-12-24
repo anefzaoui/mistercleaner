@@ -827,6 +827,123 @@ fn what_recorders_and_editors_have_not_saved_stays() {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
+/// What Windows' own apps keep of a person's work that was never saved, and their notes: no offered item
+/// lists any of it, whichever app is closed. Where it is: learn.microsoft.com/answers/questions/3873612
+/// (Notepad), /answers/a/7607107 (Sticky Notes), and /troubleshoot/microsoft-365-apps/word/
+/// recover-lost-unsaved-corrupted-document (Office); the others are what our sorting leaves out.
+#[test]
+fn unsaved_work_of_windows_apps_is_never_listed() {
+    let f = laid_out();
+    let local = f.root.join(r"Users\user\AppData\Local");
+    let roaming = f.root.join(r"Users\user\AppData\Roaming");
+    let app = |name: &str, below: &str| local.join("Packages").join(name).join(below);
+    let notepad = "Microsoft.WindowsNotepad_8wekyb3d8bbwe";
+    let sticky = "Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe";
+    let guid = "0c6f1f3e-5d5c-4a8f-9d5e-2f1b7f0c9a11";
+    let mut own = Vec::new();
+    for (folder, name) in [
+        (app(notepad, r"LocalState\TabState"), format!("{guid}.bin")),
+        (
+            app(notepad, r"LocalState\TabState"),
+            format!("{guid}.0.bin"),
+        ),
+        (
+            app(notepad, r"LocalState\WindowState"),
+            format!("{guid}.bin"),
+        ),
+        (app(notepad, "TempState"), "a.tmp".into()),
+        (app(sticky, "LocalState"), "plum.sqlite".into()),
+        (app(sticky, "LocalState"), "plum.sqlite-wal".into()),
+        (app(sticky, "LocalState"), "plum.sqlite-shm".into()),
+        (
+            app(sticky, r"LocalState\Legacy"),
+            "ThresholdNotes.snt".into(),
+        ),
+        (app(sticky, "TempState"), "a.png".into()),
+        (
+            roaming.join(r"Microsoft\Sticky Notes"),
+            "StickyNotes.snt".into(),
+        ),
+        (
+            app("Microsoft.WindowsSoundRecorder_8wekyb3d8bbwe", "LocalState"),
+            "Recording.m4a".into(),
+        ),
+        (
+            app("Microsoft.WindowsSoundRecorder_8wekyb3d8bbwe", "TempState"),
+            "Recording.m4a".into(),
+        ),
+        (
+            app(
+                "Microsoft.ScreenSketch_8wekyb3d8bbwe",
+                r"TempState\Recordings",
+            ),
+            "a.mp4".into(),
+        ),
+        (
+            app("Microsoft.ScreenSketch_8wekyb3d8bbwe", r"TempState\Snips"),
+            "a.png".into(),
+        ),
+        (
+            app(
+                "MicrosoftWindows.Client.CBS_cw5n1h2txyewy",
+                r"TempState\ScreenClip",
+            ),
+            "a.png".into(),
+        ),
+        (
+            app("Microsoft.WindowsAlarms_8wekyb3d8bbwe", "LocalState"),
+            "Alarms.json".into(),
+        ),
+        (
+            app(
+                "microsoft.windowscommunicationsapps_8wekyb3d8bbwe",
+                "LocalState",
+            ),
+            "HxStore.hxd".into(),
+        ),
+        (local.join(r"Comms\UnistoreDB"), "store.vol".into()),
+        (
+            local.join(r"Microsoft\Office\UnsavedFiles"),
+            "Letter.asd".into(),
+        ),
+        (
+            roaming.join(r"Microsoft\Word"),
+            "AutoRecovery save of Letter.asd".into(),
+        ),
+        (
+            local.join(
+                r"Microsoft_Corporation\PowerShell_ISE.exe_StrongName_a\3.0.0.0\AutoSaveFiles",
+            ),
+            "Untitled1.ps1".into(),
+        ),
+    ] {
+        own.push(write(&folder, &name));
+    }
+    // It isn't that nothing is found there.
+    let web = write(&app(notepad, "AC"), "made");
+    let items: Vec<&Item> = definitions().items.iter().collect();
+    let options = Options::default();
+    let a = analyze(&items, &f.env, &MemoryRegistry::default(), &options);
+    assert_eq!(a.stopped, None);
+    let mut found = false;
+    let mut taken = Vec::new();
+    for (item, report) in items.iter().zip(&a.items) {
+        for t in &report.targets {
+            let path = match t {
+                Target::File { path, .. } | Target::Folder { path } => path,
+                _ => continue,
+            };
+            found |= *path == web;
+            if own.iter().any(|o| o.starts_with(path)) {
+                let path = path.strip_prefix(&f.root).unwrap_or(path);
+                taken.push(format!("{} takes {}", item.id, path.display()));
+            }
+        }
+    }
+    assert!(found, "nothing was looked at");
+    assert!(taken.is_empty(), "{taken:#?}");
+}
+
 /// Chromium keeps one set of session files for both. Firefox and those made from it write
 /// `sessionstore` in the profile when they close, and keep the copies for a crash in
 /// `sessionstore-backups`: an item that leaves those alone takes nothing a crash needs.

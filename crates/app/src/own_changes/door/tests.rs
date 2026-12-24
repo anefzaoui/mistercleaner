@@ -5,7 +5,13 @@ use mcl_changes::{BatchKind, Change, Outcome, PackageId, PackageKind, RegKey, Re
 
 use super::*;
 
-const ACTS: [Act; 3] = [Act::SwitchStartup, Act::FixRegistry, Act::RemoveApps];
+const ACTS: [Act; 5] = [
+    Act::SwitchStartup,
+    Act::FixRegistry,
+    Act::RemoveApps,
+    Act::Clean,
+    Act::DeleteCleans,
+];
 
 fn record(root: RegRoot, key: &str) -> Change {
     Change::SetValue {
@@ -60,9 +66,112 @@ fn an_act_whose_constant_is_off_is_closed_here() {
         [
             crate::abilities::SWITCH_STARTUP,
             crate::abilities::FIX_REGISTRY,
-            crate::abilities::REMOVE_APPS
+            crate::abilities::REMOVE_APPS,
+            crate::abilities::CLEAN,
+            crate::abilities::CLEAN && crate::cleaning::clean::DELETING_FOR_GOOD
         ]
     );
+}
+
+/// Run Cleaner and deleting for good are closed in this very build, whoever asks.
+#[test]
+fn cleaning_is_closed_here() {
+    for act in [Act::Clean, Act::DeleteCleans] {
+        let taken = Place::take(act, closed(act), &ONE, || {});
+        assert!(matches!(taken.err(), Some(Refused::Closed(_))), "{act:?}");
+    }
+}
+
+fn file(name: &str) -> Change {
+    Change::Clean {
+        path: format!(r"C:\Users\tester\Temp\{name}").into(),
+        root: r"C:\Users\tester\Temp".into(),
+    }
+}
+
+/// Cleaning makes its three kinds of changes, of the person's own registry only; deleting for good makes
+/// none.
+#[test]
+fn cleaning_has_a_short_list() {
+    let key = |root| RegKey::new(root, r"Software\Example");
+    let folder = |root: Option<&str>| Change::RemoveEmptyFolder {
+        path: r"C:\Users\tester\Temp\empty".into(),
+        root: root.map(Into::into),
+    };
+    let value = |root| Change::DeleteValue {
+        key: key(root),
+        name: "x".into(),
+    };
+    for (change, may) in [
+        (file("a.tmp"), true),
+        (folder(Some(r"C:\Users\tester\Temp")), true),
+        (folder(None), false),
+        (value(RegRoot::CurrentUser), true),
+        (value(RegRoot::LocalMachine), false),
+        (
+            Change::DeleteKey {
+                key: key(RegRoot::CurrentUser),
+            },
+            true,
+        ),
+        (
+            Change::DeleteKey {
+                key: key(RegRoot::LocalMachine),
+            },
+            false,
+        ),
+        (foreign(), false),
+        (record(RegRoot::CurrentUser, "Run"), false),
+    ] {
+        assert_eq!(Act::Clean.allows(&change), may, "{change:?}");
+        assert!(!Act::DeleteCleans.allows(&change), "{change:?}");
+        assert!(!may || !Act::SwitchStartup.allows(&change), "{change:?}");
+    }
+}
+
+/// A clean is made as one, and is no other act's; only a clean is deleted for good, and only by the act
+/// for it, which undoes nothing.
+#[test]
+fn only_a_clean_is_deleted_for_good() {
+    let dir = tempfile::tempdir().unwrap();
+    let system = FakeSystem::new();
+    let entry = |name: &str| Change::DeleteValue {
+        key: RegKey::new(RegRoot::CurrentUser, r"Software\Example"),
+        name: name.into(),
+    };
+    for name in ["mine", "theirs"] {
+        let key = RegKey::new(RegRoot::CurrentUser, r"Software\Example");
+        system.put_value(&key, name, RegValue::dword(1));
+    }
+    let (mut own, _) = tried(Act::Clean, dir.path(), system.clone());
+    let progress = RunProgress::new();
+    let preview = own.preview("x", vec![entry("mine")], Exclusions::default());
+    let preview = preview.unwrap();
+    let unmarked = own.run(&preview, &progress);
+    assert_eq!(unmarked.err(), Some(Failure::Refused(Refused::NotAllowed)));
+    let report = own.run(&preview.made_by(BatchKind::Clean), &progress);
+    let clean = report.unwrap().batch.unwrap();
+    // The same change, made by another page.
+    let other = own.engine.preview("x", vec![entry("theirs")]);
+    let other = other.made_by(BatchKind::Tweak);
+    let other = own.engine.run(&other, &mut |_: &SysError| false).unwrap();
+    let other = other.batch.unwrap();
+    assert_eq!(own.batches().map(|b| b.id).collect::<Vec<_>>(), [clean]);
+    let refused = Some(Failure::Refused(Refused::NotAllowed));
+    let deleted = own.delete_for_good(clean, &progress);
+    assert_eq!(deleted.err().map(|c| c.why), refused, "not by a clean");
+    drop(own);
+
+    let (mut own, _) = tried(Act::DeleteCleans, dir.path(), system.clone());
+    assert_eq!(own.batches().map(|b| b.id).collect::<Vec<_>>(), [clean]);
+    let deleted = own.delete_for_good(other, &progress);
+    assert_eq!(deleted.err().map(|c| c.why), refused, "no clean");
+    assert!(own.undo_counted(clean, &progress).undone.is_empty());
+    let deleted = own.delete_for_good(clean, &progress).unwrap();
+    assert_eq!(deleted.purged.len(), 1, "{deleted:?}");
+    let stands = |s: &mcl_changes::StepView| s.status == Status::Done;
+    let steps = &own.engine.batch(other).unwrap().steps;
+    assert!(steps.values().all(stands), "the other page's is kept");
 }
 
 /// Nobody gets in while it is closed, and the place stays free.
@@ -186,6 +295,22 @@ fn an_act_without_orders_is_stopped_and_waited_for() {
     place.at_work(&progress);
     assert!(!finish_one(&T, Duration::from_millis(1)));
     assert!(progress.is_stopping(), "asked to stop");
+    // Its next part is stopped before it begins.
+    let next = RunProgress::new();
+    place.at_work(&next);
+    assert!(next.is_stopping(), "one that began after the end");
     drop(place);
     assert!(finish_one(&T, Duration::ZERO));
+}
+
+/// Once Mister Cleaner ends, an order that was still waiting doesn't open the engine any more.
+#[test]
+fn nothing_is_begun_once_mister_cleaner_ends() {
+    static T: One = One::new();
+    drop(Place::take(Act::Clean, None, &T, || {}).unwrap());
+    assert!(finish_one(&T, Duration::ZERO), "nobody had it");
+    for act in [Act::Clean, Act::DeleteCleans, Act::SwitchStartup] {
+        let late = Place::take(act, None, &T, || {});
+        assert_eq!(late.err(), Some(Refused::Ending));
+    }
 }

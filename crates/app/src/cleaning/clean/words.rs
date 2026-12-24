@@ -170,6 +170,10 @@ pub fn why(w: Why) -> &'static str {
         Why::Recent => "too recent",
         Why::Rights => "needs administrator rights",
         Why::Unread => "not checked yet",
+        Why::Restart => "waiting for a restart",
+        Why::ToEmpty => "still to be emptied",
+        Why::Set => "belonging with one that stays",
+        Why::Untold => "not possible to check",
     }
 }
 
@@ -185,23 +189,36 @@ fn stayed(left: &[(Why, u64)]) -> Vec<(Why, u64)> {
     out
 }
 
-/// What stays, files and folders apart: [`Why::NotEmpty`] counts folders.
-fn staying(left: &[(Why, u64)]) -> String {
-    let of = |folder| {
+/// [`stayed`], of files and registry entries together.
+fn all_stayed(c: &Counts) -> Vec<(Why, u64)> {
+    let mut all = c.left.clone();
+    for (why, n) in &c.left_registry {
+        Why::add(&mut all, *why, *n);
+    }
+    stayed(&all)
+}
+
+/// What stays, files, folders and registry entries apart: [`Why::NotEmpty`] counts folders.
+fn staying(c: &Counts) -> String {
+    let left = stayed(&c.left);
+    let of = |folder| -> u64 {
         let some = left.iter().filter(|(w, _)| (*w == Why::NotEmpty) == folder);
         some.map(|(_, n)| n).sum()
     };
-    match (of(false), of(true)) {
-        (n, 0) => files(n),
-        (0, f) => counted(f, "folder", "folders"),
-        (n, f) => format!("{} and {}", files(n), counted(f, "folder", "folders")),
-    }
+    let registry: u64 = stayed(&c.left_registry).iter().map(|(_, n)| n).sum();
+    let kinds = [
+        (of(false), files(of(false))),
+        (of(true), counted(of(true), "folder", "folders")),
+        (registry, entries(registry)),
+    ];
+    let kinds = kinds.into_iter().filter(|(n, _)| *n > 0);
+    listing(kinds.map(|(_, said)| said).collect())
 }
 
 /// Nothing would be cleaned, and why: "Nothing to clean. 9 files stay: 6 too recent, 3
 /// read-only."
 pub fn nothing(c: &Counts) -> String {
-    let left = stayed(&c.left);
+    let left = all_stayed(c);
     let n: u64 = left.iter().map(|(_, n)| n).sum();
     if n == 0 {
         return "Nothing to clean.".into();
@@ -213,7 +230,7 @@ pub fn nothing(c: &Counts) -> String {
         .collect();
     format!(
         "Nothing to clean. {} {stay}: {}.",
-        staying(&left),
+        staying(c),
         reasons.join(", ")
     )
 }
@@ -226,15 +243,20 @@ pub const MORE: &str = "Not everything was looked at: there may be more for anot
 
 /// The question's lines about what stays, one for each reason, and how many reasons have no
 /// line (none, with `all`).
-pub fn stays(left: &[(Why, u64)], all: bool) -> (Vec<String>, usize) {
-    let left = stayed(left);
+pub fn stays(c: &Counts, all: bool) -> (Vec<String>, usize) {
+    let of = |left, registry| stayed(left).into_iter().map(move |(w, n)| (w, n, registry));
+    let mut left: Vec<_> = of(&c.left, false)
+        .chain(of(&c.left_registry, true))
+        .collect();
+    left.sort_by_key(|(_, n, _)| std::cmp::Reverse(*n));
     let most = if all { left.len() } else { REASONS };
-    let lines = left.iter().take(most).map(|(w, n)| line(*w, *n));
+    let lines = left.iter().take(most);
+    let lines = lines.map(|(w, n, registry)| line(*w, *n, *registry));
     (lines.collect(), left.len().saturating_sub(most))
 }
 
-/// One reason's line in the question.
-fn line(w: Why, n: u64) -> String {
+/// One reason's line, of so many files or registry entries.
+fn line(w: Why, n: u64, registry: bool) -> String {
     let one = n == 1;
     let (is, was, needs) = if one {
         ("is", "was", "needs")
@@ -262,8 +284,46 @@ fn line(w: Why, n: u64) -> String {
         Why::Recent => format!("{was} made or changed in the last 24 hours."),
         Why::Rights => format!("{needs} administrator rights. That isn't possible yet."),
         Why::Unread => format!("{is} from entries nobody has checked yet."),
+        Why::Restart => "may be needed when Windows restarts.".into(),
+        Why::ToEmpty => format!("{is} only to be emptied. That isn't possible yet."),
+        Why::Set => match one {
+            true => "belongs with a file that stays, so it stays too.".into(),
+            false => "belong with files that stay, so they stay too.".into(),
+        },
+        Why::Untold => match one {
+            true => "couldn't be checked just now, so it stays.".into(),
+            false => "couldn't be checked just now, so they stay.".into(),
+        },
     };
-    format!("{} {rest}", files(n))
+    let what = if registry { entries(n) } else { files(n) };
+    format!("{what} {rest}")
+}
+
+/// How many names the question has at once of what nobody can see in use.
+const NAMES: usize = 5;
+
+/// Of what goes, what nobody can see in use or not, by name, and how many names are left out: with `all`
+/// none. Nothing when there are none. Not all of them are programs: a shader cache has a name too.
+pub fn close_first(unseen: &[String], all: bool) -> Option<(String, usize)> {
+    let named = if all { unseen.len() } else { NAMES };
+    let named = &unseen[..named.min(unseen.len())];
+    let more = unseen.len() - named.len();
+    let say = match named {
+        [] => return None,
+        [one] => format!(
+            "Mister Cleaner can't see whether {one} is in use, so please close what uses it first."
+        ),
+        some => format!(
+            "Mister Cleaner can't see whether these are in use, so please close what uses them first: {}{}",
+            if more > 0 {
+                some.join(", ")
+            } else {
+                listing(some.to_vec())
+            },
+            if more > 0 { "" } else { "." }
+        ),
+    };
+    Some((say, more))
 }
 
 /// What stays because this version leaves databases whole; none when nothing does.
@@ -327,10 +387,19 @@ pub fn open(p: &OpenProgram) -> String {
         ("open", " Close it to clean them too.")
     };
     format!(
-        "{} is {how}: its files will be left{}.{close}",
+        "{} is {how}: its {} will be left{}.{close}",
         p.name,
+        its(p),
         size_of(p)
     )
+}
+
+/// What of a program stays, as it is called.
+fn its(p: &OpenProgram) -> &'static str {
+    match (p.files, p.registry) {
+        (0, 1..) => "registry entries",
+        _ => "files",
+    }
 }
 
 /// Next to a program's line when nothing goes: the other ticked items weren't left because of it.
@@ -351,14 +420,36 @@ pub fn was_open(p: &OpenProgram) -> String {
     } else {
         "was open"
     };
-    format!("{} {how}: its files were left{}.", p.name, size_of(p))
+    format!("{} {how}: its {} were left{}.", p.name, its(p), size_of(p))
+}
+
+/// A program that was started after the look, and what stayed for it.
+pub fn was_started(p: &OpenProgram) -> String {
+    let left = Held {
+        files: p.files,
+        registry: p.registry,
+        ..Held::default()
+    };
+    let were = if left.one() { "was" } else { "were" };
+    format!(
+        "{} was started meanwhile: {} {were} left.",
+        p.name,
+        all_of(left)
+    )
 }
 
 /// " (812 files, 340 MB)": what stays because of a program that runs.
 fn size_of(p: &OpenProgram) -> String {
-    match p.files {
-        0 => String::new(),
-        n => format!(" ({}, {})", files(n), size_text(p.bytes)),
+    match (p.files, p.registry) {
+        (0, 0) => String::new(),
+        (0, r) => format!(" ({})", entries(r)),
+        (n, 0) => format!(" ({}, {})", files(n), size_text(p.bytes)),
+        (n, r) => format!(
+            " ({}, {}, and {})",
+            files(n),
+            size_text(p.bytes),
+            entries(r)
+        ),
     }
 }
 
@@ -370,7 +461,7 @@ fn went(c: &Counts) -> String {
 }
 
 fn stayed_count(c: &Counts) -> u64 {
-    stayed(&c.left).iter().map(|(_, n)| n).sum()
+    all_stayed(c).iter().map(|(_, n)| n).sum()
 }
 
 /// The result's first line.
@@ -385,9 +476,9 @@ pub fn cleaned(c: &Cleaned) -> String {
         .items
         .iter()
         .filter_map(|i| i.open.as_ref())
-        .map(|p| p.files)
+        .map(|p| p.files + p.registry)
         .sum();
-    let stay = match stayed_count(&c.all) + running + c.skipped {
+    let stay = match stayed_count(&c.all) + running {
         0 => String::new(),
         n => format!(" {} stayed.", count_text(n)),
     };
@@ -511,6 +602,9 @@ pub fn cleaned_then(c: &Cleaned) -> Vec<String> {
             size_text(c.all.bytes)
         )),
     }
+    if c.still_told {
+        out.push(STILL_TOLD.into());
+    }
     if c.unknown.any() {
         let (them, are) = if c.unknown.one() {
             ("it", "it is")
@@ -530,17 +624,20 @@ pub fn cleaned_then(c: &Cleaned) -> Vec<String> {
             count_text(n)
         )),
     }
-    if c.skipped > 0 {
-        let (had, stay) = if c.skipped == 1 {
-            ("it had", "stays")
-        } else {
-            ("they had", "stay")
-        };
-        out.push(format!(
-            "{} {stay}, as {had} changed since the look.",
-            entries(c.skipped)
-        ));
+    for (why, n) in stayed(&c.all.left_registry) {
+        out.push(match (why, n) {
+            (Why::Changed, 1) => {
+                "1 registry entry stays, as it had changed since the look.".to_owned()
+            }
+            (Why::Changed, n) => {
+                format!("{} stay, as they had changed since the look.", entries(n))
+            }
+            // Told with its program.
+            (Why::InUse, _) => continue,
+            (why, n) => line(why, n, true),
+        });
     }
+    out.extend(c.started.iter().map(was_started));
     out.extend(OpenProgram::of(&c.items).iter().map(was_open));
     out.extend(databases(c.databases));
     if c.rest > 0 {
@@ -633,9 +730,16 @@ pub fn item(i: &ItemCleaned) -> String {
         } else {
             "open"
         };
-        let stayed = match p.files {
-            0 => "nothing cleaned".into(),
-            n => format!("{} stayed, {}", files(n), size_text(p.bytes)),
+        let stayed = match (p.files, p.registry) {
+            (0, 0) => "nothing cleaned".into(),
+            (0, r) => format!("{} stayed", entries(r)),
+            (n, 0) => format!("{} stayed, {}", files(n), size_text(p.bytes)),
+            (n, r) => format!(
+                "{} and {} stayed, {}",
+                files(n),
+                entries(r),
+                size_text(p.bytes)
+            ),
         };
         return format!("{} ({how}: {stayed})", i.label);
     }
@@ -643,10 +747,22 @@ pub fn item(i: &ItemCleaned) -> String {
         [] => String::new(),
         some => format!(" (not built yet: {})", some.join(", ")),
     };
-    let left = stayed(&i.counts.left);
+    let elsewhere = match i.shared {
+        0 => String::new(),
+        n => format!("{} counted with another item", files(n)),
+    };
+    let left = all_stayed(&i.counts);
     if left.is_empty() {
-        return format!("{}{not_yet}", i.label);
+        let elsewhere = match elsewhere.is_empty() {
+            true => elsewhere,
+            false => format!(" ({elsewhere})"),
+        };
+        return format!("{}{elsewhere}{not_yet}", i.label);
     }
+    let elsewhere = match elsewhere.is_empty() {
+        true => elsewhere,
+        false => format!("; {elsewhere}"),
+    };
     let n: u64 = left.iter().map(|(_, n)| n).sum();
     let mut reasons: Vec<String> = left
         .iter()
@@ -657,7 +773,7 @@ pub fn item(i: &ItemCleaned) -> String {
         reasons.push("others".into());
     }
     format!(
-        "{} ({} stayed: {}){not_yet}",
+        "{} ({} stayed: {}{elsewhere}){not_yet}",
         i.label,
         count_text(n),
         reasons.join(", ")
@@ -673,7 +789,7 @@ pub fn failed(f: &Failed) -> String {
 pub fn again(f: &Failed) -> bool {
     !matches!(
         f,
-        Failed::Raised | Failed::Damaged | Failed::NewerRecord | Failed::Restart
+        Failed::Raised | Failed::Damaged | Failed::NewerRecord | Failed::Restart | Failed::Ending
     )
 }
 
@@ -737,6 +853,7 @@ fn reason(f: &Failed) -> String {
             .into(),
         Failed::Busy => "Another Mister Cleaner is at work.".into(),
         Failed::OtherPage => "Another page of Mister Cleaner is at work.".into(),
+        Failed::Ending => "Mister Cleaner is closing.".into(),
         Failed::Raised => "Started as administrator, Mister Cleaner doesn't touch your own files. \
                            Start it normally to do that."
             .into(),
@@ -873,6 +990,7 @@ pub fn put_back(b: &PutBack) -> Vec<String> {
     out.extend(left.into_iter().map(|(why, n, registry)| {
         let what = if registry { entries(n) } else { files(n) };
         let why = match why {
+            Kept::Open => "a program of this clean is running",
             Kept::Newer if registry => "changed since",
             Kept::Newer => "a newer file is in its place",
             Kept::Later if registry => "a later clean took the same entry: undo that one first",
@@ -901,12 +1019,20 @@ pub fn put_back(b: &PutBack) -> Vec<String> {
         let what = empty_folders(*n);
         format!("{what} not made again: {}.", not_made_as(*why, its))
     }));
+    out.extend(b.open.iter().map(|p| match p.background {
+        false => format!("{} is open. Close it, then undo again.", p.name),
+        true => format!(
+            "{} is still running in the background. Undo again once it has ended.",
+            p.name
+        ),
+    }));
     out
 }
 
 /// Why emptied folders couldn't be made again. `its`: or "their".
 fn not_made_as(why: Kept, its: &str) -> String {
     match why {
+        Kept::Open => "a program of this clean is running".into(),
         Kept::Newer => format!("something else has {its} name now"),
         Kept::Later => format!("a later clean took {its} place: undo that one first"),
         Kept::Missing => format!("{its} place is gone"),
@@ -1030,6 +1156,16 @@ pub fn delete_question(h: Held, cleans: usize) -> (String, String) {
     )
 }
 
+/// The question before an undo of so many cleans, and its button. Asked only when a program has to be
+/// closed for it that nobody can see.
+pub fn undo_question(cleans: usize) -> (String, String) {
+    let what = match cleans {
+        0 | 1 => "this clean".into(),
+        c => format!("{} cleans", count_text(c as u64)),
+    };
+    (format!("Undo {what}?"), "Undo".into())
+}
+
 /// Which clean the question is about, and what a deletion takes of it: "Cleaned: 15 December, 09:10
 /// (88 files, 14 MB)."
 pub fn which(p: &Past) -> String {
@@ -1088,6 +1224,10 @@ pub fn fate(f: Fate) -> &'static str {
         Fate::Kept => "Kept",
         Fate::Deleted => "Deleted",
         Fate::Stuck => "Not deleted yet, can't be undone",
+        Fate::Lost => "Its kept copy is gone",
+        Fate::Half => "Partly gone, its backup is kept",
+        Fate::Unknown => "Not known whether it went",
+        Fate::NotBegun => "Stayed: the clean ended before it",
         Fate::Back => "Back where it was",
         Fate::Goes => "Goes",
         Fate::Stayed(w) => match w {
@@ -1104,6 +1244,10 @@ pub fn fate(f: Fate) -> &'static str {
             Why::Recent => "Stayed: made or changed in the last 24 hours",
             Why::Rights => "Stayed: needs administrator rights",
             Why::Unread => "Stayed: nobody has checked this entry yet",
+            Why::Restart => "Stayed: Windows may need it when it restarts",
+            Why::ToEmpty => "Stayed: emptying it isn't possible yet",
+            Why::Set => "Stayed: a file it belongs with stays",
+            Why::Untold => "Stayed: it couldn't be checked just now",
         },
     }
 }
@@ -1406,6 +1550,37 @@ mod tests {
         );
     }
 
+    /// What waits, for a restart, for a part that isn't built, or with its set, says so.
+    #[test]
+    fn what_waits_says_what_for() {
+        let lines = |n| stays(&[(Why::Restart, n), (Why::ToEmpty, n), (Why::Set, n)], true).0;
+        assert_eq!(
+            lines(1),
+            [
+                "1 file may be needed when Windows restarts.",
+                "1 file is only to be emptied. That isn't possible yet.",
+                "1 file belongs with a file that stays, so it stays too.",
+            ]
+        );
+        assert_eq!(
+            lines(3),
+            [
+                "3 files may be needed when Windows restarts.",
+                "3 files are only to be emptied. That isn't possible yet.",
+                "3 files belong with files that stay, so they stay too.",
+            ]
+        );
+        let c = Counts {
+            left: vec![(Why::Restart, 3), (Why::ToEmpty, 2), (Why::Set, 1)],
+            ..counts(0, 0, 0)
+        };
+        assert_eq!(
+            nothing(&c),
+            "Nothing to clean. 6 files stay: 3 waiting for a restart, 2 still to be emptied, 1 \
+             belonging with one that stays."
+        );
+    }
+
     /// The most frequent reasons have a line each, the others are counted; what went by itself
     /// didn't stay.
     #[test]
@@ -1520,9 +1695,9 @@ mod tests {
     #[test]
     fn going_to_the_end_is_not_having_cleaned() {
         let say = |c: &Cleaned| format!("{} {}", cleaned(c), cleaned_then(c).join(" "));
-        // All skipped, the registry without a reason.
+        // All skipped.
         let mut c = done(0, vec![(Why::Changed, 391)]);
-        c.skipped = 18;
+        c.all.left_registry = vec![(Why::Changed, 18)];
         assert_eq!(cleaned(&c), "Nothing was cleaned. 409 stayed.");
         assert_eq!(
             cleaned_then(&c),
@@ -1548,7 +1723,8 @@ mod tests {
         assert!(said.contains("1 registry key was left half done"), "{said}");
         // All four at once.
         let mut c = done(403, vec![(Why::InUse, 6)]);
-        (c.skipped, c.half, c.unknown) = (3, 2, held(1, 0, 0));
+        c.all.left_registry = vec![(Why::Changed, 3)];
+        (c.half, c.unknown) = (2, held(1, 0, 0));
         let said = say(&c);
         for part in [
             "Cleaned: 403 files, 2.1 GB, in 12.4 s. 9 stayed.",
@@ -1630,6 +1806,140 @@ mod tests {
             others_empty(2),
             "The 2 other ticked items have nothing to clean."
         );
+    }
+
+    /// The lines about files alone.
+    fn stays(left: &[(Why, u64)], all: bool) -> (Vec<String>, usize) {
+        let c = Counts {
+            left: left.to_vec(),
+            ..Counts::default()
+        };
+        super::stays(&c, all)
+    }
+
+    /// Registry entries that stay are told as such, each reason as it is, at the look and after it.
+    #[test]
+    fn registry_entries_say_why_they_stay() {
+        let c = Counts {
+            left: vec![(Why::Recent, 6)],
+            left_registry: vec![(Why::Rights, 18), (Why::Gone, 4), (Why::Refused, 1)],
+            ..Counts::default()
+        };
+        let (lines, more) = super::stays(&c, false);
+        assert_eq!(
+            lines,
+            [
+                "18 registry entries need administrator rights. That isn't possible yet.",
+                "6 files were made or changed in the last 24 hours.",
+                "1 registry entry is in places Mister Cleaner doesn't clean.",
+            ]
+        );
+        assert_eq!(more, 0);
+        assert_eq!(
+            nothing(&c),
+            "Nothing to clean. 6 files and 19 registry entries stay: 18 needs administrator \
+             rights, 6 too recent, 1 not a safe place."
+        );
+        let mut after = done(3, vec![(Why::Recent, 6)]);
+        after.all.left_registry = c.left_registry;
+        assert!(cleaned(&after).ends_with(" 25 stayed."));
+        let said = cleaned_then(&after);
+        assert!(
+            said.contains(&lines[0]) && said.contains(&lines[2]),
+            "{said:?}"
+        );
+        assert!(!said.concat().contains("changed since"), "{said:?}");
+    }
+
+    /// A program with registry entries is told with them, before the clean, after it and in its row.
+    #[test]
+    fn a_program_keeps_its_registry_entries_too() {
+        let mut p = OpenProgram::new("Sample Editor", false);
+        p.registry = 3;
+        assert_eq!(
+            open(&p),
+            "Sample Editor is open: its registry entries will be left (3 registry entries). Close \
+             it to clean them too."
+        );
+        (p.files, p.bytes) = (1, 4096);
+        assert_eq!(
+            was_open(&p),
+            "Sample Editor was open: its files were left (1 file, 4.0 KB, and 3 registry entries)."
+        );
+        assert_eq!(
+            was_started(&p),
+            "Sample Editor was started meanwhile: 1 file and 3 registry entries were left."
+        );
+        let i = ItemCleaned {
+            label: "Editor".into(),
+            open: Some(p),
+            ..ItemCleaned::default()
+        };
+        assert_eq!(
+            item(&i),
+            "Editor (open: 1 file and 3 registry entries stayed, 4.0 KB)"
+        );
+    }
+
+    /// What couldn't be told isn't said to be a place that isn't cleaned.
+    #[test]
+    fn what_could_not_be_checked_says_that() {
+        assert_eq!(
+            stays(&[(Why::Untold, 2)], true).0,
+            ["2 files couldn't be checked just now, so they stay."]
+        );
+        assert_ne!(why(Why::Untold), why(Why::Refused));
+        assert_ne!(
+            fate(Fate::Stayed(Why::Untold)),
+            fate(Fate::Stayed(Why::Refused))
+        );
+    }
+
+    #[test]
+    fn programs_nobody_can_see_are_asked_to_be_closed() {
+        assert_eq!(close_first(&[], false), None);
+        let all = [
+            "Evernote",
+            "Spotify",
+            "NVIDIA Shader Cache",
+            "D",
+            "E",
+            "F",
+            "G",
+        ];
+        let all = all.map(String::from);
+        let say = |n: usize, whole| close_first(&all[..n], whole).unwrap();
+        let one = "Mister Cleaner can't see whether Evernote is in use, so please close what uses it first.";
+        assert_eq!(say(1, false), (one.into(), 0));
+        let some = "Mister Cleaner can't see whether these are in use, so please close what uses them first: ";
+        let whole = |names: &str| (format!("{some}{names}"), 0);
+        assert_eq!(
+            say(3, false),
+            whole("Evernote, Spotify and NVIDIA Shader Cache.")
+        );
+        assert_eq!(
+            say(5, false),
+            whole("Evernote, Spotify, NVIDIA Shader Cache, D and E.")
+        );
+        // More than that wait behind a button.
+        let five = format!("{some}Evernote, Spotify, NVIDIA Shader Cache, D, E");
+        assert_eq!(say(7, false), (five, 2));
+        assert_eq!(
+            say(7, true),
+            whole("Evernote, Spotify, NVIDIA Shader Cache, D, E, F and G.")
+        );
+    }
+
+    /// "Delete them now" that couldn't delete all of it says it of the registry's data too, as any
+    /// deletion does.
+    #[test]
+    fn deleting_now_tells_what_the_record_still_holds() {
+        let mut c = done(403, vec![]);
+        (c.how, c.clean) = (How::DeleteNow, Some(9));
+        c.kept = held(203, 1_000 << 20, 0);
+        assert!(!cleaned_then(&c).contains(&STILL_TOLD.to_owned()));
+        c.still_told = true;
+        assert!(cleaned_then(&c).contains(&STILL_TOLD.to_owned()));
     }
 
     fn done(files: u64, left: Vec<(Why, u64)>) -> Cleaned {
@@ -1870,6 +2180,17 @@ mod tests {
             item(&i),
             "Temporary Files (11 stayed: 6 in use, 3 too recent, 1 in the cloud, others)"
         );
+        i.counts.left.truncate(2);
+        i.shared = 5;
+        assert_eq!(
+            item(&i),
+            "Temporary Files (9 stayed: 6 in use, 3 too recent; 5 files counted with another item)"
+        );
+        i.counts.left.clear();
+        assert_eq!(
+            item(&i),
+            "Temporary Files (5 files counted with another item)"
+        );
         let mut p = OpenProgram::new("Firefox", false);
         i.open = Some(p.clone());
         assert_eq!(item(&i), "Temporary Files (open: nothing cleaned)");
@@ -1899,12 +2220,14 @@ mod tests {
             W::Recent,
             W::Rights,
             W::Unread,
+            W::Untold,
         ]
         .map(|w| fate(Fate::Stayed(w)).to_string())
         .to_vec();
         let kept = [
             Kept::Newer,
             Kept::Later,
+            Kept::Open,
             Kept::Missing,
             Kept::Denied,
             Kept::Unsafe,
@@ -2001,6 +2324,7 @@ mod tests {
             Failed::Damaged,
             Failed::NewerRecord,
             Failed::Restart,
+            Failed::Ending,
         ] {
             assert!(!again(&f), "{f:?}");
             assert!(!list_unread(&f).contains("try again"), "{f:?}");
@@ -2024,6 +2348,7 @@ mod tests {
             Failed::InUse,
             Failed::Busy,
             Failed::OtherPage,
+            Failed::Ending,
             Failed::Raised,
             Failed::Folder("Documents".into()),
             Failed::Inside,

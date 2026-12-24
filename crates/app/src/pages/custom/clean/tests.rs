@@ -423,6 +423,47 @@ fn what_stayed_adds_up() {
     }
 }
 
+/// Before an undo of files whose program nobody can see, the person is asked to close it; nothing is put
+/// back before the yes, and without such programs nothing is asked.
+#[test]
+fn an_undo_asks_to_close_what_nobody_can_see() {
+    let mut h = Harness::at(State::UndoUnseen);
+    h.says("Undo this clean?");
+    h.says("Mister Cleaner can't see whether these are in use, so please close what");
+    h.says("Sample Chat");
+    let undone = |h: &Harness| h.orders().iter().any(|o| matches!(o, Order::Undo(_)));
+    assert!(!undone(&h), "asked before anything is put back");
+    let asked = h.st.clean.confirm.take().expect("a question");
+    let renewed = asked
+        .renewed(&h.st.clean.past)
+        .expect("the list is the same");
+    assert_eq!(renewed.doing, Doing::Undo(vec![5]));
+    h.st.clean.past[0].unseen.clear();
+    assert!(
+        renewed.renewed(&h.st.clean.past).is_none(),
+        "nothing to ask"
+    );
+    h.st.clean.act(Act::Undo(vec![5]));
+    assert!(undone(&h) && h.st.clean.confirm.is_none());
+}
+
+/// The question before a clean names them too, under what the person loses: five, the rest behind a button.
+#[test]
+fn the_question_names_the_programs_nobody_can_see() {
+    let mut h = Harness::at(State::Unseen);
+    // As it is broken into lines.
+    h.says("Mister Cleaner can't see whether these are in use, so please close");
+    h.says("Sample Mail, Sample Cloud");
+    assert!(!h.said().contains("Sample Shader Cache,"));
+    let said = h.said();
+    let at = |text: &str| said.find(text).unwrap_or_else(|| panic!("{text}"));
+    assert!(at("You lose") < at("can't see whether"), "{said}");
+    h.click("and 2 more");
+    h.says("Sample Chat.");
+    let h = Harness::at(State::Question);
+    assert!(!h.said().contains("can't see whether"));
+}
+
 /// What was deleted at once offers neither.
 #[test]
 fn what_was_deleted_offers_no_undo() {
@@ -1709,6 +1750,34 @@ fn the_result_counts_folders() {
     assert_eq!(rows.cell(temp, col), "4");
     assert!(matches!(rows.key(temp, col), SortKey::Num(n) if n == 4.0));
     assert!(rows.name(temp).contains("4 empty folders"));
+}
+
+/// A row of which nothing went shows why instead of four zeros, and a screen reader hears the same.
+#[test]
+fn a_row_of_which_nothing_went_is_read_without_counts() {
+    let h = Harness::at(State::Result);
+    let mut of = h.st.clean.last.clone().expect("a clean");
+    let shared = crate::cleaning::clean::ItemCleaned {
+        label: "Windows Explorer - Other".into(),
+        shared: 3,
+        ..Default::default()
+    };
+    of.items.push(shared);
+    let rows = ItemRows {
+        of: &of,
+        list: &h.st.custom,
+    };
+    let mut whole = 0;
+    for (n, i) in of.items.iter().enumerate() {
+        if rows.whole_row(n) {
+            whole += 1;
+            assert_eq!(rows.name(n), words::item(i));
+        } else {
+            assert!(rows.name(n).contains(" files, "), "{}", rows.name(n));
+        }
+    }
+    assert!(whole > 1, "the one that is open and the shared one");
+    assert!(rows.whole_row(of.items.len() - 1));
 }
 
 /// "Delete them now" that couldn't delete two files: they can only be deleted, and the line counts

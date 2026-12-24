@@ -8,7 +8,8 @@
 //! The rule from then on: the code that starts an act asks its constant too, when it runs, and not
 //! only the page that draws the button. An act can also be started by a key, a menu or a command.
 
-/// Custom Clean's Run Cleaner.
+/// Custom Clean's Run Cleaner. `own_changes/door.rs` asks it each time; a build for tests also cleans in
+/// a test machine.
 pub const CLEAN: bool = false;
 
 /// Not an act, but how far [`CLEAN`] may go: whether files that belong together (a browser's database
