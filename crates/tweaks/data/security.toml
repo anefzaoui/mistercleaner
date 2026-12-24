@@ -875,3 +875,42 @@ on = "not there"
 off = 0
 also-on = [1]
 policy = true
+
+[[tweak]]
+id = "defender-on"
+name = "No policy turns Defender off"
+does = "A policy that switches Windows' own antivirus off is taken away."
+loses = "Nothing. With another antivirus on the PC, Defender still steps back by itself."
+page = "security"
+group = "Protections"
+words = ["antivirus", "Windows Security"]
+kind = "protection"
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-microsoftdefenderantivirus#disableantispywaredefender" },
+    { from = 19041, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-microsoftdefenderantivirus#disableantispywaredefender", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/security-malware-windows-defender-disableantispyware", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender'
+name = "DisableAntiSpyware"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender'
+name = "DisableAntiVirus"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
