@@ -6,6 +6,9 @@
 //! type, in the system's own view, and through no link key. Windows' own two links are named by
 //! where they lead: `CurrentControlSet`, and the person's own classes.
 
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
+
 use mcl_changes::{ErrorKind, RegKey, RegRoot, RegValue, StartType, SysResult, System};
 use mcl_tweaks::{Ask, Edition, Fact, Facts, Tweak, Windows};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
@@ -38,6 +41,10 @@ pub fn facts(tweaks: &[Tweak]) -> Facts {
             Ask::Task(path) => match tasks.get_or_insert_with(Tasks::connect) {
                 Ok(tasks) => tasks.enabled(path),
                 Err(why) => Fact::Unread(why.clone()),
+            },
+            Ask::Contents(key) => match real(key, control, person.as_deref()) {
+                Some(key) => contents(&sys, &key),
+                None => Fact::Unread("whose account this is couldn't be read".to_owned()),
             },
         };
         facts.put(&ask, fact);
@@ -92,6 +99,17 @@ fn value(sys: &Win32System, key: &RegKey, name: &str) -> Fact {
             Ok(None) => Fact::NoKey,
             Err(e) => unread(&e),
         },
+        Err(e) => unread(&e),
+    }
+}
+
+fn contents(sys: &Win32System, key: &RegKey) -> Fact {
+    match sys.reg_key(key) {
+        Ok(Some(k)) => Fact::Holds {
+            values: k.values,
+            keys: k.subkeys,
+        },
+        Ok(None) => Fact::NoKey,
         Err(e) => unread(&e),
     }
 }
@@ -179,52 +197,125 @@ fn no_task(code: i32) -> Fact {
 }
 
 fn this_windows(sys: &Win32System) -> Windows {
-    let edition = super::reg_string(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "EditionID");
+    // In the system's own view: a 32-bit program's names another edition.
+    let key = hklm(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    let text = |name: &str| match sys.reg_value(&key, name) {
+        Ok(v) => v.map(|v| v.text()),
+        Err(e) => {
+            tracing::warn!("Debloat: {name} couldn't be read: {}", e.log_form());
+            None
+        }
+    };
     Windows {
-        build: super::build_number(),
-        edition: edition.as_deref().and_then(Edition::from_id),
-        managed: in_domain() || enrolled(sys),
+        build: text("CurrentBuildNumber")
+            .and_then(|b| b.trim().parse().ok())
+            .unwrap_or(0),
+        edition: text("EditionID").map(|e| Edition::from_id(&e)),
+        managed: either(enrolled(sys), in_domain),
     }
 }
 
-/// Whether the PC is in a domain, whose policies come from there.
-fn in_domain() -> bool {
-    use mcl_sysinfo::os::Wmi;
-    let rows = super::wmi::query(
-        r"ROOT\CIMV2",
-        "SELECT PartOfDomain FROM Win32_ComputerSystem",
-    );
-    match rows {
-        Ok(rows) => rows
-            .first()
-            .and_then(|r| r.get("PartOfDomain"))
-            .and_then(Wmi::bool)
-            .unwrap_or(false),
-        Err(e) => {
-            tracing::warn!("Debloat: whether this PC is in a domain couldn't be read: {e:?}");
-            false
-        }
+/// Yes when one says so, no when both do, else not known. The second is asked only when it counts.
+fn either(a: Option<bool>, b: impl FnOnce() -> Option<bool>) -> Option<bool> {
+    if a == Some(true) {
+        return a;
     }
+    match b() {
+        Some(false) => a,
+        b => b,
+    }
+}
+
+/// Whether the PC is in a domain, as far as that is known.
+enum Joined {
+    NotAsked,
+    Asking,
+    Known(bool),
+}
+
+static JOINED: Mutex<Joined> = Mutex::new(Joined::NotAsked);
+static ANSWERED: Condvar = Condvar::new();
+
+/// How long the page's other facts wait for that answer.
+const JOIN_LIMIT: Duration = Duration::from_secs(3);
+
+/// Whether the PC is in a domain, whose policies come from there. It changes only with a restart,
+/// so it is asked once; Windows' answer comes from a service, so it is asked on a thread of its own
+/// and waited for no longer than [`JOIN_LIMIT`]. None: not known, now.
+fn in_domain() -> Option<bool> {
+    let mut joined = JOINED.lock().unwrap_or_else(|e| e.into_inner());
+    if matches!(*joined, Joined::NotAsked) {
+        let asked = std::thread::Builder::new()
+            .name("tweaks-domain".to_owned())
+            .spawn(|| {
+                let answer = ask_domain();
+                *JOINED.lock().unwrap_or_else(|e| e.into_inner()) = match answer {
+                    Some(yes) => Joined::Known(yes),
+                    // The next visit asks again.
+                    None => Joined::NotAsked,
+                };
+                ANSWERED.notify_all();
+            });
+        if let Err(e) = asked {
+            tracing::warn!("Debloat: nobody could ask whether this PC is in a domain: {e}");
+            return None;
+        }
+        *joined = Joined::Asking;
+    }
+    let (joined, _) = ANSWERED
+        .wait_timeout_while(joined, JOIN_LIMIT, |j| matches!(j, Joined::Asking))
+        .unwrap_or_else(|e| e.into_inner());
+    match *joined {
+        Joined::Known(yes) => Some(yes),
+        Joined::NotAsked | Joined::Asking => None,
+    }
+}
+
+fn ask_domain() -> Option<bool> {
+    use windows_sys::Win32::NetworkManagement::NetManagement::{
+        NetApiBufferFree, NetGetJoinInformation, NetSetupDomainName, NetSetupUnknownStatus,
+    };
+    let mut name = std::ptr::null_mut();
+    let mut status = NetSetupUnknownStatus;
+    // SAFETY: a null server is this PC; both places outlive the call, which fills them.
+    let code = unsafe { NetGetJoinInformation(std::ptr::null(), &mut name, &mut status) };
+    if !name.is_null() {
+        // SAFETY: the buffer the call above allocated, freed once and not read.
+        unsafe { NetApiBufferFree(name.cast_const().cast()) };
+    }
+    if code != 0 || status == NetSetupUnknownStatus {
+        tracing::warn!("Debloat: whether this PC is in a domain couldn't be read: error {code}");
+        return None;
+    }
+    Some(status == NetSetupDomainName)
 }
 
 /// Whether an organisation manages the PC over the internet (MDM): an enrolment with a server's
-/// name, as Windows keeps them.
-fn enrolled(sys: &Win32System) -> bool {
+/// name, as Windows keeps them. None: it couldn't be read.
+fn enrolled(sys: &Win32System) -> Option<bool> {
     let top = hklm(r"SOFTWARE\Microsoft\Enrollments");
-    let ids = match subkeys(&top) {
-        Ok(ids) => ids,
-        Err(e) if e.kind == ErrorKind::NotFound => return false,
-        Err(e) => {
-            tracing::warn!("Debloat: the enrolments couldn't be read: {}", e.log_form());
-            return false;
+    let read = || -> SysResult<bool> {
+        let ids = match subkeys(&top) {
+            Ok(ids) => ids,
+            Err(e) if e.kind == ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        for id in ids {
+            let key = top.child(&id);
+            let text = |name: &str| sys.reg_value(&key, name).map(|v| v.map(|v| v.text()));
+            if text("ProviderID")?.is_some_and(|p| p == "MS DM Server")
+                && text("DiscoveryServiceFullURL")?.is_some_and(|u| !u.is_empty())
+            {
+                return Ok(true);
+            }
         }
+        Ok(false)
     };
-    ids.iter().any(|id| {
-        let key = top.child(id);
-        let text = |name: &str| sys.reg_value(&key, name).ok().flatten().map(|v| v.text());
-        text("ProviderID").is_some_and(|p| p == "MS DM Server")
-            && text("DiscoveryServiceFullURL").is_some_and(|u| !u.is_empty())
-    })
+    read()
+        .inspect_err(|e| {
+            tracing::warn!("Debloat: the enrolments couldn't be read: {}", e.log_form());
+        })
+        .ok()
 }
 
 #[cfg(test)]
@@ -282,6 +373,22 @@ mod tests {
         assert_eq!(no_task(0x8007_0002_u32 as i32), Fact::Missing);
         assert_eq!(no_task(0x8007_0003_u32 as i32), Fact::Missing);
         assert!(matches!(no_task(0x8007_0005_u32 as i32), Fact::Unread(_)));
+    }
+
+    /// "Not managed" is said only when both answers say so.
+    #[test]
+    fn what_isnt_known_is_no_no() {
+        let (yes, no) = (Some(true), Some(false));
+        for (a, b, both) in [
+            (yes, None, yes),
+            (no, yes, yes),
+            (None, yes, yes),
+            (no, no, no),
+            (None, no, None),
+            (no, None, None),
+        ] {
+            assert_eq!(either(a, || b), both, "{a:?} {b:?}");
+        }
     }
 
     /// In a test machine only: what the shipped tweaks' settings are there, to compare with

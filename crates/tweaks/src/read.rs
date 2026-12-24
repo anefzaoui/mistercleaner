@@ -243,11 +243,41 @@ pub fn read(files: &[(&str, &str)]) -> Result<Catalog, Vec<Problem>> {
             tweaks.push(tweak);
         }
     }
+    problems.extend(lost_with_a_key(&tweaks, &ids));
     if problems.is_empty() {
         Ok(Catalog { tweaks })
     } else {
         Err(problems)
     }
+}
+
+/// A key that goes when a tweak is switched off holds nothing any step sets but its own value.
+fn lost_with_a_key(tweaks: &[Tweak], areas: &HashMap<String, String>) -> Vec<Problem> {
+    let values = || {
+        tweaks.iter().flat_map(|t| {
+            t.steps.iter().filter_map(move |s| match &s.what {
+                What::Value { place, off, .. } => Some((t, place, off)),
+                _ => None,
+            })
+        })
+    };
+    let mut out = Vec::new();
+    for (owner, whole, _) in values().filter(|(_, _, off)| **off == Set::NoKey) {
+        for (t, place, _) in values() {
+            let same = place.key == whole.key && place.name.eq_ignore_ascii_case(&whole.name);
+            if place.key.is_within(&whole.key) && !same {
+                out.push(Problem {
+                    area: areas.get(&t.id).cloned().unwrap_or_default(),
+                    id: t.id.clone(),
+                    what: format!(
+                        "{place} is in a key that {} takes away when it is switched off",
+                        owner.id
+                    ),
+                });
+            }
+        }
+    }
+    out
 }
 
 /// What a step changes, in one spelling.
@@ -263,6 +293,11 @@ fn tweak(raw: RawTweak, wrong: &mut Vec<String>) -> Tweak {
     check_id(&raw.id, wrong);
     check_words(&raw, wrong);
     match PAGES.iter().find(|p| p.id == raw.page) {
+        // The page of Windows' own parts (features, capabilities) lists them itself.
+        None if raw.page == "components" => wrong.push(
+            "the page \"components\" shows Windows' own parts and holds no tweak: pick another"
+                .to_owned(),
+        ),
         None => wrong.push(format!("there is no page {:?}", raw.page)),
         Some(p) if !p.groups.contains(&raw.group.as_str()) => wrong.push(format!(
             "the page {:?} has no group {:?}; it has {:?}",
@@ -295,8 +330,14 @@ fn tweak(raw: RawTweak, wrong: &mut Vec<String>) -> Tweak {
         })
         .collect::<Vec<_>>();
     for p in &decided_by {
-        if !is_policy(&p.key) {
+        if !is_policy(&p.key) && !is_mdm(&p.key) {
             wrong.push(format!("decided-by {p} isn't under a policy key"));
+        }
+        let own = |s: &Step| matches!(&s.what, What::Value { place, .. } if place.key == p.key && place.name.eq_ignore_ascii_case(&p.name));
+        if steps.iter().any(own) {
+            wrong.push(format!(
+                "decided-by {p} is what the tweak sets itself: it would always say a policy decides"
+            ));
         }
     }
     let kind = match raw.kind {
@@ -553,6 +594,14 @@ pub(crate) fn is_policy(key: &RegKey) -> bool {
         || path.starts_with("software\\microsoft\\windows\\currentversion\\policies\\")
 }
 
+/// Whether a key is in Windows' copy of what an organisation set over the internet (MDM). Only
+/// read: a change there is overwritten, and changes nothing else.
+fn is_mdm(key: &RegKey) -> bool {
+    key.root == RegRoot::LocalMachine
+        && format!("{}\\", key.path.to_ascii_lowercase())
+            .starts_with("software\\microsoft\\policymanager\\")
+}
+
 /// Whether a change to this key takes an administrator's rights.
 pub(crate) fn takes_admin(key: &RegKey) -> bool {
     key.root != RegRoot::CurrentUser || is_policy(key)
@@ -654,6 +703,11 @@ fn value_step(raw: RawValue, wrong: &mut Vec<String>) -> Step {
     if off == Set::NoKey && !own_class {
         wrong.push(format!(
             "{place}: {KEY_NOT_THERE:?} is only for a class under HKCU\\Software\\Classes"
+        ));
+    }
+    if is_mdm(&place.key) {
+        wrong.push(format!(
+            "{place}: PolicyManager is only read (decided-by), never set"
         ));
     }
     let policy = is_policy(&place.key);
@@ -787,6 +841,11 @@ fn check_whole(t: &Tweak, wrong: &mut Vec<String>) {
         wrong.push("what needs a warning isn't safe".to_owned());
     }
     if t.kind == Kind::Protection {
+        for step in &t.steps {
+            if let Err(why) = guarded::turns_on(&step.what) {
+                wrong.push(format!("the protection {} {why}", owned(&step.what)));
+            }
+        }
         return;
     }
     for step in &t.steps {

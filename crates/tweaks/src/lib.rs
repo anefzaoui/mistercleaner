@@ -30,19 +30,9 @@ const fn p(id: &'static str, groups: &'static [&'static str]) -> Page {
     Page { id, groups }
 }
 
-/// The pages and groups agreed on #143 (docs/debloat.md). Apps isn't one: it holds no tweak.
+/// The pages and groups agreed on #143 (docs/debloat.md). Apps and Windows
+/// Components aren't here: they list what is on the PC, and hold no tweak.
 pub const PAGES: &[Page] = &[
-    p(
-        "components",
-        &[
-            "Optional features",
-            "Features on demand",
-            "Old components",
-            "Printing and scanning",
-            "Server tools",
-            "Virtual machines and Linux",
-        ],
-    ),
     p(
         "privacy",
         &[
