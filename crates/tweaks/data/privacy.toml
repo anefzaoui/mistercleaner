@@ -415,3 +415,31 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "app-backup-scan"
+name = "Turn off the scan of backed up programs"
+does = "Windows no longer checks the programs in its backup for compatibility problems."
+loses = "A program restored on another PC may turn out not to work there without a warning."
+page = "privacy"
+group = "Diagnostic data"
+words = ["MareBackup", "compatibility"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 26100, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-appdeviceinventory#turnoffwin32appbackup" },
+    { from = 26100, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-appdeviceinventory#turnoffwin32appbackup", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "DisableWin32AppBackup"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
