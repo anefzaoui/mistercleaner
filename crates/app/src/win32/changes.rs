@@ -3636,6 +3636,9 @@ impl System for Win32System {
                 return Err(e);
             }
         };
+        // Both files are open: a big one takes a while, and needs no folder kept from anyone.
+        drop(folder);
+        kept::let_go_of_all();
         let attributes = info.dwFileAttributes & COPIED_ATTRIBUTES;
         let written = copy_content(&source, &copy).and_then(|_| {
             set_basic(
@@ -3655,7 +3658,6 @@ impl System for Win32System {
         if let Err(e) = written {
             let _ = mark_deleted(&copy);
             drop(copy);
-            drop(folder);
             made.undo();
             return Err(e);
         }
@@ -3692,18 +3694,20 @@ impl System for Win32System {
         let (from, to) = (Parts::of(from)?, Parts::of(to)?);
         let copy = reach_file(&from, &READING_DATA)?;
         plain_file(&copy)?;
-        let kept = by_handle(&copy)?;
+        let saved = by_handle(&copy)?;
         let h = reach_file(&to, &WRITING_ALONE)?;
         let now = verify(&h, &to, expected, true)?;
         plain_file(&h)?;
         if empty && path_info_of(&now).size != 0 {
             return Err(changed("written since it was emptied"));
         }
+        // As in copy_file: no folder is kept from anyone while a big one is written.
+        kept::let_go_of_all();
         copy_content(&copy, &h)?;
         set_basic(
             &h,
             Basic {
-                written: time(kept.ftLastWriteTime),
+                written: time(saved.ftLastWriteTime),
                 ..Basic::default()
             },
         )

@@ -91,6 +91,13 @@ impl Exposed {
     }
 }
 
+/// Tests: this thread's mode set to `mode`, and the one it had; none where Windows has no modes.
+#[cfg(test)]
+pub(super) fn swap_mode(mode: i8) -> Option<i8> {
+    // SAFETY: sets a mode of this thread only; a negative answer is an error, nothing set.
+    set_mode().map(|f| unsafe { f(mode) }).filter(|m| *m >= 0)
+}
+
 impl Drop for Exposed {
     fn drop(&mut self) {
         if let (Some(before), Some(f)) = (self.0, set_mode()) {

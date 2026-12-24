@@ -628,8 +628,8 @@ them, stay open (`crates/app/src/win32/changes/kept.rs`, `System::keep_folders`)
 again for each question. They are open to be listed and not shared for deletion, so nobody can rename,
 delete or swap one meanwhile; each is asked by its handle, every time a file is reached through it,
 whether it has been made a link; and nothing is remembered of a file. A folder that can't be opened that way is
-walked as before. All are closed when the chunk ends or stops, and before a folder itself is moved or
-deleted. A file to clean is opened with no sharing at all, for deletion, reading and writing (neither is
+walked as before. All are closed when the chunk ends or stops, before a file's content is copied, and before
+a folder itself is moved or deleted. A file to clean is opened with no sharing at all, for deletion, reading and writing (neither is
 done; asking for it finds a running program and a loaded library too), in
 `crates/app/src/win32/changes/take.rs`; there too is what tells a file kept in the cloud: its marks, its
 folder's own list (opening some of them would fetch them) and Windows' word on synced folders, asked

@@ -68,7 +68,11 @@ fn group() -> Option<Rc<Group>> {
     GROUP.with(|g| g.borrow().upgrade())
 }
 
+/// Whether it is a folder and nothing else by now. Asked under [`Exposed`], else a folder of the
+/// cloud's looks like any other.
 fn plain_folder(h: &OwnedHandle) -> bool {
+    #[cfg(test)]
+    ASKED.with(|a| a.borrow_mut().extend(mode_now()));
     super::super::entry_kind(h).ok() == Some(Kind::Folder)
 }
 
@@ -151,6 +155,7 @@ pub(super) fn folder(parts: &Parts, n: usize) -> Option<SysResult<OwnedHandle>> 
 /// The identity of the folder at `parts`, when it is kept and still a plain folder.
 pub(super) fn id_of(parts: &Parts) -> Option<FileId> {
     let group = group()?;
+    let _exposed = Exposed::now();
     let chains = group.chains.borrow();
     let n = parts.names.len();
     let (h, id) = &chains.iter().find(|c| c.has(parts, n))?.folders[n];
@@ -189,6 +194,28 @@ pub(super) fn let_go(of: FileId) {
         let holds = |c: &Chain| c.folders.iter().any(|(_, id)| id.same(&of));
         group.chains.borrow_mut().retain(|c| !holds(c));
     }
+}
+
+/// Closes all of them: before what can take long (a big file copied), so that nobody waits for a
+/// folder meanwhile. The next question opens them again.
+pub(super) fn let_go_of_all() {
+    if let Some(group) = group() {
+        group.chains.borrow_mut().clear();
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: how this thread saw the cloud's folders each time one was asked ([`mode_now`]).
+    pub(super) static ASKED: RefCell<Vec<i8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Tests: how this thread sees the cloud's files and folders now.
+#[cfg(test)]
+fn mode_now() -> Option<i8> {
+    let now = super::take::swap_mode(2)?;
+    super::take::swap_mode(now);
+    Some(now)
 }
 
 /// Tests: how many handles this thread keeps now.
