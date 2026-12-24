@@ -10,41 +10,103 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    By, Extension, File, Icon, MOST_EXTENSIONS, MOST_MANIFEST, MOST_PROFILES, MOST_SETTINGS, Pc,
-    Profile, ProfileAt, Unread, below, json, text,
+    By, Dir, Extension, File, Icon, MOST_EXTENSIONS, MOST_MANIFEST, MOST_PROFILES, MOST_SETTINGS,
+    Pc, Profile, ProfileAt, Profiles, Unread, Why, below, json, text,
 };
 
-/// The profiles that `profiles.ini` in `data` names, then the other folders in `Profiles`; and
-/// whether there are more than are read.
-pub fn profiles(pc: &dyn Pc, data: &Path) -> (Vec<ProfileAt>, bool) {
+/// The profiles that `profiles.ini` in `data` names, then the other folders in `Profiles`.
+pub fn profiles(pc: &dyn Pc, data: &Path) -> Profiles {
+    let low = |p: &Path| p.to_string_lossy().to_lowercase();
     let mut out: Vec<ProfileAt> = Vec::new();
-    let mut add = |name: String, folder: PathBuf| {
-        let low = |p: &Path| p.to_string_lossy().to_lowercase();
-        if !out.iter().any(|p| low(&p.folder) == low(&folder)) {
-            out.push(ProfileAt { name, folder });
-        }
-    };
-    if let File::Whole(bytes) = pc.read(&data.join("profiles.ini"), MOST_MANIFEST) {
-        for (name, path, relative) in ini(&String::from_utf8_lossy(&bytes)) {
-            let folder = if relative {
-                below(data, &path)
-            } else {
-                Some(PathBuf::from(path))
-            };
-            if let Some(f) = folder {
-                add(name, f);
+    let mut unread = Vec::new();
+    // The whole folder may be on another drive, a link to it here: it is judged once, as the
+    // browser's own folder is.
+    let mut names = Default::default();
+    let mut all = None;
+    match pc.folder(&data.join("Profiles")) {
+        Dir::At(real) => {
+            match pc.folders(&real) {
+                Some(n) => names = n,
+                None => unread.push(Unread::new("", ALL, Why::Closed)),
             }
+            all = Some(real);
+        }
+        Dir::Nothing => {}
+        Dir::Closed => unread.push(Unread::new("", ALL, Why::Closed)),
+    }
+    for (name, path, relative) in list(pc, data, &mut unread) {
+        let folder = if relative {
+            let inside = path
+                .split_once(['/', '\\'])
+                .filter(|(first, _)| first.eq_ignore_ascii_case("Profiles"));
+            let folder = match (inside, &all) {
+                (Some((_, rest)), Some(all)) => below(all, rest),
+                _ => below(data, &path),
+            };
+            folder.map_or(Dir::Closed, Dir::At)
+        } else {
+            pc.folder(Path::new(&path))
+        };
+        match folder {
+            Dir::At(folder) => {
+                if !out.iter().any(|p| low(&p.folder) == low(&folder)) {
+                    out.push(ProfileAt { name, folder });
+                }
+            }
+            // Left from a profile that is gone.
+            Dir::Nothing => {}
+            Dir::Closed => unread.push(Unread::new(&name, "its folder", Why::Closed)),
         }
     }
-    let all = data.join("Profiles");
-    for f in pc.folders(&all).unwrap_or_default() {
-        // `x1y2z3.default-release`: what follows the first dot is the name.
-        let name = f.split_once('.').map_or(f.as_str(), |(_, n)| n).to_string();
-        add(name, all.join(&f));
+    // `x1y2z3.default-release`: what follows the first dot is the name.
+    let named = |f: &str| f.split_once('.').map_or(f, |(_, n)| n).to_string();
+    let whole = |f: &str| all.as_ref().map(|a| a.join(f)).unwrap_or_default();
+    let listed = |out: &[ProfileAt], f: &str| out.iter().any(|p| low(&p.folder) == low(&whole(f)));
+    for f in &names.folders {
+        if !listed(&out, f) {
+            out.push(ProfileAt {
+                name: named(f),
+                folder: whole(f),
+            });
+        }
+    }
+    // One that `profiles.ini` names too says so when its files are read.
+    for (which, why) in [(&names.links, Why::Link), (&names.closed, Why::Closed)] {
+        for f in which
+            .iter()
+            .filter(|f| !listed(&out, f))
+            .take(MOST_PROFILES)
+        {
+            unread.push(Unread::new(&named(f), "its folder", why));
+        }
     }
     let cut = out.len() > MOST_PROFILES;
     out.truncate(MOST_PROFILES);
-    (out, cut)
+    Profiles {
+        all: out,
+        unread,
+        cut,
+    }
+}
+
+const ALL: &str = "the Profiles folder";
+
+/// What `profiles.ini` in `data` names ([`ini`]).
+fn list(pc: &dyn Pc, data: &Path, unread: &mut Vec<Unread>) -> Vec<(String, String, bool)> {
+    let why = match pc.read(&data.join("profiles.ini"), MOST_MANIFEST) {
+        File::Nothing => return Vec::new(),
+        File::Whole(bytes) => {
+            let text = String::from_utf8_lossy(&bytes);
+            if text.lines().any(|l| l.trim_start().starts_with('[')) {
+                return ini(&text);
+            }
+            Why::NotUnderstood
+        }
+        File::TooLarge => Why::TooLarge,
+        File::Closed => Why::Closed,
+    };
+    unread.push(Unread::new("", "profiles.ini", why));
+    Vec::new()
 }
 
 /// The profiles of a `profiles.ini`: each one's name, its path, and whether that starts from the
@@ -92,11 +154,7 @@ pub fn read(pc: &dyn Pc, at: &ProfileAt, language: &str) -> Option<Profile> {
         Ok(None) => return None,
         Ok(Some(d)) => d.addons,
         Err(why) => {
-            out.unread.push(Unread {
-                profile: at.name.clone(),
-                file: FILE,
-                why,
-            });
+            out.unread.push(Unread::new(&at.name, FILE, why));
             return Some(out);
         }
     };
@@ -145,7 +203,8 @@ fn extension(at: &ProfileAt, language: &str, a: &Value) -> Option<Extension> {
         }
         (_, l) if l.starts_with("winreg-") => By::Program,
         _ if yes(a, "foreignInstall") => By::Program,
-        _ => By::Person,
+        (_, "app-profile") => By::Person,
+        _ => By::Unknown,
     };
     let (on, off) = on(a);
     let said = |key: &str| {
@@ -232,7 +291,6 @@ fn spoken<'a>(a: &'a Value, language: &str) -> Option<&'a Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Why;
     use crate::fake::FakePc;
 
     const DATA: &str = r"%roaming%\Mozilla\Firefox";
@@ -261,10 +319,12 @@ mod tests {
         let ini = b"[Install1]\r\nDefault=Profiles/a.default\r\n\r\n[Profile0]\r\nName=Home\r\nIsRelative=1\r\nPath=Profiles/a.default\r\n[Profile1]\r\nName=Far\r\nIsRelative=0\r\nPath=D:\\Fox\r\n[Profile2]\r\nName=Out\r\nIsRelative=1\r\nPath=../../x\r\n[General]\r\nPath=no\r\n";
         let pc = FakePc::new()
             .file(&format!(r"{DATA}\profiles.ini"), ini)
+            .file(r"D:\Fox\x", b"")
             .file(&format!(r"{DATA}\Profiles\A.default\x"), b"")
             .file(&format!(r"{DATA}\Profiles\q1.work.me\x"), b"");
-        let (found, cut) = profiles(&pc, Path::new(DATA));
+        let found = profiles(&pc, Path::new(DATA));
         let got: Vec<(&str, PathBuf)> = found
+            .all
             .iter()
             .map(|p| (p.name.as_str(), p.folder.clone()))
             .collect();
@@ -276,7 +336,56 @@ mod tests {
                 ("work.me", Path::new(DATA).join(r"Profiles\q1.work.me")),
             ]
         );
-        assert!(!cut);
+        assert!(!found.cut);
+        // Its path leads out of the browser's folder.
+        assert_eq!(
+            found.unread,
+            [Unread::new("Out", "its folder", Why::Closed)]
+        );
+    }
+
+    /// Each place that can't be looked at is named, and what can is still listed.
+    #[test]
+    fn a_profiles_place_that_tells_nothing_is_said() {
+        let list = format!(r"{DATA}\profiles.ini");
+        let all = format!(r"{DATA}\Profiles");
+        let base = || FakePc::new().file(&format!(r"{all}\a.main\x"), b"");
+        let said = |pc: FakePc| profiles(&pc, Path::new(DATA));
+        for (pc, why) in [
+            (base().closed(&list), Why::Closed),
+            (base().huge(&list), Why::TooLarge),
+            (base().file(&list, b"\0\0\0"), Why::NotUnderstood),
+        ] {
+            let got = said(pc);
+            assert_eq!(got.unread, [Unread::new("", "profiles.ini", why)]);
+            assert_eq!(got.all.len(), 1);
+        }
+        let shut = [Unread::new("", "the Profiles folder", Why::Closed)];
+        assert_eq!(said(base().shut(&all)).unread, shut);
+        assert_eq!(said(base().elsewhere(&all)).unread, shut);
+        let far = b"[Profile0]\nName=Far\nIsRelative=0\nPath=Z:\\Fox\n";
+        let got = said(base().file(&list, far).elsewhere(r"Z:\Fox"));
+        assert_eq!(got.unread, [Unread::new("Far", "its folder", Why::Closed)]);
+        let got = said(base().link(&format!(r"{all}\b.work"), r"D:\x"));
+        assert_eq!(got.unread, [Unread::new("work", "its folder", Why::Link)]);
+    }
+
+    /// The whole `Profiles` folder moved to another drive, a link in its place: read where it is.
+    #[test]
+    fn a_linked_profiles_folder_is_read() {
+        let one = br#"{"addons":[{"id":"f","type":"extension","active":true}]}"#;
+        let pc = FakePc::new()
+            .file(
+                &format!(r"{DATA}\profiles.ini"),
+                b"[Profile0]\nName=Home\nIsRelative=1\nPath=Profiles/a.main\n",
+            )
+            .file(r"D:\Fox\a.main\extensions.json", one)
+            .link(&format!(r"{DATA}\Profiles"), r"D:\Fox");
+        let found = profiles(&pc, Path::new(DATA));
+        assert_eq!((found.all.len(), found.unread.len()), (1, 0));
+        assert_eq!(found.all[0].name, "Home");
+        let got = read(&pc, &found.all[0], "en").unwrap();
+        assert_eq!((got.extensions.len(), got.unread.len()), (1, 0));
     }
 
     #[test]
@@ -317,6 +426,7 @@ mod tests {
                 r#""location":"app-profile","foreignInstall":true"#,
                 Some(By::Program),
             ),
+            (r#""active":true"#, Some(By::Unknown)),
             (r#""location":"winreg-app-global""#, Some(By::Program)),
             (r#""location":"app-global""#, Some(By::Program)),
             (
