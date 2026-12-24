@@ -248,7 +248,12 @@ Phase G, the rest of the suite, once the cleaner is stable (each section a modul
   - ✅ The project's rules say where the sections are today and that each is to become a module
 - 📋 The sidebar scrolls, before the second of Defrag and Recover ships ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
 - 📋 Defrag: analyze and defragment drives, retrim SSDs ([#59](https://github.com/anefzaoui/mistercleaner/issues/59))
-- 📋 Recover: find and restore deleted files, always to another drive ([#60](https://github.com/anefzaoui/mistercleaner/issues/60))
+- 🔄 Recover: find and restore deleted files, always to another drive ([#60](https://github.com/anefzaoui/mistercleaner/issues/60))
+  - 🔄 The search on NTFS, FAT32 and exFAT, the Recycle Bin's names and dates, a deep scan by content, and the state of each file; copying to another drive, switched off (`crates/recover`)
+  - 🔄 The page with its table and preview, hidden: only a build with the `recover` feature has it
+  - 📋 Opening a real drive, read only, tried on test machines first
+  - 📋 Choosing where to copy, the question before it and the result of each file
+  - 📋 Previews of more kinds of files; unpacking files Windows had compressed
 
 Across the app:
 - 📋 Translations: every visible text through one catalog ([#45](https://github.com/anefzaoui/mistercleaner/issues/45))
