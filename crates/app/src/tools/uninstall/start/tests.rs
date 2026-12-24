@@ -53,6 +53,25 @@ fn listed(pc: &FakePc) -> Program {
     all.remove(0)
 }
 
+/// Two keys that are one in lower case as Unicode has it, and two for Windows: each entry starts its
+/// own uninstaller, and has an id of its own.
+#[test]
+fn the_exact_key_decides_what_is_started() {
+    let (plain, kelvin) = ("Kit", "\u{212A}it");
+    assert_eq!(plain.to_lowercase(), kelvin.to_lowercase());
+    let own = r#""C:\Program Files\Example\un ins.exe" /one"#;
+    let other = r#""C:\Program Files\Example\un ins.exe" /two"#;
+    let pc = entry(pc(), Hive::Account, plain, own);
+    let pc = entry(pc, Hive::Account, kelvin, other);
+    let all = programs(&pc).programs;
+    assert_eq!(all.len(), 2);
+    assert_ne!(all[0].id, all[1].id);
+    for p in &all {
+        let command = start(p, here(None), &pc).unwrap().command();
+        assert_eq!(command, if p.at.1 == plain { own } else { other });
+    }
+}
+
 fn here(raised: Option<&dyn Fn(&Path) -> bool>) -> Here<'_> {
     Here {
         windows: Path::new(WINDOWS),

@@ -35,7 +35,8 @@ impl std::fmt::Display for Day {
 /// One installed program, as its entry tells it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Program {
-    /// The entry's own id: its hive and key. It stays with it from one reading to the next.
+    /// The entry's own id: its hive and key, letter for letter (two keys that only our lower case
+    /// makes one are two entries). It stays with it from one reading to the next.
     pub id: String,
     /// Where its entry is: whose registry, and the key's own name.
     pub at: (Hive, String),
@@ -173,7 +174,7 @@ fn program(hive: Hive, place: &str, key: &str, v: &Values) -> Option<Program> {
         None => return None,
     };
     Some(Program {
-        id: format!("{place}\n{}", key.to_lowercase()),
+        id: format!("{place}\n{key}"),
         at: (hive, key.to_string()),
         whose: None,
         publisher: v.shown("Publisher"),
