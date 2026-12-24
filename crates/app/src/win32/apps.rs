@@ -269,6 +269,7 @@ fn read(p: &WinPackage, windows: Option<&Path>, around: &Around) -> Result<Packa
             // Before Windows 10 1607 there is no such question.
             Err(_) => Signed::Unread,
         },
+        from_store: is_from_store(p.SignatureKind()),
         part,
         additions: Added::of(around.added.as_ref(), &family),
         linux: around.linux.of(&family),
@@ -276,6 +277,12 @@ fn read(p: &WinPackage, windows: Option<&Path>, around: &Around) -> Result<Packa
         folder,
         full_name,
     })
+}
+
+/// Whether Windows says that a package came from the Store: one a person or a company put there says
+/// something else, and one Windows doesn't say it of may be such a one.
+fn is_from_store(signed: Result<PackageSignatureKind>) -> bool {
+    matches!(signed, Ok(PackageSignatureKind::Store))
 }
 
 /// Whether `folder` is inside `windows` (Windows' own folder, canonical), both as the file system
@@ -292,6 +299,17 @@ fn place(folder: Option<&Path>, windows: Option<&Path>) -> Place {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_what_windows_says_so_of_is_from_the_store() {
+        use windows::ApplicationModel::PackageSignatureKind as Kind;
+        assert!(super::is_from_store(Ok(Kind::Store)));
+        for other in [Kind::None, Kind::Developer, Kind::Enterprise, Kind::System] {
+            assert!(!super::is_from_store(Ok(other)), "{other:?}");
+        }
+        let error = windows::core::Error::from_hresult(windows::core::HRESULT(-1));
+        assert!(!super::is_from_store(Err(error)));
+    }
+
     use super::*;
 
     /// The way to the package manager works on this Windows, without reading this PC's own list:
