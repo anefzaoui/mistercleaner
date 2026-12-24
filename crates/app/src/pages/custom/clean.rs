@@ -129,7 +129,7 @@ impl Clean {
         if let Some(state) = crate::cleaning::clean::demo::State::asked_for() {
             use crate::cleaning::clean::demo::{Demo, State};
             let deletes = DELETING_FOR_GOOD || State::deletes();
-            let mut clean = Clean::with(Box::new(Demo::new(state, deletes))).offering(deletes);
+            let mut clean = Clean::with(Box::new(Demo::new(state))).offering(deletes);
             clean.show_state(state);
             return clean;
         }
@@ -150,7 +150,7 @@ impl Clean {
             S::Selected | S::PastRegistry => self.past_table.list.sel.set(newest as usize),
             S::Files => self.act(Act::Files(newest, words::moment(self.past[0].at))),
             S::DeleteKept => self.act(Act::AskDelete(vec![newest])),
-            S::DeletePartly => {
+            S::DeletePartly | S::DeleteUnsure => {
                 if self.deletes {
                     self.delete(vec![newest]);
                 }
@@ -161,6 +161,7 @@ impl Clean {
             | S::CutMany
             | S::Failed
             | S::Unfinished
+            | S::UndoRefused
             | S::Unread => {
                 self.act(Act::Undo(vec![newest]));
             }
@@ -436,11 +437,21 @@ const LINE_H: f32 = 18.0;
 const SMALL_H: f32 = 24.0;
 const SMALL_ROW: f32 = SMALL_H + 14.0;
 
+/// The one of them that takes something away for ever: it stands apart, behind a line, in a colour of
+/// its own.
+pub(super) const DELETE: &str = "Delete for good now";
+const APART: f32 = 32.0;
+
 /// The buttons under line `n`, side by side; which was pressed. One without an [`Act`] is off.
 pub(super) fn under(ui: &Ui, p: Place, n: usize, all: &[(&str, Option<Act>)]) -> Option<Act> {
     let (mut x, y) = (p.x(PANEL_TEXT_X), p.y(LINE_Y + LINE_H * n as f32 + 4.0));
     let mut pressed = None;
     for (label, act) in all {
+        if *label == DELETE {
+            x += APART;
+            let line = Rect::from_min_size(pos2(x - APART / 2.0 - 4.0, y), vec2(1.0, SMALL_H));
+            fill_px(ui, line, theme::get().panel_border);
+        }
         let w = text::width(ui, label, UI).ceil() + 24.0;
         let place = Rect::from_min_size(pos2(x, y), vec2(w, SMALL_H));
         if small(ui, place, label, act.is_some()) {
@@ -463,6 +474,8 @@ fn small(ui: &Ui, r: Rect, label: &str, on: bool) -> bool {
     resp.widget_info(|| egui::WidgetInfo::labeled(Role::Button, on, label));
     let (bg, border, fg) = match (on, resp.hovered()) {
         (false, _) => (t.action_off_bg, t.action_off_bg, t.action_off_text),
+        (true, true) if label == DELETE => (t.button_hover_bg, t.delete, t.delete),
+        (true, false) if label == DELETE => (t.button_bg, t.delete, t.delete),
         (true, true) => (t.button_hover_bg, t.button_hover_border, t.text),
         (true, false) => (t.button_bg, t.button_border, t.text),
     };
@@ -492,8 +505,7 @@ fn at_work(ui: &mut Ui, p: Place, title: &str, g: &Progress) -> Option<Act> {
     });
     let n = say(ui, p, 0, title, true);
     if g.of > 0 {
-        let done = format!("{} of {}.", super::count_text(g.done), words::files(g.of));
-        say(ui, p, n, &done, false);
+        say(ui, p, n, &words::progress(g), false);
         let quarter = (fraction * 4.0).floor() as u32 * 25;
         let heard = Id::unique("clean-quarter");
         ui.interact(bar, heard, Sense::hover()).widget_info(|| {
