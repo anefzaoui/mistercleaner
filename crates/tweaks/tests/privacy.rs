@@ -113,3 +113,38 @@ fn what_breaks_other_things_stays_out() {
         );
     }
 }
+
+/// Edge's policies that Microsoft's pages say work with a personal Microsoft account too ("Applies
+/// to a profile that is signed in with a Microsoft account: Yes").
+const EDGE_FOR_EVERYONE: &[&str] = &["GenAILocalFoundationalModelSettings"];
+
+/// Most of Edge's policies pass over a profile that is signed in with a personal account, and most
+/// people have one: such a tweak says so before anybody relies on it. In every area's file.
+#[test]
+fn edge_says_when_a_personal_account_is_left_out() {
+    let mut found = 0;
+    for t in Catalog::shipped().unwrap().tweaks {
+        for step in &t.steps {
+            let What::Value { place, .. } = &step.what else {
+                continue;
+            };
+            let edge = place
+                .key
+                .path
+                .eq_ignore_ascii_case(r"SOFTWARE\Policies\Microsoft\Edge");
+            if !edge || EDGE_FOR_EVERYONE.contains(&place.name.as_str()) {
+                continue;
+            }
+            found += 1;
+            let said = format!("{} {}", t.does, t.warning.as_deref().unwrap_or_default());
+            assert!(
+                said.contains("personal Microsoft account"),
+                "{}: {} doesn't work with a personal Microsoft account (or name it in \
+                 EDGE_FOR_EVERYONE, if its page says it does)",
+                t.id,
+                place.name
+            );
+        }
+    }
+    assert!(found > 0);
+}
