@@ -457,7 +457,8 @@ fn call(name: &str, inside: &[(Token, usize)]) -> Call {
 }
 
 /// Whether `text` looks like words for people: two words or more, or one that starts with a
-/// capital ("Startup") or is beside a value ("{n} files"). Paths, keys, addresses and ids don't. A guess, for counting.
+/// capital ("Startup") or is beside a value ("{n} files"). Paths, keys, addresses and ids don't. A
+/// guess, for counting.
 fn for_people(text: &str) -> bool {
     let odd = [
         "\\", "::", "HKEY", "HKLM", "HKCU", "</", "=\"", "%", "://", "SELECT ",
