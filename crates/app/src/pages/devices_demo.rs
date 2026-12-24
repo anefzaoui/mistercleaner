@@ -2,7 +2,7 @@
 //! test, and for published screenshots (`MCL_FACTS_DEMO=devices`, debug and `dev` builds). What
 //! hangs on the PC a shot is taken on is nobody else's business.
 
-use mcl_sysinfo::devices::{Device, Devices, Printer, Screen, class};
+use mcl_sysinfo::devices::{Device, Devices, Mode, Printer, Screen, class};
 use mcl_sysinfo::edid::{Digital, Edid};
 use mcl_sysinfo::live::Gpu;
 use mcl_sysinfo::pci;
@@ -10,6 +10,7 @@ use mcl_sysinfo::pci;
 const GPU: &str = r"PCI\VEN_1234&DEV_1111&SUBSYS_00000000&REV_02\4&MADE&0&0008";
 const PANEL: &str = r"DISPLAY\XMP2701\5&MADE&0&UID256";
 const SIDE: &str = r"DISPLAY\XMP2402\5&MADE&0&UID257";
+const SATA: &str = r"PCI\VEN_1234&DEV_3333&SUBSYS_00000000&REV_01\3&MADE&0&B8";
 const XHCI: &str = r"PCI\VEN_1234&DEV_2222&SUBSYS_00000000&REV_01\3&MADE&0&A0";
 const HUB: &str = r"USB\ROOT_HUB30\4&MADE&0&0";
 const RECEIVER: &str = r"USB\VID_1234&PID_0001\6&MADE&0&2";
@@ -55,11 +56,13 @@ fn screen(monitor: &str, size: (u32, u32), hertz: u32, at: (i32, i32)) -> Screen
     Screen {
         monitor: Some(monitor.into()),
         adapter: "Example Graphics 700".into(),
-        width: size.0,
-        height: size.1,
-        hertz: Some(hertz),
-        bits: 32,
-        at,
+        mode: Some(Mode {
+            width: size.0,
+            height: size.1,
+            hertz: Some(hertz),
+            bits: 32,
+            at,
+        }),
         primary: at == (0, 0),
     }
 }
@@ -89,7 +92,7 @@ pub fn shown() -> Devices {
             class::CDROM,
             r"SCSI\CDROM&MADE_UP\1",
             "EXAMPLE DVD-RW 24X",
-            "",
+            SATA,
         ),
         device(
             class::CDROM,
@@ -165,6 +168,18 @@ pub fn shown() -> Devices {
             "USB Composite Device",
             HUB,
         ),
+        device(
+            class::PORTABLE,
+            r"USB\VID_1234&PID_0004\MADE-UP-0004",
+            "Sam's phone",
+            HUB,
+        ),
+        device(
+            "4d36e96a-e325-11ce-bfc1-08002be10318",
+            SATA,
+            "Example SATA Controller",
+            "",
+        ),
         scanner,
     ];
     let edid = |name: &str, serial: &str, size, native| Edid {
@@ -190,10 +205,11 @@ pub fn shown() -> Devices {
     };
     Devices {
         devices: Some(devices),
-        screens: vec![
+        cut: false,
+        screens: Some(vec![
             screen(PANEL, (2560, 1440), 144, (0, 0)),
             screen(SIDE, (1920, 1080), 60, (2560, 180)),
-        ],
+        ]),
         edids: [
             (
                 PANEL,
@@ -206,7 +222,7 @@ pub fn shown() -> Devices {
         ]
         .map(|(id, e)| (id.to_lowercase(), e))
         .into(),
-        printers: vec![
+        printers: Some(vec![
             Printer {
                 default: true,
                 ..printer("Example Laser", "192.0.2.40")
@@ -217,6 +233,6 @@ pub fn shown() -> Devices {
                 remote: true,
                 ..Printer::default()
             },
-        ],
+        ]),
     }
 }
