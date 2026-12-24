@@ -156,6 +156,16 @@ pub trait Message {
     fn close(&self);
 }
 
+/// Say `text` in a message `show` opens (its title and text), and wait until it is closed: for a
+/// launch that ends without a window and holds nothing (instance.rs).
+pub fn say<M: Message>(text: &str, show: impl Fn(&str, &str) -> Option<M>) {
+    if let Some(message) = show(TITLE, text) {
+        while message.is_open() {
+            std::thread::sleep(TICK);
+        }
+    }
+}
+
 /// Say why there is no window, in one message `show` opens (its title and text), and wait until
 /// it is closed; `log` is the log's file. Commands from second launches (`inbox`) are taken
 /// meanwhile: `/exit` closes the message (or keeps it from opening, when it came before), any
@@ -280,7 +290,11 @@ mod tests {
         let (tx, inbox) = Inbox::fake();
         let send = |cmds: &[mcl_ipc::Command]| {
             for cmd in cmds {
-                tx.send(mcl_ipc::Incoming { cmd: cmd.clone() }).unwrap();
+                tx.send(mcl_ipc::Incoming {
+                    cmd: cmd.clone(),
+                    from: None,
+                })
+                .unwrap();
             }
         };
         let shown = RefCell::new(Vec::new());
@@ -298,6 +312,25 @@ mod tests {
             })
         });
         (shown.into_inner(), closed.get(), forward.get())
+    }
+
+    /// A launch's own message is waited for until it is closed.
+    #[test]
+    fn a_launchs_message_is_waited_for() {
+        let (closed, forward) = (Cell::new(false), Cell::new(0));
+        let gone = Cell::new(false);
+        let at_close = || gone.set(true);
+        say("a text", |title, text| {
+            assert_eq!((title, text), (TITLE, "a text"));
+            Some(Fake {
+                looks: Cell::new(3),
+                at_close: &at_close,
+                closed: &closed,
+                forward: &forward,
+            })
+        });
+        assert!(gone.get());
+        say("nobody sees it", |_, _| None::<Fake>);
     }
 
     fn exit() -> mcl_ipc::Command {
@@ -434,7 +467,11 @@ mod tests {
             let shown = Cell::new(0);
             let send = || {
                 if shown.get() == 1 {
-                    tx.send(mcl_ipc::Incoming { cmd: late.clone() }).unwrap();
+                    tx.send(mcl_ipc::Incoming {
+                        cmd: late.clone(),
+                        from: None,
+                    })
+                    .unwrap();
                 }
             };
             tell(&graphics(), None, &inbox, |_, _| {

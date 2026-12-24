@@ -389,6 +389,15 @@ fn show_message(title: &str, text: &str) -> Option<win32::message::MessageBox> {
         .ok()
 }
 
+/// Say `text` in a message, for a launch that ends without a window (instance.rs), and wait until
+/// it is closed.
+fn say(text: &str) {
+    #[cfg(windows)]
+    nowindow::say(text, show_message);
+    #[cfg(not(windows))]
+    eprintln!("{text}");
+}
+
 /// The crash report this start offers, and whether one waits (the last section isn't reopened
 /// then). A copy that couldn't mark a report as offered leaves it to one that can.
 fn crash_report(

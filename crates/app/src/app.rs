@@ -93,6 +93,16 @@ impl App {
         self.prefs = prefs;
     }
 
+    /// Say `text` above the page: another version was started while this one is open.
+    pub fn say_other_version(&mut self, text: String) {
+        self.prefs.bar.put_first(crate::notice::Notice {
+            about: crate::notice::About::OtherVersion,
+            text,
+            hint: None,
+            act: None,
+        });
+    }
+
     /// Show section `s`, on its sub-page `page` when it has one of that id (`--section`, a second
     /// launch's `/show`).
     pub fn select(&mut self, s: Section, page: Option<&str>) {
