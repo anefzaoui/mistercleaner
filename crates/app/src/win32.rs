@@ -34,6 +34,8 @@ pub mod network;
 pub mod programs;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
+/// Drive Wiper's drives and a wipe's own folder (#28), in a file of its own too.
+pub mod wiper;
 
 use crate::prefs::PersonsFile;
 
