@@ -56,6 +56,8 @@ changelog says.
 - 🔄 Foundations from Mister Download Manager: crash watcher and reports, settings, translations, signed updates ([#5](https://github.com/anefzaoui/mistercleaner/issues/5))
   - ✅ Version source, data folder, single instance and /show, /exit ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
     - ✅ The second-launch test ends its `/exit` launch when the app has ended, as the app's own launch does, instead of waiting for an answer the app may have quit before sending ([#98](https://github.com/anefzaoui/mistercleaner/issues/98))
+    - ✅ Another version started while one is open is said in the open window, with both versions; an older open copy, which can't say it, is named by the one that was started ([#270](https://github.com/anefzaoui/mistercleaner/issues/270))
+    - 🔄 A start in another session of the same account says that Mister Cleaner is open there, instead of ending in silence; still to be seen with two real sessions ([#178](https://github.com/anefzaoui/mistercleaner/issues/178))
   - ✅ The log: rotated, on its own thread, every account's folder hidden ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
     - ✅ Its full-queue test no longer depends on when the log's thread starts; a second test pins each count of dropped lines to the gap they left ([#105](https://github.com/anefzaoui/mistercleaner/issues/105))
   - 🔄 Settings store: backups, damaged files set aside, migrations, written on its own thread; the other options come with their features, and translations next ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))

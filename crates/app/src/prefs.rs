@@ -493,7 +493,7 @@ impl Prefs {
     /// about without a click or a second copy. `unsaved`: a save that failed. `fresh`: "Start with
     /// new settings" clicked (it needs a file that is never saved over). `alone`: a copy without
     /// the lock. `rights`: a folder this copy may only read. `place`: a copy started as administrator
-    /// that can't have its folder.
+    /// that can't have its folder. `version`: another version was started meanwhile.
     pub fn demo(&mut self) {
         if !cfg!(any(debug_assertions, feature = "dev")) {
             return;
@@ -509,6 +509,20 @@ impl Prefs {
             }
             Ok("place") => {
                 *self = Prefs::without_a_place("the disk is full (os error 112)");
+            }
+            Ok("version") => {
+                let other = mcl_ipc::Program {
+                    version: "9.8.7".into(),
+                    bits: 64,
+                };
+                if let Some(text) = crate::instance::other_version(Some(&other)) {
+                    self.bar.put(Notice {
+                        about: About::OtherVersion,
+                        text,
+                        hint: None,
+                        act: None,
+                    });
+                }
             }
             _ => {}
         }

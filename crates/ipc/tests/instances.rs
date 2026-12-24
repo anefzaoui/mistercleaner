@@ -18,6 +18,8 @@ const ROLE: &str = "MCL_IPC_TEST_ROLE";
 const ARGS: &str = "MCL_IPC_TEST_ARGS";
 /// Set: a second launch has no time limit of its own, so only the app's end or its answer ends it.
 const NO_LIMIT: &str = "MCL_IPC_TEST_NO_LIMIT";
+/// The Windows session a started copy says it runs in; not set: it doesn't say.
+const SESSION: &str = "MCL_IPC_TEST_SESSION";
 
 /// The part a started copy plays; nothing in the test run itself.
 #[test]
@@ -27,6 +29,9 @@ fn child() {
     };
     // Its first words: a failure then tells a copy that never got going from one that stopped later.
     println!("@@STARTED:{role}");
+    if let Ok(session) = std::env::var(SESSION) {
+        assert!(mcl_ipc::set_session(session.parse().unwrap()));
+    }
     match role.as_str() {
         "first" => first(),
         "second" => second(),
@@ -60,6 +65,7 @@ fn child() {
                 Ok(()) => "ok",
                 Err(mcl_ipc::SendError::NotRunning(_)) => "not-running",
                 Err(mcl_ipc::SendError::Refused(_)) => "refused",
+                Err(mcl_ipc::SendError::OtherSession) => "other-session",
             };
             println!("@@SEND:{how} {}", started.elapsed().as_millis());
         }
@@ -140,6 +146,9 @@ fn second() {
         // the command before the launch gets its answer, so it may have quit already. No app
         // holds the lock then, and there is nothing left to ask.
         Err(_) if exit && !running() => println!("@@SENT:ended"),
+        Err(why) if why == mcl_ipc::SendError::OtherSession.to_string() => {
+            println!("@@SENT:other-session");
+        }
         Err(why) => panic!("not handed over: {why}"),
     }
 }
@@ -354,6 +363,33 @@ fn an_exit_whose_answer_never_comes_ends_with_the_app() {
     assert!(exit.ended_well(WAIT), "the launch ends");
     assert_eq!(first.said("GOT", WAIT), "exit=true");
     assert!(first.ended_well(WAIT), "the app ended by itself");
+}
+
+/// The same account signed in twice (#178), its two copies on one data folder: a launch in the
+/// other session is told so at once, and the app isn't given its command. `/exit` is taken from
+/// there too, and a launch in the app's own session is taken as ever. No launch has a time limit of
+/// its own: a machine that stands still changes nothing.
+#[test]
+fn a_launch_in_another_session_is_told_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let mut first = Copy::start(&me(), "first", &[(SESSION, "1")], Some(&data));
+    first.said("READY", WAIT);
+    let launch = |args: &str, session: &str| {
+        let env = [(ARGS, args), (SESSION, session), (NO_LIMIT, "1")];
+        let mut launch = Copy::start(&me(), "second", &env, Some(&data));
+        let said = launch.said("SENT", WAIT);
+        assert!(launch.ended_well(WAIT));
+        said
+    };
+    assert_eq!(launch("/show|registry", "2"), "other-session");
+    assert_eq!(launch("/show|custom", "1"), "taken");
+    // "taken", or "ended" when the first was quicker to end than to answer.
+    assert_ne!(launch("/exit", "2"), "other-session");
+    // Its first command is the one from its own session: the other never reached it.
+    assert_eq!(first.said("GOT", WAIT), "show=custom exit=false");
+    assert_eq!(first.said("GOT", WAIT), "show=- exit=true");
+    assert!(first.ended_well(WAIT));
 }
 
 /// Another data folder is another instance: its own lock, its own channel.

@@ -25,15 +25,24 @@ pub struct MessageBox {
     id: u32,
 }
 
-/// Open a message box with an error's icon and an OK button, in front of the other windows.
-pub fn open(title: &str, text: &str) -> io::Result<MessageBox> {
+/// The icon beside a message's text.
+#[derive(Clone, Copy, Debug)]
+pub enum Icon {
+    /// Something failed.
+    Error,
+    /// Nothing did: it only tells.
+    Information,
+}
+
+/// Open a message box with `icon` and an OK button, in front of the other windows.
+pub fn open(title: &str, text: &str, icon: Icon) -> io::Result<MessageBox> {
     let (title, text) = (title.to_owned(), text.to_owned());
     let (told, id) = std::sync::mpsc::channel();
     let thread = std::thread::Builder::new()
         .name("message box".into())
         .spawn(move || {
             let _ = told.send(super::thread_id());
-            if let Err(e) = show(&title, &text) {
+            if let Err(e) = show(&title, &text, icon) {
                 tracing::error!("the message can't be shown ({e})");
             }
         })?;
@@ -43,9 +52,13 @@ pub fn open(title: &str, text: &str) -> io::Result<MessageBox> {
 
 /// Show the box until it is closed.
 #[cfg(not(test))]
-fn show(title: &str, text: &str) -> io::Result<()> {
+fn show(title: &str, text: &str, icon: Icon) -> io::Result<()> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+        MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+    };
+    let icon = match icon {
+        Icon::Error => MB_ICONERROR,
+        Icon::Information => MB_ICONINFORMATION,
     };
     let (title, text) = (super::wide(title), super::wide(text));
     // SAFETY: both texts are NUL-terminated and outlive the call; the box has no owner.
@@ -54,7 +67,7 @@ fn show(title: &str, text: &str) -> io::Result<()> {
             std::ptr::null_mut(),
             text.as_ptr(),
             title.as_ptr(),
-            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+            MB_OK | icon | MB_SETFOREGROUND,
         )
     };
     if answer == 0 {
@@ -66,7 +79,7 @@ fn show(title: &str, text: &str) -> io::Result<()> {
 
 /// The tests' programs never open a box: the person at the computer would have to close it.
 #[cfg(test)]
-fn show(_title: &str, _text: &str) -> io::Result<()> {
+fn show(_title: &str, _text: &str, _icon: Icon) -> io::Result<()> {
     Err(io::Error::other("a test opens no message box"))
 }
 

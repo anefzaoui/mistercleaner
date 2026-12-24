@@ -64,6 +64,57 @@ pub struct Command {
 #[derive(Debug)]
 pub struct Incoming {
     pub cmd: Command,
+    /// The program that sent it; none from one older than this field (#270).
+    pub from: Option<Program>,
+}
+
+/// Which Mister Cleaner a program is, as two of them tell each other (#270): the one that is open
+/// takes the command of any other, so what a person started may not be what they see. Only told to
+/// the person: nothing is allowed or refused by it, not even one this program can't read (a later
+/// version may write it otherwise), which counts as another program with no version.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Program {
+    /// Its version as Cargo.toml has it.
+    pub version: String,
+    /// 64 or 32.
+    pub bits: u32,
+}
+
+impl Program {
+    /// This program.
+    pub fn this() -> Program {
+        Program {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            bits: usize::BITS,
+        }
+    }
+}
+
+/// A [`Program`] as another one wrote it: never an error, which would lose what is beside it.
+fn any_program<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Program>, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok((!value.is_null()).then(|| serde_json::from_value(value).unwrap_or_default()))
+}
+
+/// A session's number as another program wrote it; none when it isn't one.
+fn any_session<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<u32>, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(value.as_u64().and_then(|n| n.try_into().ok()))
+}
+
+static SESSION: OnceLock<u32> = OnceLock::new();
+
+/// The session given to [`set_session`].
+pub fn session() -> Option<u32> {
+    SESSION.get().copied()
+}
+
+/// The Windows session this program runs in: set once, by the app at its start. A command from
+/// another session is then answered `other-session` and not taken (#178), except `/exit`: the
+/// window would come up where the person who started it isn't looking. Unset (tests, tools, or
+/// Windows doesn't say): commands are taken from any. False when one was set already.
+pub fn set_session(id: u32) -> bool {
+    SESSION.set(id).is_ok()
 }
 
 /// What `ipc.json` holds: where the running app listens.
@@ -75,15 +126,21 @@ struct Endpoint {
     /// the app do it (`AllowSetForegroundWindow`) once the app took its command ([`Taken`]).
     #[serde(default)]
     pid: u32,
+    /// The app's version; none in the file of one older than this field.
+    #[serde(default, deserialize_with = "any_program")]
+    program: Option<Program>,
 }
 
 /// A command the running app took: who took it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Taken {
     /// The app's process id, as the `ipc.json` the command went by says (read with its port and
     /// token, in one read). Known only once an app with that file's token answered `ok`: a stale
     /// file names no app that answers.
     pub pid: Option<u32>,
+    /// Which program it is, from the same file. None: one older than [`Program`], which can't tell
+    /// the person that another version was started.
+    pub program: Option<Program>,
 }
 
 /// One request line: the token from ipc.json and the command's fields.
@@ -97,8 +154,31 @@ struct Envelope {
     /// 64; none: taken as it comes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<String>,
+    /// The program that sends it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "any_program"
+    )]
+    from: Option<Program>,
+    /// The Windows session it is sent from ([`set_session`]).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "any_session"
+    )]
+    session: Option<u32>,
     #[serde(flatten)]
     cmd: Command,
+}
+
+impl Envelope {
+    /// Whether it comes from another session than `ours`, and has to be taken there. `/exit` is
+    /// taken from anywhere: whoever may write in the data folder may close the app. Not known on
+    /// either side: no.
+    fn belongs_elsewhere(&self, ours: Option<u32>) -> bool {
+        !self.cmd.exit && self.session.is_some() && ours.is_some() && self.session != ours
+    }
 }
 
 /// A command for the running app, sent until it is known to have it (a second launch's): every
@@ -119,8 +199,8 @@ impl Handover {
 
     /// One attempt (see [`send`]).
     pub fn send(&self) -> Result<Taken, SendError> {
-        let (answer, pid) = exchange(&self.cmd, Some(&self.id), ANSWER_WAIT)?;
-        ack(Ok(answer)).map(|()| Taken { pid })
+        let (answer, by) = exchange(&self.cmd, Some(&self.id), ANSWER_WAIT)?;
+        ack(Ok(answer)).map(|()| by)
     }
 
     /// Attempts until the app has it or `wait` passes: an app that is starting opens its
@@ -137,6 +217,8 @@ impl Handover {
         loop {
             match self.send() {
                 Ok(taken) => return Ok(taken),
+                // It won't answer otherwise a moment later.
+                Err(e @ SendError::OtherSession) => return Err(e.to_string()),
                 Err(e) if start.elapsed() >= wait || !running() => return Err(e.to_string()),
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
             }
@@ -777,6 +859,9 @@ pub enum SendError {
     /// An app answered but didn't take it (`too-large`, `busy`, `gone` while it quits, …), or
     /// stopped answering: starting another can't help.
     Refused(String),
+    /// The app runs in another Windows session and didn't take it
+    /// ([`set_session`]): asking again can't help.
+    OtherSession,
 }
 
 impl std::fmt::Display for SendError {
@@ -784,6 +869,7 @@ impl std::fmt::Display for SendError {
         match self {
             SendError::NotRunning(e) => write!(f, "not running: {e}"),
             SendError::Refused(e) => write!(f, "refused: {e}"),
+            SendError::OtherSession => write!(f, "it runs in another Windows session"),
         }
     }
 }
@@ -795,34 +881,33 @@ pub fn send(cmd: &Command) -> Result<(), SendError> {
     Handover::new(cmd.clone()).send().map(|_| ())
 }
 
+/// The answer to a command from another session.
+const OTHER_SESSION: &str = "other-session";
+
 /// A command's answer: `ok`, or why it wasn't taken.
 fn ack(answer: Result<String, SendError>) -> Result<(), SendError> {
     let ack = answer?;
-    if ack.trim() == "ok" {
-        Ok(())
-    } else {
-        Err(SendError::Refused(if ack.is_empty() {
-            "no answer".into()
-        } else {
-            ack
-        }))
+    match ack.trim() {
+        "ok" => Ok(()),
+        OTHER_SESSION => Err(SendError::OtherSession),
+        "" => Err(SendError::Refused("no answer".into())),
+        _ => Err(SendError::Refused(ack)),
     }
 }
 
 /// One request line out, one answer line back (read for up to `wait`), to the app ipc.json names;
-/// with the process id the same file gives.
-fn exchange(
-    cmd: &Command,
-    id: Option<&str>,
-    wait: Duration,
-) -> Result<(String, Option<u32>), SendError> {
+/// with who that is, as the same file says.
+fn exchange(cmd: &Command, id: Option<&str>, wait: Duration) -> Result<(String, Taken), SendError> {
     let not_running = |e: String| SendError::NotRunning(e);
     let path = endpoint_path().ok_or_else(|| not_running("no data folder".into()))?;
     let ep: Endpoint =
         serde_json::from_slice(&std::fs::read(&path).map_err(|e| not_running(e.to_string()))?)
             .map_err(|e| not_running(e.to_string()))?;
-    let pid = (ep.pid != 0).then_some(ep.pid);
-    Ok((exchange_at(ep.port, ep.token, cmd, id, wait)?, pid))
+    let by = Taken {
+        pid: (ep.pid != 0).then_some(ep.pid),
+        program: ep.program,
+    };
+    Ok((exchange_at(ep.port, ep.token, cmd, id, wait)?, by))
 }
 
 /// [`exchange`] with the app listening on `port`.
@@ -842,6 +927,8 @@ fn exchange_at(
     let line = serde_json::to_string(&Envelope {
         token,
         id: id.map(str::to_owned),
+        from: Some(Program::this()),
+        session: session(),
         cmd: cmd.clone(),
     })
     .map_err(|e| SendError::Refused(e.to_string()))?;
@@ -870,6 +957,7 @@ pub fn serve(
             port,
             token: token.clone(),
             pid: std::process::id(),
+            program: Some(Program::this()),
         })
         .map_err(std::io::Error::other)?;
         private_write(&path, &json)?;
@@ -1014,6 +1102,7 @@ fn handle(
             return;
         }
     };
+    let elsewhere = env.belongs_elsewhere(session());
     let id = env.id.filter(|id| valid_id(id));
     // Taken or not, under the lock: two attempts of one hand-over arriving together (the first
     // slow to answer) give it to the app once.
@@ -1023,7 +1112,16 @@ fn handle(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if id.as_deref().is_some_and(|id| delivered.has(id)) {
             Given::Before
-        } else if delivered.closed || tx.send(Incoming { cmd: env.cmd }).is_err() {
+        } else if elsewhere && !delivered.closed {
+            Given::Elsewhere
+        } else if delivered.closed
+            || tx
+                .send(Incoming {
+                    cmd: env.cmd,
+                    from: env.from,
+                })
+                .is_err()
+        {
             // The app is quitting (its channel closed, or its receiver gone): the command would be
             // lost.
             Given::Gone
@@ -1035,12 +1133,12 @@ fn handle(
         }
     };
     // Answered first, then the app woken: the answer doesn't wait on the window.
-    let answer: &[u8] = if given == Given::Gone {
-        b"gone\n"
-    } else {
-        b"ok\n"
+    let answer = match given {
+        Given::Now | Given::Before => "ok",
+        Given::Gone => "gone",
+        Given::Elsewhere => OTHER_SESSION,
     };
-    let _ = (&*conn).write_all(answer);
+    let _ = (&*conn).write_all(format!("{answer}\n").as_bytes());
     if given == Given::Now {
         wake();
     }
@@ -1055,6 +1153,8 @@ enum Given {
     Before,
     /// The app is quitting.
     Gone,
+    /// It came from another session: not given.
+    Elsewhere,
 }
 
 /// Close after an answer given before the request was read to its end: no more writing, then

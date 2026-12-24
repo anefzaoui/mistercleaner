@@ -156,10 +156,21 @@ pub trait Message {
     fn close(&self);
 }
 
+/// Say `text` in a message `show` opens (its title and text), and wait until it is closed: for a
+/// launch that ends without a window and holds nothing (instance.rs).
+pub fn say<M: Message>(text: &str, show: impl Fn(&str, &str) -> Option<M>) {
+    if let Some(message) = show(TITLE, text) {
+        while message.is_open() {
+            std::thread::sleep(TICK);
+        }
+    }
+}
+
 /// Say why there is no window, in one message `show` opens (its title and text), and wait until
 /// it is closed; `log` is the log's file. Commands from second launches (`inbox`) are taken
 /// meanwhile: `/exit` closes the message (or keeps it from opening, when it came before), any
-/// other brings it forward. One told its command was taken as the message was closing gets the
+/// other brings it forward; one from another version has the message opened again, saying so (#270).
+/// One told its command was taken as the message was closing gets the
 /// message again, as nothing else would show. Without a message (`show` answers None) nothing is
 /// waited for.
 ///
@@ -176,25 +187,37 @@ pub fn tell<M: Message>(
     #[cfg(windows)]
     crate::win32::message::destroy_left_windows();
     let mut exit = false;
-    while let Some(cmd) = inbox.wait(Duration::ZERO) {
-        exit |= cmd.exit;
+    // The other version last started, as the message says it.
+    let mut other = None;
+    while let Some(inc) = inbox.wait(Duration::ZERO) {
+        exit |= inc.cmd.exit;
+        another(&inc, &mut other);
     }
     if exit {
         tracing::info!("a second launch asked to exit: no message");
         return;
     }
-    let text = words(no.cause, log);
     loop {
+        let mut text = words(no.cause, log);
+        if let Some(other) = &other {
+            text = format!("{other}\n\n{text}");
+        }
         let Some(message) = show(TITLE, &text) else {
             return;
         };
         let mut wanted = false;
+        // The message closes to open again with other words.
+        let mut again = false;
         let mut forward_until: Option<Instant> = None;
         while message.is_open() {
             #[cfg(windows)]
             crate::win32::message::answer_messages();
-            if let Some(cmd) = inbox.wait(TICK) {
-                if cmd.exit {
+            if let Some(inc) = inbox.wait(TICK) {
+                if another(&inc, &mut other) {
+                    tracing::info!("another version was started: the message says so");
+                    again = true;
+                }
+                if inc.cmd.exit {
                     tracing::info!("a second launch asked to exit: the message closes");
                     exit = true;
                 } else if message.is_open() {
@@ -204,7 +227,7 @@ pub fn tell<M: Message>(
                     wanted = true;
                 }
             }
-            if exit {
+            if exit || again {
                 message.close();
             } else if forward_until.is_some_and(|until| Instant::now() < until) {
                 message.come_forward();
@@ -212,16 +235,30 @@ pub fn tell<M: Message>(
         }
         // No command is taken from now on; those taken as the message closed are all here.
         inbox.close();
-        while let Some(cmd) = inbox.wait(Duration::ZERO) {
-            exit |= cmd.exit;
-            wanted |= !cmd.exit;
+        while let Some(inc) = inbox.wait(Duration::ZERO) {
+            exit |= inc.cmd.exit;
+            wanted |= !inc.cmd.exit;
+            another(&inc, &mut other);
         }
-        if exit || !wanted {
+        if exit || !(wanted || again) {
             return;
         }
-        tracing::info!("a second launch came as the message was closing: it opens again");
+        tracing::info!("a second launch wants the message: it opens again");
         inbox.open();
     }
+}
+
+/// Whether `inc` was sent by another version than `said` already tells of; `said` then tells of it.
+fn another(inc: &mcl_ipc::Incoming, said: &mut Option<String>) -> bool {
+    if inc.cmd.exit {
+        return false;
+    }
+    let now = crate::instance::other_version(inc.from.as_ref());
+    let new = now.is_some() && now != *said;
+    if new {
+        *said = now;
+    }
+    new
 }
 
 #[cfg(test)]
@@ -280,7 +317,11 @@ mod tests {
         let (tx, inbox) = Inbox::fake();
         let send = |cmds: &[mcl_ipc::Command]| {
             for cmd in cmds {
-                tx.send(mcl_ipc::Incoming { cmd: cmd.clone() }).unwrap();
+                tx.send(mcl_ipc::Incoming {
+                    cmd: cmd.clone(),
+                    from: Some(mcl_ipc::Program::this()),
+                })
+                .unwrap();
             }
         };
         let shown = RefCell::new(Vec::new());
@@ -298,6 +339,25 @@ mod tests {
             })
         });
         (shown.into_inner(), closed.get(), forward.get())
+    }
+
+    /// A launch's own message is waited for until it is closed.
+    #[test]
+    fn the_message_of_a_launch_is_waited_for() {
+        let (closed, forward) = (Cell::new(false), Cell::new(0));
+        let gone = Cell::new(false);
+        let at_close = || gone.set(true);
+        say("a text", |title, text| {
+            assert_eq!((title, text), (TITLE, "a text"));
+            Some(Fake {
+                looks: Cell::new(3),
+                at_close: &at_close,
+                closed: &closed,
+                forward: &forward,
+            })
+        });
+        assert!(gone.get());
+        say("nobody sees it", |_, _| None::<Fake>);
     }
 
     fn exit() -> mcl_ipc::Command {
@@ -434,7 +494,11 @@ mod tests {
             let shown = Cell::new(0);
             let send = || {
                 if shown.get() == 1 {
-                    tx.send(mcl_ipc::Incoming { cmd: late.clone() }).unwrap();
+                    tx.send(mcl_ipc::Incoming {
+                        cmd: late.clone(),
+                        from: Some(mcl_ipc::Program::this()),
+                    })
+                    .unwrap();
                 }
             };
             tell(&graphics(), None, &inbox, |_, _| {
@@ -447,6 +511,79 @@ mod tests {
                 })
             });
             assert_eq!(shown.get(), times, "{late:?}");
+        }
+    }
+
+    /// Another version started while there is only the message is said in it (#270), whether it came
+    /// before the message, while it was open or as it closed; once, however often it is started.
+    #[test]
+    fn another_version_is_said_in_the_message() {
+        let other = || mcl_ipc::Incoming {
+            cmd: mcl_ipc::Command::default(),
+            from: Some(mcl_ipc::Program {
+                version: "9.8.7".into(),
+                bits: 64,
+            }),
+        };
+        for (when, messages) in [("before", 1), ("open", 2), ("closing", 2)] {
+            let (tx, inbox) = Inbox::fake();
+            let shown = RefCell::new(Vec::new());
+            let forward = Cell::new(0);
+            let send = || {
+                for _ in 0..2 {
+                    tx.send(other()).unwrap();
+                }
+            };
+            let at_close = || {
+                if when == "closing" && shown.borrow().len() == 1 {
+                    send();
+                }
+            };
+            if when == "before" {
+                send();
+            }
+            tell(&graphics(), None, &inbox, |_, text| {
+                shown.borrow_mut().push(text.to_owned());
+                if when == "open" && shown.borrow().len() == 1 {
+                    send();
+                }
+                Some(OwnClose {
+                    looks: Cell::new(6),
+                    at_close: &at_close,
+                    closed: Cell::new(false),
+                    forward: &forward,
+                })
+            });
+            let shown = shown.into_inner();
+            assert_eq!(shown.len(), messages, "{when}: {shown:?}");
+            let last = shown.last().unwrap();
+            assert!(last.contains("9.8.7 (64-bit)"), "{when}: {last}");
+            assert!(last.contains("can't open its window"), "{when}: {last}");
+        }
+    }
+
+    /// [`Fake`], closed on its own: each message opened again is open again.
+    struct OwnClose<'a> {
+        looks: Cell<u32>,
+        at_close: &'a dyn Fn(),
+        closed: Cell<bool>,
+        forward: &'a Cell<u32>,
+    }
+
+    impl Message for OwnClose<'_> {
+        fn is_open(&self) -> bool {
+            let left = self.looks.get();
+            self.looks.set(left.saturating_sub(1));
+            if left == 1 {
+                (self.at_close)();
+            }
+            left > 1 && !self.closed.get()
+        }
+        fn come_forward(&self) {
+            self.forward.set(self.forward.get() + 1);
+        }
+        fn close(&self) {
+            self.closed.set(true);
         }
     }
 

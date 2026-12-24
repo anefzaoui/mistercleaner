@@ -589,6 +589,27 @@ fn a_long_notice_keeps_the_line_about_its_button() {
     assert!(drawn.contains("What the button does."), "{drawn}");
 }
 
+/// Another version started while this one is open is said at once, before what waited already
+/// (#270); closed, that is shown again.
+#[test]
+fn another_version_started_is_said_first() {
+    let mut w = Window::open(tempfile::tempdir().unwrap().path(), OPTIONS);
+    w.app.prefs.bar.put(crate::notice::Notice {
+        about: crate::notice::About::Found,
+        text: "Something older.".into(),
+        hint: None,
+        act: None,
+    });
+    w.app.say_other_version("Another one was started.".into());
+    let drawn = w.drawn();
+    assert!(drawn.contains("Another one was started."), "{drawn}");
+    assert!(!drawn.contains("Something older."), "{drawn}");
+    w.click_on(button_id("Close"));
+    let drawn = w.drawn();
+    assert!(!drawn.contains("Another one was started."), "{drawn}");
+    assert!(drawn.contains("Something older."), "{drawn}");
+}
+
 // ---- Custom Clean's ticks (#19) ----
 
 const CUSTOM: Asked = (Some("custom"), None);
