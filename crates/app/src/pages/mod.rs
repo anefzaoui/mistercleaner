@@ -125,7 +125,14 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
                 tools::tools_page(ui, body, pg, list);
             } else if pg.id == "updates" {
                 let on = st.check_updates;
-                st.check_updates_picked = options::updates_page(ui, body, pg, on, st.kept);
+                st.check_updates_picked = options::updates_page(
+                    ui,
+                    body,
+                    pg,
+                    on,
+                    st.kept,
+                    crate::abilities::LOOK_FOR_UPDATES,
+                );
             } else if let Some(c) = options::options_page(ui, body, pg, st.theme, st.kept) {
                 st.theme = c;
                 st.picked = Some(c);
