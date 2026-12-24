@@ -205,6 +205,25 @@ fn the_page_as_it_comes_is_closed() {
     assert!(drawn.contains("Not available yet."), "{drawn}");
 }
 
+/// The rule itself, not only that a click does nothing: where the closed button is drawn nothing
+/// takes one, neither while the page is closed nor of the ones that stay off.
+#[test]
+fn a_closed_button_takes_no_click() {
+    let takes = |page: &Page| {
+        page.ctx.viewport(|v| {
+            let all = v.prev_pass.widgets.layers().flat_map(|(_, w)| w);
+            let mut here = all.filter(|w| w.rect.contains(UNINSTALL));
+            here.any(|w| w.enabled && w.sense.contains(egui::Sense::click()))
+        })
+    };
+    let mut page = Page::with(false, false, Ok(()));
+    page.select(1);
+    assert!(!takes(&page));
+    let mut page = Page::new();
+    page.select(1);
+    assert!(takes(&page), "the test sees a button that is on");
+}
+
 /// The question names the program, its publisher and the whole command.
 #[test]
 fn the_question_says_what_is_started() {
@@ -220,7 +239,8 @@ fn the_question_says_what_is_started() {
         "Cancel",
         "can't undo this",
         "may begin to remove at once, without another question",
-        "Windows asks you for them",
+        "Windows may ask you for them",
+        "This is what the program's entry names as its uninstaller.",
     ] {
         assert!(drawn.contains(want), "{want} in {drawn}");
     }
@@ -235,8 +255,9 @@ fn the_question_says_what_is_started() {
 fn as_administrator_the_question_says_what_it_gets() {
     let mut page = Page::with(true, true, Ok(()));
     let drawn = page.asked(1);
+    let drawn = drawn.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(drawn.contains("runs as administrator"), "{drawn}");
-    assert!(!drawn.contains("Windows asks you"), "{drawn}");
+    assert!(!drawn.contains("Windows may ask you"), "{drawn}");
 }
 
 /// A program that names no publisher: the question says that too.
@@ -367,6 +388,65 @@ fn the_button_waits_for_one_program_and_for_an_open_uninstaller() {
     assert_eq!(page.st.asking.off(1), None, "it has closed");
 }
 
+/// Where the page draws `label`.
+fn place_of(page: &mut Page, label: &str) -> Option<Pos2> {
+    page.draw(vec![]);
+    let seen = seen_in((1008.0, 669.0), &page.ctx, &mut page.st, vec![]);
+    let at = seen.into_iter().find(|s| s.text == label)?;
+    Some(at.pos + vec2(8.0, 6.0))
+}
+
+/// An uninstaller that never closes, or a start that never answers, doesn't keep the button off for
+/// ever: "Don't wait for it" ends the waiting and has the list read again. The uninstaller's own
+/// news is still taken in.
+#[test]
+fn an_uninstaller_that_never_closes_can_be_left() {
+    for news in [None, Some(News::Open)] {
+        let mut page = Page::new();
+        page.draw(vec![]);
+        assert_eq!(place_of(&mut page, super::super::DONT_WAIT), None);
+        page.asked(1);
+        page.yes();
+        if let Some(news) = news {
+            page.told(news);
+        }
+        page.select(2);
+        assert_eq!(page.st.asking.off(1), Some("An uninstaller is open."));
+        let at = place_of(&mut page, super::super::DONT_WAIT).expect("the link");
+        page.st.due = Default::default();
+        page.st.due.still(&page.ctx);
+        page.click(at);
+        assert!(page.st.due.is_asked(), "the list is read again");
+        page.st.due = Default::default();
+        assert!(!page.st.asking.waits(), "{news:?}");
+        assert_eq!(page.st.asking.off(1), None, "{news:?}");
+        assert_eq!(page.started(), ["Example Chat"], "nothing else happened");
+        let says = page.says();
+        assert!(
+            says.contains("no longer waits for the uninstaller of Example Chat"),
+            "{says}"
+        );
+        assert!(!says.contains("closed"), "{says}");
+        assert_eq!(place_of(&mut page, super::super::DONT_WAIT), None);
+        // Another one can be asked for and started; what the first one tells later still counts.
+        page.asked(2);
+        page.yes();
+        page.st.due = Default::default();
+        page.told_of(
+            0,
+            News::Closed {
+                listed: Some(false),
+                code: Some(0),
+            },
+        );
+        assert!(page.st.due.is_asked());
+        assert!(
+            page.says()
+                .contains("Example Chat is no longer in the list.")
+        );
+    }
+}
+
 /// While the first one's entry is still looked at, another program's question, cancelled or answered
 /// with yes, leaves its news standing, and what is told later is taken in.
 #[test]
@@ -410,6 +490,7 @@ fn the_last_two_before_the_newest_are_said() {
             listed: Some(true),
             code: Some(0),
         }),
+        left: false,
     };
     page.st.asking.going = ["One", "Two", "Three", "Four"].map(one).into();
     let says = page.says();
@@ -521,6 +602,8 @@ fn a_product_goes_by_windows_installers_name_too() {
     frame(&ctx, &mut st, vec![]);
     let drawn = frame(&ctx, &mut st, vec![]).join(" ");
     assert!(drawn.contains("Windows Installer: Example Chat"), "{drawn}");
+    assert!(drawn.contains("This is Windows' own installer"), "{drawn}");
+    assert!(!drawn.contains("entry names as"), "{drawn}");
 }
 
 /// Why nothing is started stands beside the list, and there is no question.
@@ -599,6 +682,7 @@ fn windows_installers_numbers_are_told() {
             installer,
             news: None,
             last: Some(last),
+            left: false,
         }
         .says()
     };
@@ -651,7 +735,8 @@ fn each_picture_shows_its_state() {
         ("cant-raised", "started as"),
         ("unseen", "whether it has"),
         ("second", "Example Writer is"),
-        ("open", "Follow its window"),
+        ("open", "Don't wait for it"),
+        ("left", "no longer"),
         ("gone", "no longer in"),
         ("still", "still in the"),
         ("unknown", "isn't known"),

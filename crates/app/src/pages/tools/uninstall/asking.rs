@@ -125,6 +125,8 @@ struct Going {
     /// None once it is over.
     news: Option<Receiver<News>>,
     last: Option<News>,
+    /// The person said not to wait for it. What it still tells is taken in all the same.
+    left: bool,
 }
 
 pub struct Asking {
@@ -165,8 +167,21 @@ impl Asking {
     pub fn off(&self, chosen: usize) -> Option<&'static str> {
         match &self.at {
             At::Looking(..) | At::Asking(..) => Some("The uninstaller is being looked up."),
-            _ if self.going.iter().any(Going::is_open) => Some("An uninstaller is open."),
+            _ if self.waits() => Some("An uninstaller is open."),
             _ => (chosen != 1).then_some("Select one program to uninstall it."),
+        }
+    }
+
+    /// Whether an uninstaller that is open, or being started, keeps the button off.
+    pub fn waits(&self) -> bool {
+        self.going.iter().any(Going::is_open)
+    }
+
+    /// Another one may be started although this one is open. It ends only our waiting: the
+    /// uninstaller isn't touched, and when it closes after all, that is still told.
+    pub fn dont_wait(&mut self) {
+        for g in self.going.iter_mut().filter(|g| g.is_open()) {
+            g.left = true;
         }
     }
 
@@ -289,6 +304,7 @@ impl Asking {
             installer,
             news: Some(news),
             last: None,
+            left: false,
         });
     }
 
@@ -335,7 +351,7 @@ impl Asking {
                 self.at = At::Said(Cant::RaisedArgument.why().into());
                 return;
             }
-            "open" => News::Open,
+            "open" | "left" => News::Open,
             "gone" => closed(Some(false), 0),
             "still" => closed(Some(true), 0),
             "unknown" => closed(None, 0),
@@ -356,6 +372,7 @@ impl Asking {
             installer: start.product.is_some(),
             news: Some(news),
             last: Some(last),
+            left: which == "left",
         }];
         if which == "second" {
             let first = Going {
@@ -363,6 +380,7 @@ impl Asking {
                 installer: false,
                 news: None,
                 last: Some(closed(Some(true), 0)),
+                left: false,
             };
             self.going.insert(0, first);
         }
@@ -380,7 +398,7 @@ struct Told {
     command: String,
     /// What a program wrote: our label, and its words.
     rows: Vec<(&'static str, String)>,
-    ours: Vec<&'static str>,
+    ours: Vec<String>,
     /// All of the command was drawn where it can be seen.
     readable: bool,
 }
@@ -416,17 +434,23 @@ impl Told {
             "Mister Cleaner runs as administrator, so the uninstaller gets those rights too, \
              without another question from Windows."
         } else {
-            "If the uninstaller needs administrator rights, Windows asks you for them."
+            "If the uninstaller needs administrator rights, Windows may ask you for them."
+        };
+        let what = match q.start.product {
+            Some(_) => "This is Windows' own installer, opened for this program.",
+            None => "This is what the program's entry names as its uninstaller.",
         };
         Told {
             command: q.start.command(),
             rows,
             ours: vec![
-                "It is the program's own uninstaller. It may begin to remove at once, without \
-                 another question. It decides what it removes, and that may include your settings \
-                 and files in the program.",
-                "Mister Cleaner can't undo this. To have the program back, install it again.",
-                rights,
+                format!(
+                    "{what} It may begin to remove at once, without another question. It decides \
+                     what it removes, and that may include your settings and files in the program."
+                ),
+                "Mister Cleaner can't undo this. To have the program back, install it again."
+                    .into(),
+                rights.into(),
             ],
             readable: false,
         }
@@ -436,7 +460,7 @@ impl Told {
     fn said(&self) -> String {
         let mut all = vec![format!("{STARTED} {}", self.command)];
         all.extend(self.rows.iter().map(|(label, s)| format!("{label} {s}")));
-        all.extend(self.ours.iter().map(|s| s.to_string()));
+        all.extend(self.ours.iter().cloned());
         all.join("\n")
     }
 
@@ -535,9 +559,10 @@ fn short(name: &str) -> String {
 }
 
 impl Going {
-    /// Whether another one has to wait: until this one has closed, or wasn't started.
+    /// Whether another one has to wait: until this one has closed, wasn't started, or the person
+    /// doesn't wait for it.
     fn is_open(&self) -> bool {
-        self.news.is_some() && matches!(self.last, None | Some(News::Open))
+        !self.left && self.news.is_some() && matches!(self.last, None | Some(News::Open))
     }
 
     /// Takes in what was told. True when the list may have changed.
@@ -580,6 +605,12 @@ impl Going {
         const RESTARTS: [u32; 2] = [1641, 3010];
         let name = &self.name;
         let (listed, code) = match self.last {
+            None | Some(News::Open) if self.left && self.news.is_some() => {
+                return format!(
+                    "Mister Cleaner no longer waits for the uninstaller of {name}. It may still be \
+                     open."
+                );
+            }
             None if self.news.is_some() => {
                 return format!(
                     "Starting the uninstaller of {name}. Windows may ask for your permission."

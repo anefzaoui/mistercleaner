@@ -6,7 +6,7 @@ use egui::{Color32, Id, Key, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2}
 use crate::metrics::Place;
 use crate::pages::custom::px;
 use crate::pages::table::{px_rect, wrap};
-use crate::text::{self, Style, UI, UI_BOLD};
+use crate::text::{self, LINK, Style, UI, UI_BOLD};
 use crate::theme;
 
 /// The line above the list.
@@ -127,6 +127,34 @@ pub fn button(ui: &mut Ui, r: Rect, name: &str, y: f32, off: Option<&str>) -> bo
             .accesskit_node_builder(id, |b| b.set_description(why));
     }
     resp.clicked() && off.is_none()
+}
+
+/// The link `name` in the column of the buttons, at `y`; true when it was pressed. `what` says more
+/// to a screen reader.
+pub fn link(ui: &mut Ui, r: Rect, name: &str, y: f32, what: &str) -> bool {
+    let c = theme::get();
+    let p = Place::new(r);
+    let at = pos2(p.right(880.0), p.y(y));
+    let size = vec2(text::width(ui, name, LINK), 14.0);
+    let around = Rect::from_min_size(at, size).expand(2.0);
+    let id = Id::unique(("tools-link", name));
+    let resp = ui.interact(around, id, Sense::click());
+    let ink = if resp.is_pointer_button_down_on() {
+        c.link_press
+    } else if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        c.link_hover
+    } else {
+        c.link
+    };
+    text::draw(ui, at, name, LINK, ink, c.page_bg);
+    if resp.has_focus() {
+        crate::list::focus_mark(ui, around, c.link);
+    }
+    resp.widget_info(|| WidgetInfo::labeled(accesskit::Role::Button, true, name));
+    ui.ctx()
+        .accesskit_node_builder(id, |b| b.set_description(what));
+    resp.clicked()
 }
 
 /// `words` as [`aside`], said by a screen reader when they change.
