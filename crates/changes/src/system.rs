@@ -296,6 +296,12 @@ pub trait System {
     /// exactly.
     fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>>;
 
+    /// Whether [`System::reg_import_key`] could make `key` again as `tree` (its export) says, were it gone:
+    /// this program may make a key at its place, give each its owner, and make each key's subkeys under the
+    /// permissions that key has. Windows lets an account remove keys that it couldn't make again: one that
+    /// belongs to the Administrators, for a program that isn't an administrator's. Nothing is written.
+    fn reg_can_make(&self, key: &RegKey, tree: &RegTree) -> SysResult<bool>;
+
     /// Removes a key and everything under it, in the key's view, as long as it is what `saved` (its
     /// export) says: a recursive delete that opens each subkey with `REG_OPTION_OPEN_LINK` and
     /// deletes it by its handle (`NtDeleteKey`), deepest first. Right before each key goes, its

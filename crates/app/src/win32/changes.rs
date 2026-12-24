@@ -1456,6 +1456,145 @@ fn give_security(
     set_key_sddl(&w, sddl)
 }
 
+/// What this program may give the keys it makes, asked of its own token; nothing is written.
+struct Maker {
+    /// `TOKEN_USER` and `TOKEN_GROUPS`, whose SIDs point into the same buffers.
+    user: Vec<u64>,
+    groups: Vec<u64>,
+    /// A copy of the token to ask what a rule allows it.
+    token: OwnedHandle,
+    /// Whether it has the right to restore, and so may give any owner ([`restoring`]).
+    restores: bool,
+}
+
+impl Maker {
+    fn this_program() -> SysResult<Maker> {
+        use std::os::windows::io::FromRawHandle;
+        use windows_sys::Win32::Security::{
+            DuplicateToken, SecurityIdentification, TOKEN_DUPLICATE, TokenGroups, TokenUser,
+        };
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+        let unread = || last_error("this program's token couldn't be read");
+        let own = super::Token::open().ok_or_else(unread)?;
+        let user = own.info(TokenUser).ok_or_else(unread)?;
+        let groups = own.info(TokenGroups).ok_or_else(unread)?;
+        let mut raw = std::ptr::null_mut();
+        // SAFETY: this process's pseudo-handle; `raw` receives a handle, owned right after.
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE, &mut raw) } == 0 {
+            return Err(unread());
+        }
+        // SAFETY: a handle just opened, owned once.
+        let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let mut raw = std::ptr::null_mut();
+        // SAFETY: the process token; `raw` receives a handle, owned right after.
+        let made =
+            unsafe { DuplicateToken(process.as_raw_handle(), SecurityIdentification, &mut raw) };
+        if made == 0 {
+            return Err(unread());
+        }
+        Ok(Maker {
+            user,
+            groups,
+            // SAFETY: a handle just made, owned once.
+            token: unsafe { OwnedHandle::from_raw_handle(raw) },
+            restores: restoring(|| ()).is_ok(),
+        })
+    }
+
+    /// Whether each key of `tree` could be made with its owner, and its subkeys in it: Windows asks the
+    /// key's own permissions for each of them, also where this program has just made the key.
+    fn could_make(&self, tree: &RegTree) -> SysResult<bool> {
+        if let Some(sddl) = &tree.security {
+            let sd = super::Descriptor::of(sddl)
+                .map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
+            if !(self.restores || self.may_own(&sd)?)
+                || !tree.subkeys.is_empty() && !self.makes_subkeys(&sd)?
+            {
+                return Ok(false);
+            }
+        }
+        for sub in &tree.subkeys {
+            if !self.could_make(sub)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether the descriptor's owner is one that Windows lets this program give without the right to
+    /// restore: the account, or a group of its token marked as an owner (the Administrators, elevated).
+    fn may_own(&self, sd: &super::Descriptor) -> SysResult<bool> {
+        use windows_sys::Win32::Security::{
+            EqualSid, GetSecurityDescriptorOwner, TOKEN_GROUPS, TOKEN_USER,
+        };
+        const SE_GROUP_OWNER: u32 = 8;
+        let (mut owner, mut defaulted) = (std::ptr::null_mut(), 0);
+        // SAFETY: a valid descriptor; `owner` receives a pointer into it.
+        if unsafe { GetSecurityDescriptorOwner(sd.0, &mut owner, &mut defaulted) } == 0 {
+            return Err(last_error("a key's owner couldn't be read"));
+        }
+        if owner.is_null() {
+            return Ok(false);
+        }
+        // SAFETY: GetTokenInformation wrote a TOKEN_USER at the buffer's start, its SID in the buffer.
+        let user = unsafe { &*(self.user.as_ptr() as *const TOKEN_USER) };
+        // SAFETY: two valid SIDs, alive for the call.
+        if unsafe { EqualSid(owner, user.User.Sid) } != 0 {
+            return Ok(true);
+        }
+        let groups = self.groups.as_ptr() as *const TOKEN_GROUPS;
+        // SAFETY: GetTokenInformation wrote a TOKEN_GROUPS at the buffer's start, with as many entries as
+        // it says and their SIDs in the same buffer.
+        let groups = unsafe {
+            std::slice::from_raw_parts(
+                (&raw const (*groups).Groups)
+                    .cast::<windows_sys::Win32::Security::SID_AND_ATTRIBUTES>(),
+                (*groups).GroupCount as usize,
+            )
+        };
+        // SAFETY: two valid SIDs, alive for the call.
+        let is_owner = |sid| unsafe { EqualSid(owner, sid) } != 0;
+        Ok(groups
+            .iter()
+            .any(|g| g.Attributes & SE_GROUP_OWNER != 0 && is_owner(g.Sid)))
+    }
+
+    /// Whether a key with this descriptor lets this program make subkeys in it.
+    fn makes_subkeys(&self, sd: &super::Descriptor) -> SysResult<bool> {
+        use windows_sys::Win32::Security::{AccessCheck, GENERIC_MAPPING};
+        use windows_sys::Win32::System::Registry::{
+            KEY_ALL_ACCESS, KEY_CREATE_SUB_KEY, KEY_EXECUTE, KEY_READ, KEY_WRITE,
+        };
+        let mapping = GENERIC_MAPPING {
+            GenericRead: KEY_READ,
+            GenericWrite: KEY_WRITE,
+            GenericExecute: KEY_EXECUTE,
+            GenericAll: KEY_ALL_ACCESS,
+        };
+        let mut privileges = [0u64; 16];
+        let mut privileges_len = std::mem::size_of_val(&privileges) as u32;
+        let (mut granted, mut allowed) = (0u32, 0);
+        // SAFETY: a valid descriptor with owner and group, an identification token, buffers that outlive
+        // the call.
+        let ok = unsafe {
+            AccessCheck(
+                sd.0,
+                self.token.as_raw_handle(),
+                KEY_CREATE_SUB_KEY,
+                &mapping,
+                privileges.as_mut_ptr().cast(),
+                &mut privileges_len,
+                &mut granted,
+                &mut allowed,
+            )
+        };
+        if ok == 0 {
+            return Err(last_error("a key's permissions couldn't be asked"));
+        }
+        Ok(allowed != 0)
+    }
+}
+
 /// What an import opens a key for: to write values, make subkeys and read its security
 /// descriptor; and, for a key it makes, to set it.
 const IMPORT_RIGHTS: (u32, u32) = {
@@ -3441,6 +3580,20 @@ impl System for Win32System {
         };
         let name = stored_name(&h, &given);
         export_tree(&h, name, view_flag(key.view)).map(Some)
+    }
+
+    fn reg_can_make(&self, key: &RegKey, tree: &RegTree) -> SysResult<bool> {
+        use windows_sys::Win32::System::Registry::KEY_CREATE_SUB_KEY;
+        let Some(above) = key.parent() else {
+            return Ok(false);
+        };
+        // Only opened: nothing is made there.
+        match open_key(&above, KEY_CREATE_SUB_KEY) {
+            Ok(Some(_)) => Maker::this_program()?.could_make(tree),
+            Ok(None) => Ok(false),
+            Err(e) if e.kind == ErrorKind::AccessDenied => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     fn reg_delete_key_as(&mut self, key: &RegKey, saved: &RegTree) -> SysResult<()> {

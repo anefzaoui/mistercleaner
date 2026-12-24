@@ -72,6 +72,56 @@ impl Drop for TestKey {
     }
 }
 
+/// Whether a key could be made again is said as Windows then answers it: with another owner, and with
+/// permissions under which its subkeys couldn't be made.
+#[test]
+fn what_is_said_of_a_key_is_what_windows_does() {
+    let own = TestKey::new();
+    let mut sys = Win32System::new();
+    let me = sid();
+    let all = format!("(A;CI;KA;;;{me})");
+    let rules = [
+        ("mine", format!("O:{me}G:{me}D:P{all}")),
+        ("another's group", format!("O:{me}G:SYD:P{all}")),
+        ("the Administrators'", format!("O:BAG:{me}D:P{all}")),
+        ("the system's", format!("O:SYG:{me}D:P{all}")),
+        (
+            "only read and removed",
+            format!("O:{me}G:{me}D:P(A;CI;KRSD;;;{me})"),
+        ),
+        ("no subkeys", format!("O:{me}G:{me}D:P(D;;0x4;;;{me}){all}")),
+    ];
+    let part = |name: &str, rule: &str, subkeys: Vec<RegTree>| RegTree {
+        name: name.to_owned(),
+        values: Vec::new(),
+        subkeys,
+        security: Some(rule.to_owned()),
+        class: None,
+        volatile: false,
+    };
+    sys.reg_set_value(&own.0, "v", &value(4, &[0; 4])).unwrap();
+    let mut answers = Vec::new();
+    for (i, (what, rule)) in rules.iter().enumerate() {
+        let trees = [
+            part("k", rule, Vec::new()),
+            part("k", rule, vec![part("sub", &rules[0].1, Vec::new())]),
+            part("k", &rules[0].1, vec![part("sub", rule, Vec::new())]),
+        ];
+        for (n, tree) in trees.iter().enumerate() {
+            let key = own.0.child(&format!("k{i}-{n}"));
+            let said = sys.reg_can_make(&key, tree).unwrap();
+            let done = sys.reg_import_key(&key, tree, true);
+            assert_eq!(said, done.is_ok(), "{what}, tree {n}: {done:?}");
+            answers.push(said);
+        }
+    }
+    assert_eq!(answers[..6], [true; 6]);
+    if super::super::is_elevated() == Some(false) {
+        assert_eq!(answers[6..12], [false; 6]);
+    }
+    assert_eq!(answers[12..], [true, false, true, true, false, true]);
+}
+
 /// One test's cleaning up never takes away what another one is using: keys made and removed by
 /// several tests at once (a shared parent that the last one removes fails here with 1018, "marked
 /// for deletion", when another test is just making its key in it).
@@ -1828,6 +1878,9 @@ impl System for Probe {
     }
     fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>> {
         self.sys.reg_export_key(key)
+    }
+    fn reg_can_make(&self, key: &RegKey, tree: &RegTree) -> SysResult<bool> {
+        self.sys.reg_can_make(key, tree)
     }
     fn reg_delete_key_as(&mut self, key: &RegKey, saved: &RegTree) -> SysResult<()> {
         self.before("reg_delete_key", Path::new(&key.path));

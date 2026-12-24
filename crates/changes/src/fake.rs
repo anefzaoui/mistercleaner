@@ -130,6 +130,8 @@ struct FakeState {
     /// What the last step with files was before it, by path, and how often a journal had been put on
     /// the disk by then.
     last_step: Option<(u64, Were)>,
+    /// Owners the account may give no key.
+    not_given: Vec<String>,
     /// Link keys a test made, as (link, target) ids; Windows' own are in [`links`].
     key_links: Vec<(String, String)>,
     files: BTreeMap<String, FakeEntry>,
@@ -483,6 +485,12 @@ impl FakeSystem {
         }
     }
 
+    /// From now on the account may give no key this owner (a SID, as Windows refuses the Administrators to
+    /// a program that isn't an administrator's).
+    pub fn cant_give(&self, owner: &str) {
+        self.state.borrow_mut().not_given.push(owner.to_owned());
+    }
+
     /// The key's security descriptor can't be read (its export fails).
     pub fn unreadable_security(&self, key: &RegKey) {
         let mut st = self.state.borrow_mut();
@@ -767,6 +775,16 @@ impl FakeSystem {
             ));
         }
         Ok(id)
+    }
+
+    /// Whether the account may give a key the owner that the key itself has in `tree`.
+    fn may_give(&self, tree: &RegTree) -> bool {
+        let owner = tree.security.as_deref().and_then(|s| s.strip_prefix("O:"));
+        let refused = |sid: &String| {
+            let rest = owner.and_then(|o| o.strip_prefix(sid.as_str()));
+            rest.is_some_and(|rest| rest.starts_with(['G', 'D']))
+        };
+        !self.state.borrow().not_given.iter().any(refused)
     }
 
     /// Runs `f` (another program's step) right before the `n`-th next call of `op` (from 0)
@@ -1328,6 +1346,13 @@ impl System for FakeSystem {
         export_id(&self.state.borrow(), &id, true)
     }
 
+    fn reg_can_make(&self, _: &RegKey, tree: &RegTree) -> SysResult<bool> {
+        fn all(fake: &FakeSystem, tree: &RegTree) -> bool {
+            fake.may_give(tree) && tree.subkeys.iter().all(|sub| all(fake, sub))
+        }
+        Ok(all(self, tree))
+    }
+
     fn reg_delete_key_as(&mut self, key: &RegKey, saved: &RegTree) -> SysResult<()> {
         if let Err(f) = self.check(Op::DeleteKey) {
             if f.partway {
@@ -1403,6 +1428,10 @@ impl System for FakeSystem {
         /// Each key opened (or made) as the contract says: a link key on its way is refused.
         fn put(fake: &FakeSystem, key: &RegKey, tree: &RegTree) -> SysResult<()> {
             let id = fake.open_key(key)?;
+            if !fake.may_give(tree) {
+                let why = "this program doesn't have the right to restore";
+                return Err(SysError::new(ErrorKind::AccessDenied, why).with_code(5));
+            }
             fake.ensure_key(key);
             if let Some(sddl) = &tree.security {
                 fake.set_key_security(key, sddl);
