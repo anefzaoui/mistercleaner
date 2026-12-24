@@ -194,8 +194,9 @@ The monitor's standard error is always the null device: it never inherits the ap
 no open handle (in a windowed program started from a command prompt on Windows 7), and then the
 monitor wouldn't start.
 An app gone without its clean mark leaves a report too (kind `exit`, no dump), unless Windows
-was ending the session. That holds for one that ended right after it connected, before the monitor
-read a word from it (what it sent can be lost with it): the monitor makes that report once the
+was ending the session. That holds for one that ended in its first moments too, before it connected
+or right after, when the monitor never read a word from it (what it sent can be lost with it; one that
+closes normally before it connected ends the monitor itself): the monitor makes that report once the
 app's process has been gone for 8 s, with the versions it knows itself and the log as it is then. A
 Mister Cleaner started again within those seconds isn't offered that report yet, and its own lines
 can be in it. Windows ending the session is told to the monitor first of all, also when it is
