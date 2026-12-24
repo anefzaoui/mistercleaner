@@ -98,6 +98,7 @@ fn row(given: &Given, classes: &dyn Classes) -> Row {
             .push(format!("It starts {} things.", read.runs.len()));
     }
     row.runs = read.runs;
+    row.given = Some(read.given);
     row
 }
 
@@ -115,6 +116,8 @@ struct Definition {
     starts: String,
     /// Never empty.
     runs: Vec<Runs>,
+    /// The data its classes are handed.
+    given: Vec<String>,
 }
 
 fn child<'a, 'i>(of: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
@@ -152,12 +155,17 @@ fn definition(xml: &str, classes: &dyn Classes) -> Option<Definition> {
     }
     let settings = child(task, "Settings");
     let setting = |name| settings.and_then(|s| text(s, name));
-    let mut runs: Vec<Runs> = child(task, "Actions")
+    let actions: Vec<Node> = child(task, "Actions")
         .into_iter()
         .flat_map(|a| a.children())
         .filter(Node::is_element)
-        .map(|a| action(a, classes))
         .collect();
+    let given = actions
+        .iter()
+        .filter_map(|a| text(*a, "Data"))
+        .map(Into::into)
+        .collect();
+    let mut runs: Vec<Runs> = actions.into_iter().map(|a| action(a, classes)).collect();
     if runs.is_empty() {
         runs.push(Runs::Nothing("starts nothing"));
     }
@@ -167,6 +175,7 @@ fn definition(xml: &str, classes: &dyn Classes) -> Option<Definition> {
         hidden: setting("Hidden").and_then(yes) == Some(true),
         starts: triggers(child(task, "Triggers")),
         runs,
+        given,
     })
 }
 
