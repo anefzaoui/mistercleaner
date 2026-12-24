@@ -143,7 +143,8 @@ Windows 10 or 11 VM with its network off, never on a PC someone uses. They run a
 user on its signed-in desktop, not elevated, each on its own (`--exact --ignored --nocapture`):
 `MCL_VM_APPS` lists the apps to remove by full package name, separated by `;`, and `MCL_VM_DIR` is an
 empty folder of that account. Name each app on purpose, and give `vm_a_kill_in_the_middle` other apps and
-another empty folder.
+another empty folder. `vm_another_account_notes_nothing` is the exception: it runs afterwards as another
+account of the VM, with `MCL_VM_DIR` the first one's folder.
 
 ## 3. Side by side with the reference (every visible change)
 
