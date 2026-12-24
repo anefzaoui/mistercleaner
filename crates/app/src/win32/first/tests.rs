@@ -19,6 +19,12 @@ unsafe extern "system" {
     fn wglGetCurrentContext() -> isize;
 }
 
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    /// Random numbers, the way Rust's own library asks for them on Windows 7.
+    fn SystemFunction036(buffer: *mut u8, length: u32) -> u8;
+}
+
 fn system_dll(name: &str) -> PathBuf {
     PathBuf::from(std::env::var_os("SystemRoot").unwrap())
         .join("System32")
@@ -135,7 +141,7 @@ fn another_opengl_isn_t_taken_from_the_environment() {
 /// ("lacks"), or no first step yet ("before").
 fn step_as_told() -> Option<Search> {
     match std::env::var("MCL_TEST_WINDOWS").as_deref() {
-        Ok("lacks") => Some(step_with(|_| None)),
+        Ok("lacks") => Some(step_with(|_| None, windows_folder())),
         Ok("before") => None,
         _ => Some(step()),
     }
@@ -221,16 +227,16 @@ fn an_opengl_that_isn_t_there_is_an_error() {
 fn a_copy_with_rights_needs_the_setting() {
     use Search::{AsBefore, LeftOut, Refused, Windows};
     let goes_on =
-        |search| [Some(false), Some(true), None].map(|e| allowed(Some(search), e).is_ok());
+        |search| [Some(false), Some(true), None].map(|e| allowed(Some(search), &[], e).is_ok());
     assert_eq!(goes_on(Windows), [true; 3]);
     assert_eq!(goes_on(LeftOut), [true; 3]);
     assert_eq!(goes_on(AsBefore), [true, false, false]);
     assert_eq!(goes_on(Refused), [true, false, false]);
     // Only a Windows that lacks the setting is said to lack the update.
-    let cause = |search| allowed(search, Some(true)).unwrap_err().cause;
+    let cause = |search| allowed(search, &[], Some(true)).unwrap_err().cause;
     assert_eq!(cause(Some(AsBefore)), Cause::Update);
     assert_eq!(cause(Some(Refused)), Cause::Other);
-    assert!(allowed(None, Some(false)).is_err(), "no first step");
+    assert!(allowed(None, &[], Some(false)).is_err(), "no first step");
 }
 
 /// A Windows that has the setting and doesn't take it.
@@ -276,6 +282,145 @@ fn a_library_asked_for_by_name_is_windows_own() {
             format!("Some({search}): {:?}", ["Windows"; BY_NAME.len()])
         );
     }
+}
+
+/// Whether Windows' own [`UNHEEDING`] is in the program now, whichever a name alone finds.
+fn own_is_there() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    let path = windows_folder().unwrap().join(UNHEEDING);
+    let path = super::super::wide(path.to_str().unwrap());
+    // SAFETY: a NUL-terminated path.
+    !unsafe { GetModuleHandleW(path.as_ptr()) }.is_null()
+}
+
+/// The library the setting doesn't cover. `MCL_TEST_BEFORE`: one is loaded before the step already,
+/// Windows' own ("Windows") or another ("another").
+#[test]
+#[ignore = "a test here starts it as a process of its own"]
+fn stand_in_random() {
+    quiet_errors();
+    match std::env::var("MCL_TEST_BEFORE").as_deref() {
+        Ok("Windows") => drop(load(&system_dll(UNHEEDING)).unwrap()),
+        Ok("another") => drop(by_name(UNHEEDING)),
+        _ => {}
+    }
+    let before = from(UNHEEDING);
+    let search = step_as_told();
+    let (there, after) = (own_is_there(), from(UNHEEDING));
+    // Asked only where the answer is Windows' own: another can't give any.
+    let given = (after != "the program's folder").then(|| {
+        let mut numbers = [0; 8];
+        // SAFETY: `numbers` holds its length.
+        unsafe { SystemFunction036(numbers.as_mut_ptr(), numbers.len() as u32) != 0 }
+    });
+    println!("{SAID}{before}|{search:?}, there: {there}|{after}, numbers: {given:?}");
+}
+
+/// It is there right after the first step, before anything asks for it: only that helps on
+/// Windows 7. A Windows, or this test program itself, may have loaded one before the step: then
+/// only that Windows' own is there can be checked, not that the step brought it.
+#[test]
+fn the_library_the_setting_doesn_t_cover_is_loaded_ahead() {
+    let (_dir, exe) = copied(&[UNHEEDING]);
+    let name = "win32::first::tests::stand_in_random";
+    for (windows, search) in [("has it", "Windows"), ("lacks", "AsBefore")] {
+        for loaded in ["", "Windows", "another"] {
+            let set = [("MCL_TEST_WINDOWS", windows), ("MCL_TEST_BEFORE", loaded)];
+            let said = says(&exe, name, &set);
+            let [before, step, asked] = said.split('|').collect::<Vec<_>>()[..] else {
+                panic!("{said}");
+            };
+            // Holds whatever was loaded before.
+            assert_eq!(step, format!("Some({search}), there: true"), "{said}");
+            if before == "the program's folder" {
+                eprintln!("{loaded:?}: another was there before the step; not asked for numbers");
+                continue;
+            }
+            if before != "nowhere" {
+                eprintln!("{loaded:?}: there before the step; that the step loads it isn't shown");
+            }
+            assert_eq!(asked, "Windows, numbers: Some(true)", "{said}");
+        }
+    }
+}
+
+/// Windows' folder as `MCL_TEST_FOLDER` has it: what the step came to, whether a copy with and one
+/// without administrator rights goes on, and what the log gets.
+#[test]
+#[ignore = "a test here starts it as a process of its own"]
+fn stand_in_folder() {
+    #[derive(Clone, Default)]
+    struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Log {
+        fn write(&mut self, text: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(text)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    quiet_errors();
+    let folder = std::env::var_os("MCL_TEST_FOLDER").map(PathBuf::from);
+    let search = step_with(super::super::own::kernel32, folder);
+    let may = |elevated| match allowed(Some(search), not_ahead(), Some(elevated)) {
+        Ok(()) => "goes on".to_owned(),
+        Err(no) => format!("stops, {:?}, {}", no.cause, no.why),
+    };
+    let writer = Log::default();
+    let kept = writer.0.clone();
+    let _on = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    before_the_window().unwrap();
+    let log = String::from_utf8(kept.lock().unwrap().clone()).unwrap();
+    let warned = log.lines().filter(|l| l.contains(" WARN ")).count();
+    let named = log.contains(UNHEEDING);
+    println!(
+        "{SAID}{search:?}|{}|{}|warned: {warned}, named: {named}",
+        may(true),
+        may(false)
+    );
+}
+
+/// What [`stand_in_folder`] says of a Windows' folder made by `fill`.
+fn with_folder(fill: impl FnOnce(&Path)) -> Vec<String> {
+    let folder = scratch();
+    fill(folder.path());
+    let exe = std::env::current_exe().unwrap();
+    let name = "win32::first::tests::stand_in_folder";
+    let set = [("MCL_TEST_FOLDER", folder.path().to_str().unwrap())];
+    let said = says(&exe, name, &set);
+    said.split('|').map(str::to_owned).collect()
+}
+
+/// A failure isn't silent: with administrator rights the copy ends and says why, without them it
+/// goes on and the log says it.
+#[test]
+fn a_library_that_can_t_be_loaded_ahead_is_told() {
+    let said = with_folder(|folder| {
+        std::fs::write(folder.join(UNHEEDING), "no library").unwrap();
+    });
+    assert_eq!(said[0], "Windows");
+    let why = format!("stops, Other, started as administrator, and Windows' own {UNHEEDING} can't");
+    assert!(said[1].starts_with(&why), "{said:?}");
+    assert_eq!(said[2..], ["goes on", "warned: 1, named: true"]);
+}
+
+/// A Windows without the library has nothing that asks for it: no start is stopped, nothing logged.
+#[test]
+fn a_windows_without_the_library_goes_on() {
+    let said = with_folder(|_| ());
+    let all = ["Windows", "goes on", "goes on", "warned: 0, named: false"];
+    assert_eq!(said, all);
+}
+
+/// Windows' folder that isn't known is a failure, not a Windows without the library.
+#[test]
+fn a_folder_that_isn_t_known_is_an_error() {
+    assert!(ahead(None, UNHEEDING).is_err());
 }
 
 /// A program folder and, in it, a working folder with a harmless library under each name.

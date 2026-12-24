@@ -4,6 +4,7 @@
 //! the program's imports on to: that test follows both.
 //!
 //! - One asked for by its name alone comes from there ([`system_dlls_only`]).
+//! - One that Windows 7 asks for in a way of its own is loaded ahead ([`UNHEEDING`]).
 //! - One the linker leaves for its first use (build.rs, `LATE`) is loaded by its full path
 //!   ([`late`]), on every Windows.
 //! - OpenGL's is loaded by its full path before the window is made ([`opengl`]): Windows' own, or
@@ -43,6 +44,16 @@ pub enum Search {
 /// What [`step`] came to; empty before it.
 static SEARCH: OnceLock<Search> = OnceLock::new();
 
+/// What [`step`] couldn't load ahead, though Windows has it, and why; empty when all went well.
+static NOT_AHEAD: OnceLock<Vec<NotAhead>> = OnceLock::new();
+
+/// A library of Windows' own that is there and couldn't be loaded ahead.
+#[derive(Debug)]
+struct NotAhead {
+    name: &'static str,
+    why: String,
+}
+
 /// The library [`opengl`] loaded (its handle).
 static OPENGL: OnceLock<usize> = OnceLock::new();
 
@@ -51,24 +62,30 @@ const OPENGL_NAME: &str = "GLUTIN_WGL_OPENGL_DLL";
 
 const OPENGL_FILE: &str = "opengl32.dll";
 
+/// advapi32 gets random numbers from this one, and Windows 7's asks the loader for it itself, which
+/// the setting of [`system_dlls_only`] doesn't cover. Loaded ahead by its full path, on every
+/// Windows, Windows' own is the one advapi32 gets.
+const UNHEEDING: &str = "cryptbase.dll";
+
 /// Windows' own libraries that the crates used here, or Windows for them, ask for by name (glutin's
-/// OpenGL apart, see [`opengl`]): advapi32 passes the random numbers on to cryptbase, and a message
-/// box asks for dwmapi and uxtheme. Loaded ahead, each is the one they get.
-const BY_NAME: [&str; 4] = ["cryptbase.dll", "dbghelp.dll", "dwmapi.dll", "uxtheme.dll"];
+/// OpenGL apart, see [`opengl`]) and that follow the setting: a message box asks for dwmapi and
+/// uxtheme. Loaded ahead when there is no setting, each is the one they get.
+const BY_NAME: [&str; 3] = ["dbghelp.dll", "dwmapi.dll", "uxtheme.dll"];
 
 /// The very first line of the program, before it reads its command line or has a second thread.
 /// [`may_start`] says whether the run goes on.
 pub fn step() -> Search {
     if without_the_update() {
-        return step_with(|_| None);
+        return step_with(|_| None, windows_folder());
     }
-    step_with(super::own::kernel32)
+    step_with(super::own::kernel32, windows_folder())
 }
 
 /// A function of kernel32, by its name; none when this Windows lacks it.
 type LookUp = fn(&CStr) -> Option<unsafe extern "system" fn() -> isize>;
 
-fn step_with(look_up: LookUp) -> Search {
+/// [`step`], with Windows' folder as told.
+fn step_with(look_up: LookUp, folder: Option<PathBuf>) -> Search {
     *SEARCH.get_or_init(|| {
         if switched("off") {
             return Search::LeftOut;
@@ -76,45 +93,75 @@ fn step_with(look_up: LookUp) -> Search {
         // SAFETY: on Windows, `remove_var` is safe with other threads too.
         unsafe { std::env::remove_var(OPENGL_NAME) };
         let search = system_dlls_only(look_up);
+        let mut names = vec![UNHEEDING];
         if search != Search::Windows {
             not_in_the_working_folder();
-            for name in BY_NAME {
-                windows_own(name);
-            }
+            names.extend(BY_NAME);
         }
+        let not_ahead = names.into_iter().filter_map(|name| {
+            let why = ahead(folder.as_deref(), name).err()?;
+            Some(NotAhead { name, why })
+        });
+        NOT_AHEAD.get_or_init(|| not_ahead.collect());
         search
     })
 }
 
+/// Loads `name` from Windows' `folder` before anybody asks for it. A Windows that doesn't have the
+/// library is no error: nothing there can ask for it. Whether the file is there says so, not the
+/// load's error: Windows gives the same one when a library that this one needs is missing.
+fn ahead(folder: Option<&Path>, name: &str) -> Result<(), String> {
+    let path = folder.ok_or("Windows' folder isn't known")?.join(name);
+    match load(&path) {
+        Ok(_) => Ok(()),
+        Err(_) if matches!(path.try_exists(), Ok(false)) => Ok(()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
 /// Whether this run may go on, asked right after [`step`], before anything else is done: with
-/// administrator rights, or when Windows doesn't say, only on a Windows that took the setting.
+/// administrator rights, or when Windows doesn't say, only on a Windows that took the setting and
+/// loaded ahead what the setting doesn't cover. Without those rights it goes on, and the app's log
+/// says what went wrong ([`before_the_window`]).
 pub fn may_start() -> Result<(), NoWindow> {
     let elevated = if without_the_update() {
         Some(true)
     } else {
         super::is_elevated()
     };
-    allowed(SEARCH.get().copied(), elevated)
+    allowed(SEARCH.get().copied(), not_ahead(), elevated)
 }
 
-fn allowed(search: Option<Search>, elevated: Option<bool>) -> Result<(), NoWindow> {
-    let (cause, why) = match search {
-        Some(Search::Windows | Search::LeftOut) => return Ok(()),
-        Some(_) if elevated == Some(false) => return Ok(()),
-        Some(Search::AsBefore) => (
+fn not_ahead() -> &'static [NotAhead] {
+    NOT_AHEAD.get().map_or(&[], Vec::as_slice)
+}
+
+fn allowed(
+    search: Option<Search>,
+    not_ahead: &[NotAhead],
+    elevated: Option<bool>,
+) -> Result<(), NoWindow> {
+    let (cause, why) = match (search, not_ahead) {
+        (None, _) => (Cause::Other, "the first step wasn't taken".into()),
+        (Some(Search::LeftOut), _) | (Some(Search::Windows), []) => return Ok(()),
+        _ if elevated == Some(false) => return Ok(()),
+        (Some(Search::AsBefore), _) => (
             Cause::Update,
-            "started as administrator on a Windows without KB2533623",
+            "started as administrator on a Windows without KB2533623".into(),
         ),
-        Some(Search::Refused) => (
+        (Some(Search::Refused), _) => (
             Cause::Other,
-            "started as administrator, and Windows refused where to look for libraries",
+            "started as administrator, and Windows refused where to look for libraries".into(),
         ),
-        None => (Cause::Other, "the first step wasn't taken"),
+        (Some(Search::Windows), [first, ..]) => (
+            Cause::Other,
+            format!(
+                "started as administrator, and Windows' own {} can't be loaded: {}",
+                first.name, first.why
+            ),
+        ),
     };
-    Err(NoWindow {
-        cause,
-        why: why.into(),
-    })
+    Err(NoWindow { cause, why })
 }
 
 /// A library asked for by its name isn't looked for in the working folder any more. Every Windows has
@@ -169,6 +216,7 @@ fn windows_folder() -> Option<PathBuf> {
 /// The library at `path` (a full one), loaded for the rest of the run. The ones it needs come from
 /// its own folder, then from Windows'.
 fn load(path: &Path) -> std::io::Result<HMODULE> {
+    // During the first step itself SEARCH is still empty: the older flag, right on every Windows.
     let flags = if SEARCH.get() == Some(&Search::Windows) {
         LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32
     } else {
@@ -221,6 +269,9 @@ pub fn test_opengl() -> Option<PathBuf> {
 /// The app's part, before its window is made. An error: there is to be no window.
 pub fn before_the_window() -> Result<(), NoWindow> {
     tracing::info!("the first step: {:?}", SEARCH.get());
+    for NotAhead { name, why } in not_ahead() {
+        tracing::warn!("the first step: Windows' own {name} couldn't be loaded ahead: {why}");
+    }
     opengl(test_opengl().as_deref()).map_err(|why| NoWindow {
         cause: Cause::Graphics,
         why: format!("OpenGL's library can't be loaded: {why}"),
