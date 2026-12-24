@@ -1,5 +1,6 @@
 //! The engine: preview, batch, journal, undo, purge. See the crate's documentation for the design.
 
+use std::any::Any;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::fs;
@@ -76,6 +77,19 @@ pub struct Config {
 pub trait Ask {
     /// No restore point could be made (`error` says why): go on without one?
     fn continue_without_restore_point(&mut self, error: &SysError) -> bool;
+
+    /// The first file of a set is about to move ([`Preview::together`]): the last moment to see that
+    /// its program runs. `set`: those of its changes that are still to be made, this one first. One
+    /// that was left already isn't among them, so fewer than the set has are a part of it.
+    ///
+    /// What it gives is kept until the last file of the set has moved, or was left, and dropped before
+    /// anything of the next set is asked: a lock file held open, for one. An error leaves every change
+    /// of `set` as it is, with why, and the batch goes on. The journal has their intents by then; a
+    /// crash in here finds that none was made.
+    fn before_set(&mut self, set: &[u32]) -> Result<Box<dyn Any>, (Left, String)> {
+        let _ = set;
+        Ok(Box::new(()))
+    }
 }
 
 impl<F: FnMut(&SysError) -> bool> Ask for F {
@@ -1997,11 +2011,20 @@ impl<S: System> Engine<S> {
                 .collect();
             let mut failed: Option<(u32, Halt, String)> = None;
             let mut in_set = None;
+            let members: Vec<(u32, Option<u32>)> = steps
+                .iter()
+                .map(|(seq, step, _)| (*seq, step.set))
+                .collect();
+            // What the caller said of the set being moved, once it was asked.
+            let mut asked: Option<Result<Box<dyn Any>, (Left, String)>> = None;
             for (seq, step, seen) in steps {
                 let pos = (batch, seq);
                 let time = self.now();
                 // Between two changes, never inside a set.
                 stopped |= progress.is_stopping() && (step.set.is_none() || step.set != in_set);
+                if step.set != in_set {
+                    asked = None;
+                }
                 in_set = step.set;
                 if stopped {
                     let reason = "not made: the batch was stopped".to_owned();
@@ -2067,6 +2090,21 @@ impl<S: System> Engine<S> {
                     tracing::info!(batch, seq, ?why, "left as it is");
                     after.push(self.skipped(pos, reason, Some(why), &mut report));
                     continue;
+                }
+                // The very last look, with only the move after it.
+                if step.set.is_some() {
+                    let answer = asked.get_or_insert_with(|| {
+                        let of_set = members
+                            .iter()
+                            .filter(|(n, set)| *n >= seq && *set == step.set);
+                        ask.before_set(&of_set.map(|(n, _)| *n).collect::<Vec<u32>>())
+                    });
+                    if let Err((why, reason)) = answer {
+                        tracing::info!(batch, seq, ?why, "its set is left as it is");
+                        let (why, reason) = (*why, reason.clone());
+                        after.push(self.skipped(pos, reason, Some(why), &mut report));
+                        continue;
+                    }
                 }
                 match self.apply(
                     pos,
@@ -2155,6 +2193,7 @@ impl<S: System> Engine<S> {
                     }
                 }
             }
+            drop(asked);
             // On the disk before "done" is: a power cut would bring back what was removed, or half of
             // a key, and take back a value. All after the last write, each hive once: one flush writes
             // the whole of it. What is in one that can't be written isn't called done: it stays open, as
