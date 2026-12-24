@@ -16,7 +16,8 @@ struct StandIn {
     raised: bool,
     finds: Result<(), Cant>,
     started: Mutex<Vec<String>>,
-    news: Mutex<Receiver<News>>,
+    /// For each start in turn.
+    news: Mutex<Vec<Receiver<News>>>,
 }
 
 impl Desk for StandIn {
@@ -32,7 +33,8 @@ impl Desk for StandIn {
     fn go(&self, yes: Yes, tell: &dyn Fn(News) -> bool) {
         let name = yes.program().name.clone();
         self.started.lock().unwrap().push(name);
-        while let Ok(n) = self.news.lock().unwrap().recv() {
+        let mine = self.news.lock().unwrap().remove(0);
+        while let Ok(n) = mine.recv() {
             tell(n);
         }
     }
@@ -42,7 +44,8 @@ struct Page {
     ctx: Context,
     st: State,
     desk: Arc<StandIn>,
-    tell: Option<Sender<News>>,
+    /// Who tells the news of each start.
+    tell: Vec<Sender<News>>,
 }
 
 /// The page of the made-up programs in this state.
@@ -69,7 +72,7 @@ const UNINSTALL: Pos2 = pos2(940.0, 120.0);
 
 impl Page {
     fn with(open: bool, raised: bool, finds: Result<(), Cant>) -> Page {
-        let (tell, news) = channel();
+        let (tell, news) = [channel(), channel()].into_iter().unzip();
         let desk = Arc::new(StandIn {
             open,
             raised,
@@ -84,7 +87,7 @@ impl Page {
             ctx: Context::default(),
             st,
             desk,
-            tell: Some(tell),
+            tell,
         }
     }
 
@@ -146,15 +149,29 @@ impl Page {
     }
 
     fn yes(&mut self) {
+        let before = self.started().len();
         // From the box itself to its first button.
         self.key(Key::Tab);
         self.key(Key::Enter);
-        self.until(|p| !p.started().is_empty());
+        self.until(|p| p.started().len() > before);
     }
 
+    /// News of the newest start.
     fn told(&mut self, news: News) {
-        self.tell.as_ref().unwrap().send(news).unwrap();
-        self.until(|p| matches!(&p.st.asking.at, At::Going(g) if g.last == Some(news)));
+        self.told_of(self.started().len() - 1, news);
+    }
+
+    fn told_of(&mut self, n: usize, news: News) {
+        let name = self.started()[n].clone();
+        self.tell[n].send(news).unwrap();
+        self.until(|p| {
+            let mut all = p.st.asking.going.iter();
+            all.any(|g| g.name == name && g.last == Some(news))
+        });
+    }
+
+    fn says(&self) -> String {
+        self.st.asking.says().unwrap_or_default()
     }
 }
 
@@ -174,10 +191,18 @@ fn a_closed_button_says_so_and_does_nothing() {
     assert!(OFF != OTHERS_OFF && page.started().is_empty());
 }
 
-/// On this PC, whatever it is: a test build outside a test machine shows the closed page.
+/// The real desk, on this PC, in a Hyper-V machine or not: nobody asked for it to be open. (The
+/// page as tests make it has the made-up programs' desk.)
 #[test]
 fn the_page_as_it_comes_is_closed() {
-    assert!(!Asking::default().is_open());
+    assert!(!Here.is_open());
+    let mut page = Page::new();
+    page.st.asking = Asking::on(Arc::new(Here));
+    page.select(1);
+    page.click(UNINSTALL);
+    assert!(matches!(page.st.asking.at, At::Nothing));
+    let drawn = page.draw(vec![]);
+    assert!(drawn.contains("Not available yet."), "{drawn}");
 }
 
 /// The question names the program, its publisher and the whole command.
@@ -194,6 +219,7 @@ fn the_question_says_what_is_started() {
         "Start uninstaller",
         "Cancel",
         "can't undo this",
+        "may begin to remove at once, without another question",
         "Windows asks you for them",
     ] {
         assert!(drawn.contains(want), "{want} in {drawn}");
@@ -245,10 +271,9 @@ fn only_the_button_starts_it() {
     assert_eq!(page.started().len(), 1);
 }
 
-/// One program at a time: none and two selected leave the button off, and so does an open
-/// uninstaller.
+/// None and two selected leave the button off, and so does an uninstaller that is known to be open.
 #[test]
-fn one_program_and_one_uninstaller_at_a_time() {
+fn the_button_waits_for_one_program_and_for_an_open_uninstaller() {
     let mut page = Page::new();
     page.draw(vec![]);
     page.click(UNINSTALL);
@@ -267,7 +292,7 @@ fn one_program_and_one_uninstaller_at_a_time() {
         }
         page.select(2);
         page.click(UNINSTALL);
-        assert!(matches!(page.st.asking.at, At::Going(_)), "{news:?}");
+        assert!(matches!(page.st.asking.at, At::Nothing), "{news:?}");
     }
     assert_eq!(page.started(), ["Example Chat"]);
     page.told(News::Closed {
@@ -275,6 +300,53 @@ fn one_program_and_one_uninstaller_at_a_time() {
         code: Some(0),
     });
     assert_eq!(page.st.asking.off(1), None, "it has closed");
+}
+
+/// While the first one's entry is still looked at, another program's question, cancelled or answered
+/// with yes, leaves its news standing, and what is told later is taken in.
+#[test]
+fn another_question_keeps_the_first_ones_news() {
+    let closed = |listed| News::Closed {
+        listed: Some(listed),
+        code: Some(0),
+    };
+    for yes in [false, true] {
+        let mut page = Page::new();
+        page.asked(1);
+        page.yes();
+        page.told(closed(true));
+        page.asked(2);
+        assert!(page.says().contains("Example Chat is still in the list"));
+        match yes {
+            true => page.yes(),
+            false => page.key(Key::Escape),
+        }
+        let says = page.says();
+        assert!(says.contains("Example Chat is still in the list"), "{says}");
+        assert_eq!(says.contains("Example Writer"), yes, "{says}");
+        page.st.due = Default::default();
+        page.told_of(0, closed(false));
+        assert!(page.st.due.is_asked(), "the list is read again");
+        let says = page.says();
+        assert!(says.contains("Example Chat is no longer in"), "{says}");
+        assert_eq!(says.contains("Example Writer"), yes, "{says}");
+    }
+}
+
+/// A reason why another one can't be started doesn't hide the first one's news either.
+#[test]
+fn another_ones_reason_keeps_the_first_ones_news() {
+    let mut page = Page::new();
+    page.asked(1);
+    page.yes();
+    page.told(News::Closed {
+        listed: Some(true),
+        code: Some(0),
+    });
+    page.st.asking.at = At::Said(Cant::Script.why().into());
+    let says = page.says();
+    assert!(says.starts_with(Cant::Script.why()), "{says}");
+    assert!(says.ends_with("Example Chat is still in the list."));
 }
 
 /// Whatever a program wrote about itself, the command stands first and stays in sight while the
@@ -389,7 +461,11 @@ fn what_became_of_it_is_said() {
         ),
         (
             closed(Some(true), None),
-            "Windows doesn't say when it closes",
+            "can't see whether it has finished. The program is still in the list.",
+        ),
+        (
+            closed(None, None),
+            "can't see whether it has finished, so the list is read again.",
         ),
         (
             closed(None, Some(0)),
@@ -413,8 +489,10 @@ fn what_became_of_it_is_said() {
         page.asked(1);
         page.yes();
         page.told(news);
-        let says = page.st.asking.says().unwrap();
+        let says = page.says();
         assert!(says.contains(want), "{want} in {says}");
+        let known = matches!(news, News::Closed { code: Some(_), .. });
+        assert!(known || !says.contains("closed"), "{says}");
         let reads = matches!(news, News::Closed { .. });
         assert_eq!(page.st.due.is_asked(), reads, "{news:?}");
     }
@@ -445,17 +523,29 @@ fn windows_installers_numbers_are_told() {
     }
 }
 
-/// A start whose thread ended without a word is neither open nor a success.
+/// A start whose thread ended without a word is neither open nor closed nor a success.
 #[test]
 fn an_end_without_a_word_is_not_known() {
-    let mut page = Page::new();
-    page.asked(1);
-    page.yes();
-    page.tell = None;
-    page.until(|p| matches!(&p.st.asking.at, At::Going(g) if g.news.is_none()));
-    let says = page.st.asking.says().unwrap();
-    assert!(says.contains("isn't known"), "{says}");
-    assert_eq!(page.st.asking.off(1), None);
+    for (open, want) in [
+        (false, "was started isn't known"),
+        (
+            true,
+            "can't see whether it has finished, so the list is read",
+        ),
+    ] {
+        let mut page = Page::new();
+        page.asked(1);
+        page.yes();
+        if open {
+            page.told(News::Open);
+        }
+        page.tell.clear();
+        page.until(|p| p.st.asking.going[0].news.is_none());
+        let says = page.says();
+        assert!(says.contains(want) && !says.contains("closed"), "{says}");
+        assert_eq!(page.st.due.is_asked(), open);
+        assert_eq!(page.st.asking.off(1), None);
+    }
 }
 
 /// The made-up copy for pictures finds something for each program, and has nothing to start with.

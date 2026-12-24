@@ -60,11 +60,11 @@ pub enum News {
     Not(Not),
     /// It is open.
     Open,
-    /// It has closed.
+    /// It has closed, or Windows can't follow it: which, says the code.
     Closed {
         /// Whether its program is still in the list; none when that couldn't be read.
         listed: Option<bool>,
-        /// The code it closed with; none when Windows doesn't say.
+        /// The code it closed with; none when it isn't known whether it has closed.
         code: Option<u32>,
     },
     /// Its program is still in the list.

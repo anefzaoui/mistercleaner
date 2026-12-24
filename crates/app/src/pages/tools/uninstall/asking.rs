@@ -1,6 +1,7 @@
 //! Tools > Uninstall's button (#21): what is started is looked up, the person is asked, and what
-//! becomes of it is said beside the list. One uninstaller at a time, a question before every start;
-//! the question can't be switched off and its answer is never kept.
+//! becomes of it is said beside the list. A question before every start: it can't be switched off and
+//! its answer is never kept. The next one waits until the program we started has closed; whether that
+//! goes on in a copy of itself can't be seen, so two may be open.
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -95,8 +96,6 @@ enum At {
     /// What would be started is being looked up.
     Looking(Program, Reading<Result<Start, Cant>, ()>),
     Asking(Asked),
-    /// The person said yes: what is told of it, and the last of it.
-    Going(Going),
     /// Nothing was started, and why.
     Said(String),
 }
@@ -119,6 +118,7 @@ impl Asked {
     }
 }
 
+/// An uninstaller after the yes: what is told of it, and the last of it.
 struct Going {
     name: String,
     installer: bool,
@@ -131,6 +131,8 @@ pub struct Asking {
     desk: Arc<dyn Desk>,
     open: Option<bool>,
     at: At,
+    /// What was started, the newest last; an earlier one as long as there may be news of it.
+    going: Vec<Going>,
 }
 
 impl Default for Asking {
@@ -150,6 +152,7 @@ impl Asking {
             desk,
             open: None,
             at: At::Nothing,
+            going: Vec::new(),
         }
     }
 
@@ -162,7 +165,7 @@ impl Asking {
     pub fn off(&self, chosen: usize) -> Option<&'static str> {
         match &self.at {
             At::Looking(..) | At::Asking(..) => Some("The uninstaller is being looked up."),
-            At::Going(g) if g.is_open() => Some("An uninstaller is open."),
+            _ if self.going.iter().any(Going::is_open) => Some("An uninstaller is open."),
             _ => (chosen != 1).then_some("Select one program to uninstall it."),
         }
     }
@@ -187,10 +190,11 @@ impl Asking {
     pub fn update(&mut self, ui: &Ui) -> bool {
         self.looked(ui);
         self.ask(ui);
-        match &mut self.at {
-            At::Going(g) => g.hear(),
-            _ => false,
+        let mut changed = false;
+        for g in &mut self.going {
+            changed |= g.hear();
         }
+        changed
     }
 
     fn looked(&mut self, ui: &Ui) {
@@ -274,28 +278,33 @@ impl Asking {
             ctx.request_repaint();
         };
         let thread = std::thread::Builder::new().name("mcl-uninstall".into());
-        self.at = match thread.spawn(work) {
-            Ok(_) => At::Going(Going {
-                name,
-                installer,
-                news: Some(news),
-                last: None,
-            }),
-            Err(e) => {
-                tracing::error!("Uninstall: no thread for the start: {e}");
-                At::Said(FAILED.into())
-            }
-        };
+        if let Err(e) = thread.spawn(work) {
+            tracing::error!("Uninstall: no thread for the start: {e}");
+            self.at = At::Said(FAILED.into());
+            return;
+        }
+        self.going.retain(|g| g.news.is_some());
+        self.going.push(Going {
+            name,
+            installer,
+            news: Some(news),
+            last: None,
+        });
     }
 
-    /// What is said beside the list.
+    /// What is said beside the list: the newest, and in short what became of the ones before it.
     pub fn says(&self) -> Option<String> {
-        match &self.at {
-            At::Nothing | At::Asking(..) => None,
+        /// There is room for no more.
+        const BEFORE: usize = 2;
+        let mut going = self.going.iter().rev();
+        let newest = match &self.at {
+            At::Nothing | At::Asking(..) => going.next().map(Going::says),
             At::Looking(..) => Some("Looking up its uninstaller…".into()),
-            At::Going(g) => Some(g.says()),
             At::Said(s) => Some(s.clone()),
-        }
+        };
+        let before = going.take(BEFORE).map(Going::in_short);
+        let all: Vec<_> = newest.into_iter().chain(before).collect();
+        (!all.is_empty()).then(|| all.join(" "))
     }
 
     /// A state for a picture: as if it had come this far with `p`.
@@ -332,12 +341,13 @@ impl Asking {
         // Made-up news never end: nobody is left who could tell more.
         let (tell, news) = mpsc::channel();
         std::mem::forget(tell);
-        self.at = At::Going(Going {
+        self.at = At::Nothing;
+        self.going = vec![Going {
             name: short(&p.name),
             installer: start.product.is_some(),
             news: Some(news),
             last: Some(last),
-        });
+        }];
     }
 }
 
@@ -394,8 +404,9 @@ impl Told {
             command: q.start.command(),
             rows,
             ours: vec![
-                "It is the program's own uninstaller. It decides what it removes, and that may \
-                 include your settings and files in the program.",
+                "It is the program's own uninstaller. It may begin to remove at once, without \
+                 another question. It decides what it removes, and that may include your settings \
+                 and files in the program.",
                 "Mister Cleaner can't undo this. To have the program back, install it again.",
                 rights,
             ],
@@ -522,10 +533,26 @@ impl Going {
                     self.last = Some(n);
                 }
                 Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => self.news = None,
+                Err(TryRecvError::Disconnected) => {
+                    // It was started, and nobody tells any more what became of it.
+                    changed |= self.last == Some(News::Open);
+                    self.news = None;
+                }
             }
         }
         changed
+    }
+
+    /// [`Going::says`] beside the news of a newer one.
+    fn in_short(&self) -> String {
+        let name = &self.name;
+        match self.last {
+            Some(News::Closed { listed, .. }) if listed != Some(false) => match listed {
+                Some(_) => format!("{name} is still in the list."),
+                None => format!("Whether {name} is still installed isn't known."),
+            },
+            _ => self.says(),
+        }
     }
 
     fn says(&self) -> String {
@@ -583,12 +610,16 @@ impl Going {
                  again when that has finished."
             ),
             (Some(true), _) if code.is_none() => format!(
-                "The uninstaller of {name} was started. Windows doesn't say when it closes. The \
-                 program is still in the list."
+                "The uninstaller of {name} was started. Mister Cleaner can't see whether it has \
+                 finished. The program is still in the list."
             ),
             (Some(true), _) => format!(
                 "The uninstaller has closed, and {name} is still in the list. It may have been \
                  cancelled, or it may still be working."
+            ),
+            (None, _) if code.is_none() => format!(
+                "The uninstaller of {name} was started. Mister Cleaner can't see whether it has \
+                 finished, so the list is read again."
             ),
             (None, _) => format!(
                 "The uninstaller has closed. Whether {name} is still installed isn't known: its \
