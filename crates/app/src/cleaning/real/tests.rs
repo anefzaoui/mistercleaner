@@ -692,6 +692,89 @@ fn programs_of_winapp2_are_seen_or_named() {
     assert!(update.exists());
 }
 
+/// An app that comes with Windows is a program like any other: nobody can see whether it runs, so it is named.
+#[test]
+fn an_app_of_windows_is_named_too() {
+    let row = Selected {
+        label: "Windows - Notepad".into(),
+        defs: vec!["winapp2/Windows Notepad".into()],
+    };
+    let mut w = world_with(&mcl_cleaners::definitions().items, vec![row], |_| {});
+    let app = r"Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe";
+    let (web, tab) = (
+        w.local(&format!(r"{app}\AC\made")),
+        w.local(&format!(r"{app}\LocalState\TabState\a.bin")),
+    );
+    write(&web, b"web");
+    write(&tab, b"never saved");
+    let (look, looked) = w.look();
+    assert_eq!(looked.unseen, ["Windows Notepad"]);
+    let cleaned = w.clean(look, How::Keep);
+    assert_eq!(cleaned.all.files, 1);
+    assert!(!web.exists() && tab.exists());
+}
+
+/// A program of which only some file names are known: seen by one of those, it is left alone; else it is named.
+#[test]
+fn a_program_known_in_part_is_seen_and_named() {
+    let row = Selected {
+        label: "Teams".into(),
+        defs: vec!["winapp2/Microsoft Teams".into()],
+    };
+    let mut w = world_with(&mcl_cleaners::definitions().items, vec![row], |_| {});
+    let log = w.roaming(r"Microsoft\Teams\logs.txt");
+    write(&log, b"log");
+    let (_, looked) = w.look();
+    assert_eq!(
+        (looked.all.files, &looked.unseen[..]),
+        (1, &["Microsoft Teams".to_owned()][..])
+    );
+    w.programs.runs("ms-teams.exe", true);
+    let (_, looked) = w.look();
+    assert_eq!(
+        (looked.all.files, &looked.open[0].name[..]),
+        (0, "Microsoft Teams")
+    );
+    assert!(looked.unseen.is_empty(), "it is said to be open already");
+}
+
+/// A row can have a program that is known and one that isn't: the second is named all the same.
+#[test]
+fn a_program_beside_a_known_one_is_named_too() {
+    let ini = "[Program *]\nLangSecRef=3021\nFileKey1=%AppData%\\Editor|*.tmp\n\
+               [Other Tool *]\nLangSecRef=3021\nFileKey1=%AppData%\\Other|*.tmp\n";
+    let mut w = world_of(ini, |_| {});
+    let defs = w.rows.iter().flat_map(|r| r.defs.clone()).collect();
+    w.rows = vec![Selected {
+        label: "Both".into(),
+        defs,
+    }];
+    write(&w.roaming(r"Editor\a.tmp"), b"a");
+    write(&w.roaming(r"Other\b.tmp"), b"b");
+    let (_, looked) = w.look();
+    assert_eq!((looked.all.files, looked.open.len()), (2, 0));
+    assert_eq!(looked.unseen, ["Other Tool"]);
+}
+
+/// Before an undo nobody is asked to close what this side sees by itself, also when a definition from
+/// another source of the same program names no file of it.
+#[test]
+fn an_undo_does_not_ask_about_a_program_it_can_see() {
+    let row = Selected {
+        label: "HandBrake - Logs".into(),
+        defs: vec!["winapp2/HandBrake".into()],
+    };
+    let mut w = world_with(&mcl_cleaners::definitions().items, vec![row], |_| {});
+    let log = w.roaming(r"HandBrake\logs\one.txt");
+    write(&log, b"log");
+    let clean = w.cleaned();
+    assert!(!log.exists());
+    assert!(w.past()[0].unseen.is_empty(), "{:?}", w.past()[0].unseen);
+    w.programs.runs("HandBrake.exe", true);
+    let back = w.undo(vec![clean]);
+    assert_eq!((back.files, &back.open[0].name[..]), (0, "HandBrake"));
+}
+
 /// Every folder of the person's own that Windows tells of is left alone: these, each somewhere else. Only
 /// asked, nothing is looked into.
 #[test]
@@ -1085,6 +1168,35 @@ FileKey2=%SystemDrive%\Mister Cleaner|*.log|RECURSE
     assert_eq!(cleaned.all.files, 1);
     assert_eq!(cleaned.all.left, [(Why::Refused, 1)], "the personal one");
     assert!(!goes.exists() && mine.exists() && own.exists());
+}
+
+/// What was never saved, and notes, stay also when a definition asks for all of it: no app has to run.
+#[test]
+fn what_was_never_saved_stays_whatever_a_definition_says() {
+    let ini = "[All *]\nLangSecRef=3021\nFileKey1=%LocalAppData%|*|RECURSE\nFileKey2=%AppData%|*|RECURSE\n";
+    let mut w = world_of(ini, |_| {});
+    let goes = w.local(r"Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe\AC\made");
+    let notes = w
+        .local(r"Packages\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe\LocalState\plum.sqlite-wal");
+    let mine = [
+        w.local(r"Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe\LocalState\TabState\a.bin"),
+        w.local(r"Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe\LocalState\WindowState\a.bin"),
+        w.local(r"Packages\Microsoft.WindowsSoundRecorder_8wekyb3d8bbwe\LocalState\a.m4a"),
+        w.local(r"Microsoft\Office\UnsavedFiles\Letter.asd"),
+        w.local(r"Comms\UnistoreDB\store.vol"),
+        w.roaming(r"Microsoft\Sticky Notes\StickyNotes.snt"),
+        notes,
+    ];
+    for path in mine.iter().chain([&goes]) {
+        write(path, b"text");
+    }
+    let (look, _) = w.look();
+    let cleaned = w.clean(look, How::DeleteNow);
+    assert_eq!(cleaned.all.files, 1, "{cleaned:?}");
+    assert!(!goes.exists());
+    for path in &mine {
+        assert!(path.exists(), "{}", path.display());
+    }
 }
 
 /// Nothing is even looked at when a folder that must be left alone can't be told, or for a test

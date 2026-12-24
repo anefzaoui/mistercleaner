@@ -123,7 +123,7 @@ pub(super) struct Row {
     pub label: String,
     loses: Option<String>,
     pub program: Option<Program>,
-    /// Its program's name, when nobody can see whether that one runs.
+    /// The name of a program of it that nobody can see running or not: a row can have another one beside it.
     unseen: Option<String>,
     /// It ran at the look: nothing of the row is in the preview.
     pub open: Option<OpenProgram>,
@@ -376,7 +376,6 @@ impl<W: Way> Mind<W> {
             }
             let program = Program::of(mine.iter().map(|i| items[*i]), &same);
             let unknown = mine.iter().find(|i| items[**i].program_unknown());
-            let unseen = unknown.filter(|_| program.is_none());
             let mut lacks = Vec::new();
             for what in mine.iter().flat_map(|i| missing(&analysis.items[*i])) {
                 if !lacks.contains(&what) {
@@ -390,7 +389,7 @@ impl<W: Way> Mind<W> {
                     .then(|| loses(&s.label, own_group)),
                 open: program.as_ref().and_then(|p| p.runs(&running)),
                 program,
-                unseen: unseen.map(|i| items[*i].program_name().to_owned()),
+                unseen: unknown.map(|i| items[*i].program_name().to_owned()),
                 missing: lacks,
                 left: Vec::new(),
                 left_registry: Vec::new(),
