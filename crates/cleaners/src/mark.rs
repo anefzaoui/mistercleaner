@@ -28,7 +28,6 @@
 use sha2::{Digest, Sha256};
 
 use crate::model::{EntryKind, Exclude, FileRule, FolderPolicy, Item, RegexFilter, Rule};
-use crate::page::Built;
 use crate::pattern::Dialect;
 use crate::registry::RegKey;
 
@@ -61,7 +60,8 @@ pub const NOTHING: &str = "nothing";
 /// The mark: 16 characters, or [`NOTHING`].
 pub fn mark(agreed: &Agreed) -> String {
     let definitions = agreed.definitions.iter().copied().flatten();
-    if crate::page::built(definitions, agreed.own_code) == Built::Not {
+    // As if databases could go: whether they may is no part of what the person agrees to.
+    if !crate::page::built(definitions, agreed.own_code, true).can_be_ticked() {
         return NOTHING.to_owned();
     }
     let hash = Sha256::digest(whole(agreed));

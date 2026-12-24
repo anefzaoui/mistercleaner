@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 
 use crate::Item;
 use crate::kinds::{self, ItemKind, Sorted};
+use crate::reach::{self, Reach};
 
 /// A tab of the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,39 +168,28 @@ pub fn own_code(id: &str) -> Option<&'static str> {
     OWN_CODE.iter().find(|(own, _)| *own == id).map(|(_, w)| *w)
 }
 
-/// How much of an item's job Mister Cleaner can do today.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Built {
-    /// Nothing of it: it can't be ticked, and the page says that it isn't built yet.
-    Not,
-    /// Some of it. The parts that nothing does yet, each once: the page names them.
-    Partly(Vec<&'static str>),
-    Whole,
-}
-
-/// How much of an item is built: what the rules of `definitions` can do today, and what code of ours
-/// does (`own_code`, its word in [`OWN_CODE`]). **The one place that says so.** It goes by the rules
-/// ([`crate::Rule::not_built`]), so an item is built by itself once a definition of files or registry
-/// entries does its job, and one whose whole definition is an edit inside a database isn't.
-pub fn built<'a>(definitions: impl IntoIterator<Item = &'a Item>, own_code: Option<&str>) -> Built {
-    let mut some = own_code.is_some();
-    let mut missing = Vec::new();
-    for rule in definitions.into_iter().flat_map(|d| &d.rules) {
-        match rule.not_built() {
-            None => some = true,
-            Some(part) if !missing.contains(&part) => missing.push(part),
-            Some(_) => {}
-        }
-    }
-    match (some, missing.is_empty()) {
-        (false, _) => Built::Not,
-        (true, true) => Built::Whole,
-        (true, false) => Built::Partly(missing),
+/// How much of an item's job Mister Cleaner can do today, and so whether it can be ticked: what its
+/// `definitions` reach ([`reach::of`]), and what code of ours does (`own_code`, its word in
+/// [`OWN_CODE`]). **The one place that says so.** It goes by the rules, so an item can be ticked by
+/// itself once a definition that can be carried out does its job. `sets_proven`: whether files that
+/// belong together may go (`abilities::SETS_PROVEN` in the app).
+pub fn built<'a>(
+    definitions: impl IntoIterator<Item = &'a Item>,
+    own_code: Option<&str>,
+    sets_proven: bool,
+) -> Reach {
+    let definitions: Vec<&Item> = definitions.into_iter().collect();
+    match reach::of(&definitions, sets_proven) {
+        reach if reach.can_be_ticked() => reach,
+        _ if own_code.is_some() => Reach::Whole,
+        // Databases may go by then, so they aren't why: the code for an edit inside one is missing.
+        _ if sets_proven => Reach::NotBuilt,
+        reach => reach,
     }
 }
 
 /// [`built`] for definitions named by their ids. The vendored ones are read when this is first asked.
-pub fn built_by<T: AsRef<str>>(ids: &[T], own_code: Option<&str>) -> Built {
+pub fn built_by<T: AsRef<str>>(ids: &[T], own_code: Option<&str>, sets_proven: bool) -> Reach {
     static BY_ID: OnceLock<HashMap<&'static str, &'static Item>> = OnceLock::new();
     let by_id = BY_ID.get_or_init(|| {
         let all = crate::definitions();
@@ -207,7 +197,7 @@ pub fn built_by<T: AsRef<str>>(ids: &[T], own_code: Option<&str>) -> Built {
         items.map(|d| (d.id.as_str(), d)).collect()
     });
     let named = ids.iter().filter_map(|id| by_id.get(id.as_ref()).copied());
-    built(named, own_code)
+    built(named, own_code, sets_proven)
 }
 
 /// A Winapp2 entry that does the same job as one of the page's items, without being one of its
@@ -242,8 +232,9 @@ pub fn repeated(
     REPEATS
         .iter()
         .filter(move |r| {
-            page.iter()
-                .any(|p| p.id == r.item && built_by(p.definitions, own_code(p.id)) != Built::Not)
+            page.iter().any(|p| {
+                p.id == r.item && built_by(p.definitions, own_code(p.id), false).can_be_ticked()
+            })
         })
         .map(|r| r.entry)
 }
