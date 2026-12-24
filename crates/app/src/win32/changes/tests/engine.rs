@@ -72,6 +72,11 @@ impl World {
         Probe::new(Win32System::with_rules(rules(&self.data())))
     }
 
+    /// The same for the person's own engine, its folder checked from the world's on.
+    pub(super) fn person(&self) -> Probe {
+        Probe::new(Win32System::with_person_top(&self.root))
+    }
+
     /// What the changes act on.
     pub(super) fn fill(&self) {
         let work = self.work();
