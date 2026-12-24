@@ -374,3 +374,32 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+# Pro, Enterprise and Education ask for signing by themselves from 24H2 on; Home doesn't.
+[[tweak]]
+id = "smb-signing-out"
+name = "Open shared folders only with signed traffic"
+does = "Windows opens folders on other devices only if both sides sign the traffic, so nobody in between can change it."
+loses = "Older network drives and routers that can't sign can't be opened any more, nor can shares without a password."
+page = "security"
+group = "Network"
+words = ["SMB signing", "NAS", "network drive"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 10240, to = 22631, proof = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing-overview" },
+    { from = 26100, editions = ["home"], proof = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing-overview", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters'
+name = "RequireSecuritySignature"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
