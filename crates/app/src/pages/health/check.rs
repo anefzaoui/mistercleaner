@@ -348,7 +348,9 @@ fn ask_windows(tell: &dyn Fn(News<u32, Protection>) -> bool) {
     }
     let products = os_more::read_antivirus(&sys);
     let defender = os_more::read_defender(&sys);
-    if !told(judge::antivirus(&products, &defender)) {
+    // Asked after its list: an empty one of a Security Center that hasn't started says nothing.
+    let center = sys.service_running("wscsvc");
+    if !told(judge::antivirus(&products, &defender, center, sys.now())) {
         return;
     }
     if let Ok(times) = os_more::read_updates(&sys) {

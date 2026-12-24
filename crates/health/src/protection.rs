@@ -98,37 +98,106 @@ fn is_up_to_date(state: i64) -> bool {
     (state >> 4) & 0xF == 0
 }
 
-/// Defender is on by its own word, while Security Center's list has none that is: both are told.
-fn defenders_word(list: &str) -> Protection {
-    Protection::new(
-        Kind::Antivirus,
-        Standing::On,
-        format!("Microsoft Defender: on, as it says itself. {list}"),
-    )
-    .by(Some(security_program("windowsdefender:")))
+/// What Defender says of itself.
+enum Word {
+    On,
+    /// On, without a word on how old its signatures are.
+    AgeUntold,
+    /// Off, or on with old signatures: which.
+    Look(String),
+    /// It is there, or may be, and doesn't say.
+    Silent,
+    /// Windows 7 and servers without it.
+    Absent,
 }
 
-/// The antivirus: Security Center's `products`, and Defender's own word on itself.
+/// Signatures older than this are out of date, as Windows counts them unless a policy says other.
+const OLD: i64 = 7 * 86_400;
+
+fn defenders_word(defender: &Result<Option<Defender>, WmiError>, now: i64) -> Word {
+    let d = match defender {
+        Ok(Some(d)) => d,
+        Ok(None) | Err(WmiError::Missing) => return Word::Absent,
+        Err(_) => return Word::Silent,
+    };
+    if d.service == Some(false) || d.antivirus == Some(false) {
+        return Word::Look("its antivirus is off".into());
+    }
+    match (d.realtime, d.updated) {
+        (Some(false), _) => Word::Look("real-time protection is off".into()),
+        (None, _) => Word::Silent,
+        (Some(true), None) => Word::AgeUntold,
+        (Some(true), Some(t)) if now - t > OLD => {
+            Word::Look(format!("on, but its signatures are {} old", age(now - t)))
+        }
+        (Some(true), Some(_)) => Word::On,
+    }
+}
+
+/// Defender in Security Center's list: it names its page in Windows Security, on Windows 8.1 and
+/// the first Windows 10 its old window.
+fn is_defender(p: &Antivirus) -> bool {
+    p.exe.as_deref().is_some_and(|exe| {
+        let exe = exe.trim_matches('"').to_ascii_lowercase();
+        exe == security_program("windowsdefender:").to_ascii_lowercase()
+            || exe.ends_with(r"\windows defender\msascui.exe")
+    })
+}
+
+/// The antivirus at `now`: Security Center's `products`, whether its service (`wscsvc`) runs, and
+/// Defender's own word on itself.
 pub fn antivirus(
     products: &Result<Vec<Antivirus>, WmiError>,
     defender: &Result<Option<Defender>, WmiError>,
+    center: Option<bool>,
+    now: i64,
 ) -> Protection {
     let new = |standing, says: String| Protection::new(Kind::Antivirus, standing, says);
-    // Defender names itself in Security Center by its page in Windows Security.
-    let realtime = match defender {
-        Ok(Some(d)) => d.realtime,
-        _ => None,
+    let defenders = |standing, says: String| {
+        new(standing, format!("Microsoft Defender: {says}"))
+            .by(Some(security_program("windowsdefender:")))
     };
+    const UNTOLD: &str = "on, but it doesn't say how old its signatures are";
+    let word = defenders_word(defender, now);
     let products = match products {
-        Ok(products) => products,
+        Ok(products) if !products.is_empty() => products,
+        // An empty list says something only while the Security Center runs: it starts late.
+        Ok(_) => {
+            let empty = "Windows' list of antivirus programs is empty";
+            let runs = center == Some(true);
+            return match word {
+                Word::On => defenders(Standing::On, format!("on, as it says itself. {empty}")),
+                Word::AgeUntold => defenders(Standing::Unknown, format!("{UNTOLD}. {empty}")),
+                Word::Look(why) if runs => defenders(
+                    Standing::Attention,
+                    format!("{why}. Windows knows of no other antivirus on this PC"),
+                ),
+                Word::Look(why) => defenders(
+                    Standing::Unknown,
+                    format!("{why}. {empty}, and its Security Center isn't known to run"),
+                ),
+                Word::Absent if runs => new(
+                    Standing::Attention,
+                    "Windows knows of no antivirus on this PC".into(),
+                ),
+                Word::Silent if runs => new(
+                    Standing::Unknown,
+                    format!("{empty}, and Microsoft Defender doesn't say whether it is on"),
+                ),
+                Word::Absent | Word::Silent => new(
+                    Standing::Unknown,
+                    format!("{empty}, and its Security Center isn't known to run"),
+                ),
+            };
+        }
         // No Security Center (Windows Server), or no answer: Defender may still tell.
         Err(why) => {
-            return match (defender, realtime) {
-                (Ok(Some(_)), Some(true)) => new(Standing::On, "Microsoft Defender: on".into()),
-                (Ok(Some(_)), Some(false)) if *why == WmiError::Missing => new(
-                    Standing::Attention,
-                    "Microsoft Defender: real-time protection is off".into(),
-                ),
+            return match word {
+                Word::On => defenders(Standing::On, "on".into()),
+                Word::AgeUntold => defenders(Standing::Unknown, UNTOLD.into()),
+                Word::Look(look) if *why == WmiError::Missing => {
+                    defenders(Standing::Attention, look)
+                }
                 _ => new(
                     Standing::Unknown,
                     format!("Windows' list of antivirus programs: {}", why.why()),
@@ -136,66 +205,54 @@ pub fn antivirus(
             };
         }
     };
-    if products.is_empty() {
-        let (standing, says) = match (defender, realtime) {
-            (_, Some(true)) => {
-                return defenders_word("Windows' list of antivirus programs is empty");
-            }
-            (_, Some(false)) => (
-                Standing::Attention,
-                "Microsoft Defender: real-time protection is off. Windows knows of no other \
-                 antivirus on this PC",
-            ),
-            (Ok(None) | Err(WmiError::Missing), None) => (
-                Standing::Attention,
-                "Windows knows of no antivirus on this PC",
-            ),
-            // It is there, or may be, and doesn't say.
-            _ => (
-                Standing::Unknown,
-                "Windows' list of antivirus programs is empty, and Microsoft Defender doesn't say \
-                 whether it is on",
-            ),
-        };
-        return new(standing, says.into());
-    }
+
     let said = |p: &Antivirus| match p.state {
         Some(state) => format!("{}: {}", p.name, antivirus_text(state)),
         None => format!("{}: its state isn't told", p.name),
     };
+    let of = |p: &Antivirus, standing| new(standing, said(p)).by(p.exe.clone());
+    let fresh = |p: &Antivirus| p.state.is_some_and(is_up_to_date);
     let on: Vec<&Antivirus> = products
         .iter()
         .filter(|p| p.state.and_then(is_on) == Some(true))
         .collect();
-    let of = |p: &Antivirus, standing| new(standing, said(p)).by(p.exe.clone());
-    let is_defender =
-        |p: &Antivirus| p.exe.as_deref() == Some(&*security_program("windowsdefender:"));
-    let fresh = |p: &&&Antivirus| p.state.is_some_and(is_up_to_date);
-    // One that is on and up to date is enough. Defender may be on with its watch switched off.
-    if let Some(p) = on
-        .iter()
-        .filter(fresh)
-        .find(|p| !(is_defender(p) && realtime == Some(false)))
-    {
+    // One that is on and up to date is enough. Defender may be called on while it says otherwise.
+    let doubted = |p: &Antivirus| match &word {
+        Word::Look(why) if is_defender(p) => Some(why),
+        _ => None,
+    };
+    if let Some(p) = on.iter().find(|p| fresh(p) && doubted(p).is_none()) {
         return of(p, Standing::On);
     }
-    if let Some(p) = on.iter().find(fresh) {
-        return new(
-            Standing::Attention,
-            format!("{}: real-time protection is off", p.name),
-        )
-        .by(p.exe.clone());
-    }
-    if let Some(p) = on.first() {
-        return of(p, Standing::Attention);
-    }
-    if realtime == Some(true) {
-        return defenders_word(&format!("In Windows' list, {}", said(&products[0])));
-    }
+    let own = products.iter().find(|p| is_defender(p));
+    let listed = |p: &Antivirus| format!("In Windows' list, {}", said(p));
+    let judged = if let Some((p, why)) = on.iter().find_map(|p| Some((*p, doubted(p)?))) {
+        new(Standing::Attention, format!("{}: {why}", p.name)).by(p.exe.clone())
+    } else if let Some(p) = on.first() {
+        of(p, Standing::Attention)
+    } else {
+        // None in the list is on: Defender may be, by its own word. Its age may be the list's.
+        let itself = |p| format!("on, as it says itself. {}", listed(p));
+        match (&word, own) {
+            (Word::On | Word::AgeUntold, Some(p)) if fresh(p) => {
+                return defenders(Standing::On, itself(p));
+            }
+            (Word::On, None) => return defenders(Standing::On, itself(&products[0])),
+            (Word::On | Word::AgeUntold, Some(p)) => defenders(Standing::Attention, itself(p)),
+            (Word::AgeUntold, None) => {
+                let says = format!("{UNTOLD}. {}", listed(&products[0]));
+                return defenders(Standing::Unknown, says);
+            }
+            _ => of(&products[0], Standing::Attention),
+        }
+    };
     // None is surely on: one whose state Windows doesn't tell may be.
     match products.iter().find(|p| p.state.and_then(is_on).is_none()) {
-        Some(p) => of(p, Standing::Unknown),
-        None => of(&products[0], Standing::Attention),
+        Some(p) if judged.says == said(p) => of(p, Standing::Unknown),
+        Some(p) => {
+            new(Standing::Unknown, format!("{}. {}", judged.says, said(p))).by(judged.program)
+        }
+        None => judged,
     }
 }
 
