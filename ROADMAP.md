@@ -212,7 +212,10 @@ Phase E, the classic cleaner's features done properly:
 - 📋 Disk Analyzer ([#26](https://github.com/anefzaoui/mistercleaner/issues/26))
 - 📋 Duplicate Finder ([#27](https://github.com/anefzaoui/mistercleaner/issues/27))
 - 📋 Drive Wiper ([#28](https://github.com/anefzaoui/mistercleaner/issues/28))
-- 📋 Health Check, with repairs for disabled protections ([#29](https://github.com/anefzaoui/mistercleaner/issues/29))
+- 🔄 Health Check, with repairs for disabled protections ([#29](https://github.com/anefzaoui/mistercleaner/issues/29))
+  - 🔄 The check, which only looks: the safe items of Custom Clean, what starts with Windows, and whether Windows' protections are on; four cards, each with a page that lists every item, and Windows' own page to open for a protection (written, not run on a real PC yet)
+  - 📋 Programs with updates on the Security card, once Software Updater has its list
+  - 📋 Cleaning from the summary, once Run Cleaner is on
 
 Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout](docs/debloat.md); each tweak its own switch with an exact undo, each removal saying whether it can come back; from the feature catalog, #9):
 - 📋 The Debloat section, its search and its filter for this PC, once the change engine is in use ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
