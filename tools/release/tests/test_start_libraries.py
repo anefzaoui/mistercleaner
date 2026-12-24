@@ -179,7 +179,7 @@ class StartLibraries(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("load flag", said)
 
-    def test_each_first_use_lies_in_its_librarys_table(self):
+    def test_each_first_use_lies_in_the_table_of_its_library(self):
         for wide in (True, False):
             right = program(["KERNEL32.dll"], wide, later="right")
             self.assertEqual(self.says(right), (0, ""))
