@@ -234,7 +234,11 @@ struct Table {
 }
 
 impl Table {
-    fn new(pieces: Vec<Piece>, size: u64, record: u32) -> Table {
+    /// `most` is what the drive holds: a table that says it is longer is as long as that. It never
+    /// has a hole, so one ends it.
+    fn new(mut pieces: Vec<Piece>, size: u64, most: u64, record: u32) -> Table {
+        let sound = pieces.iter().take_while(|p| p.at.is_some()).count();
+        pieces.truncate(sound);
         let mut starts = Vec::with_capacity(pieces.len());
         let mut len = 0u64;
         for p in &pieces {
@@ -244,7 +248,7 @@ impl Table {
         Table {
             pieces,
             starts,
-            len: len.min(size),
+            len: len.min(size).min(most),
             record,
         }
     }
@@ -284,7 +288,7 @@ fn link(reference: u64) -> Link {
 }
 
 /// The unnamed data of record `no`, whose bytes at `at` on the disk are `b`; also from the records its
-/// attribute list names. None when it has none.
+/// attribute list names. None when nothing says any more what it is.
 fn data<R: Read + Seek>(
     disk: &mut Disk<R>,
     table: &Table,
@@ -329,9 +333,10 @@ fn data<R: Read + Seek>(
     let mut whole = true;
     if let Some(l) = all.iter().find(|a| a.kind == LIST) {
         let list = list(disk, space, l);
-        whole = list.is_some();
+        let (named_there, sound) = entries(list.as_deref().unwrap_or_default());
+        whole = list.is_some() && sound;
         let mut asked = HashSet::new();
-        for (kind, named, of) in entries(list.as_deref().unwrap_or_default()) {
+        for (kind, named, of) in named_there {
             if kind != DATA || named || of.no == no || !asked.insert(of.no) {
                 continue;
             }
@@ -347,13 +352,8 @@ fn data<R: Read + Seek>(
         }
     }
     if parts.is_empty() {
-        // None at all, or its list names one that is gone.
-        return (!whole).then_some(Data {
-            place: Place::Unknown,
-            size: 0,
-            packed: None,
-            whole,
-        });
+        // Every file has data, an empty one too: what said where is gone or was used again.
+        return None;
     }
     parts.sort_by_key(|p| p.0);
     let (mut pieces, mut next) = (Vec::new(), 0u64);
@@ -431,20 +431,25 @@ fn list<R: Read + Seek>(disk: &mut Disk<R>, space: &Space, a: &Attribute) -> Opt
     }
 }
 
-/// An attribute list's entries: each attribute's kind, whether it has a name, and its record.
-fn entries(b: &[u8]) -> impl Iterator<Item = (u32, bool, Link)> + '_ {
-    let mut at = 0;
-    std::iter::from_fn(move || {
+/// An attribute list's entries: each attribute's kind, whether it has a name, and its record; and
+/// whether the list is sound to its end. One that was erased or used again isn't.
+fn entries(b: &[u8]) -> (Vec<(u32, bool, Link)>, bool) {
+    let (mut all, mut at) = (Vec::new(), 0);
+    let one = |at: usize| {
         let kind = bytes::u32(b, at)?;
         let len = usize::from(bytes::u16(b, at + 4)?);
         let named = bytes::u8(b, at + 6)? != 0;
         let of = link(bytes::u64(b, at + 16)?);
-        if len < 24 {
-            return None;
-        }
+        let sound = kind != 0 && len >= 24 && at + len <= b.len();
+        sound.then_some((len, (kind, named, of)))
+    };
+    // Each takes 24 bytes or more.
+    while let Some((len, entry)) = one(at) {
+        all.push(entry);
         at += len;
-        Some((kind, named, of))
-    })
+    }
+    let sound = at == b.len() && !all.is_empty();
+    (all, sound)
 }
 
 /// The name people see, and its folder: a file can also have a short one for DOS.
@@ -500,7 +505,7 @@ pub fn scan<R: Read + Seek>(
     let first = record_at(disk, v.table, v.record).ok()?;
     let own = attributes(&first).0;
     // With the pieces its own record names, the records that name the others can be read.
-    let alone = Table::new(Vec::new(), 0, v.record);
+    let alone = Table::new(Vec::new(), 0, 0, v.record);
     let start: Vec<Attribute> = attributes(&first).0;
     let start: Vec<Attribute> = start.into_iter().filter(|a| a.kind != LIST).collect();
     let mut table = alone;
@@ -509,7 +514,7 @@ pub fn scan<R: Read + Seek>(
         let Place::Pieces { pieces, .. } = d.place else {
             return None;
         };
-        table = Table::new(pieces, d.size, v.record);
+        table = Table::new(pieces, d.size, v.total * v.cluster, v.record);
     }
 
     // Without a bitmap nothing is called free.
@@ -592,7 +597,7 @@ fn file<R: Read + Seek>(
         place: Place::Unknown,
         size: 0,
         packed: None,
-        whole: sound,
+        whole: false,
     });
     match elsewhere(&all) {
         Some(Elsewhere::Packed) => d.packed = Some(Packed::Compressed),
@@ -656,6 +661,30 @@ mod tests {
             assert!(!sound, "{what}");
             assert!(pieces.len() <= 1, "{what}: {pieces:?}");
         }
+    }
+
+    /// A hole of nearly 2^64 bytes, or a size beyond the drive's, gives no more records to go through.
+    #[test]
+    fn a_table_is_no_longer_than_the_drive() {
+        let piece = |at, len| Piece { at, len };
+        let hole = vec![piece(Some(0), 8192), piece(None, u64::MAX / 2), piece(Some(0), 8192)];
+        assert_eq!(Table::new(hole, u64::MAX, 1 << 20, 1024).count(), 8);
+        let again = vec![piece(Some(0), 1 << 20); 5000];
+        assert_eq!(Table::new(again, u64::MAX, 1 << 20, 1024).count(), 1024);
+    }
+
+    #[test]
+    fn a_list_that_was_erased_is_not_sound() {
+        let mut b = [0; 48];
+        assert_eq!(entries(&b), (Vec::new(), false));
+        for at in [0, 24] {
+            b[at..at + 6].copy_from_slice(&[0x80, 0, 0, 0, 24, 0]);
+        }
+        let (all, sound) = entries(&b);
+        assert!(sound && all.len() == 2);
+        b[24..].fill(0);
+        let (all, sound) = entries(&b);
+        assert!(!sound && all.len() == 1);
     }
 
     #[test]
