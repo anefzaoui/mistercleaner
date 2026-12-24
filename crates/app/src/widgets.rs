@@ -128,20 +128,9 @@ pub fn list_header_cells(r: Rect, cols: &[(&str, f32)]) -> Vec<Rect> {
         .collect()
 }
 
-/// An empty list body with a border, optionally with a grey hint in the middle.
-pub fn list_body(ui: &Ui, r: Rect, hint: &str) {
-    let t = theme::get();
-    let p = ui.painter();
-    p.rect_filled(r, 0.0, t.content_bg);
-    if !hint.is_empty() {
-        p.text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            hint,
-            font(m::FONT_UI),
-            t.text_dim,
-        );
-    }
+/// An empty list body.
+pub fn list_body(ui: &Ui, r: Rect) {
+    ui.painter().rect_filled(r, 0.0, theme::get().content_bg);
 }
 
 pub fn frame(ui: &Ui, r: Rect) {
