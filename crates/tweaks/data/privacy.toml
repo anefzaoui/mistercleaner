@@ -2279,3 +2279,32 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-presence"
+name = "Apps can't see whether I am there"
+does = "No app from the Store can use a sensor that sees whether somebody is in front of the PC. Other programs are not affected."
+loses = "Apps that pause when you walk away no longer do."
+page = "privacy"
+group = "What apps may use"
+words = ["presence sensing"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:presence"
+windows = [
+    { from = 26100, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesshumanpresence" },
+    { from = 26100, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesshumanpresence", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessHumanPresence"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
