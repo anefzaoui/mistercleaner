@@ -14,8 +14,8 @@ use mcl_cleaners::{
 use serde_json::{Value, json};
 
 use crate::cookies::{Jar, Keep, NotRead, files, found, hosts};
-use crate::paths::{Wrong, kinds, path};
-use crate::places::At;
+use crate::paths::{Wrong, hint, kinds, path};
+use crate::places::{At, Is, Programs};
 use crate::schedule::{Often, Plan, When};
 use crate::*;
 
@@ -86,6 +86,17 @@ fn kinds_of_files_are_names_without_a_folder() {
     assert_eq!(kinds(&many.join(";")), Err(Wrong::TooManyKinds));
 }
 
+#[test]
+fn a_kind_without_its_star_is_pointed_out() {
+    let said = |text: &str| hint(&kinds(text).unwrap());
+    for text in ["docx", "*.tmp; PST", ".log"] {
+        let said = said(text).unwrap_or_else(|| panic!("{text}"));
+        assert!(said.contains("exactly this name"), "{said}");
+    }
+    assert!(said("docx").unwrap().contains("*.docx"));
+    assert_eq!(said("*.docx; notes.txt; Makefile; *"), None);
+}
+
 // ---- which places are refused ----
 
 /// A disk with these files and folders; everything above them is a folder.
@@ -94,6 +105,8 @@ struct Made {
     at: BTreeMap<String, At>,
     real: BTreeMap<String, String>,
     programs: Vec<String>,
+    /// The number of each drive that isn't 1.
+    drives: BTreeMap<char, u32>,
 }
 
 impl Made {
@@ -118,8 +131,18 @@ impl Look for Made {
             None => (self.at(path) != At::Nothing).then(|| path.to_owned()),
         }
     }
-    fn holds_program(&self, folder: &str) -> bool {
-        self.programs.iter().any(|p| p.eq_ignore_ascii_case(folder))
+    fn programs(&self, folder: &str, deep: bool) -> Programs {
+        let holds = |p: &String| {
+            p.eq_ignore_ascii_case(folder) || (deep && paths::lies(p, folder) == paths::Lies::Below)
+        };
+        match self.programs.iter().any(holds) {
+            true => Programs::Some,
+            false => Programs::None,
+        }
+    }
+    fn drive(&self, path: &str) -> Option<u32> {
+        let letter = path.chars().next()?;
+        Some(self.drives.get(&letter).copied().unwrap_or(1))
     }
 }
 
@@ -136,7 +159,8 @@ fn env() -> Env {
 }
 
 fn places() -> Places {
-    Places::new(&env(), [r"D:\Tools\Cleaner data".to_owned()])
+    let own = [r"D:\Tools\Cleaner data".to_owned()];
+    Places::new(&env(), Some(&Folders::default()), own, &Made::default())
 }
 
 #[test]
@@ -164,6 +188,14 @@ fn windows_programs_and_the_persons_main_folders_are_refused() {
         (r"C:\Users\someone\Desktop", Refused::Personal),
         (r"C:\Users\someone\downloads", Refused::Personal),
         (r"C:\Users\someone\OneDrive - Work", Refused::Personal),
+        // Where OneDrive keeps the main folders it backs up.
+        (r"C:\Users\someone\OneDrive\Desktop", Refused::Personal),
+        (
+            r"C:\Users\someone\onedrive - work\documents",
+            Refused::Personal,
+        ),
+        (r"D:\OneDrive\Pictures", Refused::Personal),
+        (r"D:\Dropbox", Refused::Personal),
         // Set to another place by the person.
         (r"D:\My papers", Refused::Personal),
         (r"C:\Users\Public\Documents\x", Refused::OtherAccount),
@@ -177,6 +209,8 @@ fn windows_programs_and_the_persons_main_folders_are_refused() {
     for path in [
         r"C:\Users\someone\Downloads\old",
         r"C:\Users\someone\OneDrive - Work\exports",
+        r"C:\Users\someone\OneDrive\Desktop\old",
+        r"C:\Users\someone\onedrive-client\build",
         r"D:\My papers\drafts",
         r"C:\Users\someone\builds",
         r"D:\Tools\Other",
@@ -193,9 +227,101 @@ fn unknown_places_refuse_everything() {
     for name in ["WinDir", "UserProfile", "ProgramFiles"] {
         let mut env = env();
         env.set(name, []);
-        let places = Places::new(&env, []);
+        let known = Folders::default();
+        let places = Places::new(&env, Some(&known), [], &Made::default());
         assert_eq!(places.judge(r"D:\old"), Err(Refused::Unsure), "{name}");
     }
+    // Windows didn't say where Documents and the others are.
+    let places = Places::new(&env(), None, [], &Made::default());
+    assert_eq!(places.judge(r"D:\old"), Err(Refused::Unsure));
+}
+
+/// The account's folders outside its profile, which its variables don't name.
+#[test]
+fn a_main_folder_is_refused_wherever_windows_says_it_is() {
+    let folders = Folders {
+        personal: vec![r"E:\Data\Papers".to_owned(), r"\\server\music".to_owned()],
+        data: vec![r"E:\Roaming".to_owned()],
+    };
+    let places = Places::new(&env(), Some(&folders), [], &Made::default());
+    for (path, wanted) in [
+        (r"E:\Data\Papers", Err(Refused::Personal)),
+        (r"E:\Data", Err(Refused::Personal)),
+        (r"E:\Roaming\App\cache", Err(Refused::Programs)),
+        (r"E:\Data\Papers\old", Ok(())),
+        (r"E:\Data\Other", Ok(())),
+    ] {
+        assert_eq!(places.judge(path), wanted, "{path}");
+    }
+}
+
+/// `C:\Users\someone\Documents` is a junction to another drive: the place it leads to is refused too.
+/// One that can't be followed could lead anywhere.
+#[test]
+fn a_main_folder_behind_a_link_is_refused_where_it_really_is() {
+    let documents = r"C:\Users\someone\Documents";
+    let mut disk = Made::default().with(documents, At::Link);
+    let known = Folders::default();
+    let real = disk
+        .real
+        .insert(documents.to_lowercase(), r"D:\Archive\Papers".to_owned());
+    assert_eq!(real, None);
+    disk.real
+        .insert(r"c:\users\someone".to_owned(), r"D:\Home\me".to_owned());
+    let places = Places::new(&env(), Some(&known), [], &disk);
+    for (path, wanted) in [
+        (r"D:\Archive\Papers", Err(Refused::Personal)),
+        (r"D:\Archive", Err(Refused::Personal)),
+        (r"D:\Archive\Papers\old", Ok(())),
+        // The profile's own rules hold where it really is.
+        (r"D:\Home", Err(Refused::Profile)),
+        (r"D:\Home\me\.ssh", Err(Refused::Programs)),
+        (r"D:\Home\you", Err(Refused::OtherAccount)),
+        (r"D:\Home\me\builds", Ok(())),
+    ] {
+        assert_eq!(places.judge(path), wanted, "{path}");
+    }
+
+    struct Closed(Made);
+    impl Look for Closed {
+        fn at(&self, path: &str) -> At {
+            self.0.at(path)
+        }
+        fn real(&self, path: &str) -> Option<String> {
+            let closed = path.eq_ignore_ascii_case(r"C:\Users\someone\Documents");
+            self.0.real(path).filter(|_| !closed)
+        }
+        fn programs(&self, folder: &str, deep: bool) -> Programs {
+            self.0.programs(folder, deep)
+        }
+        fn drive(&self, path: &str) -> Option<u32> {
+            self.0.drive(path)
+        }
+    }
+    let places = Places::new(&env(), Some(&known), [], &Closed(disk));
+    assert_eq!(places.judge(r"D:\old"), Err(Refused::Unsure));
+}
+
+/// The same letter tomorrow can be another stick.
+#[test]
+fn an_entry_holds_on_the_drive_it_was_added_on_only() {
+    let mut disk = Made::default().with(r"E:\old", At::Folder);
+    let typed = Inclusion::folder(r"e:\old", "", true, false).unwrap();
+    assert_eq!(
+        typed.judge(&places(), &disk),
+        Err(Refused::OtherDrive),
+        "from a file that doesn't say which drive"
+    );
+    let entry = typed.found(&places(), &disk).unwrap();
+    assert_eq!(entry.drive, Some(1));
+    assert_eq!(entry.judge(&places(), &disk), Ok(()));
+    let back = Inclusion::read(&entry.write()).unwrap();
+    assert_eq!(back, entry);
+    disk.drives.insert('E', 2);
+    assert_eq!(back.judge(&places(), &disk), Err(Refused::OtherDrive));
+    let mut strange = entry.write();
+    strange["drive"] = json!("1");
+    assert_eq!(Inclusion::read(&strange), None);
 }
 
 #[test]
@@ -209,12 +335,14 @@ fn links_missing_places_and_programs_are_refused() {
         .with(r"D:\link\in", At::Folder)
         .with(r"D:\closed", At::Unreadable)
         .with(r"D:\game", At::Folder)
+        .with(r"D:\tools\old", At::Folder)
         .with(r"S:\deep", At::Folder)
         .with(r"D:\PROGRA~1", At::Folder)
         .with(r"D:\OLDLOG~1", At::Folder);
     // Adding what is in it made it a folder.
     disk.at.insert(r"d:\link".to_owned(), At::Link);
     disk.programs.push(r"D:\game".to_owned());
+    disk.programs.push(r"D:\tools\old\app".to_owned());
     // `subst S: D:\old`, and a short name for a folder that is refused.
     disk.real
         .insert(r"s:\deep".to_owned(), r"D:\old\deep".to_owned());
@@ -222,7 +350,7 @@ fn links_missing_places_and_programs_are_refused() {
         .insert(r"d:\progra~1".to_owned(), r"D:\Program Files".to_owned());
     disk.real
         .insert(r"d:\oldlog~1".to_owned(), r"D:\old logs".to_owned());
-    for (path, folder, wanted) in [
+    for (path, is, wanted) in [
         (r"D:\old\logs", true, Ok(())),
         (r"D:\OLD\Logs", true, Ok(())),
         (r"D:\old\a.log", false, Ok(())),
@@ -238,8 +366,16 @@ fn links_missing_places_and_programs_are_refused() {
         (r"S:\deep", true, Err(Refused::Elsewhere)),
         (r"D:\PROGRA~1", true, Err(Refused::Windows)),
     ] {
-        assert_eq!(places.look(path, folder, &disk), wanted, "{path}");
+        let is = if is { Is::Tree } else { Is::File };
+        assert_eq!(places.look(path, is, &disk), wanted, "{path}");
     }
+    // A program further down counts when what is there goes too.
+    let below = r"D:\tools\old";
+    assert_eq!(places.look(below, Is::Folder, &disk), Ok(()));
+    assert_eq!(
+        places.look(below, Is::Tree, &disk),
+        Err(Refused::HoldsProgram)
+    );
 }
 
 /// A drive of another computer: Windows' own answer isn't a place on a drive.
@@ -253,12 +389,15 @@ fn a_place_without_a_real_path_here_is_refused() {
         fn real(&self, _: &str) -> Option<String> {
             None
         }
-        fn holds_program(&self, _: &str) -> bool {
-            false
+        fn programs(&self, _: &str, _: bool) -> Programs {
+            Programs::None
+        }
+        fn drive(&self, _: &str) -> Option<u32> {
+            None
         }
     }
     assert_eq!(
-        places().look(r"M:\share", true, &Network),
+        places().look(r"M:\share", Is::Tree, &Network),
         Err(Refused::Elsewhere)
     );
 }
@@ -303,8 +442,8 @@ fn what_isnt_understood_stays_as_it_came() {
     assert!(list.has_unknown());
     assert_eq!(list.write(), came);
     // Another change keeps them too.
-    assert!(list.add(Exclusion::file(r"C:\c.txt").unwrap()));
-    assert!(!list.add(Exclusion::file(r"C:\c.txt").unwrap()));
+    assert_eq!(list.add(Exclusion::file(r"C:\c.txt").unwrap()), Ok(()));
+    assert!(list.add(Exclusion::file(r"C:\c.txt").unwrap()).is_err());
     list.remove(&[0]);
     assert_eq!(list.write()[0]["type"], "drive");
     assert_eq!(list.write().as_array().unwrap().len(), 6);
@@ -312,7 +451,16 @@ fn what_isnt_understood_stays_as_it_came() {
     // Not a list at all, and one no person wrote.
     assert!(List::<Site>::read(&json!("example.com")).has_unknown());
     let long = Value::Array(vec![json!("a.example"); MOST_ENTRIES + 1]);
-    assert_eq!(List::<Site>::read(&long).0.len(), 1);
+    // Another list's change leaves them as they came, and nothing goes beside them.
+    for came in [json!("example.com"), long] {
+        let mut list = List::<Site>::read(&came);
+        assert!(list.0.len() == 1 && list.has_unknown());
+        assert!(list.add(Site::new("b.example").unwrap()).is_err());
+        assert_eq!(list.write(), came);
+        list.remove(&[0]);
+        assert_eq!(list.add(Site::new("b.example").unwrap()), Ok(()));
+        assert_eq!(list.write(), json!(["b.example"]));
+    }
     assert_eq!(List::<Site>::read(&Value::Null), List::default());
 }
 
@@ -328,6 +476,13 @@ fn an_unknown_exclusion_refuses_and_an_unknown_site_keeps_all() {
         .ready(&env(), &places(), &Made::default())
         .unwrap_err();
     assert_eq!(why.0, UNREAD_EXCLUSION);
+    // Nor do lists that may miss something.
+    let unsure = Lists {
+        unsure: true,
+        ..Lists::default()
+    };
+    let why = unsure.ready(&env(), &places(), &Made::default());
+    assert_eq!(why.unwrap_err().0, UNSURE);
 
     let keep = Keep::new(&List::read(&json!([7])));
     assert!(!keep.is_empty() && keep.keeps("any.example"));
@@ -430,6 +585,35 @@ fn own() -> OwnFolders {
     OwnFolders::new(&elsewhere, None, [], Arc::new(OneName)).unwrap()
 }
 
+/// The disk, of which only the test's own folder is looked at.
+struct Within(PathBuf);
+
+impl Within {
+    fn has(&self, path: &str) -> bool {
+        Path::new(path).starts_with(&self.0) || self.0.starts_with(path)
+    }
+}
+
+impl Look for Within {
+    fn at(&self, path: &str) -> At {
+        match self.has(path) {
+            true => Disk(|_| Some(1)).at(path),
+            false => At::Nothing,
+        }
+    }
+    fn real(&self, path: &str) -> Option<String> {
+        self.has(path)
+            .then(|| Disk(|_| Some(1)).real(path))
+            .flatten()
+    }
+    fn programs(&self, folder: &str, deep: bool) -> Programs {
+        Disk(|_| Some(1)).programs(folder, deep)
+    }
+    fn drive(&self, _: &str) -> Option<u32> {
+        Some(1)
+    }
+}
+
 struct Folder {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -457,7 +641,9 @@ impl Folder {
             .with("UserProfile", self.root.display().to_string())
             .with("LocalAppData", self.at(r"AppData\Local"))
             .with("AppData", self.at(r"AppData\Roaming"));
-        let ready = lists.ready(&home, &Places::new(&home, []), &Disk).unwrap();
+        let look = Within(self.root.clone());
+        let places = Places::new(&home, Some(&Folders::default()), [], &look);
+        let ready = lists.ready(&home, &places, &look).unwrap();
         assert!(ready.refused.is_empty(), "{:?}", ready.refused);
         let items: Vec<&Item> = ready.include.iter().collect();
         let options = Options {
@@ -484,10 +670,14 @@ impl Folder {
 }
 
 fn include(entries: Vec<Inclusion>, excludes: Vec<Exclusion>) -> Lists {
+    let on = |entry: Inclusion| Inclusion {
+        drive: Some(1),
+        ..entry
+    };
     Lists {
-        include: List(entries.into_iter().map(Entry::Known).collect()),
+        include: List(entries.into_iter().map(on).map(Entry::Known).collect()),
         exclude: List(excludes.into_iter().map(Entry::Known).collect()),
-        cookies: List::default(),
+        ..Lists::default()
     }
 }
 
@@ -663,6 +853,21 @@ fn a_kept_site_keeps_what_the_browser_sends_it() {
     for bad in ["", "https://", "two words", "a..b", "<x>"] {
         assert!(Site::new(bad).is_err(), "{bad}");
     }
+    // Written another way than browsers write it, it is the same site.
+    for (typed, host) in [
+        ("example.com.", "example.com"),
+        ("www.example.com./start", "www.example.com"),
+        ("bücher.example", "xn--bcher-kva.example"),
+        ("https://BÜCHER.example/", ".xn--bcher-kva.example"),
+        ("xn--bcher-kva.example", "bücher.example"),
+        ("example.com", ".example.com."),
+    ] {
+        assert!(Keep::new(&keep(&[typed])).keeps(host), "{typed} {host}");
+    }
+    let site = Site::new("Bücher.example.").unwrap();
+    assert_eq!(site.name(), "xn--bcher-kva.example");
+    assert_eq!(site.shown(), "bücher.example");
+    through(&site);
     assert_eq!(Site::new("*.Example.com").unwrap().name(), "example.com");
 }
 
