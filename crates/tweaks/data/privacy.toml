@@ -2695,3 +2695,31 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "paint-generative-fill"
+name = "Turn off generative fill in Paint"
+does = "Paint no longer adds things to a picture that you describe in words."
+loses = "You can't use generative fill in Paint."
+page = "ai"
+group = "AI inside apps"
+words = ["Copilot", "image generation"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 22621, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disablegenerativefill" },
+    { from = 22621, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disablegenerativefill", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint'
+name = "DisableGenerativeFill"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
