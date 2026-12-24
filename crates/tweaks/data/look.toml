@@ -2912,3 +2912,432 @@ kind = "text"
 on = "hide:home"
 off = "not there"
 policy = true
+
+# Ads and suggestions in Windows' own places.
+
+[[tweak]]
+id = "ads-settings-suggestions"
+name = "No suggestions in Settings"
+does = "The Settings app no longer suggests content."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Ads and tips"
+words = ["suggested content", "ads"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:privacy-general"
+windows = [
+    { from = 17134, to = 19044, proof = "to check: the page names Windows 10 and 11, but no build this old" },
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-338393Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-353694Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-353696Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "ads-start-suggestions"
+name = "No suggested apps in Start"
+does = "The Start menu of Windows 10 no longer suggests apps from the Store."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Ads and tips"
+words = ["Store", "ads"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:personalization-start"
+windows = [
+    { from = 14393, to = 19044, proof = "to check: the page names Windows 10 and 11, but no build this old" },
+    { from = 19045, to = 19045, proof = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration", licence = "facts" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-338388Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SystemPaneSuggestionsEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "ads-tips"
+name = "No tips while you use Windows"
+does = "Windows no longer shows tips and suggestions as notifications."
+loses = "You no longer hear of new features this way."
+page = "privacy"
+group = "Ads and tips"
+words = ["tricks", "suggestions"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:notifications"
+windows = [
+    { from = 14393, to = 19044, proof = "to check: the page names Windows 10 and 11, but no build this old" },
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-338389Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "ads-welcome-after-update"
+name = "No welcome page after updates"
+does = "Windows no longer opens a page about what is new after an update."
+loses = "You read about changes on Microsoft's site."
+page = "privacy"
+group = "Ads and tips"
+words = ["what's new", "welcome experience"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:notifications"
+windows = [
+    { from = 15063, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-310093Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "ads-finish-setup"
+name = "No reminder to finish setting up"
+does = "Windows no longer asks to finish setting up the PC with Microsoft's services."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Ads and tips"
+words = ["Microsoft 365", "OneDrive", "get even more"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:notifications"
+windows = [
+    { from = 18362, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement'
+name = "ScoobeSystemSettingEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "ads-explorer-banners"
+name = "No ads in File Explorer"
+does = "File Explorer no longer shows notices of OneDrive and other storage services."
+loses = "A notice that your storage is full no longer shows there either."
+page = "privacy"
+group = "Ads and tips"
+words = ["OneDrive", "sync provider"]
+level = "careful"
+after = "explorer"
+admin = false
+windows = [
+    { from = 14393, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowSyncProviderNotifications"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "ads-lock-screen-tips"
+name = "No facts and tips on the lock screen"
+does = "The lock screen no longer shows facts, tips and links over its picture."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Ads and tips"
+words = ["spotlight", "fun facts"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:lockscreen"
+windows = [
+    { from = 10240, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-338387Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "RotatingLockScreenOverlayEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "ads-third-party"
+name = "No suggestions from other companies"
+does = "The lock screen, Start and tips no longer suggest apps of other companies."
+loses = "Microsoft's own suggestions can still show."
+page = "privacy"
+group = "Ads and tips"
+words = ["spotlight", "third-party"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowthirdpartysuggestionsinwindowsspotlight" },
+    { from = 14393, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowthirdpartysuggestionsinwindowsspotlight", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableThirdPartySuggestions"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "ads-settings-online-tips"
+name = "No online tips in Settings"
+does = "The Settings app no longer fetches tips and help from Microsoft."
+loses = "No help links and videos beside the settings."
+page = "privacy"
+group = "Ads and tips"
+words = ["help", "video"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-settings#allowonlinetips" },
+    { from = 16299, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-settings#allowonlinetips", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "AllowOnlineTips"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "ads-pen-apps"
+name = "No suggested apps in the pen menu"
+does = "Windows Ink Workspace no longer suggests apps."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Ads and tips"
+words = ["ink", "stylus"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 14393, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsinkworkspace#allowsuggestedappsinwindowsinkworkspace" },
+    { from = 14393, to = 19045, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsinkworkspace#allowsuggestedappsinwindowsinkworkspace", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\WindowsInkWorkspace'
+name = "AllowSuggestedAppsInWindowsInkWorkspace"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "ads-tips-policy"
+name = "Turn off Windows tips for everyone"
+does = "No one who uses this PC sees the tips of Windows. Only Enterprise and Education obey this."
+loses = "No one hears of new features this way."
+page = "privacy"
+group = "Ads and tips"
+words = ["soft landing", "organisation"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 14393, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowstips" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowstips", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent'
+name = "DisableSoftLanding"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "ads-spotlight-all"
+name = "Turn off everything of Windows spotlight"
+does = "Spotlight pictures, tips and suggested apps are off. Only Enterprise and Education obey this."
+loses = "The lock screen no longer changes its picture every day."
+page = "privacy"
+group = "Ads and tips"
+words = ["lock screen", "daily picture"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 14393, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowsspotlight" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowsspotlight", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableWindowsSpotlightFeatures"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "ads-spotlight-desktop"
+name = "No Windows spotlight on the desktop"
+does = "Daily spotlight pictures can't be the wallpaper. Only Enterprise and Education obey this."
+loses = "You choose the wallpaper yourself."
+page = "privacy"
+group = "Ads and tips"
+words = ["wallpaper", "daily picture"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 22000, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowspotlightcollection" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowspotlightcollection", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableSpotlightCollectionOnDesktop"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "ads-cloud-content"
+name = "No content from Microsoft's cloud"
+does = "Windows shows its built-in content, not what Microsoft sends. Only Enterprise and Education obey this."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Ads and tips"
+words = ["cloud optimized content", "taskbar pins"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 18363, to = 19045, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 22000, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#disablecloudoptimizedcontent" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#disablecloudoptimizedcontent", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent'
+name = "DisableCloudOptimizedContent"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
