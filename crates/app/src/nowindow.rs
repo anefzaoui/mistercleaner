@@ -144,12 +144,13 @@ pub fn words(cause: Cause, log: Option<&Path>) -> String {
              rights, it needs the update first."
         }
         Cause::Libraries => {
-            "Mister Cleaner can't run as administrator now: it couldn't load a part of Windows \
-             that it needs from Windows' own folder.\n\n\
+            "Mister Cleaner can't run as administrator now: it can't make sure that the parts \
+             of Windows it needs come from Windows' own folder.\n\n\
              What to do:\n\
              \u{2022} Restart the PC, then start Mister Cleaner again.\n\
-             \u{2022} Until then, Mister Cleaner opens when it is started without administrator \
-             rights, but can't do the jobs that need them.\n\
+             \u{2022} Until then, Mister Cleaner may open when it is started without administrator \
+             rights, but can't do the jobs that need them. On a PC where every program has these \
+             rights, it can't open before this is solved.\n\
              \u{2022} If this message comes again, report it at \
              github.com/anefzaoui/mistercleaner/issues."
         }
@@ -446,7 +447,9 @@ mod tests {
         assert!(update.contains("KB2533623") && update.contains("Windows Update"));
         // The rights are what it can't have, not the window; and it isn't the graphics driver.
         let libraries = words(Cause::Libraries, None);
-        assert!(libraries.contains("as administrator") && libraries.contains("part of Windows"));
+        assert!(
+            libraries.contains("as administrator") && libraries.contains("Windows' own folder")
+        );
         assert!(!libraries.contains("graphics"), "{libraries}");
     }
 
