@@ -1029,7 +1029,8 @@ after = "explorer"
 admin = false
 settings = "ms-settings:personalization-start"
 windows = [
-    { from = 10240, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+    { from = 10240, to = 19044, proof = "to check: the page says Windows 10 but names no version, so only the last one counts" },
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
 ]
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
