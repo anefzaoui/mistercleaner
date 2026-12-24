@@ -24,9 +24,10 @@ pub fn catch<T>(work: impl FnOnce() -> T) -> std::thread::Result<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
 }
 
-/// A panic's message without the text it quotes. Rust's own message for a text cut in the wrong place
-/// ("byte index 5 is not a char boundary; it is inside ... of `...`") holds up to 256 bytes of that
-/// text, which can be the name of a person's file: it belongs in no log and no report.
+/// A panic's message without the text it quotes. Older Rust's own message for a text cut in the wrong
+/// place ("byte index 5 is not a char boundary; it is inside ... of `...`") holds up to 256 bytes of
+/// that text, which can be the name of a person's file: it belongs in no log and no report. The Rust
+/// this is built with now quotes one letter at most; nothing says that it stays so.
 pub fn unquoted(message: &str) -> std::borrow::Cow<'_, str> {
     let about_text = message.contains("byte index ") || message.contains("when slicing `");
     match (message.find('`'), message.rfind('`')) {
@@ -75,6 +76,19 @@ mod tests {
                 "{raw} -> {said}"
             );
             assert!(said.contains(&raw[..12]), "{raw} -> {said}");
+        }
+        // As Rust 1.95 said it.
+        for (raw, want) in [
+            (
+                "byte index 3 is not a char boundary; it is inside 'é' (bytes 2..4) of `Zoé `Lee`.txt`",
+                "byte index 3 is not a char boundary; it is inside 'é' (bytes 2..4) of `(left out)`",
+            ),
+            (
+                "begin <= end (4 <= 1) when slicing `Zoé `Lee`.txt`",
+                "begin <= end (4 <= 1) when slicing `(left out)`",
+            ),
+        ] {
+            assert_eq!(unquoted(raw), want);
         }
         for other in ["index out of bounds: the len is 3", "no `icon` in the list"] {
             assert_eq!(unquoted(other), other);
