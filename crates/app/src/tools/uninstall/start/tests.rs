@@ -38,12 +38,14 @@ fn known(pc: FakePc, account: &str, name: &str) -> FakePc {
     let key = format!(
         r"Software\Microsoft\Windows\CurrentVersion\Installer\UserData\{account}\Products\{PACKED}\InstallProperties"
     );
-    pc.text(Hive::Machine, &key, "DisplayName", name).text(
-        Hive::Machine,
-        &key,
-        "UninstallString",
-        "x",
-    )
+    let pc = pc.text(Hive::Machine, &key, "DisplayName", name);
+    installed(pc.text(Hive::Machine, &key, "UninstallString", "x"))
+}
+
+/// The product [`CODE`] is one Windows' installer knows: without that, its entry isn't listed.
+fn installed(pc: FakePc) -> FakePc {
+    let key = format!(r"Software\Classes\Installer\Products\{PACKED}");
+    pc.text(Hive::Machine, &key, "ProductName", "Example")
 }
 
 /// The one program the list shows.
@@ -687,7 +689,7 @@ fn windows_installer_has_the_name_that_is_shown() {
     let by_command = || entry(pc(), Hive::Account, "x", &command);
     let by_key = || {
         let pc = entry(pc(), Hive::Machine, CODE, &command);
-        number(pc, CODE, "WindowsInstaller", 1)
+        installed(number(pc, CODE, "WindowsInstaller", 1))
     };
     let asked = |pc: &FakePc| start(&listed(pc), here(None), pc).map(|s| s.product);
     for made in [&by_command as &dyn Fn() -> FakePc, &by_key] {
@@ -709,6 +711,25 @@ fn windows_installer_has_the_name_that_is_shown() {
         let claims = made().text(Hive::Account, &claimed, "ProductName", "Example");
         assert_eq!(asked(&claims), Err(Cant::NoProduct));
     }
+}
+
+/// An entry that stays behind when Windows' installer no longer knows its product is gone, as in the
+/// list, and nothing is started for it.
+#[test]
+fn an_entry_without_its_product_is_gone() {
+    let left = || {
+        number(
+            entry(pc(), Hive::Machine, CODE, "x"),
+            CODE,
+            "WindowsInstaller",
+            1,
+        )
+    };
+    let there = known(left(), COMPUTER, "Example");
+    let program = listed(&there);
+    assert_eq!(is_listed(&program, &there), Some(true));
+    assert_eq!(is_listed(&program, &left()), Some(false));
+    assert_eq!(start(&program, here(None), &left()), Err(Cant::Gone));
 }
 
 /// A command that is silent by itself isn't started, nor made to ask by changing it.

@@ -236,7 +236,7 @@ pub fn start(p: &Program, here: Here, pc: &dyn Pc) -> Result<Start, Cant> {
     let (hive, key) = &p.at;
     let values = pc.values(*hive, &format!(r"{UNINSTALL}\{key}"));
     let v = Values(values.map_err(|_| Cant::EntryUnread)?);
-    let now = program(*hive, "", key, &v).ok_or(Cant::Gone)?;
+    let now = program(*hive, "", key, &v, pc).ok_or(Cant::Gone)?;
     if !same(p, &now) {
         return Err(Cant::Changed);
     }
@@ -422,7 +422,7 @@ pub fn is_listed(p: &Program, pc: &dyn Pc) -> Option<bool> {
     let twin = (*hive == Hive::Machine && pc.has_32_bit_view()).then_some(Hive::Machine32);
     for hive in [Some(*hive), twin].into_iter().flatten() {
         let values = pc.values(hive, &format!(r"{UNINSTALL}\{key}")).ok()?;
-        let there = program(hive, "", key, &Values(values));
+        let there = program(hive, "", key, &Values(values), pc);
         if there.is_some_and(|now| hive == p.at.0 || now.name == p.name) {
             return Some(true);
         }
