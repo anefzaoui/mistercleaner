@@ -5,12 +5,14 @@
 //! at a test profile instead (`MCL_TEST_PROFILE=<folder>`, read in debug builds and with the `dev`
 //! feature only, like `MCL_DATA_DIR`): every variable then names a folder inside it, the
 //! registry is the list in its `registry.txt` (one key per line, or `key|value`), and the Windows
-//! version is the one its `windows.txt` names (10.0 without it). A test copy then never looks at
+//! version is the one its `windows.txt` names (10.0 without it), and what Windows would say of the
+//! Recycle Bin and the like is in its `system.txt` ([`MadeUpSystem::parse`]). A test copy then never looks at
 //! the real profile, the real system folders, the real registry or the real Windows version.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use mcl_cleaners::steps::{MadeUpSystem, SystemView};
 use mcl_cleaners::{
     Env, HardLinks, MemoryRegistry, NotProtected, OwnFolders, RegKey, RegistryView, WinVer,
 };
@@ -102,6 +104,21 @@ impl Account {
                 }
             }
         }
+    }
+
+    /// What Windows itself is asked for, beside files and the registry: this PC for the account this
+    /// copy runs as, else only what the test profile's `system.txt` says.
+    pub fn system(&self) -> Box<dyn SystemView> {
+        #[cfg(windows)]
+        if self.own {
+            return Box::new(crate::win32::clean_steps::LiveSystem);
+        }
+        // A test profile's drive is its own folder ([`test_env`]).
+        let root = self.env.get("SystemDrive").and_then(|v| v.first());
+        let text = root
+            .filter(|_| !self.own)
+            .and_then(|root| std::fs::read_to_string(Path::new(root).join("system.txt")).ok());
+        Box::new(MadeUpSystem::parse(&text.unwrap_or_default()))
     }
 
     /// The made-up account of the test profile at `root`: its folders and the machine's, its
