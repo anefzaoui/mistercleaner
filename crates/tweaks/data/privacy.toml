@@ -2132,3 +2132,33 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-sync-devices"
+name = "Apps can't talk to unpaired devices"
+does = "No app from the Store can exchange data with wireless devices that you haven't paired. Other programs are not affected."
+loses = "Apps that work with beacons in shops and museums stop working."
+page = "privacy"
+group = "What apps may use"
+words = ["Bluetooth", "beacons"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-customdevices"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappssyncwithdevices" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappssyncwithdevices", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsSyncWithDevices"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
