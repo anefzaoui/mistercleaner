@@ -808,7 +808,12 @@ fn failed(f: Failure) -> String {
         Failure::Damaged(why) => {
             format!("The record of earlier changes is damaged, so nothing was changed: {why}")
         }
-        Failure::Other(why) => why,
+        Failure::FolderInUse(why)
+        | Failure::Full(why)
+        | Failure::NoPlaces(why)
+        | Failure::Unwritten(why)
+        | Failure::Newer(why)
+        | Failure::Other(why) => why,
     }
 }
 
