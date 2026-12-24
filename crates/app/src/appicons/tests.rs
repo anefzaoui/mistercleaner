@@ -751,7 +751,7 @@ fn the_generic_icons_uses_only_shrink() {
         places,
         [
             "a program found by a registry key alone, with no file to read",
-            "drive letters (System Info, System Restore)",
+            "System Info's drive letters",
             "System Info's processor",
             "System Info's memory modules",
             "System Info's built-in devices Windows lists no device for",

@@ -19,7 +19,7 @@ use mcl_restore::{
 };
 
 use crate::abilities::{MAKE_RESTORE_POINT, REMOVE_RESTORE_POINT};
-use crate::appicons::{Known, Stock};
+use crate::appicons::{Kind, Known};
 use crate::list::{Command, SortKey, focus_mark};
 use crate::metrics::Place;
 use crate::pages::custom::{px, size_text};
@@ -131,7 +131,7 @@ pub struct State {
     volumes: Vec<String>,
     point_list: table::State,
     drive_list: table::State,
-    icons: Icons,
+    icon: Icon,
     reading: Option<Reading<Part, ()>>,
     stands: Option<Stands>,
     /// The last frame the page was drawn in.
@@ -143,26 +143,18 @@ pub struct State {
     opening: Option<Receiver<Result<(), String>>>,
 }
 
-/// The rows' icons: Windows' own System Restore for a point, the shell's drive for a drive.
-struct Icons {
-    point: Known,
-    drive: Known,
-}
+/// The rows' icon, in both lists: the one of Windows' own System Restore, whose points and whose
+/// protection they show.
+struct Icon(Known);
 
-impl Default for Icons {
-    fn default() -> Icons {
-        Icons {
-            point: Known {
-                name: "System Restore".into(),
-                exe: Some(r"%SystemRoot%\System32\rstrui.exe".into()),
-                ..Known::default()
-            },
-            drive: Known {
-                name: "Drive".into(),
-                stock: Some(Stock::DriveFixed),
-                ..Known::default()
-            },
-        }
+impl Default for Icon {
+    fn default() -> Icon {
+        Icon(Known {
+            name: "System Restore".into(),
+            kind: Kind::SystemTool,
+            exe: Some(r"%SystemRoot%\System32\rstrui.exe".into()),
+            ..Known::default()
+        })
     }
 }
 
@@ -500,7 +492,7 @@ impl Rows for PointRows<'_> {
     }
 
     fn icon(&self, _id: usize) -> Option<&Known> {
-        Some(&self.0.icons.point)
+        Some(&self.0.icon.0)
     }
 
     fn note(&self, id: usize) -> Option<String> {
@@ -616,7 +608,7 @@ impl Rows for DriveRows<'_> {
     }
 
     fn icon(&self, _id: usize) -> Option<&Known> {
-        Some(&self.0.icons.drive)
+        Some(&self.0.icon.0)
     }
 
     fn share(&self, id: usize, col: usize) -> Option<f32> {
