@@ -30,6 +30,8 @@ fn shown(which: &str) -> (Context, State) {
 }
 
 fn click(ctx: &Context, st: &mut State, at: Pos2) {
+    // A click finds what the frame before has drawn.
+    frame(ctx, st, vec![]);
     for pressed in [true, false] {
         let button = egui::Event::PointerButton {
             pos: at,
