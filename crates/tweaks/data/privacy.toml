@@ -2549,3 +2549,43 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "recall"
+name = "Turn off Recall"
+does = "Windows can't save pictures of your screen for Recall, and removes Recall's files after a restart."
+loses = "You can't search what was on your screen before."
+warning = "If you use Recall, all its saved pictures of your screen are deleted and can't be brought back, also when you turn Recall on again. Turn Recall off?"
+page = "ai"
+group = "Recall and Click to Do"
+words = ["snapshots", "screenshots", "Copilot+"]
+kind = "confirm"
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 26100, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#allowrecallenablement" },
+    { from = 26100, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#allowrecallenablement", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disableaidataanalysis", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
+name = "AllowRecallEnablement"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
+name = "DisableAIDataAnalysis"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
