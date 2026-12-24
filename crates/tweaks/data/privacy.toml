@@ -2308,3 +2308,32 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "lock-screen-camera"
+name = "No camera on the lock screen"
+does = "Nobody can open the camera without signing in."
+loses = "You can't take a quick picture from the lock screen."
+page = "privacy"
+group = "What apps may use"
+words = ["webcam"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:lockscreen"
+windows = [
+    { from = 17134, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-devicelock#preventenablinglockscreencamera" },
+    { from = 17134, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-devicelock#preventenablinglockscreencamera", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Personalization'
+name = "NoLockScreenCamera"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
