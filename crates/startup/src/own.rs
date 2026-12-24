@@ -20,7 +20,7 @@ pub struct Behind {
 }
 
 /// Programs that do what they are told: their own maker says nothing of the entry.
-const CARRIERS: [&str; 17] = [
+const CARRIERS: [&str; 21] = [
     "cmd.exe",
     "powershell.exe",
     "powershell_ise.exe",
@@ -38,6 +38,13 @@ const CARRIERS: [&str; 17] = [
     "explorer.exe",
     "forfiles.exe",
     "installutil.exe",
+    "dotnet.exe",
+    // .NET's loader, for a class whose own file isn't known.
+    "mscoree.dll",
+    // Runs a class's script.
+    "scrobj.dll",
+    // Starts the program in its service's parameters.
+    "srvany.exe",
 ];
 
 /// Whether an entry with `rule` can turn out to be Windows' own once its files are known.
@@ -62,6 +69,9 @@ pub fn is_own(rule: Rule, behind: &[Behind], windows: Option<&str>) -> bool {
     !behind.is_empty()
         && behind.iter().all(|b| {
             microsofts(b)
+                && b.given
+                    .as_ref()
+                    .is_some_and(|g| !g.iter().any(|text| names_outside(text, windows)))
                 && match rule {
                     Rule::Task { in_windows_folder } => in_windows_folder && inside(b),
                     Rule::Menu => inside(b),
@@ -94,6 +104,76 @@ fn in_windows(file: &str, windows: &str) -> bool {
         return false;
     };
     !rest.starts_with(r"temp\") && !rest.split('\\').any(|p| p == "..")
+}
+
+/// Whether `text` (arguments, data) names a file that isn't surely in Windows' folder: a whole
+/// path, one from a drive's or a share's root, one that goes up, one with a variable that has no
+/// value, an address. A bare name or a path below an unknown folder isn't recognised as one.
+fn names_outside(text: &str, windows: Option<&str>) -> bool {
+    let low = text.to_lowercase();
+    if ["://", r"..\", "../"].iter().any(|s| low.contains(s)) || has_variable(&low) {
+        return true;
+    }
+    let windows = windows.map(|w| w.trim_end_matches('\\').to_lowercase());
+    let mut before: Option<char> = None;
+    let mut at = 0;
+    while let Some(c) = low[at..].chars().next() {
+        let rest = &low[at..];
+        let drive = c.is_ascii_alphabetic()
+            && rest[1..].starts_with(':')
+            && !before.is_some_and(char::is_alphanumeric);
+        let mut step = c.len_utf8();
+        if drive {
+            let after = &rest[2..];
+            let ends = after.is_empty()
+                || after.starts_with(|c: char| c.is_whitespace() || matches!(c, '"' | '\''));
+            // `/a:x` is a switch.
+            let switch = matches!(before, Some('/' | '-')) && !after.starts_with(['\\', '/']);
+            if !ends && !switch {
+                match windows.as_deref().filter(|w| is_below(rest, w)) {
+                    Some(w) => step = w.len(),
+                    None => return true,
+                }
+            } else {
+                step = 2;
+            }
+        } else {
+            let starts = before.is_none_or(|b| b.is_whitespace() || "\"'=,;:(<>|&".contains(b));
+            if starts && (c == '\\' || rest.starts_with("//")) {
+                return true;
+            }
+        }
+        before = low[at..at + step].chars().next_back();
+        at += step;
+    }
+    false
+}
+
+/// Whether the path at the start of `rest` is Windows' folder or in it, but not in its folder for
+/// temporary files. Both in lower case. A blank after the folder may belong to another folder's name.
+fn is_below(rest: &str, windows: &str) -> bool {
+    let rest = rest.replace('/', "\\");
+    let Some(after) = rest.strip_prefix(windows) else {
+        return false;
+    };
+    match after.strip_prefix('\\') {
+        Some(more) => !more.starts_with('\\') && !more.starts_with(r"temp\"),
+        None => after.is_empty() || after.starts_with(['"', '\'', ',', ';']),
+    }
+}
+
+/// Whether a `%name%` is left in `text`: a variable without a value. `%1` and `%*` are the file
+/// that is clicked.
+fn has_variable(text: &str) -> bool {
+    text.split('%')
+        .skip(1)
+        .zip(text.split('%').skip(2))
+        .any(|(name, _)| {
+            name.len() > 1
+                && name
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '(' | ')'))
+        })
 }
 
 #[cfg(test)]
