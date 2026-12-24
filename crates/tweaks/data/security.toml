@@ -1009,8 +1009,8 @@ policy = true
 
 [[tweak]]
 id = "downloads-are-marked"
-name = "Downloaded files are marked as downloaded"
-does = "Windows remembers that a file came from the internet, so that SmartScreen and Office can warn about it."
+name = "No policy hides that a file was downloaded"
+does = "Windows notes that a file came from the internet, so that SmartScreen and Office can warn. A policy that stops this is taken away."
 loses = "Nothing: this is how Windows comes."
 page = "security"
 group = "Protections"
