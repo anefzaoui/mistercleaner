@@ -867,10 +867,15 @@ at the purge. The changes of one database are one set (`Preview::together`; the 
    be done with it. **Back**, when **every** place is free and nothing else with a name of the set is
    there, by the same test as an undo (4). A program may have started before Mister Cleaner did and made a new
    database. Then **forward**: the rest of the old files goes to the holding area too, but only
-   when each is exactly as it was (its id, size, times and rights), so that no old log lies beside
-   the new database. If the program has gone on with one of them, or deleted one, neither way is open: nothing
-   moves, and the journal says of each file what it is: held (applied), or never gone (not applied). A set of which a program has a file open waits for the next start.
-   A start that is cut while it does this is made good by the one after it.
+   when each is still the same file with the size, the write time and the rights it had, so that no
+   old log lies beside the new database. (A program that writes to a file and then sets its write time back
+   isn't noticed.) If the program has gone on with one of them, or deleted one, neither way is open: nothing
+   moves, and the journal says of each file what it is: held (applied), or never gone (not applied). While
+   the set's program is open (8), or has one of its files open, those at their places too, nothing of it
+   moves in either direction, and the next start tries again. A start that is cut while it does this is made
+   good by the one after it.
+   The start doesn't take the last lines' word for it either: it looks for each file of every set, and one
+   whose "done" or "undone" reached the disk without the move is settled the same way.
 4. **Undo** takes the whole set, also when one change of it was asked for, the last moved first, so
    that the file its program looks for comes back last (LevelDB's `LOCK` is the exception, below).
    All the places must be free and all held copies there, and no other file with one of that database's
@@ -881,8 +886,14 @@ at the purge. The changes of one database are one set (`Preview::together`; the 
    move fails, those that had gone back are taken again.
    What the set itself left in place, after a crash or a move back that failed, isn't in the way:
    the journal has its file id.
+   An undo that ends in two halves says that (`UndoError::Apart`): the next start settles it.
 5. **A purge** takes the whole set or none of it, and nothing of it before all its changes are
-   settled.
+   settled. It asks the disk first: of a set in two halves it deletes nothing, whatever the lines say, since
+   the held part may be all that is left.
+   **A set that stays in two halves** is told at every start (`Recovery::halves`, `Engine::half_sets`)
+   until it is whole again or the person has it: `Engine::take_out` copies what is held into a folder that is
+   empty or new, never over or beside the new files, and deletes the held files only when all copies are on
+   the disk. It does the same for a set that is held whole and whose places are taken.
 6. **A file that came since the preview.** The set also says which names belong to it
    (`Preview::belongs`, below), and the journal keeps them for the undo. They are looked for when all
    files of the set are open already. One that is there and isn't in the set (a `-wal` made meanwhile)
@@ -890,23 +901,30 @@ at the purge. The changes of one database are one set (`Preview::together`; the 
 7. **A read-only file.** Checked for the preview, before anything goes: a set with a read-only file
    in it is left and reported. A move wouldn't mind the attribute, but somebody set it to keep the
    file as it is.
-8. **Its program.** `Preview::held_by` gives the set something to ask and to hold: it is called right
-   before the files are opened, and what it returns (the open lock file of a browser) is kept until the
-   last one has moved.
+8. **Its program.** `Preview::locked_by` names the lock files a browser has open as long as it runs
+   (`parent.lock`, `lockfile`). Right before the files are opened, each of these is opened for itself alone
+   (`System::closed`), nothing made and nothing written, and kept until the last file has moved: while the
+   browser runs the set stays, and until then the browser can't start. The journal has the names, so an undo
+   and the start after a crash do the same.
+9. **A file is in one set.** Two sets that share a file are a mistake of whoever made them, and all of both
+   stays (`Refusal::TwoSets`).
+
+The journal's lines have what this needs since format 5. A Mister Cleaner that knows only an older format
+refuses such a journal whole and changes nothing in it.
 
 **What the engine can't promise about a set.** Windows has no call that moves several files in one step:
 
 - Between a power cut and Mister Cleaner's next start, a set can lie there in two halves, and a
   program that starts first meets it like that. The order the files go in is chosen for this: the one the
   program looks for goes first and comes back last, so it finds no database rather than half of one.
-  SQLite then makes a new one, and may delete a log left beside it: that log is lost, and the old database
-  stays held without it.
+  SQLite then makes a new one, and deletes a log left beside it: that log is lost, with the newest changes
+  in it, and the old database stays held without it.
 - A set whose rest was changed by its program before that start stays in two halves. Its held part comes
-  back only when the rest is as it was; else it stays held until it is deleted like any other clean.
+  back only when the rest is as it was; else it stays held until the person takes it out.
 - A new file with a name of the set can be made after the names were looked for and before the last move,
-  a few milliseconds: the engine holds the set's files, not their folder. `held_by` closes this for a program
-  whose lock file is held, when the set goes. An undo doesn't ask whether the program runs: it sees what is
-  there, not what is about to be made.
+  a few milliseconds: the engine holds the set's files, not their folder. `locked_by` closes this for a
+  program whose lock file is there. One that isn't there (Chromium deletes its own when it closes) can't be
+  held: a browser that starts in those milliseconds isn't kept out.
 - What a program has read into its memory is not seen. A program that opens its files only for a moment
   and has no lock file can go on with what it remembers.
 
