@@ -1,0 +1,22 @@
+[package]
+name = "mcl-restore"
+description = "Mister Cleaner's System Restore page: the restore points, each drive's protection and room, and what may be removed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[features]
+# The made-up Windows, for other crates' tests.
+fake = []
+
+[dependencies]
+# Making a restore point is the change engine's: its progress, its Cancel and its answers.
+mcl-changes.workspace = true
+# WMI's answers and the registry's values as plain data, and WMI's dates.
+mcl-sysinfo.workspace = true
+
+[lints]
+workspace = true
