@@ -64,13 +64,16 @@ Read the section through before merging: it is what users read.
 `tools/installer/build.py` makes it with Inno Setup 6, one for 64-bit and one for 32-bit Windows, from
 the zips of `tools/release/build-zip.ps1`: the program people install is the checked one of the zip,
 byte for byte. Compiling starts nothing and sends nothing.
+Where Inno Setup is missing, its tests say that the script wasn't compiled; with `NEED_INNO_SETUP=1` they
+fail instead.
 
 - **Its id** is in `tools/installer/app-id.txt`: a GUID in capitals, without braces. The maintainer
   makes it once, before the first installer goes out, and it never changes: updates and the uninstaller
   find an installation by it. Until the file is there, only a draft can be made (`--draft`), which has an
   id, a folder and a file name of its own and is never given out.
 - **Tried before it goes out**, in test machines only: install, update over an older version while Mister
-  Cleaner is open, and removal, for this account and for everyone, on Windows 7 SP1 to 11 and with both
+  Cleaner is open, the program's own update, an older setup over a newer version, a folder that is refused,
+  and removal, for this account and for everyone, on Windows 7 SP1 to 11 and with both
   programs. `tools/installer/footprint.ps1` writes down what is on the machine before the install, after
   it and after the removal; `tools/installer/footprint.py` compares two of these lists, and with `--clean`
   fails when the removal left anything.
