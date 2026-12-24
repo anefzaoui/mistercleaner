@@ -1837,11 +1837,17 @@ impl System for Probe {
     fn package(&self, package: &PackageId) -> SysResult<Option<mcl_changes::PackageInfo>> {
         self.sys.package(package)
     }
+    fn packages(&self, all: &[PackageId]) -> Vec<SysResult<Option<mcl_changes::PackageInfo>>> {
+        self.sys.packages(all)
+    }
     fn remove_package(&mut self, package: &PackageId) -> SysResult<()> {
         self.sys.remove_package(package)
     }
     fn has_app(&self, family: &str) -> SysResult<bool> {
         self.sys.has_app(family)
+    }
+    fn app_at_work(&self, package: &PackageId) -> SysResult<bool> {
+        self.sys.app_at_work(package)
     }
     fn register_app(&mut self, family: &str) -> SysResult<()> {
         self.sys.register_app(family)
@@ -1915,7 +1921,9 @@ fn more_rights_than_the_accounts_other_programs() {
 }
 
 /// Nothing outside the tests opens the change engine, cleans or deletes for good yet: Run Cleaner
-/// (#19) is built in steps, and the step that puts it behind its button changes this test.
+/// (#19) is built in steps, and the step that puts it behind its button changes this test. One place
+/// opens it: Debloat > Apps, to remove apps (#30), behind the lock that keeps that closed in every
+/// build but one for trying, in a virtual machine.
 #[test]
 fn nothing_starts_a_clean_yet() {
     const STARTS: [&str; 4] = [
@@ -1953,7 +1961,11 @@ fn nothing_starts_a_clean_yet() {
     }
     assert!(found.len() > 20, "{} files", found.len());
     for file in found {
-        let source = std::fs::read_to_string(&file).expect("source");
+        let mut source = std::fs::read_to_string(&file).expect("source");
+        if file.ends_with("app/src/pages/debloat/work.rs") {
+            assert!(source.contains("locked(closed, engine)"), "its lock");
+            source = source.replacen("Engine::open(", "", 1);
+        }
         assert_eq!(starts(&source), None, "{}", file.display());
     }
 }
