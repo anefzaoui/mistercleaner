@@ -199,6 +199,121 @@ fn a_part_of_the_set_that_stays_keeps_the_others_and_nobody_is_asked() {
     }
 }
 
+/// Why each change was left, as the journal has it.
+fn reasons(env: &Env) -> BTreeMap<u32, String> {
+    let left = env.journal().into_iter().filter_map(|r| match r {
+        Record::Skipped { seq, reason, .. } => Some((seq, reason)),
+        _ => None,
+    });
+    left.collect()
+}
+
+/// The last of a set is found changed while the intents of the chunk are made up: the others have
+/// none, and a key's copy saved for its undo isn't kept.
+#[test]
+fn a_set_that_stays_has_no_intents_and_leaves_no_copy() {
+    let (env, mut changes) = files(2);
+    env.fake.put_value(&key(), "x", RegValue::sz("old"));
+    changes.insert(0, Change::DeleteKey { key: key() });
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes).together(1, 3);
+    assert_eq!(preview.to_apply().count(), 3);
+    env.fake.touch(&file(2), 9);
+    let mut caller = Caller::new(&env, &[]);
+    let report = engine.run(&preview, &mut caller).expect("batch runs");
+    assert_eq!((report.outcome, report.done), (Outcome::Complete, vec![]));
+    assert!(caller.log.borrow().is_empty());
+    let intent = |r: &Record| matches!(r, Record::Intent { .. });
+    assert!(!env.journal().iter().any(intent));
+    assert_eq!(reasons(&env).len(), 3);
+    assert_eq!(env.fake.value(&key(), "x"), text("old"));
+    let kept = std::fs::read_dir(env.dir().join("holding").join("b1"));
+    assert_eq!(kept.expect("the batch's folder").count(), 0);
+}
+
+/// The preview says it too, so that no page counts what will stay: in whatever order the caller
+/// tells it what belongs together and what is too new.
+#[test]
+fn a_preview_of_a_set_with_one_that_cant_be_made_has_nothing_of_it_to_do() {
+    let (env, changes) = files(6);
+    env.fake.set_read_only(&file(3));
+    env.fake.take_away(&file(5));
+    let engine = env.open();
+    let preview = engine.preview("Test", changes.clone()).together(2, 3);
+    // 5 isn't there: that keeps nobody.
+    let preview = preview.together(4, 6);
+    let to_make = |p: &Preview| p.to_apply().map(|i| i.seq).collect::<Vec<_>>();
+    assert_eq!(to_make(&preview), [1, 4, 6]);
+    let its_set = Action::Refused(Refusal::ItsSet(3, Left::ReadOnly));
+    assert_eq!(preview.items()[1].action, its_set);
+    assert_eq!(preview.items()[1].left(), Some(Left::ReadOnly));
+
+    // 6 was written to after the limit.
+    let limit = std::time::UNIX_EPOCH;
+    for set_first in [false, true] {
+        let preview = engine.preview("Test", changes.clone());
+        let preview = match set_first {
+            true => preview.together(4, 6).settled_before(6, 6, limit),
+            false => preview.settled_before(6, 6, limit).together(4, 6),
+        };
+        assert_eq!(to_make(&preview), [1, 2], "{set_first}");
+        assert_eq!(preview.items()[3].left(), Some(Left::Recent), "{set_first}");
+    }
+}
+
+/// In use is seen only as a file is to move. The first of a set: nothing of it has moved, so all of it
+/// stays, and what the caller holds is let go. A later one stays alone, and that is said.
+#[test]
+fn a_file_in_use_keeps_its_set_while_nothing_of_it_has_moved() {
+    for (open, done, left) in [
+        (2, vec![1, 5], vec![2, 3, 4]),
+        (4, vec![1, 2, 3, 5], vec![4]),
+    ] {
+        let (env, changes) = files(5);
+        let mut engine = env.open();
+        let preview = engine.preview("Test", changes).together(2, 4);
+        env.fake.open_elsewhere(&file(open));
+        let mut caller = Caller::new(&env, &[]);
+        let report = engine.run(&preview, &mut caller).expect("batch runs");
+        assert_eq!(report.outcome, Outcome::Complete, "{open}");
+        assert_eq!(report.done, done, "{open}");
+        let in_use: Vec<_> = left.iter().map(|n| (*n, Left::InUse)).collect();
+        assert_eq!(report.left, in_use, "{open}");
+        assert_eq!(
+            reasons(&env).into_keys().collect::<Vec<_>>(),
+            left,
+            "{open}"
+        );
+        assert!(left.iter().all(|n| exists(&env, &file(*n))), "{open}");
+        assert_eq!(caller.log.borrow().len(), 2, "{open}");
+    }
+}
+
+/// The batch ends at a key whose copy can't be saved: what is of its set and was looked at before it stays.
+#[test]
+fn a_halt_before_the_first_move_leaves_nothing_of_the_set_made() {
+    let (env, mut changes) = files(2);
+    env.fake.put_value(&key(), "x", RegValue::sz("old"));
+    changes.push(Change::DeleteKey { key: key() });
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes).together(2, 3);
+    // A folder is where the copy would be written.
+    let copy = env.dir().join("holding").join("b1").join("3.key.json");
+    env.fake.before_op(Op::RestorePoint, 0, move |_| {
+        std::fs::create_dir_all(copy.join("full")).expect("folder");
+    });
+    let report = engine
+        .run(&preview, &mut Caller::new(&env, &[]))
+        .expect("batch runs");
+    assert!(
+        matches!(report.outcome, Outcome::Halted { at: 3, .. }),
+        "{report:?}"
+    );
+    assert_eq!(report.done, [1]);
+    assert!(exists(&env, &file(2)));
+    assert!(reasons(&env)[&2].starts_with("its set stays, for change 3: "));
+}
+
 /// Nothing is asked, and so nothing held, for a set that isn't begun any more.
 #[test]
 fn after_a_stop_or_a_failure_no_set_is_asked_about() {
@@ -273,4 +388,280 @@ fn a_full_drive_is_told_apart_from_any_other_failure() {
     // One that comes to its end has none.
     let (env, changes) = files(1);
     assert_eq!(run(&mut env.open(), changes).halt, None);
+}
+
+/// A caller that does something, and gives something, when it is asked.
+struct Meanwhile<F>(F);
+
+impl<F: FnMut(&[u32]) -> Box<dyn Any>> Ask for Meanwhile<F> {
+    fn continue_without_restore_point(&mut self, _: &SysError) -> bool {
+        true
+    }
+
+    fn before_set(&mut self, set: &[u32]) -> Result<Box<dyn Any>, (Left, String)> {
+        Ok((self.0)(set))
+    }
+}
+
+/// What another program writes while the caller takes its time is never written over, of any kind of
+/// change, and the rest of the set stays with it.
+#[test]
+fn what_is_written_while_the_caller_answers_stays_and_the_set_with_it() {
+    type Write = fn(&FakeSystem);
+    let hide = MenuHide::LegacyDisable { verb: key() };
+    let cases: [(Change, Write); 9] = [
+        (
+            Change::SetValue {
+                key: key(),
+                name: "x".into(),
+                value: RegValue::sz("ours"),
+            },
+            |f| f.put_value(&hkcu(r"Software\Test"), "x", RegValue::sz("theirs")),
+        ),
+        (
+            Change::DeleteValue {
+                key: key(),
+                name: "x".into(),
+            },
+            |f| f.put_value(&hkcu(r"Software\Test"), "x", RegValue::sz("theirs")),
+        ),
+        (
+            Change::HideMenuEntry {
+                label: "Entry".into(),
+                hide,
+            },
+            |f| {
+                f.put_value(
+                    &hkcu(r"Software\Test"),
+                    "LegacyDisable",
+                    RegValue::sz("theirs"),
+                )
+            },
+        ),
+        (
+            Change::ServiceStart {
+                service: "Svc".into(),
+                start: StartType::Disabled,
+            },
+            |f| f.put_service("Svc", StartType::Automatic),
+        ),
+        (
+            Change::Task {
+                task: r"\Test".into(),
+                enabled: false,
+            },
+            |f| f.put_task(r"\Test", false),
+        ),
+        (
+            Change::Clean {
+                path: file(9),
+                root: p(r"D:\Junk"),
+            },
+            |f| f.touch(&file(9), 77),
+        ),
+        (
+            Change::Clean {
+                path: file(9),
+                root: p(r"D:\Junk"),
+            },
+            |f| {
+                f.take_away(&file(9));
+                f.put_file(&file(9), 77);
+            },
+        ),
+        (Change::remove(file(9)), |f| f.touch(&file(9), 77)),
+        (Change::DeleteKey { key: key() }, |f| {
+            f.put_value(&hkcu(r"Software\Test"), "x", RegValue::sz("theirs"))
+        }),
+    ];
+    // Whether it is the first of its set or the last.
+    for ((change, write), at) in cases.into_iter().flat_map(|c| [(c.clone(), 0), (c, 1)]) {
+        let name = format!("{change:?} at {at}");
+        let (env, mut changes) = files(1);
+        env.fake.put_file(&file(9), 5);
+        env.fake.put_value(&key(), "x", RegValue::sz("old"));
+        env.fake.put_service("Svc", StartType::Manual);
+        env.fake.put_task(r"\Test", true);
+        changes.insert(at, change);
+        let mut engine = env.open();
+        let preview = engine.preview("Test", changes).together(1, 2);
+        assert_eq!(preview.to_apply().count(), 2, "{name}");
+        let fake = env.fake.clone();
+        let mut caller = Meanwhile(|set: &[u32]| {
+            assert_eq!(set, [1, 2]);
+            write(&fake);
+            Box::new(()) as Box<dyn Any>
+        });
+        let before = env.fake.ops().len();
+        let report = engine.run(&preview, &mut caller).expect("batch runs");
+        assert_eq!(report.outcome, Outcome::Complete, "{name}");
+        assert!(report.done.is_empty(), "{name}: {report:?}");
+        assert_eq!(
+            report.left,
+            [(1, Left::Changed), (2, Left::Changed)],
+            "{name}"
+        );
+        assert!(exists(&env, &file(1)), "{name}");
+        let moved = |op: &Op| *op == Op::Move;
+        assert!(!env.fake.ops()[before..].iter().any(moved), "{name}");
+        // The journal says why, of the one that changed and of the one that stays for it.
+        let reasons = env.journal().into_iter().filter_map(|r| match r {
+            Record::Skipped { reason, .. } => Some(reason),
+            _ => None,
+        });
+        let reasons: Vec<String> = reasons.collect();
+        assert_eq!(reasons.len(), 2, "{name}: {reasons:?}");
+        assert!(
+            reasons[1 - at].starts_with(&format!("its set stays, for change {}: ", at + 1)),
+            "{name}: {reasons:?}"
+        );
+        assert!(!reasons[at].starts_with("its set"), "{name}: {reasons:?}");
+        // Exactly what the other program wrote is there.
+        let is = |value: &str| env.fake.value(&key(), value);
+        match name.split([' ', '{']).next() {
+            Some("SetValue" | "DeleteValue" | "DeleteKey") => assert_eq!(is("x"), text("theirs")),
+            Some("HideMenuEntry") => assert_eq!(is("LegacyDisable"), text("theirs")),
+            Some("ServiceStart") => {
+                assert_eq!(env.fake.service("Svc"), Some(StartType::Automatic));
+            }
+            Some("Task") => assert_eq!(env.fake.task(r"\Test"), Some(false)),
+            _ => assert_eq!(env.fake.file(&file(9)).map(|f| f.size), Some(77)),
+        }
+    }
+}
+
+/// After the first move there is no question any more: a file that is written to then stays alone.
+#[test]
+fn a_file_written_to_after_the_first_move_stays_alone() {
+    let (env, changes) = files(3);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes).together(1, 3);
+    env.fake.after_op(Op::Move, 0, |f| f.touch(&file(2), 88));
+    let report = engine
+        .run(&preview, &mut Caller::new(&env, &[]))
+        .expect("batch runs");
+    assert_eq!(report.done, [1, 3]);
+    assert_eq!(report.left, [(2, Left::Changed)]);
+    assert!(exists(&env, &file(2)));
+}
+
+/// Panics when it is let go.
+struct Trap;
+
+impl Drop for Trap {
+    fn drop(&mut self) {
+        panic!("let go");
+    }
+}
+
+/// The engine does nothing more after a panic in the caller's code, and the next opening finds what
+/// was made: nothing of the set, or all of it.
+#[test]
+fn a_panic_of_the_caller_closes_the_engine() {
+    for (as_it_is_let_go, last) in [(false, false), (true, false), (true, true)] {
+        let (env, changes) = files(if last { 3 } else { 4 });
+        let mut engine = env.open();
+        let preview = engine.preview("Test", changes).together(2, 3);
+        let mut caller = Meanwhile(|_: &[u32]| -> Box<dyn Any> {
+            assert!(as_it_is_let_go, "asked");
+            Box::new(Trap)
+        });
+        let ran = catch_unwind(AssertUnwindSafe(|| engine.run(&preview, &mut caller)));
+        assert!(ran.is_err());
+
+        let journal = env.journal().len();
+        let ops = env.fake.ops().len();
+        let again = engine.preview("Again", vec![]);
+        assert!(matches!(
+            engine.run(&again, &mut yes),
+            Err(EngineError::Poisoned)
+        ));
+        assert!(
+            engine
+                .undo_batch(1, UndoOptions::default())
+                .undone
+                .is_empty()
+        );
+        assert!(engine.purge_batch(1).is_err());
+        assert_eq!((env.journal().len(), env.fake.ops().len()), (journal, ops));
+        drop(engine);
+
+        let (mut engine, _) = env.reopen();
+        let there = |n: u32| exists(&env, &file(n));
+        assert_eq!((there(2), there(3)), (!as_it_is_let_go, !as_it_is_let_go));
+        assert!(!there(1) && (last || there(4)));
+        engine.undo_batch(1, UndoOptions::default());
+        assert!((1..=3).all(there));
+    }
+}
+
+/// A stop while the caller works comes after the set, never inside it.
+#[test]
+fn a_stop_while_the_caller_answers_is_heard_after_the_set() {
+    let (env, changes) = files(6);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes);
+    let preview = preview.together(2, 3).together(4, 5);
+    let progress = RunProgress::new();
+    let stop = progress.clone();
+    let mut asked = Vec::new();
+    let mut caller = Meanwhile(|set: &[u32]| {
+        asked.push(set.to_vec());
+        stop.stop();
+        Box::new(()) as Box<dyn Any>
+    });
+    let report = engine
+        .run_with_progress(&preview, &mut caller, &progress)
+        .expect("batch runs");
+    assert_eq!(report.outcome, Outcome::Stopped);
+    assert_eq!(report.done, [1, 2, 3]);
+    assert_eq!(asked, [[2, 3]]);
+    assert!([4, 5, 6].iter().all(|n| exists(&env, &file(*n))));
+}
+
+/// Registry entries are asked about like files, and refused like them. The journal has the intents of
+/// the whole chunk at that moment, and no outcome yet, not even of what was made before.
+#[test]
+fn a_set_of_registry_entries_is_asked_about_with_its_intents_on_the_disk() {
+    let key = hkcu(r"Software\Test");
+    for refuse in [false, true] {
+        let env = Env::new();
+        let mut changes = Vec::new();
+        for name in ["a", "b", "c"] {
+            env.fake.put_value(&key, name, RegValue::sz(name));
+            changes.push(Change::DeleteValue {
+                key: key.clone(),
+                name: name.into(),
+            });
+        }
+        let mut engine = env.open();
+        let preview = engine.preview("Test", changes).together(2, 3);
+        if refuse {
+            let mut caller = Caller::new(&env, &[2]);
+            let report = engine.run(&preview, &mut caller).expect("batch runs");
+            assert_eq!(report.done, [1]);
+            assert_eq!(report.left, [(2, Left::InUse), (3, Left::InUse)]);
+        } else {
+            let mut seen = Vec::new();
+            let mut caller = Meanwhile(|_: &[u32]| {
+                seen = env.journal();
+                Box::new(()) as Box<dyn Any>
+            });
+            let report = engine.run(&preview, &mut caller).expect("batch runs");
+            assert_eq!(report.done, [1, 2, 3]);
+            let intents = seen.iter().filter_map(|r| match r {
+                Record::Intent { seq, .. } => Some(*seq),
+                _ => None,
+            });
+            assert_eq!(intents.collect::<Vec<u32>>(), [1, 2, 3]);
+            assert!(matches!(seen.last(), Some(Record::Intent { seq: 3, .. })));
+        }
+        let there = |name: &str| env.fake.value(&key, name).is_some();
+        assert_eq!(
+            (there("a"), there("b"), there("c")),
+            (false, refuse, refuse)
+        );
+        engine.undo_batch(1, UndoOptions::default());
+        assert!(["a", "b", "c"].into_iter().all(there));
+    }
 }
