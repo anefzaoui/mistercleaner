@@ -35,6 +35,8 @@ impl Question {
 pub struct Yes(Question);
 
 impl Yes {
+    /// Tests: whose uninstaller it starts.
+    #[cfg(test)]
     pub fn program(&self) -> &Program {
         &self.0.program
     }
