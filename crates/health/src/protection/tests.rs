@@ -22,9 +22,23 @@ fn defender_product(state: i64) -> Antivirus {
     }
 }
 
+/// A moment for these tests, and a day.
+const NOW: i64 = 1_800_000_000;
+const DAY: i64 = 86_400;
+
+/// The judgement with the Security Center running.
+fn antivirus(
+    products: &Result<Vec<Antivirus>, WmiError>,
+    defender: &Result<Option<Defender>, WmiError>,
+) -> Protection {
+    super::antivirus(products, defender, Some(true), NOW)
+}
+
+/// Defender by its own word, its signatures of yesterday.
 fn defender(realtime: Option<bool>) -> Result<Option<Defender>, WmiError> {
     Ok(Some(Defender {
         realtime,
+        updated: Some(NOW - DAY),
         ..Defender::default()
     }))
 }
@@ -133,6 +147,95 @@ fn an_empty_list_without_defenders_word_isnt_known() {
     assert_eq!(judged(defender(None)), Standing::Unknown);
     assert_eq!(judged(Err(WmiError::TimedOut)), Standing::Unknown);
     assert_eq!(judged(Err(WmiError::Denied)), Standing::Unknown);
+}
+
+/// Windows 8.1 and the first Windows 10 name Defender by its old window.
+#[test]
+fn defender_is_known_by_its_old_program_too() {
+    let old = Antivirus {
+        exe: Some(r"%ProgramFiles%\Windows Defender\MSASCui.exe".into()),
+        ..defender_product(ON)
+    };
+    let p = antivirus(&Ok(vec![old]), &defender(Some(false)));
+    assert_eq!(p.standing, Standing::Attention, "{}", p.says);
+}
+
+/// Its watch on isn't all: its antivirus may be off, or its signatures old or of unknown age.
+#[test]
+fn defenders_word_is_more_than_its_watch() {
+    let word = |antivirus, updated| {
+        Ok(Some(Defender {
+            realtime: Some(true),
+            antivirus,
+            updated,
+            ..Defender::default()
+        }))
+    };
+    let lists = || {
+        [
+            Ok(vec![]),
+            Ok(vec![defender_product(ON)]),
+            Err(WmiError::Missing),
+        ]
+    };
+    for list in lists() {
+        let judged = |a, u| antivirus(&list, &word(a, u)).standing;
+        assert_eq!(judged(Some(true), Some(NOW - DAY)), Standing::On);
+        assert_eq!(judged(Some(false), Some(NOW - DAY)), Standing::Attention);
+        assert_eq!(
+            judged(Some(true), Some(NOW - 30 * DAY)),
+            Standing::Attention
+        );
+    }
+    let old = antivirus(&Ok(vec![]), &word(Some(true), Some(NOW - 30 * DAY)));
+    assert!(old.says.contains("30 days old"), "{}", old.says);
+    // Of unknown age: not known, unless Windows' list calls Defender up to date.
+    let untold = |list| antivirus(&list, &word(Some(true), None)).standing;
+    assert_eq!(untold(Ok(vec![])), Standing::Unknown);
+    assert_eq!(untold(Err(WmiError::Missing)), Standing::Unknown);
+    let stale = Some(0x60110);
+    assert_eq!(untold(Ok(vec![product("A", stale)])), Standing::Unknown);
+    assert_eq!(untold(Ok(vec![defender_product(OFF)])), Standing::On);
+}
+
+/// Windows' list calls Defender off and out of date, Defender itself says it is on: not fine.
+#[test]
+fn defender_out_of_date_in_the_list_isnt_on() {
+    let list = Ok(vec![defender_product(0x60110)]);
+    let p = antivirus(&list, &defender(Some(true)));
+    assert_eq!(p.standing, Standing::Attention, "{}", p.says);
+    assert!(p.says.contains("out of date"), "{}", p.says);
+    // Another product that ran out says nothing against Defender.
+    let list = Ok(vec![product("A", Some(0x60110))]);
+    assert_eq!(
+        antivirus(&list, &defender(Some(true))).standing,
+        Standing::On
+    );
+}
+
+/// The Security Center starts late, and can be stopped: its list is empty then, whatever runs.
+#[test]
+fn an_empty_list_of_a_stopped_security_center_isnt_known() {
+    for running in [Some(false), None] {
+        let judged = |d| super::antivirus(&Ok(vec![]), &d, running, NOW);
+        for d in [Ok(None), Err(WmiError::Missing), defender(Some(false))] {
+            let p = judged(d);
+            assert_eq!(p.standing, Standing::Unknown, "{}", p.says);
+            assert!(!p.says.contains("knows of no"), "{}", p.says);
+        }
+        assert_eq!(judged(defender(Some(true))).standing, Standing::On);
+    }
+}
+
+/// One that is surely not on, beside one whose state isn't told: that one may be.
+#[test]
+fn a_second_product_of_unknown_state_isnt_known() {
+    for first in [defender_product(ON), product("A", Some(OFF))] {
+        let list = Ok(vec![first, product("B", None)]);
+        let p = antivirus(&list, &defender(Some(false)));
+        assert_eq!(p.standing, Standing::Unknown, "{}", p.says);
+        assert!(p.says.contains("B: its state isn't told"), "{}", p.says);
+    }
 }
 
 fn nets(on: [Option<bool>; 3]) -> Vec<Firewall> {
