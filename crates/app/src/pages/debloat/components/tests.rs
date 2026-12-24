@@ -203,8 +203,28 @@ fn windows_7_lists_features_and_says_when_capabilities_came() {
         features: Err(Why::Failed),
         packages: Err(Why::Missing),
     });
-    assert!(p.shows("Windows' features couldn't be read."));
+    let why = "Windows' features couldn't be read: Windows gave an error, which is in";
+    assert!(p.shows(why), "{:?}", p.drawn);
     assert!(!p.shows(HINT) && !p.shows(" on."));
+}
+
+/// An empty answer and an unknown version are failures too, not a Windows without components.
+#[test]
+fn an_empty_answer_and_an_unknown_version_are_said() {
+    let p = Page::of(|| Found {
+        features: Ok(vec![]),
+        ..made_up()
+    });
+    assert!(p.shows("Windows' features couldn't be read: Windows gave an empty list."));
+    assert!(p.shows("OpenSSH Client"));
+    let p = Page::of(|| Found {
+        build: 0,
+        packages: Err(Why::Missing),
+        ..made_up()
+    });
+    let why = "The capabilities' states couldn't be read: Windows' version isn't known.";
+    assert!(p.shows(why), "{:?}", p.drawn);
+    assert!(p.shows("Telnet Client") && !p.shows("Capabilities came with Windows 10"));
 }
 
 #[test]

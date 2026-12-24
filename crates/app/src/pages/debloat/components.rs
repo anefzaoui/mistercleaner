@@ -250,6 +250,8 @@ fn reason(why: Why) -> &'static str {
         Why::Denied => "Windows refused",
         Why::TimedOut => "Windows didn't answer in time",
         Why::Missing => "this Windows has no place to ask",
+        Why::Empty => "Windows gave an empty list",
+        Why::NoVersion => "Windows' version isn't known",
         Why::Failed => "Windows gave an error, which is in Mister Cleaner's log",
     }
 }
@@ -274,32 +276,34 @@ fn summary(c: &Components) -> String {
 }
 
 /// What the page says in place of a list, in lines; none when there is a list to show.
-fn message(now: &Now, view: &View) -> Option<[&'static str; 2]> {
-    Some(match now {
+fn message(now: &Now, view: &View) -> Option<[String; 2]> {
+    const AGAIN: &str = "Go to another page for a moment and come back to try again.";
+    let said = match now {
         Now::Reading => ["Reading Windows' components...", ""],
         Now::TimedOut => [
             "Windows didn't give the list of its components in time.",
-            "Go to another page for a moment and come back to ask again.",
+            AGAIN,
         ],
         Now::Failed => [
             "The list couldn't be read: something went wrong inside Mister Cleaner.",
-            "Go to another page for a moment and come back to try again.",
+            AGAIN,
         ],
-        Now::Read(c) if c.items.is_empty() => match c.no_features {
-            Some(_) => [
-                "Windows' features couldn't be read.",
-                "Go to another page for a moment and come back to try again.",
-            ],
-            None => ["Windows says it has no optional features.", ""],
-        },
+        Now::Read(c) if c.items.is_empty() => {
+            let why = c.no_features.map_or("", reason);
+            let first = format!("Windows' features couldn't be read: {why}.");
+            return Some([first, AGAIN.to_owned()]);
+        }
         Now::Read(_) if view.rows.is_empty() => ["No component matches the search.", ""],
         Now::Read(_) => return None,
-    })
+    };
+    Some(said.map(str::to_owned))
 }
 
 /// The lines under the list: what the page does, and what it leaves out.
 fn below(c: &Components) -> [&'static str; 2] {
-    let second = if c.build < mcl_debloat::components::FIRST_WITH_CAPABILITIES {
+    let before = c.build < mcl_debloat::components::FIRST_WITH_CAPABILITIES;
+    // Without the version, the line above the list says so.
+    let second = if before && c.no_packages.is_none() {
         "Windows gives a component's size only to administrators. Capabilities came with Windows 10."
     } else {
         "Sizes: only administrators get them. Not listed: language parts (in Windows' Settings) \
@@ -349,13 +353,13 @@ pub fn page(ui: &mut Ui, r: Rect, st: &mut State) {
         cols: &COLS,
         ids: &view.ids,
         levels: &view.levels,
-        message: message.map(|m| m[0]),
+        message: message.as_ref().map(|m| m[0].as_str()),
         menu: &[Command::Copy],
         take_keys: false,
         dev: "debloat-components",
     };
     table::show(ui, &table, view, &mut st.table);
-    if let Some([_, more]) = message.filter(|m| !m[1].is_empty()) {
+    if let Some([_, more]) = message.as_ref().filter(|m| !m[1].is_empty()) {
         let at = frame.min + vec2(13.0, 25.0 + 1.0 + 8.0 + 18.0);
         line(ui, at, more, t.panel_dim);
     }
