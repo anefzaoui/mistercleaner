@@ -101,45 +101,67 @@ pub struct Others {
     names: Vec<String>,
     publishers: Vec<String>,
     held: Vec<Held>,
-    /// The publishers of programs that don't say where they are.
-    silent: Vec<String>,
+    /// The programs that don't say where they are.
+    silent: Vec<Silent>,
+}
+
+/// A program whose entry says nothing of where it is.
+struct Silent {
+    names: Vec<String>,
+    publisher: Option<String>,
 }
 
 impl Others {
-    /// Reads the entry of every program but `own`: also the ones Windows' list leaves out.
-    pub fn read(pc: &dyn Pc, own: &RegKey) -> Result<Others, Unread> {
+    /// Reads the entry of every program but `own`: also the ones Windows' list leaves out. `elsewhere`
+    /// tells the folders that say nothing of where a program is, such as the one its installer is kept in.
+    pub fn read(
+        pc: &dyn Pc,
+        own: &RegKey,
+        elsewhere: &dyn Fn(&str) -> bool,
+    ) -> Result<Others, Unread> {
         let mut out = Others::default();
         for root in roots(pc, UNINSTALL) {
             for name in pc.keys(&root)? {
                 let entry = root.child(&name);
                 if entry != *own {
-                    out.add(pc, &name, &entry)?;
+                    out.add(pc, &name, &entry, elsewhere)?;
                 }
             }
         }
         Ok(out)
     }
 
-    fn add(&mut self, pc: &dyn Pc, entry_name: &str, entry: &RegKey) -> Result<(), Unread> {
+    fn add(
+        &mut self,
+        pc: &dyn Pc,
+        entry_name: &str,
+        entry: &RegKey,
+        elsewhere: &dyn Fn(&str) -> bool,
+    ) -> Result<(), Unread> {
         let values = pc.values(entry)?;
         let shown = named(&values, "DisplayName");
         // A key that is a product's code says no name.
         let own_name = (!entry_name.starts_with('{')).then(|| entry_name.to_owned());
-        for says in shown.iter().chain(&own_name) {
-            self.names.extend([name::key(says), name::base(says)]);
-        }
-        let held: Vec<Held> = values
-            .iter()
-            .filter_map(|v| text(&v.value))
-            .flat_map(|t| places_in(pc, &t))
+        let said = shown.iter().chain(&own_name);
+        let names: Vec<String> = said
+            .flat_map(|n| [name::key(n), name::base(n)])
+            .filter(|n| !n.is_empty())
             .collect();
-        if let Some(publisher) = named(&values, "Publisher").map(|p| name::publisher(&p)) {
-            if held.is_empty() {
-                self.silent.push(publisher.clone());
-            }
-            self.publishers.push(publisher);
+        let publisher = named(&values, "Publisher").map(|p| name::publisher(&p));
+        let mut says_where = false;
+        for v in &values {
+            let Some(text) = text(&v.value) else { continue };
+            let held = places_in(pc, &text);
+            // Where it was installed from isn't where it is, and a folder that is gone says nothing.
+            let source = v.name.eq_ignore_ascii_case("InstallSource");
+            says_where |= !source && held.iter().any(|h| h.there && !elsewhere(&h.folder));
+            self.held.extend(held);
         }
-        self.held.extend(held);
+        self.names.extend(names.iter().cloned());
+        self.publishers.extend(publisher.clone());
+        if !says_where {
+            self.silent.push(Silent { names, publisher });
+        }
         Ok(())
     }
 
@@ -163,12 +185,18 @@ impl Others {
         let same = |n: &String| {
             n.starts_with(key) || (n.chars().count() > 2 && key.starts_with(n.as_str()))
         };
-        self.names.iter().any(same) || self.publishers.iter().any(|p| p == key)
+        self.names.iter().any(same) || self.publishers.iter().any(|p| name::near(p, key))
     }
 
-    /// Whether another program of `publisher` doesn't say where it is.
-    pub fn silent(&self, publisher: &str) -> bool {
-        self.silent.iter().any(|p| p == publisher)
+    /// Whether a program that could share the folder of the one called `name`, by its own name or by its
+    /// publisher's, doesn't say where it is.
+    pub fn silent(&self, name: &str, publisher: Option<&str>) -> bool {
+        let own = [name::key(name), name::base(name)];
+        self.silent.iter().any(|s| {
+            let theirs = s.publisher.as_deref();
+            let same = publisher.is_some_and(|p| theirs.is_some_and(|t| name::near(p, t)));
+            same || s.names.iter().any(|n| own.iter().any(|o| name::near(n, o)))
+        })
     }
 }
 
