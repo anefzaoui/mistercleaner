@@ -85,7 +85,11 @@ impl File {
 }
 
 fn placed(extents: &[Extent]) -> u64 {
-    extents.iter().filter(|e| e.lcn.is_some()).map(|e| e.len).sum()
+    extents
+        .iter()
+        .filter(|e| e.lcn.is_some())
+        .map(|e| e.len)
+        .sum()
 }
 
 /// A drive as it was read.
@@ -152,9 +156,12 @@ pub fn analyze(
                     return false;
                 }
                 if file.id.is_none_or(|id| seen.insert(id)) {
-                    progress.clusters += out.add(volume, file, clusters);
+                    match out.add(volume, file, clusters, &mut || go_on(progress)) {
+                        Some(n) => progress.clusters += n,
+                        None => cancelled = true,
+                    }
                 }
-                true
+                !cancelled
             })
             .map_err(Stop::Windows)?;
     }
@@ -166,16 +173,26 @@ pub fn analyze(
 }
 
 impl Analysis {
-    /// Reads where `file` lies; how many clusters it has there.
-    fn add(&mut self, volume: &dyn Volume, file: Seen, clusters: u64) -> u64 {
-        // One file that can't be read is no reason to give up the drive: it is counted.
-        let Ok(extents) = extents(volume, &file, clusters) else {
-            self.figures.unread += 1;
-            return 0;
+    /// Reads where `file` lies; how many clusters it has there. None when `go_on` said to stop.
+    fn add(
+        &mut self,
+        volume: &dyn Volume,
+        file: Seen,
+        clusters: u64,
+        go_on: &mut dyn FnMut() -> bool,
+    ) -> Option<u64> {
+        let extents = match extents(volume, &file, clusters, go_on) {
+            Ok(e) => e,
+            Err(Stop::Cancelled) => return None,
+            // One file that can't be read is no reason to give up the drive: it is counted.
+            Err(_) => {
+                self.figures.unread += 1;
+                return Some(0);
+            }
         };
         let (fragments, size) = (fragments(&extents), placed(&extents));
         if fragments == 0 {
-            return 0;
+            return Some(0);
         }
         let still = still(&file.path);
         let split = fragments > 1;
@@ -214,7 +231,7 @@ impl Analysis {
                 still,
             });
         }
-        size
+        Some(size)
     }
 }
 
@@ -252,8 +269,13 @@ fn bitmap(volume: &dyn Volume, go_on: &mut dyn FnMut() -> bool) -> Result<Bitmap
     }
 }
 
-/// All extents of a file, part by part.
-fn extents(volume: &dyn Volume, file: &Seen, clusters: u64) -> Result<Vec<Extent>, Stop> {
+/// All extents of a file, part by part, with a look at whether to go on between two parts.
+fn extents(
+    volume: &dyn Volume,
+    file: &Seen,
+    clusters: u64,
+    go_on: &mut dyn FnMut() -> bool,
+) -> Result<Vec<Extent>, Stop> {
     let mut out: Vec<Extent> = Vec::new();
     let mut from = 0;
     loop {
@@ -288,5 +310,8 @@ fn extents(volume: &dyn Volume, file: &Seen, clusters: u64) -> Result<Vec<Extent
             return Err(Odd::TooMany.into());
         }
         from = out.last().map_or(0, |e| e.vcn + e.len);
+        if !go_on() {
+            return Err(Stop::Cancelled);
+        }
     }
 }

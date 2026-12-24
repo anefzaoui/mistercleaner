@@ -48,7 +48,11 @@ fn the_figures_are_the_ones_defined() {
     assert_eq!(f.fragmentation().text(), "41 %", "12 of 29");
     // 0-9, 15-19, 25-29, 42-49, 57-59, 64-69, 74-99.
     assert_eq!((f.free, f.free_runs, f.largest_free), (63, 7, 26));
-    let names: Vec<_> = a.fragmented.iter().map(|f| (&*f.path, f.fragments)).collect();
+    let names: Vec<_> = a
+        .fragmented
+        .iter()
+        .map(|f| (&*f.path, f.fragments))
+        .collect();
     assert_eq!(names, [(r"\a.txt", 3), (r"\pagefile.sys", 2)]);
     assert_eq!(a.fragmented[1].still, Some(Still::PageFile));
 }
@@ -142,7 +146,11 @@ impl Odds {
 impl Volume for Odds {
     fn bitmap(&self, _: u64) -> Result<Answer, u32> {
         let b = self.bitmap.clone();
-        Ok(if self.more { Answer::More(b) } else { Answer::Whole(b) })
+        Ok(if self.more {
+            Answer::More(b)
+        } else {
+            Answer::Whole(b)
+        })
     }
     fn ntfs(&self) -> Result<Option<Vec<u8>>, u32> {
         Ok(self.ntfs.clone())
@@ -189,7 +197,11 @@ fn an_odd_bitmap_ends_the_reading() {
     ] {
         let stop = ends(bitmap(buf.clone(), more));
         // A start that is no whole byte is told before the length is looked at.
-        let odd = if buf[..8.min(buf.len())] == i64::MAX.to_le_bytes() { Odd::Start } else { odd };
+        let odd = if buf[..8.min(buf.len())] == i64::MAX.to_le_bytes() {
+            Odd::Start
+        } else {
+            odd
+        };
         assert_eq!(stop, Stop::Odd(odd), "{buf:?}");
     }
     let mut zone = vec![0; 96];
@@ -237,7 +249,13 @@ fn any_bytes_are_survived() {
         let n = dice.below(80);
         let noise: Vec<u8> = (0..n)
             // Mostly small numbers: the ones that nearly fit.
-            .map(|i| if i % 8 == 0 { dice.below(70) as u8 } else { u8::from(dice.below(40) == 0) })
+            .map(|i| {
+                if i % 8 == 0 {
+                    dice.below(70) as u8
+                } else {
+                    u8::from(dice.below(40) == 0)
+                }
+            })
             .collect();
         let odd = Odds {
             bitmap: if dice.below(2) == 0 {
@@ -261,6 +279,9 @@ fn a_reading_can_be_cancelled_at_every_look() {
     for i in 0..200 {
         disk = disk.file(&format!(r"\{i}"), &[(Some(i * 20), 10)]);
     }
+    // A file in many parts: two extents an answer, so a look after each but the last.
+    let pieces: Vec<_> = (0..40).map(|i| (Some(4100 + i * 20), 10)).collect();
+    disk = disk.file(r"\many", &pieces);
     let looks = Counter::new(0);
     analyze(&disk, &mut |_| {
         looks.set(looks.get() + 1);
@@ -268,7 +289,7 @@ fn a_reading_can_be_cancelled_at_every_look() {
     })
     .unwrap();
     let all = looks.get();
-    assert!(all > 8, "{all}");
+    assert!(all > 27, "{all}");
     for stop_at in 1..=all {
         looks.set(0);
         let got = analyze(&disk, &mut |_| {
@@ -304,7 +325,10 @@ fn what_stays_where_it_is() {
         (r"\$LogFile", Some(Still::FileSystem)),
         (r"\$Extend\$UsnJrnl:$J", Some(Still::FileSystem)),
         (r"\$Secure:$SDS", Some(Still::FileSystem)),
-        (r"\System Volume Information\{1}{2}", Some(Still::RestorePoints)),
+        (
+            r"\System Volume Information\{1}{2}",
+            Some(Still::RestorePoints),
+        ),
         (r"\bootmgr", Some(Still::Boot)),
         (r"\Boot\BCD", Some(Still::Boot)),
         (r"\EFI\Microsoft\Boot\bootmgfw.efi", Some(Still::Boot)),
@@ -324,9 +348,7 @@ fn what_stays_where_it_is() {
 
 #[test]
 fn a_block_shows_the_worst_in_it() {
-    let disk = small()
-        .file(r"\$MFT", &[(Some(80), 5)])
-        .taken(90..92);
+    let disk = small().file(r"\$MFT", &[(Some(80), 5)]).taken(90..92);
     let a = read(&disk);
     let shown: Vec<State> = cells(&a, 10).iter().map(Cell::shows).collect();
     use State::*;
@@ -384,7 +406,10 @@ fn any(dice: &mut Dice) -> Disk {
             _ => format!(r"\{n}.txt"),
         };
         disk = if dice.below(10) == 0 {
-            extents.iter().filter_map(|e| Some((e.0?, e.1))).fold(disk, |d, (l, n)| d.taken(l..l + n))
+            extents
+                .iter()
+                .filter_map(|e| Some((e.0?, e.1)))
+                .fold(disk, |d, (l, n)| d.taken(l..l + n))
         } else {
             disk.file(&path, &extents)
         };
@@ -471,7 +496,8 @@ fn a_plan_joins_files_and_touches_nothing_else() {
         let mut longest = 0;
         let mut run = 0;
         for c in 0..a.bitmap.clusters() {
-            let free = a.bitmap.used(c..c + 1) == 0 && !a.zone.contains(&c) && !to_taken.contains(&c);
+            let free =
+                a.bitmap.used(c..c + 1) == 0 && !a.zone.contains(&c) && !to_taken.contains(&c);
             run = if free { run + 1 } else { 0 };
             longest = longest.max(run);
         }
@@ -517,16 +543,78 @@ fn no_plan_for_an_ssd_or_what_isnt_known() {
     let base = hard_disk;
     assert_eq!(refused(&base()), None);
     for (no, drive) in [
-        (No::Ssd, Drive { kind: Kind::Ssd, ..base() }),
-        (No::KindNotKnown, Drive { kind: Kind::Unknown, ..base() }),
-        (No::NotWritable, Drive { writable: false, ..base() }),
-        (No::FileSystem, Drive { file_system: "exFAT".into(), ..base() }),
-        (No::FileSystem, Drive { file_system: "ReFS".into(), ..base() }),
-        (No::FileSystem, Drive { file_system: String::new(), ..base() }),
-        (No::MarkedForCheck, Drive { dirty: Some(true), encrypting: None, ..base() }),
-        (No::Encrypting, Drive { encrypting: Some(true), dirty: None, ..base() }),
-        (No::NotSure, Drive { dirty: None, ..base() }),
-        (No::NotSure, Drive { encrypting: None, ..base() }),
+        (
+            No::Ssd,
+            Drive {
+                kind: Kind::Ssd,
+                ..base()
+            },
+        ),
+        (
+            No::KindNotKnown,
+            Drive {
+                kind: Kind::Unknown,
+                ..base()
+            },
+        ),
+        (
+            No::NotWritable,
+            Drive {
+                writable: false,
+                ..base()
+            },
+        ),
+        (
+            No::FileSystem,
+            Drive {
+                file_system: "exFAT".into(),
+                ..base()
+            },
+        ),
+        (
+            No::FileSystem,
+            Drive {
+                file_system: "ReFS".into(),
+                ..base()
+            },
+        ),
+        (
+            No::FileSystem,
+            Drive {
+                file_system: String::new(),
+                ..base()
+            },
+        ),
+        (
+            No::MarkedForCheck,
+            Drive {
+                dirty: Some(true),
+                encrypting: None,
+                ..base()
+            },
+        ),
+        (
+            No::Encrypting,
+            Drive {
+                encrypting: Some(true),
+                dirty: None,
+                ..base()
+            },
+        ),
+        (
+            No::NotSure,
+            Drive {
+                dirty: None,
+                ..base()
+            },
+        ),
+        (
+            No::NotSure,
+            Drive {
+                encrypting: None,
+                ..base()
+            },
+        ),
     ] {
         assert_eq!(refused(&drive), Some(no));
         assert_eq!(plan(&drive, &read(&small())), Err(no));
@@ -557,5 +645,9 @@ fn the_made_up_drives_hold_together() {
     assert!(!p.moves.is_empty());
     let stays = |w| p.stay.iter().any(|s| s.1 == w);
     assert!(stays(Stay::Still(Still::PageFile)));
-    assert!(plan(&drives()[2].drive, &read(&drives()[2].disk)).unwrap().low_space);
+    assert!(
+        plan(&drives()[2].drive, &read(&drives()[2].disk))
+            .unwrap()
+            .low_space
+    );
 }
