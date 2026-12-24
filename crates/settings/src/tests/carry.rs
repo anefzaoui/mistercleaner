@@ -14,6 +14,7 @@ fn the_three_harmless_settings_are_taken() {
         theme: some("dark"),
         language: some("pt-br"),
         last_section: some("tools/startup"),
+        updates_off: false,
     };
     assert_eq!(old(file), Some(wanted.clone()));
     // With the byte-order mark an editor adds, and as the app itself writes it.
@@ -35,11 +36,23 @@ fn the_defaults_have_nothing_to_take() {
     assert_eq!(old(&own), Some(Old::default()));
 }
 
-/// Whether updates are looked for, and a key this version doesn't know, are never handed over.
+/// The person's "off" for looking for updates is handed over, their "on" or anything else never.
+#[test]
+fn only_an_off_for_updates_is_taken() {
+    for (says, off) in [
+        ("false", true),
+        ("true", false),
+        ("0", false),
+        ("null", false),
+    ] {
+        let file = format!(r#"{{ "version": 1, "check_updates_at_start": {says} }}"#);
+        assert_eq!(old(file.as_bytes()).unwrap().updates_off, off, "{says}");
+    }
+}
+
+/// A key this version doesn't know is never handed over.
 #[test]
 fn nothing_else_is_taken() {
-    let off = br#"{ "version": 1, "check_updates_at_start": false }"#;
-    assert_eq!(old(off), Some(Old::default()));
     let got = old(br#"{ "version": 1, "theme": "dark", "exclude": ["C:\\"] }"#).unwrap();
     assert_eq!(got.theme, some("dark"));
     assert!(!format!("{got:?}").contains("C:"));
