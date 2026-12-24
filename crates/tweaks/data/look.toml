@@ -621,3 +621,342 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+# Start.
+
+[[tweak]]
+id = "start-more-pins"
+name = "More pins in Start"
+does = "Start has more room for pinned apps and less for recommendations."
+loses = "Fewer recommended files and apps show."
+page = "taskbar"
+group = "Start menu"
+words = ["layout"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:personalization-start"
+windows = [
+    { from = 22000, to = 22631, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+    { from = 26100, proof = "to check: the newer Start (from 26100.7019) replaces this choice" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_Layout"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "start-all-pins"
+name = "Show all pins in Start"
+does = "Start opens with every pinned app shown, not only the first rows."
+loses = "What is below the pins moves further down."
+page = "taskbar"
+group = "Start menu"
+words = ["pinned"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:personalization-start"
+windows = [
+    { from = 26100, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Start'
+name = "ShowAllPinsList"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "start-recent-apps"
+name = "Hide recently added apps in Start"
+does = "Start no longer lists the apps you installed last."
+loses = "You find a new app in the list of all apps."
+page = "taskbar"
+group = "Start menu"
+words = ["new apps"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:personalization-start"
+windows = [
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+]
+decided-by = [
+    { key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer', name = "HideRecentlyAddedApps" },
+    { key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer', name = "HideRecentlyAddedApps" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Start'
+name = "ShowRecentList"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "start-most-used"
+name = "Hide the most used apps in Start"
+does = "Start no longer lists the apps you open most."
+loses = "You pin the apps you want there yourself."
+page = "taskbar"
+group = "Start menu"
+words = ["frequent"]
+level = "safe"
+after = "sign-out"
+admin = true
+settings = "ms-settings:personalization-start"
+windows = [
+    { from = 7601, to = 14393, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 15063, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hidefrequentlyusedapps" },
+    { from = 15063, to = 19045, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#showorhidemostusedapps" },
+    { from = 22000, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hidefrequentlyusedapps", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#showorhidemostusedapps", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "NoStartMenuMFUprogramsList"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+to = 19045
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "ShowOrHideMostUsedApps"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+from = 22000
+
+[[tweak]]
+id = "start-recommended-section"
+name = "Remove the Recommended part of Start"
+does = "Start shows only your pinned apps, not recommended files and apps."
+loses = "Recent files no longer show in Start."
+page = "taskbar"
+group = "Start menu"
+words = ["recommendations", "recent files"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 22621, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hiderecommendedsection" },
+    { from = 22621, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hiderecommendedsection", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "HideRecommendedSection"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "start-recommended-sites"
+name = "No websites in Recommended"
+does = "Start no longer recommends websites from your browsing."
+loses = "You open those sites from the browser instead."
+page = "taskbar"
+group = "Start menu"
+words = ["recommendations", "browsing history"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 22621, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hiderecommendedpersonalizedsites" },
+    { from = 22621, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hiderecommendedpersonalizedsites", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "HideRecommendedPersonalizedSites"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "start-phone"
+name = "Hide the phone beside Start"
+does = "Start no longer shows the panel of your phone."
+loses = "You open Phone Link itself to see your phone."
+page = "taskbar"
+group = "Start menu"
+words = ["Phone Link", "companion"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:personalization-start"
+windows = [
+    { from = 22631, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Start\Companions\Microsoft.YourPhone_8wekyb3d8bbwe'
+name = "IsEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "start-account-notices"
+name = "No account notices in Start"
+does = "Your picture in Start no longer carries notices about backup, storage and subscriptions."
+loses = "A notice that your account needs you no longer shows there either."
+page = "taskbar"
+group = "Start menu"
+words = ["Microsoft account", "OneDrive", "ads"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 22621, to = 22631, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+    { from = 26100, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-notifications#disableaccountnotifications" },
+    { from = 26100, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-notifications#disableaccountnotifications", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_AccountNotifications"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+to = 22631
+
+[[tweak.registry]]
+key = 'HKCU\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\AccountNotifications'
+name = "DisableAccountNotifications"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+from = 26100
+
+[[tweak]]
+id = "start-run-as-other"
+name = "Run as different user in Start"
+does = "Right-clicking an app in Start offers to run it as another account."
+loses = "Nothing you would notice."
+page = "taskbar"
+group = "Start menu"
+words = ["account", "right-click"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 9600, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-startmenu#showrunasdifferentuserinstart" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-startmenu#showrunasdifferentuserinstart", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "ShowRunAsDifferentUserInStart"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "start-seven-run"
+name = "Show Run in the Windows 7 Start menu"
+does = "The Start menu of Windows 7 has the Run command."
+loses = "Nothing you would notice."
+page = "taskbar"
+group = "Start menu"
+words = ["command"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, to = 7601, proof = "to check: Microsoft's page names the value, but not its numbers or its default" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/1d9120b4-aa9d-4ea8-89b7-cb64f79b83d5", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_ShowRun"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "start-seven-games"
+name = "Hide Games in the Windows 7 Start menu"
+does = "The Start menu of Windows 7 no longer lists Games."
+loses = "You find the games under All Programs."
+page = "taskbar"
+group = "Start menu"
+words = ["games"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, to = 7601, proof = "to check: Microsoft's page names the value, but not its numbers or its default" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/1d9120b4-aa9d-4ea8-89b7-cb64f79b83d5", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_ShowMyGames"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
