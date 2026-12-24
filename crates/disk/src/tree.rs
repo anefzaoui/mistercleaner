@@ -42,13 +42,7 @@ impl Row {
         match self {
             Row::Folder(i) => r.folders[i as usize].total,
             Row::Files(i) => r.folders[i as usize].own(),
-            Row::Rest(i) => {
-                let mut all = Tally::default();
-                for c in largest(r, i).iter().skip(MOST_IN_ONE) {
-                    all.join(r.folders[*c as usize].total);
-                }
-                all
-            }
+            Row::Rest(i) => r.folders[i as usize].rest,
         }
     }
 
@@ -66,17 +60,6 @@ impl Row {
     }
 }
 
-/// The folders in folder `i`, largest first.
-fn largest(r: &Report, i: u32) -> Vec<u32> {
-    let mut all = r.folders[i as usize].children.clone();
-    let key = |c: &u32| {
-        let f = &r.folders[*c as usize];
-        (std::cmp::Reverse((f.total.on_disk, f.total.size)), &f.name)
-    };
-    all.sort_by(|a, b| key(a).cmp(&key(b)));
-    all
-}
-
 /// Puts the rows in one folder in another order.
 pub type Sort<'a> = &'a dyn Fn(&mut Vec<Row>);
 
@@ -92,7 +75,7 @@ pub fn rows(r: &Report, open: &HashSet<u32>, sort: Option<Sort>) -> Vec<(Row, us
         if !row.opens(r) || !open.contains(&i) {
             continue;
         }
-        let folders = largest(r, i);
+        let folders = &r.folders[i as usize].children;
         let mut inside: Vec<Row> = folders
             .iter()
             .take(MOST_IN_ONE)
