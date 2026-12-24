@@ -141,11 +141,22 @@ pub struct Answer {
     pub restart: bool,
 }
 
-/// winget, as the updates need it. An `Err` is an error code: it couldn't be asked.
+/// Why there is no answer to an update. A number is winget's or Windows' error code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoAnswer {
+    /// Updating is switched off in this version: winget wasn't asked.
+    Off,
+    /// It failed before winget was told to install anything.
+    Before(i32),
+    /// It broke off after that.
+    During(i32),
+}
+
+/// winget, as the updates need it. An `Err` of `installed` is an error code: it couldn't be asked.
 pub trait Winget {
     fn installed(&self, id: &str) -> Result<Installed, i32>;
     /// Installs version `to` of `wanted`, and comes back when that is over.
-    fn update(&self, wanted: &Wanted) -> Result<Answer, i32>;
+    fn update(&self, wanted: &Wanted) -> Result<Answer, NoAnswer>;
 }
 
 /// What became of one update.
@@ -172,9 +183,11 @@ pub enum Outcome {
     /// Left alone: what is installed couldn't be read.
     NotRead(i32),
     Failed(Answer),
+    /// winget couldn't be told to update it: nothing was installed.
+    NotAsked(i32),
     /// winget broke off: whether anything was installed isn't known.
     Unclear(i32),
-    /// Not begun: the person stopped, or Windows is restarting.
+    /// Not begun: the person stopped, Windows is restarting, or updating is switched off.
     NotStarted,
 }
 
@@ -257,7 +270,9 @@ fn one(wanted: &Wanted, winget: &dyn Winget) -> (Outcome, Option<Answer>) {
     }
     let answer = match winget.update(wanted) {
         Ok(answer) => answer,
-        Err(n) => return (Outcome::Unclear(n), None),
+        Err(NoAnswer::Off) => return (Outcome::NotStarted, None),
+        Err(NoAnswer::Before(n)) => return (Outcome::NotAsked(n), None),
+        Err(NoAnswer::During(n)) => return (Outcome::Unclear(n), None),
     };
     let outcome = if answer.first() {
         Outcome::RestartFirst
@@ -337,6 +352,10 @@ impl Done {
                 code(*n)
             ),
             Outcome::Failed(a) => format!("Not updated: {}", a.why()),
+            Outcome::NotAsked(n) => format!(
+                "Not updated: winget couldn't be asked ({}). Nothing was installed",
+                code(*n)
+            ),
             Outcome::Unclear(n) => format!(
                 "winget broke off ({}). Whether anything was installed isn't known",
                 code(*n)

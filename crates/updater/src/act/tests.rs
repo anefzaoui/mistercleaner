@@ -12,7 +12,7 @@ struct Made {
     /// What is installed, before and after its update.
     now: Result<Installed, i32>,
     then: Result<Installed, i32>,
-    answer: Result<Answer, i32>,
+    answer: Result<Answer, NoAnswer>,
 }
 
 #[derive(Default)]
@@ -26,7 +26,7 @@ impl Winget for Fake {
     fn installed(&self, id: &str) -> Result<Installed, i32> {
         self.programs.borrow()[id].now.clone()
     }
-    fn update(&self, wanted: &Wanted) -> Result<Answer, i32> {
+    fn update(&self, wanted: &Wanted) -> Result<Answer, NoAnswer> {
         let asked = (wanted.id.clone(), wanted.to.clone());
         self.asked.borrow_mut().push(asked);
         let mut all = self.programs.borrow_mut();
@@ -99,7 +99,7 @@ fn one_that_fails_doesnt_stop_the_others() {
         (
             "B",
             Made {
-                answer: Err(5),
+                answer: Err(NoAnswer::During(5)),
                 ..made(at("1"), FINE)
             },
         ),
@@ -117,6 +117,39 @@ fn one_that_fails_doesnt_stop_the_others() {
     let ids: Vec<(&str, &str)> = asked.iter().map(|(a, b)| (&a[..], &b[..])).collect();
     assert_eq!(ids, [("A", "2"), ("B", "2"), ("C", "2")]);
     assert_eq!(summary(&done), "1 updated, 1 not updated, 1 not certain.");
+}
+
+/// "Not known" is said only when winget was told to install something.
+#[test]
+fn no_answer_is_said_as_what_it_means() {
+    for (why, want, words, line) in [
+        (
+            NoAnswer::Off,
+            Outcome::NotStarted,
+            "Not started",
+            "0 updated, 1 not started.",
+        ),
+        (
+            NoAnswer::Before(5),
+            Outcome::NotAsked(5),
+            "Not updated: winget couldn't be asked (0x00000005). Nothing was installed",
+            "0 updated, 1 not updated.",
+        ),
+        (
+            NoAnswer::During(5),
+            Outcome::Unclear(5),
+            "winget broke off (0x00000005). Whether anything was installed isn't known",
+            "0 updated, 1 not certain.",
+        ),
+    ] {
+        let (done, _) = only(Made {
+            answer: Err(why),
+            ..made(at("1"), FINE)
+        });
+        assert_eq!(done.outcome, want);
+        assert_eq!(done.words(), words);
+        assert_eq!(summary(&[done]), line);
+    }
 }
 
 /// winget saying "done" is not enough.

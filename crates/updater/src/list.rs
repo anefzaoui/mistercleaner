@@ -172,6 +172,8 @@ pub enum NoList {
     /// Mister Cleaner runs as administrator. Windows then takes a program's registration only when
     /// an administrator made it, and winget's is the account's own.
     Administrator,
+    /// Windows doesn't say whether it does, so it is taken as if it did.
+    RightsUnknown,
     /// The description of winget's interface isn't beside this copy of Mister Cleaner.
     NoInterface,
     /// The PC's administrator switched winget, or its source, off.
@@ -226,6 +228,11 @@ impl NoList {
             ],
             NoList::Administrator => [
                 "Mister Cleaner runs as administrator, and winget can't be asked safely that way.",
+                "Close it and start it without administrator rights to use this page.",
+            ],
+            NoList::RightsUnknown => [
+                "Windows doesn't say whether Mister Cleaner runs as administrator, so winget isn't \
+                 asked.",
                 "Close it and start it without administrator rights to use this page.",
             ],
             NoList::NoInterface => [
