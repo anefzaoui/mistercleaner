@@ -1234,3 +1234,34 @@ kind = "dword"
 on = 1
 off = 0
 also-off = ["not there"]
+
+[[tweak]]
+id = "no-remote-desktop"
+name = "Remote Desktop is closed"
+does = "Nobody can sign in to this PC from another device through Remote Desktop."
+loses = "You can't reach this PC by Remote Desktop any more. Leave it if you use that."
+page = "security"
+group = "Protections"
+words = ["RDP", "remote desktop"]
+kind = "protection"
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:remotedesktop"
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-remotedesktopservices#allowuserstoconnectremotely" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-remotedesktopservices#allowuserstoconnectremotely", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/microsoft-windows-terminalservices-localsessionmanager-fdenytsconnections", licence = "facts" },
+]
+decided-by = [
+    { key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services', name = "fDenyTSConnections" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server'
+name = "fDenyTSConnections"
+kind = "dword"
+on = 1
+off = 0
