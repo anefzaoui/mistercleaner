@@ -31,6 +31,8 @@ fn this_pc() -> Source {
         use mcl_debloat::components::Why;
         || Found {
             build: 0,
+            edition: None,
+            restart: false,
             features: Err(Why::Missing),
             packages: Err(Why::Missing),
         }

@@ -205,7 +205,10 @@ impl Rows for View {
     fn note(&self, id: usize) -> Option<String> {
         let item = &self.row(id)?.item;
         let what = item.what.map(|w| format!("{w}."));
-        let said: Vec<String> = what.into_iter().chain(item.why.clone()).collect();
+        let needs = item.needs.as_ref().map(|n| format!("Needs {n}."));
+        let said: Vec<String> = (what.into_iter().chain(needs))
+            .chain(item.why.clone())
+            .collect();
         (!said.is_empty()).then(|| said.join(" "))
     }
 }
@@ -223,11 +226,12 @@ impl Row {
             item: item.clone(),
             icon: Known {
                 name: item.name.clone(),
-                // Windows has no icon for a component. Its program's, where it has one and its
-                // file is there; else one for its group.
+                // Windows gives a component no icon. The one in its own program or library, where
+                // it has one and the file is there; else Windows' printer for the printing parts,
+                // and our sign for a part of Windows.
                 exe: item.icon.map(str::to_owned),
                 stock: (item.group == Group::Print).then_some(Stock::Printer),
-                kind: Kind::SystemTool,
+                kind: Kind::Component,
                 ..Known::default()
             },
         }
@@ -271,6 +275,9 @@ fn summary(c: &Components) -> String {
             "{said} The capabilities' states couldn't be read: {}.",
             reason(why)
         );
+    }
+    if c.restart {
+        said = format!("{said} Windows waits for a restart: some may change with it.");
     }
     said
 }

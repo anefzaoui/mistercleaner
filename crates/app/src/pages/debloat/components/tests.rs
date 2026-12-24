@@ -23,6 +23,8 @@ fn package(name: &str, state: u32) -> Package {
 fn made_up() -> Found {
     Found {
         build: 26100,
+        edition: None,
+        restart: false,
         features: Ok(vec![
             feature("TelnetClient", "Telnet Client", 2),
             feature("TFTP", "TFTP Client", 1),
@@ -48,8 +50,10 @@ impl Page {
     fn of(source: read::Source) -> Page {
         let ctx = Context::default();
         ctx.enable_accesskit();
-        let mut st = super::super::State::default();
-        st.components = State::from(Facts::from(source));
+        let st = super::super::State {
+            components: State::from(Facts::from(source)),
+            ..Default::default()
+        };
         let mut page = Page {
             ctx,
             st,
@@ -155,6 +159,13 @@ fn each_component_is_under_its_group_with_its_state() {
     assert!(p.said.iter().any(|s| s.starts_with(row)), "{:?}", p.said);
 }
 
+#[cfg(windows)]
+#[test]
+fn the_reader_gives_up_before_the_page_does() {
+    let reader = crate::win32::components::FEATURES_LIMIT;
+    assert_eq!(reader.max(read::LIMIT), read::LIMIT);
+}
+
 /// What the page can do to Windows: nothing. No button, no tick box, no switch.
 #[test]
 fn the_page_offers_nothing_that_changes_windows() {
@@ -193,6 +204,8 @@ fn what_couldnt_be_read_is_said_and_is_never_off() {
 fn windows_7_lists_features_and_says_when_capabilities_came() {
     let p = Page::of(|| Found {
         build: 7601,
+        edition: None,
+        restart: false,
         packages: Err(Why::Missing),
         ..made_up()
     });
@@ -200,6 +213,8 @@ fn windows_7_lists_features_and_says_when_capabilities_came() {
     assert!(!p.shows("OpenSSH") && !p.shows("couldn't be read"));
     let p = Page::of(|| Found {
         build: 7601,
+        edition: None,
+        restart: false,
         features: Err(Why::Failed),
         packages: Err(Why::Missing),
     });
@@ -219,12 +234,25 @@ fn an_empty_answer_and_an_unknown_version_are_said() {
     assert!(p.shows("OpenSSH Client"));
     let p = Page::of(|| Found {
         build: 0,
+        edition: None,
+        restart: false,
         packages: Err(Why::Missing),
         ..made_up()
     });
     let why = "The capabilities' states couldn't be read: Windows' version isn't known.";
     assert!(p.shows(why), "{:?}", p.drawn);
     assert!(p.shows("Telnet Client") && !p.shows("Capabilities came with Windows 10"));
+}
+
+#[test]
+fn a_restart_windows_waits_for_is_said() {
+    let waits = "Windows waits for a restart";
+    assert!(!Page::of(made_up).shows(waits));
+    let p = Page::of(|| Found {
+        restart: true,
+        ..made_up()
+    });
+    assert!(p.shows(waits), "{:?}", p.drawn);
 }
 
 #[test]
@@ -269,7 +297,7 @@ fn every_row_has_an_icon_source() {
     st.look(&Arc::new(Components::new(made_up())));
     for row in &st.view.rows {
         let icon = &row.icon;
-        let own = icon.exe.is_some() || icon.stock.is_some() || icon.kind == Kind::SystemTool;
+        let own = icon.exe.is_some() || icon.stock.is_some() || icon.kind == Kind::Component;
         assert!(own, "{}", row.item.id);
         if row.item.group == Group::Print {
             assert_eq!(icon.stock, Some(Stock::Printer));

@@ -103,6 +103,8 @@ fn made_up(build: u32) -> Found {
         });
     Found {
         build,
+        edition: Some("Professional".to_owned()),
+        restart: false,
         features: Ok(features.collect()),
         packages: if build < 10240 {
             Err(Why::Missing)
