@@ -4,6 +4,7 @@
 //! - [`catalog`]: the rows of the Windows and Applications tabs;
 //! - [`icons`]: what each row's program or Windows item is, for its own icon (#87);
 //! - [`account`]: the folders, registry and Windows version Detect and Analyze look at;
+//! - [`clean`]: cleaning, as the page orders it and is told of it (#19);
 //! - [`contents`]: what tells which files are one database, read from the disk;
 //! - [`plan`]: what a clean would change, from what Analyze listed;
 //! - [`hold`]: whether a planned database is still as it was, looked at right before it goes;
@@ -13,6 +14,11 @@
 
 pub mod account;
 pub mod catalog;
+#[cfg_attr(
+    not(any(test, debug_assertions)),
+    allow(dead_code, reason = "no release build has a cleaner yet (#19)")
+)]
+pub mod clean;
 #[cfg(windows)]
 #[cfg_attr(
     not(test),
