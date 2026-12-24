@@ -155,7 +155,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 # their actions filter names with regular expressions.
 roxmltree = "0.21.3"
 # The tweaks' data files (crates/tweaks/data): the version the build already brings (winresource).
-toml = { version = "1.2.3", default-features = false, features = ["std", "parse", "serde"] }
+toml = { version = "1.2.3", default-features = false, features = ["std", "parse", "serde", "display"] }
 regex = { version = "1.12", default-features = false, features = ["std", "perf", "unicode"] }
 # Tests: the vendored definitions' SHA-256 against their manifest (crates/cleaners/data).
 sha2 = "0.11.3"
