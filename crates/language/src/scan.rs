@@ -457,7 +457,7 @@ fn call(name: &str, inside: &[(Token, usize)]) -> Call {
 }
 
 /// Whether `text` looks like words for people: two words or more, or one that starts with a
-/// capital ("Startup"). Paths, keys, addresses and ids don't. A guess, for counting.
+/// capital ("Startup") or is beside a value ("{n} files"). Paths, keys, addresses and ids don't. A guess, for counting.
 fn for_people(text: &str) -> bool {
     let odd = [
         "\\", "::", "HKEY", "HKLM", "HKCU", "</", "=\"", "%", "://", "SELECT ",
@@ -480,6 +480,10 @@ fn for_people(text: &str) -> bool {
         [] => false,
         [one] => {
             let one = one.trim_end_matches(['.', ':', ',', '…', '?', '!']);
+            // "{n} files": a word beside a value.
+            if text.contains('{') && text.contains(' ') {
+                return one.chars().all(char::is_alphabetic);
+            }
             let mut letters = one.chars();
             letters.next().is_some_and(char::is_uppercase)
                 && one.chars().count() >= 3
