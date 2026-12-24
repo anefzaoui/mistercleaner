@@ -1105,7 +1105,7 @@ policy = true
 
 [[tweak]]
 id = "explorer-memory-protection"
-name = "Explorer keeps its memory protection"
+name = "No policy turns off Explorer's memory protection"
 does = "A policy that switches off data execution prevention in Explorer is taken away."
 loses = "Nothing: this is how Windows comes."
 page = "security"
