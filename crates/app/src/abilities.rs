@@ -1,4 +1,4 @@
-//! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
+//! Seven acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
 //! `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as Browser
 //! Plugins and System Restore; their acts aren't here yet.)
 //!
@@ -23,6 +23,9 @@ pub const UNINSTALL: bool = false;
 /// Removing Store apps (Debloat > Apps). No page has a button for it.
 pub const REMOVE_APPS: bool = false;
 const _: () = assert!(!REMOVE_APPS, "nothing in the app starts it yet");
+
+/// Options > Scheduling: making the task that starts a clean by itself.
+pub const SCHEDULE: bool = false;
 
 /// Deleting something for good, with no way back: Tools > Drive Wiper's "Wipe".
 pub const DELETE_FOR_GOOD: bool = false;
@@ -91,6 +94,7 @@ mod tests {
             ("registry", "Fix selected Issues...", FIX_REGISTRY),
             ("tools/uninstall", "Uninstall", UNINSTALL),
             ("tools/wiper", "Wipe", DELETE_FOR_GOOD),
+            ("options/scheduling", "Start by itself", SCHEDULE),
         ] {
             assert!(there || !takes_a_click(id, label), "{id}: {label:?}");
         }
