@@ -525,6 +525,7 @@ mod tests {
             ("System Info label, hovered", t.panel_dim, t.left_bg),
             ("System Info value, hovered", t.panel_text, t.left_bg),
             ("System Info link", t.group_text, t.content_bg),
+            ("Tools link", t.group_text, t.page_bg),
             ("System Info section heading", t.text, t.left_bg),
             ("System Info chip", t.text, t.left_bg),
             ("System Info chip, on", t.text, t.tint),
