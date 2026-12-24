@@ -130,6 +130,10 @@ changelog says.
   - ✅ Screenshots of the current build, in light and dark, and the features' status brought up to date (again on 2026-12-22, each status checked against the code)
 - 🔄 Dark mode for the whole app (follow Windows, light, dark), kept for the next start ([#39](https://github.com/anefzaoui/mistercleaner/issues/39))
   - ✅ The title bar follows the theme the window shows, also after Windows' settings change ([#67](https://github.com/anefzaoui/mistercleaner/issues/67))
+  - ✅ Windows' contrast themes: the window takes their colours while one is on, whatever theme is picked ([#39](https://github.com/anefzaoui/mistercleaner/issues/39))
+  - ✅ The icons that vanished on dark grey have a dark version ([#39](https://github.com/anefzaoui/mistercleaner/issues/39))
+  - ✅ Tests: text reads at 4.5 to 1 in the dark, and no page writes a colour of its own ([#39](https://github.com/anefzaoui/mistercleaner/issues/39))
+  - 📋 Seen on Windows 7, 8.1 and 10, and with a real contrast theme switched on ([#39](https://github.com/anefzaoui/mistercleaner/issues/39), [#54](https://github.com/anefzaoui/mistercleaner/issues/54))
 - 🔄 Every icon designed anew ([#38](https://github.com/anefzaoui/mistercleaner/issues/38))
   - ✅ The icon set in the app: sidebar, lists, System Info, Tools, Options, Health Check, drawn sharp at every display scale
     - ✅ Its follow-ups: Health Check's heart sharp up to 300 % scale, each sub-page's icon paired with its page by id, an unused icon dropped ([#68](https://github.com/anefzaoui/mistercleaner/issues/68))
