@@ -883,7 +883,7 @@ policy = true
 [[tweak]]
 id = "defender-on"
 name = "No policy turns Defender off"
-does = "A policy that switches Windows' own antivirus off is taken away."
+does = "A policy that switches Windows' own antivirus off is taken away. Newer versions of Defender may ignore it, so Defender can be running all the same."
 loses = "Nothing. With another antivirus on the PC, Defender still steps back by itself."
 page = "security"
 group = "Protections"
