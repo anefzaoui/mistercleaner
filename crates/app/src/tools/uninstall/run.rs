@@ -47,7 +47,7 @@ impl Yes {
 pub enum Not {
     /// This Mister Cleaner doesn't start uninstallers yet.
     Closed,
-    /// Windows asked for permission, and the answer was no.
+    /// Windows asked for permission and didn't get it: the answer was no, or there was none.
     Refused,
     Cant(Cant),
     /// Windows' error.

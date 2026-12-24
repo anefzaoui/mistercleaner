@@ -333,6 +333,29 @@ fn another_question_keeps_the_first_ones_news() {
     }
 }
 
+/// Beside the newest there is room for two: the last two.
+#[test]
+fn the_last_two_before_the_newest_are_said() {
+    let mut page = Page::new();
+    let one = |name: &str| Going {
+        name: name.into(),
+        installer: false,
+        news: None,
+        last: Some(News::Closed {
+            listed: Some(true),
+            code: Some(0),
+        }),
+    };
+    page.st.asking.going = ["One", "Two", "Three", "Four"].map(one).into();
+    let says = page.says();
+    assert!(says.contains("and Four is still in the list."), "{says}");
+    assert!(
+        says.ends_with(" Three is still in the list. Two is still in the list."),
+        "{says}"
+    );
+    assert!(!says.contains("One"), "{says}");
+}
+
 /// A reason why another one can't be started doesn't hide the first one's news either.
 #[test]
 fn another_ones_reason_keeps_the_first_ones_news() {
@@ -473,7 +496,7 @@ fn what_became_of_it_is_said() {
         ),
         (
             News::Not(Not::Refused),
-            "wasn't started: Windows' question was answered with No",
+            "wasn't started: Windows didn't get your permission.",
         ),
         (
             News::Not(Not::Failed(5)),
@@ -567,7 +590,7 @@ fn each_picture_shows_its_state() {
         ("gone", "no longer in"),
         ("still", "still in the"),
         ("unknown", "isn't known"),
-        ("refused", "answered with"),
+        ("refused", "your permission"),
     ] {
         assert!(demo::STARTS.contains(&which));
         let mut st = made_up(which);

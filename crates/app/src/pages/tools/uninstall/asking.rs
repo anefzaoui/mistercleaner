@@ -598,8 +598,7 @@ impl Going {
             }
             Some(News::Not(Not::Refused)) => {
                 return format!(
-                    "The uninstaller of {name} wasn't started: Windows' question was answered with \
-                     No."
+                    "The uninstaller of {name} wasn't started: Windows didn't get your permission."
                 );
             }
             Some(News::Not(Not::Cant(why))) => {
