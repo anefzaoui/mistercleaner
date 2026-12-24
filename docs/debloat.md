@@ -56,7 +56,8 @@ A search covers all 13 pages, and a filter shows what applies to this PC. There 
 - Everything is read without administrator rights. The features come from Windows' own list
   (`Win32_OptionalFeature`), so one Mister Cleaner doesn't know is listed too, by Windows' name. The
   capabilities are those of Microsoft's list, and their states come from the package states Windows
-  keeps in its registry.
+  keeps in its registry. An on-demand package there that isn't in the list is shown by its package's
+  name, under Other features.
 - The states are Windows' own: on, off, removed from this PC (a feature whose files are gone), not
   added (a capability this PC doesn't have), and on, off or partly on after a restart. What couldn't
   be read is **not known**, never off, and a line says why. A list is taken whole or not at all, and
@@ -64,6 +65,10 @@ A search covers all 13 pages, and a filter shows what applies to this PC. There 
   gone only when the package states were read: a PC that was upgraded may have kept it.
 - A part is needed only when Microsoft or Windows says so: Microsoft calls it critical or lets
   nobody uninstall it, or Windows marks its package as permanent.
+- What a capability doesn't work without is said beside it. The page says when Windows waits for a
+  restart; Windows doesn't tell which feature waits.
+- A component shows the icon in its own program or library, where it has one; the printing parts
+  show Windows' printer, and the others our sign for a part of Windows.
 - Windows gives a component's size only to administrators, so none is shown.
 - Not listed, and the page says so: language parts, which Windows manages for each language in its
   Settings, and Windows 11's own network drivers, where removing the wrong one cuts the connection.
