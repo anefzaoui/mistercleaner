@@ -30,9 +30,9 @@
 //! #2649).
 //!
 //! The messages after the hello are minidumper's (a kind and a length, then the body; the answer to a
-//! ping has the ping's number for its length, and no body; a dump
+//! ping or a dump has its number for its length, and no body; a dump
 //! request is the crashed thread's `EXCEPTION_POINTERS` address, process, thread and exception
-//! code, and the monitor writes the dump with minidump-writer as minidumper's server does). A
+//! code, then the dump's number, and the monitor writes the dump with minidump-writer as minidumper's server does). A
 //! connection that asked for a dump stays open, as the app may live on after it (a freeze).
 //!
 //! The app runs on while its dump is written: a dump that failed because it loaded or unloaded a
@@ -96,8 +96,9 @@ pub const DUMP_WITHIN: Duration = Duration::from_secs(60);
 /// try is taken after the change (#100). A few tries are seconds at most, well within
 /// [`DUMP_WITHIN`].
 const DUMP_TRIES: u32 = 5;
-/// A dump request: `EXCEPTION_POINTERS` (as 64 bits on both processors), process, thread, code.
-const DUMP_REQUEST: usize = 8 + 4 + 4 + 4;
+/// A dump request: `EXCEPTION_POINTERS` (as 64 bits on both processors), process, thread, code, and
+/// the dump's number.
+const DUMP_REQUEST: usize = 8 + 4 + 4 + 4 + 4;
 /// What the monitor's port line starts with.
 const PORT_WORD: &str = "MCLPORT";
 
@@ -291,7 +292,10 @@ pub struct Client {
     pings: AtomicU32,
     answered: AtomicU32,
     given_up: AtomicU32,
-    /// How many dumps' answers came.
+    /// The number of the last dump asked for, and a bit for each that was answered ([`dump_bit`]).
+    /// Not the last number answered, as for the pings: two threads may ask at once (a freeze and a
+    /// crash), and the later number may reach the monitor first.
+    dumps: AtomicU32,
     dumped: AtomicU32,
 }
 
@@ -339,6 +343,7 @@ impl Client {
             pings: AtomicU32::new(0),
             answered: AtomicU32::new(0),
             given_up: AtomicU32::new(0),
+            dumps: AtomicU32::new(0),
             dumped: AtomicU32::new(0),
         })
     }
@@ -386,12 +391,12 @@ impl Client {
                 Err(e) => Err(e),
             };
             match read {
-                // An answer has no body: a ping's has its number where a message has its length.
+                // An answer has no body: it has its number where a message has its length.
                 Ok((PONG, number)) => {
                     self.answered.fetch_max(number, Ordering::AcqRel);
                 }
-                Ok((CRASH_ACK, _)) => {
-                    self.dumped.fetch_add(1, Ordering::AcqRel);
+                Ok((CRASH_ACK, number)) => {
+                    self.dumped.fetch_or(dump_bit(number), Ordering::AcqRel);
                 }
                 Ok(_) => return Err(bad("answer from the monitor")),
                 Err(e)
@@ -461,8 +466,9 @@ impl Client {
     }
 
     /// minidumper's `request_dump`: the monitor writes this process's dump at `context`, and
-    /// answers when it is done (an error past [`DUMP_WITHIN`]). Nothing allocated: a crash
-    /// handler calls it.
+    /// answers when it is done (an error past [`DUMP_WITHIN`]). Each dump has a number, which the
+    /// monitor gives back: the late answer of one that was given up is not this one's. Nothing
+    /// allocated and no lock taken: a crash handler calls it.
     pub fn request_dump(&self, context: &crash_handler::CrashContext) -> io::Result<()> {
         let mut req = [0u8; DUMP_REQUEST];
         req[..8].copy_from_slice(&(context.exception_pointers as usize as u64).to_le_bytes());
@@ -470,10 +476,19 @@ impl Client {
         req[12..16].copy_from_slice(&context.thread_id.to_le_bytes());
         req[16..20].copy_from_slice(&context.exception_code.to_le_bytes());
         let deadline = Instant::now() + self.dump_within;
-        let before = self.dumped.load(Ordering::Acquire);
+        let number = self.dumps.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+        req[20..].copy_from_slice(&number.to_le_bytes());
+        let bit = dump_bit(number);
+        // It was another dump's, 32 before this one.
+        self.dumped.fetch_and(!bit, Ordering::AcqRel);
         self.send(CRASH, &req)?;
-        self.wait(|| self.dumped.load(Ordering::Acquire) != before, deadline)
+        self.wait(|| self.dumped.load(Ordering::Acquire) & bit != 0, deadline)
     }
+}
+
+/// The bit that stands for the dump `number` in [`Client::dumped`].
+fn dump_bit(number: u32) -> u32 {
+    1 << (number % u32::BITS)
 }
 
 /// A dump request as the app sent it.
@@ -483,6 +498,7 @@ struct DumpRequest {
     process_id: u32,
     thread_id: u32,
     exception_code: i32,
+    number: u32,
 }
 
 impl DumpRequest {
@@ -496,6 +512,7 @@ impl DumpRequest {
             process_id: u32_at(8),
             thread_id: u32_at(12),
             exception_code: u32_at(16) as i32,
+            number: u32_at(20),
         })
     }
 }
@@ -663,8 +680,17 @@ fn connection(mut stream: TcpStream, pending: Pending) {
         }
         match kind {
             CRASH => {
-                let action = dump(&body, &shared, &stream);
-                if stream.write_all(&header(CRASH_ACK, 0)).is_err() {
+                let req = DumpRequest::read(&body);
+                // Its number, given back.
+                let number = req.as_ref().map_or(0, |r| r.number);
+                let action = match req {
+                    Some(req) => dump(&req, &shared, &stream),
+                    None => {
+                        tracing::error!("crash monitor: a dump request of {size} bytes");
+                        LoopAction::Continue
+                    }
+                };
+                if stream.write_all(&header(CRASH_ACK, number)).is_err() {
                     tracing::error!("crash monitor: the dump's answer wasn't sent");
                 }
                 if action == LoopAction::Exit {
@@ -698,11 +724,7 @@ fn connection(mut stream: TcpStream, pending: Pending) {
 /// Write the dump a request asks for, as minidumper's server does, and tell the handler. A
 /// request for any other process than the app's is refused before anything is opened. `stream`:
 /// the connection it came over.
-fn dump(body: &[u8], shared: &Shared, stream: &TcpStream) -> LoopAction {
-    let Some(req) = DumpRequest::read(body) else {
-        tracing::error!("crash monitor: a dump request of {} bytes", body.len());
-        return LoopAction::Continue;
-    };
+fn dump(req: &DumpRequest, shared: &Shared, stream: &TcpStream) -> LoopAction {
     if req.process_id != shared.parent {
         tracing::error!(
             "crash monitor: a dump of process {} was asked for, not of the app's: refused",
@@ -732,7 +754,7 @@ fn dump(body: &[u8], shared: &Shared, stream: &TcpStream) -> LoopAction {
             return handler.on_minidump_created(Err(no_file(&e)));
         }
     };
-    let written = write_dump(&req, app, stream, file);
+    let written = write_dump(req, app, stream, file);
     if written.is_err() {
         // What a failed dump leaves (an empty file, or half a dump on a disk that filled up) is of no
         // use to anyone. The file is closed by now, and gone with that when it was marked to go
