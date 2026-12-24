@@ -652,10 +652,22 @@ pub fn item(i: &ItemCleaned) -> String {
         [] => String::new(),
         some => format!(" (not built yet: {})", some.join(", ")),
     };
+    let elsewhere = match i.shared {
+        0 => String::new(),
+        n => format!("{} counted with another item", files(n)),
+    };
     let left = stayed(&i.counts.left);
     if left.is_empty() {
-        return format!("{}{not_yet}", i.label);
+        let elsewhere = match elsewhere.is_empty() {
+            true => elsewhere,
+            false => format!(" ({elsewhere})"),
+        };
+        return format!("{}{elsewhere}{not_yet}", i.label);
     }
+    let elsewhere = match elsewhere.is_empty() {
+        true => elsewhere,
+        false => format!("; {elsewhere}"),
+    };
     let n: u64 = left.iter().map(|(_, n)| n).sum();
     let mut reasons: Vec<String> = left
         .iter()
@@ -666,7 +678,7 @@ pub fn item(i: &ItemCleaned) -> String {
         reasons.push("others".into());
     }
     format!(
-        "{} ({} stayed: {}){not_yet}",
+        "{} ({} stayed: {}{elsewhere}){not_yet}",
         i.label,
         count_text(n),
         reasons.join(", ")
@@ -1894,6 +1906,17 @@ mod tests {
         assert_eq!(
             item(&i),
             "Temporary Files (11 stayed: 6 in use, 3 too recent, 1 in the cloud, others)"
+        );
+        i.counts.left.truncate(2);
+        i.shared = 5;
+        assert_eq!(
+            item(&i),
+            "Temporary Files (9 stayed: 6 in use, 3 too recent; 5 files counted with another item)"
+        );
+        i.counts.left.clear();
+        assert_eq!(
+            item(&i),
+            "Temporary Files (5 files counted with another item)"
         );
         let mut p = OpenProgram::new("Firefox", false);
         i.open = Some(p.clone());

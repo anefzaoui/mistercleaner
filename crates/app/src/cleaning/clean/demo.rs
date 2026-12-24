@@ -294,6 +294,7 @@ impl Demo {
             },
             open,
             missing: Vec::new(),
+            shared: 0,
         };
         let edge = matches!(self.state, State::Background | State::BackgroundResult);
         let (cache, program) = if edge {
