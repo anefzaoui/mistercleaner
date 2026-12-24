@@ -150,7 +150,7 @@ impl Fix {
             return Some("");
         }
         let everyones = chosen.iter().all(Finding::everyones);
-        everyones.then_some("Everyone's issues need administrator rights: not possible yet.")
+        everyones.then_some("Everyone's issues can't be fixed yet.")
     }
 
     pub fn busy(&self) -> bool {

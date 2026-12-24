@@ -291,7 +291,7 @@ fn off_says_why() {
     let mut own = page(|_| {});
     let issues = own.st.scan.issues.iter_mut();
     issues.for_each(|i| i.ticked = i.finding.everyones());
-    assert!(own.has("Everyone's issues need administrator rights"));
+    assert!(own.has("Everyone's issues can't be fixed yet."));
     own.press("Fix selected Issues...");
     assert!(!own.st.fixing.busy());
 
