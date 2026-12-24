@@ -188,6 +188,20 @@ pub fn kind(text: &str) -> Result<String, Wrong> {
     plain_name(text).map(|()| text.to_owned())
 }
 
+/// What to say about kinds that are a whole name and look like an ending: `docx` is a file called just
+/// that, not every Word document.
+pub fn hint(kinds: &[String]) -> Option<String> {
+    let kind = kinds.iter().find(|k| {
+        let end = k.strip_prefix('.').unwrap_or(k);
+        !end.contains(['.', '*', '?']) && end.chars().count() <= 5
+    })?;
+    let end = kind.trim_start_matches('.');
+    Some(format!(
+        "\"{kind}\" stands for files with exactly this name. For every file that ends in it, use \
+         *.{end}."
+    ))
+}
+
 /// Whether a kind takes every file.
 pub fn is_every(kind: &str) -> bool {
     !kind.is_empty() && kind.chars().all(|c| c == '*')
