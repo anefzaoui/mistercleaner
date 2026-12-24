@@ -403,3 +403,32 @@ kind = "dword"
 on = 1
 off = 0
 also-off = ["not there"]
+
+# Pro, Enterprise and Education ask for signing by themselves from 24H2 on; Home doesn't.
+[[tweak]]
+id = "smb-signing-in"
+name = "Share folders only with signed traffic"
+does = "Other devices reach this PC's shared folders only if they sign the traffic, so nobody in between can change it."
+loses = "Older scanners that save to a folder on this PC, TV boxes and old PCs may no longer reach it."
+page = "security"
+group = "Network"
+words = ["SMB signing", "scan to folder", "share"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 10240, to = 22631, proof = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing-overview" },
+    { from = 26100, editions = ["home"], proof = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing-overview", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters'
+name = "RequireSecuritySignature"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
