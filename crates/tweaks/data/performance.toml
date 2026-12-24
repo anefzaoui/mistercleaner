@@ -305,3 +305,32 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "performance-power-throttling-off"
+name = "Turn off power throttling"
+does = "Background programs get the processor's full speed instead of its energy-saving one."
+loses = "The battery lasts less long. Microsoft saw up to 11 % less processor power with throttling, in its most demanding cases."
+page = "performance"
+group = "Background work"
+words = ["EcoQoS", "efficiency mode", "cpu"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 16299, to = 19040, proof = "to check: Microsoft's page begins with Windows 10 2004; Windows' policy file says older ones have it" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-power" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-power", licence = "facts" },
+    { url = "https://blogs.windows.com/windowsexperience/2017/04/18/introducing-power-throttling/", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling'
+name = "PowerThrottlingOff"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
