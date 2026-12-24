@@ -224,3 +224,32 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "customer-experience"
+name = "Leave the Customer Experience Program"
+does = "Windows no longer collects how you use it for the Customer Experience Improvement Program."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Diagnostic data"
+words = ["CEIP", "telemetry"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-icm#ceipenable" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-icm#ceipenable", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\SQMClient\Windows'
+name = "CEIPEnable"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
