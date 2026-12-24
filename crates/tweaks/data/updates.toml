@@ -272,3 +272,32 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "no-driver-search-online"
+name = "Do not look for drivers online for new devices"
+does = "When a device is plugged in, Windows uses only the drivers that are already on the PC."
+loses = "A new device may not work until you install its driver yourself."
+page = "updates"
+group = "Drivers"
+words = ["driver", "plug and play", "new device"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-devicesetup#driversearchplaces_searchorderconfiguration" },
+    { from = 19041, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+    { from = 7601, to = 18363, proof = "to check: no page found that names this Windows" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-devicesetup#driversearchplaces_searchorderconfiguration", licence = "facts" },
+]
+
+# 0 never, 1 always, 2 only when none is on the PC: the numbers of Windows' own policy file.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching'
+name = "SearchOrderConfig"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
