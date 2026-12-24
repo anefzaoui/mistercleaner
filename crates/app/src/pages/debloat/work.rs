@@ -1,0 +1,631 @@
+//! What Debloat > Apps asks of the change engine (#30): what is known of earlier removals, what
+//! would happen to the apps the person ticked, their removal, and putting one back.
+//!
+//! - Every order runs on a thread of its own ([`Worker`]), one at a time; the window never waits.
+//! - The engine is open only while an order runs, so other pages can use the same journal.
+//! - An app is removed only as the question showed it: each is read again, and one that is another
+//!   version by now, gone, or comes back in another way than was said is left alone.
+//! - **Not in a release yet**: [`closed`] opens this only in a debug or `dev` build that runs in a
+//!   test machine. It is asked on the page and again right before the engine is opened.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+use mcl_changes::{
+    Action, Back, BatchKind, Change, Config, Engine, EngineError, ErrorKind, JournalError, Left,
+    PackageId, PackageInfo, PackageKind, Refusal, Side, State, Status, SysError, System, UndoError,
+    UndoOptions,
+};
+use mcl_debloat::apps::App;
+
+/// Why the page removes nothing here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closed {
+    /// A version people get: not open yet.
+    NotYet,
+    /// A build for trying it, and this is no test machine.
+    NotHere,
+    /// Mister Cleaner runs as administrator: it doesn't use the account's own journal then.
+    Raised,
+}
+
+/// Whether removing is closed, and why: `built` for trying it, in a test `machine`, `raised` above
+/// the account's other programs.
+fn closed_for(built: bool, machine: bool, raised: bool) -> Option<Closed> {
+    match (built, machine, raised) {
+        (false, ..) => Some(Closed::NotYet),
+        (_, false, _) => Some(Closed::NotHere),
+        (.., true) => Some(Closed::Raised),
+        (true, true, false) => None,
+    }
+}
+
+/// [`closed_for`] this program on this computer.
+#[cfg(windows)]
+pub fn closed() -> Option<Closed> {
+    let built = cfg!(any(debug_assertions, feature = "dev"));
+    if !built {
+        return closed_for(false, false, true);
+    }
+    let raised = crate::win32::changes::Win32System::new().raised();
+    let machine = crate::win32::in_a_virtual_machine();
+    closed_for(built, machine, raised.unwrap_or(true))
+}
+
+#[cfg(not(windows))]
+pub fn closed() -> Option<Closed> {
+    closed_for(false, false, true)
+}
+
+/// Why an order wasn't carried out. Nothing was changed by it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    Closed(Closed),
+    /// Another Mister Cleaner, or another of its pages, has the journal open.
+    InUse,
+    /// Lines of the journal are damaged.
+    Damaged,
+    /// Its folder can be written by other accounts.
+    Insecure,
+    /// The order broke inside Mister Cleaner: how far it came isn't known.
+    Broke,
+    Other(String),
+}
+
+impl From<EngineError> for Failure {
+    fn from(e: EngineError) -> Failure {
+        match e {
+            EngineError::Raised => Failure::Closed(Closed::Raised),
+            EngineError::InUse(_) | EngineError::Journal(JournalError::Busy) => Failure::InUse,
+            EngineError::Journal(JournalError::Corrupt { .. }) => Failure::Damaged,
+            EngineError::Insecure(_) => Failure::Insecure,
+            e => Failure::Other(e.to_string()),
+        }
+    }
+}
+
+/// Why an app stays, or stayed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stay {
+    /// Another version is there than the one the person was asked about.
+    Updated,
+    /// It was gone already.
+    Gone,
+    /// Windows or other apps need it, or that couldn't be ruled out.
+    Needed,
+    /// What is known of it isn't what the question said any more.
+    Changed,
+    /// It is open.
+    InUse,
+    /// Windows, or a rule of the PC's owner, doesn't allow it.
+    Denied,
+    /// Its turn never came: something went wrong before.
+    NotTried,
+    /// Windows' answer.
+    Other(String),
+}
+
+/// One app, as it would go: what is there now, and how it comes back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shown {
+    pub back: Back,
+    old: State,
+}
+
+/// One app the person ticked, read again for the question.
+#[derive(Clone, Debug)]
+pub struct Asked {
+    pub app: App,
+    pub goes: Result<Shown, Stay>,
+}
+
+impl Asked {
+    /// Made up, for the pictures and the page's tests: no engine has read it.
+    pub fn made_up(app: &App, goes: Result<Back, Stay>) -> Asked {
+        Asked {
+            app: app.clone(),
+            goes: goes.map(|back| Shown {
+                back,
+                old: State::Package(None),
+            }),
+        }
+    }
+}
+
+/// What became of one app the person said yes to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fate {
+    /// It is gone, and it was Mister Cleaner that removed it: this change of the journal.
+    Removed(At),
+    /// It is gone, but that couldn't be written down: it can't be put back here.
+    Unwritten,
+    /// Windows hadn't said yet whether it removed it.
+    NotKnown(At),
+    Stays(Stay),
+}
+
+/// A change's place in the journal: its batch, and its number in it.
+pub type At = (u64, u32);
+
+/// A removal in the journal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Past {
+    pub at: At,
+    /// When, in milliseconds since 1970.
+    pub time: u64,
+    pub full_name: String,
+    pub info: PackageInfo,
+    pub state: PastState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PastState {
+    /// Mister Cleaner removed it.
+    Removed,
+    /// It was found gone later: whoever removed it.
+    Gone,
+    /// Whether Windows removed it isn't known yet.
+    NotKnown,
+    /// Windows never said, and it was still there well after: it wasn't removed.
+    Stayed,
+    /// It was put back.
+    Returned,
+}
+
+/// Why an app wasn't put back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotBack {
+    /// Whether it was removed at all isn't known yet.
+    NotKnownYet,
+    /// Windows hadn't answered in time: it may still come.
+    NoAnswer,
+    /// It is there again already.
+    There,
+    /// Windows no longer has its files, or couldn't use them.
+    Failed,
+    /// It belongs to another account.
+    OtherAccount,
+    Order(Failure),
+    Other(String),
+}
+
+impl From<UndoError> for NotBack {
+    fn from(e: UndoError) -> NotBack {
+        match e {
+            UndoError::NotKnownYet | UndoError::Pending => NotBack::NotKnownYet,
+            UndoError::NotBack(e) if e.kind == ErrorKind::NoAnswer => NotBack::NoAnswer,
+            UndoError::NotBack(_) | UndoError::NotUndoable(_) => NotBack::Failed,
+            UndoError::AlreadyUndone | UndoError::Drifted(_) => NotBack::There,
+            UndoError::OtherAccount => NotBack::OtherAccount,
+            e => NotBack::Other(e.to_string()),
+        }
+    }
+}
+
+/// Who carries out the page's orders: the change engine, or a made-up one.
+pub trait Remover {
+    /// The removals in the journal, the newest first. Makes no journal where there is none.
+    fn look(&mut self) -> Result<Vec<Past>, Failure>;
+    /// What would happen to each of `apps`. Removes nothing.
+    fn ask(&mut self, apps: &[App]) -> Result<Vec<Asked>, Failure>;
+    /// Removes the apps the person said yes to, one by one, and says what became of each, in the
+    /// same order. An error means that nothing was removed.
+    fn remove(&mut self, agreed: &[Asked]) -> Result<Vec<Fate>, Failure>;
+    fn put_back(&mut self, at: At) -> Result<(), NotBack>;
+}
+
+/// The change engine as a [`Remover`]. `system` gives the Windows it works on, new for each order.
+pub struct ByEngine<F> {
+    pub system: F,
+    /// The folder of the person's own journal.
+    pub dir: PathBuf,
+    /// Mister Cleaner's own places.
+    pub own: Vec<PathBuf>,
+}
+
+impl<S: System, F: Fn() -> S> ByEngine<F> {
+    fn open(&self) -> Result<Engine<S>, Failure> {
+        let config = Config {
+            side: Side::Person {
+                places: Vec::new(),
+                personal: Vec::new(),
+            },
+            dir: self.dir.clone(),
+            protected_paths: self.own.clone(),
+            protected_keys: Vec::new(),
+        };
+        let (engine, _) = Engine::open((self.system)(), config)?;
+        Ok(engine)
+    }
+
+    /// Why an app the engine doesn't find by its full name isn't there: another version is, or none.
+    fn missing(&self, app: &App) -> Stay {
+        match (self.system)().has_app(&family(app)) {
+            Ok(true) => Stay::Updated,
+            Ok(false) => Stay::Gone,
+            Err(e) => Stay::Other(e.to_string()),
+        }
+    }
+
+    /// What became of `agreed`'s apps `going` when the run ended with an error: what the journal has
+    /// of it, after batch `before`, then what Windows says. The engine has to be closed.
+    fn after_error(&mut self, agreed: &[Asked], going: &[usize], before: u64) -> Vec<Fate> {
+        let past = self.look().unwrap_or_else(|e| {
+            tracing::warn!("Debloat: the journal can't be read after the error: {e:?}");
+            Vec::new()
+        });
+        let written = |app: &App| {
+            let mut new = past.iter().filter(|p| p.at.0 > before);
+            let found = new.find(|p| p.full_name == app.package.full_name)?;
+            Some(match found.state {
+                PastState::NotKnown => Fate::NotKnown(found.at),
+                PastState::Stayed => Fate::Stays(Stay::NotTried),
+                _ => Fate::Removed(found.at),
+            })
+        };
+        let apps = going.iter().map(|n| &agreed[*n].app);
+        apps.map(|app| written(app).unwrap_or_else(|| self.after_all(app)))
+            .collect()
+    }
+
+    /// Whether it is still there when the engine can say nothing more.
+    fn after_all(&self, app: &App) -> Fate {
+        let sys = (self.system)();
+        let there = match sys.package(&package(app)) {
+            Ok(None) => sys.has_app(&family(app)),
+            Ok(Some(_)) => Ok(true),
+            Err(e) => Err(e),
+        };
+        match there {
+            Ok(false) => Fate::Unwritten,
+            Ok(true) => Fate::Stays(Stay::NotTried),
+            Err(e) => Fate::Stays(Stay::Other(e.to_string())),
+        }
+    }
+}
+
+fn package(app: &App) -> PackageId {
+    PackageId {
+        kind: PackageKind::Store,
+        id: app.package.full_name.clone(),
+    }
+}
+
+/// An app's family name: the same in every version.
+pub fn family(app: &App) -> String {
+    format!("{}_{}", app.package.name, app.package.publisher_id)
+}
+
+/// The batch's title, for the list of changes.
+const TITLE: &str = "Apps removed";
+
+impl<S: System, F: Fn() -> S> Remover for ByEngine<F> {
+    fn look(&mut self) -> Result<Vec<Past>, Failure> {
+        // Opening makes the journal's folder: a look alone doesn't.
+        match self.dir.try_exists() {
+            Ok(false) => return Ok(Vec::new()),
+            Ok(true) => {}
+            Err(e) => return Err(Failure::Other(e.to_string())),
+        }
+        let engine = self.open()?;
+        let mut all: Vec<Past> = Vec::new();
+        for batch in engine.batches() {
+            for step in batch.steps.values() {
+                let Change::RemovePackage { package } = &step.step.change else {
+                    continue;
+                };
+                let State::Package(Some(info)) = &step.step.old else {
+                    continue;
+                };
+                let state = match step.status {
+                    Status::Done if step.looked => PastState::Gone,
+                    Status::Done => PastState::Removed,
+                    Status::Undone => PastState::Returned,
+                    Status::Unknown(_) | Status::Pending | Status::Undoing => PastState::NotKnown,
+                    // Only one that wasn't known before: one left as it was has no step.
+                    Status::Failed { .. } => PastState::Stayed,
+                    // Of files only.
+                    Status::Purging | Status::Purged => continue,
+                };
+                if package.kind == PackageKind::Store {
+                    all.push(Past {
+                        at: (batch.id, step.seq),
+                        time: step.time,
+                        full_name: package.id.clone(),
+                        info: info.clone(),
+                        state,
+                    });
+                }
+            }
+        }
+        all.sort_by_key(|p| std::cmp::Reverse(p.at));
+        Ok(all)
+    }
+
+    fn ask(&mut self, apps: &[App]) -> Result<Vec<Asked>, Failure> {
+        let engine = self.open()?;
+        let changes = apps.iter().map(|a| Change::RemovePackage {
+            package: package(a),
+        });
+        let preview = engine.preview(TITLE, changes.collect());
+        let asked = apps.iter().zip(preview.items()).map(|(app, item)| {
+            let goes = match (&item.action, &item.old) {
+                _ if app.removable().is_err() => Err(Stay::Needed),
+                (Action::Apply, State::Package(Some(info))) => Ok(Shown {
+                    back: info.back,
+                    old: item.old.clone(),
+                }),
+                (Action::Refused(Refusal::Needed), _) => Err(Stay::Needed),
+                (Action::Refused(why), _) => Err(Stay::Other(why.to_string())),
+                (Action::Unreadable(why), _) => Err(Stay::Other(why.clone())),
+                _ => Err(self.missing(app)),
+            };
+            Asked {
+                app: app.clone(),
+                goes,
+            }
+        });
+        Ok(asked.collect())
+    }
+
+    fn remove(&mut self, agreed: &[Asked]) -> Result<Vec<Fate>, Failure> {
+        let mut fates: Vec<Fate> = vec![Fate::Stays(Stay::NotTried); agreed.len()];
+        let mut going: Vec<usize> = Vec::new();
+        for (n, a) in agreed.iter().enumerate() {
+            match &a.goes {
+                Ok(_) => going.push(n),
+                Err(why) => fates[n] = Fate::Stays(why.clone()),
+            }
+        }
+        let mut engine = self.open()?;
+        // The preview that runs has only apps that are still as they were shown: one that isn't is
+        // left out, and the rest previewed anew.
+        let preview = loop {
+            let changes = going.iter().map(|n| Change::RemovePackage {
+                package: package(&agreed[*n].app),
+            });
+            let preview = engine
+                .preview(TITLE, changes.collect())
+                .made_by(BatchKind::Uninstall);
+            let before = going.len();
+            let mut items = preview.items().iter();
+            going.retain(|n| {
+                let shown = agreed[*n].goes.as_ref().ok();
+                let same = items.next().is_some_and(|i| {
+                    i.action == Action::Apply && shown.is_some_and(|s| s.old == i.old)
+                });
+                if !same {
+                    fates[*n] = Fate::Stays(match self.missing(&agreed[*n].app) {
+                        // Its full name may be the same one, with something else about it changed.
+                        Stay::Updated if self.there(&agreed[*n].app) => Stay::Changed,
+                        why => why,
+                    });
+                }
+                same
+            });
+            if going.len() == before {
+                break preview;
+            }
+        };
+        if going.is_empty() {
+            return Ok(fates);
+        }
+        let before = engine.batches().map(|b| b.id).max().unwrap_or(0);
+        let report = match engine.run(&preview, &mut |_: &SysError| false) {
+            Ok(report) => report,
+            Err(e) => {
+                tracing::warn!("Debloat: the removal of apps ended early: {e}");
+                // Something may have gone before the journal failed.
+                drop(engine);
+                let found = self.after_error(agreed, &going, before);
+                for (n, fate) in going.into_iter().zip(found) {
+                    fates[n] = fate;
+                }
+                return Ok(fates);
+            }
+        };
+        let batch = report.batch.unwrap_or_default();
+        for (n, seq) in going.into_iter().zip(1u32..) {
+            fates[n] = if report.done.contains(&seq) {
+                Fate::Removed((batch, seq))
+            } else if report.unknown.iter().any(|(s, _)| *s == seq) {
+                Fate::NotKnown((batch, seq))
+            } else {
+                let left = report.left.iter().find(|(s, _)| *s == seq).map(|l| l.1);
+                let why = report.skipped.iter().find(|(s, _)| *s == seq);
+                Fate::Stays(match left {
+                    Some(Left::Changed) => match self.there(&agreed[n].app) {
+                        true => Stay::Changed,
+                        false => Stay::Updated,
+                    },
+                    Some(Left::Gone) => Stay::Gone,
+                    Some(Left::InUse) => Stay::InUse,
+                    Some(Left::Denied) => Stay::Denied,
+                    Some(Left::Needed) => Stay::Needed,
+                    _ => match why {
+                        Some((_, why)) => Stay::Other(why.clone()),
+                        None => Stay::NotTried,
+                    },
+                })
+            };
+        }
+        Ok(fates)
+    }
+
+    fn put_back(&mut self, (batch, seq): At) -> Result<(), NotBack> {
+        let mut engine = self.open().map_err(NotBack::Order)?;
+        let step = engine.batches().find(|b| b.id == batch);
+        let step = step.and_then(|b| b.steps.get(&seq));
+        let old = step.filter(|s| s.status == Status::Done);
+        let old = old.map(|s| &s.step.old);
+        // Installed by the person meanwhile: nothing to do, and nothing done here.
+        if let Some(State::Package(Some(info))) = old
+            && let Some(family) = &info.family
+            && matches!((self.system)().has_app(family), Ok(true))
+        {
+            return Err(NotBack::There);
+        }
+        // Never by force: what is there by now stays.
+        Ok(engine.undo_change(batch, seq, UndoOptions { force: false })?)
+    }
+}
+
+impl<S: System, F: Fn() -> S> ByEngine<F> {
+    /// Whether this very package is there.
+    fn there(&self, app: &App) -> bool {
+        matches!((self.system)().package(&package(app)), Ok(Some(_)))
+    }
+}
+
+/// Makes the one who carries out an order, on the order's own thread.
+pub type Make = Arc<dyn Fn() -> Result<Box<dyn Remover>, Failure> + Send + Sync>;
+
+/// `make`, asked for only while removing isn't `closed`.
+fn locked(closed: fn() -> Option<Closed>, make: Make) -> Make {
+    Arc::new(move || match closed() {
+        Some(why) => Err(Failure::Closed(why)),
+        None => make(),
+    })
+}
+
+/// The change engine on this account's own journal. Asked here too whether it is closed: no way past
+/// the page leads to the engine.
+#[cfg(windows)]
+pub fn this_pc() -> Make {
+    let engine: Make = Arc::new(|| {
+        let told = |e: mcl_cleaners::NotProtected| Failure::Other(e.to_string());
+        Ok(Box::new(ByEngine {
+            system: crate::win32::changes::Win32System::new,
+            dir: crate::own_places::person_changes_dir().map_err(told)?,
+            own: crate::own_places::own_places()
+                .map_err(told)?
+                .paths()
+                .to_vec(),
+        }))
+    });
+    locked(closed, engine)
+}
+
+#[cfg(not(windows))]
+pub fn this_pc() -> Make {
+    let none: Make = Arc::new(|| Err(Failure::Closed(Closed::NotYet)));
+    locked(closed, none)
+}
+
+pub enum Order {
+    Look,
+    Ask(Vec<App>),
+    Remove(Vec<Asked>),
+    PutBack(At),
+}
+
+/// What came of an order. After a change the journal is read again.
+pub enum News {
+    Looked(Result<Vec<Past>, Failure>),
+    Asked(Result<Vec<Asked>, Failure>),
+    Removed(
+        Vec<Asked>,
+        Result<Vec<Fate>, Failure>,
+        Result<Vec<Past>, Failure>,
+    ),
+    PutBack(Result<(), NotBack>, Result<Vec<Past>, Failure>),
+}
+
+/// The page's orders, one at a time.
+pub struct Worker {
+    make: Make,
+    /// What is under way, for the order that breaks.
+    now: Option<(Broken, Receiver<News>)>,
+}
+
+/// What to say of an order whose thread broke.
+type Broken = fn() -> News;
+
+impl Worker {
+    pub fn new(make: Make) -> Worker {
+        Worker { make, now: None }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.now.is_some()
+    }
+
+    /// Starts `order`; false while another one is under way.
+    pub fn start(&mut self, ctx: &egui::Context, order: Order) -> bool {
+        if self.busy() {
+            return false;
+        }
+        let broken: Broken = match &order {
+            Order::Look => || News::Looked(Err(Failure::Broke)),
+            Order::Ask(_) => || News::Asked(Err(Failure::Broke)),
+            Order::Remove(_) => {
+                || News::Removed(Vec::new(), Err(Failure::Broke), Err(Failure::Broke))
+            }
+            Order::PutBack(_) => || {
+                let why = NotBack::Order(Failure::Broke);
+                News::PutBack(Err(why), Err(Failure::Broke))
+            },
+        };
+        let (tell, told) = channel();
+        let (make, ctx) = (self.make.clone(), ctx.clone());
+        let spawned = std::thread::Builder::new()
+            .name("debloat-remove".into())
+            .spawn(move || {
+                #[cfg(windows)]
+                crate::win32::quiet_thread_errors();
+                // One that breaks says nothing: its sender is dropped, and the window reads that.
+                match crate::caught::catch(move || carry_out(&make, order)) {
+                    Ok(news) => drop(tell.send(news)),
+                    Err(_) => drop(tell),
+                }
+                ctx.request_repaint();
+            });
+        if let Err(e) = spawned {
+            tracing::warn!("Debloat has no thread to work on: {e}");
+        }
+        self.now = Some((broken, told));
+        true
+    }
+
+    /// What came of the order, once it is known. Never waits.
+    pub fn news(&mut self) -> Option<News> {
+        let (broken, told) = self.now.as_ref()?;
+        let news = match told.try_recv() {
+            Ok(news) => news,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => broken(),
+        };
+        self.now = None;
+        Some(news)
+    }
+}
+
+fn carry_out(make: &Make, order: Order) -> News {
+    let mut by = match make() {
+        Ok(by) => by,
+        Err(e) => {
+            return match order {
+                Order::Look => News::Looked(Err(e)),
+                Order::Ask(_) => News::Asked(Err(e)),
+                Order::Remove(asked) => News::Removed(asked, Err(e.clone()), Err(e)),
+                Order::PutBack(_) => News::PutBack(Err(NotBack::Order(e.clone())), Err(e)),
+            };
+        }
+    };
+    match order {
+        Order::Look => News::Looked(by.look()),
+        Order::Ask(apps) => News::Asked(by.ask(&apps)),
+        Order::Remove(asked) => {
+            let fates = by.remove(&asked);
+            News::Removed(asked, fates, by.look())
+        }
+        Order::PutBack(at) => {
+            let done = by.put_back(at);
+            News::PutBack(done, by.look())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
