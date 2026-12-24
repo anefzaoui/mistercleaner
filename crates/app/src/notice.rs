@@ -185,7 +185,7 @@ impl Bar {
 
 /// `text` in lines at most `room` wide, broken after a space or a path's backslash; at most
 /// `most`, the last then saying where the rest is.
-fn wrap(text: &str, room: f32, most: usize, width: impl Fn(&str) -> f32) -> Vec<String> {
+pub(crate) fn wrap(text: &str, room: f32, most: usize, width: impl Fn(&str) -> f32) -> Vec<String> {
     let mut lines = vec![(String::new(), 0.0)];
     // Without kerning (GDI's), a line is as wide as its pieces together.
     for piece in text.split_inclusive([' ', '\\']) {

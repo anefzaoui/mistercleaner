@@ -90,6 +90,7 @@ impl App {
     pub fn keep_in(&mut self, mut prefs: crate::prefs::Prefs) {
         prefs.begin(self.section_id());
         self.state.custom.use_saved(prefs.ticks());
+        self.state.language = crate::languages::state(&prefs);
         self.prefs = prefs;
     }
 
@@ -344,6 +345,10 @@ impl App {
         }
         if let Some(ticks) = self.state.custom.ticks_to_save() {
             self.prefs.keep_ticks(ticks);
+        }
+        if let Some(code) = self.state.language.picked.take() {
+            crate::languages::switch(ui.ctx(), &code);
+            self.prefs.keep_language(&code);
         }
         self.prefs
             .keep(self.state.picked.take(), &self.section_id());
