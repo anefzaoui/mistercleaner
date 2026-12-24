@@ -160,6 +160,13 @@ pub fn says_whose(key: &str) -> bool {
     key.chars().count() >= SHORTEST && !COMMON.contains(&key)
 }
 
+/// Whether two names, as [`key`] or [`publisher`] gives them, could be the same one's: one begins with
+/// the other (`Acme`, `Acme Software`).
+pub fn near(one: &str, other: &str) -> bool {
+    let begins = one.starts_with(other) || other.starts_with(one);
+    one == other || (begins && says_whose(one) && says_whose(other))
+}
+
 /// Whether a folder's name is a program's: one begins with the other (`VLC`, `VLC media player`).
 pub fn fits(folder: &str, program: &str) -> bool {
     let (folder, base, whole) = (key(folder), base(program), key(program));
@@ -209,6 +216,13 @@ mod tests {
         let mut sorted = COMMON;
         sorted.sort_unstable();
         assert_eq!(sorted, COMMON, "each once, in order");
+    }
+
+    #[test]
+    fn near_names() {
+        assert!(near("acme", "acmesoftware") && near("acmesoftware", "acme"));
+        assert!(near("r", "r") && !near("r", "rfoo"));
+        assert!(!near("acme", "ace") && !near("system", "systemfoo"));
     }
 
     #[test]
