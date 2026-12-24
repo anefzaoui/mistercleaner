@@ -2006,6 +2006,9 @@ fn more_rights_than_the_accounts_other_programs() {
 
 /// Nothing outside the tests opens the change engine, cleans or deletes for good yet: Run Cleaner
 /// (#19) is built in steps, and the step that puts it behind its button changes this test.
+/// Not before files that belong together go whole or not at all, and come back so, also after a refused
+/// flush and after a real power cut: the tests in `mcl-changes`' `tests/sets.rs`, and the kinds `sets`
+/// and `sets-new` of `tests/vm/power` in a test machine.
 #[test]
 fn nothing_starts_a_clean_yet() {
     const STARTS: [&str; 7] = [
