@@ -194,3 +194,33 @@ name = "PeriodInNanoSeconds"
 kind = "dword"
 on = 0
 off = "not there"
+
+[[tweak]]
+id = "tailored-experiences"
+name = "Turn off tailored experiences"
+does = "Microsoft no longer uses your diagnostic data to choose tips, ads and recommendations for you."
+loses = "Tips and offers still come, only less matched to you."
+page = "privacy"
+group = "Diagnostic data"
+words = ["personalized offers", "ads"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-feedback"
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowtailoredexperienceswithdiagnosticdata" },
+    { from = 15063, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowtailoredexperienceswithdiagnosticdata", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableTailoredExperiencesWithDiagnosticData"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
