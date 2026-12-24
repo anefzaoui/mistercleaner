@@ -302,6 +302,15 @@ fn is_microsofts(url: &str) -> bool {
         && url.chars().all(plain)
 }
 
+/// What Windows Update is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum What {
+    /// What Windows offers, hidden updates included: goes online.
+    Offered,
+    /// What it knows to be installed: stays on this PC.
+    Installed,
+}
+
 /// The service that answered a search.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Service {
