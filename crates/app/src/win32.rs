@@ -7257,10 +7257,10 @@ pub(crate) mod tests {
     /// rule doesn't matter (on another disk it often lets the account change what it holds, not
     /// remove it). See [`clear`] for how it is emptied. Anything left behind fails the test: no
     /// test leaves a folder only an administrator can remove.
-    pub(super) struct Scratch(std::path::PathBuf);
+    pub(crate) struct Scratch(std::path::PathBuf);
 
     impl Scratch {
-        pub(super) fn path(&self) -> &std::path::Path {
+        pub(crate) fn path(&self) -> &std::path::Path {
             &self.0
         }
     }
@@ -7290,7 +7290,7 @@ pub(crate) mod tests {
 
     /// A [`Scratch`] folder, new. On a disk without access rules (FAT, exFAT) these tests can't
     /// run (they check access rules and make junctions): the test fails, saying so.
-    pub(super) fn scratch() -> Scratch {
+    pub(crate) fn scratch() -> Scratch {
         let dir = tempfile::Builder::new()
             .prefix("mcl-win32-")
             .tempdir()
