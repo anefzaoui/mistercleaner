@@ -1112,7 +1112,8 @@ is off.
 - **A look** runs Analyze, asks which programs run (`win32/running.rs`: names from Windows' own list, no
   program is opened), makes the plan and has the engine preview it. Everything the page is told, the
   numbers of what goes, what stays and why, comes from that one preview and that one plan. It is kept under
-  the look's number.
+  the look's number. No two of the plan's sets may share a change: the engine doesn't refuse that yet, so
+  the look does, as a fault of our own, and there is nothing to clean.
 - **A clean** makes that preview, once: a file that came later isn't in it, and one that isn't as it was
   stays. Right before a set moves, the engine asks (`Ask::before_set`): the set is looked at once more
   (`cleaning/hold.rs`), and it stays when a part of it does. Each file and entry of an item that belongs to
