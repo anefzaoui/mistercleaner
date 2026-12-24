@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mcl_changes::{NamedValue, RegKey, RegRoot, RegValue, StartType};
 
-use crate::path::{low, parent, within};
+use crate::path::{low, parent, tidy, within};
 use crate::{Item, Kind, Pc, Place, Real, Service, Task, UNINSTALL, Unread};
 
 const PROFILE: &str = r"C:\Users\someone";
@@ -76,6 +76,8 @@ impl FakePc {
     }
 
     fn put(&mut self, path: &str, kind: Kind, size: u64, to: Option<&str>) {
+        // `C:\Windows.\Foo` is a folder in Windows'.
+        let path = &tidy(path).unwrap_or_else(|| path.to_owned());
         if let Some(above) = parent(path) {
             if above.len() > 2 {
                 if !self.files.contains_key(&low(above)) {
