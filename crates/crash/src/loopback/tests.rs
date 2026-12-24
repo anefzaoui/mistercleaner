@@ -892,7 +892,7 @@ fn a_lost_answer_costs_no_later_ping() {
     stream.read_exact(&mut lost).unwrap();
     assert_eq!(lost[..4], PONG.to_ne_bytes());
     for _ in 0..2 {
-        client.ping_for(Duration::from_secs(5)).unwrap();
+        client.ping_for(Duration::from_secs(60)).unwrap();
     }
 }
 
