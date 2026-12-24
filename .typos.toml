@@ -27,6 +27,8 @@ extend-ignore-re = [
   # Processor feature names as CPUID's documentation spells them (crates/sysinfo/src/cpuid.rs):
   # Intel's Total Memory Encryption, AMD's Secure Memory Encryption.
   '"(TME|SME)"',
+  # The letters older ASUS monitors give as their maker's (crates/sysinfo/src/edid.rs).
+  '"ACI"',
   # Windows' short name for Plug and Play, as its registry values spell it (`PnPInstanceId`,
   # crates/app/src/win32.rs).
   "PnP",

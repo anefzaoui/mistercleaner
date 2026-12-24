@@ -7,6 +7,9 @@ pub mod board;
 pub mod copy;
 pub mod cpu;
 pub mod cpuid;
+pub mod devices;
+pub mod devices_page;
+pub mod edid;
 pub mod fmt;
 pub mod jedec;
 pub mod live;
@@ -42,6 +45,9 @@ mod tests;
 
 #[cfg(test)]
 mod tests_board;
+
+#[cfg(test)]
+mod tests_devices;
 
 #[cfg(test)]
 mod tests_fuzz;

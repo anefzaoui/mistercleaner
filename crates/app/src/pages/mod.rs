@@ -11,6 +11,8 @@ use crate::theme;
 
 mod custom;
 mod debloat;
+#[cfg(any(test, debug_assertions, feature = "dev"))]
+pub(crate) mod devices_demo;
 #[cfg_attr(
     not(test),
     expect(

@@ -41,7 +41,7 @@ impl Device {
     }
 }
 
-/// What a category not built yet says in its place.
+/// What a fact not built yet says in its place.
 pub const LATER: &str = "read in a later step of System Info";
 /// What the CPU's rows say while its facts are read.
 pub const READING: &str = "reading...";
@@ -204,7 +204,7 @@ fn rows_for(id: &str, b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> Vec<Row> 
                 if failed { NOT_READ } else { READING },
             )],
         },
-        _ => vec![Row::missing("Details", LATER)],
+        _ => vec![Row::missing("Details", "read when its page opens")],
     }
 }
 
@@ -303,7 +303,7 @@ fn graphics_rows(b: &Basics, now: Option<&Live>) -> Vec<Row> {
     v
 }
 
-fn gpu_rows(g: &live::Gpu) -> Vec<Row> {
+pub(crate) fn gpu_rows(g: &live::Gpu) -> Vec<Row> {
     let mut v = Vec::new();
     if let Some(l) = g.load {
         v.push(
@@ -411,24 +411,5 @@ pub fn page(b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> Page {
         title: "Summary".into(),
         note: None,
         sections,
-    }
-}
-
-/// A category not built yet: its Summary lines, and what comes next.
-pub fn interim_page(id: &str, b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> Page {
-    let title = CATEGORIES
-        .iter()
-        .find(|(i, _)| *i == id)
-        .map_or(id, |(_, t)| t);
-    let mut s = Section::new("Overview");
-    for r in rows_for(id, b, cpu, now) {
-        s = s.row(r);
-    }
-    s = s.row(Row::missing("Every detail", LATER));
-    Page {
-        id: id.into(),
-        title: title.to_string(),
-        note: None,
-        sections: vec![s],
     }
 }

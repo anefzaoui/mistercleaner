@@ -53,6 +53,9 @@ changelog says.
     - ✅ Its reader in `mcl-sysinfo`, read each second only while the page is on screen, off the window's thread; no network request, no Wi-Fi scan, no Wi-Fi password; every identifying value hidden with the identifying details
     - ✅ Wi-Fi's signal, channel, standard and rate without the PC's location on Windows 11 24H2 and later
     - ✅ System Info's sections can start folded, stay as the user left them when others come and go, and carry their item's own icon and small graphs
+  - 🔄 Graphics, Optical Drives, Audio and Peripherals from the devices Windows lists: each adapter with its load, memory, temperature, driver and link; each monitor with the mode it shows, its own resolution, size and age; sound devices, keyboards, mice, cameras, Bluetooth, printers and USB, and first of all the devices with a problem, with its reason in words (a draft: not yet seen on a screen)
+    - ✅ Their reader in `mcl-sysinfo`: one list read once a visit from what Windows has already, no device opened; serial numbers, the names people give their devices and printers' addresses hidden with the identifying details
+    - 📋 What only a question to the device or the sound service tells: the default sound device and volume, HDR, a Bluetooth device's battery, the discs a drive writes
 - 🔄 Foundations from Mister Download Manager: crash watcher and reports, settings, translations, signed updates ([#5](https://github.com/anefzaoui/mistercleaner/issues/5))
   - ✅ Version source, data folder, single instance and /show, /exit ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
     - ✅ The second-launch test ends its `/exit` launch when the app has ended, as the app's own launch does, instead of waiting for an answer the app may have quit before sending ([#98](https://github.com/anefzaoui/mistercleaner/issues/98))

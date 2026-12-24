@@ -15,6 +15,10 @@
 //! says so. Leaving System Info and coming back reads them again, and so does a window that was
 //! minimised; the last values stay meanwhile, and the page says how old they are (#220).
 //!
+//! The Graphics, Optical Drives, Audio and Peripherals pages come from one list, read the same
+//! way: the devices Windows says are present, the desktop's screens and the printers. No device
+//! is asked anything for it.
+//!
 //! The Storage page's facts (drives, their health and partitions, volumes) and the Summary
 //! page's drive letters come with the live values, each only while its page is the one on screen
 //! ([`Showing`]), and both from one reader, which asks each drive on a thread of its own
@@ -39,6 +43,8 @@ use egui::{Rect, Ui};
 use mcl_sysinfo::Page;
 use mcl_sysinfo::board::{self, BoardFacts};
 use mcl_sysinfo::cpu::{self, CpuFacts};
+use mcl_sysinfo::devices::Devices;
+use mcl_sysinfo::devices_page;
 use mcl_sysinfo::live::Live;
 use mcl_sysinfo::network::Snapshot;
 use mcl_sysinfo::network_page;
@@ -76,9 +82,11 @@ pub struct State {
     os_updates: Once<Result<UpdateTimes, WmiError>, 1>,
     ram: Once<RamFacts>,
     board: Once<BoardFacts>,
+    /// Every device and printer: the Graphics, Optical Drives, Audio and Peripherals pages.
+    devices: Once<Devices>,
     /// The Network page's first read, shown until the live samples bring newer ones.
     network: Once<Snapshot>,
-    once_in_pages: [Mark; 6],
+    once_in_pages: [Mark; 7],
     drawn: Option<Instant>,
     /// The window's pass System Info was last drawn in: none passed since means that the window
     /// was minimised, not that something else was looked at.
@@ -215,11 +223,28 @@ fn storage_reader() -> ReadDrives {
     Box::new(move |depth, opened| r.sample(depth, opened))
 }
 
+/// Reads the devices: this PC's; or, in every test and for a screenshot, a made-up PC's.
+fn devices_reader() -> fn() -> Devices {
+    #[cfg(any(test, debug_assertions, feature = "dev"))]
+    if cfg!(test) || super::devices_demo::asked_for() {
+        return super::devices_demo::shown;
+    }
+    readers::devices
+}
+
 /// This PC's reader.
 fn live_reader() -> Box<dyn FnMut() -> Live> {
     #[cfg(windows)]
     {
         let mut r = crate::win32::LiveReader::new();
+        // The made-up PC's adapter in place of this one's.
+        #[cfg(any(test, debug_assertions, feature = "dev"))]
+        if super::devices_demo::asked_for() {
+            return Box::new(move || Live {
+                gpus: super::devices_demo::gpus(),
+                ..r.sample()
+            });
+        }
         Box::new(move || r.sample())
     }
     #[cfg(not(windows))]
@@ -713,6 +738,10 @@ mod readers {
         board::read(&crate::win32::BoardWin)
     }
 
+    pub fn devices() -> Devices {
+        mcl_sysinfo::devices::read(&crate::win32::devices::DevicesWin)
+    }
+
     static DISTRUST: std::sync::OnceLock<mcl_sysinfo::storage::Distrust> =
         std::sync::OnceLock::new();
 
@@ -794,6 +823,10 @@ mod readers {
     }
 
     pub fn board() -> BoardFacts {
+        panic!("System Info reads Windows only")
+    }
+
+    pub fn devices() -> Devices {
         panic!("System Info reads Windows only")
     }
 
@@ -906,6 +939,7 @@ impl State {
             self.os_updates.forget(UPDATES_LIMIT);
             self.ram.forget(READ_LIMIT);
             self.board.forget(READ_LIMIT);
+            self.devices.forget(READ_LIMIT);
         }
         self.drawn = Some(Instant::now());
         let was = std::mem::replace(
@@ -935,6 +969,9 @@ impl State {
             }
             "ram" => self.ram.start(ctx, "memory", readers::ram),
             "motherboard" => self.board.start(ctx, "motherboard", readers::board),
+            "graphics" | "optical" | "audio" | "peripherals" => {
+                self.devices.start(ctx, "devices", devices_reader());
+            }
             "network" => self.network.start(ctx, "network", readers::network),
             _ => {}
         }
@@ -943,6 +980,7 @@ impl State {
         let (updates_now, updates_old) = self.os_updates.shown(UPDATES_LIMIT);
         let (ram_now, ram_old) = self.ram.shown(READ_LIMIT);
         let (board_now, board_old) = self.board.shown(READ_LIMIT);
+        let (devices_now, devices_old) = self.devices.shown(READ_LIMIT);
         let network_now = self.network.now();
         let stamps = [
             os_now.stamp(READ_LIMIT),
@@ -951,6 +989,7 @@ impl State {
             ram_now.stamp(READ_LIMIT),
             board_now.stamp(READ_LIMIT),
             network_now.stamp(READ_LIMIT),
+            devices_now.stamp(READ_LIMIT),
         ];
         if stamps != self.once_in_pages {
             self.pages.clear();
@@ -971,6 +1010,9 @@ impl State {
             "os" => [os_old, slow_old, updates_old, self.live.old(id)],
             "ram" => [ram_old, self.live.old(id), None, None],
             "motherboard" => [board_old, None, None, None],
+            // Only the adapters have live values.
+            "graphics" => [devices_old, self.live.old(id), None, None],
+            "optical" | "audio" | "peripherals" => [devices_old, None, None, None],
             _ => [self.live.old(id), None, None, None],
         };
         let age = old.into_iter().flatten().min().map(|t| t.elapsed());
@@ -1007,7 +1049,11 @@ impl State {
                     "motherboard" => board::page_of(board_now.got(READ_LIMIT)),
                     "storage" => storage_page::page(storage_of(live.as_ref())),
                     "network" => network_page::page(network_now.got(READ_LIMIT), live.as_ref()),
-                    other => summary::interim_page(other, &basics, cpu, live.as_ref()),
+                    other => {
+                        let got = devices_now.got(READ_LIMIT);
+                        devices_page::page(other, got, live.as_ref())
+                            .unwrap_or_else(|| waiting(other, other, summary::NOT_READ))
+                    }
                 };
                 Arc::new(match age {
                     Some(a) => page.from_before(a),
@@ -1028,9 +1074,9 @@ fn storage_of(live: Option<&Live>) -> Got<'_, storage::Snapshot> {
 }
 
 /// `--dump-sysinfo <folder>` (debug and `dev` builds): reads the Operating System, RAM,
-/// Motherboard, Storage and Network facts as their pages do, with two live samples a second
-/// apart, and writes each page as "Copy page" gives it, identifying details hidden (`os.txt`,
-/// `ram.txt`, `motherboard.txt`, `storage.txt`, `network.txt`). For checking the readers on a
+/// Motherboard, Storage, Network and devices' facts as their pages do, with two live samples a
+/// second apart, and writes each page as "Copy page" gives it, identifying details hidden
+/// (`os.txt`, `ram.txt`, `graphics.txt`...: the page's id). For checking the readers on a
 /// Windows with no screen to look at.
 #[cfg(windows)]
 pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
@@ -1046,6 +1092,8 @@ pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
     let (quick, slow, updates) = (readers::os(), readers::os_slow(), readers::os_updates());
     let (mem, board) = (readers::ram(), readers::board());
     let storage = drives.sample(Depth::Page, false);
+    let devices = readers::devices();
+    let of_devices = |id| devices_page::page(id, Got::Read(&devices), Some(&live));
     let pages = [
         os::page(
             Got::Read(&quick),
@@ -1058,7 +1106,11 @@ pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
         storage_page::page(Got::Read(&storage)),
         network_page::page(Got::Read(&network), None),
     ];
-    for p in pages {
+    let more = ["graphics", "optical", "audio", "peripherals"];
+    for p in pages
+        .into_iter()
+        .chain(more.into_iter().filter_map(of_devices))
+    {
         let text = mcl_sysinfo::copy::page_text(&p, true);
         std::fs::write(dir.join(format!("{}.txt", p.id)), text)?;
     }
@@ -1820,6 +1872,45 @@ mod tests {
     fn a_test_never_gets_the_real_drives() {
         let made_up = crate::pages::storage_demo::snapshot();
         assert_eq!((Sampler::default().storage)()(Depth::Page, true), made_up);
+    }
+
+    /// Nor this PC's devices.
+    #[test]
+    fn a_test_never_gets_the_real_devices() {
+        let made_up = crate::pages::devices_demo::shown().devices;
+        assert_eq!(devices_reader()().devices, made_up);
+    }
+
+    /// The four pages are drawn from one read of the devices, and no other page starts one.
+    #[test]
+    fn the_devices_are_read_once_for_their_four_pages() {
+        let mut st = State {
+            basics: Some(Basics::default()),
+            cpu_started: true,
+            live: Sampler {
+                shared: Arc::default(),
+                make: quiet,
+                storage: made_up_drives,
+            },
+            ..State::default()
+        };
+        let ctx = egui::Context::default();
+        st.page(&ctx, "cpu");
+        assert!(matches!(st.devices.now(), Slot::Idle));
+        for (id, has) in [
+            ("graphics", "Example 27"),
+            ("optical", "EXAMPLE DVD-RW 24X"),
+            ("audio", "Speakers (Example High Definition Audio)"),
+            ("peripherals", "Example Webcam"),
+        ] {
+            st.page(&ctx, id);
+            wait("the devices", || matches!(st.devices.now(), Slot::Read(_)));
+            let page = st.page(&ctx, id);
+            let text = mcl_sysinfo::copy::page_text(&page, false);
+            assert!(text.contains(has), "{id}: {text}");
+        }
+        assert_eq!(st.devices.reads.lock().unwrap().newest, 1);
+        unseen(&st.live);
     }
 
     /// The drives are read for the two pages that show them, as deep as each shows, and for no
