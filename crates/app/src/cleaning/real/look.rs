@@ -365,7 +365,7 @@ impl<W: Way> Mind<W> {
                 _ => None,
             })
             .collect();
-        let (kept, looked) = told(number, named, made, preview, places, held, &listed);
+        let (kept, looked) = told(number, named, made, preview, places, held, &listed)?;
         if work.stopped() {
             return Err(Ends::Silent);
         }
@@ -383,7 +383,16 @@ impl<W: Way> Mind<W> {
 }
 
 /// The preview with what the plan says of its changes: what goes together, and what has to be old.
-fn marked(mut preview: Preview, made: &CleanPlan, rows: &[Row], row_of: &[usize]) -> Preview {
+fn marked(
+    mut preview: Preview,
+    made: &CleanPlan,
+    rows: &[Row],
+    row_of: &[usize],
+) -> Result<Preview, Failed> {
+    if !apart(&made.sets, made.changes.len()) {
+        tracing::error!("cleaning: the plan's sets overlap, so nothing goes");
+        return Err(Failed::Inside);
+    }
     preview = preview.made_by(BatchKind::Clean);
     let mut in_a_set = vec![false; made.changes.len()];
     for set in &made.sets {
@@ -410,7 +419,22 @@ fn marked(mut preview: Preview, made: &CleanPlan, rows: &[Row], row_of: &[usize]
             first = n;
         }
     }
-    preview
+    Ok(preview)
+}
+
+/// Whether each set is of changes that there are, and no two share one: the engine doesn't refuse a set
+/// inside another, and would ask of it in parts.
+fn apart(sets: &[Together], changes: usize) -> bool {
+    let mut taken = vec![false; changes];
+    sets.iter().all(|set| {
+        let own = (set.first as usize).checked_sub(1);
+        let own = own.and_then(|first| taken.get_mut(first..set.last as usize));
+        own.is_some_and(|own| {
+            let free = !own.is_empty() && !own.contains(&true);
+            own.fill(true);
+            free
+        })
+    })
 }
 
 /// The folders to remove in which something is that doesn't go with this clean: a file that no item lists,
@@ -444,9 +468,9 @@ fn told(
     places: Places,
     held: usize,
     listed: &HashSet<String>,
-) -> (Kept, Looked) {
+) -> Result<(Kept, Looked), Failed> {
     let row_of: Vec<usize> = made.changes.iter().map(|s| named.first(s.item)).collect();
-    let preview = marked(preview, &made, &named.rows, &row_of);
+    let preview = marked(preview, &made, &named.rows, &row_of)?;
     let mut set_of = vec![None; made.changes.len()];
     for (n, set) in made.sets.iter().enumerate() {
         set_of[at(set.first)..=at(set.last)].fill(Some(n));
@@ -579,7 +603,7 @@ fn told(
         partial: made.cut_short.is_some(),
         ..Looked::of(planned, programs)
     };
-    (kept, looked)
+    Ok((kept, looked))
 }
 
 fn shown(path: &std::path::Path, bytes: u64, why: Why) -> File {
