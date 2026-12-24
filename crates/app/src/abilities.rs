@@ -34,8 +34,9 @@ pub const DELETE_FOR_GOOD: bool = false;
 pub const INSTALL_UPDATE: bool = false;
 
 /// Not an act that changes a PC, but one that goes online by itself: looking for a new version as the app
-/// starts and once a day. It stays off until the maintainer has said yes to it; "Check for updates"
-/// asks GitHub only when the person clicks it.
+/// starts and once a day. The maintainer agreed to it on 2026-12-24, on by default, from the first
+/// signed release on: `false` until that release, and `true` with it, not before. Until then GitHub is
+/// asked only when the person clicks "Check for updates".
 pub const LOOK_FOR_UPDATES: bool = false;
 
 #[cfg(all(test, windows))]
