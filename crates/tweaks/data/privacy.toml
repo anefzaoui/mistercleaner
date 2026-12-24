@@ -771,3 +771,29 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "spotlight-settings"
+name = "No Spotlight suggestions in Settings"
+does = "Windows Spotlight no longer shows suggestions in the Settings app."
+loses = "You no longer see these tips."
+page = "privacy"
+group = "Ads and tips"
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 17134, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowsspotlightonsettings" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowsspotlightonsettings", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableWindowsSpotlightOnSettings"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
