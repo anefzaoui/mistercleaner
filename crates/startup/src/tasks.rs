@@ -420,7 +420,7 @@ mod tests {
 
     /// A class is handed the task's data: what it does may be written there.
     #[test]
-    fn a_classs_data_is_handed_on() {
+    fn the_data_for_a_class_is_handed_on() {
         let action =
             r"<ComHandler><ClassId>x</ClassId><Data><![CDATA[C:\App\a.dll]]></Data></ComHandler>";
         let row = one(given(r"\a", xml("", "", action)));
