@@ -3,6 +3,7 @@
 
 use egui::{Id, Key, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
 
+use crate::list;
 use crate::metrics::Place;
 use crate::pages::custom::px;
 use crate::pages::table::{px_rect, wrap};
@@ -18,9 +19,16 @@ pub struct Due {
     /// The last frame the page was drawn in, and whether the window had the focus in it.
     seen: Option<u64>,
     focused: bool,
+    /// Something the page did may have changed what the list shows.
+    asked: bool,
 }
 
 impl Due {
+    /// The list is read again in the next frame.
+    pub fn ask(&mut self) {
+        self.asked = true;
+    }
+
     /// Whether the list is to be read in this frame.
     pub fn now(&mut self, ui: &Ui) -> bool {
         let frame = ui.ctx().cumulative_frame_nr();
@@ -28,7 +36,13 @@ impl Due {
         let opened = self.seen.is_none_or(|n| n + 1 < frame);
         let back = focused && !self.focused;
         (self.seen, self.focused) = (Some(frame), focused);
-        opened || back || asked
+        opened || back || asked || std::mem::take(&mut self.asked)
+    }
+
+    /// Tests: whether the next frame reads the list, asked for by the page itself.
+    #[cfg(test)]
+    pub fn is_asked(&self) -> bool {
+        self.asked
     }
 
     /// Tests: as if the page had been drawn in the frame before, so nothing is due.
@@ -70,6 +84,35 @@ pub fn label(ui: &mut Ui, id: Id, at: egui::Pos2, s: &str, style: Style) {
         .widget_info(|| WidgetInfo::labeled(accesskit::Role::Label, true, s));
 }
 
+/// The button `name` beside the list, at its `y`; whether it was pressed. `off`: why it can't be.
+pub fn button(ui: &Ui, r: Rect, name: &str, y: f32, off: Option<&str>) -> bool {
+    let c = theme::get();
+    let p = Place::new(r);
+    let r = Rect::from_min_size(pos2(p.right(879.0), p.y(y)), vec2(119.0, 33.0));
+    let sense = if off.is_some() {
+        Sense::hover()
+    } else {
+        Sense::click()
+    };
+    let resp = ui.interact(r, Id::unique(("tools-button", name)), sense);
+    resp.widget_info(|| WidgetInfo::labeled(accesskit::Role::Button, off.is_none(), name));
+    if let Some(why) = off {
+        ui.ctx()
+            .accesskit_node_builder(resp.id, |b| b.set_description(why));
+    }
+    let (ink, bg) = match (off.is_some(), resp.hovered()) {
+        (true, _) => (c.action_off_text, c.action_off_bg),
+        (false, false) => (c.action_text, c.action),
+        (false, true) => (c.action_text, c.action_hover),
+    };
+    px_rect(ui, r, bg);
+    text::draw_centered(ui, r.center().x, r.top() + 10.0, name, UI_BOLD, ink, bg);
+    if resp.has_focus() && list::keyboard_in_use(ui.ctx()) {
+        list::focus_mark(ui, r.shrink(3.0), ink);
+    }
+    off.is_none() && resp.clicked()
+}
+
 /// The buttons beside the list, all off, at their `y`; screen readers are told they are, and `why`.
 pub fn off(ui: &mut Ui, r: Rect, buttons: &[(&str, f32)], why: &str) {
     let c = theme::get();
@@ -90,12 +133,35 @@ pub fn off(ui: &mut Ui, r: Rect, buttons: &[(&str, f32)], why: &str) {
     }
 }
 
+/// How far a line of [`aside`] is from the next.
+const ASIDE_LINE: f32 = 14.0;
+
 /// `words` in the column of the buttons, from `y` down.
 pub fn aside(ui: &Ui, r: Rect, y: f32, words: &str) {
-    let c = theme::get();
+    column(ui, r, y, words, theme::get().panel_dim);
+}
+
+/// Where [`aside`]'s words end.
+fn column(ui: &Ui, r: Rect, y: f32, words: &str, ink: egui::Color32) -> f32 {
     let p = Place::new(r);
-    for (i, line) in wrap(ui, words, 117.0).iter().enumerate() {
-        let at = pos2(p.right(880.0), p.y(y + 14.0 * i as f32));
-        text::draw(ui, at, line, UI, c.panel_dim, c.page_bg);
+    let lines = wrap(ui, words, 117.0);
+    for (i, line) in lines.iter().enumerate() {
+        let at = pos2(p.right(880.0), p.y(y + ASIDE_LINE * i as f32));
+        text::draw(ui, at, line, UI, ink, theme::get().page_bg);
     }
+    y + ASIDE_LINE * lines.len() as f32
+}
+
+/// [`aside`] for what just happened: in the ink of the list, and said by a screen reader as it
+/// changes. Where it ends.
+pub fn news(ui: &Ui, r: Rect, y: f32, words: &str) -> f32 {
+    let end = column(ui, r, y, words, theme::get().panel_text);
+    let p = Place::new(r);
+    let place = Rect::from_min_size(pos2(p.right(880.0), p.y(y)), vec2(117.0, end - y));
+    let id = Id::unique("tools-news");
+    ui.interact(place, id, Sense::hover())
+        .widget_info(|| WidgetInfo::labeled(accesskit::Role::Label, true, words));
+    ui.ctx()
+        .accesskit_node_builder(id, |b| b.set_live(accesskit::Live::Polite));
+    end
 }
