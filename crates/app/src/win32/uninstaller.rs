@@ -32,7 +32,7 @@ pub fn is_open() -> bool {
         crate::abilities::UNINSTALL,
         test_build,
         &asked,
-        &in_a_test_machine,
+        &super::in_a_virtual_machine,
     )
 }
 
@@ -61,21 +61,6 @@ fn asked() -> bool {
 #[cfg(any(debug_assertions, feature = "dev"))]
 fn is_yes(value: Option<&OsStr>) -> bool {
     value.is_some_and(|v| v == "1")
-}
-
-/// Whether this Windows runs in a Hyper-V machine, as the machine itself says.
-fn in_a_test_machine() -> bool {
-    use mcl_sysinfo::cpu::RegValue;
-    const BIOS: &str = r"HARDWARE\DESCRIPTION\System\BIOS";
-    let says = |name| match super::reg_in(mcl_sysinfo::os::View::Native, BIOS, name) {
-        Some(RegValue::Str(s)) => s,
-        _ => String::new(),
-    };
-    is_test_machine(&says("SystemManufacturer"), &says("SystemProductName"))
-}
-
-fn is_test_machine(maker: &str, product: &str) -> bool {
-    (maker.trim(), product.trim()) == ("Microsoft Corporation", "Virtual Machine")
 }
 
 /// What would uninstall `p` on this PC, or why nothing is started. It only reads.

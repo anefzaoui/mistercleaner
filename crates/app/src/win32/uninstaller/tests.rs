@@ -37,19 +37,6 @@ fn this_pc_starts_none() {
     assert!(!is_open());
 }
 
-#[test]
-fn only_a_hyper_v_machine_is_a_test_machine() {
-    assert!(is_test_machine("Microsoft Corporation", "Virtual Machine"));
-    for (maker, product) in [
-        ("", ""),
-        ("Microsoft Corporation", "Surface Pro 9"),
-        ("Example Inc.", "Virtual Machine"),
-        ("Example Inc.", "Desktop"),
-    ] {
-        assert!(!is_test_machine(maker, product), "{maker} {product}");
-    }
-}
-
 /// The real starter refuses by itself, whatever page or rule asked it. The program doesn't exist, so
 /// one that forgot to refuse says so.
 #[test]
@@ -190,7 +177,7 @@ fn one_place_starts_and_one_place_says_yes() {
 fn vm_made_up_uninstallers() {
     use crate::tools::uninstall::programs;
     use crate::tools::uninstall::run::Question;
-    assert!(in_a_test_machine(), "only in a test machine");
+    assert!(super::super::in_a_virtual_machine(), "only in a test machine");
     assert!(is_open(), "only where the script asked for it");
     let starts = std::env::var("MCL_VM_NAME").expect("what the made-up programs' names start with");
     assert!(
