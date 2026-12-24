@@ -63,6 +63,8 @@ windows-sys = { version = "0.61.2", features = [
     # Crash reports (win32.rs, crash.rs, #15): Windows' error boxes kept off in a crash test, and
     # the report copied to the clipboard.
     "Win32_System_Diagnostics_Debug",
+    # Which programs run (win32/running.rs, #19): their names alone, no handle to any of them.
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
     # Whether the app still has its end of the crash monitor's pipe open (win32.rs `hold_app`, #106).
