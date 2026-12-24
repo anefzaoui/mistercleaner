@@ -1226,6 +1226,10 @@ windows = [
 source = [
     { url = "https://learn.microsoft.com/en-us/windows/security/hardware-security/enable-virtualization-based-protection-of-code-integrity", licence = "facts" },
 ]
+decided-by = [
+    { key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceGuard', name = "EnableVirtualizationBasedSecurity" },
+    { key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceGuard', name = "HypervisorEnforcedCodeIntegrity" },
+]
 
 [[tweak.registry]]
 key = 'HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard'
