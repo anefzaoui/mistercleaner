@@ -24,6 +24,7 @@
 
 mod cancel;
 mod power;
+mod services;
 mod take;
 
 use std::path::{Path, PathBuf};
