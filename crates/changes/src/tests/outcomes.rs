@@ -1006,3 +1006,66 @@ fn a_journal_of_an_unreleased_format_isnt_read() {
         }
     }
 }
+
+/// A clean of three files that the power cut before their moves, and what became of them by the next start.
+fn cut_before_the_moves(since: fn(&Env)) -> (Env, Engine<FakeSystem>, crate::Recovery) {
+    let env = Env::new();
+    let files = junk(&env, 3);
+    let engine = env.open();
+    let preview = engine
+        .preview("Test", files)
+        .made_by(BatchKind::Clean)
+        .together(1, 3);
+    env.fake.before_op(Op::Move, 2, |_| panic!("crash"));
+    run_crashing(engine, &preview);
+    since(&env);
+    let (engine, recovery) = env.reopen();
+    (env, engine, recovery)
+}
+
+/// The program wrote its file, or made it anew, before the next start: with nothing held it never
+/// went, and there is nothing to undo or to wait for.
+#[test]
+fn a_file_never_moved_and_written_since_the_crash_is_not_applied() {
+    let ways: [fn(&Env); 2] = [
+        |env| env.fake.touch(&p(r"D:\Junk\3.tmp"), 99),
+        |env| {
+            env.fake.take_away(&p(r"D:\Junk\3.tmp"));
+            env.fake.put_file(&p(r"D:\Junk\3.tmp"), 99);
+        },
+    ];
+    for since in ways {
+        let (env, mut engine, recovery) = cut_before_the_moves(since);
+        assert!(
+            recovery.found.contains(&(1, 3, Found::NotApplied)),
+            "{recovery:?}"
+        );
+        let undo = engine.undo_batch(1, UndoOptions::default());
+        assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+        assert_eq!(undo.undone.len(), 2);
+        let new = env.fake.file(&p(r"D:\Junk\3.tmp")).map(|f| f.size);
+        assert_eq!(new, Some(99));
+    }
+}
+
+/// Gone from its place and not held either: nobody can tell how, but nothing can bring it back, so it
+/// doesn't keep the rest of its set, or its batch, for ever.
+#[test]
+fn an_unknown_change_with_nothing_held_doesnt_keep_the_rest() {
+    let (env, mut engine, recovery) = cut_before_the_moves(|env| {
+        env.fake.take_away(&p(r"D:\Junk\3.tmp"));
+    });
+    assert!(
+        matches!(recovery.found[2], (1, 3, Found::Unknown(_))),
+        "{recovery:?}"
+    );
+    env.fake.advance(DAY);
+    let purge = engine
+        .purge(BatchKind::Clean, env.fake.now())
+        .expect("purge");
+    assert_eq!(purge.kept, vec![], "{purge:?}");
+    assert_eq!(purge.purged.len(), 3);
+    engine.compact().expect("compact");
+    assert!(engine.batch(1).expect("batch").steps.is_empty());
+    assert!(!exists(&env, &held(&env, 1)));
+}

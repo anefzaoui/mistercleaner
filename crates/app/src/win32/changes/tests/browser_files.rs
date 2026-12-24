@@ -79,6 +79,10 @@ fn a_browser_file_is_checked_like_a_single_file() {
             std::fs::write(&path, b"a file").unwrap();
             listed.push(path);
         }
+        // No database yet when the plan is made.
+        let path = home.join("database.tmp");
+        std::fs::write(&path, b"nothing of the kind yet").unwrap();
+        listed.push(path);
         let path = home.join("read-only.tmp");
         let mut rights = std::fs::metadata(&path).unwrap().permissions();
         rights.set_readonly(true);
@@ -90,7 +94,7 @@ fn a_browser_file_is_checked_like_a_single_file() {
     let made = planned(&work, &own, lines, usize::MAX, &|| {});
     assert_eq!(made.stays, []);
     // The browser's are sets of one, each with the browser's lock file.
-    assert_eq!(made.sets.len(), 4);
+    assert_eq!(made.sets.len(), 5);
     for set in &made.sets {
         assert_eq!(
             (set.first, &set.locks[..]),
@@ -99,15 +103,17 @@ fn a_browser_file_is_checked_like_a_single_file() {
         let change = &made.changes[set.first as usize - 1].change;
         assert!(change.path().unwrap().0.starts_with(&browser), "{change:?}");
     }
-    // After that look, a folder is moved away and a link to it put in its place. (Files of this size
-    // aren't opened for the plan, so the engine has to refuse the link.)
+    // After that look, a folder is moved away and a link to it put in its place, and a file becomes a
+    // database.
     for (n, home) in homes.iter().enumerate() {
         let far = outside.join(n.to_string());
         std::fs::rename(home.join("link"), &far).unwrap();
         junction(&home.join("link"), &far);
+        std::fs::write(home.join("database.tmp"), b"SQLite format 3\0 and more").unwrap();
     }
+    let sets: Vec<(u32, u32)> = made.sets.iter().map(|s| (s.first, s.last)).collect();
     let changes: Vec<Change> = made.changes.into_iter().map(|step| step.change).collect();
-    assert_eq!(changes.len(), 8);
+    assert_eq!(changes.len(), 10);
 
     let exclusions = Exclusions {
         paths: homes.iter().map(|h| h.join("excluded.tmp")).collect(),
@@ -116,13 +122,16 @@ fn a_browser_file_is_checked_like_a_single_file() {
     let mut engine = Engine::open(w.system(), w.config())
         .expect("engine opens")
         .0;
-    let preview = engine.preview_excluding("Test", changes, exclusions);
+    let mut preview = engine.preview_excluding("Test", changes, exclusions);
+    for (first, last) in sets {
+        preview = preview.together(first, last);
+    }
     for item in preview.items() {
         let Change::Clean { path, .. } = &item.change else {
             panic!("{}", item.text())
         };
         let want = match path.file_name().unwrap().to_str().unwrap() {
-            "goes.tmp" => Action::Apply,
+            "goes.tmp" | "database.tmp" => Action::Apply,
             "read-only.tmp" => Action::Refused(Refusal::ReadOnly),
             "excluded.tmp" => Action::Refused(Refusal::Excluded),
             _ => Action::Refused(Refusal::Link),
@@ -133,9 +142,9 @@ fn a_browser_file_is_checked_like_a_single_file() {
         .run(&preview, &mut |_: &SysError| true)
         .expect("batch runs");
     assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
-    // One of each kind went, the six stay.
+    // One of each kind went; the others stay, the databases too, found as they were to be moved.
     let gone: Vec<_> = listed.iter().filter(|path| !path.exists()).collect();
-    assert_eq!(gone, [&listed[0], &listed[4]]);
+    assert_eq!(gone, [&listed[0], &listed[5]]);
 }
 
 /// The engine is opened with the plan's own folders. A copy of Mister Cleaner that Analyze met keeps

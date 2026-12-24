@@ -493,6 +493,20 @@ fn verify(
     by_handle(h)
 }
 
+/// What the engine compares of a file or folder, from what its handle said.
+fn path_info_of(
+    info: &windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION,
+) -> PathInfo {
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
+    let dir = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+    let size = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
+    PathInfo {
+        dir,
+        size: if dir { 0 } else { size },
+        modified: time(info.ftLastWriteTime) as u64,
+    }
+}
+
 // ---- The right to restore: an owner put back as it was ----
 
 /// `f` run with the right to restore (`SeRestorePrivilege`, which administrators have, turned
@@ -841,7 +855,7 @@ fn create_key(
     rights: (u32, u32),
     new: &NewKey<'_>,
 ) -> SysResult<(RegKeyHandle, bool)> {
-    use windows_sys::Win32::System::Registry::{KEY_CREATE_SUB_KEY, KEY_QUERY_VALUE};
+    use windows_sys::Win32::System::Registry::KEY_QUERY_VALUE;
     let view = view_flag(key.view);
     let names: Vec<&str> = key.path.split('\\').filter(|p| !p.is_empty()).collect();
     let Some((last, above)) = names.split_last() else {
@@ -850,16 +864,10 @@ fn create_key(
     let link = || changed("a link key is on the key's way");
     let mut here = open_part(hive(key.root)?, &[0], KEY_QUERY_VALUE, view)
         .map_err(|c| win_error(c, "its hive couldn't be opened"))?;
+    // The way is only read. Whether a key may be made in another Windows asks of that key's own rule as it
+    // is made, not of the handle: only where one is missing, and never of the keys further up.
     for name in above {
-        here = create_part(
-            here.0,
-            name,
-            view,
-            (KEY_CREATE_SUB_KEY, 0),
-            &NewKey::default(),
-            link,
-        )?
-        .0;
+        here = create_part(here.0, name, view, (0, 0), &NewKey::default(), link)?.0;
     }
     create_part(here.0, last, view, rights, new, link)
 }
@@ -1260,9 +1268,10 @@ fn delete_key_handle(h: &RegKeyHandle) -> SysResult<()> {
     Ok(())
 }
 
-/// The key open as `h` and everything under it deleted, deepest first, each subkey opened
+/// Tests: the key open as `h` and everything under it deleted, deepest first, each subkey opened
 /// relative to its key as itself (`REG_OPTION_OPEN_LINK`) and deleted by handle: a link subkey
 /// goes as a link, its target never entered (`RegDeleteTreeW` would follow it). May stop partway.
+#[cfg(test)]
 fn delete_key_tree(h: &RegKeyHandle, view: u32) -> SysResult<()> {
     use windows_sys::Win32::Storage::FileSystem::DELETE;
     use windows_sys::Win32::System::Registry::{KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE};
@@ -1281,6 +1290,56 @@ fn delete_key_tree(h: &RegKeyHandle, view: u32) -> SysResult<()> {
         }
     }
     delete_key_handle(h)
+}
+
+/// As [`delete_key_tree`], but only what `saved`, the key's export, has: each key's subkeys are listed
+/// first, and its values are read again right before it goes. `gone`: whether anything went.
+fn delete_key_as(h: &RegKeyHandle, view: u32, saved: &RegTree, gone: &mut bool) -> SysResult<()> {
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+    use windows_sys::Win32::System::Registry::{KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE};
+    let theirs = |gone: bool| {
+        let kind = match gone {
+            false => ErrorKind::Changed,
+            true => ErrorKind::Other,
+        };
+        SysError::new(kind, "another program wrote into the key as it was removed")
+    };
+    for name in subkey_names(h)? {
+        let copy = saved.subkey(&name).ok_or_else(|| theirs(*gone))?;
+        let rights = DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE;
+        let s = open_part(h.0, &reg_name(&name)?, rights, view)
+            .map_err(|c| win_error(c, "a subkey couldn't be opened"))?;
+        // An export never has a link in it: one that is there was made since.
+        if key_flags(&s)? & KEY_LINK != 0 {
+            return Err(theirs(*gone));
+        }
+        delete_key_as(&s, view, copy, gone)?;
+    }
+    #[cfg(test)]
+    KEY_GOES.with(|hook| {
+        if let Some(f) = hook.borrow_mut().as_mut() {
+            f(&saved.name);
+        }
+    });
+    if !saved.same_values(&all_values(h)?) {
+        return Err(theirs(*gone));
+    }
+    // Windows itself refuses while a subkey is in it.
+    delete_key_handle(h)?;
+    *gone = true;
+    Ok(())
+}
+
+/// Tests: what a key's removal calls right before it looks at a key for the last time ([`KEY_GOES`]).
+#[cfg(test)]
+type KeyGoes = Box<dyn FnMut(&str)>;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: called with a key's name (another program's step in between).
+    static KEY_GOES: std::cell::RefCell<Option<KeyGoes>> = const { std::cell::RefCell::new(None) };
+    /// The same right before an import makes a subkey.
+    static KEY_COMES: std::cell::RefCell<Option<KeyGoes>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The security descriptor `sddl`, made to be set on a key, file or folder as it is. A rule marked
@@ -1324,14 +1383,14 @@ fn set_key_sddl(h: &RegKeyHandle, sddl: &str) -> SysResult<()> {
 }
 
 /// `tree` written into the key open as `h` (which `made` says this import made): each value over
-/// what is there, each subkey opened or made (its class, volatility and security descriptor), a
-/// link met inside refused ([`ErrorKind::AccessDenied`]). Each key is given its security
+/// what is there, each subkey opened or made (its class, volatility and security descriptor; with
+/// `must_make` only made), a link met inside refused ([`ErrorKind::AccessDenied`]). Each key is given its security
 /// descriptor exactly at the end, once everything in it is written: one this import made on its
 /// handle; one that was there (an earlier try's) only where its own differs, opened again for it
 /// by `reopen`.
 fn import_tree(
     h: &RegKeyHandle,
-    made: bool,
+    (made, must_make): (bool, bool),
     tree: &RegTree,
     view: u32,
     reopen: &dyn Fn(u32) -> SysResult<RegKeyHandle>,
@@ -1351,15 +1410,24 @@ fn import_tree(
             volatile: sub.volatile,
             sd: sd.as_ref(),
         };
+        #[cfg(test)]
+        KEY_COMES.with(|hook| {
+            if let Some(f) = hook.borrow_mut().as_mut() {
+                f(&sub.name);
+            }
+        });
         let (s, made) = create_part(h.0, &sub.name, view, IMPORT_RIGHTS, &new, || {
             SysError::new(ErrorKind::AccessDenied, "a link key inside the key")
         })?;
+        if must_make && !made {
+            return Err(changed("another program made a subkey there meanwhile"));
+        }
         let name = reg_name(&sub.name)?;
         let reopen = |access: u32| {
             open_part(h.0, &name, access, view)
                 .map_err(|c| win_error(c, "a key couldn't be opened to set its security"))
         };
-        import_tree(&s, made, sub, view, &reopen)?;
+        import_tree(&s, (made, must_make), sub, view, &reopen)?;
     }
     if let Some(sddl) = &tree.security {
         if made {
@@ -1391,6 +1459,144 @@ fn give_security(
         return Err(changed("the key became a link key"));
     }
     set_key_sddl(&w, sddl)
+}
+
+/// What this program may give the keys it makes, asked of its own token; nothing is written.
+struct Maker {
+    /// `TOKEN_USER` and `TOKEN_GROUPS`, whose SIDs point into the same buffers.
+    user: Vec<u64>,
+    groups: Vec<u64>,
+    /// A copy of the token to ask what a rule allows it.
+    token: OwnedHandle,
+    /// Whether it has the right to restore, and so may give any owner ([`restoring`]).
+    restores: bool,
+}
+
+impl Maker {
+    fn this_program() -> SysResult<Maker> {
+        use std::os::windows::io::FromRawHandle;
+        use windows_sys::Win32::Security::{
+            DuplicateToken, SecurityIdentification, TOKEN_DUPLICATE, TokenGroups, TokenUser,
+        };
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+        let unread = || last_error("this program's token couldn't be read");
+        let own = super::Token::open().ok_or_else(unread)?;
+        let user = own.info(TokenUser).ok_or_else(unread)?;
+        let groups = own.info(TokenGroups).ok_or_else(unread)?;
+        let mut raw = std::ptr::null_mut();
+        // SAFETY: this process's pseudo-handle; `raw` receives a handle, owned right after.
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE, &mut raw) } == 0 {
+            return Err(unread());
+        }
+        // SAFETY: a handle just opened, owned once.
+        let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let mut raw = std::ptr::null_mut();
+        // SAFETY: the process token; `raw` receives a handle, owned right after.
+        let made =
+            unsafe { DuplicateToken(process.as_raw_handle(), SecurityIdentification, &mut raw) };
+        if made == 0 {
+            return Err(unread());
+        }
+        Ok(Maker {
+            user,
+            groups,
+            // SAFETY: a handle just made, owned once.
+            token: unsafe { OwnedHandle::from_raw_handle(raw) },
+            restores: restoring(|| ()).is_ok(),
+        })
+    }
+
+    /// Whether each key of `tree` could be made with its owner, and written into under its own
+    /// permissions: Windows asks them for each subkey, also where this program has just made the key, and
+    /// for all of it at the next try after an import that was cut.
+    fn could_make(&self, tree: &RegTree) -> SysResult<bool> {
+        if let Some(sddl) = &tree.security {
+            let sd = super::Descriptor::of(sddl)
+                .map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
+            if !(self.restores || self.may_own(&sd)?) || !self.may_go_on(&sd)? {
+                return Ok(false);
+            }
+        }
+        for sub in &tree.subkeys {
+            if !self.could_make(sub)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether the descriptor's owner is one that Windows lets this program give without the right to
+    /// restore: the account, or a group of its token marked as an owner (the Administrators, elevated).
+    fn may_own(&self, sd: &super::Descriptor) -> SysResult<bool> {
+        use windows_sys::Win32::Security::{
+            EqualSid, GetSecurityDescriptorOwner, TOKEN_GROUPS, TOKEN_USER,
+        };
+        const SE_GROUP_OWNER: u32 = 8;
+        let (mut owner, mut defaulted) = (std::ptr::null_mut(), 0);
+        // SAFETY: a valid descriptor; `owner` receives a pointer into it.
+        if unsafe { GetSecurityDescriptorOwner(sd.0, &mut owner, &mut defaulted) } == 0 {
+            return Err(last_error("a key's owner couldn't be read"));
+        }
+        if owner.is_null() {
+            return Ok(false);
+        }
+        // SAFETY: GetTokenInformation wrote a TOKEN_USER at the buffer's start, its SID in the buffer.
+        let user = unsafe { &*(self.user.as_ptr() as *const TOKEN_USER) };
+        // SAFETY: two valid SIDs, alive for the call.
+        if unsafe { EqualSid(owner, user.User.Sid) } != 0 {
+            return Ok(true);
+        }
+        let groups = self.groups.as_ptr() as *const TOKEN_GROUPS;
+        // SAFETY: GetTokenInformation wrote a TOKEN_GROUPS at the buffer's start, with as many entries as
+        // it says and their SIDs in the same buffer.
+        let groups = unsafe {
+            std::slice::from_raw_parts(
+                (&raw const (*groups).Groups)
+                    .cast::<windows_sys::Win32::Security::SID_AND_ATTRIBUTES>(),
+                (*groups).GroupCount as usize,
+            )
+        };
+        // SAFETY: two valid SIDs, alive for the call.
+        let is_owner = |sid| unsafe { EqualSid(owner, sid) } != 0;
+        Ok(groups
+            .iter()
+            .any(|g| g.Attributes & SE_GROUP_OWNER != 0 && is_owner(g.Sid)))
+    }
+
+    /// Whether a key with this descriptor lets this program do all that an import and its check do.
+    fn may_go_on(&self, sd: &super::Descriptor) -> SysResult<bool> {
+        use windows_sys::Win32::Security::{AccessCheck, GENERIC_MAPPING};
+        use windows_sys::Win32::System::Registry::{
+            KEY_ALL_ACCESS, KEY_EXECUTE, KEY_READ, KEY_WRITE,
+        };
+        let mapping = GENERIC_MAPPING {
+            GenericRead: KEY_READ,
+            GenericWrite: KEY_WRITE,
+            GenericExecute: KEY_EXECUTE,
+            GenericAll: KEY_ALL_ACCESS,
+        };
+        let mut privileges = [0u64; 16];
+        let mut privileges_len = std::mem::size_of_val(&privileges) as u32;
+        let (mut granted, mut allowed) = (0u32, 0);
+        // SAFETY: a valid descriptor with owner and group, an identification token, buffers that outlive
+        // the call.
+        let ok = unsafe {
+            AccessCheck(
+                sd.0,
+                self.token.as_raw_handle(),
+                IMPORT_RIGHTS.0 | IMPORT_RIGHTS.1 | KEY_READ,
+                &mapping,
+                privileges.as_mut_ptr().cast(),
+                &mut privileges_len,
+                &mut granted,
+                &mut allowed,
+            )
+        };
+        if ok == 0 {
+            return Err(last_error("a key's permissions couldn't be asked"));
+        }
+        Ok(allowed != 0)
+    }
 }
 
 /// What an import opens a key for: to write values, make subkeys and read its security
@@ -1713,8 +1919,21 @@ fn copy_content(from: &OwnedHandle, to: &OwnedHandle) -> SysResult<u64> {
     target.set_len(n).map_err(fail)?;
     // On the disk before anything counts on it: the original is emptied next, and a power cut can
     // leave a file of the right size that holds only zeros.
-    target.sync_all().map_err(fail)?;
+    to_disk(&target).map_err(fail)?;
     Ok(n)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread put a copied content on the disk: a flush taken out is a count that is missing.
+    static TO_DISK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn to_disk(file: &std::fs::File) -> std::io::Result<()> {
+    file.sync_all()?;
+    #[cfg(test)]
+    TO_DISK.set(TO_DISK.get() + 1);
+    Ok(())
 }
 
 /// The folders a move or a copy made on its way to its destination, removed again if it fails:
@@ -1902,8 +2121,9 @@ thread_local! {
 /// What is in the plain folder open as `h` (to list) deleted, deepest first: each entry listed on
 /// the folder's handle and opened relative to it as itself ([`open_doomed`]), a link deleted as
 /// the link, its target never entered; everything by handle ([`mark_deleted`]). May stop partway
-/// (an entry in use, or kept from administrators).
-fn delete_in(h: &OwnedHandle) -> SysResult<()> {
+/// (an entry in use, or kept from administrators). Answers with the bytes it freed.
+fn delete_in(h: &OwnedHandle) -> SysResult<u64> {
+    let mut freed = 0;
     let names = list(h)?;
     #[cfg(test)]
     LISTED.with(|hook| {
@@ -1913,13 +2133,25 @@ fn delete_in(h: &OwnedHandle) -> SysResult<()> {
     });
     for name in names {
         let (child, kind) = open_doomed(|how| open_in(h, &name, how))?;
+        let room = room_of(&child, kind);
         if kind == Kind::Folder {
-            delete_in(&child)?;
+            freed += delete_in(&child)?;
         }
         mark_deleted(&child)?;
+        freed += room;
         drop(child);
     }
-    Ok(())
+    Ok(freed)
+}
+
+/// The bytes that go back to the drive when this name goes: a file's size, if it has no other name.
+fn room_of(h: &OwnedHandle, kind: Kind) -> u64 {
+    match by_handle(h) {
+        Ok(info) if kind == Kind::File && info.nNumberOfLinks <= 1 => {
+            (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow)
+        }
+        _ => 0,
+    }
 }
 
 // ---- The engine's folder: checked, made and held ----
@@ -2933,6 +3165,13 @@ const WRITING_DATA: Relative<'static> = Relative {
     ..LISTING
 };
 
+/// The same, with no other program able to write meanwhile: in use when one has it open for that.
+const WRITING_ALONE: Relative<'static> = Relative {
+    share: windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ
+        | windows_sys::Win32::Storage::FileSystem::FILE_SHARE_DELETE,
+    ..WRITING_DATA
+};
+
 /// How a copy is made: a new file (never one that is there), written by this handle alone, with
 /// the security its folder passes on; held to be deleted again if the copy fails.
 const NEW_FILE: Relative<'static> = Relative {
@@ -3254,6 +3493,19 @@ fn raised(elevated: Option<bool>, all_admins: bool) -> bool {
     elevated != Some(false) && !all_admins
 }
 
+#[cfg(test)]
+impl Win32System {
+    /// A key and everything under it removed, whatever is in it: the tests' own keys.
+    pub(in crate::win32) fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
+        use windows_sys::Win32::Storage::FileSystem::DELETE;
+        use windows_sys::Win32::System::Registry::KEY_ENUMERATE_SUB_KEYS;
+        key_names(key)?;
+        let h =
+            open_key(key, DELETE | KEY_ENUMERATE_SUB_KEYS)?.ok_or_else(|| not_found("the key"))?;
+        delete_key_tree(&h, view_flag(key.view))
+    }
+}
+
 impl System for Win32System {
     fn now(&self) -> SystemTime {
         SystemTime::now()
@@ -3334,16 +3586,30 @@ impl System for Win32System {
         export_tree(&h, name, view_flag(key.view)).map(Some)
     }
 
-    fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
-        use windows_sys::Win32::Storage::FileSystem::DELETE;
-        use windows_sys::Win32::System::Registry::KEY_ENUMERATE_SUB_KEYS;
-        key_names(key)?;
-        let h =
-            open_key(key, DELETE | KEY_ENUMERATE_SUB_KEYS)?.ok_or_else(|| not_found("the key"))?;
-        delete_key_tree(&h, view_flag(key.view))
+    fn reg_can_make(&self, key: &RegKey, tree: &RegTree) -> SysResult<bool> {
+        use windows_sys::Win32::System::Registry::KEY_CREATE_SUB_KEY;
+        let Some(above) = key.parent() else {
+            return Ok(false);
+        };
+        // Only opened: nothing is made there.
+        match open_key(&above, KEY_CREATE_SUB_KEY) {
+            Ok(Some(_)) => Maker::this_program()?.could_make(tree),
+            Ok(None) => Ok(false),
+            Err(e) if e.kind == ErrorKind::AccessDenied => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
-    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+    fn reg_delete_key_as(&mut self, key: &RegKey, saved: &RegTree) -> SysResult<()> {
+        use windows_sys::Win32::Storage::FileSystem::DELETE;
+        use windows_sys::Win32::System::Registry::{KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE};
+        key_names(key)?;
+        let rights = DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE;
+        let h = open_key(key, rights)?.ok_or_else(|| not_found("the key"))?;
+        delete_key_as(&h, view_flag(key.view), saved, &mut false)
+    }
+
+    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree, must_make: bool) -> SysResult<()> {
         let sd = tree
             .security
             .as_deref()
@@ -3356,8 +3622,12 @@ impl System for Win32System {
             sd: sd.as_ref(),
         };
         let (h, made) = create_key(key, IMPORT_RIGHTS, &new)?;
+        if must_make && !made {
+            let why = "a key was made there since";
+            return Err(SysError::new(ErrorKind::AlreadyExists, why));
+        }
         let reopen = |access: u32| open_key(key, access)?.ok_or_else(|| changed("the key is gone"));
-        import_tree(&h, made, tree, view_flag(key.view), &reopen)
+        import_tree(&h, (made, must_make), tree, view_flag(key.view), &reopen)
     }
 
     fn reg_flush(&mut self, key: &RegKey) -> SysResult<()> {
@@ -3408,19 +3678,11 @@ impl System for Win32System {
     }
 
     fn path_info(&self, path: &Path) -> SysResult<Option<PathInfo>> {
-        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
         let parts = Parts::of(path)?;
         let Some(h) = open_present(&parts, false)? else {
             return Ok(None);
         };
-        let info = by_handle(&h)?;
-        let dir = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
-        let size = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
-        Ok(Some(PathInfo {
-            dir,
-            size: if dir { 0 } else { size },
-            modified: time(info.ftLastWriteTime) as u64,
-        }))
+        Ok(Some(path_info_of(&by_handle(&h)?)))
     }
 
     fn canonical_path(&self, path: &Path) -> SysResult<PathBuf> {
@@ -3504,8 +3766,9 @@ impl System for Win32System {
         security: Option<&str>,
         into: FileId,
         lock: Option<&str>,
+        database: bool,
     ) -> SysResult<Taken> {
-        take::take_file(from, to, seen, security, into, lock)
+        take::take_file(from, to, seen, security, into, lock, database)
     }
 
     fn move_path(
@@ -3536,14 +3799,16 @@ impl System for Win32System {
         }
     }
 
-    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<u64> {
         let parts = Parts::of(path)?;
         let (h, kind) = open_doomed(|how| reach(&parts, how))?;
         verify(&h, &parts, expected, false)?;
+        let mut freed = room_of(&h, kind);
         if kind == Kind::Folder {
-            delete_in(&h)?;
+            freed += delete_in(&h)?;
         }
-        mark_deleted(&h)
+        mark_deleted(&h)?;
+        Ok(freed)
     }
 
     fn delete_empty_folder(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
@@ -3606,11 +3871,18 @@ impl System for Win32System {
         Ok(())
     }
 
-    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+    fn truncate_file(&mut self, path: &Path, expected: FileId, copied: &PathInfo) -> SysResult<()> {
         let parts = Parts::of(path)?;
-        let h = reach_file(&parts, &WRITING_DATA)?;
-        verify(&h, &parts, expected, true)?;
+        let h = match reach_file(&parts, &WRITING_ALONE) {
+            // A log its program has open: emptied under it.
+            Err(e) if e.kind == ErrorKind::InUse => reach_file(&parts, &WRITING_DATA)?,
+            h => h?,
+        };
+        let info = verify(&h, &parts, expected, true)?;
         plain_file(&h)?;
+        if path_info_of(&info) != *copied {
+            return Err(changed("written since its copy was made"));
+        }
         let file = std::fs::File::from(
             h.try_clone()
                 .map_err(|e| io_error(&e, "its handle couldn't be copied"))?,
@@ -3619,14 +3891,23 @@ impl System for Win32System {
             .map_err(|e| io_error(&e, "it couldn't be emptied"))
     }
 
-    fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
+    fn write_back(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        empty: bool,
+    ) -> SysResult<()> {
         let (from, to) = (Parts::of(from)?, Parts::of(to)?);
         let copy = reach_file(&from, &READING_DATA)?;
         plain_file(&copy)?;
         let kept = by_handle(&copy)?;
-        let h = reach_file(&to, &WRITING_DATA)?;
-        verify(&h, &to, expected, true)?;
+        let h = reach_file(&to, &WRITING_ALONE)?;
+        let now = verify(&h, &to, expected, true)?;
         plain_file(&h)?;
+        if empty && path_info_of(&now).size != 0 {
+            return Err(changed("written since it was emptied"));
+        }
         copy_content(&copy, &h)?;
         set_basic(
             &h,

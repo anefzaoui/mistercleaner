@@ -4,9 +4,15 @@
 //! `MCL_CUT_WORK` is an empty folder for its files and its engine, `MCL_CUT_LOG` a folder on another
 //! disk, where each step is written and flushed before it is made. `MCL_CUT_KIND` says what the loop
 //! does: `files` (many files go and come back), `emptied` (files are emptied in place and filled
-//! again), `keys` (registry keys are removed and put back, values set and removed) or `rewritten`
+//! again), `keys` (registry keys are removed and put back, values set and removed), `rewritten`
 //! (small batches, cleared once they are undone, and their lines dropped from the journal by a rewrite,
-//! while a larger batch stands that every rewrite has to keep). After each undo of `keys` it
+//! while a larger batch stands that every rewrite has to keep), `removal` (keys as in `keys`, but the loop
+//! waits at four moments of each round that a cut hardly ever hits by itself, `power/stops.rs`), `written`
+//! (the same, waiting only where a key is removed in part; the check then writes into three keys, as their
+//! program would, before the engine opens), `values` (values alone are set and removed, and the loop
+//! waits once the journal says "done"; neither the loop nor a removed key puts them on the disk),
+//! `values-unflushed` (the same with an engine whose flushes do nothing: its check has to fail) or `freed`
+//! (each clean is deleted for good while another one stands: `power/freed.rs`). After each undo of `keys` it
 //! rests for some seconds: a cut then asks whether what the journal calls undone was on the disk.
 //! Windows writes its registry to the disk whenever it likes. In every odd round of `keys` the loop does
 //! it itself, between the cleaning and the undo, so that this moment is certain and not left to chance.
@@ -25,7 +31,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use mcl_changes::{
-    BatchKind, BatchView, Change, Config, End, Engine, EngineError, HOLDING, JournalError,
+    BatchKind, BatchView, Change, Config, End, Engine, EngineError, Found, HOLDING, JournalError,
     NamedValue, RegKey, RegRoot, RegTree, RegValue, Side, Status, SysError, System, UndoError,
     UndoOptions,
 };
@@ -33,6 +39,11 @@ use mcl_changes::{
 use super::super::super::Win32System;
 use super::super::{Entry, Probe, rules, snapshot};
 use super::elevated;
+
+mod freed;
+mod stops;
+
+use stops::{Counts, Stops};
 
 const FILES: usize = 300;
 const KEYS: usize = 40;
@@ -46,8 +57,16 @@ fn person() -> bool {
     std::env::var("MCL_CUT_SIDE").is_ok_and(|side| side == "person")
 }
 
+/// The key a test of this program itself gives it, below the account's own registry.
+fn own_key() -> Option<String> {
+    std::env::var("MCL_CUT_KEY").ok()
+}
+
 /// Runs as the account its engine is for: elevated, or the person's own rights.
 fn right_account() {
+    if own_key().is_some() {
+        return;
+    }
     match person() {
         true => assert_eq!(
             super::super::super::super::is_elevated(),
@@ -83,6 +102,9 @@ fn content(i: usize) -> Vec<u8> {
 
 /// The key `name` of the loop's own.
 fn key(name: &str) -> RegKey {
+    if let Some(own) = own_key() {
+        return RegKey::new(RegRoot::CurrentUser, &format!(r"{own}\{name}"));
+    }
     let root = match person() {
         true => RegRoot::CurrentUser,
         false => RegRoot::LocalMachine,
@@ -93,21 +115,113 @@ fn key(name: &str) -> RegKey {
 /// The keys to remove, each with ten more in it, and one whose values change.
 fn make_keys() {
     let mut sys = Win32System::new();
-    let mut set = |key: &RegKey, name: &str, value: String| {
-        sys.reg_set_value(key, name, &RegValue::sz(&value)).unwrap();
-    };
     for i in 0..KEYS {
-        let top = key(&format!("k{i}"));
-        set(&top, "number", i.to_string());
-        for sub in 0..10 {
-            let text = format!("{i}.{sub} ").repeat(20 + i);
-            set(&top.child(&format!("s{sub}")), "text", text);
-        }
+        make_key(i, &key(&format!("k{i}")));
     }
     for v in 0..VALUES {
-        set(&key("values"), &format!("v{v}"), format!("before {v}"));
+        sys.reg_set_value(&key("values"), &format!("v{v}"), &before(v))
+            .unwrap();
     }
     sys.reg_flush(&key("values")).unwrap();
+}
+
+/// A value of the `n`th of seven kinds, told from `seed`: text, numbers, bytes, a list, text with a
+/// variable, and one without data.
+fn of_kind(n: usize, seed: usize) -> RegValue {
+    let of = |kind, data| RegValue { kind, data };
+    match n % 7 {
+        0 => RegValue::sz(&format!("before {seed}")),
+        1 => RegValue::dword(1000 + seed as u32),
+        2 => RegValue::qword((1 << 40) + seed as u64),
+        3 => of(RegValue::BINARY, vec![seed as u8, 0, 255, 0, 1]),
+        4 => of(
+            RegValue::MULTI_SZ,
+            RegValue::sz(&format!("one {seed}\0two\0")).data,
+        ),
+        5 => of(
+            RegValue::EXPAND_SZ,
+            RegValue::sz(&format!("%SystemRoot%\\{seed}")).data,
+        ),
+        _ => of(RegValue::BINARY, Vec::new()),
+    }
+}
+
+/// The value `v` before the loop.
+fn before(v: usize) -> RegValue {
+    of_kind(v, v)
+}
+
+/// What the loop does with the value `v` of `key`: half are set, half are removed.
+fn value_change(key: RegKey, v: usize) -> Change {
+    let name = format!("v{v}");
+    match v % 4 {
+        0 => Change::SetValue {
+            key,
+            name,
+            value: RegValue::sz("after"),
+        },
+        2 => Change::SetValue {
+            key,
+            name,
+            value: RegValue::dword(7),
+        },
+        _ => Change::DeleteValue { key, name },
+    }
+}
+
+/// Whether the value `v` of `key` is as the loop changes it (else it is as before): another program's,
+/// or a half of one, is neither.
+fn is_changed(key: &RegKey, v: usize) -> bool {
+    let name = format!("v{v}");
+    let now = Win32System::new().reg_value(key, &name).unwrap();
+    if now == Some(before(v)) {
+        return false;
+    }
+    let made = match value_change(key.clone(), v) {
+        Change::SetValue { value, .. } => Some(value),
+        _ => None,
+    };
+    assert_eq!(now, made, "value {v} is neither as before nor as changed");
+    true
+}
+
+/// The key `i`, with what is in it: values of every kind and ten subkeys. Every tenth one has a rule
+/// of its own, every one behind it a class; some subkeys have a class too.
+fn make_key(i: usize, top: &RegKey) {
+    let named = |name: &str, value| NamedValue {
+        name: name.to_owned(),
+        value,
+    };
+    let sub = |sub: usize| RegTree {
+        name: format!("s{sub}"),
+        values: vec![named(
+            "text",
+            RegValue::sz(&format!("{i}.{sub} ").repeat(20 + i)),
+        )],
+        class: (sub % 5 == 2).then(|| "LoopPart".to_owned()),
+        ..RegTree::default()
+    };
+    let mut values = vec![named("number", RegValue::sz(&i.to_string()))];
+    values.extend((0..7).map(|n| named(&format!("kind{n}"), of_kind(n, i))));
+    let sid = super::super::sid();
+    let tree = RegTree {
+        name: format!("k{i}"),
+        values,
+        subkeys: (0..10).map(sub).collect(),
+        security: i
+            .is_multiple_of(10)
+            .then(|| format!("O:{sid}G:{sid}D:P(A;CI;KA;;;{sid})(A;CI;KA;;;SY)(A;CI;KR;;;BU)")),
+        class: (i % 10 == 1).then(|| "LoopKey".to_owned()),
+        volatile: false,
+    };
+    let mut sys = Win32System::new();
+    sys.reg_import_key(top, &tree, false).unwrap();
+    // Else the loop would ask nothing about them.
+    let made = sys.reg_export_key(top).unwrap().expect("the key just made");
+    assert_eq!(made.class, tree.class);
+    assert_eq!(made.values.len(), 8);
+    let rule = made.security.expect("its security");
+    assert_eq!(rule.contains("D:P"), i.is_multiple_of(10), "{rule}");
 }
 
 /// What the loop does with them: every key goes, half of the values are set, half are removed.
@@ -117,17 +231,7 @@ fn key_changes() -> Vec<Change> {
             key: key(&format!("k{i}")),
         })
         .collect();
-    for v in 0..VALUES {
-        let (key, name) = (key("values"), format!("v{v}"));
-        all.push(match v % 2 {
-            0 => Change::SetValue {
-                key,
-                name,
-                value: RegValue::sz("after"),
-            },
-            _ => Change::DeleteValue { key, name },
-        });
-    }
+    all.extend((0..VALUES).map(|v| value_change(key("values"), v)));
     all
 }
 
@@ -211,6 +315,9 @@ fn yes(_: &SysError) -> bool {
 fn vm_works_until_the_power_goes() {
     right_account();
     let kind = std::env::var("MCL_CUT_KIND").expect("MCL_CUT_KIND");
+    if kind == "freed" {
+        return freed::work();
+    }
     let before = folder("MCL_CUT_LOG").join("before.txt");
     if !before.exists() {
         std::fs::create_dir_all(data()).unwrap();
@@ -231,7 +338,21 @@ fn vm_works_until_the_power_goes() {
     }
     let mut system = system();
     let mut steps = log();
+    let stops = Stops::at(key(&format!("k{}", KEYS / 2)));
+    let stops = match kind == "written" {
+        true => stops.half_only(),
+        false => stops,
+    };
+    let halfway = kind == "removal" || kind == "written";
+    system.unflushed = kind == "values-unflushed";
+    if halfway {
+        system.half = Some(stops.half_import());
+        stops.begin();
+    }
     system.hook = Some(Box::new(move |what, path| {
+        if halfway {
+            stops.before(what, path, &mut steps);
+        }
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         say(&mut steps, &format!("  {what} {name}"));
     }));
@@ -250,7 +371,8 @@ fn vm_works_until_the_power_goes() {
                 root: None,
             })
             .collect(),
-        "keys" => key_changes(),
+        "keys" | "removal" | "written" => key_changes(),
+        "values" | "values-unflushed" => key_changes().split_off(KEYS),
         "rewritten" => (0..3).map(clean).collect(),
         other => panic!("{other} isn't a kind"),
     };
@@ -281,6 +403,9 @@ fn vm_works_until_the_power_goes() {
         let batch = report.batch.expect("a batch");
         // On the disk of the log before its undo: the check asks whether the journal still knows it.
         say(&mut log, &format!("  batch {batch} made"));
+        if kind.starts_with("values") {
+            stops::wait(stops::VALUES_DONE, &mut log);
+        }
         if kind == "keys" && round % 2 == 1 {
             // The removals reach the disk here, as Windows may write them at any moment: an undo that
             // stays in memory only is then lost by a cut. Every other round leaves it to Windows, or
@@ -329,6 +454,8 @@ fn vm_works_until_the_power_goes() {
 #[ignore = "looks at what a power cut left: test machines only"]
 fn vm_nothing_is_lost_after_the_power_went() {
     right_account();
+    let kind = std::env::var("MCL_CUT_KIND");
+    println!("kind: {}", kind.as_deref().unwrap_or("not said"));
     let steps = std::fs::read(folder("MCL_CUT_LOG").join("steps.log")).unwrap();
     let steps = String::from_utf8_lossy(&steps);
     let phase = steps.lines().rfind(|l| l.starts_with("round"));
@@ -355,6 +482,9 @@ fn vm_nothing_is_lost_after_the_power_went() {
         rewrites().count(),
         rewrites().next_back().unwrap_or(" none")
     );
+    if kind.as_deref() == Ok("freed") {
+        return freed::check(&steps);
+    }
     let holding = config().dir.join(HOLDING);
     let held = contents_below(&holding);
     let (mut away, mut lost) = (0, Vec::new());
@@ -398,19 +528,19 @@ fn vm_nothing_is_lost_after_the_power_went() {
         keys_lost.is_empty(),
         "keys neither in their place nor saved: {keys_lost:?}"
     );
-    // What was being made or undone when it was cut: the journal had its beginning, not its end.
-    let (mut engine, cut) = match Engine::open(system(), config()) {
-        Ok((engine, recovery)) => {
-            println!("journal: opened, settled: {:?}", recovery.found);
-            let cut: Vec<(u64, u32)> = recovery.found.iter().map(|(b, s, _)| (*b, *s)).collect();
-            (engine, cut)
-        }
-        // Nothing may be lost here either, but a cut must not damage what was flushed.
-        Err(EngineError::Journal(JournalError::Corrupt { line })) => {
-            panic!("the cut damaged the journal at line {line}")
-        }
-        Err(e) => panic!("{e}"),
-    };
+    // What the values were is in the journal alone, so here only that each is one or the other.
+    let changed = (0..VALUES)
+        .filter(|v| is_changed(&key("values"), *v))
+        .count();
+    println!(
+        "values as changed: {changed}, as before: {}",
+        VALUES - changed
+    );
+    if phase.is_some_and(|p| p.ends_with(": rest")) {
+        assert_eq!((keys_away, changed), (0, 0), "undone, and not on the disk");
+    }
+    let written = kind.as_deref() == Ok("written") && stops::written_since(steps.lines().last());
+    let (mut engine, cut) = open_after_the_cut();
     // A journal that is gone or empty opens as a new one, and everything in its place would look right.
     // The newest batch always stays in it.
     let last = steps.lines().rev().find_map(|l| {
@@ -424,30 +554,10 @@ fn vm_nothing_is_lost_after_the_power_went() {
         );
         println!("the journal knows batch {last}");
     }
-    let open: Vec<(u64, u32, Change)> = engine
-        .batches()
-        .flat_map(|b| b.steps.values().map(move |s| (b.id, s)))
-        .filter(|(_, s)| !matches!(s.status, Status::Undone | Status::Failed { partial: false }))
-        .map(|(batch, s)| (batch, s.seq, s.step.change.clone()))
-        .collect();
-    println!("to undo: {}", open.len());
-    for (batch, seq, change) in open.iter().rev() {
-        let (batch, seq) = (*batch, *seq);
-        let r = match engine.undo_change(batch, seq, UndoOptions::default()) {
-            // Cut in the middle of putting it back: the engine can't tell that from another
-            // program's change, and asks before it writes over it. Nothing is lost as long as what
-            // was there before is still held whole; then it is told to. Only for a change that the
-            // cut hit: behind a "done" it would be a fault.
-            Err(UndoError::Drifted(why))
-                if cut.contains(&(batch, seq)) && whole_in(change, &holding, &keys) =>
-            {
-                println!("put back in part, still held whole: change {seq} ({why})");
-                engine.undo_change(batch, seq, UndoOptions { force: true })
-            }
-            r => r,
-        };
-        r.unwrap_or_else(|e| panic!("change {seq} of batch {batch}: {e}"));
-    }
+    let mut counts = Counts::of(&engine, &cut);
+    counts.back_in_part = undo_what_stands(&mut engine, &cut, &holding, &keys).1;
+    let last = steps.lines().last();
+    counts.told(last, written, KEYS / 2, KEYS, (changed, VALUES));
     let now = state();
     for entry in &now {
         let i = number(&entry.0);
@@ -456,15 +566,82 @@ fn vm_nothing_is_lost_after_the_power_went() {
     let before = std::fs::read_to_string(folder("MCL_CUT_LOG").join("before.txt")).unwrap();
     assert_eq!(described(&now), before);
     assert_eq!(all_keys(), keys);
-    // What no line of the journal tells of: only what a cut between two steps can leave.
-    let now_keys = all_keys();
+    nothing_unexplained(&engine, &holding, &keys, &all_keys());
+    println!("all {} files are as they were", now.len());
+}
+
+/// The engine as its next start finds it, and the changes the cut fell into: the journal had their
+/// beginning, not their end.
+fn open_after_the_cut() -> (Engine<Probe>, Vec<(u64, u32, Found)>) {
+    match Engine::open(system(), config()) {
+        Ok((engine, recovery)) => {
+            println!("journal: opened, settled: {:?}", recovery.found);
+            (engine, recovery.found)
+        }
+        // Nothing may be lost here either, but a cut must not damage what was flushed.
+        Err(EngineError::Journal(JournalError::Corrupt { line })) => {
+            panic!("the cut damaged the journal at line {line}")
+        }
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// Undoes everything that still can be, the newest first; what it undid, and how many of them a cut
+/// undo had put back in part.
+fn undo_what_stands(
+    engine: &mut Engine<Probe>,
+    cut: &[(u64, u32, Found)],
+    holding: &Path,
+    keys: &[Option<RegTree>],
+) -> (Vec<Change>, usize) {
+    let hit = |batch, seq| cut.iter().any(|(b, s, _)| (*b, *s) == (batch, seq));
+    let mut in_part = 0;
+    let open: Vec<(u64, u32, Change)> = engine
+        .batches()
+        .flat_map(|b| b.steps.values().map(move |s| (b.id, s)))
+        .filter(|(_, s)| {
+            !matches!(
+                s.status,
+                Status::Undone | Status::Purged | Status::Failed { partial: false }
+            )
+        })
+        .map(|(batch, s)| (batch, s.seq, s.step.change.clone()))
+        .collect();
+    println!("to undo: {}", open.len());
+    for (batch, seq, change) in open.iter().rev() {
+        let (batch, seq) = (*batch, *seq);
+        let r = match engine.undo_change(batch, seq, UndoOptions::default()) {
+            // Cut in the middle of putting it back, among a key's values: the engine can't tell that
+            // from another program's change, and asks before it writes over it. Nothing is lost as long as what
+            // was there before is still held whole; then it is told to. Only for a change that the
+            // cut hit: behind a "done" it would be a fault.
+            Err(UndoError::Drifted(why)) if hit(batch, seq) && whole_in(change, holding, keys) => {
+                in_part += 1;
+                println!("put back in part, still held whole: change {seq} ({why})");
+                engine.undo_change(batch, seq, UndoOptions { force: true })
+            }
+            r => r,
+        };
+        r.unwrap_or_else(|e| panic!("change {seq} of batch {batch}: {e}"));
+    }
+    let undone = open.into_iter().map(|(_, _, change)| change).collect();
+    (undone, in_part)
+}
+
+/// What no line of the journal tells of is only what a cut between two steps can leave.
+fn nothing_unexplained(
+    engine: &Engine<Probe>,
+    holding: &Path,
+    keys: &[Option<RegTree>],
+    now: &[Option<RegTree>],
+) {
     let mut copies: BTreeMap<u64, usize> = BTreeMap::new();
     for (batch, item) in engine.stray_items() {
         let name = item.file_name().unwrap_or_default().to_string_lossy();
         let bytes = std::fs::read(&item).unwrap();
         let view = engine.batch(batch).expect("a batch the journal knows");
         let last = last_known(view);
-        explained(&name, &bytes, view.end.as_ref(), last, &keys, &now_keys)
+        explained(&name, &bytes, view.end.as_ref(), last, keys, now)
             .unwrap_or_else(|why| panic!("left over: {name} of batch {batch}: {why}"));
         *copies.entry(batch).or_default() += 1;
     }
@@ -477,7 +654,6 @@ fn vm_nothing_is_lost_after_the_power_went() {
         .filter(|b| !contents_below(&holding.join(format!("b{b}"))).is_empty())
         .collect();
     assert!(unowned.is_empty(), "held for no batch: {unowned:?}");
-    println!("all {} files are as they were", now.len());
 }
 
 /// The highest number the journal knows of a batch's changes.
@@ -581,7 +757,7 @@ fn only_what_a_cut_explains_may_be_left_over() {
 fn whole_in(change: &Change, holding: &Path, keys: &[Option<RegTree>]) -> bool {
     let held = contents_below(holding);
     match change {
-        Change::Truncate { path, .. } => path
+        Change::Truncate { path, .. } | Change::Clean { path, .. } => path
             .file_name()
             .and_then(|n| number(Path::new(n)))
             .is_some_and(|i| held.contains(&content(i))),
