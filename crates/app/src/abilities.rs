@@ -24,19 +24,15 @@ pub const UNINSTALL: bool = false;
 pub const REMOVE_APPS: bool = false;
 const _: () = assert!(!REMOVE_APPS, "nothing in the app starts it yet");
 
-/// Deleting something for good, with no way back: Tools > Drive Wiper's "Wipe", and removing a restore
-/// point ([`REMOVE_RESTORE_POINT`] too).
+/// Deleting something for good, with no way back: Tools > Drive Wiper's "Wipe".
 pub const DELETE_FOR_GOOD: bool = false;
 
 /// Tools > System Restore: making a restore point.
 pub const MAKE_RESTORE_POINT: bool = false;
 
-/// Tools > System Restore: removing one. There is no way back from it.
+/// Tools > System Restore: removing one. There is no way back from it. What has to be there before it
+/// is `true`: docs/spec/system-restore.md, "Before the acts are switched on".
 pub const REMOVE_RESTORE_POINT: bool = false;
-const _: () = assert!(
-    DELETE_FOR_GOOD || !REMOVE_RESTORE_POINT,
-    "a restore point is removed for good: that has to be on as well"
-);
 
 #[cfg(all(test, windows))]
 mod tests {

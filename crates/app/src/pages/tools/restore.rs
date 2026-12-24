@@ -3,8 +3,8 @@
 //! them and asks before an act. Making and removing a point are off (`abilities.rs`); opening Windows'
 //! own System Restore is on.
 //!
-//! The page is read as Startup is: when it opens, when the window is used again and with F5, on a
-//! thread of its own. The drives come first (the registry answers at once), then the points, then
+//! The page is read when it opens, after an act and with F5, on a thread of its own; not each time the
+//! window is used again, as Startup is: asking every drive can wake a disk that sleeps. The drives come first (the registry answers at once), then the points, then
 //! the room; each shows as soon as it is there.
 
 use std::collections::HashMap;
@@ -18,7 +18,7 @@ use mcl_restore::{
     Drive, Keep, Limit, Maker, Point, Points, Protection, Question, Remover, Room, Why, acts, read,
 };
 
-use crate::abilities::{DELETE_FOR_GOOD, MAKE_RESTORE_POINT, REMOVE_RESTORE_POINT};
+use crate::abilities::{MAKE_RESTORE_POINT, REMOVE_RESTORE_POINT};
 use crate::appicons::{Known, Stock};
 use crate::list::{Command, SortKey, focus_mark};
 use crate::metrics::Place;
@@ -30,13 +30,10 @@ use crate::theme;
 use crate::tools::demo;
 use crate::tools::reading::{News, Reading, Stands, THREADS};
 
-/// Removing a point works for people: both of its constants say so.
-const REMOVE: bool = REMOVE_RESTORE_POINT && DELETE_FOR_GOOD;
-
 // Neither act has been tried on a real Windows yet. The change that turns one on has done that,
 // and takes its line away.
 const _: () = assert!(!MAKE_RESTORE_POINT, "not tried in a test machine yet");
-const _: () = assert!(!REMOVE, "not tried in a test machine yet");
+const _: () = assert!(!REMOVE_RESTORE_POINT, "not tried in a test machine yet");
 
 /// How long a piece of the reading may take: WMI gives up on connecting only after a minute.
 const PATIENCE: Duration = Duration::from_secs(90);
@@ -137,9 +134,8 @@ pub struct State {
     icons: Icons,
     reading: Option<Reading<Part, ()>>,
     stands: Option<Stands>,
-    /// The last frame the page was drawn in, and whether the window had the focus in it.
+    /// The last frame the page was drawn in.
     seen: Option<u64>,
-    focused: bool,
     asking: Option<Asking>,
     busy: Option<Busy>,
     /// How the last act, or opening Windows' own program, ended.
@@ -202,16 +198,15 @@ impl State {
     /// Starts a reading when one is due, and takes in what the running one has told.
     fn update(&mut self, ui: &Ui) {
         let frame = ui.ctx().cumulative_frame_nr();
-        let (focused, asked) = ui.input(|i| (i.focused, i.key_pressed(Key::F5)));
+        let asked = ui.input(|i| i.key_pressed(Key::F5));
         let opened = self.seen.is_none_or(|n| n + 1 < frame);
-        let back = focused && !self.focused;
-        (self.seen, self.focused) = (Some(frame), focused);
+        self.seen = Some(frame);
         if opened {
             // What was said of an act is old news on the next visit.
             self.said = None;
         }
         let ended = self.look_at_act();
-        if (opened || back || asked || ended) && self.reading.is_none() {
+        if (opened || asked || ended) && self.reading.is_none() {
             self.start(ui.ctx());
         }
         let Some(reading) = &mut self.reading else {
@@ -443,7 +438,7 @@ impl State {
 
     /// Why the Remove button is off; none when it is on.
     fn why_no_removal(&self) -> Option<String> {
-        if !REMOVE {
+        if !REMOVE_RESTORE_POINT {
             return Some(OFF.into());
         }
         let (Some(Ok(points)), Some(point)) = (&self.points, self.picked()) else {
@@ -654,7 +649,7 @@ impl Rows for DriveRows<'_> {
 fn there(act: &Act) -> bool {
     match act {
         Act::Make => MAKE_RESTORE_POINT,
-        Act::Remove(_) => REMOVE,
+        Act::Remove(_) => REMOVE_RESTORE_POINT,
     }
 }
 
@@ -945,7 +940,7 @@ fn buttons(ui: &mut Ui, p: Place, st: &mut State) {
     let mut y = p.y(222.0);
     let mut say = |id: &str, s: &str| y = lines(ui, id, pos2(x + 1.0, y), 117.0, s) + 8.0;
     say("wizard", WIZARD);
-    if !MAKE_RESTORE_POINT || !REMOVE {
+    if !MAKE_RESTORE_POINT || !REMOVE_RESTORE_POINT {
         say("off", OFF);
     }
     say("newest", NEWEST);
