@@ -1,4 +1,4 @@
-//! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
+//! Acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
 //! `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as Browser
 //! Plugins and System Restore; their acts aren't here yet.)
 //!
@@ -10,6 +10,11 @@
 
 /// Custom Clean's Run Cleaner.
 pub const CLEAN: bool = false;
+
+/// The acts of Custom Clean's items that are no files and registry values, such as emptying the
+/// Recycle Bin (mcl-cleaners' steps.rs describes each): Analyze reads these items, and that is all.
+pub const CLEAN_STEPS: bool = false;
+const _: () = assert!(!CLEAN_STEPS, "none of these acts is written yet");
 
 /// Registry's "Fix selected Issues...".
 pub const FIX_REGISTRY: bool = false;
