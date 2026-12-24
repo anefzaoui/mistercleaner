@@ -449,7 +449,7 @@ mod tests {
             all.filter(|c| matches!(c, CancelClose | Close)).collect()
         };
         let order = |shell: &mut Shell, state| {
-            let demo = std::rc::Rc::new(std::cell::RefCell::new(Demo::new(state, true)));
+            let demo = std::rc::Rc::new(std::cell::RefCell::new(Demo::new(state)));
             let page = crate::pages::custom::Clean::with(Box::new(std::rc::Rc::clone(&demo)));
             shell.app.state.clean = page.offering(true);
             shell.app.state.clean.show_state(state);
@@ -465,7 +465,7 @@ mod tests {
                 assert!(frame(&mut shell, false).is_empty());
                 assert_eq!(frame(&mut shell, true), [CancelClose], "{state:?}");
                 let last = demo.borrow().orders.clone();
-                assert!(last.ends_with(&[Order::Closing, Order::Stop]), "{last:?}");
+                assert!(last.ends_with(&[Order::Stop]), "{last:?}");
                 assert_eq!(frame(&mut shell, true), [CancelClose], "it isn't over yet");
                 assert_eq!(demo.borrow().orders, last, "stopped once");
                 if wanted {

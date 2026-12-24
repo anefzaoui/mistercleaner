@@ -1718,22 +1718,57 @@ fn an_undo_that_never_started_keeps_its_notice() {
     }
 }
 
-/// A clean, an undo and a deletion are stopped before the window closes, and noted as closed by the
-/// person; the page says what it waits for. Asked again when that takes very long, it closes.
+/// A clean, an undo and a deletion are stopped before the window closes; the page says what it waits for. Asked again when that takes very long, it closes.
 #[test]
 fn the_window_waits_for_an_order_but_not_for_ever() {
     for state in [State::Cleaning, State::PuttingBack, State::Deleting] {
         let mut h = Harness::at(state);
         h.demo.borrow_mut().late = true;
         assert!(!h.st.clean.may_close(), "{state:?}");
-        assert!(h.orders().ends_with(&[Order::Closing, Order::Stop]));
+        assert!(h.orders().ends_with(&[Order::Stop]));
         h.settle();
         h.says("Stopping, then Mister Cleaner closes...");
         assert!(!h.st.clean.closes() && !h.st.clean.may_close());
-        assert!(h.orders().ends_with(&[Order::Closing, Order::Stop]));
+        assert!(h.orders().ends_with(&[Order::Stop]));
         h.st.clean.closing = Instant::now().checked_sub(CLOSING);
-        assert!(h.st.clean.closing.is_none() || h.st.clean.may_close());
+        if h.st.clean.closing.is_some() {
+            h.settle();
+            h.says("Close the window again and it closes at once");
+            assert!(h.st.clean.may_close());
+        }
     }
+}
+
+/// What the start settles changes files too: the window waits for it, and nothing is ordered
+/// meanwhile.
+#[test]
+fn the_window_waits_for_what_the_start_settles() {
+    let mut h = Harness::fresh(State::Past);
+    h.demo.borrow_mut().settling = true;
+    h.settle();
+    assert!(h.off("Run Cleaner"));
+    h.says("Off while it settles what was cut off.");
+    let before = h.orders();
+    h.st.clean.act(Act::Undo(vec![5]));
+    assert_eq!(h.orders(), before);
+    assert!(!h.st.clean.may_close());
+    h.settle();
+    h.says("Settling what was cut off, then Mister Cleaner closes...");
+    assert!(!h.st.clean.closes());
+    h.demo.borrow_mut().settling = false;
+    assert!(h.st.clean.closes());
+}
+
+/// The damage counts as read only when the list is: while that can't be read, the notice stays.
+#[test]
+fn damage_is_not_read_while_the_list_is_not() {
+    let mut h = Harness::at(State::StartDamage);
+    h.st.clean.for_bar();
+    h.st.clean.unread = Some(Failed::Busy);
+    h.st.clean
+        .notice_asked(notice::Act::PastCleans(About::KeptList));
+    assert_eq!(h.st.clean.for_bar(), []);
+    assert!(!h.orders().contains(&Order::DamageSeen));
 }
 
 /// A clean of registry entries only that was cut off can be undone from the bar.
@@ -1751,7 +1786,7 @@ fn a_cut_off_clean_of_registry_entries_can_be_undone() {
         News::Found(Found {
             what,
             unsure: 0,
-            closed: false,
+            half: 0,
         }),
     );
     h.demo.borrow_mut().waiting.push(found);

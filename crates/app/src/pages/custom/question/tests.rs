@@ -21,8 +21,8 @@ struct Counting {
 }
 
 impl Cleaner for Counting {
-    fn closing(&mut self) {
-        self.demo.closing();
+    fn settling(&self) -> bool {
+        self.demo.settling()
     }
     fn wake_with(&mut self, wake: crate::cleaning::Wake) {
         self.demo.wake_with(wake);

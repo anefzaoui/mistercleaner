@@ -8,7 +8,7 @@ use crate::pages::custom::Clean;
 /// The window on another section than Custom Clean, with what the start found.
 fn start(dir: &Path, state: State) -> Window {
     let mut w = Window::open(dir, (Some("options"), None));
-    w.app.state.clean = Clean::with(Box::new(Demo::new(state, true))).offering(true);
+    w.app.state.clean = Clean::with(Box::new(Demo::new(state))).offering(true);
     // The applications are found, and none is there: this PC isn't searched.
     w.app.state.custom.found(Vec::new());
     w.frame(vec![]);
@@ -112,6 +112,62 @@ fn a_deletion_cut_off_leads_to_what_is_still_kept() {
         drawn.contains("partly deleted: 1,236 files are still kept"),
         "{drawn}"
     );
+    assert_eq!(bar_says(&w), "");
+}
+
+/// What the start couldn't finish deleting leads to the list, where only a deletion is offered.
+#[test]
+fn a_deletion_the_start_could_not_finish_can_be_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = start(dir.path(), State::StartDeletionStuck);
+    let said = bar_says(&w);
+    assert!(said.contains("2 files couldn't be deleted yet"), "{said}");
+    assert!(!said.contains("finished"), "{said}");
+    w.click_on(button_id("Past cleans"));
+    let drawn = w.drawn();
+    assert!(drawn.contains("2 files couldn't be deleted yet"), "{drawn}");
+}
+
+/// The record has steps and no orders. An undo cut off between two of them isn't told; the list has the
+/// true numbers all the same.
+#[test]
+fn what_the_record_cannot_prove_is_not_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = start(dir.path(), State::StartUntold);
+    assert_eq!(bar_says(&w), "");
+    w.app.section = Section::Custom;
+    w.app.state.clean.show_state(State::Past);
+    w.frame(vec![]);
+    let drawn = w.drawn();
+    assert!(
+        drawn.contains("partly undone: 84 files are still kept"),
+        "{drawn}"
+    );
+}
+
+/// A registry key left half done stays kept after the bar's Undo, and is said to.
+#[test]
+fn a_half_done_key_stays_kept_after_the_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = start(dir.path(), State::StartHalf);
+    assert!(bar_says(&w).contains("1 registry key was left half done"));
+    w.click_on(button_id("Undo"));
+    let drawn = w.drawn().replace('\n', " ");
+    assert!(drawn.contains("cut off in the middle of it"), "{drawn}");
+    assert!(
+        drawn.contains("partly undone: 1 registry entry is still kept"),
+        "{drawn}"
+    );
+}
+
+/// A list that a newer Mister Cleaner wrote is told at the start, on any section.
+#[test]
+fn a_newer_list_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = start(dir.path(), State::StartNewer);
+    assert!(bar_says(&w).contains("use the newer one"));
+    assert!(w.app.prefs.bar.waiting()[0].act.is_none());
+    w.click_on(button_id("Close"));
     assert_eq!(bar_says(&w), "");
 }
 
