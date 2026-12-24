@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use mcl_cleaners::{Detect, Env, definitions};
 
-use crate::{Browser, Family, Pc};
+use crate::{Browser, Dir, Family, Found, Pc, Unread, Why};
 
 /// A place a browser may keep its data in.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,14 +122,39 @@ fn rank(name: &str) -> (usize, String) {
     (at.unwrap_or(FIRST.len()), name.to_lowercase())
 }
 
-/// The browsers that keep data on this PC, in their tabs' order, nothing read of them yet.
-pub fn find(pc: &dyn Pc, env: &Env) -> Vec<Browser> {
-    let mut out: Vec<Browser> = Vec::new();
+/// The browsers that keep data on this PC, in their tabs' order, nothing read of them yet; and each
+/// place that couldn't be looked at, as the definitions write it.
+pub fn find(pc: &dyn Pc, env: &Env) -> Found {
+    let mut out = Found::default();
+    let closed = |out: &mut Found, place: &str| {
+        if !out.unread.iter().any(|u| u.file == place) {
+            out.unread.push(Unread::new("", place, Why::Closed));
+        }
+    };
     for p in places() {
-        let Some(parent) = expand(&p.parent, env).and_then(|d| pc.folder(&d)) else {
+        // The variable's own folder first: one line for it, and not one for each browser below it.
+        let base = p.parent.split('\\').next().unwrap_or_default();
+        match expand(base, env).map(|d| pc.folder(&d)) {
+            Some(Dir::At(_)) => {}
+            Some(Dir::Closed) => {
+                closed(&mut out, base);
+                continue;
+            }
+            Some(Dir::Nothing) | None => continue,
+        }
+        let parent = match expand(&p.parent, env).map(|d| pc.folder(&d)) {
+            Some(Dir::At(d)) => d,
+            Some(Dir::Closed) => {
+                closed(&mut out, &p.parent);
+                continue;
+            }
+            Some(Dir::Nothing) | None => continue,
+        };
+        let Some(names) = pc.folders(&parent) else {
+            closed(&mut out, &p.parent);
             continue;
         };
-        for folder in pc.folders(&parent).unwrap_or_default() {
+        for folder in [names.folders, names.links, names.closed].concat() {
             let rest = folder.get(..p.folder.len()).and_then(|start| {
                 start
                     .eq_ignore_ascii_case(&p.folder)
@@ -138,28 +163,48 @@ pub fn find(pc: &dyn Pc, env: &Env) -> Vec<Browser> {
             let Some(rest) = rest.filter(|r| p.editions || r.is_empty()) else {
                 continue;
             };
-            let at = parent.join(&folder);
-            // Its data may be on another drive, with a link to it here.
+            // The browser's folder, or its data's, may be on another drive, with a link to it here.
+            let written = format!(r"{}\{folder}", p.parent);
+            let at = match pc.folder(&parent.join(&folder)) {
+                Dir::At(d) => d,
+                Dir::Nothing => continue,
+                Dir::Closed => {
+                    closed(&mut out, &written);
+                    continue;
+                }
+            };
             let has = |name: &str| pc.folder(&at.join(name));
-            let data = match p.family {
-                Family::Chromium => has("User Data").or_else(|| {
-                    // Opera keeps its profile in the folder itself, a newer one in `Default` there.
-                    let own = has("Default").is_some() || has("Extensions").is_some();
-                    (p.editions && own).then(|| at.clone())
-                }),
-                _ => has("Profiles").map(|_| at),
+            let inside = match p.family {
+                Family::Chromium => "User Data",
+                _ => "Profiles",
             };
-            let Some(data) = data else {
-                continue;
+            let data = match has(inside) {
+                Dir::At(d) if p.family == Family::Chromium => d,
+                Dir::At(_) => at.clone(),
+                Dir::Closed => {
+                    closed(&mut out, &format!(r"{written}\{inside}"));
+                    continue;
+                }
+                // Opera keeps its profile in the folder itself, a newer one in `Default` there.
+                Dir::Nothing
+                    if p.editions
+                        && ["Default", "Extensions"]
+                            .iter()
+                            .any(|n| has(n) != Dir::Nothing) =>
+                {
+                    at.clone()
+                }
+                Dir::Nothing => continue,
             };
-            if out.iter().any(|b| b.folder == data) {
+            if out.browsers.iter().any(|b| b.folder == data) {
                 continue;
             }
-            out.push(Browser {
+            out.browsers.push(Browser {
                 name: format!("{}{}", name_of(&p.heading), edition(rest)),
                 heading: p.heading.clone(),
                 family: p.family,
                 folder: data,
+                packaged: p.parent.to_lowercase().contains(r"\packages\"),
                 profiles: 0,
                 extensions: Vec::new(),
                 unread: Vec::new(),
@@ -167,8 +212,33 @@ pub fn find(pc: &dyn Pc, env: &Env) -> Vec<Browser> {
             });
         }
     }
-    out.sort_by_key(|b| rank(&b.name));
+    tell_apart(&mut out.browsers);
+    out.browsers.sort_by_key(|b| rank(&b.name));
     out
+}
+
+/// Two of one name are two installations: the Store app says so, others get a number.
+fn tell_apart(all: &mut [Browser]) {
+    let names: Vec<String> = all.iter().map(|b| b.name.clone()).collect();
+    for (i, b) in all.iter_mut().enumerate() {
+        if b.packaged
+            && names
+                .iter()
+                .enumerate()
+                .any(|(j, n)| j != i && *n == b.name)
+        {
+            b.name += " (Store app)";
+        }
+    }
+    let mut seen: Vec<String> = Vec::new();
+    for b in all {
+        let (name, mut n) = (b.name.clone(), 2);
+        while seen.contains(&b.name) {
+            b.name = format!("{name} ({n})");
+            n += 1;
+        }
+        seen.push(b.name.clone());
+    }
 }
 
 #[cfg(test)]
@@ -261,7 +331,8 @@ mod tests {
             )
             .file(r"%roaming%\Mozilla\Firefox\Profiles\a\x", b"");
         let found = find(&pc, &env());
-        let names: Vec<&str> = found.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(found.unread, []);
+        let names: Vec<&str> = found.browsers.iter().map(|b| b.name.as_str()).collect();
         assert_eq!(
             names,
             [
@@ -276,11 +347,67 @@ mod tests {
         );
     }
 
+    fn named(found: &Found) -> Vec<&str> {
+        found.browsers.iter().map(|b| b.name.as_str()).collect()
+    }
+
+    /// The ordinary one and the Store app: two tabs, told apart by name and by folder.
     #[test]
-    fn a_folder_that_isnt_on_this_pc_is_not_looked_into() {
+    fn two_browsers_of_one_name_are_told_apart() {
+        let store = places()
+            .into_iter()
+            .find(|p| p.heading.contains("LibreWolf") && p.parent.contains(r"\Packages\"))
+            .expect("the definitions know the Store's");
+        let store = store.parent.replace("%LocalAppData%", "%local%") + r"\" + &store.folder;
         let pc = FakePc::new()
-            .file(r"%local%\Vivaldi\User Data\Local State", b"{}")
-            .elsewhere(r"%local%");
-        assert_eq!(find(&pc, &env()), []);
+            .file(r"%roaming%\librewolf\Profiles\a\x", b"")
+            .file(&format!(r"{store}\Profiles\b\x"), b"");
+        let found = find(&pc, &env());
+        assert_eq!(named(&found), ["LibreWolf", "LibreWolf (Store app)"]);
+        assert_ne!(found.browsers[0].folder, found.browsers[1].folder);
+        assert!(!found.browsers[0].packaged && found.browsers[1].packaged);
+        // The only one needs no addition.
+        let pc = FakePc::new().file(&format!(r"{store}\Profiles\b\x"), b"");
+        assert_eq!(named(&find(&pc, &env())), ["LibreWolf"]);
+    }
+
+    /// A place that can't be looked at is named, once: never "no browser was found".
+    #[test]
+    fn a_place_that_tells_nothing_is_said() {
+        let vivaldi = || FakePc::new().file(r"%local%\Vivaldi\User Data\Local State", b"{}");
+        for (pc, want) in [
+            (vivaldi().elsewhere("%local%"), "%LocalAppData%"),
+            (vivaldi().shut("%local%"), "%LocalAppData%"),
+            (
+                vivaldi().elsewhere(r"%local%\Vivaldi"),
+                r"%LocalAppData%\Vivaldi",
+            ),
+            (
+                vivaldi().elsewhere(r"%local%\Vivaldi\User Data"),
+                r"%LocalAppData%\Vivaldi\User Data",
+            ),
+        ] {
+            let found = find(&pc, &env());
+            assert_eq!(found.browsers, []);
+            assert_eq!(found.unread, [Unread::new("", want, Why::Closed)]);
+        }
+    }
+
+    /// A browser's whole folder on another drive, a link in its place.
+    #[test]
+    fn a_linked_browser_folder_is_found_where_it_is() {
+        let pc = FakePc::new()
+            .file(r"D:\Vivaldi\User Data\Local State", b"{}")
+            .link(r"%local%\Vivaldi", r"D:\Vivaldi")
+            .link(r"%local%\Google", r"Z:\Google")
+            .elsewhere(r"Z:\Google");
+        let found = find(&pc, &env());
+        assert_eq!(named(&found), ["Vivaldi"]);
+        assert_eq!(
+            found.browsers[0].folder,
+            Path::new(r"D:\Vivaldi").join("User Data")
+        );
+        let away = Unread::new("", r"%LocalAppData%\Google", Why::Closed);
+        assert_eq!(found.unread, [away]);
     }
 }
