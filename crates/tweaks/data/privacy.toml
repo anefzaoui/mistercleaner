@@ -2863,3 +2863,31 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "edge-new-tab-chat"
+name = "No Copilot on Edge's new tab page"
+does = "The new tab page of Edge no longer offers the AI chat in and below its search box."
+loses = "You have to open the chat yourself."
+page = "ai"
+group = "AI inside apps"
+words = ["Microsoft Edge", "browser", "Copilot"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/NewTabPageBingChatEnabled" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/NewTabPageBingChatEnabled", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "NewTabPageBingChatEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
