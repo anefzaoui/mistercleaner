@@ -311,10 +311,8 @@ fn the_deep_scan_finds_files_by_their_content() {
             Fs::ExFat => m.exfat(),
         };
         // The records of all but the first two are overwritten.
-        let plain = Made {
-            items: m.items[..3].to_vec(),
-            ..m.clone()
-        };
+        let mut plain = m.clone();
+        plain.items.truncate(3);
         let without = match fs {
             Fs::Ntfs => plain.ntfs(),
             Fs::Fat32 => plain.fat32(),
