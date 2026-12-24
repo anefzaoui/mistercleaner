@@ -267,6 +267,87 @@ fn a_stop_ends_the_question() {
     assert!(drawn.contains("Stopped. Nothing was changed."), "{drawn}");
 }
 
+/// A question that never comes back, not even after a stop, is let go of: the other lists open, and
+/// it can be asked again.
+#[test]
+fn a_question_that_never_ends_doesnt_lock_the_page() {
+    let (ctx, mut st) = shown("new");
+    st.source.search = |what, _| {
+        if what == What::Installed {
+            return Ok(demo::installed());
+        }
+        loop {
+            std::thread::park();
+        }
+    };
+    st.ask(&ctx);
+    frame(&ctx, &mut st, SIZE, vec![]);
+    assert!(st.is_busy());
+    // Without a stop it goes on: a long search is no fault.
+    st.patience = Duration::ZERO;
+    frame(&ctx, &mut st, SIZE, vec![]);
+    assert!(st.is_busy());
+
+    st.stop();
+    std::thread::sleep(Duration::from_millis(5));
+    let drawn = frame(&ctx, &mut st, SIZE, vec![]).join(" ");
+    assert!(!st.is_busy());
+    assert!(drawn.contains("let go of the question"), "{drawn}");
+    st.tab = Tab::Installed;
+    st.patience = super::PATIENCE;
+    settle(&ctx, &mut st);
+    assert!(matches!(st.installed, Asked::Have(_)));
+    st.tab = Tab::Offered;
+    st.source = demo::SOURCE;
+    st.ask(&ctx);
+    settle(&ctx, &mut st);
+    assert!(matches!(st.offered, Asked::Have(_)));
+}
+
+/// An act that never comes back lets the lists go on, but no other act starts beside it.
+#[test]
+fn an_act_that_never_ends_keeps_only_the_other_acts_off() {
+    let (ctx, mut st) = shown("list");
+    st.on = |_| true;
+    st.source.change = |_, _, _, _| {
+        loop {
+            std::thread::park();
+        }
+    };
+    st.views[0].table.list.sel.set(FIRST_ROW);
+    let plan = Plan::new(Act::Install, &st.chosen());
+    st.go(&ctx, plan.clone(), false);
+    st.stop();
+    st.patience = Duration::ZERO;
+    std::thread::sleep(Duration::from_millis(5));
+    frame(&ctx, &mut st, SIZE, vec![]);
+    assert!(!st.is_busy());
+    st.ask_about(Act::Hide);
+    assert!(matches!(st.acting, Acting::Left { .. }));
+    st.go(&ctx, plan, false);
+    assert!(matches!(st.acting, Acting::Left { .. }));
+}
+
+/// A list on this PC isn't blank while a search keeps it waiting.
+#[test]
+fn a_list_that_waits_for_the_search_says_so() {
+    for tab in [Tab::Installed, Tab::History] {
+        let (ctx, mut st) = shown("asking");
+        st.tab = tab;
+        let drawn = frame(&ctx, &mut st, SIZE, vec![]).join(" ");
+        assert!(drawn.contains("once the check"), "{tab:?}: {drawn}");
+    }
+}
+
+/// No sentence tells to try again twice.
+#[test]
+fn a_failure_says_once_to_try_again() {
+    for code in [0x8024_402C_u32, 0x8024_4022, 0x8024_0016, 0x8024_000B] {
+        let said = fail_text(Fail::Code(code as i32));
+        assert!(said.to_lowercase().matches("again").count() <= 1, "{said}");
+    }
+}
+
 /// The made-up source changes nothing, whatever it is asked.
 #[test]
 fn the_made_up_source_does_no_act() {
