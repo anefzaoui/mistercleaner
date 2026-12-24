@@ -409,6 +409,15 @@ mod tests {
         );
     }
 
+    /// A class is handed the task's data: what it does may be written there.
+    #[test]
+    fn a_classs_data_is_handed_on() {
+        let action =
+            r"<ComHandler><ClassId>x</ClassId><Data><![CDATA[C:\App\a.dll]]></Data></ComHandler>";
+        let row = one(given(r"\a", xml("", "", action)));
+        assert_eq!(row.given, Some(vec![r"C:\App\a.dll".into()]));
+    }
+
     #[test]
     fn a_broken_task_stays_in_the_list_and_says_so() {
         let cut = xml("", "", "").replace("</Task>", "");

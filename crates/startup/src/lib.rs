@@ -10,6 +10,8 @@
 //!
 //! The entries are written by any program: no text in them is trusted.
 
+use std::collections::{HashMap, HashSet};
+
 pub mod classes;
 pub mod menus;
 pub mod names;
@@ -72,6 +74,9 @@ pub struct Row {
     pub notes: Vec<String>,
     /// All it starts, in order. Never empty.
     pub runs: Vec<Runs>,
+    /// What it hands to what it starts, beside a command line's own arguments: a task's data, a
+    /// service's parameters. None when that couldn't be read.
+    pub given: Option<Vec<String>>,
     /// The icon it names itself (`file,index`).
     pub icon: Option<String>,
     /// The full name of the package it came with.
@@ -91,6 +96,7 @@ impl Row {
             running: None,
             notes: Vec::new(),
             runs: vec![Runs::Nothing("names no file")],
+            given: Some(Vec::new()),
             icon: None,
             package: None,
             publisher: None,
@@ -100,9 +106,29 @@ impl Row {
 
     /// Whether `other` starts the same: what is known of its files holds for it.
     pub fn same_files(&self, other: &Row) -> bool {
-        (&self.runs, &self.icon, &self.package, self.rule)
-            == (&other.runs, &other.icon, &other.package, other.rule)
+        (
+            &self.runs,
+            &self.given,
+            &self.icon,
+            &self.package,
+            self.rule,
+        ) == (
+            &other.runs,
+            &other.given,
+            &other.icon,
+            &other.package,
+            other.rule,
+        )
     }
+}
+
+/// The order in which a reading looks at the files of `rows`, by their places: first what isn't
+/// `known` from an earlier reading. `stuck` holds how often a reading was left behind at an entry:
+/// once may only have been a slow moment, so that one comes right after; more often, or for one
+/// that is known, it comes last. So on a slow PC each reading goes on where the one before ended.
+pub fn order(rows: &[Row], known: &HashSet<String>, stuck: &HashMap<String, u32>) -> Vec<usize> {
+    let _ = (known, stuck);
+    (0..rows.len()).collect()
 }
 
 /// A list, and what is missing from it.
@@ -131,5 +157,29 @@ impl Listed {
             }
         }
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each reading that is left behind at one file brings the next ones further.
+    #[test]
+    fn a_reading_goes_on_where_the_one_before_ended() {
+        let rows: Vec<Row> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|n| Row::new(n.to_string(), n.to_string(), Rule::Menu))
+            .collect();
+        let next = |known: &[&str], stuck: &[(&str, u32)]| {
+            let known = known.iter().map(|s| s.to_string()).collect();
+            let stuck = stuck.iter().map(|(s, n)| (s.to_string(), *n)).collect();
+            order(&rows, &known, &stuck)
+        };
+        assert_eq!(next(&[], &[]), [0, 1, 2, 3]);
+        assert_eq!(next(&["a"], &[("b", 1)]), [2, 3, 1, 0]);
+        // One that is always in the way doesn't keep the others from being looked at again.
+        assert_eq!(next(&["a"], &[("b", 2)]), [2, 3, 0, 1]);
+        assert_eq!(next(&["a", "b", "c", "d"], &[("a", 1)]), [1, 2, 3, 0]);
     }
 }

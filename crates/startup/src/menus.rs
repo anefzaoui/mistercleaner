@@ -512,6 +512,50 @@ mod tests {
         assert_eq!(row.on, None);
     }
 
+    /// Windows shows the account's and the computer's keys as one.
+    #[test]
+    fn an_entry_of_the_account_and_the_computer_is_one() {
+        let key = shell("*", "x");
+        let line = format!(r"{key}\command");
+        let both = || {
+            Made::default()
+                .set(Root::Machine, &key, "", "Everyone's")
+                .set(Root::Machine, &line, "", "all.exe")
+                .set(Root::Account, &key.to_uppercase(), "", "Mine")
+        };
+        let row = one(both());
+        assert_eq!((row.name.as_str(), row.on), ("Mine", Some(true)));
+        assert_eq!(row.runs, [Runs::Command("all.exe".into())]);
+        assert!(row.notes.iter().any(|n| n.contains("both")), "{row:?}");
+        for root in [Root::Account, Root::Machine] {
+            assert_eq!(
+                one(both().set(root, &key, "LegacyDisable", "")).on,
+                Some(false)
+            );
+        }
+        let key = handler("Drive", "Example");
+        let reg = Made::default()
+            .set(Root::Account, &key, "", ID)
+            .set(Root::Machine, &key, "", OTHER)
+            .set(Root::Machine, &server_key(false, ID), "", "mine.dll");
+        assert_eq!(one(reg).runs, [Runs::Library("mine.dll".into())]);
+        // One of the two can't be read: the state isn't known.
+        let row = one(both().refuse(Root::Machine, &shell("*", "x")));
+        assert_eq!(row.on, None);
+    }
+
+    #[test]
+    fn a_handlers_class_that_cant_be_read_is_said() {
+        let class = format!(r"Software\Classes\CLSID\{ID}");
+        let reg = Made::default()
+            .set(Root::Machine, &handler("*", "Example"), "", ID)
+            .refuse(Root::Machine, &class)
+            .set(Root::Machine32, &server_key(false, ID), "", "old.dll");
+        let row = one(reg);
+        assert_eq!(row.runs, [Runs::Nothing("its class couldn't be read")]);
+        assert!(!row.notes.iter().any(|n| n.contains("32-bit")), "{row:?}");
+    }
+
     #[test]
     fn a_handler_for_32_bit_programs_only_says_so() {
         let reg = Made::default()

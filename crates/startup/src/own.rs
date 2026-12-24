@@ -14,6 +14,9 @@ pub struct Behind {
     pub file: Option<String>,
     /// The company it names.
     pub company: Option<String>,
+    /// What the file is given to work with (arguments, data, parameters), its variables filled in;
+    /// none when that couldn't be read.
+    pub given: Option<Vec<String>>,
 }
 
 /// Programs that do what they are told: their own maker says nothing of the entry.
@@ -106,6 +109,14 @@ mod tests {
         Behind {
             file: Some(file.into()),
             company: Some(company.into()),
+            given: Some(Vec::new()),
+        }
+    }
+
+    fn given(file: &str, given: &str) -> Behind {
+        Behind {
+            given: Some(vec![given.into()]),
+            ..at(file, "Microsoft Corporation")
         }
     }
 
@@ -144,8 +155,64 @@ mod tests {
         let nameless = Behind {
             file: Some(r"C:\Windows\a.exe".into()),
             company: None,
+            given: Some(Vec::new()),
         };
         assert!(!is_own(Rule::Menu, &[nameless], WINDOWS));
+    }
+
+    /// Microsoft's programs that run what others wrote.
+    #[test]
+    fn a_carrier_is_never_windows_own() {
+        for name in ["mscoree.dll", "scrobj.dll", "dotnet.exe", "SrvAny.exe"] {
+            let file = format!(r"C:\Windows\System32\{name}");
+            for rule in [TASK, Rule::Menu, Rule::Service] {
+                let behind = [at(&file, "Microsoft Corporation")];
+                assert!(!is_own(rule, &behind, WINDOWS), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_entry_that_is_given_a_file_outside_windows_is_shown() {
+        let own = |text: &str| {
+            let behind = [given(r"C:\Windows\System32\a.exe", text)];
+            is_own(Rule::Service, &behind, WINDOWS)
+        };
+        for text in [
+            r"C:\App\a.dll",
+            r#"/run "c:/App/a.dll" /quiet"#,
+            r"/file:C:\App\a.dll",
+            r"/x=D:a.cmd",
+            r"\\server\share\a.dll",
+            "//server/share/a.dll",
+            "https://example.com/a.ps1",
+            r"file:///C:/App/a.dll",
+            r"\App\a.dll",
+            r"..\..\App\a.dll",
+            r"C:\Windows\..\App\a.dll",
+            r"C:\Windows\Temp\a.dll",
+            r"C:\Windows2\a.dll",
+            r"C:\Windows\a.dll;C:\App\b.dll",
+            r"%SOMEWHERE%\a.dll",
+            r"é:\a C:\é.dll",
+        ] {
+            assert!(!own(text), "{text}");
+        }
+        for text in [
+            "",
+            "/svc",
+            "-c -h -o -$",
+            "/autoclean /d C:",
+            r"-k netsvcs -p",
+            r"C:\Windows\System32\b.dll,Entry",
+            r#""c:/windows/system32/b.dll" "%1" %*"#,
+            r"C:\WINDOWS",
+        ] {
+            assert!(own(text), "{text}");
+        }
+        let mut unread = given(r"C:\Windows\System32\a.exe", "");
+        unread.given = None;
+        assert!(!is_own(Rule::Service, &[unread], WINDOWS), "not known");
     }
 
     /// Microsoft's services aren't all in Windows' folder; an interpreter is nobody's.

@@ -1,5 +1,6 @@
 //! Windows services, from what the service manager gives of each. Drivers aren't asked for.
 
+use crate::classes::Unread;
 use crate::names::{self, Name, Texts};
 use crate::{Listed, Row, Rule, Runs};
 
@@ -26,8 +27,10 @@ pub struct Given {
     pub running: bool,
     pub settings: Settings,
     /// Whether it is marked for deletion: it goes when nothing uses it any more, at the next
-    /// restart at the latest.
-    pub deleted: bool,
+    /// restart at the latest. None: that couldn't be read.
+    pub deleted: Option<bool>,
+    /// The texts in its `Parameters`, without the library's; none when they couldn't be read.
+    pub parameters: Option<Vec<String>>,
 }
 
 /// How a service's settings were answered.
@@ -36,14 +39,14 @@ pub enum Settings {
     Are {
         /// `dwStartType`.
         start: u32,
-        /// Automatic, but a while after the start.
-        delayed: bool,
+        /// Automatic, but a while after the start. None, here and below: Windows didn't say.
+        delayed: Option<bool>,
         /// Something else than the clock or a person starts it (a device, a network...).
-        triggered: bool,
+        triggered: Option<bool>,
         /// Its command line, as stored.
         path: String,
         /// The library that `svchost` loads for it.
-        library: Option<String>,
+        library: Result<Option<String>, Unread>,
     },
     /// This account may not see them.
     Refused,
@@ -106,7 +109,7 @@ fn row(s: &Given, texts: &dyn Texts) -> Row {
             .push("Its name couldn't be loaded, so this is its key.".into()),
         Name::None => {}
     }
-    if s.deleted {
+    if s.deleted == Some(true) {
         row.notes
             .push("It is marked for deletion, and goes at the next restart.".into());
     }
@@ -117,7 +120,13 @@ fn row(s: &Given, texts: &dyn Texts) -> Row {
             triggered,
             path,
             library,
-        } => (*start, *delayed, *triggered, path, library),
+        } => (
+            *start,
+            *delayed == Some(true),
+            *triggered == Some(true),
+            path,
+            library.clone().unwrap_or_default(),
+        ),
         other => {
             row.on = None;
             row.starts = "Unknown".into();
@@ -202,12 +211,13 @@ mod tests {
             running: false,
             settings: Settings::Are {
                 start,
-                delayed: false,
-                triggered: false,
+                delayed: Some(false),
+                triggered: Some(false),
                 path: path.into(),
-                library: None,
+                library: Ok(None),
             },
-            deleted: false,
+            deleted: Some(false),
+            parameters: Some(Vec::new()),
         }
     }
 
@@ -229,10 +239,10 @@ mod tests {
             let mut s = given("a", start, r"C:\a.exe");
             s.settings = Settings::Are {
                 start,
-                delayed,
-                triggered,
+                delayed: Some(delayed),
+                triggered: Some(triggered),
                 path: r"C:\a.exe".into(),
-                library: None,
+                library: Ok(None),
             };
             let row = one(s);
             (row.on, row.starts)
@@ -261,7 +271,7 @@ mod tests {
         let Settings::Are { library, .. } = &mut s.settings else {
             unreachable!()
         };
-        *library = Some(r"C:\App\service.dll".into());
+        *library = Ok(Some(r"C:\App\service.dll".into()));
         let mut other = s.clone();
         assert_eq!(one(s).runs, [Runs::Library(r"C:\App\service.dll".into())]);
         // One that isn't hosted keeps its own program, whatever it writes there.
@@ -319,7 +329,7 @@ mod tests {
     #[test]
     fn what_goes_or_may_not_be_read_says_so() {
         let mut s = given("a", 4, r"C:\a.exe");
-        (s.deleted, s.running) = (true, true);
+        (s.deleted, s.running) = (Some(true), true);
         let row = one(s);
         assert_eq!((row.on, row.running), (Some(false), Some(true)));
         assert!(row.notes.iter().any(|n| n.contains("marked for deletion")));
@@ -338,6 +348,44 @@ mod tests {
         let mut gone = given("a", 2, "");
         gone.settings = Settings::Gone;
         assert_eq!(rows(vec![gone]), []);
+    }
+
+    /// An answer that Windows refused is said, never taken for a "no".
+    #[test]
+    fn a_refused_answer_is_said() {
+        let mut s = given("a", 2, r"%SystemRoot%\system32\svchost.exe -k a");
+        s.settings = Settings::Are {
+            start: 2,
+            delayed: None,
+            triggered: None,
+            path: r"%SystemRoot%\system32\svchost.exe -k a".into(),
+            library: Err(Unread),
+        };
+        (s.deleted, s.parameters) = (None, None);
+        let row = one(s);
+        assert_eq!(row.runs, [Runs::Nothing("its library couldn't be read")]);
+        assert_eq!(row.given, None);
+        for want in [
+            "Whether it waits a while after the start couldn't be read.",
+            "Whether a signal starts it too couldn't be read.",
+            "Whether it is marked for deletion couldn't be read.",
+        ] {
+            assert!(row.notes.iter().any(|n| n == want), "{want}: {row:?}");
+        }
+        // For a manual one the wait means nothing.
+        let mut manual = given("a", 3, r"C:\a.exe");
+        let Settings::Are { delayed, .. } = &mut manual.settings else {
+            unreachable!()
+        };
+        *delayed = None;
+        assert!(!one(manual).notes.iter().any(|n| n.contains("waits")));
+    }
+
+    #[test]
+    fn a_services_parameters_are_handed_on() {
+        let mut s = given("a", 2, r"C:\a.exe");
+        s.parameters = Some(vec![r"C:\App\real.exe".into()]);
+        assert_eq!(one(s).given, Some(vec![r"C:\App\real.exe".into()]));
     }
 
     #[test]

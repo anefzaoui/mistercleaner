@@ -274,6 +274,34 @@ pub(crate) mod tests {
         assert_eq!(class(&reg, ID), None);
     }
 
+    /// A key that Windows refuses is no key that isn't there.
+    #[test]
+    fn a_class_that_cant_be_read_is_said() {
+        let unread = Runs::Nothing("its class couldn't be read");
+        let key = format!(r"Software\Classes\CLSID\{ID}");
+        let old = || Made::default().set(Root::Machine32, &server_key(false, ID), "", "old.dll");
+        for refused in [
+            key.clone(),
+            format!(r"{key}\InprocServer32"),
+            format!(r"{key}\LocalServer32"),
+        ] {
+            for root in [Root::Account, Root::Machine] {
+                let found = class(&old().refuse(root, &refused), ID).unwrap();
+                assert_eq!((found.runs, found.only_32), (unread.clone(), false));
+            }
+        }
+        let reg = Made::default().refuse(Root::Machine, &key);
+        assert_eq!(Registered(&reg).file(ID), unread);
+        // The library was read: what is refused beside it doesn't matter.
+        let reg = Made::default()
+            .set(Root::Machine, &server_key(false, ID), "", "new.dll")
+            .refuse(Root::Machine, &format!(r"{key}\LocalServer32"));
+        assert_eq!(
+            class(&reg, ID).unwrap().runs,
+            Runs::Library("new.dll".into())
+        );
+    }
+
     #[test]
     fn a_dotnet_class_names_its_own_file() {
         let key = server_key(false, ID);
