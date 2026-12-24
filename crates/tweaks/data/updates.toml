@@ -1,2 +1,8 @@
 # The tweaks of the area "updates". How an entry is written: README.md beside this file.
+#
+# Values and builds come from Microsoft's own pages, named in each entry. Those pages name Pro,
+# Enterprise and Education only for most policies, so Home is "to check" there.
+#
+# Turning updates off isn't offered, in any form. What people want instead and why it isn't here as a
+# switch (pausing, staying on one version, choosing when to install): docs/debloat.md, "Update settings".
 area = "updates"
