@@ -88,7 +88,8 @@ impl Confirm {
                 unseen.push(name.clone());
             }
         }
-        let close = words::close_first(&unseen)?;
+        // The box scrolls, and they are what it is about: all of them.
+        let (close, _) = words::close_first(&unseen, true)?;
         let which = held.iter().map(|p| words::which(p));
         Some(Confirm::new(
             Doing::Undo(held.iter().map(|p| p.clean).collect()),

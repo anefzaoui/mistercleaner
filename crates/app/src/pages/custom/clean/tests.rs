@@ -429,8 +429,8 @@ fn what_stayed_adds_up() {
 fn an_undo_asks_to_close_what_nobody_can_see() {
     let mut h = Harness::at(State::UndoUnseen);
     h.says("Undo this clean?");
-    h.says("Mister Cleaner can't see whether these are running, so please close them first");
-    h.says("Sample Notes");
+    h.says("Mister Cleaner can't see whether these are in use, so please close what");
+    h.says("Sample Chat");
     let undone = |h: &Harness| h.orders().iter().any(|o| matches!(o, Order::Undo(_)));
     assert!(!undone(&h), "asked before anything is put back");
     let asked = h.st.clean.confirm.take().expect("a question");
@@ -447,13 +447,19 @@ fn an_undo_asks_to_close_what_nobody_can_see() {
     assert!(undone(&h) && h.st.clean.confirm.is_none());
 }
 
-/// The question before a clean names them too, and keeps "Keep" chosen.
+/// The question before a clean names them too, under what the person loses: five, the rest behind a button.
 #[test]
 fn the_question_names_the_programs_nobody_can_see() {
-    let h = Harness::at(State::Unseen);
+    let mut h = Harness::at(State::Unseen);
     // As it is broken into lines.
-    h.says("Mister Cleaner can't see whether these are running, so please close");
-    h.says("them first: Sample Notes, Sample Player and Sample Browser.");
+    h.says("Mister Cleaner can't see whether these are in use, so please close");
+    h.says("Sample Mail, Sample Cloud");
+    assert!(!h.said().contains("Sample Shader Cache,"));
+    let said = h.said();
+    let at = |text: &str| said.find(text).unwrap_or_else(|| panic!("{text}"));
+    assert!(at("You lose") < at("can't see whether"), "{said}");
+    h.click("and 2 more");
+    h.says("Sample Chat.");
     let h = Harness::at(State::Question);
     assert!(!h.said().contains("can't see whether"));
 }

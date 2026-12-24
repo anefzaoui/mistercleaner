@@ -299,18 +299,31 @@ fn line(w: Why, n: u64, registry: bool) -> String {
     format!("{what} {rest}")
 }
 
-/// The programs of what goes that nobody can see running or not; none when there are none.
-pub fn close_first(unseen: &[String]) -> Option<String> {
-    Some(match unseen {
+/// How many names the question has at once of what nobody can see in use.
+const NAMES: usize = 5;
+
+/// Of what goes, what nobody can see in use or not, by name, and how many names are left out: with `all`
+/// none. Nothing when there are none. Not all of them are programs: a shader cache has a name too.
+pub fn close_first(unseen: &[String], all: bool) -> Option<(String, usize)> {
+    let named = if all { unseen.len() } else { NAMES };
+    let named = &unseen[..named.min(unseen.len())];
+    let more = unseen.len() - named.len();
+    let say = match named {
         [] => return None,
-        [one] => {
-            format!("Mister Cleaner can't see whether {one} is running, so please close it first.")
-        }
-        all => format!(
-            "Mister Cleaner can't see whether these are running, so please close them first: {}.",
-            listing(all.to_vec())
+        [one] => format!(
+            "Mister Cleaner can't see whether {one} is in use, so please close what uses it first."
         ),
-    })
+        some => format!(
+            "Mister Cleaner can't see whether these are in use, so please close what uses them first: {}{}",
+            if more > 0 {
+                some.join(", ")
+            } else {
+                listing(some.to_vec())
+            },
+            if more > 0 { "" } else { "." }
+        ),
+    };
+    Some((say, more))
 }
 
 /// What stays because this version leaves databases whole; none when nothing does.
@@ -1884,16 +1897,36 @@ mod tests {
 
     #[test]
     fn programs_nobody_can_see_are_asked_to_be_closed() {
-        assert_eq!(close_first(&[]), None);
-        let all = ["Evernote", "Spotify", "Opera GX"].map(String::from);
+        assert_eq!(close_first(&[], false), None);
+        let all = [
+            "Evernote",
+            "Spotify",
+            "NVIDIA Shader Cache",
+            "D",
+            "E",
+            "F",
+            "G",
+        ];
+        let all = all.map(String::from);
+        let say = |n: usize, whole| close_first(&all[..n], whole).unwrap();
+        let one = "Mister Cleaner can't see whether Evernote is in use, so please close what uses it first.";
+        assert_eq!(say(1, false), (one.into(), 0));
+        let some = "Mister Cleaner can't see whether these are in use, so please close what uses them first: ";
+        let whole = |names: &str| (format!("{some}{names}"), 0);
         assert_eq!(
-            close_first(&all[..1]).unwrap(),
-            "Mister Cleaner can't see whether Evernote is running, so please close it first."
+            say(3, false),
+            whole("Evernote, Spotify and NVIDIA Shader Cache.")
         );
         assert_eq!(
-            close_first(&all).unwrap(),
-            "Mister Cleaner can't see whether these are running, so please close them first: \
-             Evernote, Spotify and Opera GX."
+            say(5, false),
+            whole("Evernote, Spotify, NVIDIA Shader Cache, D and E.")
+        );
+        // More than that wait behind a button.
+        let five = format!("{some}Evernote, Spotify, NVIDIA Shader Cache, D, E");
+        assert_eq!(say(7, false), (five, 2));
+        assert_eq!(
+            say(7, true),
+            whole("Evernote, Spotify, NVIDIA Shader Cache, D, E, F and G.")
         );
     }
 

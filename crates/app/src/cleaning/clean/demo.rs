@@ -864,8 +864,16 @@ fn entries(label: &str, loses: &str, registry: u64) -> Planned {
 
 /// Browsers' databases, which stay whole.
 const DATABASES: (u64, u64) = (24, 90 << 20);
-/// Made-up programs that nobody can see.
-const UNSEEN: [&str; 3] = ["Sample Notes", "Sample Player", "Sample Browser"];
+/// Made-up names of what nobody can see in use.
+const UNSEEN: [&str; 7] = [
+    "Sample Notes",
+    "Sample Player",
+    "Sample Browser",
+    "Sample Mail",
+    "Sample Cloud",
+    "Sample Shader Cache",
+    "Sample Chat",
+];
 const TEMP: &str = "System - Temporary Files";
 const RUN: &str = "Windows Explorer - Run (in Start Menu)";
 /// The engine's own limit, all cleans together.
@@ -914,6 +922,7 @@ fn looked(state: State, closed: bool, told: u64) -> Looked {
                 unseen: Some(name.into()),
                 ..item(&format!("Applications - {name}"), "", "", 31, 12 << 20)
             }));
+            items.push(entries(RUN, "Run dialog history", 18));
             of(items, vec![])
         }
         State::Nothing => of(
