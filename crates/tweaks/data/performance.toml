@@ -362,3 +362,33 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+# The policy's 1 forces Storage Sense on, which isn't Windows' default, so it isn't an "off".
+[[tweak]]
+id = "performance-storage-sense-off"
+name = "Turn off Storage Sense"
+does = "Windows no longer deletes temporary files and old files in the Recycle Bin by itself."
+loses = "Windows doesn't make room by itself when the disk is nearly full."
+page = "performance"
+group = "Storage"
+words = ["cleanup", "Recycle Bin", "free space"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:storagesense"
+windows = [
+    { from = 17763, to = 18361, proof = "to check: Microsoft's page begins with Windows 10 1903" },
+    { from = 18362, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-storage" },
+    { from = 18362, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-storage", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\StorageSense'
+name = "AllowStorageSenseGlobal"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
