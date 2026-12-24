@@ -92,13 +92,15 @@ fn options_and_the_bottom_bar_hold_longer_texts() {
 fn one_language_is_no_choice() {
     let dir = tempfile::tempdir().unwrap();
     let mut w = Window::open(dir.path(), OPTIONS);
-    let drawn = w.drawn();
+    let drawn = w.frame(vec![]);
     let offered = languages::choices().len() > 1;
-    assert_eq!(drawn.contains("Language"), offered, "{drawn}");
-    assert!(
-        drawn.contains("Follow Windows uses the app mode"),
-        "{drawn}"
-    );
+    assert_eq!(drawn.iter().any(|s| s == "Language"), offered, "{drawn:?}");
+    // Its line in one piece, and its buttons as wide as they were.
+    let line = "Follow Windows uses the app mode set in Windows' Personalization settings.";
+    assert!(drawn.iter().any(|s| s == line), "{drawn:?}");
+    for c in Choice::ALL {
+        assert_eq!(w.place(theme_id(c)).size(), vec2(110.0, 26.0), "{c:?}");
+    }
 }
 
 /// A language picked is used at once, kept, and used at the next start.
