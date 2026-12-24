@@ -871,23 +871,12 @@ fn file_ids_name_one_file_whatever_its_spelling() {
 
 #[test]
 fn a_short_name_gives_the_same_id() {
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
     let s = scratch();
     let sys = Win32System::new();
     let f = s.path().join("a rather long file name.text");
     std::fs::write(&f, b"x").unwrap();
-    let wide: Vec<u16> = f.as_os_str().encode_wide().chain(Some(0)).collect();
-    let mut buf = [0u16; 1024];
-    // SAFETY: a NUL-terminated path; `buf` holds its length in characters.
-    let n = unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(
-            wide.as_ptr(),
-            buf.as_mut_ptr(),
-            buf.len() as u32,
-        )
-    } as usize;
-    let short = PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]));
-    if n == 0 || short == f {
+    let short = super::super::tests::short_path(&f);
+    if short == f {
         eprintln!("this volume makes no short names: nothing to compare");
         return;
     }
@@ -2251,8 +2240,82 @@ fn more_rights_than_the_accounts_other_programs() {
     }
 }
 
-/// Nothing outside the tests opens the change engine, cleans or deletes for good yet: Run Cleaner
-/// (#19) is built in steps, and the step that puts it behind its button changes this test.
+/// A startup entry's switch by the real engine, in this test's own key: Windows keeps the 12 bytes
+/// as they are given, and the undo puts back what was there, or nothing. The person's side does it
+/// as in the app; an elevated run, which that side refuses, does the same with the computer's.
+#[test]
+fn a_startup_switch_is_written_and_undone_in_a_test_key() {
+    use mcl_changes::{Config, Engine, EngineError, Side};
+    let world = engine::World::new();
+    let person = Config {
+        side: Side::Person {
+            places: Vec::new(),
+            personal: Vec::new(),
+        },
+        dir: world.root().join("changes"),
+        protected_paths: Vec::new(),
+        protected_keys: Vec::new(),
+    };
+    match Engine::open(Win32System::with_person_top(world.root()), person) {
+        Ok((engine, _)) => switched_and_undone(engine, &world.key),
+        Err(EngineError::Raised) => {
+            assert!(Win32System::new().raised().unwrap(), "refused without need");
+            let (engine, _) = Engine::open(world.system(), world.config()).unwrap();
+            switched_and_undone(engine, &world.key);
+        }
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// Off and on, each undone, for an entry with a record and for one without.
+fn switched_and_undone<S: System>(mut engine: mcl_changes::Engine<S>, key: &RegKey) {
+    use crate::tools::startup::exact::{Exact, Holds};
+    use crate::tools::startup::{Place, switch};
+    use mcl_changes::{Change, UndoOptions};
+    let old = value(3, &[6, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    let mut sys = Win32System::new();
+    sys.reg_set_value(key, "Here", &old).unwrap();
+    for (name, was) in [("Here", Some(old)), ("New \u{e9}\u{30c6}", None)] {
+        let entry = Exact {
+            place: Place::AccountRun,
+            name: name.encode_utf16().collect(),
+            holds: Holds::Value(crate::tools::Stored::TooLong),
+            alone: true,
+        };
+        for on in [false, true] {
+            let made = switch::change(&entry, on, std::time::SystemTime::now()).unwrap();
+            let Change::SetValue {
+                name, value: new, ..
+            } = made
+            else {
+                panic!("only a value is written");
+            };
+            // The same record, in the test's key.
+            let change = Change::SetValue {
+                key: key.clone(),
+                name: name.clone(),
+                value: new.clone(),
+            };
+            let preview = engine.preview("Test", vec![change]);
+            // No restore point is made here; the computer's side asks to go on without one.
+            let mut go_on = |_: &SysError| true;
+            let report = engine.run(&preview, &mut go_on).unwrap();
+            assert_eq!(report.done, [1], "{report:?}");
+            let first = if on { 2 } else { 3 };
+            assert_eq!((new.kind, new.data.len(), new.data[0]), (3, 12, first));
+            assert_eq!(sys.reg_value(key, &name).unwrap(), Some(new));
+            let batch = report.batch.unwrap();
+            engine
+                .undo_change(batch, 1, UndoOptions::default())
+                .unwrap();
+            assert_eq!(sys.reg_value(key, &name).unwrap(), was, "{name}, on: {on}");
+        }
+    }
+}
+
+/// Nothing outside the tests cleans or deletes for good yet: Run Cleaner (#19) is built in steps,
+/// and the step that puts it behind its button changes this test. The engine is opened in one place
+/// only, `own_changes/door.rs`, and nobody gets there without asking whether the act is closed.
 #[test]
 fn nothing_starts_a_clean_yet() {
     const STARTS: [&str; 7] = [
@@ -2292,10 +2355,45 @@ fn nothing_starts_a_clean_yet() {
         }
     }
     assert!(found.len() > 20, "{} files", found.len());
+    // The plan of a clean names its changes and starts nothing: that one text, in that one file.
+    let plan = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cleaning/plan.rs");
+    let plan = plan.canonicalize().expect("the plan's source");
+    let (mut doors, mut plans) = (0, 0);
     for file in found {
         let source = std::fs::read_to_string(&file).expect("source");
+        let source = source.replace("\r\n", "\n");
+        // This PC's place is taken only by who asks whether the act is closed, and nobody makes one of
+        // his own (the tests' two aside).
+        let count = |what: &str| source.matches(what).count();
+        let asked = count("closed(act), &ONE,") + count("closed(act), &door::ONE,");
+        let taken = count("&ONE") + count("door::ONE") - count("finish_one(&ONE");
+        assert_eq!(taken, asked, "{}: a way past it", file.display());
+        let here = (count("One::new()"), count("Place::take("), asked);
+        let wanted = if file.ends_with("app/src/own_changes/door.rs") {
+            (2, 2, 1)
+        } else if file.ends_with("app/src/own_changes.rs") {
+            (1, 1, 1)
+        } else {
+            (0, 0, 0)
+        };
+        assert_eq!(here, wanted, "{}: another door", file.display());
+        // The door may open the engine, once, and nothing else of the list.
+        let source = if file.ends_with("app/src/own_changes/door.rs") {
+            doors += 1;
+            let named = "#[cfg(any(debug_assertions, feature = \"dev\"))]\n    fn variable(";
+            assert!(source.contains(named), "a release knows no test machine");
+            let once = "        let (engine, recovery) = Engine::open(system, config)?;\n";
+            assert_eq!(source.matches(once).count(), 1);
+            source.replacen("Engine::open(", "", 1)
+        } else if file.canonicalize().expect("source") == plan {
+            plans += 1;
+            source.replacen("Change::Clean", "", 1)
+        } else {
+            source
+        };
         assert_eq!(starts(&source), None, "{}", file.display());
     }
+    assert_eq!((doors, plans), (1, 1), "one door, and one plan");
 }
 
 /// Before Windows 10 1809 a read-only mark has to come off before the deletion: it is there again

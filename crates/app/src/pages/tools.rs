@@ -2,9 +2,10 @@
 
 use egui::{Rect, Ui, pos2, vec2};
 
+mod parts;
 pub mod startup;
 
-use super::{bottom_bar, heading};
+use super::{bottom_bar, heading, soon};
 use crate::list::{self, BarShow, Geometry, List, ListState};
 use crate::nav::Page;
 use crate::widgets::{self as w};
@@ -61,7 +62,8 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
         list::header(ui, id, &columns, st);
         w::list_header_titles(ui, hdr, cols);
         let body = Rect::from_min_max(pos2(list.min.x + 1.0, hdr.max.y), list.max - vec2(1.0, 1.0));
-        w::list_body(ui, body, "Placeholder: nothing listed yet.");
+        w::list_body(ui, body);
+        will_be(ui, body, pg);
         // Nothing listed yet; the list takes the keys and the pointer as every list does.
         let rows = List {
             id,
@@ -87,11 +89,8 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
         list::dev(ui, st, "tools", id);
     } else {
         w::frame(ui, list);
-        w::list_body(
-            ui,
-            list.shrink(1.0),
-            "Placeholder: this tool's options come here.",
-        );
+        w::list_body(ui, list.shrink(1.0));
+        will_be(ui, list, pg);
     }
     let bb = bottom_bar(ui, r);
     let label = match pg.id {
@@ -110,4 +109,42 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
         true,
         false,
     );
+}
+
+/// In the middle of the page's empty list: that it isn't built yet, and what it will do.
+fn will_be(ui: &Ui, list: Rect, pg: Page) {
+    let words = will_hold(pg.id);
+    let c = list.center();
+    let top = (c.y - soon::height(words.len()) / 2.0).round();
+    soon::centred(ui, c.x, top, words);
+}
+
+/// What a page that isn't built yet will do.
+fn will_hold(id: &str) -> &'static [&'static str] {
+    match id {
+        "uninstall" => &["Here you will see the installed programs and remove them."],
+        "updater" => &["Here you will see which programs have a newer version, and update them."],
+        "plugins" => &["Here you will see your browsers' add-ons."],
+        "analyzer" => &["Here you will see which files and folders take the most space."],
+        "duplicates" => &["Here you will find files that are there more than once."],
+        "restore" => &["Here you will see Windows' restore points, and remove old ones."],
+        "wiper" => &[
+            "Here you will wipe a drive's free space, or a whole drive,",
+            "so that what was on it can't be brought back.",
+        ],
+        _ => &[],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nav::TOOLS;
+
+    #[test]
+    fn every_page_is_built_or_says_what_it_will_do() {
+        for p in TOOLS {
+            assert_eq!(will_hold(p.id).is_empty(), p.id == "startup", "{}", p.id);
+        }
+    }
 }

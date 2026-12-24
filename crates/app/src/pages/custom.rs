@@ -4,6 +4,19 @@
 //! (appicons.rs, #87): a group's in the left column, an item's between its check box and its
 //! name (docs/spec/custom-clean.md says why that differs from the reference).
 
+// Without a cleaner, which no release build has yet, nothing leads here.
+#[cfg_attr(
+    not(any(test, debug_assertions)),
+    allow(dead_code, reason = "no release build has a cleaner yet (#19)")
+)]
+mod clean;
+#[cfg_attr(
+    not(any(test, debug_assertions)),
+    allow(dead_code, reason = "no release build has a cleaner yet (#19)")
+)]
+mod past;
+mod question;
+
 use std::sync::Arc;
 
 use egui::{Color32, Pos2, Rect, Sense, Ui, pos2, vec2};
@@ -14,6 +27,7 @@ use crate::cleaning::{Kind, Row, Run, Tab, Wake};
 use crate::metrics::Place;
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
+pub use clean::Clean;
 use mcl_cleaners::Stopped;
 
 /// A group's icon: generic drawings (icons.rs), never a program's logo.
@@ -135,6 +149,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     };
     if !st.custom_started {
         st.custom_started = true;
+        st.clean = Clean::start();
         let apps_tab =
             dev_switch("MCL_CUSTOM_TAB").is_some_and(|v| v.eq_ignore_ascii_case("applications"));
         let analyze = dev_switch("MCL_ANALYZE").is_some_and(|v| v == "1");
@@ -216,7 +231,10 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         egui::Stroke::new(1.0, t.panel_border),
         egui::StrokeKind::Inside,
     );
+    st.clean.hear();
+    let cleaning = st.clean.panel(ui, p, &st.custom);
     match &st.custom.run {
+        _ if cleaning => {}
         Run::Idle => empty_state(ui, p),
         Run::Finding => {
             progress_bar(ui, p, 0.0);
@@ -264,41 +282,26 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         }
         Run::Done(report) => {
             progress_bar(ui, p, 1.0);
-            results(ui, p, report, &mut st.custom_results);
+            results(ui, p, report, &mut st.custom_results, st.clean.can_clean());
         }
     }
 
     let busy = matches!(st.custom.run, Run::Running(_) | Run::Finding);
+    let analyze = if busy { "Cancel" } else { "Analyze" };
     // The buttons keep their distance from the bottom; Run Cleaner and its note, from the right.
-    let analyze = Rect::from_min_max(
-        pos2(p.x(330.0), p.bottom(582.0)),
-        pos2(p.x(451.0), p.bottom(614.0)),
-    );
-    if button(ui, analyze, if busy { "Cancel" } else { "Analyze" }) {
-        if !busy {
-            // A new Analyze: new rows, the same sort.
-            st.custom_results = st.custom_results.renewed();
+    match st.clean.buttons(ui, p, analyze, busy) {
+        Some(clean::Button::Analyze) => {
+            if !busy {
+                // A new Analyze: new rows, the same sort.
+                st.custom_results = st.custom_results.renewed();
+            }
+            st.custom.analyze(&wake);
         }
-        st.custom.analyze(&wake);
+        Some(clean::Button::Clean) => st.clean.start_look(),
+        None => {}
     }
-    // Cleaning needs the change engine, which isn't wired to the system yet: Analyze only looks.
-    button_off(
-        ui,
-        Rect::from_min_max(
-            pos2(p.right(877.0), p.bottom(582.0)),
-            pos2(p.right(998.0), p.bottom(614.0)),
-        ),
-        "Run Cleaner",
-    );
-    text::draw_right(
-        ui,
-        p.right(867.0),
-        p.bottom(591.0),
-        "Run Cleaner isn't available yet.",
-        UI,
-        t.panel_dim,
-        t.content_bg,
-    );
+    st.clean.find_first(&mut st.custom, &wake);
+    st.clean.ask(ui, || st.custom.selected());
 }
 
 /// The list of a tab (0: Windows, 1: Applications): its keyboard focus is kept by this id.
@@ -330,8 +333,8 @@ pub(super) fn tree_keys(rows: &[Row]) -> Vec<usize> {
         .collect()
 }
 
-/// The rows of the group row `i` is in (a heading's, or its own heading's): the items under the
-/// heading, up to the next one.
+/// What ticking the group of row `i` (a heading, or a row under one) ticks: the items under the
+/// heading, up to the next one, without those not built yet.
 pub(super) fn group_items(rows: &[Row], i: usize) -> Vec<usize> {
     let Some(head) = (0..=i.min(rows.len().saturating_sub(1)))
         .rev()
@@ -341,15 +344,18 @@ pub(super) fn group_items(rows: &[Row], i: usize) -> Vec<usize> {
     };
     (head + 1..rows.len())
         .take_while(|k| matches!(rows[*k], Row::Item { .. }))
+        .filter(|k| rows[*k].built())
         .collect()
 }
 
-/// The items rows `ids` stand for: an item itself, a heading every item of its group.
+/// The items rows `ids` stand for: an item itself, a heading every item of its group; none that
+/// isn't built yet, which can't be ticked.
 fn items_of(rows: &[Row], ids: &[usize]) -> Vec<usize> {
     let mut out = Vec::new();
     for &i in ids {
         match rows.get(i) {
-            Some(Row::Item { .. }) => out.push(i),
+            Some(row @ Row::Item { .. }) if row.built() => out.push(i),
+            Some(Row::Item { .. }) => {}
             Some(Row::Group { .. }) => out.extend(group_items(rows, i)),
             None => {}
         }
@@ -439,8 +445,10 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
     let state = &mut st.custom_lists[tab_ix];
     // The rows whose names the list's edge cuts: where each name starts, in which style.
     let mut cut: Vec<(usize, Pos2, text::Style)> = Vec::new();
-    // The rows shown that lose something: where the tip that says what goes, under the name.
-    let mut said: Vec<(usize, Pos2, &str)> = Vec::new();
+    // The rows shown that aren't built yet, or lose something: where the tip that says so, under
+    // the name.
+    let mut said: Vec<(usize, Pos2, String)> = Vec::new();
+    let mut unbuilt: Vec<usize> = Vec::new();
     let out = list::show(ui, state, &list, |ui, row| {
         let y = row.rect.top() - o.y;
         let Some(&i) = place.get(&row.id) else {
@@ -474,8 +482,18 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
                 ..
             } => {
                 let layout = item_layout(icon.is_some());
-                if let Some(what) = loses.as_ref().or(note.as_ref()) {
-                    said.push((row.id, at(layout.text, y + ROW_H + 2.0), what));
+                let built = rows[i].built();
+                if !built {
+                    let why = rows[i].reach_said().unwrap_or_default().to_owned();
+                    said.push((row.id, at(layout.text, y + ROW_H + 2.0), why));
+                    unbuilt.push(row.id);
+                } else {
+                    let what = loses.as_ref().or(note.as_ref()).cloned();
+                    let stays = rows[i].reach_said().map(str::to_owned);
+                    let all: Vec<String> = what.into_iter().chain(stays).collect();
+                    if !all.is_empty() {
+                        said.push((row.id, at(layout.text, y + ROW_H + 2.0), all.join("\n")));
+                    }
                 }
                 let on = ticks.get(i).copied().unwrap_or(false);
                 px(
@@ -492,7 +510,7 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
                     o.y + y + 4.0,
                     CHECK_W - 2.0,
                     CHECK_W - 2.0,
-                    t.box_fill,
+                    if built { t.box_fill } else { t.left_bg },
                 );
                 if on {
                     for &(dx, dy, len) in TICK {
@@ -509,10 +527,20 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
                 // The program's or Windows item's own icon, between the check box and the name;
                 // a part of its group's program (Firefox's Cookies) has none.
                 if let (Some(k), Some(x)) = (icon, layout.icon) {
-                    crate::appicons::draw(ui, k, icon_rect(at(x, y)));
+                    let r = icon_rect(at(x, y));
+                    crate::appicons::draw(ui, k, r);
+                    if !built {
+                        // Faded into the list, as Windows draws the icon of what is off.
+                        let veil = t.left_bg.gamma_multiply(0.55);
+                        ui.painter().rect_filled(r, 0.0, veil);
+                    }
                 }
                 let w = text::width(ui, name, UI);
-                let ink = if on { t.item_on } else { t.item_off };
+                let ink = match (built, on) {
+                    (false, _) => t.item_unbuilt,
+                    (true, true) => t.item_on,
+                    (true, false) => t.item_off,
+                };
                 let (fg, bg) = row.colors(ink, t.left_bg);
                 // The selection covers the name only, 2 px around it, as without an icon.
                 let lit = Rect::from_min_size(at(layout.text - 2.0, y), vec2(w + 4.0, ROW_H));
@@ -533,12 +561,16 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
     if let Some(&(id, pos, style)) = cut.iter().find(|c| Some(c.0) == out.tip) {
         list::tip(ui, pos, &name(id), style);
     }
-    // On a row that loses something: what, under it; on a safe one, what is good to know.
-    if let Some(&(_, pos, what)) = said.iter().find(|l| Some(l.0) == out.tip) {
-        list::note(ui, pos, what);
+    // On a row that isn't built yet: that; on one that loses something: what, under it; on a safe
+    // one, what is good to know; and which part of it isn't built yet.
+    if let Some((_, pos, what)) = said.iter().find(|l| Some(l.0) == out.tip) {
+        list::note(ui, *pos, what);
     }
-    for &(id, _, what) in &said {
-        list::describe(ui, list.id, id, what);
+    for (id, _, what) in &said {
+        list::describe(ui, list.id, *id, &what.replace('\n', " "));
+    }
+    for id in unbuilt {
+        list::off(ui, list.id, id);
     }
     list::dev(ui, state, "tree", list.id);
     if rows.is_empty() && st.custom.finding_apps() {
@@ -601,10 +633,12 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
                 items.dedup();
                 Some((items, *command == Command::CheckGroup))
             }
-            Command::Copy => None,
+            _ => None,
         };
     }
-    if let Some((items, on)) = set {
+    // While it cleans, or while the question's files are read, what is ticked stays as it was asked
+    // about.
+    if let Some((items, on)) = set.filter(|_| !st.clean.holds_ticks()) {
         st.custom.set(tab, &items, on);
     }
 }
@@ -743,10 +777,13 @@ fn cells(f: &Finding) -> Vec<String> {
         item.push_str(&format!(" ({} skipped)", count_text(f.skipped)));
     }
     if let Some(why) = no_numbers(f) {
-        return vec![item, why.to_string()];
+        return vec![item, why];
     }
     if f.cut_short {
         item.push_str(&format!(" ({NOT_FINISHED})"));
+    }
+    if f.databases_stay {
+        item.push_str(" (databases stay for now)");
     }
     vec![
         item,
@@ -796,20 +833,27 @@ fn sort_key(f: &Finding, col: usize) -> crate::list::SortKey {
 const NOTHING_DELETED: &str =
     "Nothing was deleted: Analyze only looks, and Run Cleaner isn't available yet.";
 
-/// What a row that needs code not written yet says in place of its numbers.
-const NOT_YET: &str = "needs its own code, not yet";
+/// What a row of which nothing is done yet says in place of its numbers.
+const NOT_YET: &str = "not in this version";
 
 /// What is said of a row Analyze wasn't through with when it stopped.
 const NOT_FINISHED: &str = "not finished";
 
 /// What a row says in place of its numbers: zeros would read as "nothing to clean".
-fn no_numbers(f: &Finding) -> Option<&'static str> {
+fn no_numbers(f: &Finding) -> Option<String> {
     if f.not_yet {
-        Some(NOT_YET)
+        Some(NOT_YET.to_owned())
     } else if f.cut_short && f.files == 0 && f.registry == 0 {
-        Some(NOT_FINISHED)
+        Some(NOT_FINISHED.to_owned())
     } else {
-        None
+        f.counted_in.as_ref().map(|other| {
+            // Under the same heading, the other row's own name is enough.
+            let name = match (f.label.split_once(" - "), other.split_once(" - ")) {
+                (Some((heading, _)), Some((same, name))) if heading == same => name,
+                _ => other,
+            };
+            format!("counted in \"{name}\"")
+        })
     }
 }
 
@@ -861,7 +905,13 @@ fn left_out_text(folders: &[&str]) -> String {
 /// What Analyze found: a summary, then each ticked item's files, size and registry entries, in
 /// the shared list ([`crate::list`]): rows are selected with the mouse and the keys, Ctrl+C or
 /// the context menu copies them, and a scroll bar shows when they don't all fit.
-fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListState) {
+fn results(
+    ui: &mut Ui,
+    p: Place,
+    report: &Report,
+    st: &mut crate::list::ListState,
+    can_clean: bool,
+) {
     use crate::list::{self, BarShow, Command, Geometry, List};
     let t = theme::get();
     let o = p.origin();
@@ -882,7 +932,12 @@ fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListSta
         Some(_) => STOPPED_EARLY.to_string(),
     };
     panel_line(ui, o, 0, &summary, true);
-    panel_line(ui, o, 1, NOTHING_DELETED, false);
+    let note = if can_clean {
+        "Nothing was deleted: Analyze only looks."
+    } else {
+        NOTHING_DELETED
+    };
+    panel_line(ui, o, 1, note, false);
     // Why it stopped early and the folders left out, if so; the table starts below them.
     let width = right - 12.0 - (o.x + PANEL_TEXT_X);
     let note: Vec<String> = [
@@ -1018,7 +1073,7 @@ fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListSta
         if end > o.x + COL_SIZE - shift - 80.0 {
             cut.push((row.id, o + vec2(345.0, y + 2.0)));
         }
-        if let Some(instead) = instead {
+        if let Some(instead) = &instead {
             text::draw_right(
                 ui,
                 o.x + COL_REGISTRY - shift,
@@ -1093,6 +1148,7 @@ fn plural(n: u64, one: &str, many: &str) -> String {
 pub(super) fn button(ui: &mut Ui, r: Rect, label: &str) -> bool {
     let t = theme::get();
     let resp = ui.interact(r, ui.scope_id().with(("cbtn", label)), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, label));
     let bg = if resp.hovered() {
         t.action_hover
     } else {
@@ -1111,11 +1167,14 @@ pub(super) fn button(ui: &mut Ui, r: Rect, label: &str) -> bool {
     resp.clicked()
 }
 
-// Run Cleaner is drawn off, and starts nothing.
+// No build has an engine behind Run Cleaner yet: the button is off, and only the stand-in of tests and
+// debug builds has it on. The order itself asks the constant again ([`clean::Clean`]).
 const _: () = assert!(!crate::abilities::CLEAN, "Run Cleaner starts nothing yet");
 
-/// A button that can't be pressed yet: grey, with dark text.
+/// A button that can't be pressed now: grey, with dark text. A screen reader finds it, as off.
 pub(super) fn button_off(ui: &Ui, r: Rect, label: &str) {
+    ui.interact(r, ui.scope_id().with(("cbtn", label)), Sense::hover())
+        .widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, false, label));
     let t = theme::get();
     let bg = t.action_off_bg;
     px(ui, r.min.x, r.min.y, r.width(), r.height(), bg);
@@ -1328,6 +1387,45 @@ mod tests {
         }
     }
 
+    /// A row that cleans what a row above it cleans too says where its numbers are, on the page
+    /// and in what is copied and sorted, and never shows zeros as if there were nothing.
+    #[cfg(windows)]
+    #[test]
+    fn a_row_counted_in_another_says_so() {
+        let row = |label: &str, other: Option<&str>| Finding {
+            label: label.into(),
+            counted_in: other.map(str::to_owned),
+            ..Finding::default()
+        };
+        let history = Some("Internet Explorer - History");
+        let shared = row("Internet Explorer - Recently Typed URLs", history);
+        let words = "counted in \"History\"";
+        assert_eq!(cells(&shared), [shared.label.as_str(), words]);
+        assert!(matches!(
+            sort_key(&shared, 1),
+            crate::list::SortKey::Missing
+        ));
+        // Under another heading, the whole name.
+        assert_eq!(
+            cells(&row("Applications - Other", history))[1],
+            "counted in \"Internet Explorer - History\""
+        );
+        // What Analyze didn't finish comes first: there may be more.
+        let unfinished = Finding {
+            cut_short: true,
+            ..shared.clone()
+        };
+        assert_eq!(cells(&unfinished)[1], NOT_FINISHED);
+
+        let ctx = egui::Context::default();
+        let mut st = analyzed();
+        if let Run::Done(report) = &mut st.custom.run {
+            report.findings.push(shared);
+        }
+        frame(&ctx, &mut st, Vec::new());
+        assert!(text::take_drawn().iter().any(|d| d.text == words));
+    }
+
     #[test]
     fn a_long_text_breaks_after_a_space_or_a_backslash() {
         let ten = |s: &str| s.chars().count() <= 10;
@@ -1357,6 +1455,7 @@ mod tests {
             note: None,
             unread: false,
             defs: Vec::new(),
+            reach: mcl_cleaners::reach::Reach::Whole,
             icon: None,
         };
         let before = [group("Utilities"), item("Utilities", "7-Zip")];
@@ -1792,36 +1891,39 @@ mod tests {
         let rows = st.custom.rows(Tab::Windows).0.to_vec();
         let ticks = |st: &PageState| st.custom.rows(Tab::Windows).1.to_vec();
         let middle = |i: usize| TREE_TOP + i as f32 * ROW_H + ROW_H / 2.0;
-        // The page opened with the heading selected and the list has the keys: Down, Shift+Down.
-        frame(
-            &ctx,
-            &mut st,
-            vec![key(egui::Key::ArrowDown, egui::Modifiers::NONE)],
-        );
+        // The page opened with the heading selected and the list has the keys: Down to Internet
+        // Explorer's first item, then Shift+Down. Both can be ticked in this version.
+        for _ in 0..11 {
+            frame(
+                &ctx,
+                &mut st,
+                vec![key(egui::Key::ArrowDown, egui::Modifiers::NONE)],
+            );
+        }
         frame(
             &ctx,
             &mut st,
             vec![key(egui::Key::ArrowDown, egui::Modifiers::SHIFT)],
         );
         let keys = tree_keys(&rows);
-        assert_eq!(st.custom_lists[0].sel.ids_in(&keys), [keys[1], keys[2]]);
+        assert_eq!(st.custom_lists[0].sel.ids_in(&keys), [keys[11], keys[12]]);
         let before = ticks(&st);
         frame(
             &ctx,
             &mut st,
             vec![key(egui::Key::Space, egui::Modifiers::NONE)],
         );
-        let on = !(before[1] && before[2]);
-        assert_eq!((ticks(&st)[1], ticks(&st)[2]), (on, on));
+        let on = !(before[11] && before[12]);
+        assert_eq!((ticks(&st)[11], ticks(&st)[12]), (on, on));
         frame(
             &ctx,
             &mut st,
             vec![key(egui::Key::Space, egui::Modifiers::NONE)],
         );
-        assert_eq!((ticks(&st)[1], ticks(&st)[2]), (!on, !on));
+        assert_eq!((ticks(&st)[11], ticks(&st)[12]), (!on, !on));
 
-        // The menu on row 1: "Uncheck all in group" (its fourth item).
-        let p = pos2(200.0, middle(1));
+        // The menu on the first of them: "Uncheck all in group" (its fourth item).
+        let p = pos2(200.0, middle(11));
         let button = |pressed| egui::Event::PointerButton {
             pos: p,
             button: egui::PointerButton::Secondary,
@@ -1841,7 +1943,7 @@ mod tests {
             &mut st,
             pos2(menu.left() + 30.0, menu.top() + 2.0 + 3.0 * 22.0 + 11.0),
         );
-        let group = group_items(&rows, 1);
+        let group = group_items(&rows, 11);
         assert!(group.len() > 2);
         assert!(group.iter().all(|i| !ticks(&st)[*i]));
     }
@@ -1907,10 +2009,8 @@ mod tests {
             label: label.to_string(),
             files,
             bytes,
-            registry: 0,
-            skipped: 0,
             not_yet,
-            cut_short: false,
+            ..Finding::default()
         };
         let mut st = PageState::default();
         st.custom.run = Run::Done(Report {
@@ -2083,6 +2183,19 @@ mod tests {
         }
     }
 
+    /// A row of which a part isn't built keeps its numbers, and says which part they are without.
+    #[test]
+    fn a_result_says_that_databases_stay() {
+        let f = Finding {
+            label: "Firefox - Cookies".into(),
+            databases_stay: true,
+            ..Finding::default()
+        };
+        let cells = cells(&f);
+        assert_eq!(cells[0], "Firefox - Cookies (databases stay for now)");
+        assert!(cells.len() > 2, "its numbers: {cells:?}");
+    }
+
     /// #112: a result's name cut short of the numbers shows whole over itself once the pointer
     /// rests on it; a name that fits shows no tip.
     #[cfg(windows)]
@@ -2092,10 +2205,7 @@ mod tests {
             label,
             files: 1,
             bytes: 10,
-            registry: 0,
-            skipped: 0,
-            not_yet: false,
-            cut_short: false,
+            ..Finding::default()
         };
         let ctx = egui::Context::default();
         let mut st = PageState::default();
@@ -2177,6 +2287,15 @@ mod tests {
         frame_at(&ctx, &mut st, Some(2.2), Vec::new());
         frame_at(&ctx, &mut st, Some(2.22), Vec::new());
         assert!(note_shown(&ctx), "Temporary Files: what stays");
+        let unbuilt = place(&st, "Last Download Location");
+        frame_at(&ctx, &mut st, Some(2.3), over(cache));
+        frame_at(&ctx, &mut st, Some(2.9), Vec::new());
+        frame_at(&ctx, &mut st, Some(2.92), Vec::new());
+        assert!(!note_shown(&ctx));
+        frame_at(&ctx, &mut st, Some(3.0), over(unbuilt));
+        frame_at(&ctx, &mut st, Some(3.6), Vec::new());
+        frame_at(&ctx, &mut st, Some(3.62), Vec::new());
+        assert!(note_shown(&ctx), "not built yet");
 
         // The keys alone: down from the first heading to the first item that loses something.
         let ctx = egui::Context::default();
@@ -2205,8 +2324,8 @@ mod tests {
         frame_at(&ctx, &mut st, Some(2.52), Vec::new());
         assert!(!note_shown(&ctx), "a heading has none");
 
-        // As a screen reader's first frame gives the rows.
-        let described = |label: &str| {
+        // As a screen reader's first frame gives the rows: what is said of one, and whether it is off.
+        let read = |label: &str| {
             let ctx = egui::Context::default();
             ctx.enable_accesskit();
             let mut st = PageState::default();
@@ -2224,15 +2343,109 @@ mod tests {
                     .nodes
                     .iter()
                     .find(|(_, n)| n.label() == Some(label))
-                    .map(|(_, n)| n.description().map(str::to_string));
+                    .map(|(_, n)| (n.description().map(str::to_string), n.is_disabled()));
             }
             found.unwrap_or_else(|| panic!("no row {label}"))
         };
-        assert_eq!(described("Internet Cache"), None);
-        assert!(described("Temporary Files").is_some());
+        let described = |label: &str| read(label).0;
+        assert_eq!(read("Internet Cache"), (None, false));
+        // One that isn't built yet says only that, and is off.
         assert_eq!(
-            described("Cookies").as_deref(),
-            Some("You are signed out of websites, and they forget what they remembered about you.")
+            read("Last Download Location"),
+            (Some("Not built yet.".to_owned()), true)
+        );
+        assert!(described("Temporary Files").is_some());
+        // What is kept in a database is off too, and says why: not what would be lost.
+        const DATABASE: &str = "Not in this version: this is kept in a database, and Mister Cleaner leaves databases alone for now.";
+        for label in ["Cookies", "Internet History", "Compact Databases"] {
+            assert_eq!(read(label), (Some(DATABASE.to_owned()), true), "{label}");
+        }
+    }
+
+    /// An item that nothing does the job of can't be ticked, whichever way it is tried, and says
+    /// that it isn't built yet; its group's others are ticked without it. All of them are tried,
+    /// so an item that has neither a definition nor code of ours and still can be ticked fails.
+    #[cfg(windows)]
+    #[test]
+    fn an_item_that_is_not_built_can_not_be_ticked() {
+        let ctx = egui::Context::default();
+        let mut st = PageState::default();
+        let rows = st.custom.rows(Tab::Windows).0.to_vec();
+        let ticks = |st: &PageState| st.custom.rows(Tab::Windows).1.to_vec();
+        // Tall enough for every row.
+        let client = vec2(1008.0, 669.0 + rows.len() as f32 * ROW_H);
+        frame_in(&ctx, &mut st, client, None, Vec::new());
+        let middle = |i: usize| TREE_TOP + i as f32 * ROW_H + ROW_H / 2.0;
+        let press = |st: &mut PageState, p: Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            let moved = egui::Event::PointerMoved(p);
+            frame_in(&ctx, st, client, None, vec![moved, button(true)]);
+            frame_in(&ctx, st, client, None, vec![button(false)]);
+        };
+        let space = || {
+            vec![egui::Event::Key {
+                key: egui::Key::Space,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        };
+        // Told here again, without the rule the page asks: no definition, or a job in a database.
+        const IN_A_DATABASE: [&str; 5] = [
+            "mcl/edge/cookies",
+            "mcl/edge/internet-history",
+            "mcl/edge/saved-form-information",
+            "mcl/edge/saved-passwords",
+            "mcl/edge/compact-databases",
+        ];
+        let nothing = |row: &Row| match row {
+            Row::Item { id, defs, .. } => {
+                IN_A_DATABASE.contains(&id.as_str())
+                    || (defs.is_empty() && mcl_cleaners::page::own_code(id).is_none())
+            }
+            Row::Group { .. } => false,
+        };
+        let before = ticks(&st);
+        let mut met = 0;
+        for i in (0..rows.len()).filter(|i| nothing(&rows[*i])) {
+            assert!(!before[i], "{:?} starts ticked", rows[i]);
+            press(&mut st, pos2(CHECK_X + 6.0, middle(i)));
+            assert_eq!(ticks(&st), before, "its box: {:?}", rows[i]);
+            press(&mut st, pos2(item_layout(true).text + 4.0, middle(i)));
+            frame_in(&ctx, &mut st, client, None, space());
+            assert_eq!(ticks(&st), before, "Space: {:?}", rows[i]);
+            st.custom.set(Tab::Windows, &[i], true);
+            assert_eq!(ticks(&st), before, "asked for: {:?}", rows[i]);
+            met += 1;
+        }
+        assert!(met > 0);
+        assert_eq!(st.custom.ticks_to_save(), None);
+        // A heading's icon: all its others on, then all off, though those stay off.
+        for head in (0..rows.len()).filter(|i| matches!(rows[*i], Row::Group { .. })) {
+            let group: Vec<usize> = (head + 1..rows.len())
+                .take_while(|i| matches!(rows[*i], Row::Item { .. }))
+                .collect();
+            for on in [true, false] {
+                press(&mut st, pos2(GROUP_ICON_X + 8.0, middle(head)));
+                for &i in &group {
+                    assert_eq!(ticks(&st)[i], on && !nothing(&rows[i]), "{:?}", rows[i]);
+                }
+            }
+        }
+        // Nothing of them is handed to Analyze.
+        let all: Vec<usize> = (0..rows.len()).collect();
+        st.custom.set(Tab::Windows, &all, true);
+        assert_eq!(
+            st.custom.selected().len(),
+            rows.iter()
+                .filter(|r| matches!(r, Row::Item { .. }) && !nothing(r))
+                .count()
         );
     }
 
