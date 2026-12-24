@@ -2221,3 +2221,32 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-screenshots"
+name = "Apps can't capture the screen by themselves"
+does = "No app from the Store can take pictures of windows and screens without asking you each time. Other programs are not affected."
+loses = "Recorders and screen sharing in apps from the Store may stop working."
+page = "privacy"
+group = "What apps may use"
+words = ["screen recording"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-graphicscaptureprogrammatic"
+windows = [
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessgraphicscaptureprogrammatic" },
+    { from = 22000, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessgraphicscaptureprogrammatic", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessGraphicsCaptureProgrammatic"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
