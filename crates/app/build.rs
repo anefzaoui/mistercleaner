@@ -86,15 +86,42 @@ mod one_spelling {
             let file = format!("{name}.lib");
             let Some(from) = folders.iter().map(|f| f.join(&file)).find(|f| f.is_file()) else {
                 let known = NOT_MICROSOFTS.contains(name);
-                assert!(known, "no {file} of the Windows SDK in {folders:?}");
+                if !known {
+                    stop(
+                        name,
+                        &format!("no {file} found in {folders:?}; is a Windows SDK installed?"),
+                    );
+                }
                 continue;
             };
             let copy = to.join(&file);
-            copied(&from, &copy, name).unwrap_or_else(|e| panic!("{}: {e}", from.display()));
+            copied(&from, &copy, name).unwrap_or_else(|e| {
+                stop(
+                    name,
+                    &format!("{} (SDK {}): {e}", from.display(), sdk(&from)),
+                )
+            });
             // By its path too: a copy that is gone (a build folder kept in part) stops the linker,
             // which would else take Microsoft's.
             println!("cargo:rustc-link-arg={}", copy.display());
         }
+    }
+
+    /// Ends the build with what someone with another Windows SDK needs to know and to report.
+    fn stop(name: &str, found: &str) -> ! {
+        panic!(
+            "\n\nMister Cleaner's build checks Microsoft's import library of {name}.dll before it \
+             links with a copy of it, and this one is not as the check expects:\n  {found}\n\
+             This is a check of ours, most likely not a mistake of yours: your Windows SDK may be another \
+             version than the ones we know. Please report this message in an issue. Why the check \
+             is there: docs/ARCHITECTURE.md, \"one spelling\".\n"
+        )
+    }
+
+    /// The version of the Windows SDK, from its folder: `Lib\<version>\um\x64\name.lib`.
+    fn sdk(library: &Path) -> String {
+        let folder = library.ancestors().nth(3).and_then(Path::file_name);
+        folder.map_or_else(|| "unknown".into(), |f| f.to_string_lossy().into_owned())
     }
 
     /// Where the linker finds Microsoft's import libraries: rustc asks the same crate.
@@ -146,8 +173,8 @@ mod one_spelling {
         let end = spelled(library, &format!("\x7f{name}_NULL_THUNK_DATA\0"));
         if functions == 0 || (names, begin, end) != (awaited, 3, 4) {
             return Err(format!(
-                "not built up as expected: {functions} functions, {dll} {names} times and not \
-                 {awaited}, the table's begin {begin} times and its end {end} times"
+                "with its {functions} functions, expected {dll} {awaited} times, the table's begin \
+                 3 times and its end 4 times; found them {names}, {begin} and {end} times"
             ));
         }
         Ok(())
