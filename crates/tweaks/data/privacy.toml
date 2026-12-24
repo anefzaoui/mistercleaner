@@ -2589,3 +2589,30 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "click-to-do"
+name = "Turn off Click to Do"
+does = "Windows no longer looks at what is on your screen to offer things to do with it."
+loses = "Windows key + click no longer offers actions for texts and pictures."
+page = "ai"
+group = "Recall and Click to Do"
+words = ["Copilot+", "screenshots"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 26100, proof = "to check: Microsoft's page names only Insider Preview builds" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disableclicktodo", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
+name = "DisableClickToDo"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
