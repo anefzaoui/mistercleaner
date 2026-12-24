@@ -410,8 +410,7 @@ fn plan(p: &Program, facts: &Facts) -> Plan {
                  uploaded stay on OneDrive.com.",
                 if old {
                     "Installing it again doesn't bring syncing back: Microsoft ended it for \
-                     personal accounts on this Windows on 1 March 2022. Your files are on \
-                     OneDrive.com."
+                     personal accounts on this Windows on 1 March 2022."
                 } else {
                     "Install it again from onedrive.com and sign in."
                 },
@@ -709,6 +708,8 @@ mod tests {
         let onedrive = back(7601, Which::OneDrive);
         assert!(onedrive.back.contains("1 March 2022") && onedrive.for_good);
         assert!(!onedrive.back.contains("sign in"));
+        // Files made since then are on this PC only: nobody is told that theirs are online.
+        assert!(!onedrive.back.contains("OneDrive.com"));
         for build in [7601, 9600] {
             let edge = back(build, Which::Edge);
             assert!(edge.back.contains("109") && edge.for_good, "{build}");
