@@ -65,7 +65,6 @@ const MAIN_JOBS: &[(&str, MainJob)] = &[
     ("bleachbit/microsoft_edge/cookies", MainJob::Edit),
     ("bleachbit/microsoft_edge/history", MainJob::Edit),
     ("bleachbit/internet_explorer/cache", MainJob::Files),
-    ("winapp2/Windows Logs", MainJob::Files),
     ("bleachbit/firefox/cache", MainJob::Files),
     ("bleachbit/firefox/url_history", MainJob::Edit),
     ("bleachbit/firefox/cookies", MainJob::Edit),

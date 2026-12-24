@@ -53,7 +53,6 @@ fn the_pages_items_while_databases_stay() {
         ("mcl/firefox/saved-form-information", Side),
         ("mcl/firefox/saved-passwords", Few),
         ("mcl/ie/temporary-internet-files", Few),
-        ("mcl/system/windows-log-files", Few),
     ];
     assert_eq!(found, want);
 }
