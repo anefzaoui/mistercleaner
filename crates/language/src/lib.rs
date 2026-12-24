@@ -276,8 +276,34 @@ pub fn rtl() -> bool {
     l.i18n.rtl(l.lang)
 }
 
+/// The app's tests and its debug builds made with them: panics when no key of `any` is in the
+/// English file. A text written in one place and looked up in another (`t(NAME)`) without its
+/// [`mark`] is in no language's file, and the tool can't see it: it would stay English unnoticed.
+#[cfg(all(feature = "tools", debug_assertions, not(test)))]
+fn has_a_row(any: &[(&str, &str)]) {
+    use std::collections::HashSet;
+    static ROWS: OnceLock<HashSet<(String, String)>> = OnceLock::new();
+    let rows = ROWS.get_or_init(|| {
+        let forms = craft_i18n::plural_forms("en");
+        let (rows, _) = craft_i18n::catalog::parse(ENGLISH, forms);
+        rows.into_iter().map(|r| (r.context, r.source)).collect()
+    });
+    let known = any
+        .iter()
+        .any(|(context, source)| rows.contains(&(context.to_string(), source.to_string())));
+    assert!(
+        known,
+        "not in languages/en.tsv: {any:?}; mark() it where it is written, then {}",
+        scan::HOW
+    );
+}
+
+#[cfg(not(all(feature = "tools", debug_assertions, not(test))))]
+fn has_a_row(_any: &[(&str, &str)]) {}
+
 /// `source` in the language in use.
 pub fn t(source: &'static str) -> &'static str {
+    has_a_row(&[("", source)]);
     let l = now();
     l.i18n.t(l.lang, source)
 }
@@ -285,6 +311,7 @@ pub fn t(source: &'static str) -> &'static str {
 /// `source` in the language in use, for the meaning `context` names ("options": a page of
 /// Options): its own row first, then the plain one.
 pub fn tc(context: &str, source: &'static str) -> &'static str {
+    has_a_row(&[(context, source), ("", source)]);
     let l = now();
     l.i18n.tc(l.lang, context, source)
 }
@@ -292,6 +319,8 @@ pub fn tc(context: &str, source: &'static str) -> &'static str {
 /// A count in words: `one` and `other` are the English forms, with `{n}` for the number, which is
 /// written as [`integer`] writes it. Other `{name}` places are left for [`fill`].
 pub fn tn(n: u64, one: &'static str, other: &'static str) -> String {
+    #[cfg(all(feature = "tools", debug_assertions, not(test)))]
+    has_a_row(&[("@plural", &format!("{one}|{other}"))]);
     let l = now();
     l.i18n.trn(l.lang, n, one, other)
 }

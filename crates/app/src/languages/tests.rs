@@ -104,3 +104,11 @@ fn a_languages_fonts_come_behind_the_interface_font() {
     assert_eq!(family("en")[0], "ui");
     assert!(!family("en").contains(&"tahoma.ttf".to_owned()));
 }
+
+/// A text looked up by its name needs its `mark`: without one no file has it, and a test says so.
+#[test]
+#[should_panic(expected = "not in languages/en.tsv")]
+fn a_text_nobody_marked_is_noticed() {
+    const NAME: &str = "A name without its mark";
+    mcl_language::t(NAME);
+}

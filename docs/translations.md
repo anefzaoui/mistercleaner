@@ -82,7 +82,7 @@ lists them.
 3. Move whole sentences. Never build one from pieces: the order differs from language to language.
 4. Leave alone: ids, file names, paths, registry keys, commands, log lines, and what a crash report holds.
 5. Say what a short word is in a comment above it: `// For translators: the window's colours`.
-6. Run the tool with `update`. It writes `en.tsv` and lists the new texts as waiting in every other file.
+6. A `t(NAME)` whose text has no `mark` is in no file: the app's tests stop at it. Run the tool with `update`. It writes `en.tsv` and lists the new texts as waiting in every other file.
 7. Give the texts room: no fixed width a longer one leaves. `MCL_LANGUAGE=en-xa` shows a made-up language whose
    texts are 40 % longer, in brackets: a missing bracket is a cut text, plain English one that didn't
    go through the files. Add the page to the test `options_and_the_bottom_bar_hold_longer_texts`, or
