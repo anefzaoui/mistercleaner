@@ -677,7 +677,7 @@ look, ask, wait) and tested with made-up lists of programs:
   so it may turn out that Edge's background part can't be asked at all.
 - Another look comes right before the request. Afterwards the lock file has to stay free for three
   seconds, as Edge can start a new background part at once; that one isn't asked again. Whether a
-  database goes is still decided by the last look at it (step 2 of its set, below).
+  database goes is still decided by the last look at it.
 
 It is off (`abilities::END_EDGE_BACKGROUND`), and Windows' side of `Pc` isn't written: what the Restart
 Manager says of that process is measured in a test machine first.
