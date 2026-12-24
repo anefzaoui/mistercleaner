@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use crate::instance::{FORWARD_TRIES, Inbox};
 
 /// The message's title.
-const TITLE: &str = "Mister Cleaner";
+pub const TITLE: &str = "Mister Cleaner";
 
 /// Between two looks at whether the message was closed.
 const TICK: Duration = Duration::from_millis(100);
@@ -115,7 +115,7 @@ fn panic_cause(message: &str) -> Cause {
 }
 
 /// The message: what happened, why, what to do, and where the log is (`log`, its file).
-fn words(cause: Cause, log: Option<&Path>) -> String {
+pub fn words(cause: Cause, log: Option<&Path>) -> String {
     let mut text = match cause {
         Cause::Graphics => {
             "Mister Cleaner can't open its window: this PC's graphics driver can't draw it.\n\n\
@@ -130,11 +130,11 @@ fn words(cause: Cause, log: Option<&Path>) -> String {
         Cause::Update => {
             "Mister Cleaner can't run as administrator on this PC yet: an update of Windows 7 is \
              missing.\n\n\
-             The update is KB3063858. The older KB2533623 does it too.\n\n\
+             Microsoft's name for it is KB2533623. A later one, KB3063858, should have it too.\n\n\
              What to do:\n\
              \u{2022} Look for updates in Windows Update (in the Control Panel) and install what it \
-             offers. If this message comes again, get KB3063858 for Windows 7 from Microsoft's \
-             website, microsoft.com, and install it. Then restart the PC.\n\
+             offers, then restart the PC. If this message comes again, look for one of the two on \
+             Microsoft's website, microsoft.com.\n\
              \u{2022} Until then, Mister Cleaner opens when it is started without administrator \
              rights, but can't do the jobs that need them. On a PC where every program has these \
              rights, it needs the update first."
@@ -429,7 +429,7 @@ mod tests {
         assert!(!words(Cause::Graphics, None).contains("log"));
         // The update's name, for a search, and who brings it.
         let update = words(Cause::Update, None);
-        assert!(update.contains("KB3063858") && update.contains("Windows Update"));
+        assert!(update.contains("KB2533623") && update.contains("Windows Update"));
     }
 
     /// Second starts while the message is open show no second one: the open one comes forward.

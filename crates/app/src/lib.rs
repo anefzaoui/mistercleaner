@@ -160,7 +160,13 @@ pub fn main() -> std::process::ExitCode {
     // Before anything else, whatever this start is.
     #[cfg(windows)]
     win32::first::step();
+    #[cfg(windows)]
+    let may_start = win32::first::may_start();
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(windows)]
+    if let Err(no) = may_start {
+        return refused(&no, role(&args));
+    }
     match role(&args) {
         Role::Measure => {
             #[cfg(windows)]
@@ -210,6 +216,19 @@ pub fn main() -> std::process::ExitCode {
             code
         }
     }
+}
+
+/// A start that doesn't go on (win32/first.rs): the app says why in a plain message, a helper only
+/// fails. Nothing was opened or written yet, so there is no log to name either.
+#[cfg(windows)]
+fn refused(no: &nowindow::NoWindow, role: Role) -> std::process::ExitCode {
+    eprintln!("Error: {}", no.why);
+    if role == Role::App
+        && let Some(message) = show_message(nowindow::TITLE, &nowindow::words(no.cause, None))
+    {
+        message.wait();
+    }
+    std::process::ExitCode::FAILURE
 }
 
 /// Debug builds only: `MCL_ZOOM=1.5` (or 2...) draws the whole window that much larger, as a

@@ -214,13 +214,28 @@ fn an_opengl_that_isn_t_there_is_an_error() {
 /// Only a copy with administrator rights, or one that can't tell, waits for the update.
 #[test]
 fn a_copy_with_rights_needs_the_setting() {
-    use Search::{AsBefore, LeftOut, Windows};
-    let opens = |search| [Some(false), Some(true), None].map(|e| may_open(search, e).is_ok());
-    assert_eq!(opens(Windows), [true; 3]);
-    assert_eq!(opens(LeftOut), [true; 3]);
-    assert_eq!(opens(AsBefore), [true, false, false]);
-    let no = may_open(AsBefore, Some(true)).unwrap_err();
-    assert_eq!(no.cause, Cause::Update);
+    use Search::{AsBefore, LeftOut, Refused, Windows};
+    let goes_on =
+        |search| [Some(false), Some(true), None].map(|e| allowed(Some(search), e).is_ok());
+    assert_eq!(goes_on(Windows), [true; 3]);
+    assert_eq!(goes_on(LeftOut), [true; 3]);
+    assert_eq!(goes_on(AsBefore), [true, false, false]);
+    assert_eq!(goes_on(Refused), [true, false, false]);
+    // Only a Windows that lacks the setting is said to lack the update.
+    let cause = |search| allowed(search, Some(true)).unwrap_err().cause;
+    assert_eq!(cause(Some(AsBefore)), Cause::Update);
+    assert_eq!(cause(Some(Refused)), Cause::Other);
+    assert!(allowed(None, Some(false)).is_err(), "no first step");
+}
+
+/// A Windows that has the setting and doesn't take it.
+#[test]
+fn a_refused_setting_is_told_from_a_missing_one() {
+    unsafe extern "system" fn refuses() -> isize {
+        0
+    }
+    assert_eq!(system_dlls_only(|_| Some(refuses)), Search::Refused);
+    assert_eq!(system_dlls_only(|_| None), Search::AsBefore);
 }
 
 /// What code that knows only a name gets, on a Windows without the setting too.

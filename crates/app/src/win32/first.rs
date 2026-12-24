@@ -1,5 +1,7 @@
 //! The first step of every start ([`step`]), whatever the program is started as: where it looks for
-//! the libraries it needs. All of them are Windows' own, so they come from Windows' folder.
+//! the libraries it asks for. The ones meant here are Windows' own, so they come from Windows' folder.
+//! The few in tests/start.rs' list are loaded by Windows before this, and so is whatever they pass
+//! the program's imports on to: that test follows both.
 //!
 //! - One asked for by its name alone comes from there ([`system_dlls_only`]).
 //! - One the linker leaves for its first use (build.rs, `LATE`) is loaded by its full path
@@ -32,6 +34,8 @@ pub enum Search {
     Windows,
     /// This Windows can't be told so (Windows 7 without its update KB2533623).
     AsBefore,
+    /// This Windows has the setting and refused it.
+    Refused,
     /// Left out on purpose (`MCL_FIRST_STEP=off`, debug and `dev` builds).
     LeftOut,
 }
@@ -47,12 +51,17 @@ const OPENGL_NAME: &str = "GLUTIN_WGL_OPENGL_DLL";
 
 const OPENGL_FILE: &str = "opengl32.dll";
 
-/// Windows' own libraries that the crates used here ask for by name (glutin's OpenGL apart, see
-/// [`opengl`]). Loaded ahead, each is the one they get.
-const BY_NAME: [&str; 2] = ["dbghelp.dll", "uxtheme.dll"];
+/// Windows' own libraries that the crates used here, or Windows for them, ask for by name (glutin's
+/// OpenGL apart, see [`opengl`]): advapi32 passes the random numbers on to cryptbase, and a message
+/// box asks for dwmapi and uxtheme. Loaded ahead, each is the one they get.
+const BY_NAME: [&str; 4] = ["cryptbase.dll", "dbghelp.dll", "dwmapi.dll", "uxtheme.dll"];
 
 /// The very first line of the program, before it reads its command line or has a second thread.
+/// [`may_start`] says whether the run goes on.
 pub fn step() -> Search {
+    if without_the_update() {
+        return step_with(|_| None);
+    }
     step_with(super::own::kernel32)
 }
 
@@ -61,20 +70,50 @@ type LookUp = fn(&CStr) -> Option<unsafe extern "system" fn() -> isize>;
 
 fn step_with(look_up: LookUp) -> Search {
     *SEARCH.get_or_init(|| {
-        if left_out() {
+        if switched("off") {
             return Search::LeftOut;
         }
         // SAFETY: on Windows, `remove_var` is safe with other threads too.
         unsafe { std::env::remove_var(OPENGL_NAME) };
-        if system_dlls_only(look_up) {
-            Search::Windows
-        } else {
+        let search = system_dlls_only(look_up);
+        if search != Search::Windows {
             not_in_the_working_folder();
             for name in BY_NAME {
                 windows_own(name);
             }
-            Search::AsBefore
         }
+        search
+    })
+}
+
+/// Whether this run may go on, asked right after [`step`], before anything else is done: with
+/// administrator rights, or when Windows doesn't say, only on a Windows that took the setting.
+pub fn may_start() -> Result<(), NoWindow> {
+    let elevated = if without_the_update() {
+        Some(true)
+    } else {
+        super::is_elevated()
+    };
+    allowed(SEARCH.get().copied(), elevated)
+}
+
+fn allowed(search: Option<Search>, elevated: Option<bool>) -> Result<(), NoWindow> {
+    let (cause, why) = match search {
+        Some(Search::Windows | Search::LeftOut) => return Ok(()),
+        Some(_) if elevated == Some(false) => return Ok(()),
+        Some(Search::AsBefore) => (
+            Cause::Update,
+            "started as administrator on a Windows without KB2533623",
+        ),
+        Some(Search::Refused) => (
+            Cause::Other,
+            "started as administrator, and Windows refused where to look for libraries",
+        ),
+        None => (Cause::Other, "the first step wasn't taken"),
+    };
+    Err(NoWindow {
+        cause,
+        why: why.into(),
     })
 }
 
@@ -86,25 +125,35 @@ fn not_in_the_working_folder() {
     unsafe { SetDllDirectoryW(nothing.as_ptr()) };
 }
 
-/// `MCL_FIRST_STEP=off` (debug and `dev` builds): a copy to compare with, when a driver or another
-/// program's part in ours goes wrong.
-fn left_out() -> bool {
+/// `MCL_FIRST_STEP` (debug and `dev` builds): `off` is a copy to compare with, when a driver or
+/// another program's part in ours goes wrong; `update` is for [`without_the_update`].
+fn switched(to: &str) -> bool {
     cfg!(any(debug_assertions, feature = "dev"))
-        && std::env::var_os("MCL_FIRST_STEP").is_some_and(|v| v == "off")
+        && std::env::var_os("MCL_FIRST_STEP").is_some_and(|v| v == to)
 }
 
-/// A library asked for by its name from now on comes from Windows' folder alone. False when this
-/// Windows doesn't have the setting (Windows 7 without its update KB2533623) or refuses it.
+/// A test copy that starts as an administrator's does on a Windows 7 without the update.
+fn without_the_update() -> bool {
+    switched("update")
+}
+
+/// A library asked for by its name from now on comes from Windows' folder alone, when this Windows
+/// has the setting (Windows 7 needs its update KB2533623) and takes it.
 /// It is looked up, never imported: the program has to start without it.
-fn system_dlls_only(look_up: LookUp) -> bool {
+fn system_dlls_only(look_up: LookUp) -> Search {
     type SetDirectories = unsafe extern "system" fn(u32) -> i32;
     let Some(f) = look_up(c"SetDefaultDllDirectories") else {
-        return false;
+        return Search::AsBefore;
     };
     // SAFETY: SetDefaultDllDirectories' signature: flags in, a BOOL out.
-    unsafe {
+    let taken = unsafe {
         let set = std::mem::transmute::<unsafe extern "system" fn() -> isize, SetDirectories>(f);
         set(LOAD_LIBRARY_SEARCH_SYSTEM32) != 0
+    };
+    if taken {
+        Search::Windows
+    } else {
+        Search::Refused
     }
 }
 
@@ -171,25 +220,11 @@ pub fn test_opengl() -> Option<PathBuf> {
 
 /// The app's part, before its window is made. An error: there is to be no window.
 pub fn before_the_window() -> Result<(), NoWindow> {
-    let search = step();
-    tracing::info!("the first step: {search:?}");
-    may_open(search, super::is_elevated())?;
+    tracing::info!("the first step: {:?}", SEARCH.get());
     opengl(test_opengl().as_deref()).map_err(|why| NoWindow {
         cause: Cause::Graphics,
         why: format!("OpenGL's library can't be loaded: {why}"),
     })
-}
-
-/// Whether a copy with these rights may open its window: one with administrator rights only on a
-/// Windows that has the setting ([`Search::Windows`]).
-fn may_open(search: Search, elevated: Option<bool>) -> Result<(), NoWindow> {
-    if search == Search::AsBefore && elevated != Some(false) {
-        return Err(NoWindow {
-            cause: Cause::Update,
-            why: "started as administrator on a Windows without KB2533623".into(),
-        });
-    }
-    Ok(())
 }
 
 /// Which OpenGL library the window that was just made draws with, for the log.
@@ -260,8 +295,10 @@ unsafe extern "system" fn late(what: u32, info: *const Late) -> *mut c_void {
         Some(Ok(module)) => module,
         // By name it can only come from Windows' folder too.
         _ if SEARCH.get() == Some(&Search::Windows) => std::ptr::null_mut(),
-        // The program can't go on without it.
-        _ => std::process::abort(),
+        // The program can't go on without it: the panic says so (in a crash
+        // report too, once the app makes them) and ends it: nothing unwinds into the helper.
+        Some(Err(e)) => panic!("Windows' own library {name} can't be loaded: {e}"),
+        None => panic!("{name} can't be loaded: Windows' folder isn't known"),
     }
 }
 
