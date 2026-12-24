@@ -105,11 +105,11 @@ New-Item -ItemType Directory -Force $to | Out-Null
         self.assertIn("isn't empty", said)
 
     def test_a_build_without_its_symbols_gives_no_zip(self):
-        self.build('Remove-Item "$to\\mistercleaner.pdb"')
+        self.build('[IO.File]::Delete("$to\\mistercleaner.pdb")')
         code, said = self.run_it()
         self.assertNotEqual(code, 0)
         self.assertNotIn("PACKED", said)
-        self.assertIn("mistercleaner.pdb", said)
+        self.assertIn("the x64 build left no mistercleaner.pdb", said)
 
     def test_no_zip_lies_there_when_the_sums_fail(self):
         self.write("tools/release/pack.py", """
