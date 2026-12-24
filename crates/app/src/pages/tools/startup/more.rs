@@ -2,12 +2,12 @@
 //! own that only reads. Windows' own entries are hidden behind a tick, and the line above the list
 //! says how many. Each list is read when its tab opens, when the window is used again, and with F5.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use egui::{Id, Key, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
 use mcl_startup::own::may_be_own;
-use mcl_startup::{Listed, Row};
+use mcl_startup::{Listed, Row, order};
 
 use super::sentence;
 use crate::appicons::Known;
@@ -168,9 +168,24 @@ struct Shown {
     refused: bool,
     reading: Option<Reading<Told, Looked>>,
     stands: Option<Stands>,
+    /// What was known, and where readings were left behind and how often, when this reading began.
+    before: Before,
+    /// The places of `items` in the order in which this reading looks at their files, and how many
+    /// it has looked at.
+    order: Vec<usize>,
+    heard: usize,
+    /// The entries at which readings were left behind, and how often in a row.
+    stuck: HashMap<String, u32>,
     /// The last frame the list was in front, and whether the window had the focus in it.
     seen: Option<u64>,
     focused: bool,
+}
+
+/// What decides the order in which a reading looks at the entries' files.
+#[derive(Clone, Default)]
+struct Before {
+    known: HashSet<String>,
+    stuck: HashMap<String, u32>,
 }
 
 pub struct Lists([Shown; 3]);
@@ -228,6 +243,10 @@ impl Shown {
             refused: false,
             reading: None,
             stands: None,
+            before: Before::default(),
+            order: Vec::new(),
+            heard: 0,
+            stuck: HashMap::new(),
             seen: None,
             focused: false,
         }
@@ -251,10 +270,11 @@ impl Shown {
         }
         let ctx = ctx.clone();
         let which = self.which;
+        let before = self.begin();
         self.reading = Reading::start(
             &THREADS,
             Instant::now(),
-            move |tell| read(which, tell),
+            move |tell| read(which, &before, tell),
             move || ctx.request_repaint(),
         );
         self.stands = Some(if self.reading.is_some() {
@@ -262,6 +282,25 @@ impl Shown {
         } else {
             Stands::Late
         });
+    }
+
+    /// A new reading begins: what it goes by.
+    fn begin(&mut self) -> Before {
+        let known = self.items.iter().filter(|i| i.looked.is_some());
+        self.before = Before {
+            known: known.map(|i| i.row.id.clone()).collect(),
+            stuck: self.stuck.clone(),
+        };
+        (self.order, self.heard) = (Vec::new(), 0);
+        self.before.clone()
+    }
+
+    /// The reading was left behind: the entry it was at doesn't come first in the next one.
+    fn left_behind(&mut self) {
+        let at = self.order.get(self.heard).and_then(|i| self.items.get(*i));
+        if let Some(item) = at {
+            *self.stuck.entry(item.row.id.clone()).or_default() += 1;
+        }
     }
 
     fn hear(&mut self, ui: &Ui) {
@@ -276,6 +315,9 @@ impl Shown {
             self.table.changed();
         }
         self.stands = Some(stands);
+        if stands == Stands::Late {
+            self.left_behind();
+        }
         if stands == Stands::Reading {
             // The limit passes without news to wake the window.
             ui.ctx()
@@ -291,9 +333,12 @@ impl Shown {
             // What was listed before stays, as after any reading that failed.
             News::Rows(Err(_)) => self.refused = true,
             News::Detail(i, looked) => {
-                if let Some(item) = self.items.get_mut(i)
-                    && item.looked.as_ref() != Some(&looked)
-                {
+                self.heard += 1;
+                let Some(item) = self.items.get_mut(i) else {
+                    return;
+                };
+                self.stuck.remove(&item.row.id);
+                if item.looked.as_ref() != Some(&looked) {
                     item.looked = Some(looked);
                     self.table.changed();
                 }
@@ -304,6 +349,7 @@ impl Shown {
     /// Takes in a list: what is known of an entry that hasn't changed stays with it until its
     /// files are looked at again.
     fn rows(&mut self, listed: Listed) {
+        self.order = order(&listed.rows, &self.before.known, &self.before.stuck);
         let mut known: HashMap<String, Item> = self
             .items
             .drain(..)
@@ -555,7 +601,7 @@ impl Shown {
 }
 
 /// The reading itself, on its own thread.
-fn read(which: List, tell: &dyn Fn(News<Told, Looked>) -> bool) {
+fn read(which: List, before: &Before, tell: &dyn Fn(News<Told, Looked>) -> bool) {
     #[cfg(windows)]
     {
         use crate::tools::startup::more;
@@ -576,8 +622,8 @@ fn read(which: List, tell: &dyn Fn(News<Told, Looked>) -> bool) {
         if !tell(News::Rows(listed)) {
             return;
         }
-        for (i, row) in rows.iter().enumerate() {
-            let looked = more::look(row, &crate::win32::programs::ThisPc);
+        for i in order(&rows, &before.known, &before.stuck) {
+            let looked = more::look(&rows[i], &crate::win32::programs::ThisPc);
             if !tell(News::Detail(i, looked)) {
                 return;
             }
@@ -586,7 +632,7 @@ fn read(which: List, tell: &dyn Fn(News<Told, Looked>) -> bool) {
     // Only Windows has these lists.
     #[cfg(not(windows))]
     {
-        let _ = which;
+        let _ = (which, before);
         tell(News::Rows(Ok(Listed::default())));
     }
 }

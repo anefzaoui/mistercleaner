@@ -177,6 +177,7 @@ fn row(id: &str, file: &str, rule: mcl_startup::Rule) -> Row {
         running: None,
         notes: Vec::new(),
         runs: vec![mcl_startup::Runs::Command(file.into())],
+        given: Some(Vec::new()),
         icon: None,
         package: None,
         publisher: None,
@@ -254,6 +255,35 @@ fn a_new_reading_keeps_what_hasnt_changed() {
     list.items.clear();
     list.stands = Some(Stands::Done);
     assert!(list.message().starts_with("Windows didn't give this list"));
+}
+
+/// A reading that was left behind: the next one starts with what it didn't come to.
+#[test]
+fn the_next_reading_goes_on_where_one_was_left_behind() {
+    let rule = mcl_startup::Rule::Service;
+    let rows = || ["a", "b", "c", "d"].map(|n| row(n, n, rule)).to_vec();
+    let mut list = Shown::new(List::Services);
+    let order_of = |before: &Before| order(&rows(), &before.known, &before.stuck);
+    assert_eq!(order_of(&list.begin()), [0, 1, 2, 3]);
+    list.news(listed(rows()));
+    list.news(News::Detail(0, looked(false)));
+    list.left_behind();
+    assert_eq!(order_of(&list.begin()), [2, 3, 1, 0], "b was in the way");
+    // The page counts along in the reading's own order.
+    list.news(listed(rows()));
+    for i in [2, 3] {
+        list.news(News::Detail(i, looked(false)));
+    }
+    list.left_behind();
+    assert_eq!(order_of(&list.begin()), [0, 2, 3, 1], "b again");
+    list.news(listed(rows()));
+    for i in [0, 2, 3, 1] {
+        list.news(News::Detail(i, looked(false)));
+    }
+    assert_eq!(order_of(&list.begin()), [0, 1, 2, 3], "all of it was read");
+    // Left behind before there was a list: nobody's fault.
+    list.left_behind();
+    assert!(list.stuck.is_empty());
 }
 
 #[test]
