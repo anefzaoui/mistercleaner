@@ -226,19 +226,54 @@ fn each(all: &IUpdateCollection, out: &mut Vec<Update>) -> Result<usize> {
     }
 }
 
+/// A search as Windows Update is asked for it.
+struct Question {
+    criteria: &'static str,
+    /// Goes online; else only what is known on this PC answers.
+    online: bool,
+    /// Updates that another one replaces come too. Windows Update leaves them out by itself.
+    replaced: bool,
+}
+
+/// The searches behind each list, in their order.
+fn questions(what: What) -> &'static [Question] {
+    match what {
+        // The hidden ones from what the first search brought: nothing goes online again. A question
+        // of its own, whole: a hidden update stays hidden when a newer one replaces it.
+        What::Offered => &[
+            Question {
+                criteria: "IsInstalled=0 and IsHidden=0",
+                online: true,
+                replaced: false,
+            },
+            Question {
+                criteria: "IsInstalled=0 and IsHidden=1",
+                online: false,
+                replaced: true,
+            },
+        ],
+        What::Installed => &[Question {
+            criteria: "IsInstalled=1",
+            online: false,
+            replaced: true,
+        }],
+    }
+}
+
 /// Asks Windows Update; None: stopped.
 fn ask(
     searcher: &IUpdateSearcher,
-    criteria: &str,
-    online: bool,
+    question: &Question,
     stop: &dyn Fn() -> bool,
     out: &mut Answer,
 ) -> Result<Option<()>> {
     // SAFETY: calls on live objects with values that outlive them; the callback is an object of
     // ours that any thread may call.
     unsafe {
-        searcher.SetOnline(VARIANT_BOOL::from(online))?;
-        let job = searcher.BeginSearch(&BSTR::from(criteria), &told(), &VARIANT::default())?;
+        searcher.SetOnline(VARIANT_BOOL::from(question.online))?;
+        searcher.SetIncludePotentiallySupersededUpdates(VARIANT_BOOL::from(question.replaced))?;
+        let job =
+            searcher.BeginSearch(&BSTR::from(question.criteria), &told(), &VARIANT::default())?;
         let waited = wait(
             || job.IsCompleted().map(|b| b.as_bool()),
             || job.RequestAbort(),
@@ -275,33 +310,10 @@ pub fn search(what: What, stop: &dyn Fn() -> bool) -> std::result::Result<Answer
         // SAFETY: a call on a live object.
         let searcher = unsafe { session.CreateUpdateSearcher() }?;
         let mut out = Answer::default();
-        let whole = match what {
-            What::Offered => {
-                let all = ask(
-                    &searcher,
-                    "IsInstalled=0 and IsHidden=0",
-                    true,
-                    stop,
-                    &mut out,
-                )?;
-                // The hidden ones from what the first search brought: nothing goes online again. A
-                // question of its own: together, a hidden update would keep back an older one it
-                // replaces.
-                match all {
-                    None => None,
-                    Some(()) => ask(
-                        &searcher,
-                        "IsInstalled=0 and IsHidden=1",
-                        false,
-                        stop,
-                        &mut out,
-                    )?,
-                }
+        for question in questions(what) {
+            if ask(&searcher, question, stop, &mut out)?.is_none() {
+                return Ok(None);
             }
-            What::Installed => ask(&searcher, "IsInstalled=1", false, stop, &mut out)?,
-        };
-        if whole.is_none() {
-            return Ok(None);
         }
         out.service = service();
         out.restart_waits = restart_waits();

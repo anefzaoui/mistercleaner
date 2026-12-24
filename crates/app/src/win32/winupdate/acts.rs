@@ -157,6 +157,8 @@ fn find(session: &IUpdateSession, shown: &Update) -> Result<Option<IUpdate>> {
     unsafe {
         let searcher = session.CreateUpdateSearcher()?;
         searcher.SetOnline(VARIANT_BOOL::from(false))?;
+        // One that was shown is found, also when another replaces it.
+        searcher.SetIncludePotentiallySupersededUpdates(VARIANT_BOOL::from(true))?;
         let found = searcher.Search(&BSTR::from(criteria))?.Updates()?;
         if found.Count()? != 1 {
             return Ok(None);
