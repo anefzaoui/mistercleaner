@@ -342,7 +342,7 @@ impl State {
         match which {
             "fixed" => fixer.refused = vec!["Example Sketch".into()],
             "fix-running" => fixer.holds_at = Some(1),
-            "fix-no-file" => fixer.no_file = true,
+            "fix-no-file" => fixer.no_file = Some(crate::registry::fix::NoFile::Folder),
             "fix-stays-out" => fixer.in_the_way = true,
             "fix-off" => {
                 fixer.off = Some("Start Mister Cleaner without administrator rights to fix these.");

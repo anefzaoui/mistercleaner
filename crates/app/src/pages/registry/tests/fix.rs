@@ -1,10 +1,13 @@
 //! Fixing, on the page, over the stand-in: each step from the question to the undo, by the mouse
 //! and the keys.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use super::super::fix as fix_page;
 use super::*;
 use crate::registry::fix::demo::{FILE, StandIn};
-use crate::registry::fix::{Became, Failed, Why};
+use crate::registry::fix::{Became, Failed, NoFile, StaysOut, Why};
 
 /// Of the made-up PC's issues, the account's own; the others are everyone's.
 const OWN: usize = 6;
@@ -186,7 +189,7 @@ fn enter_alone_fixes_nothing() {
 
 #[test]
 fn without_the_backup_file_nothing_is_fixed_until_the_person_says_so() {
-    let mut page = page(|f| f.no_file = true);
+    let mut page = page(|f| f.no_file = Some(NoFile::Folder));
     let n = page.st.scan.issues.len();
     page.press("Fix selected Issues...");
     page.press("Continue");
@@ -202,7 +205,7 @@ fn without_the_backup_file_nothing_is_fixed_until_the_person_says_so() {
 /// The tick for the file taken away: none is asked for.
 #[test]
 fn no_file_is_written_when_none_is_wanted() {
-    let mut page = page(|f| f.no_file = true);
+    let mut page = page(|f| f.no_file = Some(NoFile::Folder));
     page.press("Fix selected Issues...");
     page.press("Save a backup file first");
     page.press("Continue");
@@ -283,13 +286,13 @@ fn a_stop_leaves_the_rest_as_it_was() {
 #[test]
 fn a_fix_that_cant_start_says_so() {
     for failed in [Failed::Busy, Failed::Inside] {
-        let mut page = page(|f| f.fails = Some(failed));
+        let mut page = page(|f| f.fails.set(Some(failed)));
         let n = page.st.scan.issues.len();
         page.press("Fix selected Issues...");
         page.press("Continue");
         page.press("Fix all 6 issues");
         page.settle();
-        assert!(page.has(failed.text()), "{:?}", page.texts());
+        assert!(page.has(failed.text(false)), "{:?}", page.texts());
         assert_eq!(page.st.scan.issues.len(), n);
         assert!(!page.st.fixing.busy());
     }
@@ -488,4 +491,115 @@ fn each_made_up_state_of_past_fixes_can_be_shown() {
         page.settle();
         assert!(page.has(want), "{which}: {:?}", page.texts());
     }
+}
+
+/// A name the file can't hold isn't the folder's fault.
+#[test]
+fn why_there_is_no_file_is_said() {
+    for why in [NoFile::Name, NoFile::Folder] {
+        let mut page = page(|f| f.no_file = Some(why));
+        page.press("Fix selected Issues...");
+        page.press("Continue");
+        page.press("Fix all 6 issues");
+        page.settle();
+        assert!(page.has(why.text()), "{:?}", page.texts());
+    }
+}
+
+/// One issue is fixed, then the next order can't start: "Nothing was changed" would be wrong.
+#[test]
+fn a_fix_that_cant_go_on_doesnt_deny_what_was_done() {
+    for failed in [Failed::Busy, Failed::Inside] {
+        assert_ne!(failed.text(true), failed.text(false));
+        assert!(!failed.text(true).contains("Nothing was"));
+    }
+    let fails = Rc::new(Cell::new(None));
+    let shared = fails.clone();
+    let mut page = page(move |f| f.fails = shared);
+    page.press("Fix selected Issues...");
+    page.press("Continue");
+    page.press("Fix this issue");
+    page.settle();
+    fails.set(Some(Failed::Inside));
+    page.press("Fix this issue");
+    page.settle();
+    assert!(page.has(Failed::Inside.text(true)), "{:?}", page.texts());
+    assert!(page.st.fixing.can_undo());
+}
+
+/// "Undo goes on with it": so the line still has its Undo, and it does.
+#[test]
+fn an_undo_that_came_back_in_part_can_be_ordered_again() {
+    let mut page = page(|f| f.undo_in_part());
+    page.press("Fix selected Issues...");
+    page.press("Continue");
+    page.press("Fix all 6 issues");
+    page.settle();
+    page.press("Undo");
+    page.settle();
+    let all = page.texts().join(" ");
+    assert!(all.contains(StaysOut::Partly.text()), "{all}");
+    page.press("Close");
+    assert!(page.has("5 entries put back, 1 stays out."));
+    page.press("Undo");
+    page.settle();
+    assert!(page.has("1 entry put back."), "{:?}", page.texts());
+    assert!(!page.st.fixing.can_undo());
+}
+
+/// What belongs to administrators is left out before the question, with its reason in the list.
+#[test]
+fn what_couldnt_be_put_back_isnt_asked_about() {
+    let mut page = page(|f| f.no_way_back = vec!["Example Sketch".into()]);
+    page.press("Fix selected Issues...");
+    assert!(page.has("Fix 5 registry issues?"), "{:?}", page.texts());
+    assert!(page.has("Left out: 1 issue that can't be fixed now."));
+    let issues = &page.st.scan.issues;
+    let id = (0..issues.len()).find(|i| issues[*i].finding.data == "Example Sketch");
+    assert!(
+        page.st
+            .note(id.unwrap())
+            .unwrap()
+            .contains(Why::NoWayBack.text())
+    );
+}
+
+/// While fixing isn't there for people, each step that would change this PC asks by itself: not
+/// only the button.
+#[test]
+fn every_step_asks_whether_fixing_is_there() {
+    if crate::abilities::FIX_REGISTRY {
+        return;
+    }
+    // From the start.
+    let mut own = page(|f| f.real.set(true));
+    let n = own.st.scan.issues.len();
+    assert!(own.has("Fixing isn't available yet."));
+    let chosen = own.st.scan.chosen();
+    own.st.fixing.start(chosen, None);
+    assert!(!own.st.fixing.busy());
+
+    // The boxes are open already.
+    let real = Rc::new(Cell::new(false));
+    let shared = real.clone();
+    let mut page = page(move |f| f.real = shared);
+    page.press("Fix selected Issues...");
+    page.press("Continue");
+    real.set(true);
+    page.press("Fix all 6 issues");
+    page.settle();
+    assert_eq!(page.st.scan.issues.len(), n);
+    assert!(!page.st.fixing.can_undo());
+
+    // Fixed already, on a made-up PC.
+    real.set(false);
+    page.press("Fix selected Issues...");
+    page.press("Continue");
+    page.press("Fix all 6 issues");
+    page.settle();
+    assert_eq!(page.st.scan.issues.len(), n - 6);
+    real.set(true);
+    page.st.fixing.undo();
+    assert!(!page.st.fixing.busy());
+    assert!(page.st.fixing.can_undo());
 }

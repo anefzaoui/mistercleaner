@@ -13,7 +13,7 @@ use super::super::dialog::{self, Dialog, LINE, Plain, Pressed, UNDER};
 use crate::cleaning::clean::DELETING_FOR_GOOD;
 use crate::list;
 use crate::registry::fix::{
-    Became, Ended, Fixed, Fixer, News, Order, PutBack, in_the_file, name, short,
+    Became, Ended, Fixed, Fixer, News, NoFile, Order, PutBack, in_the_file, name, short,
 };
 use crate::registry::{problem, whose, why};
 use crate::text::{self, Style, UI};
@@ -79,8 +79,8 @@ enum Step {
     Ask,
     /// "Issue 1 of 9".
     Each,
-    /// The backup file couldn't be written; these were to be fixed.
-    NoFile(Vec<usize>),
+    /// There is no backup file; these were to be fixed.
+    NoFile(Vec<usize>, NoFile),
 }
 
 /// What is told above the list.
@@ -111,6 +111,9 @@ const _: () = assert!(
     "nothing fixes a person's registry yet"
 );
 
+/// What a person reads while [`crate::abilities::FIX_REGISTRY`] is off.
+const OFF: &str = "Fixing isn't available yet.";
+
 impl Fix {
     #[cfg(any(test, debug_assertions, feature = "dev"))]
     pub fn new(fixer: Box<dyn Fixer>) -> Fix {
@@ -126,11 +129,20 @@ impl Fix {
         self.fixer.as_ref()?.pc()
     }
 
+    /// Whether this copy may change anything: a made-up PC always, this one when the act is there
+    /// for people. Asked by each step that orders a change, not only for the button.
+    fn allowed(&self) -> bool {
+        crate::abilities::FIX_REGISTRY || self.pc().is_some()
+    }
+
     /// Why the ticked issues can't be fixed; none: they can.
     pub fn off(&self, chosen: &[Finding]) -> Option<&'static str> {
         let Some(fixer) = &self.fixer else {
-            return Some("Fixing isn't available yet.");
+            return Some(OFF);
         };
+        if !self.allowed() {
+            return Some(OFF);
+        }
         if let Some(why) = fixer.off() {
             return Some(why);
         }
@@ -230,6 +242,10 @@ impl Fix {
         if !self.can_undo() {
             return;
         }
+        if !self.allowed() {
+            self.said.get_or_insert_default().line = OFF.into();
+            return;
+        }
         if let Some(said) = &self.said {
             let runs = said.runs.clone();
             self.order(Doing::Undo, |f, n| f.undo(n, runs));
@@ -238,6 +254,11 @@ impl Fix {
 
     /// Fixes these issues of the walk, after the backup file when one is wanted.
     fn fix(&mut self, which: Vec<usize>, without_file: bool) {
+        if !self.allowed() {
+            self.end();
+            self.said.get_or_insert_default().line = OFF.into();
+            return;
+        }
         let Some(walk) = &mut self.walk else { return };
         if without_file {
             walk.save = false;
@@ -285,7 +306,7 @@ impl Fix {
             (Doing::BackUp(which), News::BackedUp(file)) => {
                 let walk = self.walk.as_mut()?;
                 match file {
-                    Some(file) => {
+                    Ok(file) => {
                         walk.file = file;
                         walk.saved = true;
                         match walk.closed {
@@ -293,8 +314,8 @@ impl Fix {
                             false => self.fix(which, false),
                         }
                     }
-                    None if walk.closed => self.end(),
-                    None => walk.step = Step::NoFile(which),
+                    Err(_) if walk.closed => self.end(),
+                    Err(why) => walk.step = Step::NoFile(which, why),
                 }
                 None
             }
@@ -308,7 +329,8 @@ impl Fix {
                 if self.walk.is_some() {
                     self.end();
                 }
-                self.said.get_or_insert_default().line = failed.text().into();
+                let said = self.said.get_or_insert_default();
+                said.line = failed.text(!said.runs.is_empty()).into();
                 None
             }
             _ => {
@@ -362,7 +384,9 @@ impl Fix {
 
     fn put_back(&mut self, put_back: &PutBack) {
         self.past.ask_past();
-        let file = self.said.take().and_then(|s| s.file);
+        let Said { file, runs, .. } = self.said.take().unwrap_or_default();
+        // The line keeps its Undo while that can still do something; what is back stays back.
+        let again = put_back.out.iter().any(|(_, why)| why.again_may_do());
         let back = plural(put_back.back as u64, "entry", "entries");
         let out = plural(put_back.out.len() as u64, "stays", "stay");
         let mut line = format!("{back} put back");
@@ -380,6 +404,7 @@ impl Fix {
         }
         self.said = Some(Said {
             line,
+            runs: if again { runs } else { Vec::new() },
             file,
             out: words,
             ..Said::default()
@@ -439,9 +464,9 @@ impl Fix {
                 }
                 Pick::Close => self.end(),
             },
-            Step::NoFile(which) => {
+            Step::NoFile(which, why) => {
                 let words = [
-                    "The backup file couldn't be written whole in your Documents folder, so nothing was fixed.".to_owned(),
+                    why.text().to_owned(),
                     "Undo works without that file: Mister Cleaner keeps its own copy of what it removes.".to_owned(),
                 ];
                 let dialog = Dialog {
