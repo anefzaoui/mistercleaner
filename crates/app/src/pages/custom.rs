@@ -1137,6 +1137,9 @@ pub(super) fn button(ui: &mut Ui, r: Rect, label: &str) -> bool {
     resp.clicked()
 }
 
+// Run Cleaner is drawn off, and starts nothing.
+const _: () = assert!(!crate::abilities::CLEAN, "Run Cleaner starts nothing yet");
+
 /// A button that can't be pressed yet: grey, with dark text.
 pub(super) fn button_off(ui: &Ui, r: Rect, label: &str) {
     let t = theme::get();
