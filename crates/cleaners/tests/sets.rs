@@ -511,9 +511,13 @@ fn an_ese_database_stays_with_its_logs() {
         (&["x.edb=ese"], &["x.edb"], &["stay x.edb: Ese"]),
         // Without its checkpoint: the numbered log says whose the other one is.
         (
-            &["V01.log", "V0100012.log", "app.log"],
-            &["V01.log", "V0100012.log", "app.log"],
-            &["one app.log", "stay V01.log: Ese", "stay V0100012.log: Ese"],
+            &["V01.log", "V0100012.log", "setup.log"],
+            &["V01.log", "V0100012.log", "setup.log"],
+            &[
+                "one setup.log",
+                "stay V01.log: Ese",
+                "stay V0100012.log: Ese",
+            ],
         ),
         // Pieces chkdsk found, and a log beside them.
         (
