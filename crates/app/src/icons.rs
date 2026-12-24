@@ -42,6 +42,7 @@ pub mod sidebar {
     pub static DEBLOAT: Icon = icon!("sidebar" / "debloat", true);
     pub static SYSINFO: Icon = icon!("sidebar" / "sysinfo", true);
     pub static OPTIONS: Icon = icon!("sidebar" / "options", true);
+    pub static DEFRAG: Icon = icon!("sidebar" / "defrag", true);
 }
 
 /// Custom Clean's and Registry's group icons (style B-1: flat colour), 16 x 16 at 100 %: generic
@@ -90,6 +91,7 @@ pub fn section(s: Section) -> &'static Icon {
         Section::Debloat => &sidebar::DEBLOAT,
         Section::SysInfo => &sidebar::SYSINFO,
         Section::Options => &sidebar::OPTIONS,
+        Section::Defrag => &sidebar::DEFRAG,
     }
 }
 
@@ -284,6 +286,7 @@ mod tests {
     fn all() -> Vec<&'static Icon> {
         let mut v: Vec<&'static Icon> = Section::ALL.into_iter().map(section).collect();
         v.extend([
+            &sidebar::DEFRAG,
             &groups::BROWSER,
             &groups::EXPLORER,
             &groups::SYSTEM,
