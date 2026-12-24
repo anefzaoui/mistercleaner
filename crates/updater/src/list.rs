@@ -306,32 +306,6 @@ pub fn updates_itself(id: &str) -> bool {
     })
 }
 
-/// `version` as text that sorts by its numbers: 1.10 after 1.9.
-pub fn sort_text(version: &str) -> String {
-    /// As long as a 64-bit number; a longer run of digits sorts as text.
-    const WIDTH: usize = 20;
-    let mut out = String::new();
-    let mut digits = String::new();
-    let flush = |digits: &mut String, out: &mut String| {
-        if !digits.is_empty() {
-            let short = digits.trim_start_matches('0');
-            out.extend(std::iter::repeat_n('0', WIDTH.saturating_sub(short.len())));
-            out.push_str(short);
-            digits.clear();
-        }
-    };
-    for c in version.chars() {
-        if c.is_ascii_digit() {
-            digits.push(c);
-        } else {
-            flush(&mut digits, &mut out);
-            out.extend(c.to_lowercase());
-        }
-    }
-    flush(&mut digits, &mut out);
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,22 +442,5 @@ mod tests {
         for no in [NoList::Source(n), NoList::Failed(n)] {
             assert!(no.words()[1].ends_with("0x8A15000F"), "{no:?}");
         }
-    }
-
-    #[test]
-    fn versions_sort_by_their_numbers() {
-        let sorted = [
-            "1.2",
-            "1.9.1",
-            "1.10",
-            "1.10.0-beta",
-            "02.0",
-            "10",
-            "2024.1",
-        ];
-        assert!(sorted.is_sorted_by_key(|v| sort_text(v)), "{sorted:?}");
-        // A run longer than any number neither stops nor breaks it.
-        assert_eq!(sort_text(&"9".repeat(30)), "9".repeat(30));
-        assert_eq!(sort_text(""), "");
     }
 }
