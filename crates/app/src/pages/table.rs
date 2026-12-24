@@ -35,6 +35,10 @@ pub trait Rows {
     fn icon(&self, _id: usize) -> Option<&Known> {
         None
     }
+    /// A bar before the text of column `col`: how full it is, 0 to 1, and its colour.
+    fn bar(&self, _id: usize, _col: usize) -> Option<(f32, Color32)> {
+        None
+    }
     /// Drawn in the quieter ink: an item that is off.
     fn dim(&self, _id: usize) -> bool {
         false
@@ -124,6 +128,10 @@ const TITLE_X: f32 = 12.0;
 const TEXT_X: f32 = 8.0;
 const TITLE_ROOM: f32 = 30.0;
 const TEXT_ROOM: f32 = 20.0;
+
+/// A cell's bar ([`Rows::bar`]), and the room it takes with the gap after it.
+const SHARE: egui::Vec2 = vec2(56.0, 8.0);
+const SHARE_ROOM: f32 = SHARE.x + 8.0;
 
 /// How far an arrow of the bar, or a key, moves the columns; a notch of the wheel moves three.
 const STEP: f32 = 20.0;
@@ -393,6 +401,16 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
                     }
                     left += LIST_ICON + ICON_TEXT_GAP;
                 }
+                if let Some((full, ink)) = rows.bar(row.id, n) {
+                    let y = row.rect.top() + ((t.row_h - SHARE.y) / 2.0).floor();
+                    let mut r = Rect::from_min_size(pos2(left, y), SHARE);
+                    px_rect(ui, r, c.map.free);
+                    // Some is never drawn as nothing.
+                    let some = if full > 0.0 { 1.0 } else { 0.0 };
+                    r.set_width((SHARE.x * full.clamp(0.0, 1.0)).round().max(some));
+                    px_rect(ui, r, ink);
+                    left += SHARE_ROOM;
+                }
                 let whole = rows.cell(row.id, n);
                 let (shown, short) = fit(ui, &whole, x1 - left - 5.0);
                 if shown.is_empty() {
@@ -467,7 +485,10 @@ fn natural(ui: &Ui, t: &Table, ids: &[usize], levels: &[u8], rows: &dyn Rows) ->
             .iter()
             .enumerate()
             .filter(|(i, _)| levels.get(*i) != Some(&0))
-            .map(|(_, id)| measure_to(ui, &rows.cell(*id, n), col.max))
+            .map(|(_, id)| {
+                let bar = rows.bar(*id, n).map_or(0.0, |_| SHARE_ROOM);
+                bar + measure_to(ui, &rows.cell(*id, n), col.max)
+            })
             .fold(0.0, f32::max);
         let text = text + icon + TEXT_ROOM + text_x(n) - TEXT_X;
         title.max(text).ceil()
