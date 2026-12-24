@@ -54,7 +54,8 @@ debug or `dev` build with `MCL_APP_REMOVAL=1` inside a virtual machine, until it
 there what goes with an app (`closed` in `crates/app/src/own_changes/door.rs`).
 
 - Tick apps, then **Remove...**. Several ticked at once (Space, the menu, a group) takes only apps
-  Windows says came from the Microsoft Store; any other is ticked by itself. There is no box for all.
+  Windows says came from the Microsoft Store and that are still there; any other is ticked by itself.
+  There is no box for all.
 - An app that has to stay has no box, and its row says why: what Windows or other apps need, Linux
   systems and the Android one, apps other packages add to, and whatever couldn't be read. A name
   nobody has looked up yet stays when its publisher is the one of Windows' own parts. Microsoft Edge too: its package
@@ -65,6 +66,9 @@ there what goes with an app (`closed` in `crates/app/src/own_changes/door.rs`).
   person may lose with it, and whether it can come back. An app has its own box there, not ticked,
   when it may hold work that is nowhere else (a game's progress too), when nobody has looked up what
   it holds, when files may no longer open without it (codecs), or when no way back is known: without that box the app stays.
+- An app Microsoft took out of the Store (Paint 3D, 3D Viewer, Maps and others: `LEFT_THE_STORE` in
+  `crates/debloat/src/apps.rs`, with Microsoft's pages) has no known way back, unless Windows says it
+  keeps its files.
 - What apps hold is a table (`WORK` in `crates/debloat/src/apps.rs`): only in the app, in an account
   the app needs, in files that stay, or settings only. Where sources differ, it counts as only in the
   app. Of an app that isn't in it the question says that it isn't known.
