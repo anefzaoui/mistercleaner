@@ -651,7 +651,7 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut State) {
         t.panel_dim,
         t.content_bg,
     );
-    st.fixing.past.ask(ui, Vec::new);
+    st.fixing.past.ask(ui);
     if let Some(then) = st.fixing.show(ui) {
         st.then(then, ui.ctx());
     }

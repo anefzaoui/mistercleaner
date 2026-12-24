@@ -336,13 +336,17 @@ impl Pc for FakePc {
         Ok(raw.into_iter().map(Value::from).collect())
     }
     fn keys(&self, hive: Hive, key: &str) -> Result<Vec<String>, String> {
+        if self.refused.iter().any(|(h, k)| *h == hive && k == key) {
+            return Err("access denied".into());
+        }
         let under = format!("{}\\", key.to_lowercase());
         let mut out: Vec<String> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         let values = self.values.iter().map(|(h, k, _)| (h, k));
         for (h, k) in values.chain(self.unopened.iter().map(|(h, k)| (h, k))) {
             if *h == hive && k.to_lowercase().starts_with(&under) {
                 let name = k[under.len()..].split('\\').next().unwrap().to_string();
-                if !out.contains(&name) {
+                if seen.insert(name.clone()) {
                     out.push(name);
                 }
             }

@@ -77,7 +77,8 @@ reads this PC's facts, Check for updates in the bottom bar asks GitHub for the l
 after a crash the next start offers a report. The theme and the last section are kept between runs.
 The change engine is built but not wired into the window yet. Nothing cleans, fixes or changes the system: Run Cleaner is off until
 the change engine is behind it. **Scan for Issues** in Registry lists entries that lead nowhere, and
-fixes none yet. The Tools pages show placeholders ([ROADMAP.md](ROADMAP.md)).
+fixes none yet. The Tools pages other than Uninstall and Startup show placeholders
+([ROADMAP.md](ROADMAP.md)).
 
 ## Features
 

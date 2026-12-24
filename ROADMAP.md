@@ -145,8 +145,8 @@ changelog says.
     - ✅ In Custom Clean, an item's own icon sits between its check box and its name; group headings keep theirs in the left column (a deliberate difference from the reference, in docs/spec)
     - ✅ The icon loader's thread and Custom Clean's search and Analyze threads fail quietly on a drive with no media, never with Windows' "No Disk" box ([#101](https://github.com/anefzaoui/mistercleaner/issues/101))
     - ✅ Windows' own icons come out also when several are asked for at once at the start: the first request, which makes the shell's lists, goes alone ([#154](https://github.com/anefzaoui/mistercleaner/issues/154))
-    - ✅ Startup's list: each program's own icon
-    - 📋 Uninstall, System Info's lists and the rest
+    - ✅ Startup's and Uninstall's lists: each program's own icon
+    - 📋 System Info's lists and the rest
 
 ## Later
 
@@ -188,6 +188,7 @@ Phase E, the classic cleaner's features done properly:
     - ✅ A damaged journal loses nothing without a word: what a power cut leaves at its end is told from damage and saved, each line has a number and a checksum, and it opens on demand from its good lines, with everything still held shown; files held on Windows 7 are known again after an upgrade
     - ✅ A file goes as the preview saw it, or stays: opened alone, compared whole and moved by that one handle; one that a program has open (also when it is only an extra stream of it), that changed in any way, is read-only or is kept in the cloud is left, with why; a folder that holds Documents, Startup or another of the person's own is refused, wherever it really is
     - ✅ A shared box that asks before something is done, worked with the keys and named for screen readers; the earlier cleans open it first ([#19](https://github.com/anefzaoui/mistercleaner/issues/19), [#22](https://github.com/anefzaoui/mistercleaner/issues/22))
+    - ✅ While that box is open, the page behind it, its lists and the menu on the left are off to screen readers too, and a press by name that comes anyway, also just as the box closes, does nothing; what is ticked is held, and "Look again" looks at what the question is about ([#221](https://github.com/anefzaoui/mistercleaner/issues/221))
     - ✅ Run Cleaner's button and page, over made-up files and only in development builds: a look first, a question with the number of files, what is lost and what stays (also for a program that runs without a window), how far it is, a stop (of an undo and of a deletion too), and the result item by item ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
     - ✅ The page of the earlier cleans, over made-up ones and only in development builds: what each took and whether it can be undone, Undo, their files, and "Delete for good now", which asks every time with the number of files and stays off until a deletion has been through its own power cuts; registry entries are counted beside the files ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
     - ✅ Damage of the journal is told at every start until the person has seen it; a held file that a virus scanner took away blocks no earlier one; and a scanner in the engine's folder makes it "in use", to be tried again, not "unsafe"; the journal is read line by line, so a start needs less memory; and a name that Windows reads as another (`a.tmp.` beside `a.tmp`) never sends its twin away
@@ -218,13 +219,16 @@ Phase E, the classic cleaner's features done properly:
     - ✅ A fix, its undo and its backup file on the real registry, in a key of the test's own
     - 📋 The same at the real places in a test machine, then the app's own way to the change engine
   - 📋 Fixing what is everyone's on the PC, with one question for administrator rights
-- 📋 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
+- 🔄 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
+  - ✅ The list, which only reads: the programs from Windows' uninstall keys with their icon, publisher, install date, size and version, the total, and a search box
+  - 📋 Windows' own parts whose name is a text inside a program file, such as Remote Desktop Connection
 - 🔄 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
   - ✅ The Windows tab as a list that only reads: the Run keys and the Startup folders, on or off by Windows' own record, each program's icon, publisher and command, in the table the next program lists share
     - ✅ The entries read exactly as Windows has them, by its own rule for letter case, for the switch to come; the right folder on Windows 7 ([#223](https://github.com/anefzaoui/mistercleaner/issues/223))
   - 📋 The Scheduled Tasks, Context Menu and Windows Services tabs
   - 🔄 Switching an entry on or off, through the change engine with an exact undo
     - 🔄 The account's own entries, on Windows 8 and later: built, and off in every release until it has passed in the test machines
+      - ✅ A test machine is known by its firmware, so one with Windows 7 is known too; anything else, or no answer, keeps it closed
       - 📋 A switch the engine couldn't settle at the next start (a power cut, and Windows couldn't put the registry on the disk) is told as open, with its undo, before this is switched on
     - 📋 The whole computer's entries, with an administrator's rights
     - 📋 Scheduled tasks, once they are listed
