@@ -13,7 +13,7 @@ use super::super::cancel::{
 };
 use super::super::{
     GIVEN_UP, Helper, LOOK, PAUSE, Point, SETTLED, SETTLED_STEP, SLOW_READ, asked_error,
-    listed_before, listed_in_time, points_of,
+    listed_before, listed_in_time, newest_age, points_of, wmi_time,
 };
 
 const TEXT: &str = "Mister Cleaner: Test";
@@ -754,6 +754,41 @@ fn a_list_with_an_unreadable_point_is_an_error() {
         let got = points_of(&[good(), row(number, Some("Windows Update"))]);
         assert!(matches!(got, Err(WmiError::Failed(_))), "{said}: {got:?}");
     }
+}
+
+/// When a point was made, as WMI writes it: local time and its distance from UTC in minutes.
+#[test]
+fn the_newest_points_age_is_read_from_the_list() {
+    use mcl_sysinfo::os::{Wmi, WmiRow};
+    use std::time::{Duration, SystemTime};
+    let at = |s| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+    for (text, want) in [
+        ("20261224033012.000000-000", Some(1_798_083_012)),
+        ("20261224043012.000000+060", Some(1_798_083_012)),
+        ("20261223223012.500000-300", Some(1_798_083_012)),
+        ("20240229000000.000000-000", Some(1_709_164_800)),
+        ("20261324033012.000000-000", None),
+        ("20261224033012", None),
+        ("2026122403****.******+***", None),
+        ("", None),
+    ] {
+        assert_eq!(wmi_time(text), want.map(at), "{text}");
+    }
+    let row = |text: &str| {
+        let mut row = WmiRow::new();
+        row.insert("CreationTime".to_owned(), Wmi::Text(text.to_owned()));
+        row
+    };
+    let rows = [
+        row("20261224033012.000000-000"),
+        row("20240229000000.000000-000"),
+        row("odd"),
+    ];
+    let now = at(1_798_083_012 + 90);
+    assert_eq!(newest_age(&rows, now), Some(Duration::from_secs(90)));
+    assert_eq!(newest_age(&rows[2..], now), None);
+    // A clock that was set back.
+    assert_eq!(newest_age(&rows, at(1_798_083_011)), None);
 }
 
 /// "In use" says that Windows wasn't asked, so no answer of Windows' own is told so.
