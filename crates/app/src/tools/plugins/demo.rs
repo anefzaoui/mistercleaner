@@ -1,6 +1,6 @@
 //! Made-up browsers for tests and pictures (`MCL_TOOLS_DEMO`, debug and `dev` builds): what
 //! somebody's browsers hold is nobody else's business. `1`, or another state of the page: `none`,
-//! `empty`, `reading`, `late`, `failed`, `unread`, `many`, `explorer`.
+//! `empty`, `reading`, `late`, `failed`, `unread`, `closed`, `twice`, `many`, `explorer`.
 //!
 //! A copy that looks at a test profile (`MCL_TEST_PROFILE`) reads the browsers in it, as it would
 //! read a person's.
@@ -28,7 +28,8 @@ fn browser(name: &str, family: Family, profiles: usize) -> Browser {
         name: name.into(),
         heading: name.into(),
         family,
-        folder: PathBuf::new(),
+        folder: PathBuf::from(format!(r"C:\Users\someone\{name}")),
+        packaged: name.ends_with("(Store app)"),
         profiles,
         extensions: Vec::new(),
         unread: Vec::new(),
@@ -86,7 +87,7 @@ pub fn nothing() -> Tab {
 pub fn tabs(which: &str) -> Vec<Tab> {
     use By::{Person, Policy, Program};
     use Kind::{App, Archiver, MediaPlayer, Office, SystemTool};
-    if matches!(which, "none" | "reading" | "failed") {
+    if matches!(which, "none" | "reading" | "failed" | "closed") {
         return Vec::new();
     }
     let firefox: [Made; 4] = [
@@ -189,10 +190,15 @@ pub fn tabs(which: &str) -> Vec<Tab> {
             let mut b = browser("Firefox", Family::Firefox, 2);
             b.unread = vec![Unread {
                 profile: "work".into(),
-                file: "extensions.json",
+                file: "extensions.json".into(),
                 why: Why::NotUnderstood,
             }];
             out[0] = tab(b, &firefox[..3]);
+        }
+        "twice" => {
+            let name = "Firefox (Store app)";
+            out.insert(1, tab(browser(name, Family::Firefox, 1), &firefox[..1]));
+            out[1].program = None;
         }
         "many" => {
             for name in ["Brave", "Opera", "Vivaldi", "LibreWolf", "Waterfox"] {
@@ -231,4 +237,11 @@ pub fn tabs(which: &str) -> Vec<Tab> {
         _ => {}
     }
     out
+}
+
+/// The places that couldn't be looked at in state `which`.
+pub fn unread(which: &str) -> Vec<String> {
+    let closed = which == "closed";
+    let said: Option<String> = closed.then(|| "%LocalAppData% couldn't be read".into());
+    said.into_iter().collect()
 }
