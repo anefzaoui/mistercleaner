@@ -78,8 +78,6 @@ impl World {
         let tmp = tempfile::tempdir().unwrap();
         let fake = FakeSystem::new();
         fake.put_dir(tmp.path());
-        // As on every Windows.
-        fake.link_key(&hkcu(r"Software\Classes"), &classes());
         World {
             tmp,
             fake,
@@ -178,7 +176,7 @@ impl World {
     }
 }
 
-/// The key that `HKCU\Software\Classes` leads to.
+/// The key that `HKCU\Software\Classes` leads to, in the simulated Windows too.
 fn classes() -> RegKey {
     RegKey::new(RegRoot::Users, &format!("{SID}_Classes"))
 }
