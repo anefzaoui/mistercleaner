@@ -604,3 +604,31 @@ on = 1
 off = "not there"
 also-off = [0]
 view32 = true
+
+[[tweak]]
+id = "no-remote-help"
+name = "Turn off Remote Assistance"
+does = "Nobody can be invited to see or control this PC through Windows' old Remote Assistance."
+loses = "You can't ask for help with Remote Assistance. Quick Assist and other programs still work."
+page = "security"
+group = "Remote access"
+words = ["msra", "remote help", "support scam"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-remoteassistance#solicitedremoteassistance" },
+    { from = 15063, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-remoteassistance#solicitedremoteassistance", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+name = "fAllowToGetHelp"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
