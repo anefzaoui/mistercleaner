@@ -239,7 +239,7 @@ fn the_command_line_changes_no_setting() {
 #[test]
 fn an_unknown_theme_or_section_is_left_in_the_file() {
     let dir = tempfile::tempdir().unwrap();
-    let json = r#"{ "version": 1, "theme": "contrast", "last_section": "defrag" }"#;
+    let json = r#"{ "version": 1, "theme": "contrast", "last_section": "newer" }"#;
     std::fs::write(file(dir.path()), json).unwrap();
     let mut w = Window::open(dir.path(), NOTHING);
     assert_eq!(w.app.state.theme, Choice::System);
@@ -440,7 +440,7 @@ fn a_start_on_the_saved_section_asks_no_drive() {
         let store = Store::open_timed(dir.path(), NEVER);
         let mut w = Window::with(store, NOTHING, false, Some(reader));
         w.frame(vec![]);
-        if id.starts_with("sysinfo") || id.starts_with("debloat") {
+        if ["sysinfo", "debloat", "defrag"].iter().any(|s| id.starts_with(s)) {
             assert_eq!(w.app.section_id(), "health", "{id}");
         } else {
             assert!(w.app.section_id().starts_with(id.as_str()), "{id}");
