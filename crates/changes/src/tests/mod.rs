@@ -31,6 +31,7 @@ mod power;
 mod progress;
 mod registry;
 mod room;
+mod set_start;
 mod side;
 mod take;
 

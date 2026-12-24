@@ -116,7 +116,7 @@ mod system;
 mod tests;
 
 pub use engine::{
-    Action, Ask, BatchReport, CHUNK, Config, Engine, EngineError, HOLDING, Left, MOST_FILES,
+    Action, Ask, BatchReport, CHUNK, Config, Engine, EngineError, HOLDING, Halt, Left, MOST_FILES,
     Outcome, Preview, PreviewItem, PurgeReport, Recovery, Refusal, Side, UndoError, UndoOptions,
     UndoReport,
 };
