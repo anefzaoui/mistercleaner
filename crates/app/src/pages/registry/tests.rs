@@ -273,7 +273,7 @@ fn the_notes_beside_fix_are_there_for_everyone() {
         let notes = nodes.iter().filter(|(_, n)| n.role() == Role::Label);
         let notes = notes.filter(|(_, n)| n.live() == Some(Live::Polite));
         notes
-            .filter_map(|(_, n)| n.label().map(str::to_owned))
+            .filter_map(|(_, n)| n.value().map(str::to_owned))
             .collect()
     };
     assert!(page.says(WHY));
