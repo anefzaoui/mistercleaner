@@ -16,6 +16,7 @@ changelog says.
   - ✅ Header, sidebar, bottom bar, Custom Clean, Registry, the logo
   - ✅ The pages fill a larger window: Custom Clean's and Registry's lists, panels and scroll bars stretch, their buttons keep their distance from the bottom ([#110](https://github.com/anefzaoui/mistercleaner/issues/110))
     - ✅ Checked at a maximized window's size, every page but System Info's in light and dark; System Info's pages by a test of their distances from the edges ([#110](https://github.com/anefzaoui/mistercleaner/issues/110))
+    - 🔄 On a small screen the window opens inside it, clear of the taskbar, and is drawn smaller where a page wouldn't fit (checked by tests; not yet seen on a small screen) ([#335](https://github.com/anefzaoui/mistercleaner/issues/335))
   - ✅ System Info, with this PC's facts
   - ✅ The 32-bit program says what Windows is, not what it is itself: in the header, System Info, the log and crash reports ([#244](https://github.com/anefzaoui/mistercleaner/issues/244))
   - ✅ The bottom bar shows the running version beside Check for updates ([#113](https://github.com/anefzaoui/mistercleaner/issues/113))
