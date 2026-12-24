@@ -241,8 +241,11 @@ fn every_first_use_finds_its_function() {
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert!(functions > 20, "only {functions}");
     // This program is linked the same way, and so is every other test's.
-    let (_, wrong) = late::functions(&std::env::current_exe().unwrap());
+    let (functions, wrong) = late::functions(&std::env::current_exe().unwrap());
     assert!(wrong.is_empty(), "this test's: {wrong:#?}");
+    // Rust's own library uses two on Windows 7 and one on a newer Windows.
+    let least = if cfg!(target_vendor = "win7") { 2 } else { 1 };
+    assert!(functions >= least, "this test's: only {functions}");
 }
 
 /// Windows' own libraries pass some functions on to another library, which Windows then loads before

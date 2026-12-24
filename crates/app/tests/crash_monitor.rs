@@ -49,8 +49,11 @@ fn app() -> Started {
 /// This program asks two import libraries for one of Windows' (build.rs, `one_spelling`).
 #[test]
 fn this_tests_first_uses_find_their_functions() {
-    let (_, wrong) = late::functions(&std::env::current_exe().unwrap());
+    let (functions, wrong) = late::functions(&std::env::current_exe().unwrap());
     assert!(wrong.is_empty(), "{wrong:#?}");
+    // Rust's own library uses two on Windows 7 and one on a newer Windows.
+    let least = if cfg!(target_vendor = "win7") { 2 } else { 1 };
+    assert!(functions >= least, "only {functions}");
 }
 
 /// What the crashes folder of `data` has with the extension `ext`.
