@@ -17,7 +17,7 @@ fn frame(ctx: &Context, st: &mut State, size: (f32, f32), events: Vec<Event>) ->
     };
     let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(size.0, size.1 - 42.0));
     // As if the page had been drawn in the frame before: nothing makes it read again.
-    (st.seen, st.focused) = (Some(ctx.cumulative_frame_nr()), true);
+    st.seen = Some(ctx.cumulative_frame_nr());
     take_drawn();
     let mut out = ctx.run_ui(input, |ui| restore(ui, area, st));
     out.textures_delta.clear();
@@ -216,6 +216,19 @@ fn a_new_reading_keeps_the_selection() {
     st.take(Part::Points(Ok(points), Vec::new()));
     frame(&ctx, &mut st, SIZE, vec![]);
     assert_eq!(st.picked(), None);
+}
+
+/// Coming back to the window asks no drive again (a sleeping disk would wake up); F5 does.
+#[test]
+fn the_window_used_again_reads_nothing_and_f5_reads() {
+    let (ctx, mut st) = shown("none");
+    for focused in [false, true] {
+        frame(&ctx, &mut st, SIZE, vec![Event::WindowFocused(focused)]);
+        assert!(st.list().is_empty(), "read again");
+    }
+    // In a test a reading gives the made-up points.
+    frame(&ctx, &mut st, SIZE, vec![press(Key::F5)]);
+    assert_eq!(st.list().len(), 5);
 }
 
 /// A drive that goes leaves the others their rows, and so the selection.
