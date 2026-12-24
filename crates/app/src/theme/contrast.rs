@@ -2,7 +2,8 @@
 //! chose eight colours, and Mister Cleaner uses those in place of its own tables, whatever theme
 //! is picked in Options. Every pair drawn together is a pair Windows keeps readable (text on the
 //! window, highlighted text on the highlight, a link or disabled text on the window); a few faint
-//! fills are mixes that keep the text on them as readable as [`READABLE`] asks.
+//! fills are mixes that keep the text on them as readable as [`READABLE`] asks, or nearly as
+//! readable as it was in a theme weaker than that.
 
 use std::sync::Mutex;
 
@@ -27,13 +28,16 @@ pub struct Colours {
 
 /// The whole table made of `c`.
 pub fn theme(c: Colours) -> Theme {
-    // As much of the highlight in the window's colour as leaves the text and the links
-    // readable: at most a third, none when even a little is too much.
+    // As much of the highlight in the window's colour as leaves the text and the links readable: at
+    // most a third. A person's own theme may be weaker than that to begin with: there the text
+    // keeps four fifths of the contrast it has. Never none: what is selected has to show.
+    let mix = |n: u8| c.window.lerp_to_gamma(c.highlight, f32::from(n) / 18.0);
+    let keeps = |ink, on, least: f32| contrast(ink, on) >= least.min(0.8 * contrast(ink, c.window));
     let faint = (1..=6)
         .rev()
-        .map(|n| c.window.lerp_to_gamma(c.highlight, n as f32 / 18.0))
-        .find(|m| contrast(c.text, *m) >= READABLE && contrast(c.link, *m) >= 4.5)
-        .unwrap_or(c.window);
+        .map(mix)
+        .find(|m| keeps(c.text, *m, READABLE) && keeps(c.link, *m, 4.5))
+        .unwrap_or_else(|| mix(1));
     let [r, g, b, _] = c.highlight.to_array();
     Theme {
         dark: contrast(Color32::WHITE, c.window) > contrast(Color32::BLACK, c.window),
@@ -70,6 +74,7 @@ pub fn theme(c: Colours) -> Theme {
         button_hover_bg: faint,
         button_hover_border: c.highlight,
         button_off_bg: c.window,
+        button_off_text: c.off,
         left_bg: c.window,
         tab_off: c.window,
         tab_line: c.highlight,
@@ -210,6 +215,23 @@ mod tests {
         assert_eq!(table(b).content_bg, b.window);
     }
 
+    /// A person's own theme with little contrast: what is selected still shows, and its text loses
+    /// a fifth of its contrast at most.
+    #[test]
+    fn a_weak_theme_still_shows_what_is_selected() {
+        let grey = Color32::from_rgb(0x80, 0x80, 0x80);
+        let c = Colours {
+            window: grey,
+            text: Color32::BLACK,
+            link: Color32::BLACK,
+            ..KNOWN[1].1
+        };
+        assert!(contrast(c.text, c.window) < READABLE);
+        let t = theme(c);
+        assert_ne!(t.text_select, t.content_bg);
+        assert!(contrast(t.text, t.text_select) >= 0.8 * contrast(t.text, t.content_bg));
+    }
+
     /// What is selected, hovered or switched off looks unlike what isn't.
     #[test]
     fn states_can_be_told_apart() {
@@ -220,6 +242,8 @@ mod tests {
             assert_ne!(t.row_hover_border, t.content_bg, "{name}: a hovered row");
             assert_ne!(t.action_off_text, t.text, "{name}: a button that is off");
             assert_ne!(t.row_hover, t.content_bg, "{name}: a hovered row's fill");
+            let (on, off) = ((t.text, t.button_bg), (t.button_off_text, t.button_off_bg));
+            assert_ne!(off, on, "{name}: a plain button that is off");
         }
     }
 }

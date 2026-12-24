@@ -37,7 +37,7 @@ pub fn button(ui: &mut Ui, r: Rect, label: &str, primary: bool, enabled: bool) -
     resp.widget_info(|| WidgetInfo::labeled(egui::accesskit::Role::Button, enabled, label));
     let t = theme::get();
     let (bg, fg, border) = match (primary, enabled) {
-        (_, false) => (t.button_off_bg, t.text_dim, t.border),
+        (_, false) => (t.button_off_bg, t.button_off_text, t.border),
         (true, true) => (
             if resp.hovered() {
                 t.accent_hover

@@ -149,6 +149,8 @@ pub struct Theme {
     pub button_hover_bg: Color32,
     pub button_hover_border: Color32,
     pub button_off_bg: Color32,
+    /// A plain button's or a menu item's words while it is off.
+    pub button_off_text: Color32,
 
     // The left column of Custom Clean and Registry, and Tools' and Options' sub-lists.
     pub left_bg: Color32,
@@ -265,6 +267,7 @@ pub static LIGHT: Theme = Theme {
     button_hover_bg: rgb(0xE5F1FB),
     button_hover_border: rgb(0x0078D7),
     button_off_bg: rgb(0xEEEEEE),
+    button_off_text: rgb(0x808080),
     left_bg: rgb(0xF2F2F2),
     tab_off: rgb(0xE0E0E0),
     tab_line: rgb(0x5F83DE),
@@ -365,6 +368,7 @@ pub static DARK: Theme = Theme {
     button_hover_bg: rgb(0x1F3A57),
     button_hover_border: rgb(0x0078D7),
     button_off_bg: rgb(0x2A2A2A),
+    button_off_text: rgb(0x9E9E9E),
     left_bg: rgb(0x282828),
     tab_off: rgb(0x333333),
     tab_line: rgb(0x5F83DE),
@@ -622,7 +626,7 @@ mod tests {
         let marks = [
             ("hint", t.text_dim, t.content_bg),
             ("disabled button", t.action_off_text, t.action_off_bg),
-            ("disabled flat button", t.text_dim, t.button_off_bg),
+            ("disabled flat button", t.button_off_text, t.button_off_bg),
             ("check box border", t.box_border, t.left_bg),
             ("tick", t.tick, t.box_fill),
             ("scroll bar arrow", t.arrow, t.track),

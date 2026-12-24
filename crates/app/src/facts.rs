@@ -1928,7 +1928,7 @@ fn context_menu(
                 } else if on {
                     t.text
                 } else {
-                    t.text_dim
+                    t.button_off_text
                 };
                 p.text(
                     pos2(ir.min.x + 12.0, ir.center().y),
