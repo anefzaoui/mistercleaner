@@ -316,7 +316,7 @@ mod tests {
 
     /// A launch's own message is waited for until it is closed.
     #[test]
-    fn a_launchs_message_is_waited_for() {
+    fn the_message_of_a_launch_is_waited_for() {
         let (closed, forward) = (Cell::new(false), Cell::new(0));
         let gone = Cell::new(false);
         let at_close = || gone.set(true);
