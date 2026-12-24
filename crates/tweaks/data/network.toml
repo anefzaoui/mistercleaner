@@ -1,2 +1,35 @@
-# The tweaks of the area "network". How an entry is written: README.md beside this file.
+# The tweaks of the area "network". How an entry is written: README.md beside this file. What was left
+# out because it does nothing or harms: docs/tweaks-that-do-nothing.md.
+# It also holds two of other pages: sharing updates (updates) and SMB 1 (security).
 area = "network"
+
+# Windows without the policy decides by edition and kind of network, so its 1 to 3 aren't an "off".
+# 99 shares with no other PC either.
+[[tweak]]
+id = "network-update-sharing-off"
+name = "Don't share updates with other PCs"
+does = "Windows downloads updates and Store apps from Microsoft's servers, not from other PCs, and sends them none."
+loses = "Each PC at home downloads everything itself. Updates still arrive as before."
+page = "updates"
+group = "Sharing downloads"
+words = ["Delivery Optimization", "peer", "upload", "bandwidth"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:delivery-optimization"
+windows = [
+    { from = 10240, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-deliveryoptimization" },
+    { from = 10240, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-deliveryoptimization", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\DeliveryOptimization'
+name = "DODownloadMode"
+kind = "dword"
+on = 0
+off = "not there"
+also-on = [99]
+policy = true
