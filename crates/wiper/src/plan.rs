@@ -58,6 +58,8 @@ pub struct Part {
     pub drive: Drive,
     /// How often this one is written over ([`crate::drives::Kind::once`]).
     pub times: u32,
+    /// Why that is once, when more was asked for.
+    pub once: Option<&'static str>,
     /// The bytes that stay free, and aren't written over.
     pub reserve: u64,
     /// The bytes that are.
@@ -117,10 +119,12 @@ pub fn plan(what: What, times: Times, ticked: &[&Drive]) -> Result<Plan, NoPlan>
     }
     let mut plan = Plan::default();
     for drive in ticked {
+        let once = drive.kind.once().filter(|_| times != Times::One);
         match drive.free_space() {
             Ok(fill) => plan.parts.push(Part {
                 drive: (*drive).clone(),
-                times: if drive.kind.once() { 1 } else { times.count() },
+                times: if once.is_some() { 1 } else { times.count() },
+                once,
                 reserve: drive.reserve(),
                 fill,
             }),
@@ -134,11 +138,13 @@ pub fn plan(what: What, times: Times, ticked: &[&Drive]) -> Result<Plan, NoPlan>
 }
 
 /// What wiping free space can't do, in the words of the page and of its question.
-pub const LIMITS: [&str; 6] = [
+pub const LIMITS: [&str; 7] = [
     "SSDs, USB sticks and cards decide themselves where data goes and keep parts no program \
-     reaches: old data may stay there. They are written over once only, as more just wears them.",
-    "Restore points and earlier versions of files keep their copies. Windows may remove the \
-     oldest of them when a drive gets full, as it does during a wipe.",
+     reaches: old data may stay there. More times just wear them, so only a drive known to be a \
+     hard disk is written over more than once.",
+    "Restore points and earlier versions of files keep copies of what you deleted. The drive gets \
+     nearly full during a wipe, and Windows may then delete some or all of them.",
+    "The room that stays free for Windows isn't written over: old data may stay there.",
     "Cloud folders: what is online stays online, with its recycle bin and older versions.",
     "On a compressed drive, a second time may be written to other places than the first.",
     "The names of deleted files, very small files that are kept in the drive's file table, and \
