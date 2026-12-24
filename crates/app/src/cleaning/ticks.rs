@@ -50,11 +50,13 @@ impl Ticks {
         else {
             return false;
         };
-        if !row.built() {
+        let word = self.list.get(id);
+        // Asked only of what may be ticked: the answer is in the definitions.
+        if (word.is_none() && !by_default(row)) || !row.built() {
             return false;
         }
-        let Some(word) = self.list.get(id) else {
-            return by_default(row);
+        let Some(word) = word else {
+            return true;
         };
         match word.as_str().and_then(|word| word.strip_prefix(ON)) {
             _ if *unread => false,

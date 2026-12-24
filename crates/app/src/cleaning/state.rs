@@ -43,8 +43,8 @@ pub struct Custom {
     apps_on: Vec<bool>,
     /// What the person ticked otherwise than it starts, in this run and before.
     ticks: Ticks,
-    /// The Windows tab's boxes aren't set as saved yet.
-    saved_waits: bool,
+    /// The Windows tab's boxes aren't set yet ([`Custom::settle`]).
+    boxes_wait: bool,
     detecting: Option<Detecting>,
     /// The last search for the installed applications failed (the log says why); the tab or
     /// Analyze starts it again.
@@ -68,14 +68,13 @@ impl Custom {
             .as_ref()
             .map_or_else(super::account::current_is_own, |a| a.own);
         let windows = catalog::windows_rows(own);
-        let ticks = Ticks::default();
         Custom {
-            windows_on: ticks.starts(&windows, &|row| catalog::mark(row, defs())),
+            windows_on: vec![false; windows.len()],
             windows,
             apps: None,
             apps_on: Vec::new(),
-            ticks,
-            saved_waits: false,
+            ticks: Ticks::default(),
+            boxes_wait: true,
             detecting: None,
             apps_failed: false,
             run: Run::Idle,
@@ -90,12 +89,21 @@ impl Custom {
             .clone()
     }
 
-    /// Start with the ticks saved in an earlier run. The page sets the boxes when it is first shown
-    /// ([`Custom::tick`]): what a tick was given to is told from the definitions, and reading them
-    /// would hold up every start.
+    /// Start with the ticks saved in an earlier run.
     pub fn use_saved(&mut self, saved: mcl_settings::Object) {
         self.ticks = Ticks::saved(saved);
-        self.saved_waits = true;
+        self.boxes_wait = true;
+    }
+
+    /// Sets the Windows tab's boxes, once, when the page is first shown ([`Custom::tick`]) and not
+    /// before: what is built, and what a tick was given to, are told from the definitions, and
+    /// reading them would hold up every start.
+    fn settle(&mut self) {
+        if std::mem::take(&mut self.boxes_wait) {
+            let defs = self.defs;
+            let mark = |row: &Row| catalog::mark(row, defs());
+            self.windows_on = self.ticks.starts(&self.windows, &mark);
+        }
     }
 
     /// The ticks to save, once after each change of one.
@@ -115,6 +123,7 @@ impl Custom {
     /// Ticks or unticks rows `ids` of `tab`, for the next runs too (a heading has no tick, and what
     /// isn't built yet takes none: they are left alone).
     pub fn set(&mut self, tab: Tab, ids: &[usize], on: bool) {
+        self.settle();
         let defs = self.defs;
         let (rows, ticks) = match tab {
             Tab::Windows => (&self.windows[..], &mut self.windows_on),
@@ -203,11 +212,7 @@ impl Custom {
     /// Takes what the background work has finished. Returns whether some is still running (the
     /// window then draws again soon, for the progress).
     pub fn tick(&mut self, wake: &Wake) -> bool {
-        if std::mem::take(&mut self.saved_waits) {
-            let defs = self.defs;
-            let mark = |row: &Row| catalog::mark(row, defs());
-            self.windows_on = self.ticks.starts(&self.windows, &mark);
-        }
+        self.settle();
         let detected = self.detecting.as_ref().map(Detecting::poll);
         match detected {
             None | Some(Polled::Pending) => {}
@@ -469,6 +474,7 @@ mod tests {
     fn ticks_are_set_on_items_only() {
         let tmp = tempfile::tempdir().unwrap();
         let mut c = custom(tmp.path());
+        c.tick(&wake());
         let before = c.rows(Tab::Windows).1.to_vec();
         // Row 0 is a group: nothing to tick.
         c.set(Tab::Windows, &[0], !before[0]);
