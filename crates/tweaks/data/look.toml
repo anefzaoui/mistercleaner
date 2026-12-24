@@ -2341,3 +2341,339 @@ kind = "dword"
 on = 100
 off = "not there"
 also-off = [85]
+
+# Desktop: windows, mouse, keyboard.
+
+[[tweak]]
+id = "windows-no-shake"
+name = "Shaking a window does nothing"
+does = "Shaking a window by its title no longer minimizes all the others."
+loses = "You minimize them with the Windows key and Home instead."
+page = "desktop"
+group = "Window snapping"
+words = ["Aero Shake", "minimize"]
+level = "safe"
+after = "sign-out"
+admin = true
+settings = "ms-settings:multitasking"
+windows = [
+    { from = 7601, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-desktop#nowindowminimizingshortcuts" },
+    { from = 19041, to = 19045, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+    { from = 22000, proof = "to check: shaking seems to be off by default in Windows 11" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-desktop#nowindowminimizingshortcuts", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "NoWindowMinimizingShortcuts"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "windows-alt-tab"
+name = "Alt+Tab shows windows only"
+does = "Alt+Tab no longer lists the tabs of Edge as if they were windows."
+loses = "You reach a tab inside the browser."
+page = "desktop"
+group = "Window snapping"
+words = ["browser tabs", "switcher"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:multitasking"
+windows = [
+    { from = 19042, proof = "to check: undocumented; the policy for it is for tests only, says its page" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-multitasking#browseralttabblowout", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+decided-by = [
+    { key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer', name = "MultiTaskingAltTabFilter" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "MultiTaskingAltTabFilter"
+kind = "dword"
+on = 3
+off = "not there"
+also-off = [0, 1, 2]
+
+[[tweak]]
+id = "windows-no-snap-flyout"
+name = "No layouts on the maximize button"
+does = "Pointing at the maximize button no longer opens the window layouts."
+loses = "You open the layouts with the Windows key and Z."
+page = "desktop"
+group = "Window snapping"
+words = ["snap layouts", "flyout"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:multitasking"
+windows = [
+    { from = 22000, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "EnableSnapAssistFlyout"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "windows-no-snap-bar"
+name = "No layouts at the top of the screen"
+does = "Dragging a window to the top no longer shows the bar of layouts."
+loses = "You open the layouts with the Windows key and Z."
+page = "desktop"
+group = "Window snapping"
+words = ["snap bar", "drag"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:multitasking"
+windows = [
+    { from = 22621, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "EnableSnapBar"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "windows-no-snap-assist"
+name = "No suggestions beside a snapped window"
+does = "Snapping a window no longer offers the others for the free half."
+loses = "You place the second window yourself."
+page = "desktop"
+group = "Window snapping"
+words = ["snap assist"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:multitasking"
+windows = [
+    { from = 10240, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "SnapAssist"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "windows-no-snapping"
+name = "Windows do not snap"
+does = "A window dragged to an edge stays the size it is."
+loses = "Also the layouts and the Windows key with the arrows."
+page = "desktop"
+group = "Window snapping"
+words = ["arrange", "dock"]
+level = "careful"
+after = "sign-out"
+admin = false
+settings = "ms-settings:multitasking"
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Control Panel\Desktop'
+name = "WindowArrangementActive"
+kind = "text"
+on = "0"
+off = "1"
+also-off = ["not there"]
+
+[[tweak]]
+id = "mouse-no-acceleration"
+name = "Pointer moves exactly as the mouse"
+does = "The pointer goes as far as the mouse does, however fast you move it."
+loses = "It takes some days to get used to."
+page = "desktop"
+group = "Mouse"
+words = ["enhance pointer precision", "acceleration", "games"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:mousetouchpad"
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Control Panel\Mouse'
+name = "MouseSpeed"
+kind = "text"
+on = "0"
+off = "1"
+
+[[tweak.registry]]
+key = 'HKCU\Control Panel\Mouse'
+name = "MouseThreshold1"
+kind = "text"
+on = "0"
+off = "6"
+
+[[tweak.registry]]
+key = 'HKCU\Control Panel\Mouse'
+name = "MouseThreshold2"
+kind = "text"
+on = "0"
+off = "10"
+
+[[tweak]]
+id = "mouse-scroll-bars"
+name = "Scroll bars always show"
+does = "Scroll bars stay wide instead of shrinking to a line."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Mouse"
+words = ["scrollbar", "accessibility"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:easeofaccess-visualeffects"
+windows = [
+    { from = 17134, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Control Panel\Accessibility'
+name = "DynamicScrollbars"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "keyboard-no-f1-help"
+name = "F1 opens no help page"
+does = "Pressing F1 on the desktop or in a folder no longer opens a web page."
+loses = "You find Windows' help in the browser."
+page = "desktop"
+group = "Keyboard and touch"
+words = ["help", "Edge", "Bing"]
+level = "safe"
+after = "sign-out"
+admin = false
+windows = [
+    { from = 10240, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Classes\TypeLib\{8cec5860-07a1-11d9-b15e-000d56bfe6ee}\1.0\0\win32'
+name = ""
+kind = "text"
+on = ""
+off = "key not there"
+
+[[tweak.registry]]
+key = 'HKCU\Software\Classes\TypeLib\{8cec5860-07a1-11d9-b15e-000d56bfe6ee}\1.0\0\win64'
+name = ""
+kind = "text"
+on = ""
+off = "key not there"
+
+[[tweak]]
+id = "keyboard-no-caps-lock"
+name = "Caps Lock does nothing"
+does = "The Caps Lock key is off for everyone who uses this PC."
+loses = "You hold Shift for capital letters."
+page = "desktop"
+group = "Keyboard and touch"
+words = ["capital letters", "key"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/previous-versions/windows/hardware/hid/keyboard-and-mouse-class-drivers" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows/hardware/hid/keyboard-and-mouse-class-drivers", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layout'
+name = "Scancode Map"
+kind = "binary"
+on = "00 00 00 00 00 00 00 00 02 00 00 00 00 00 3A 00 00 00 00 00"
+off = "not there"
+
+[[tweak]]
+id = "keyboard-no-dynamic-lighting"
+name = "Windows leaves keyboard lights alone"
+does = "Windows no longer controls the lights of your keyboard, mouse and other devices."
+loses = "You set the lights in the maker's program."
+page = "desktop"
+group = "Keyboard and touch"
+words = ["RGB", "dynamic lighting"]
+level = "safe"
+after = "nothing"
+admin = false
+settings = "ms-settings:personalization-lighting"
+windows = [
+    { from = 22621, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Lighting'
+name = "AmbientLightingEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
