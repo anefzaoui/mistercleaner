@@ -122,6 +122,20 @@ fn a_stop_is_passed_on_once_and_the_wait_ends_with_the_job() {
     assert!(wait(|| Ok(true), || panic!("no abort"), &|| true).unwrap() == Waited::Done);
 }
 
+/// A job Windows didn't let go of still runs Windows Update's code: COM stays started then, or that
+/// code could be unloaded under it.
+#[test]
+fn com_stays_while_a_job_is_left_behind() {
+    COM_STAYS.set(false);
+    let never = || Ok(false);
+    let waited = wait_for(never, || Ok(()), &|| true, Duration::ZERO).unwrap();
+    assert!(waited == Waited::Left);
+    assert!(COM_STAYS.get());
+    COM_STAYS.set(false);
+    assert!(wait(|| Ok(true), || Ok(()), &|| false).unwrap() == Waited::Done);
+    assert!(!COM_STAYS.get());
+}
+
 /// In a test machine only: what this Windows says of its installed updates and its history, one
 /// line each, to compare with Settings. Nothing goes online. `MCL_VM_UPDATES=1`.
 #[test]
