@@ -146,6 +146,9 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # The time on the log's own lines ("… lines were dropped").
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+# SQLite itself, compiled in (crates/browserdata): the browsers' databases. Without its cache of
+# prepared statements, which needs a crate of its own.
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 # Custom Clean's definitions (crates/cleaners): BleachBit's CleanerML files are XML, and some of
 # their actions filter names with regular expressions.
 roxmltree = "0.21.3"
