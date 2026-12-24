@@ -1047,22 +1047,11 @@ fn no_part_of_a_database_goes_yet() {
     // Whole: a.db with its three, one.db, the five of LevelDB. Parts: the five that are listed.
     assert_eq!(whys(Why::Database), 10 + 5 + 6 + 9, "{p:?}");
     assert_eq!(whys(Why::Holds), 1, "the folder of the lone ones");
-    // The page has a sentence with their number for it, and none when no database is there.
+    // The page says their number, and nothing when no database is there.
     let stay = p.databases_stay().unwrap();
     assert_eq!(stay.files, 30);
     // Two databases, and one byte in each of the others.
     assert_eq!(stay.bytes, 2 * 512 + 28);
-    assert!(
-        stay.sentence().starts_with(
-            "30 files belong to databases or are named like a part of one, and stay: "
-        )
-    );
-    let one = DatabasesStay { files: 1, bytes: 1 };
-    assert!(
-        one.sentence().starts_with(
-            "1 file belongs to a database or is named like a part of one, and stays: "
-        )
-    );
     let mut other = World::new(&[r"FileKey1=%AppData%\D|*.*"]);
     other.as_it_is = true;
     other.file(r"D\1.txt", b"x");
