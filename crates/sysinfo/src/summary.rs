@@ -303,7 +303,7 @@ fn graphics_rows(b: &Basics, now: Option<&Live>) -> Vec<Row> {
     v
 }
 
-fn gpu_rows(g: &live::Gpu) -> Vec<Row> {
+pub(crate) fn gpu_rows(g: &live::Gpu) -> Vec<Row> {
     let mut v = Vec::new();
     if let Some(l) = g.load {
         v.push(
