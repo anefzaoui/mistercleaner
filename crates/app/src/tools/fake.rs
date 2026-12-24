@@ -19,6 +19,8 @@ pub struct FakePc {
     variables: BTreeMap<String, String>,
     pub seven: bool,
     pub only_32_bit: bool,
+    /// Keys that went while a test ran.
+    gone: RefCell<Vec<(Hive, String)>>,
     asked: RefCell<Vec<PathBuf>>,
     opened: RefCell<Vec<PathBuf>>,
 }
@@ -99,6 +101,11 @@ impl FakePc {
     pub fn refuse(mut self, hive: Hive, key: &str) -> FakePc {
         self.refused.push((hive, key.into()));
         self
+    }
+
+    /// The key goes, as when an uninstaller removes it.
+    pub fn forget(&self, hive: Hive, key: &str) {
+        self.gone.borrow_mut().push((hive, key.into()));
     }
 
     pub fn app_path_of(mut self, exe: &str, path: &str) -> FakePc {
@@ -184,6 +191,9 @@ impl Pc for FakePc {
         if self.seven { (6, 1) } else { (10, 0) }
     }
     fn values(&self, hive: Hive, key: &str) -> Result<Vec<Value>, String> {
+        if self.gone.borrow().contains(&(hive, key.into())) {
+            return Ok(Vec::new());
+        }
         if self.refused.iter().any(|(h, k)| *h == hive && k == key) {
             return Err("access denied".into());
         }
