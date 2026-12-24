@@ -260,7 +260,7 @@ fn window_size(asked: Option<[f32; 2]>) -> ([f32; 2], [f32; 2]) {
 }
 
 /// Puts the new window inside its screen (#335). The zoom to draw with: `zoom`, or less where a page
-/// wouldn't fit, kept for this run, also when the window goes to a larger screen.
+/// wouldn't fit. Done once, at the start: a window that goes to another screen isn't fitted again.
 #[cfg(windows)]
 fn fitted(cc: &eframe::CreationContext<'_>, zoom: f32) -> f32 {
     win32::fit_to_screen(cc);

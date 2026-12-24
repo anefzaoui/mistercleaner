@@ -31,11 +31,11 @@ pub fn inside(window: Px, free: Px) -> Px {
 }
 
 /// How much smaller everything is drawn in a client area of `points`: 1 when it holds the
-/// reference screen's, on which every page fits.
+/// reference screen's, on which every page fits. Less than half a percent short is whole: at a
+/// scale such as 101 % the default window is a fraction of a pixel narrower than that.
 pub fn shrink(points: [f32; 2]) -> f32 {
-    (points[0] / m::REF_CLIENT_W)
-        .min(points[1] / m::REF_CLIENT_H)
-        .clamp(0.5, 1.0)
+    let share = (points[0] / m::REF_CLIENT_W).min(points[1] / m::REF_CLIENT_H);
+    if share > 0.995 { 1.0 } else { share.max(0.5) }
 }
 
 #[cfg(test)]
@@ -80,6 +80,16 @@ mod tests {
         ] {
             let p = |(l, t, r, b)| px(l, t, r, b);
             assert_eq!(inside(p(window), p(free)), p(wanted), "{window:?}");
+        }
+    }
+
+    /// Windows takes any scale from 100 to 500 %; whole pixels round the window's size.
+    #[test]
+    fn the_default_window_is_never_a_small_one() {
+        for scale in [1.01_f32, 1.15] {
+            let points = [m::CLIENT_W, m::CLIENT_H].map(|n| (n * scale).round() / scale);
+            assert!(points[0] < m::REF_CLIENT_W, "{scale}: rounded up, no proof");
+            assert_eq!(shrink(points), 1.0, "{scale}");
         }
     }
 
