@@ -1170,3 +1170,34 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "search-highlights"
+name = "Turn off search highlights"
+does = "The search box no longer shows pictures, news and ads of the day."
+loses = "You no longer see the picture of the day in the search box."
+page = "privacy"
+group = "Search and Bing"
+words = ["ads", "news"]
+level = "safe"
+after = "explorer"
+admin = true
+settings = "ms-settings:search-permissions"
+windows = [
+    { from = 19042, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#allowsearchhighlights" },
+    { from = 19042, to = 19045, editions = ["home"], proof = "to check: whether Home follows the policy" },
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#allowsearchhighlights" },
+    { from = 22000, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#allowsearchhighlights", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+name = "EnableDynamicContentInWSB"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
