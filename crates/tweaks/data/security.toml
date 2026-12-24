@@ -284,3 +284,32 @@ on = 0
 off = "not there"
 also-off = [1]
 view32 = true
+
+[[tweak]]
+id = "no-llmnr"
+name = "Turn off name lookups by LLMNR"
+does = "Windows no longer asks every device in the network for a name it can't find, a question an attacker there could answer."
+loses = "An old device without a name server entry may only be found by its IP address."
+page = "security"
+group = "Network"
+words = ["LLMNR", "multicast", "name resolution", "responder"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dnsclient#turn_off_multicast" },
+    { from = 19041, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+    { from = 7601, to = 18363, proof = "to check: no page found that names this Windows" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dnsclient#turn_off_multicast", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient'
+name = "EnableMulticast"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
