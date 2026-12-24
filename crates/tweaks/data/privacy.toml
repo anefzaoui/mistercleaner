@@ -1073,3 +1073,31 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "language-list-websites"
+name = "Don't show websites my language list"
+does = "Websites can no longer read the languages you use, which can help to recognise you."
+loses = "Some websites open in another language than yours."
+page = "privacy"
+group = "Activity history"
+words = ["fingerprinting", "browser"]
+level = "careful"
+after = "nothing"
+admin = false
+settings = "ms-settings:privacy-general"
+windows = [
+    { from = 14393, editions = ["enterprise"], proof = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services" },
+    { from = 14393, editions = ["home", "pro", "education"], proof = "to check: Microsoft's page is written for Enterprise only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Control Panel\International\User Profile'
+name = "HttpAcceptLanguageOptOut"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
