@@ -2947,3 +2947,31 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "edge-text-prediction"
+name = "No text predictions in Edge"
+does = "Edge no longer sends what you type on websites to a service that guesses the next words."
+loses = "You no longer see suggestions while you type on websites."
+page = "ai"
+group = "AI inside apps"
+words = ["Microsoft Edge", "browser", "Copilot"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/TextPredictionEnabled" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/TextPredictionEnabled", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "TextPredictionEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
