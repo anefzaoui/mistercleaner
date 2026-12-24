@@ -28,6 +28,10 @@ pub mod own;
 /// A plain message box, for when there is no window (#99), in a file of its own too.
 pub mod message;
 
+/// What Analyze asks Windows for Custom Clean's items that are no files and registry values (#19), in
+/// a file of its own too.
+pub mod clean_steps;
+
 /// What System Info's Network page asks Windows (#77), in a file of its own too.
 pub mod network;
 /// What the Tools pages' lists ask Windows (#22), in a file of its own too.

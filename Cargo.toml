@@ -116,6 +116,8 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_StationsAndDesktops",
     # Whose desktop this is (win32/account.rs, #30): wtsapi32, as on Windows 7.
     "Win32_System_RemoteDesktop",
+    # How many network passwords are saved (win32/clean_steps.rs, #19): advapi32, as on Windows 7.
+    "Win32_Security_Credentials",
 ] }
 raw-window-handle = "0.6"
 # COM, for one job: opening a web address or a folder as the desktop's own user from the
