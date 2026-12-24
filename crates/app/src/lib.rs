@@ -325,6 +325,11 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
             let last = prefs.section(crashed);
             let mut app = app::App::new(asked.or(last), choice);
             app.crash_report = report;
+            // A copy that can't mark a report as shown doesn't delete any either.
+            if let Some(data) = data.as_deref().filter(|_| !running.denied()) {
+                let crashes = mcl_crash::report::crashes_dir(data);
+                app.state.reports.keep_in(crashes);
+            }
             prefs.window_is(&cc.egui_ctx);
             app.keep_in(prefs);
             let shell = instance::Shell::new(app, inbox);
@@ -416,7 +421,8 @@ fn report_to_offer(data: &std::path::Path) -> Option<crashui::Offer> {
         let closed = test == crash::Test::ReportAdmin;
         return Some(crashui::example(&crashes, closed));
     }
-    crashui::take_offer(&crashes).map(|(report, more)| crashui::Offer::new(report, more))
+    let (offer, _) = crashui::at_start(crashes);
+    offer.map(|(report, more)| crashui::Offer::new(report, more))
 }
 
 #[cfg(test)]

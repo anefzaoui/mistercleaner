@@ -112,7 +112,11 @@ fn is_staged(name: &str) -> bool {
         return false;
     };
     let numbered = n.is_empty() || (2..=SAME_NAME).any(|i| n == format!("-{i}"));
-    // `2026-11-01_04-12-09-`, then the kind's word.
+    numbered && is_stem(stem)
+}
+
+/// Whether `stem` is one [`crate::report::stem`] gives: `2026-11-01_04-12-09-`, then the kind's word.
+fn is_stem(stem: &str) -> bool {
     const WHEN: &str = "0000-00-00_00-00-00-";
     let Some((when, what)) = stem.split_at_checked(WHEN.len()) else {
         return false;
@@ -121,7 +125,25 @@ fn is_staged(name: &str) -> bool {
         b'0' => c.is_ascii_digit(),
         _ => c == like,
     });
-    numbered && dated && KINDS.iter().any(|k| k.word() == what)
+    dated && KINDS.iter().any(|k| k.word() == what)
+}
+
+/// The name without its ending, when `name` is one a finished dump (`dmp`) or report (`txt`) gets:
+/// `<when>-<what>`, with a number behind it past the first of that name.
+pub(crate) fn finished<'a>(name: &'a str, ending: &str) -> Option<&'a str> {
+    let whole = name.strip_suffix(ending)?.strip_suffix('.')?;
+    let number = |n: &str| (2..=SAME_NAME).any(|i| n == i.to_string());
+    let mut stem = whole;
+    // A report's own number can come behind its dump's.
+    for _ in 0..2 {
+        if let Some((before, n)) = stem.rsplit_once('-')
+            && number(n)
+            && !is_stem(stem)
+        {
+            stem = before;
+        }
+    }
+    is_stem(stem).then_some(whole)
 }
 
 /// Every kind of report.

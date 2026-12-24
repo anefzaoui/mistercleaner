@@ -11,13 +11,6 @@ use crate::theme;
 
 mod custom;
 mod debloat;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Startup's switch (#22) and Run Cleaner (#19) ask with it"
-    )
-)]
 pub mod dialog;
 mod health;
 pub(crate) mod options;
@@ -75,6 +68,8 @@ pub struct PageState {
     pub theme: theme::Choice,
     pub picked: Option<theme::Choice>,
     pub kept: crate::prefs::Kept,
+    /// Options > Privacy: the crash reports kept.
+    pub reports: options::privacy::State,
     /// System Info's facts, read when first needed, and its view's state.
     pub sysinfo: sysinfo::State,
     /// Debloat's facts, read when its page is first shown.
@@ -99,6 +94,7 @@ impl Default for PageState {
             theme: theme::Choice::default(),
             picked: None,
             kept: crate::prefs::Kept::Yes,
+            reports: options::privacy::State::default(),
             sysinfo: sysinfo::State::default(),
             debloat: debloat::State::default(),
         }
@@ -122,6 +118,8 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
             } else if s == Section::Tools {
                 let list = st.tools_lists.entry(pg.id).or_default();
                 tools::tools_page(ui, body, pg, list);
+            } else if pg.id == "privacy" {
+                options::privacy::privacy(ui, body, pg.label, &mut st.reports);
             } else if let Some(c) = options::options_page(ui, body, pg, st.theme, st.kept) {
                 st.theme = c;
                 st.picked = Some(c);

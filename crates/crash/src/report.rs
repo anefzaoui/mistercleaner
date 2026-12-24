@@ -35,6 +35,9 @@ pub struct Input<'a> {
     pub dump: Option<String>,
 }
 
+/// A report's first line, by which its file is known as one of ours.
+pub(crate) const FIRST_LINE: &str = "---- Mister Cleaner crash report ----";
+
 /// One line that changes with each report (Minecraft's has its jokes; ours stay kind).
 const SORRY: &[&str] = &[
     "Sorry about that.",
@@ -48,7 +51,7 @@ const SORRY: &[&str] = &[
 pub fn text(input: &Input, homes: &Homes) -> String {
     let kind = input.kind.unwrap_or(Kind::Crash);
     let mut s = String::new();
-    let _ = writeln!(s, "---- Mister Cleaner crash report ----");
+    let _ = writeln!(s, "{FIRST_LINE}");
     let n = input.time.bytes().map(usize::from).sum::<usize>();
     let _ = writeln!(s, "// {}", SORRY[n % SORRY.len()]);
     let _ = writeln!(s);

@@ -1,5 +1,5 @@
 //! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
-//! `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as Browser
+//! `false`: nothing in the app starts any of them, with one exception, below. (Other pages will change a PC too, such as Browser
 //! Plugins and System Restore; their acts aren't here yet.)
 //!
 //! A page whose button for an act does nothing yet checks at build time that the act's constant is
@@ -7,6 +7,18 @@
 //! that makes an act work replaces that check by the button that starts it, and sets the constant.
 //! The rule from then on: the code that starts an act asks its constant too, when it runs, and not
 //! only the page that draws the button. An act can also be started by a key, a menu or a command.
+//!
+//! The exception: Mister Cleaner deletes its own old crash reports, for good and with no undo, and no
+//! constant here switches that off (agreed with the maintainer on 24 December 2026, #271).
+//! - What: a report (`.txt`) and the snapshot of its memory beside it (`.dmp`), once the report was
+//!   shown. At a start those over the limits (30 days, the 10 newest, 100 MB) go without a question,
+//!   as does a snapshot alone after 30 days. The button in Options > Privacy asks first, then deletes
+//!   every report that was shown and every snapshot alone.
+//! - Where: the `crashes` folder in the app's own data folder, nowhere else, and not in a copy that
+//!   can't mark reports as shown.
+//! - By what proof: a name only the crash monitor gives, a plain file (never a link) that starts as a
+//!   report or a snapshot does, opened for this program alone, and checked and removed through that one
+//!   handle (`mcl-crash`'s `tidy.rs`, called from `crashui::at_start` and `pages/options/privacy.rs`).
 
 /// Custom Clean's Run Cleaner.
 pub const CLEAN: bool = false;
