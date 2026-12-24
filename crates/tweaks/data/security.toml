@@ -921,8 +921,8 @@ policy = true
 
 [[tweak]]
 id = "defender-watches"
-name = "Defender checks files while you work"
-does = "Policies that switch off parts of Defender's constant watch over files, programs, downloads and scripts are taken away."
+name = "No policy stops Defender from checking files as you work"
+does = "Policies that switch off its constant watch are taken away. Whether the watch itself is on, Windows Security shows."
 loses = "Nothing: this is how Windows comes."
 page = "security"
 group = "Protections"
