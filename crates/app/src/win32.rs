@@ -32,6 +32,8 @@ pub mod message;
 pub mod network;
 /// What the Tools pages' lists ask Windows (#22), in a file of its own too.
 pub mod programs;
+/// Windows' "Save as" box, for System Info's text files (#77), in a file of its own too.
+pub mod save_as;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
 
