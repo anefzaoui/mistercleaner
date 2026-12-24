@@ -25,3 +25,37 @@ source = [
 name = "MapsBroker"
 on = "disabled"
 off = "automatic-delayed"
+
+[[tweak]]
+id = "services-link-tracking"
+name = "Start link tracking only by hand"
+does = "The service that keeps shortcuts working when their file is renamed or moved no longer starts with Windows."
+loses = "A shortcut to a file that was renamed or moved may no longer find it."
+page = "services"
+group = "Services"
+words = ["Distributed Link Tracking Client", "shortcuts"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, to = 7601, proof = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-R2-and-2008/hh125927(v=ws.10)" },
+    { from = 9600, to = 19043, proof = "to check: no page of Microsoft's says how it starts there" },
+    { from = 19044, to = 19045, editions = ["enterprise"], proof = "https://learn.microsoft.com/en-us/windows/iot/iot-enterprise/optimize/services" },
+    { from = 19044, to = 19045, editions = ["home", "pro", "education"], proof = "to check: Microsoft's table is of the Enterprise edition" },
+    { from = 22000, to = 26200, editions = ["enterprise"], proof = "https://learn.microsoft.com/en-us/windows/iot/iot-enterprise/optimize/services" },
+    { from = 22000, to = 26200, editions = ["home", "pro", "education"], proof = "to check: Microsoft's table is of the Enterprise edition" },
+    { from = 26300, proof = "to check: Microsoft's page is older than this Windows" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-R2-and-2008/hh125927(v=ws.10)", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/iot/iot-enterprise/optimize/services", licence = "facts" },
+    { url = "https://github.com/LeDragoX/Win-Debloat-Tools/blob/9de201e088785e4c94d011e425ff544e92acd092/src/scripts/Optimize-ServicesRunning.ps1", licence = "facts" },
+    { url = "https://github.com/W4RH4WK/Debloat-Windows-10/blob/73c226b9818b9cdc9d0b165f9c4603bf78268fc5/scripts/disable-services.ps1", licence = "facts" },
+]
+
+[[tweak.service]]
+name = "TrkWks"
+on = "manual"
+off = "automatic"
+also-on = ["disabled"]
+also-off = ["automatic-delayed"]
