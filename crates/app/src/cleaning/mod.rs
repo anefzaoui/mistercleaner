@@ -1,6 +1,7 @@
 //! Custom Clean's adapter to `mcl-cleaners`: the page asks it for its lists, ticks, and Analyze,
 //! and never sees where an item comes from (BleachBit's CleanerML or Winapp2.ini).
 //!
+//! - [`background`]: Microsoft Edge's part without a window: told from one in use, asked to end;
 //! - [`catalog`]: the rows of the Windows and Applications tabs;
 //! - [`icons`]: what each row's program or Windows item is, for its own icon (#87);
 //! - [`account`]: the folders, registry and Windows version Detect and Analyze look at;
@@ -10,6 +11,11 @@
 //! - [`state`]: the page's state across frames (ticks, the applications found, Analyze).
 
 pub mod account;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Run Cleaner's page (#19) is the first to call it")
+)]
+pub mod background;
 pub mod catalog;
 #[cfg(windows)]
 #[cfg_attr(

@@ -9,7 +9,7 @@ use crate::nav::{Page, Section};
 use crate::navlist::NavList;
 use crate::theme;
 
-mod custom;
+pub(crate) mod custom;
 mod debloat;
 #[cfg_attr(
     not(test),

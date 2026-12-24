@@ -1,4 +1,4 @@
-//! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
+//! Seven acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
 //! `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as Browser
 //! Plugins and System Restore; their acts aren't here yet.)
 //!
@@ -10,6 +10,14 @@
 
 /// Custom Clean's Run Cleaner.
 pub const CLEAN: bool = false;
+
+/// Custom Clean: asking Microsoft Edge's background part to end (`cleaning::background`). No page has a
+/// button for it.
+pub const END_EDGE_BACKGROUND: bool = false;
+const _: () = assert!(
+    !END_EDGE_BACKGROUND,
+    "Windows' side of it isn't written yet"
+);
 
 /// Registry's "Fix selected Issues...".
 pub const FIX_REGISTRY: bool = false;
