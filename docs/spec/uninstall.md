@@ -105,11 +105,16 @@ too (`crates/app/src/win32/uninstaller.rs`).
 - Without an administrator's rights Windows "opens" the program, as a double click does. What that starts
   can be changed in the account's own settings for programs, by any program of the account.
 
+- As administrator, what the arguments name is judged, not everything a program makes of them: a name it adds
+  an ending to (`node remove` reads `remove.js`), an option written together with a name (`-Iopen.js`), what is
+  inside a named folder, and files beside the program that no argument names. It matters only when such a file
+  can be changed by other programs although only administrators can change its folder.
+
 ### What the page says
 
 | When | Beside the list |
 |---|---|
-| Windows' question was answered with No | It wasn't started, and why |
+| Windows asked for permission: the answer was No, or none came | It wasn't started: Windows didn't get the permission |
 | It didn't start | Windows' error number |
 | It is open | Its window is to be followed; the button waits |
 | Whether it has closed can't be seen (Windows gives nothing to follow, or the watching ended) | That, and the list is read again |
