@@ -421,8 +421,8 @@ pub(super) fn set_running(service: &str, run: bool) -> SysResult<()> {
 
 /// Tests: the service kept open, so that its deletion waits.
 #[cfg(test)]
-pub(super) fn hold(service: &str) -> impl Drop {
-    needed(service, SERVICE_QUERY_STATUS).expect("the service opens")
+pub(super) fn hold(service: &str) -> Box<dyn std::any::Any> {
+    Box::new(needed(service, SERVICE_QUERY_STATUS).expect("the service opens"))
 }
 
 #[cfg(test)]
