@@ -188,7 +188,8 @@ minidump of every thread from outside (`client.rs`, `monitor.rs`), of the app's 
 two meet on 127.0.0.1 (`loopback.rs`): the app hands the monitor a random key over the monitor's
 standard input, the monitor says its port over its standard output (both pipes only the two
 hold), and each connection proves both sides with that key before anything else is said. The
-standard input also tells the monitor the app has ended: Windows closes it however the app ends.
+standard input carries nothing else but the session's end (below), and it also tells the monitor the app
+has ended: Windows closes it however the app ends.
 The monitor's standard error is always the null device: it never inherits the app's, which can be
 no open handle (in a windowed program started from a command prompt on Windows 7), and then the
 monitor wouldn't start.
@@ -198,7 +199,12 @@ read a word from it (what it sent can be lost with it): the monitor makes that r
 app's process has been gone for 8 s, with the versions it knows itself and the log as it is then. A
 Mister Cleaner started again within those seconds isn't offered that report yet, and its own lines
 can be in it. Windows ending the session is told to the monitor first of all, also when it is
-connected only after that. The monitor holds the app's process open once it has read the
+connected only after that. The window waits for its answer 1 s at most then (`AT_SESSION_END`), and not
+again for a monitor that didn't answer: Windows gives a window five seconds for its question before the
+end and five for the end itself, and the settings are saved in them too. The word also
+goes over the monitor's standard input (`protocol.rs` `pipe`). What was sent over the connection is lost
+when Windows ends the app before the monitor has read it, but a pipe keeps it, so a monitor that hears it
+late still makes no report. The monitor holds the app's process open once it has read the
 key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
 so it is the app whatever the clock says), so its id names no other process until the monitor
 ends; a dump is tried again only while the app's connection is open, and a report whose dump
@@ -671,6 +677,7 @@ The app's own files:
 | `crashui.rs` | the crash report window: the report to offer, the pre-filled issue's address, the window itself |
 | `app.rs` | the main window: header, sidebar, the selected section, bottom bar; picks the theme each frame (the user's choice or Windows' app mode) |
 | `nav.rs` | the sections and their sub-pages, with their ids and labels |
+| `abilities.rs` | six acts that change a PC (cleaning, fixing the registry, switching startup entries, uninstalling, removing Store apps, deleting for good), a constant for each: whether the app does it for people, all `false` today; the pages check them at build time |
 | `metrics.rs` | every measured size and position of the window's frame |
 | `prefs.rs` | the settings kept between runs: opens mcl-settings' store, only in the copy that holds the single instance's lock; hands over what the person changed at each frame (never what the command line asked for); says what is wrong with the file or a save in the notice bar; saves at the end, before the lock goes, and when Windows ends the session (a second at most at its question, three at the end itself). A start doesn't reopen a section whose pages ask devices (`Section::asks_devices` in `nav.rs`: System Info), nor any after a crash or a freeze |
 | `notice.rs` | the bar above the page for what the person has to know about Mister Cleaner's own data ([docs/spec/notice-bar.md](spec/notice-bar.md)); debug and `dev` builds read `MCL_SETTINGS_BAR` for screenshots |
