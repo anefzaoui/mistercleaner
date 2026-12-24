@@ -391,8 +391,8 @@ policy = true
 
 [[tweak]]
 id = "updates-from-microsoft"
-name = "Updates come from Microsoft's own servers"
-does = "Windows asks Microsoft for updates, not another server that some tools enter to stop them."
+name = "No policy sends update requests to another server"
+does = "Policies that keep Windows from asking Microsoft for updates, which some tools set to stop them, are taken away."
 loses = "A PC of a company or a school gets its updates from its own server: leave this alone there."
 page = "updates"
 group = "Automatic installation"
