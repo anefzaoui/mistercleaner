@@ -749,7 +749,12 @@ name to a file (FAT32, exFAT) a program that runs, the helper, has to be moved a
 is moved in. A power cut between those two steps leaves no `mistercleaner.exe`; the old one is then
 `.mcl-update\old\mistercleaner.exe`, to be copied back by hand.
 
-The setup's switches (`job::SETUP_ARGS`) are a contract with a setup program that isn't written yet.
+The setup's switches (`job::setup_args`) are a contract with the setup program (#302). They name
+the copy to update, `/ALLUSERS` or `/CURRENTUSER` and `/DIR=<its folder>`, because a PC can have one of
+each: the one whose folder the setup wrote down in Windows' list of installed programs, everyone's list
+first. A copy that is in neither list, such as one started by another account, isn't updated and says
+so. The app closes only once the setup is at work, which its mutex tells. When the setup ends before
+that, because Windows' question for administrator rights was refused, the app is still open and says so.
 
 ## Custom Clean's definitions and Analyze (`crates/cleaners`)
 
