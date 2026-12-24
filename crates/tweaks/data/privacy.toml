@@ -369,3 +369,49 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "app-tracing"
+name = "Turn off tracing of installs and programs"
+does = "Windows no longer traces what programs install, call and use to find compatibility problems."
+loses = "Nothing you would notice; Microsoft learns less about programs that break."
+page = "privacy"
+group = "Diagnostic data"
+words = ["install tracing", "API sampling", "application footprint"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 26100, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-appdeviceinventory" },
+    { from = 26100, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-appdeviceinventory", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "DisableInstallTracing"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "DisableAPISampling"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "DisableApplicationFootprint"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
