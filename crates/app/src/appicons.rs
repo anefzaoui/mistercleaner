@@ -229,6 +229,16 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
         "Bundled(kind): some hidden parts of Windows (dialogs, first-run pages) name a logo that \
          isn't in their folder, or is an empty picture, so there is none to read",
     ),
+    (
+        "Recover's files and kinds of files",
+        "the shell's stock icon or our drawing for the kind of file: the file is gone, so it has no \
+         icon to read, and the shell isn't asked about a name that a damaged drive gave",
+    ),
+    (
+        "Recover's drives",
+        "the shell's stock icon for the kind of drive, as System Info's drive letters: the drive's \
+         own icon would come from its folder, whose autorun.inf may point anywhere",
+    ),
 ];
 
 // ---- What a page knows, and the sources it gives. ----
