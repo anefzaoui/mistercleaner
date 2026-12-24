@@ -1069,3 +1069,32 @@ on = "not there"
 off = 1
 also-on = [0]
 policy = true
+
+[[tweak]]
+id = "printer-drivers-need-rights"
+name = "Printer drivers from the network need your yes"
+does = "Only an administrator can install a driver that a print server offers."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["PrintNightmare", "point and print"]
+kind = "protection"
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 19041, proof = "https://support.microsoft.com/en-us/servicing/os/windows/2021/08/kb5005652-manage-new-point-and-print-default-driver-installation-behavior-cve-2021-34481" },
+]
+source = [
+    { url = "https://support.microsoft.com/en-us/servicing/os/windows/2021/08/kb5005652-manage-new-point-and-print-default-driver-installation-behavior-cve-2021-34481", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-printers#restrictdriverinstallationtoadministrators", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Printers\PointAndPrint'
+name = "RestrictDriverInstallationToAdministrators"
+kind = "dword"
+on = "not there"
+off = 0
+also-on = [1]
+policy = true
