@@ -187,11 +187,14 @@ pub struct LoadReport {
     /// The file is missing, and this is what a new start ([`Store::start_fresh`]) renamed it to:
     /// that start was cut short, or couldn't be undone.
     pub renamed: Option<PathBuf>,
+    /// The last run ended before its last change was saved, or couldn't save it. Said at one start.
+    pub unsaved: bool,
 }
 
 impl LoadReport {
     /// What the person is told about the file at `path` as it was found, in plain words: read
-    /// only in part, not saved in this run, or damaged and set aside. `None` when all is well.
+    /// only in part, not saved in this run, damaged and set aside, or without the last run's last
+    /// change. `None` when all is well.
     pub fn notice(&self, path: &Path) -> Option<String> {
         let used = match self.source {
             Source::Backup(_) => "An earlier copy of them is used",
@@ -240,6 +243,13 @@ impl LoadReport {
                  been cut short.{used} The old settings are kept as {}.",
                 old.display()
             ));
+        }
+        if self.unsaved {
+            said.push(
+                "Mister Cleaner ended before your last change to the settings was saved, so it may be \
+                 missing: please look at your options and at Custom Clean's ticks again."
+                    .to_owned(),
+            );
         }
         (!said.is_empty()).then(|| said.join(" "))
     }
@@ -440,8 +450,9 @@ impl<T: Document> Store<T> {
 }
 
 impl<T: Document> Store<T> {
-    /// The program ends: what is waiting is written, and waited for, for `limit` at most (a dead
-    /// drive never answers). True when everything handed over is on the disk.
+    /// The program ends: what is waiting is written, what a failed save left tried once more, and
+    /// both waited for, for `limit` at most (a dead drive never answers). True when everything
+    /// handed over is on the disk; if not, the next start says so ([`LoadReport::unsaved`]).
     pub fn close(mut self, limit: Duration) -> bool {
         self.end(limit)
     }

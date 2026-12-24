@@ -107,6 +107,7 @@ fn a_first_start_has_the_defaults_and_writes_nothing_until_a_change() {
             first_start: true,
             marked_read_only: false,
             renamed: None,
+            unsaved: false,
         }
     );
     drop(s);
