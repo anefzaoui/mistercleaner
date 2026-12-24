@@ -78,17 +78,9 @@ pub trait Words {
 }
 
 /// Paragraphs, one under the other.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Startup's switch (#22) and Run Cleaner (#19) ask with it"
-    )
-)]
 pub struct Plain<'a>(pub &'a [String]);
 
 impl Plain<'_> {
-    #[cfg_attr(not(test), expect(dead_code, reason = "as above"))]
     fn broken(&self, ui: &Ui, width: f32) -> Vec<Vec<String>> {
         let fits = |s: &str| text::width(ui, s, UI) <= width;
         let paragraphs = self.0.iter();
