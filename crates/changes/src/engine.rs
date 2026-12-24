@@ -698,9 +698,12 @@ pub struct BatchReport {
     pub left: Vec<(u32, Left)>,
     /// Those of `done` whose file or folder is deleted for good already ([`Preview::deleting_at_once`]).
     pub deleted: Vec<u32>,
-    /// Apps Windows hadn't said it removed in time, with what is known: it may still do it
-    /// ([`Engine::settle_apps`]).
+    /// Made, or perhaps made, and not said to be done, with what is known: an app Windows hadn't said it
+    /// removed in time (it may still do it, [`Engine::settle_apps`]), and a change to the registry that
+    /// Windows couldn't put on the disk (the next start settles it).
     pub unknown: Vec<(u32, String)>,
+    /// The change the batch stopped at, when it had changed something before it failed.
+    pub partial: Option<u32>,
 }
 
 /// Why an operation of the engine failed as a whole.
@@ -1755,6 +1758,7 @@ impl<S: System> Engine<S> {
             left: Vec::new(),
             deleted: Vec::new(),
             unknown: Vec::new(),
+            partial: None,
         };
         if items.is_empty() {
             return Ok(report);

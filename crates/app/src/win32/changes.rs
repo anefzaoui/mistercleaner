@@ -1338,6 +1338,8 @@ type KeyGoes = Box<dyn FnMut(&str)>;
 thread_local! {
     /// Tests: called with a key's name (another program's step in between).
     static KEY_GOES: std::cell::RefCell<Option<KeyGoes>> = const { std::cell::RefCell::new(None) };
+    /// The same right before an import makes a subkey.
+    static KEY_COMES: std::cell::RefCell<Option<KeyGoes>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The security descriptor `sddl`, made to be set on a key, file or folder as it is. A rule marked
@@ -1408,6 +1410,12 @@ fn import_tree(
             volatile: sub.volatile,
             sd: sd.as_ref(),
         };
+        #[cfg(test)]
+        KEY_COMES.with(|hook| {
+            if let Some(f) = hook.borrow_mut().as_mut() {
+                f(&sub.name);
+            }
+        });
         let (s, made) = create_part(h.0, &sub.name, view, IMPORT_RIGHTS, &new, || {
             SysError::new(ErrorKind::AccessDenied, "a link key inside the key")
         })?;

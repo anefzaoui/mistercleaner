@@ -212,6 +212,35 @@ fn a_key_whose_copy_doesnt_fit_leaves_nothing_behind() {
     assert_eq!(fs::read_dir(folder).map_or(0, Iterator::count), 0);
 }
 
+/// The same when the only change was made in part: "changes nothing" would be untrue.
+#[test]
+fn a_half_removed_key_that_couldnt_be_written_down_is_said() {
+    let env = Env::new();
+    let key = hkcu(r"Software\Half");
+    for sub in ["A", "B"] {
+        env.fake.put_value(&key.child(sub), "v", RegValue::dword(1));
+    }
+    let mut engine = env.open();
+    let preview = engine.preview("Test", vec![Change::DeleteKey { key: key.clone() }]);
+    let spare = env.dir().join("journal.spare");
+    env.fake.before_op(Op::DeleteKey, 0, move |_| {
+        fs::remove_file(&spare).expect("there was spare room");
+        room::set(Some(0));
+    });
+    env.fake.fail_key_delete_partway();
+    let _full = Drive;
+    let result = engine.run(&preview, &mut yes);
+    let Err(e @ EngineError::NotWritten { .. }) = result else {
+        panic!("{result:?}");
+    };
+    let said = e.to_string();
+    assert!(said.starts_with("1 change was begun or made"), "{said}");
+    let EngineError::NotWritten { report, full: true } = e else {
+        panic!("{said}");
+    };
+    assert_eq!((report.done.len(), report.partial), (0, Some(1)));
+}
+
 /// The journal can't be written any more as the second 256 are about to begin: the error still says what
 /// the first were.
 #[test]

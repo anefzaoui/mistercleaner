@@ -122,6 +122,74 @@ fn what_is_below_a_key_that_takes_no_new_ones_comes_back() {
     assert_eq!(sys.reg_export_key(&above).unwrap(), before);
 }
 
+/// A subkey that another program makes while the key is being put back is its own: nothing in it is
+/// written over, and the undo doesn't call itself done.
+#[test]
+fn a_subkey_made_while_its_key_comes_back_isnt_written_over() {
+    use mcl_changes::{Change, Engine, UndoOptions};
+    let w = engine::World::new();
+    let mut sys = Win32System::new();
+    let key = w.key.child("tree");
+    let sub = key.child("sub");
+    sys.reg_set_value(&sub, "v", &value(4, &[1, 0, 0, 0]))
+        .unwrap();
+    let before = sys.reg_export_key(&key).unwrap();
+    let (mut engine, _) = Engine::open(w.system(), w.config()).expect("engine opens");
+    let preview = engine.preview("Test", vec![Change::DeleteKey { key: key.clone() }]);
+    let report = engine
+        .run(&preview, &mut |_: &SysError| true)
+        .expect("batch runs");
+    assert_eq!(report.done, vec![1], "{report:?}");
+    let theirs = sub.clone();
+    super::KEY_COMES.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move |_| {
+            Win32System::new()
+                .reg_set_value(&theirs, "v", &value(4, &[9, 0, 0, 0]))
+                .unwrap();
+        }));
+    });
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    super::KEY_COMES.with(|hook| hook.borrow_mut().take());
+    assert_eq!(undo.failed.len(), 1, "{undo:?}");
+    assert_eq!(
+        sys.reg_value(&sub, "v").unwrap(),
+        Some(value(4, &[9, 0, 0, 0]))
+    );
+    let undo = engine.undo_batch(1, UndoOptions { force: true });
+    assert!(undo.failed.is_empty(), "{undo:?}");
+    assert_eq!(sys.reg_export_key(&key).unwrap(), before);
+}
+
+/// A key whose own rule wouldn't let a second try go on after a cut undo isn't removed at all.
+#[test]
+fn a_key_whose_cut_undo_couldnt_go_on_is_left() {
+    use mcl_changes::{Change, Engine};
+    let w = engine::World::new();
+    let mut sys = Win32System::new();
+    let me = sid();
+    let key = w.key.child("tight");
+    for name in ["a", "b"] {
+        sys.reg_set_value(&key, name, &value(4, &[1, 0, 0, 0]))
+            .unwrap();
+    }
+    give_rule(&key, &format!("O:{me}G:{me}D:P(A;CI;KRSD;;;{me})"));
+    let before = sys.reg_export_key(&key).unwrap().expect("exported");
+    // What a cut import leaves of it, and the try after it.
+    let mut half = before.clone();
+    half.values.truncate(1);
+    let copy = w.key.child("copy");
+    sys.reg_import_key(&copy, &half, true).unwrap();
+    assert!(sys.reg_import_key(&copy, &before, false).is_err());
+    let (mut engine, _) = Engine::open(w.system(), w.config()).expect("engine opens");
+    let preview = engine.preview("Test", vec![Change::DeleteKey { key: key.clone() }]);
+    let report = engine
+        .run(&preview, &mut |_: &SysError| true)
+        .expect("batch runs");
+    assert!(report.done.is_empty(), "{report:?}");
+    assert_eq!(report.skipped.len(), 1, "{report:?}");
+    assert_eq!(sys.reg_export_key(&key).unwrap(), Some(before));
+}
+
 /// Whether a key could be made again is said as Windows then answers it: with another owner, and with
 /// permissions under which its subkeys couldn't be made.
 #[test]
@@ -161,7 +229,14 @@ fn what_is_said_of_a_key_is_what_windows_does() {
             let key = own.0.child(&format!("k{i}-{n}"));
             let said = sys.reg_can_make(&key, tree).unwrap();
             let done = sys.reg_import_key(&key, tree, true);
-            assert_eq!(said, done.is_ok(), "{what}, tree {n}: {done:?}");
+            // Said of less than Windows allows once: a try after a cut one opens the keys again.
+            assert!(!said || done.is_ok(), "{what}, tree {n}: {done:?}");
+            let again = sys.reg_import_key(&key, tree, false);
+            assert_eq!(
+                said,
+                done.is_ok() && again.is_ok(),
+                "{what}, tree {n}: {again:?}"
+            );
             answers.push(said);
         }
     }
@@ -169,7 +244,7 @@ fn what_is_said_of_a_key_is_what_windows_does() {
     if super::super::is_elevated() == Some(false) {
         assert_eq!(answers[6..12], [false; 6]);
     }
-    assert_eq!(answers[12..], [true, false, true, true, false, true]);
+    assert_eq!(answers[12..], [false; 6]);
     // Below a key that lets this program make none in it, in one that does.
     let below = own.0.child("above").child("below");
     sys.reg_set_value(&below, "v", &value(4, &[0; 4])).unwrap();
@@ -188,7 +263,7 @@ fn what_is_said_of_a_key_is_what_windows_does() {
         }
     }
     // In a key that lets this program make none, whatever the new one's own rule.
-    let inside = own.0.child("k5-0").child("k");
+    let inside = own.0.child("above").child("k");
     let tree = part("k", &rules[0].1, Vec::new());
     assert!(!sys.reg_can_make(&inside, &tree).unwrap());
     assert!(sys.reg_import_key(&inside, &tree, true).is_err());

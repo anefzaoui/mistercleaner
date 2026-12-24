@@ -220,19 +220,130 @@ fn a_removal_the_next_start_settles_is_on_the_disk_before_it_says_so() {
         .undo_change(1, 1, UndoOptions::default())
         .expect("undone");
     assert_eq!(env.fake.snapshot(), before);
-    // A flush that fails there changes nothing: the key is gone, and its undo works.
+    // A flush that fails there settles nothing: the start after it does.
     let engine = env.open();
     let preview = engine.preview("Test", vec![Change::DeleteKey { key: app() }]);
     env.fake.crash_before(Op::FlushKey);
     run_crashing(engine, &preview);
     env.fake
         .fail(Op::FlushKey, 0, SysError::new(ErrorKind::Other, "no"));
+    let (engine, recovery) = env.reopen();
+    assert_eq!(recovery.found, vec![]);
+    drop(engine);
     let (mut engine, recovery) = env.reopen();
     assert_eq!(recovery.found, vec![(2, 1, Found::Applied)]);
     engine
         .undo_change(2, 1, UndoOptions::default())
         .expect("undone");
     assert_eq!(env.fake.snapshot(), before);
+}
+
+fn the_disk_says_no(env: &Env) {
+    let no = SysError::new(ErrorKind::Other, "the disk said no");
+    env.fake.fail(Op::FlushKey, 0, no);
+}
+
+fn deleted_for_good(env: &Env, engine: &mut Engine<FakeSystem>) {
+    env.fake.advance(Duration::from_secs(90 * 24 * 3600));
+    engine
+        .purge(BatchKind::Other, env.fake.now())
+        .expect("purge");
+}
+
+/// A change that Windows couldn't put on the disk isn't called done: the next start settles it, whether
+/// the power went or not, and no deletion for good takes what its undo needs before that.
+#[test]
+fn what_isnt_on_the_disk_isnt_called_done() {
+    for change in kinds() {
+        for (cut, back) in [(false, false), (false, true), (true, false), (true, true)] {
+            let env = with_key();
+            let before = env.fake.snapshot();
+            let mut engine = env.open();
+            the_disk_says_no(&env);
+            let report = run(&mut engine, vec![change.clone()]);
+            assert!(report.done.is_empty(), "{report:?}");
+            assert!(matches!(report.unknown[..], [(1, _)]), "{report:?}");
+            let made = env.fake.snapshot();
+            assert_eq!(status(&engine), Status::Pending);
+            deleted_for_good(&env, &mut engine);
+            assert_eq!(status(&engine), Status::Pending, "{change:?}");
+            drop(engine);
+            if cut {
+                env.fake.power_cut();
+            } else {
+                // Still not: it stays open.
+                the_disk_says_no(&env);
+                let (engine, recovery) = env.reopen();
+                assert_eq!(recovery.found, vec![]);
+                assert_eq!(status(&engine), Status::Pending);
+            }
+            let (mut engine, recovery) = env.reopen();
+            let (found, after) = match cut {
+                true => (Found::NotApplied, &before),
+                false => (Found::Applied, &made),
+            };
+            assert_eq!(recovery.found, vec![(1, 1, found)], "{change:?}");
+            if back && !cut {
+                engine
+                    .undo_change(1, 1, UndoOptions::default())
+                    .expect("undone");
+            }
+            deleted_for_good(&env, &mut engine);
+            drop(engine);
+            env.fake.power_cut();
+            let after = if back { &before } else { after };
+            assert_eq!(&env.fake.snapshot(), after, "{change:?}, {cut}, {back}");
+        }
+    }
+}
+
+/// The same of an undo: it stands, with what a next undo needs, whatever comes first: a cut, or a deletion
+/// for good.
+#[test]
+fn an_undo_that_isnt_on_the_disk_isnt_called_undone() {
+    for change in kinds() {
+        for cut in [true, false] {
+            let env = with_key();
+            let before = env.fake.snapshot();
+            let mut engine = made(&env, &change);
+            the_disk_says_no(&env);
+            let undo = engine.undo_change(1, 1, UndoOptions::default());
+            assert!(matches!(undo, Err(UndoError::System(_))), "{undo:?}");
+            if cut {
+                drop(engine);
+                env.fake.power_cut();
+                engine = env.open();
+                engine
+                    .undo_change(1, 1, UndoOptions::default())
+                    .expect("undone");
+            }
+            deleted_for_good(&env, &mut engine);
+            drop(engine);
+            env.fake.power_cut();
+            assert_eq!(env.fake.snapshot(), before, "{change:?}, {cut}");
+        }
+    }
+}
+
+/// A flush that fails is of its hive alone: all that was changed in it isn't done, and the rest is.
+#[test]
+fn a_hive_that_isnt_on_the_disk_leaves_the_others_done() {
+    let env = with_key();
+    let machine = hklm(r"SOFTWARE\Cut");
+    env.fake.put_value(&machine, "v", RegValue::dword(1));
+    env.fake.registry_written();
+    let mut engine = env.open();
+    let set = |key: &RegKey, name: &str| Change::SetValue {
+        key: key.clone(),
+        name: name.to_owned(),
+        value: RegValue::dword(7),
+    };
+    the_disk_says_no(&env);
+    let changes = vec![set(&app(), "a"), set(&machine, "b"), set(&app(), "c")];
+    let report = run(&mut engine, changes);
+    assert_eq!(report.done, vec![2], "{report:?}");
+    let open: Vec<u32> = report.unknown.iter().map(|(seq, _)| *seq).collect();
+    assert_eq!(open, vec![1, 3]);
 }
 
 /// A key that isn't removed after all needs no saved copy, and no purge would find it.
