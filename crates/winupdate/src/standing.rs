@@ -236,6 +236,84 @@ mod tests {
         );
     }
 
+    /// Intune and its like leave no server: Windows notes which policies a provider set.
+    #[test]
+    fn a_pc_a_management_service_looks_after_is_managed() {
+        let s = read(vec![(
+            POLICY_MDM,
+            vec![
+                ("DeferQualityUpdatesPeriodInDays", Value::Number(7)),
+                ("DeferQualityUpdatesPeriodInDays_ProviderSet", one()),
+                ("ExcludeWUDriversInQualityUpdate", one()),
+                ("ExcludeWUDriversInQualityUpdate_ProviderSet", one()),
+            ],
+        )]);
+        let said = s.notices().join(" ");
+        assert!(said.starts_with("This PC is managed"), "{said}");
+        assert!(said.contains("puts updates off"), "{said}");
+        assert!(said.contains("leaves drivers out"), "{said}");
+        assert!(!said.contains("may have set it"), "{said}");
+        // The key alone, with Windows' own defaults in it, says nothing.
+        let s = read(vec![(
+            POLICY_MDM,
+            vec![("DeferQualityUpdatesPeriodInDays", Value::Number(7))],
+        )]);
+        assert_eq!(s.notices(), Vec::<String>::new());
+    }
+
+    /// The server a management service names counts as the one of a group policy does.
+    #[test]
+    fn a_management_services_own_server_is_named() {
+        let with = |url: &str| {
+            read(vec![(
+                POLICY_MDM,
+                vec![
+                    ("UpdateServiceUrl", Value::Text(url.into())),
+                    ("UpdateServiceUrl_ProviderSet", one()),
+                ],
+            )])
+        };
+        let s = with("https://wsus.example.com:8531");
+        assert_eq!(s.server.as_deref(), Some("wsus.example.com"));
+        // Its default is a word, not an address.
+        assert_eq!(with("CorpWSUS").server, None);
+    }
+
+    /// Windows Update for Business, set by group policy: said as policies, since a program that
+    /// changes Windows sets the same ones.
+    #[test]
+    fn updates_put_off_by_policy_are_said() {
+        let s = read(vec![(
+            POLICY,
+            vec![
+                ("DeferFeatureUpdates", one()),
+                ("TargetReleaseVersion", one()),
+            ],
+        )]);
+        assert_eq!(
+            s.notices(),
+            [
+                "A policy puts updates off and keeps this PC on a chosen version of Windows. An \
+              organisation may have set it, or a program that changes Windows."
+            ]
+        );
+    }
+
+    /// Windows Server has the same version numbers and other dates.
+    #[test]
+    fn a_server_isnt_told_the_dates_of_the_others() {
+        let of = |kind: &str| {
+            let kind = kind.to_owned();
+            let read = move |k: &str| {
+                let is = k == PRODUCT;
+                let value = ("ProductType".to_owned(), Value::Text(kind.clone()));
+                Ok(is.then_some(value).into_iter().collect())
+            };
+            Standing::read(&read, (10, 0), false).notices().len()
+        };
+        assert_eq!((of("WinNT"), of("ServerNT"), of("LanmanNT")), (1, 0, 0));
+    }
+
     #[test]
     fn a_service_that_is_off_is_said_and_one_not_read_isnt() {
         let s = read(vec![(SERVICE, vec![("Start", Value::Number(4))])]);
