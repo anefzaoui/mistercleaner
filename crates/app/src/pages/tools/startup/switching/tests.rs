@@ -281,7 +281,8 @@ fn a_switch_that_was_cut_is_said_and_can_be_undone() {
     p.system.crash_after(0);
     p.switching.answer(true);
     p.until(Switching::idle);
-    assert_eq!(p.switching.said(), Some(CUT));
+    let cut = format!("{CUT} What it had already switched can be undone.");
+    assert_eq!(p.switching.said(), Some(&*cut));
     assert_eq!(p.switching.undoable(), Some("switch off 2 entries"));
     assert_eq!(
         (p.first_byte("Chat"), p.first_byte("Notes")),
@@ -290,6 +291,92 @@ fn a_switch_that_was_cut_is_said_and_can_be_undone() {
     assert_eq!(p.asks_back().len(), 2);
     p.yes();
     assert_eq!(p.first_byte("Chat"), None);
+}
+
+/// Stopped before the first record was written, or something else wrote it just then: Undo is off,
+/// so nothing is said to be undoable.
+#[test]
+fn a_cut_switch_that_wrote_nothing_offers_no_undo() {
+    for foreign in [false, true] {
+        let mut p = Page::new();
+        p.press(&["Chat"], false);
+        p.until(Switching::shows_a_question);
+        if foreign {
+            p.system.before_op(Op::SetValue, 0, |w| {
+                w.put_value(&record(), "Chat", off_by_another());
+            });
+        }
+        p.system.crash_before(Op::SetValue);
+        p.switching.answer(true);
+        p.until(Switching::idle);
+        let said = p.switching.said().unwrap().to_string();
+        assert!(said.starts_with(CUT), "{said}");
+        assert!(!said.contains("can be undone"), "{said}");
+        assert_eq!(said.contains("Nothing was switched."), !foreign, "{said}");
+        assert_eq!(said.contains("look at the list"), foreign, "{said}");
+        assert_eq!(p.switching.undoable(), None);
+        assert_eq!(p.switching.no_undo(), Some(NO_SWITCH));
+    }
+}
+
+/// What can be undone can't be looked up: Undo says why, and not that there is nothing. The page's
+/// next reading asks again.
+#[test]
+fn undo_says_why_it_isnt_known_what_can_be_undone() {
+    let mut p = Page::new();
+    // Another Mister Cleaner has the journal.
+    let act = Act::SwitchStartup;
+    let other = own_changes::door::tried(act, p.dir.path(), p.system.clone());
+    p.switching.look(&p.ctx);
+    p.until(Switching::idle);
+    let why = p.switching.no_undo().unwrap();
+    assert!(why.contains("Another Mister Cleaner"), "{why}");
+    assert_eq!(p.switching.unclear(), Some(why));
+    assert_eq!(p.switching.said(), None, "nobody asked");
+    drop(other);
+    p.switching.look_again(&p.ctx);
+    p.until(Switching::idle);
+    assert_eq!(p.switching.no_undo(), Some(NO_SWITCH));
+    assert_eq!(p.switching.unclear(), None);
+
+    p.press(&["Chat"], false);
+    p.until(Switching::shows_a_question);
+    p.yes();
+    assert_eq!(p.switching.no_undo(), None);
+    let opened_again = |p: &mut Page| {
+        let (system, dir) = (p.system.clone(), p.dir.path().to_path_buf());
+        let open = move |_: &Context| crate::own_changes::made_up(&dir, system.clone());
+        p.switching = Switching::with(Box::new(open), p.mine.watch(&p.system));
+        p.switching.look(&p.ctx);
+        p.until(Switching::idle);
+    };
+    // Its journal is damaged. The session before may still be closing it.
+    let journal = p.dir.path().join("changes").join("journal.jsonl");
+    let whole = patient(|| std::fs::read_to_string(&journal));
+    let (first, rest) = whole.split_once('\n').unwrap();
+    let damaged = format!("{first}\nnot a line of it\n{rest}");
+    patient(|| std::fs::write(&journal, &damaged));
+    opened_again(&mut p);
+    let why = p.switching.no_undo().unwrap();
+    assert!(why.contains("is damaged"), "{why}");
+    // Started as administrator: told by the engine, or known before.
+    p.system.raise();
+    opened_again(&mut p);
+    assert_eq!(p.switching.no_undo(), Some(RAISED));
+    p.switching.closed = Some(shut(Closed::Raised));
+    assert_eq!(p.switching.no_undo(), Some(RAISED));
+}
+
+/// What `f` gives once it can.
+fn patient<T>(f: impl Fn() -> std::io::Result<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        match f() {
+            Ok(t) => return t,
+            Err(e) => assert!(Instant::now() < end, "{e}"),
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 /// What was switched before Mister Cleaner was started again can still be undone.
@@ -389,6 +476,59 @@ fn a_switch_that_hit_another_entry_is_taken_back() {
         assert_eq!(p.system.value(&record(), "Chat"), old, "as it was");
         assert_eq!(p.first_byte("Notes"), Some(if on { 2 } else { 3 }));
     }
+}
+
+/// A watch that can't read what an entry starts from the next `op` on.
+fn unread_from(p: &Page, op: Op) -> Watch {
+    let (sees, blind) = (p.switching.watch.clone(), Arc::new(Mutex::new(false)));
+    let now = blind.clone();
+    p.system
+        .before_op(op, 0, move |_| *now.lock().unwrap() = true);
+    Arc::new(move |change| match *blind.lock().unwrap() {
+        true => Now::Unread,
+        false => sees(change),
+    })
+}
+
+/// An entry that only couldn't be read isn't said to have become another one: not right after its
+/// switch, not at the yes, and not at its undo.
+#[test]
+fn an_entry_that_cant_be_read_isnt_called_another() {
+    let mut p = Page::new();
+    let sees = p.switching.watch.clone();
+    p.switching.watch = unread_from(&p, Op::SetValue);
+    p.press(&["Chat"], false);
+    p.until(Switching::shows_a_question);
+    assert_eq!(
+        p.yes(),
+        "Chat couldn't be read whole right after its switch, so its switch was taken back."
+    );
+    assert_eq!(p.first_byte("Chat"), None);
+    // At the yes.
+    p.switching.watch = sees.clone();
+    p.press(&["Chat"], false);
+    p.until(Switching::shows_a_question);
+    p.switching.watch = Arc::new(|_| Now::Unread);
+    assert_eq!(p.yes(), format!("Nothing was changed. Chat: {UNREAD_NOW}"));
+    assert_eq!(p.first_byte("Chat"), None);
+    // At the undo's yes, and right after the undo.
+    p.switching.watch = sees.clone();
+    p.press(&["Chat"], false);
+    p.until(Switching::shows_a_question);
+    p.yes();
+    p.asks_back();
+    p.switching.watch = Arc::new(|_| Now::Unread);
+    assert_eq!(p.yes(), format!("Chat: {UNREAD_BACK}"));
+    assert_eq!(p.first_byte("Chat"), Some(3));
+    p.switching.watch = sees;
+    p.switching.watch = unread_from(&p, Op::DeleteValue);
+    p.asks_back();
+    let said = p.yes();
+    assert!(
+        said.contains("couldn't be read whole right after"),
+        "{said}"
+    );
+    assert_eq!(p.first_byte("Chat"), None);
 }
 
 /// The same, and the record was changed too by then: it can't be taken back, and that is said.
@@ -614,16 +754,27 @@ fn an_unknown_windows_is_never_written_to() {
     assert_eq!(p.first_byte("Chat"), None);
 }
 
+/// "Off" as another program writes it, with a time of its own.
+fn off_by_another() -> RegValue {
+    RegValue {
+        kind: RegValue::BINARY,
+        data: vec![3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8],
+    }
+}
+
 /// Windows reports an error although something is written: it isn't called unchanged, and the undo
-/// is offered. `written`: what stands there after it.
-fn half_failed(written: Vec<u8>) -> (Page, String) {
+/// is offered. `written`: what stands there after it; none: what the switch writes.
+fn half_failed(written: Option<RegValue>) -> (Page, String) {
     let mut p = Page::new();
     p.press(&["Chat"], false);
     p.until(Switching::shows_a_question);
-    let value = RegValue {
-        kind: RegValue::BINARY,
-        data: written,
+    let Yes::Switch { preview, .. } = &p.switching.asking().unwrap().yes else {
+        panic!("another question");
     };
+    let Change::SetValue { value, .. } = &preview.items()[0].change else {
+        panic!("another change");
+    };
+    let value = written.unwrap_or_else(|| value.clone());
     p.system.before_op(Op::SetValue, 0, move |w| {
         w.put_value(&record(), "Chat", value);
     });
@@ -636,7 +787,7 @@ fn half_failed(written: Vec<u8>) -> (Page, String) {
 
 #[test]
 fn a_switch_that_failed_halfway_isnt_called_unchanged() {
-    let (mut p, said) = half_failed(vec![3; 12]);
+    let (mut p, said) = half_failed(None);
     assert!(!said.contains("Nothing was changed"), "{said}");
     assert!(said.contains("Chat may be switched off or not"), "{said}");
     assert_eq!(p.switching.undoable(), Some("switch off Chat"));
@@ -646,13 +797,39 @@ fn a_switch_that_failed_halfway_isnt_called_unchanged() {
     assert_eq!(p.switching.undoable(), None);
 }
 
-/// What stands there isn't what the failed switch would have written: another program's stays.
+/// What stands there isn't, to the byte, what the failed switch writes: another program's record
+/// stays and is named, on or off, and also when the entry itself is gone.
 #[test]
 fn an_undo_after_a_failure_leaves_a_foreign_record() {
-    let (mut p, _) = half_failed(vec![2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let on = RegValue {
+        kind: RegValue::BINARY,
+        data: vec![2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    };
+    for (theirs, gone) in [
+        (on, false),
+        (off_by_another(), false),
+        (off_by_another(), true),
+    ] {
+        let (mut p, _) = half_failed(Some(theirs.clone()));
+        if gone {
+            p.mine.becomes("Chat", None);
+        }
+        p.asks_back();
+        assert_eq!(
+            p.yes(),
+            "Chat was switched by something else since, so it stays as it is now."
+        );
+        assert_eq!(p.system.value(&record(), "Chat"), Some(theirs));
+        assert_eq!(p.switching.undoable(), None, "it would say the same again");
+    }
+}
+
+/// The entry is gone, and the record is still the failed switch's own: it is taken back.
+#[test]
+fn an_undo_after_a_failure_cleans_up_for_an_entry_that_is_gone() {
+    let (mut p, _) = half_failed(None);
+    p.mine.becomes("Chat", None);
     p.asks_back();
-    let said = p.yes();
-    assert!(said.contains("switched by something else since"), "{said}");
-    assert_eq!(p.first_byte("Chat"), Some(2));
-    assert_eq!(p.switching.undoable(), None, "it would say the same again");
+    assert!(p.yes().starts_with("Chat: undone."));
+    assert_eq!(p.first_byte("Chat"), None);
 }

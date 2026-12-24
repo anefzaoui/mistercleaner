@@ -15,6 +15,7 @@ pub mod dialog;
 mod health;
 pub(crate) mod options;
 mod registry;
+pub(crate) mod soon;
 #[cfg(any(test, debug_assertions, feature = "dev"))]
 pub(crate) mod storage_demo;
 pub(crate) mod sysinfo;

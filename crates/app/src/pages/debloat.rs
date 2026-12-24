@@ -7,10 +7,11 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use egui::{Color32, Pos2, Rect, Ui, pos2, vec2};
+use egui::{Rect, Ui, pos2, vec2};
 use mcl_debloat::apps::{App, Apps, Group, NoList, Size, Total, totals};
 
 use super::custom::{count_text, size_text};
+use super::soon::{self, line};
 use super::table::{self, Col, Rows, Table};
 use super::{heading, subnav};
 use crate::appicons::{Kind, Known};
@@ -434,36 +435,18 @@ fn other_account(now: &Now) -> Option<String> {
 pub fn debloat(ui: &mut Ui, r: Rect, page: usize, st: &mut State) -> Option<usize> {
     let (picked, body) = subnav(ui, r, Section::Debloat, page);
     let pg = DEBLOAT[picked.unwrap_or(page)];
-    match soon(pg.id) {
+    match will_hold(pg.id) {
         None => apps_page(ui, body, st),
         Some(lines) => {
-            let t = theme::get();
             heading(ui, body, pg.label, "");
-            line(
-                ui,
-                body.min + vec2(16.0, 38.0),
-                "Not built yet.",
-                t.text_dim,
-            );
-            for (i, words) in lines.iter().enumerate() {
-                let at = body.min + vec2(16.0, 72.0 + 20.0 * i as f32);
-                line(ui, at, words, t.text);
-            }
+            soon::under_heading(ui, body, lines);
         }
     }
     picked
 }
 
-/// A line of text on the page, for screen readers too.
-fn line(ui: &Ui, at: Pos2, words: &str, ink: Color32) {
-    let r = text::draw(ui, at, words, UI, ink, theme::get().content_bg);
-    let id = egui::Id::unique(("debloat-line", words));
-    ui.interact(r, id, egui::Sense::hover())
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, words));
-}
-
 /// What a page that isn't built yet will hold (docs/debloat.md); none for one that is.
-fn soon(id: &str) -> Option<&'static [&'static str]> {
+fn will_hold(id: &str) -> Option<&'static [&'static str]> {
     Some(match id {
         "components" => &[
             "Here you will turn parts of Windows on and off:",
@@ -708,7 +691,7 @@ mod tests {
     #[test]
     fn every_page_is_built_or_says_what_it_will_hold() {
         for p in DEBLOAT {
-            assert_eq!(soon(p.id).is_none(), p.id == "apps", "{}", p.id);
+            assert_eq!(will_hold(p.id).is_none(), p.id == "apps", "{}", p.id);
         }
     }
 

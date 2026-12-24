@@ -42,8 +42,9 @@ pub enum News {
     /// What each change is about, in the order they were given.
     Looked(Vec<Now>),
     Previewed(Box<Preview>),
-    /// Nothing was written: these changes, by their numbers, are about something else by now.
-    Stale(Vec<u32>),
+    /// Nothing was written: these changes, by their numbers, are about this by now, and not what
+    /// was agreed; or it can't be told.
+    Stale(Vec<(u32, Now)>),
     /// How the run ended, what the look after it found for each change that was made, and the
     /// batches as they are now.
     Ran(BatchReport, Vec<(u32, After)>, Vec<BatchView>),
@@ -62,10 +63,10 @@ pub enum After {
     AsAsked,
     /// The same entry, and its record, read again, says something else.
     NotShown,
-    /// Another entry, or none: the change was taken back at once.
-    TakenBack,
+    /// Another entry, or none, or it can't be told: this. The change was taken back at once.
+    TakenBack(Now),
     /// The same, and it couldn't be taken back.
-    Left(UndoError),
+    Left(Now, UndoError),
 }
 
 /// What came of undoing one change.
@@ -76,10 +77,11 @@ pub enum Undid {
     Gone,
     /// It is undone, and its record, read again, says something else.
     NotShown,
-    /// It is undone, and in that very moment the entry became another one: this.
+    /// It is undone, and right after it the entry was another one, or none, or it can't be told:
+    /// this.
     Replaced(Now),
-    /// The entry isn't the one of the question any more: not undone.
-    Stale,
+    /// The entry isn't the one of the question any more, or that can't be told: not undone.
+    Stale(Now),
     Failed(UndoError),
 }
 
@@ -308,11 +310,11 @@ fn serve<S: System>(
                 }
             }
             Order::Run(preview, agreed, watch, progress) => {
-                let stale: Vec<u32> = (1..)
+                let stale: Vec<(u32, Now)> = (1..)
                     .zip(preview.items())
                     .filter(|(_, i)| matches!(i.action, Action::Apply))
-                    .filter(|(n, i)| !as_agreed(&agreed, *n, &watch(&i.change)))
-                    .map(|(n, _)| n)
+                    .map(|(n, i)| (n, watch(&i.change)))
+                    .filter(|(n, now)| !as_agreed(&agreed, *n, now))
                     .collect();
                 if !stale.is_empty() {
                     say(News::Stale(stale));
@@ -360,8 +362,8 @@ fn looked_after<S: System>(
         let after = if !as_agreed(agreed, n, &now) {
             let back = report.batch.ok_or(UndoError::NoSuchChange);
             match back.and_then(|b| engine.undo_change(b, n, UndoOptions::default())) {
-                Ok(()) => After::TakenBack,
-                Err(e) => After::Left(e),
+                Ok(()) => After::TakenBack(now),
+                Err(e) => After::Left(now, e),
             }
         } else if now.on() == wants(&item.change) {
             After::AsAsked
@@ -383,29 +385,30 @@ fn undo<S: System>(
     let mut out = Vec::new();
     for (n, was) in agreed.iter().rev() {
         let step = engine.batch(batch).and_then(|b| b.steps.get(n));
-        let of = |s: &StepView| (s.step.change.clone(), s.status == PARTLY);
-        let Some((change, partly)) = step.map(of) else {
+        let of = |s: &StepView| (s.step.clone(), s.status == PARTLY);
+        let Some((step, partly)) = step.map(of) else {
             out.push((*n, Undid::Failed(UndoError::NoSuchChange)));
             continue;
         };
-        let now = watch(&change);
+        let change = &step.change;
+        let now = watch(change);
         if !was.same(&now) {
-            out.push((*n, Undid::Stale));
+            out.push((*n, Undid::Stale(now)));
             continue;
         }
         // The engine takes a change that failed halfway back whatever is there now. A record is
-        // written whole or not at all: one that isn't as this change wrote it is someone else's.
-        if partly && matches!(now, Now::There(_)) && now.on() != wants(&change) {
-            let why = "it isn't as Mister Cleaner wrote it".into();
-            out.push((*n, Undid::Failed(UndoError::Drifted(why))));
+        // written whole or not at all: one that isn't, byte for byte, what this change writes or
+        // what was there before is someone else's, whether its entry is there or gone.
+        if partly && let Err(why) = engine.untouched(&step) {
+            out.push((*n, Undid::Failed(why)));
             continue;
         }
         let undid = match engine.undo_change(batch, *n, UndoOptions::default()) {
             Err(e) => Undid::Failed(e),
             Ok(()) => {
-                let now = watch(&change);
+                let now = watch(change);
                 // Only a switch the other way was ever made.
-                let back = wants(&change).map(|on| !on);
+                let back = wants(change).map(|on| !on);
                 match &now {
                     now if !was.same(now) => Undid::Replaced(now.clone()),
                     Now::Gone => Undid::Gone,

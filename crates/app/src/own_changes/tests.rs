@@ -279,7 +279,7 @@ fn what_nobody_looked_at_isnt_made_or_undone() {
     next(&mut s);
     let preview = previewed(&mut s, vec![off("One"), off("Two")]);
     s.run(preview, agreed(1), &nothing()).unwrap();
-    assert!(matches!(next(&mut s), News::Stale(n) if n == [2]));
+    assert!(matches!(next(&mut s), News::Stale(n) if n == [(2, Now::Gone)]));
     let preview = previewed(&mut s, vec![off("One")]);
     s.run(preview, agreed(1), &nothing()).unwrap();
     let News::Ran(report, _, batches) = next(&mut s) else {
@@ -292,5 +292,5 @@ fn what_nobody_looked_at_isnt_made_or_undone() {
     let News::Undone(undo, _) = next(&mut s) else {
         panic!("not answered");
     };
-    assert_eq!(undo, [(1, Undid::Stale)]);
+    assert_eq!(undo, [(1, Undid::Stale(Now::Unread))]);
 }

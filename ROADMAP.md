@@ -22,6 +22,7 @@ changelog says.
   - ✅ Check for updates in the bottom bar is a real link: by mouse, keyboard or screen reader it starts the update check, and the bar says how it goes ([#125](https://github.com/anefzaoui/mistercleaner/issues/125))
     - ✅ Its review follow-ups: a request to this computer never goes through the proxy, tests for the window waking on the answer and for the focus mark, and the development switch asks only servers on this computer ([#125](https://github.com/anefzaoui/mistercleaner/issues/125))
   - 📋 Health Check, every Tools and Options page (waiting on reference captures, [#3](https://github.com/anefzaoui/mistercleaner/issues/3))
+    - ✅ Until they are built they say so, and what they will do, in place of a button that does nothing without a word; Options > About names the version, the licence and the source ([#1](https://github.com/anefzaoui/mistercleaner/issues/1))
   - 🔄 One list behind every list, tree and table, its behaviour from Mister Download Manager's ([#112](https://github.com/anefzaoui/mistercleaner/issues/112))
     - ✅ Scrolling as Windows does it (the wheel, the scroll bar's thumb, track and arrows), selection apart from ticking, the keys, keyboard focus, a context menu and Copy: Custom Clean's lists and results, Registry's checks and results, the Tools lists
     - ✅ The selection box with scrolling past the edges, a cut name's tip, the page's Ctrl+A, the lists for screen readers, and the tree's selection kept on its rows when the list changes
@@ -92,6 +93,7 @@ changelog says.
     - ✅ A crash report without a snapshot says in plain words why its folder was refused, a sentence for each reason; Windows' own message and number are on a details line ([#216](https://github.com/anefzaoui/mistercleaner/issues/216))
     - ✅ The window says when a run makes no crash reports and why, and what to do where moving its folder helps; the note of a start as administrator no longer promises them then ([#222](https://github.com/anefzaoui/mistercleaner/issues/222))
     - ✅ A crash whose own record can't be read still gets its snapshot, without that record, and the report says so ([#100](https://github.com/anefzaoui/mistercleaner/issues/100))
+    - ✅ The late answer of a freeze's snapshot that was given up is no longer taken for a later crash's, which then had none; whether two waiting threads each get their answer is tested whatever the timing ([#269](https://github.com/anefzaoui/mistercleaner/issues/269))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
   - ✅ Wired into the app: data folder (hardened), single instance, the log ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
@@ -167,6 +169,7 @@ Phase E, the classic cleaner's features done properly:
   - 🔄 Definitions from BleachBit and Winapp2, and Analyze (crate; Run Cleaner next)
     - ✅ Analyze asks the file system about each folder once instead of again for every rule (on an empty profile, 4,000 questions instead of 142,000), with the same results ([#151](https://github.com/anefzaoui/mistercleaner/issues/151))
     - ✅ Analyze's limits fit a large profile: a folder's entries count once, however many items look there, and 300,000 things can be listed instead of 200,000, the same results in no more memory; when it does stop early, the page says so and why, marks every row it didn't finish, also two that share a definition, and the plan for Run Cleaner carries it ([#159](https://github.com/anefzaoui/mistercleaner/issues/159))
+    - ✅ A row that cleans the same things as a row above it says that they are counted there, instead of showing zeros ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
     - ✅ The test of the vendored files reads the checkout it is run in, also when two checkouts share one build folder, and names the file it can't read ([#119](https://github.com/anefzaoui/mistercleaner/issues/119))
   - ✅ The page: its items from the definitions, the installed applications found and listed, and a read-only Analyze with its progress, cancel and results (Run Cleaner stays off)
   - ✅ Custom Clean takes the shared folders from Windows itself, and the account's own only inside its profile; one that is elsewhere is left out, and the results say so

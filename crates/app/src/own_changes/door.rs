@@ -18,8 +18,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use mcl_changes::{
-    BatchReport, BatchView, Change, Config, Engine, EngineError, Exclusions, JournalError,
-    PackageKind, Preview, Recovery, RegRoot, RunProgress, SysError, System, UndoError, UndoOptions,
+    Action, BatchReport, BatchView, Change, Config, Engine, EngineError, ErrorKind, Exclusions,
+    JournalError, PackageKind, Preview, Recovery, RegRoot, RunProgress, Step, SysError, System,
+    UndoError, UndoOptions,
 };
 
 /// What a page changes of the account's own.
@@ -338,6 +339,23 @@ impl<S: System> Own<S> {
             return Err(Refused::NotAllowed);
         }
         Ok(self.engine.preview_excluding(title, changes, exclusions))
+    }
+
+    /// Whether what `step` is about is, to the byte, as the step makes it or as it was before, by
+    /// the engine's own reading. Else why not: something else changed it, or it can't be read.
+    pub(super) fn untouched(&self, step: &Step) -> Result<(), UndoError> {
+        let now = self.engine.preview("", vec![step.change.clone()]);
+        match now.items().first() {
+            Some(i) if i.action == Action::AlreadyDone => Ok(()),
+            Some(i) if i.action == Action::Apply && i.old == step.old => Ok(()),
+            Some(i) if i.action == Action::Apply => Err(UndoError::Drifted(
+                "it isn't as Mister Cleaner wrote it".into(),
+            )),
+            _ => Err(UndoError::System(SysError::new(
+                ErrorKind::Other,
+                "what is there now can't be read",
+            ))),
+        }
     }
 
     /// Makes exactly what `preview` says. [`RunProgress::stop`] ends it after the change it is at.

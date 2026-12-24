@@ -67,7 +67,7 @@ Off in every release until it has passed in the test machines (`SWITCH_STARTUP`)
 - **An entry that changed** (its value, or a byte of its file) isn't switched. It is compared with the
   list before the question, and with the question right before the write: one that changed then stops
   the whole switch. It is compared once more right after: a switch that hit another entry is taken
-  back at once.
+  back at once. The page says which it was: another entry, none, or one that couldn't be read.
 - **"Is switched off"** is said only when the record, read again as Windows reads it, says so. Whether
   Windows then starts the program isn't looked at.
 - **Undo** asks too, and shows what the entry starts now: another program may have taken its name
@@ -78,7 +78,10 @@ Off in every release until it has passed in the test machines (`SWITCH_STARTUP`)
   can still be undone.
 - **A switch that failed or was cut in the middle:** the page looks up at once what stands, says so, and
   offers its undo. One that Windows refused although something was written isn't called unchanged; its
-  undo leaves a record that isn't as the switch wrote it.
+  undo leaves a record that isn't, byte for byte, as the switch wrote it. An undo is offered only when
+  something was written.
+- **When it isn't known what can be undone** (another Mister Cleaner has the record of changes open, it is
+  damaged, or Mister Cleaner runs as administrator), Undo says that, and the page's next reading looks again.
 - **Off, with the reason:** an entry that is the whole computer's; one that runs once; one whose record,
   value or file can't be read whole; one whose name isn't whole text, or that Windows takes for
   another's (it ends in a dot or a space, or is a device's); a file that shares its record with another;
