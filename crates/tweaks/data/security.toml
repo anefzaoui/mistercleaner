@@ -662,3 +662,32 @@ on = 2
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "no-autorun"
+name = "Never start programs from a disc or drive by itself"
+does = "Windows ignores the start commands (autorun.inf) on discs and drives that are put in."
+loses = "The setup of an old program disc has to be started by hand."
+page = "security"
+group = "Drives and devices"
+words = ["autorun.inf", "USB stick", "CD"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-autoplay#setdefaultautorunbehavior" },
+    { from = 15063, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-autoplay#setdefaultautorunbehavior", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/win32/shell/autoplay-reg", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "NoAutorun"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [2]
+policy = true
