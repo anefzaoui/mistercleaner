@@ -193,6 +193,9 @@ Phase E, the classic cleaner's features done properly:
     - 📋 The change engine moves such a set whole or puts it back; until then every database file is refused. Which files came later, and which one has become a database, can be told right before the move, and so can what an item excludes and whether a browser's lock file is held
     - 📋 A holding folder on each volume, for administrators only: until then nothing on another drive than Windows' can be cleaned, so not a profile that was moved to a second drive either
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze
+  - 🔄 Options > Exclude, Include, Cookies and Scheduling: lists of your own that Analyze goes by, and a plan for a clean by itself, which nothing starts yet ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
+    - ✅ Their rules in `mcl-lists`: what is refused, what can't be read never makes a clean do more, the sites read from the browsers' files
+    - 📋 Browse buttons beside the paths, single cookies taken out of a browser's file, and the task Windows starts
   - 📋 A user's own `winapp2.ini` beside the program, or one chosen in Options, over the built-in one
   - 📋 The built-in Winapp2.ini updated from the Winapp2 project between releases, checked before use
 - 🔄 Registry: low-risk checks with a backup before every fix ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
