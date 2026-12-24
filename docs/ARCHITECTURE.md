@@ -187,7 +187,9 @@ dump: when it crashes, panics or its window stops answering, it asks, and the mo
 minidump of every thread from outside (`client.rs`, `monitor.rs`), of the app's process only. The
 two meet on 127.0.0.1 (`loopback.rs`): the app hands the monitor a random key over the monitor's
 standard input, the monitor says its port over its standard output (both pipes only the two
-hold), and each connection proves both sides with that key before anything else is said. The
+hold), and each connection proves both sides with that key before anything else is said. Each ping
+and each dump has a number that its answer gives back, so the late answer of one that was given up is
+taken for no other's (#269). The
 standard input carries nothing else but the session's end (below), and it also tells the monitor the app
 has ended: Windows closes it however the app ends.
 The monitor's standard error is always the null device: it never inherits the app's, which can be
@@ -1367,7 +1369,8 @@ two versions, so a tick counts only for what it was given to:
 | `on:` and a mark, and nobody has read the entry | not ticked |
 | `on:` and a mark, and the entry is safe now | ticked, also when its rules changed |
 | `on:` and a mark, and it loses something now | ticked while the mark is the same |
-| `on:nothing`, given while the entry did nothing | ticked while it does nothing; then its default |
+| `on:nothing`, given while the entry did nothing | ticked once it does something, when it is safe; not ticked when it loses something |
+| anything, and the entry isn't built yet | not ticked, and it can't be; what is saved counts once it is built |
 | anything else | not ticked, also where the default is ticked |
 
 The mark (`crates/cleaners/src/mark.rs`, which describes its fixed form) is a short hash of what the
@@ -1375,7 +1378,11 @@ person agreed to: whether something is lost, the sentence the page says, and eve
 of the definitions. A safe entry keeps its tick when they change: it deletes only what comes back by
 itself, and an update of the definitions would otherwise untick harmless boxes for no reason a person could
 see. An item of the page that does nothing yet has the mark `nothing`; `OWN_CODE` in `page.rs` ends
-that on the day our own code does its job.
+that on the day our own code does its job. Whether an item is built is asked in one place, `built` in
+`page.rs`: it goes by the rules of its definitions, and by `OWN_CODE`. Files and registry entries can be
+carried out; an edit inside a file can't yet (`Rule::not_built`). So an item is built by itself once a
+definition of files does its job, one that is only such edits isn't, and one that is partly such edits
+says which part is missing. The change that writes an edit takes its command out of `Rule::not_built`.
 
 What isn't used stays in the file: another word, an id of a newer version, an application that
 isn't on this PC. When the list itself can't be used, the bar above the page says so:

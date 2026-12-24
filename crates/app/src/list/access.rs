@@ -166,6 +166,12 @@ pub fn describe(ui: &Ui, list: Id, row: usize, text: &str) {
         .accesskit_node_builder(row_id(list, row), |b| b.set_description(text));
 }
 
+/// Says that a row shown this frame is off: it can be read and selected, but its box does nothing.
+pub fn off(ui: &Ui, list: Id, row: usize) {
+    ui.ctx()
+        .accesskit_node_builder(row_id(list, row), |b| b.set_disabled());
+}
+
 /// Row `i`'s place among its siblings in a tree of `levels`, and how many they are.
 fn siblings(levels: &[u8], i: usize) -> (usize, usize) {
     let level = levels[i];
