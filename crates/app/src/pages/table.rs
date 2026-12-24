@@ -60,6 +60,10 @@ pub trait Rows {
     fn dim(&self, _id: usize) -> bool {
         false
     }
+    /// Its first cell takes the whole row: the other columns have nothing to say of it.
+    fn whole_row(&self, _id: usize) -> bool {
+        false
+    }
     /// What else there is to say, under the row while the pointer or the keys rest on it.
     fn note(&self, _id: usize) -> Option<String> {
         None
@@ -444,7 +448,10 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
             row.fill(ui, row.rect, bg);
             let clip = ui.clip_rect();
             row.ends_at(ui, lanes.get(main).map_or(row.rect.left(), |l| l.0));
-            for (n, (col, &(x0, x1))) in t.cols.iter().zip(&lanes).enumerate() {
+            let alone = rows.whole_row(row.id);
+            let drawn = if alone { 1 } else { lanes.len() };
+            for (n, (col, &(x0, x1))) in t.cols.iter().zip(&lanes).enumerate().take(drawn) {
+                let x1 = if alone { lanes[lanes.len() - 1].1 } else { x1 };
                 let cell =
                     Rect::from_min_max(pos2(x0, row.rect.top()), pos2(x1 - 1.0, row.rect.bottom()));
                 if !cell.intersects(row.rect) {
