@@ -129,6 +129,9 @@ pub struct State {
     made: HashMap<u32, String>,
     /// The drives, once they were read; none in it when they couldn't be.
     drives: Option<Option<Vec<Drive>>>,
+    /// Every drive's volume seen so far: a drive's row is its place here, so that it keeps its
+    /// number when another one comes or goes.
+    volumes: Vec<String>,
     point_list: table::State,
     drive_list: table::State,
     icons: Icons,
@@ -173,6 +176,11 @@ impl State {
     fn take(&mut self, part: Part) {
         match part {
             Part::Drives(drives) => {
+                for d in drives.iter().flatten() {
+                    if !self.volumes.contains(&d.volume.id) {
+                        self.volumes.push(d.volume.id.clone());
+                    }
+                }
                 self.drives = Some(drives);
                 self.drive_list.changed();
             }
@@ -509,12 +517,13 @@ impl Rows for PointRows<'_> {
     }
 }
 
-/// The drives' rows, by their place in the list.
+/// The drives' rows, by their volume's place in [`State::volumes`].
 struct DriveRows<'a>(&'a State);
 
 impl DriveRows<'_> {
     fn drive(&self, id: usize) -> Option<&Drive> {
-        self.0.all_drives().get(id)
+        let volume = self.0.volumes.get(id)?;
+        self.0.all_drives().iter().find(|d| d.volume.id == *volume)
     }
 
     fn room(&self, drive: &Drive) -> String {
@@ -871,7 +880,8 @@ pub fn restore(ui: &mut Ui, r: Rect, st: &mut State) {
         pos2(p.right(869.0), p.bottom(598.0)),
     );
     let area = framed(ui, frame);
-    let ids: Vec<usize> = (0..st.all_drives().len()).collect();
+    let row = |d: &Drive| st.volumes.iter().position(|v| *v == d.volume.id);
+    let ids: Vec<usize> = st.all_drives().iter().filter_map(row).collect();
     let table = Table {
         id: Id::unique("tools-restore-drives"),
         label: "Protection of the drives",

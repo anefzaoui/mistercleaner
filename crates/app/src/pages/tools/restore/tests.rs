@@ -218,6 +218,17 @@ fn a_new_reading_keeps_the_selection() {
     assert_eq!(st.picked(), None);
 }
 
+/// A drive that goes leaves the others their rows, and so the selection.
+#[test]
+fn a_drive_keeps_its_row_when_another_goes() {
+    let (_, mut st) = shown("1");
+    let mut drives = st.all_drives().to_vec();
+    drives.remove(0);
+    st.take(Part::Drives(Some(drives)));
+    assert_eq!(DriveRows(&st).cell(1, 0), "Files (D:)");
+    assert_eq!(DriveRows(&st).cell(0, 0), "");
+}
+
 /// Create, Remove and Ask Windows are off: a click opens no question and starts nothing. Restore
 /// is on, and from made-up points it opens nothing either.
 #[test]
