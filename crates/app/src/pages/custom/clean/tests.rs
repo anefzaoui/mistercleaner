@@ -383,7 +383,7 @@ fn every_file_that_would_be_replaced_is_named() {
     let mut h = Harness::at(State::CutMany);
     let name = |n: u64| format!("state-{n}.db");
     for n in 1..=7 {
-        let named = |node: &Node| node.label().is_some_and(|l| l.contains(&name(n)));
+        let named = |node: &Node| node.value().is_some_and(|v| v.contains(&name(n)));
         assert!(h.nodes.iter().any(named), "{n} has no node");
     }
     let dialog = h.nodes.iter().find(|n| n.role() == Role::Dialog);
@@ -903,6 +903,7 @@ fn an_answer_closes_the_box_at_once() {
                 h.click("Put back anyway");
             }
             assert!(boxed(&h), "{state:?}");
+            h.read();
             let yes = match state {
                 State::Cut => PUT_BACK_ONE.into(),
                 _ => words::delete_question(files(212, 0), 1).1,
