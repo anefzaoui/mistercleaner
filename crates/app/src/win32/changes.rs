@@ -2461,7 +2461,7 @@ fn restore_point_call() -> Option<SetRestorePoint> {
 }
 
 /// Removes the restore point `number` (`SRRemoveRestorePoint`): Windows' status, 0 for done.
-fn remove_restore_point(number: u32) -> u32 {
+pub(super) fn remove_restore_point(number: u32) -> u32 {
     let Some(f) = srclient(c"SRRemoveRestorePoint") else {
         return windows_sys::Win32::Foundation::ERROR_PROC_NOT_FOUND;
     };

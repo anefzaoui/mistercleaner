@@ -242,7 +242,7 @@ fn disks() -> Option<Vec<DiskDevice>> {
 }
 
 /// Every volume's name, letters or not, media or not.
-fn volumes() -> Option<Vec<String>> {
+pub(super) fn volumes() -> Option<Vec<String>> {
     struct Find(HANDLE);
     impl Drop for Find {
         fn drop(&mut self) {
@@ -304,7 +304,7 @@ fn volume_device(volume: &str) -> Result<VolumeDevice, u32> {
 }
 
 /// The volume's letters and mount folders.
-fn mounts(volume: &str) -> Vec<String> {
+pub(super) fn mounts(volume: &str) -> Vec<String> {
     let w = wide(volume);
     let mut buf = vec![0u16; 1024];
     for _ in 0..2 {
