@@ -43,10 +43,10 @@ fn unique() -> String {
 /// A test's own registry key, `HKCU\Software\MisterCleanerTest-<unique>` (not made yet), removed
 /// with all it holds when the test ends (link keys as links, by the system under test's own
 /// walk: `RegDeleteTreeW` would follow them). It has no parent that a test removes.
-pub(in crate::win32) struct TestKey(pub(in crate::win32) RegKey);
+pub(crate) struct TestKey(pub(crate) RegKey);
 
 impl TestKey {
-    pub(in crate::win32) fn new() -> TestKey {
+    pub(crate) fn new() -> TestKey {
         TestKey(RegKey::new(
             RegRoot::CurrentUser,
             &format!(r"Software\MisterCleanerTest-{}", unique()),

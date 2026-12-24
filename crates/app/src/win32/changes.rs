@@ -3074,7 +3074,7 @@ impl Win32System {
 
     /// One whose person's folder is checked from `top` on (tests: a folder of their own).
     #[cfg(test)]
-    fn with_person_top(top: &Path) -> Win32System {
+    pub(crate) fn with_person_top(top: &Path) -> Win32System {
         Win32System {
             person_top: Some(top.to_owned()),
             ..Win32System::new()
@@ -4262,4 +4262,4 @@ const _: () =
     assert!(HELPER_LINGER.as_secs() > RESTORE_POINT_LISTED.as_secs() + 2 * SLOW_READ.as_secs());
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(crate) mod tests;
