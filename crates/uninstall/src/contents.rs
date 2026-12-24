@@ -49,6 +49,10 @@ const PERSONAL_FOLDERS: [&str; 24] = [
     "workspaces",
 ];
 
+/// The endings of files nobody misses once their program is gone: logs, crash dumps, temporary files
+/// and compiled scripts. Any other file may be a person's, and its folder is then not ticked.
+const WORTHLESS: [&str; 8] = ["dmp", "etl", "log", "mdmp", "pyc", "pyo", "temp", "tmp"];
+
 /// Files that run.
 const PROGRAMS: [&str; 7] = ["exe", "dll", "sys", "com", "scr", "ocx", "msi"];
 
@@ -58,6 +62,8 @@ pub struct Contents {
     pub size: u64,
     pub programs: bool,
     pub links: bool,
+    /// Neither a program nor of a kind that is known to be worth nothing.
+    pub unknown: bool,
     /// Each file and folder in it, by its path from here in lower case.
     pub names: BTreeSet<String>,
 }
@@ -106,7 +112,10 @@ pub fn look(
                 Kind::File | Kind::Online => {
                     out.files += 1;
                     out.size = out.size.saturating_add(item.size);
-                    out.programs |= PROGRAMS.contains(&ending(&item.name).as_str());
+                    let ending = ending(&item.name);
+                    let runs = PROGRAMS.contains(&ending.as_str());
+                    out.programs |= runs;
+                    out.unknown |= !runs && !WORTHLESS.contains(&ending.as_str());
                 }
             }
         }
@@ -133,7 +142,7 @@ mod tests {
             (c.files, c.size, c.programs, c.links),
             (2, 12, false, false)
         );
-        assert!(c.names.contains(r"\in\deep\b.dat"));
+        assert!(c.unknown && c.names.contains(r"\in\deep\b.dat"));
         pc.file(r"C:\F\In\x.DLL", 1);
         pc.link(r"C:\F\Link", r"C:\Else");
         let c = at(&pc, r"C:\F").unwrap();
@@ -174,6 +183,6 @@ mod tests {
 
     #[test]
     fn the_lists_are_in_order() {
-        assert!(PERSONAL.is_sorted() && PERSONAL_FOLDERS.is_sorted());
+        assert!(PERSONAL.is_sorted() && PERSONAL_FOLDERS.is_sorted() && WORTHLESS.is_sorted());
     }
 }
