@@ -10,7 +10,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use egui::Context;
 use mcl_changes::{
-    Action, BatchKind, BatchReport, BatchView, Change, Exclusions, Outcome, Preview, UndoError,
+    Action, BatchKind, BatchReport, BatchView, Change, Exclusions, Outcome, Preview, Status,
+    StepView, UndoError,
 };
 
 use crate::own_changes::{
@@ -26,12 +27,14 @@ const AGAIN: Duration = Duration::from_millis(500);
 const COMPUTERS: &str = "This entry starts for everyone on this computer. Switching it needs an administrator's rights, which comes in a later version.";
 pub const NOTHING_SELECTED: &str = "Select an entry to switch it on or off.";
 const BUSY: &str = "Another page of Mister Cleaner is at work. This goes on by itself after it.";
-const CUT: &str = "Mister Cleaner was stopped in the middle of the last switch. What it had already switched can be undone.";
+const CUT: &str = "Mister Cleaner was stopped in the middle of the last switch.";
+const NO_SWITCH: &str = "There is no switch to undo.";
 const KEPT: &str = "Only Windows' record of whether an entry is on is written, as Task Manager does. The entry itself isn't touched. Undo puts the old record back.";
 const STAY: &str = "These stay as they are:";
 const CHANGED: &str =
     "it changed since the list was read, so it isn't switched. The list is read again.";
 const UNREAD_BACK: &str = "what it starts can't be read whole now, so it isn't undone and stays switched as it is. Undo works again once it can be read; until then, Task Manager can switch it.";
+const UNREAD_NOW: &str = "what it starts couldn't be read whole right before the switch, so nobody could tell if it changed.";
 const STALE: &str = "Nothing was changed: what is selected became something else while the question was open. The list is read again.";
 
 /// Gives a page its session; a test gives one over a made-up Windows.
@@ -157,6 +160,8 @@ pub struct Switching {
     undo: Option<(u64, String)>,
     /// Switches that something else has changed since: they stay, and the ones before can be undone.
     passed: Vec<u64>,
+    /// Why it isn't known what can be undone.
+    unclear: Option<String>,
     /// What came of the last order.
     said: Option<String>,
     /// The list is older than what was seen since.
@@ -239,6 +244,7 @@ impl Switching {
             step: Step::Idle,
             undo: None,
             passed: Vec::new(),
+            unclear: None,
             said: None,
             old: false,
             unsure: false,
@@ -280,6 +286,22 @@ impl Switching {
     /// What can be undone, in words.
     pub fn undoable(&self) -> Option<&str> {
         self.undo.as_ref().map(|(_, what)| what.as_str())
+    }
+
+    /// Why it isn't known what can be undone, while that is so.
+    pub fn unclear(&self) -> Option<&str> {
+        let open = self.closed.is_none() && self.undo.is_none();
+        self.unclear.as_deref().filter(|_| open)
+    }
+
+    /// Why Undo can't be pressed; none when it can.
+    pub fn no_undo(&self) -> Option<&str> {
+        match (self.closed, &self.undo) {
+            (Some(why), _) => Some(why),
+            _ if !self.idle() => Some("Mister Cleaner is at work."),
+            (None, None) => Some(self.unclear().unwrap_or(NO_SWITCH)),
+            (None, Some(_)) => None,
+        }
     }
 
     /// What there is to say: what came of the last order, or what is waited for.
@@ -333,6 +355,18 @@ impl Switching {
         if self.idle() && self.closed.is_none() {
             self.start(ctx, Want::Look);
         }
+    }
+
+    /// The page's list is read again: so is what can be undone, if it couldn't be told before.
+    pub fn look_again(&mut self, ctx: &Context) {
+        if self.unclear().is_some() {
+            self.look(ctx);
+        }
+    }
+
+    /// For a picture: the page as a Mister Cleaner that may not switch shows it.
+    pub fn close(&mut self) {
+        self.closed = Some(shut(Closed::NotYet));
     }
 
     /// Enable or Disable: what the entries are now comes next, then the preview and the question.
@@ -405,8 +439,11 @@ impl Switching {
                 self.step = Step::Waiting(want, Instant::now() + AGAIN);
                 ctx.request_repaint_after(AGAIN);
             }
-            // What can be undone isn't asked by the person: nothing is said of it.
-            Err(_) if matches!(want, Want::Look) => self.looked_up(),
+            // What can be undone isn't asked by the person: only Undo says why.
+            Err(r) if matches!(want, Want::Look) => {
+                self.unclear = Some(not_looked_up(&r.into()));
+                self.looked_up();
+            }
             Err(r) => self.end(Some(refused(r))),
         }
     }
@@ -454,13 +491,16 @@ impl Switching {
         match (news, step) {
             (News::Opened(recovery, batches), Step::Opening(want)) => {
                 self.undo = last(&batches, &self.passed);
-                let cut = |b: &BatchView| {
+                self.unclear = None;
+                let cut = |b: &&BatchView| {
                     recovery.interrupted.contains(&b.id) && b.title.starts_with(TITLE)
                 };
+                let undo = self.undo.as_ref().map(|(id, _)| *id);
+                let cut = batches.iter().rev().find(cut).map(|b| was_cut(b, undo));
                 let looks = matches!(want, Want::Look);
                 self.order(want, &batches);
-                if looks && batches.iter().any(cut) {
-                    self.said = Some(CUT.into());
+                if looks && cut.is_some() {
+                    self.said = cut;
                 }
             }
             (News::Looked(now), Step::Looking(wanted)) => self.looked(now, wanted),
@@ -489,7 +529,13 @@ impl Switching {
                 self.undo = last(&batches, &self.passed);
                 self.end(Some(undone(&all, &names)));
             }
-            (News::Failed(_), Step::Opening(Want::Look)) => self.looked_up(),
+            (News::Failed(f), Step::Opening(want)) => {
+                self.unclear = Some(not_looked_up(&f));
+                match want {
+                    Want::Look => self.looked_up(),
+                    _ => self.end(Some(failed(f))),
+                }
+            }
             (News::Failed(f), _) => self.end(Some(failed(f))),
             (News::Ended, Step::Idle) => self.session = None,
             (News::Ended, _) => self.end(Some("Mister Cleaner couldn't finish this.".into())),
@@ -650,10 +696,50 @@ impl Switching {
     }
 }
 
-/// Nothing was written, because of these entries.
-fn stale(changed: &[u32], names: &Names) -> String {
-    let which: Vec<&str> = changed.iter().map(|n| name(names, *n)).collect();
-    format!("{STALE} It is about: {}.", which.join(", "))
+/// Nothing was written, because of these entries: they are something else now, or can't be told.
+fn stale(changed: &[(u32, Now)], names: &Names) -> String {
+    let of = |unread: bool| -> Vec<&str> {
+        let these = changed
+            .iter()
+            .filter(|(_, now)| (*now == Now::Unread) == unread);
+        these.map(|(n, _)| name(names, *n)).collect()
+    };
+    let (other, unread) = (of(false), of(true));
+    let mut said = match other.as_slice() {
+        [] => vec!["Nothing was changed.".to_string()],
+        some => vec![format!("{STALE} It is about: {}.", some.join(", "))],
+    };
+    said.extend(unread.iter().map(|n| format!("{n}: {UNREAD_NOW}")));
+    said.join(" ")
+}
+
+/// What is said of a switch that Mister Cleaner's end cut. `undo`: the switch that Undo takes back.
+fn was_cut(batch: &BatchView, undo: Option<u64>) -> String {
+    let stands = undo == Some(batch.id);
+    let unknown = |s: &StepView| matches!(s.status, Status::Unknown(_));
+    let unknown = batch.steps.values().any(unknown);
+    let mut said = vec![CUT];
+    if stands {
+        said.push("What it had already switched can be undone.");
+    }
+    if unknown {
+        said.push(
+            "The record of an entry is neither its old one nor the switch's: look at the list.",
+        );
+    }
+    if !stands && !unknown {
+        said.push("Nothing was switched.");
+    }
+    said.join(" ")
+}
+
+/// What became of an entry right after its record was written.
+fn became(now: &Now) -> &'static str {
+    match now {
+        Now::There(_) => "became another entry at that very moment",
+        Now::Gone => "went away at that very moment",
+        Now::Unread => "couldn't be read whole right after its switch",
+    }
 }
 
 /// What came of a switch. An entry is said to be switched only when its record, read again as
@@ -690,11 +776,12 @@ fn ran(
             After::NotShown => format!(
                 "{name}: Windows' record is written, but read again it doesn't say switched {state}."
             ),
-            After::TakenBack => format!(
-                "{name} became another entry at that very moment, so its switch was taken back."
-            ),
-            After::Left(why) => format!(
-                "{name} became another entry at that very moment, and its switch couldn't be taken back ({why}). Look at what it starts now."
+            After::TakenBack(now) => {
+                format!("{name} {}, so its switch was taken back.", became(now))
+            }
+            After::Left(now, why) => format!(
+                "{name} {}, and its switch couldn't be taken back ({why}). Look at what it starts now.",
+                became(now)
             ),
         });
     }
@@ -755,12 +842,19 @@ fn undone(all: &[(u32, Undid)], names: &Names) -> String {
                  {}. To stop it, select it and press Disable.",
                 now.about
             ),
-            Undid::Replaced(_) => {
-                format!("{name} went away or changed while it was undone. Look at the list.")
+            Undid::Replaced(Now::Gone) => {
+                format!("{name} went away while it was undone. Look at the list.")
             }
-            Undid::Stale => format!(
+            Undid::Replaced(Now::Unread) => format!(
+                "{name}: Windows' old record is back, but what it starts couldn't be read whole right after. Look at the list."
+            ),
+            Undid::Stale(Now::There(_)) => format!(
                 "{name} became another entry while the question was open, so it isn't undone."
             ),
+            Undid::Stale(Now::Gone) => {
+                format!("{name} went away while the question was open, so it isn't undone.")
+            }
+            Undid::Stale(Now::Unread) => format!("{name}: {UNREAD_BACK}"),
             // A later switch of the same entry stands, which something else changed since.
             Undid::Failed(UndoError::Drifted(_) | UndoError::Conflict { .. }) => {
                 format!("{name} was switched by something else since, so it stays as it is now.")
@@ -791,6 +885,27 @@ fn refused(r: Refused) -> String {
         Refused::NoThread => "Mister Cleaner couldn't start this. Nothing was changed.",
     }
     .into()
+}
+
+/// Why it isn't known what can be undone.
+fn not_looked_up(f: &Failure) -> String {
+    match f {
+        Failure::InUse => {
+            "Another Mister Cleaner is making a change, so what can be undone isn't known yet. F5 looks again.".into()
+        }
+        Failure::Raised => RAISED.into(),
+        Failure::Refused(Refused::Closed(why)) => shut(*why).into(),
+        Failure::Refused(_) => "What can be undone couldn't be looked up. F5 looks again.".into(),
+        Failure::Insecure(why) => format!(
+            "The folder for undoing changes isn't safe to use, so nothing can be undone from here: {why}"
+        ),
+        Failure::Damaged(why) => format!(
+            "The record of earlier changes is damaged, so nothing can be undone from here: {why}"
+        ),
+        Failure::Other(why) => {
+            format!("What can be undone couldn't be looked up. F5 looks again. {why}")
+        }
+    }
 }
 
 fn failed(f: Failure) -> String {

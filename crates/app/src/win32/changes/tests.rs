@@ -2361,10 +2361,10 @@ fn only_the_door_starts_a_clean() {
     // Who else may name what, and how often. The plan and the cleaner name the changes and start
     // nothing by that; the cleaner starts a clean, and a deletion, once each, by the door.
     const MAY: [(&str, &str, usize); 7] = [
-        ("app/src/cleaning/plan.rs", "Change::Clean", 0),
-        ("app/src/cleaning/real/look.rs", "Change::Clean", 0),
-        ("app/src/cleaning/real/run.rs", "Change::Clean", 0),
-        ("app/src/cleaning/real/past.rs", "Change::Clean", 0),
+        ("app/src/cleaning/plan.rs", "Change::Clean", 1),
+        ("app/src/cleaning/real/look.rs", "Change::Clean", 2),
+        ("app/src/cleaning/real/run.rs", "Change::Clean", 2),
+        ("app/src/cleaning/real/past.rs", "Change::Clean", 1),
         ("app/src/cleaning/real/run.rs", ".run_asking(", 1),
         ("app/src/cleaning/real/past.rs", ".delete_for_good(", 1),
         // The page orders it of whoever cleans.
@@ -2414,7 +2414,7 @@ fn only_the_door_starts_a_clean() {
         let mut source = source;
         for (_, what, n) in MAY.iter().filter(|(of, ..)| file.ends_with(of)) {
             let times = source.matches(what).count();
-            assert!(times > 0 && (*n == 0 || times == *n), "{what}: {times}");
+            assert_eq!(times, *n, "{}: {what}", file.display());
             source = source.replace(what, "");
             met += 1;
         }

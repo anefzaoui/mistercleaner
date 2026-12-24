@@ -162,12 +162,15 @@ impl State {
                 self.switching.look(ui.ctx());
             }
         }
+        let due = self.due.now(ui);
+        if due {
+            self.switching.look_again(ui.ctx());
+        }
         // A reading under way began before the switch, and may have the old state.
         if self.switching.update(ui.ctx()) {
             self.again = true;
             self.reading = None;
         }
-        let due = self.due.now(ui);
         if (due || self.again) && self.reading.is_none() {
             self.again = false;
             self.start(ui.ctx());
@@ -229,6 +232,7 @@ impl State {
                 listed.entries[0].on = Some(false);
                 self.switching.made_up(&listed.entries[0], false);
             }
+            "closed" => self.switching.close(),
             "tasks" => self.tab = 1,
             "menu" => self.tab = 2,
             "services" => self.tab = 3,
@@ -492,12 +496,8 @@ fn buttons(ui: &mut Ui, r: Rect, st: &mut State) {
         offs.push(off);
     }
     let undo = st.switching.undoable().map(str::to_string);
-    let off = match &undo {
-        None => Some("There is no switch to undo."),
-        Some(_) if !st.switching.idle() => Some("Mister Cleaner is at work."),
-        Some(_) => None,
-    };
-    if parts::button(ui, r, "Undo", 217.0, off) {
+    let off = st.switching.no_undo().map(str::to_string);
+    if parts::button(ui, r, "Undo", 217.0, off.as_deref()) {
         st.switching.press_undo(ui.ctx());
     }
     let mut words: Vec<String> = Vec::new();
@@ -510,6 +510,11 @@ fn buttons(ui: &mut Ui, r: Rect, st: &mut State) {
     }
     if entries.is_empty() && st.switching.said().is_none() {
         words.push(OFF.into());
+    }
+    if st.switching.said().is_none()
+        && let Some(why) = st.switching.unclear()
+    {
+        words.push(why.into());
     }
     if let Some(what) = undo.filter(|_| st.switching.idle()) {
         words.push(format!("Undo takes back: {what}."));

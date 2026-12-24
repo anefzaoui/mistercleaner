@@ -336,3 +336,35 @@ fn disable_asks_then_switches_and_reads_the_list_again() {
     assert_eq!(st.items.len(), 12, "read again");
     assert!(drawn.contains("Example Chat is switched off."), "{drawn}");
 }
+
+/// Another Mister Cleaner makes a change: the page says so under Undo, and looks again when the
+/// window is used again.
+#[test]
+fn what_can_be_undone_is_looked_up_again() {
+    use mcl_changes::fake::FakeSystem;
+    let (ctx, mut st) = shown("1");
+    let (system, dir) = (FakeSystem::new(), tempfile::tempdir().unwrap());
+    let act = crate::own_changes::Act::SwitchStartup;
+    let other = crate::own_changes::door::tried(act, dir.path(), system.clone());
+    let watch = switching::tests::Entries::of(&[]).watch(&system);
+    let at = dir.path().to_path_buf();
+    st.switching = Switching::with(
+        Box::new(move |_| crate::own_changes::made_up(&at, system.clone())),
+        watch,
+    );
+    st.switching.look(&ctx);
+    let drawn = until(&ctx, &mut st, |st| st.switching.unclear().is_some()).join(" ");
+    assert!(drawn.contains("isn't known yet"), "{drawn}");
+    drop(other);
+    let drawn = until(&ctx, &mut st, |st| st.switching.idle()).join(" ");
+    assert!(
+        drawn.contains("isn't known yet"),
+        "nothing was due: {drawn}"
+    );
+    st.due.away();
+    frame(&ctx, &mut st, SIZE, vec![]);
+    until(&ctx, &mut st, |st| {
+        st.switching.idle() && st.switching.unclear().is_none()
+    });
+    assert_eq!(st.switching.no_undo(), Some("There is no switch to undo."));
+}
