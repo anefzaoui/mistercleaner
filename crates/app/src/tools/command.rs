@@ -21,6 +21,12 @@ pub fn program(command: &str, pc: &dyn Pc) -> Found {
     carried(found, args, pc)
 }
 
+/// What follows the program in a command line, its variables in place; none when that is too long.
+pub fn arguments(command: &str, pc: &dyn Pc) -> Option<String> {
+    let command = variables(command, pc)?;
+    Some(first(command.trim(), pc).1.to_string())
+}
+
 /// What a shortcut to `target` starts, its variables already in place: a `%` left in it is part
 /// of the path.
 pub fn of_shortcut(target: &str, arguments: &str, pc: &dyn Pc) -> Found {
