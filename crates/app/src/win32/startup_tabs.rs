@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::ptr::{null, null_mut};
 
+use mcl_startup::classes::Unread;
 use mcl_startup::services::{self, Settings};
 use mcl_startup::tasks::{self, MOST_TASKS, MOST_XML};
 use windows_sys::Win32::Foundation::{
@@ -16,6 +17,7 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::System::LibraryLoader::{
     LOAD_LIBRARY_AS_DATAFILE, LOAD_LIBRARY_AS_IMAGE_RESOURCE, LoadLibraryExW,
 };
+use windows_sys::Win32::System::Registry::REG_MULTI_SZ;
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, ENUM_SERVICE_STATUS_PROCESSW, EnumServicesStatusExW, OpenSCManagerW,
     OpenServiceW, QUERY_SERVICE_CONFIGW, QueryServiceConfig2W, QueryServiceConfigW,
@@ -28,7 +30,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::LoadStringW;
 
 use super::programs::ThisPc;
 use super::{wide, with_com};
-use crate::tools::{Data, Hive, Pc};
+use crate::tools::startup::exact::Reader;
+use crate::tools::{Data, Hive, Raw, Stored, Value};
 
 /// The most folders of tasks read.
 const MOST_FOLDERS: usize = 5000;
@@ -229,9 +232,15 @@ pub fn services() -> Result<services::Found, String> {
             let Some(key) = key.filter(|k| !k.is_empty()) else {
                 continue;
             };
-            let (settings, marked) = settings(&manager, &key);
+            let own = service_key(&key);
+            let held = held(
+                ThisPc.raw_values(Hive::Machine, &own),
+                ThisPc.raw_values(Hive::Machine, &format!(r"{own}\Parameters")),
+            );
+            let (settings, marked) = settings(&manager, &key, held.library);
             out.services.push(services::Given {
-                deleted: marked || is_marked(&key),
+                deleted: if marked { Some(true) } else { held.deleted },
+                parameters: held.parameters,
                 key,
                 display,
                 kind: s.ServiceStatusProcess.dwServiceType,
@@ -254,31 +263,81 @@ fn service_key(key: &str) -> String {
     format!(r"SYSTEM\CurrentControlSet\Services\{key}")
 }
 
-/// Whether the service manager has marked the service for deletion, as it keeps it in the
-/// service's key until nothing uses the service any more.
-fn is_marked(key: &str) -> bool {
-    let values = ThisPc.values(Hive::Machine, &service_key(key));
-    values.unwrap_or_default().iter().any(|v| {
-        v.name.eq_ignore_ascii_case("DeleteFlag") && matches!(v.data, Data::Number(n) if n != 0)
-    })
+/// What the registry holds of a service beside its settings.
+struct Held {
+    /// Whether the service manager has marked it for deletion, as it keeps it there until nothing
+    /// uses the service any more. None: that couldn't be read.
+    deleted: Option<bool>,
+    /// The library `svchost` loads for it: in its `Parameters`, for old ones in its own key.
+    library: Result<Option<String>, Unread>,
+    /// The texts in its `Parameters`, without the library's.
+    parameters: Option<Vec<String>>,
 }
 
-/// The library `svchost` loads for the service: in its `Parameters`, for old ones in its own key.
-fn library(key: &str) -> Option<String> {
-    let own = service_key(key);
-    [format!(r"{own}\Parameters"), own].iter().find_map(|k| {
-        let values = ThisPc.values(Hive::Machine, k).ok()?;
-        values.into_iter().find_map(|v| match v.data {
-            Data::Text(t) if v.name.eq_ignore_ascii_case("ServiceDll") && !t.trim().is_empty() => {
-                Some(t)
+/// From the values in a service's `own` key and in its `parameters`.
+fn held(own: Result<Vec<Raw>, String>, parameters: Result<Vec<Raw>, String>) -> Held {
+    let named = |v: &Value, name: &str| v.name.eq_ignore_ascii_case(name);
+    let library = |of: &Result<Vec<Raw>, String>| -> Result<Option<String>, Unread> {
+        let values = of.as_ref().map_err(|_| Unread)?;
+        Ok(values
+            .iter()
+            .cloned()
+            .map(Value::from)
+            .find_map(|v| match &v.data {
+                Data::Text(t) if named(&v, "ServiceDll") && !t.trim().is_empty() => Some(t.clone()),
+                _ => None,
+            }))
+    };
+    Held {
+        library: match library(&parameters) {
+            Ok(None) => library(&own),
+            told => told,
+        },
+        deleted: own.ok().map(|values| {
+            values
+                .into_iter()
+                .map(Value::from)
+                .any(|v| named(&v, "DeleteFlag") && matches!(v.data, Data::Number(n) if n != 0))
+        }),
+        parameters: parameters.ok().and_then(|values| {
+            let mut out = Vec::new();
+            for raw in values {
+                if let Stored::Whole {
+                    kind: REG_MULTI_SZ,
+                    data,
+                } = &raw.data
+                {
+                    let units: Vec<u16> = data
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| u16::from_le_bytes(*c))
+                        .collect();
+                    let texts = units.split(|c| *c == 0).filter(|t| !t.is_empty());
+                    out.extend(texts.map(String::from_utf16_lossy));
+                    continue;
+                }
+                let v = Value::from(raw);
+                match &v.data {
+                    Data::Text(_) if named(&v, "ServiceDll") => {}
+                    Data::Text(t) => out.push(t.clone()),
+                    // It may be a text.
+                    Data::TooLong => return None,
+                    _ => {}
+                }
             }
-            _ => None,
-        })
-    })
+            Some(out)
+        }),
+    }
 }
 
-/// A service's settings, and whether the service manager says that it is marked for deletion.
-fn settings(manager: &Service, key: &str) -> (Settings, bool) {
+/// A service's settings, with its `library`, and whether the service manager says that it is marked
+/// for deletion.
+fn settings(
+    manager: &Service,
+    key: &str,
+    library: Result<Option<String>, Unread>,
+) -> (Settings, bool) {
     let refused = |error| match error {
         ERROR_ACCESS_DENIED => (Settings::Refused, false),
         ERROR_SERVICE_DOES_NOT_EXIST => (Settings::Gone, false),
@@ -332,7 +391,7 @@ fn settings(manager: &Service, key: &str) -> (Settings, bool) {
                     unsafe { &*room.as_ptr().cast::<SERVICE_TRIGGER_INFO>() }.cTriggers > 0
                 }),
                 path: path.unwrap_or_default(),
-                library: library(key),
+                library,
             },
             false,
         );
@@ -340,8 +399,8 @@ fn settings(manager: &Service, key: &str) -> (Settings, bool) {
     (Settings::Unread, false)
 }
 
-/// What one more question about a service says; no when it isn't answered.
-fn more(service: &Service, what: u32, read: impl Fn(&Room) -> bool) -> bool {
+/// What one more question about a service says; none when it isn't answered.
+fn more(service: &Service, what: u32, read: impl Fn(&Room) -> bool) -> Option<bool> {
     let mut room: Room = vec![0; 1024];
     for _ in 0..4 {
         let mut needed = 0u32;
@@ -356,14 +415,14 @@ fn more(service: &Service, what: u32, read: impl Fn(&Room) -> bool) -> bool {
             )
         };
         if ok != 0 {
-            return read(&room);
+            return Some(read(&room));
         }
         if last_error() != ERROR_INSUFFICIENT_BUFFER {
-            return false;
+            return None;
         }
         room.resize(needed as usize / 8 + 1, 0);
     }
-    false
+    None
 }
 
 /// Text number `id` in the resources of the file at `path`, in this account's language. The file
@@ -388,6 +447,11 @@ pub fn resource_text(path: &Path, id: u32) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use windows_sys::Win32::System::Registry::{
+        HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_SZ,
+        RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
+    };
+
     use super::*;
 
     #[test]
@@ -397,6 +461,57 @@ mod tests {
         std::fs::write(&other, "no library").unwrap();
         assert_eq!(resource_text(&other, 1), None);
         assert_eq!(resource_text(&folder.path().join("gone.dll"), 1), None);
+    }
+
+    fn raw(name: &str, kind: u32, text: &str) -> Raw {
+        Raw {
+            name: name.encode_utf16().collect(),
+            data: Stored::Whole {
+                kind,
+                data: text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            },
+        }
+    }
+
+    /// A key that Windows refuses is "not known", never "no".
+    #[test]
+    fn a_services_refused_keys_arent_a_no() {
+        let refused = || Err("error 5".to_string());
+        let dll = || raw("servicedll", 2, "a.dll\0");
+
+        let got = held(Ok(vec![]), Ok(vec![dll(), raw("App", 1, "b.exe\0")]));
+        assert_eq!(got.deleted, Some(false));
+        assert_eq!(got.library, Ok(Some("a.dll".into())));
+        assert_eq!(got.parameters, Some(vec!["b.exe".into()]));
+
+        let got = held(refused(), Ok(vec![]));
+        assert_eq!((got.deleted, got.library), (None, Err(Unread)));
+        // Found where it is looked for first: the other place doesn't matter.
+        let got = held(refused(), Ok(vec![dll()]));
+        assert_eq!(got.library, Ok(Some("a.dll".into())));
+        let got = held(Ok(vec![dll()]), refused());
+        assert_eq!((got.library, got.parameters), (Err(Unread), None));
+
+        // In its own key, as old services have it; marked for deletion.
+        let mark = Raw {
+            name: "DeleteFlag".encode_utf16().collect(),
+            data: Stored::Whole {
+                kind: 4,
+                data: vec![1, 0, 0, 0],
+            },
+        };
+        let got = held(Ok(vec![dll(), mark]), Ok(vec![]));
+        assert_eq!(got.deleted, Some(true));
+        assert_eq!(got.library, Ok(Some("a.dll".into())));
+
+        // Every text of a list of texts; one too long to read isn't known.
+        let got = held(Ok(vec![]), Ok(vec![raw("Many", 7, "a\0b\0\0")]));
+        assert_eq!(got.parameters, Some(vec!["a".into(), "b".into()]));
+        let long = Raw {
+            name: Vec::new(),
+            data: Stored::TooLong,
+        };
+        assert_eq!(held(Ok(vec![]), Ok(vec![long])).parameters, None);
     }
 
     /// GitHub's own Windows machines are nobody's PC: the real questions are asked there. On any
@@ -424,9 +539,9 @@ mod tests {
             .iter()
             .find(|s| s.key.eq_ignore_ascii_case("EventLog"));
         let log = log.expect("every Windows has its event log");
-        assert!(log.running && !log.deleted, "{log:?}");
+        assert!(log.running && log.deleted == Some(false), "{log:?}");
         assert!(
-            matches!(&log.settings, Settings::Are { start: 2, library: Some(l), .. }
+            matches!(&log.settings, Settings::Are { start: 2, library: Ok(Some(l)), .. }
                 if l.to_lowercase().ends_with(".dll")),
             "{log:?}"
         );
@@ -440,6 +555,95 @@ mod tests {
         for (what, rows) in crate::tools::startup::more::everything() {
             println!("{what}: {} rows", rows.len());
             assert!(!rows.is_empty(), "{what}");
+        }
+    }
+
+    /// A key of this test's own under both `Software\Classes`, gone at its end.
+    struct Classes(String);
+
+    impl Classes {
+        fn path(&self, sub: &str) -> Vec<u16> {
+            wide(&format!(r"Software\Classes\{}{sub}", self.0))
+        }
+
+        fn set(&self, root: HKEY, sub: &str, name: &str, text: &str) {
+            let (path, name, data) = (self.path(sub), wide(name), wide(text));
+            // SAFETY: NUL-terminated names, and a text of that many bytes, its NUL included.
+            let r = unsafe {
+                RegSetKeyValueW(
+                    root,
+                    path.as_ptr(),
+                    name.as_ptr(),
+                    REG_SZ,
+                    data.as_ptr().cast(),
+                    (data.len() * 2) as u32,
+                )
+            };
+            assert_eq!(r, 0);
+        }
+
+        /// A text as Windows' one list of classes has it.
+        fn seen(&self, sub: &str, name: &str) -> Option<String> {
+            let (path, name) = (wide(&format!("{}{sub}", self.0)), wide(name));
+            let mut out = [0u16; 64];
+            let mut bytes = 128u32;
+            // SAFETY: NUL-terminated names, and room for as many bytes as told.
+            let r = unsafe {
+                RegGetValueW(
+                    HKEY_CLASSES_ROOT,
+                    path.as_ptr(),
+                    name.as_ptr(),
+                    RRF_RT_REG_SZ,
+                    null_mut(),
+                    out.as_mut_ptr().cast(),
+                    &mut bytes,
+                )
+            };
+            (r == 0).then(|| String::from_utf16_lossy(&out[..(bytes as usize / 2).max(1) - 1]))
+        }
+    }
+
+    impl Drop for Classes {
+        fn drop(&mut self) {
+            for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+                // SAFETY: a NUL-terminated name of this test's own key.
+                unsafe { RegDeleteTreeW(root, self.path("").as_ptr()) };
+            }
+        }
+    }
+
+    /// Windows makes one entry of a command that the account and the computer both have, value by
+    /// value: a `LegacyDisable` in either hides it. The key is a made-up kind of file: no menu
+    /// shows it.
+    #[test]
+    #[ignore = "test machines only: changes HKLM"]
+    fn vm_the_accounts_and_the_computers_classes_are_one() {
+        assert_eq!(
+            crate::win32::is_elevated(),
+            Some(true),
+            "the vm_* tests run elevated, in a test machine only"
+        );
+        for hidden_by in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+            let key = Classes(format!("MisterCleanerTest-{}", std::process::id()));
+            let verb = r"\shell\x";
+            key.set(HKEY_LOCAL_MACHINE, verb, "", "all");
+            key.set(HKEY_LOCAL_MACHINE, verb, "Icon", "all.ico");
+            key.set(HKEY_LOCAL_MACHINE, r"\shell\x\command", "", "all.exe");
+            key.set(HKEY_CURRENT_USER, verb, "", "mine");
+            assert_eq!(key.seen(verb, "LegacyDisable"), None);
+            key.set(hidden_by, verb, "LegacyDisable", "");
+            for (sub, name, want) in [
+                (verb, "", "mine"),
+                (verb, "Icon", "all.ico"),
+                (verb, "LegacyDisable", ""),
+                (r"\shell\x\command", "", "all.exe"),
+            ] {
+                assert_eq!(key.seen(sub, name).as_deref(), Some(want), "{sub} {name}");
+                let path = format!(r"Software\Classes\{}{sub}", key.0);
+                let ours = crate::tools::startup::more::merged(&ThisPc, &path).unwrap();
+                assert!(ours.has(name), "{sub} {name}");
+                assert_eq!(ours.text(name).unwrap_or_default(), want, "{sub} {name}");
+            }
         }
     }
 
