@@ -26,6 +26,16 @@ pub mod kind {
     pub const ENDING: u32 = 8;
 }
 
+/// What the app says over the monitor's standard input, after its key: a byte each time, the last
+/// one counts. What it sent over its connection is lost when it is ended before the monitor has
+/// read it; a pipe keeps what is in it for the monitor to read, however late.
+pub mod pipe {
+    /// Windows is ending the session, as [`super::kind::ENDING`] says.
+    pub const ENDING: u8 = b'E';
+    /// It was called off.
+    pub const GOES_ON: u8 = b'G';
+}
+
 /// The app and the system it runs on, sent when the session starts.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Session {
