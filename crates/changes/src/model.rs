@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::services::TaskCopy;
+
 /// A registry hive, as Windows names its predefined keys. Changes name keys under `HKLM`, `HKCU`
 /// or `HKU`; `HKCR` and `HKCC` are views of other keys and are refused as a change's root (they
 /// may still name an exclusion, which then holds for every key they show).
@@ -523,8 +525,15 @@ pub enum Change {
     },
     /// Change a service's start type.
     ServiceStart { service: String, start: StartType },
+    /// Start a service, or stop it, now. Nothing of that is on the disk: when Windows starts again,
+    /// the service does as its start type says. To switch one off, stop it first and set its start
+    /// type after that, so that the undo sets the type first and can start it.
+    ServiceRun { service: String, run: bool },
     /// Turn a scheduled task on or off (`\Microsoft\Windows\…\Name`).
     Task { task: String, enabled: bool },
+    /// Delete a scheduled task, its whole definition and its rule kept in the journal. The undo
+    /// registers it again; the folder it was in stays.
+    DeleteTask { task: String },
     /// Remove an app.
     RemovePackage { package: PackageId },
     /// Hide a context menu entry (`label` is what the menu shows, for the preview).
@@ -578,6 +587,9 @@ pub enum Undo {
     /// The engine can only try: a Store app Windows may still have the files of, else a person
     /// installs it again from the Store. Never said to be more than a try.
     Try,
+    /// The engine puts it back with all it was set to; what Windows wrote down of its past isn't
+    /// (a scheduled task's last run and its result).
+    WithoutHistory,
     /// Nothing known brings it back.
     Never,
     /// Only the batch's restore point can bring it back.
@@ -601,7 +613,7 @@ impl Undo {
     pub fn is_automatic(&self) -> bool {
         matches!(
             self,
-            Undo::Exact | Undo::UntilPurged | Undo::WithoutData | Undo::Try
+            Undo::Exact | Undo::UntilPurged | Undo::WithoutData | Undo::WithoutHistory | Undo::Try
         )
     }
 }
@@ -612,6 +624,9 @@ impl fmt::Display for Undo {
             Undo::Exact => f.write_str("can be undone exactly"),
             Undo::UntilPurged => f.write_str("can be undone until the holding area is emptied"),
             Undo::WithoutData => f.write_str("can be put back here, without its own data"),
+            Undo::WithoutHistory => {
+                f.write_str("can be put back as it was, but for the record of its past runs")
+            }
             Undo::Try => f.write_str(TRY),
             Undo::Never => f.write_str("can't be put back from here, nor can its own data"),
             Undo::RestorePointOnly(why) => {
@@ -710,6 +725,7 @@ impl Change {
                         .to_owned(),
                 ),
             },
+            Change::DeleteTask { .. } => Undo::WithoutHistory,
             _ => Undo::Exact,
         }
     }
@@ -723,8 +739,8 @@ impl Change {
                 "files and folders"
             }
             Change::Truncate { .. } => "files emptied",
-            Change::ServiceStart { .. } => "services",
-            Change::Task { .. } => "scheduled tasks",
+            Change::ServiceStart { .. } | Change::ServiceRun { .. } => "services",
+            Change::Task { .. } | Change::DeleteTask { .. } => "scheduled tasks",
             Change::RemovePackage { .. } => "apps",
             Change::HideMenuEntry { .. } => "context menu entries",
         }
@@ -748,7 +764,10 @@ impl Change {
             | Change::RemoveEmptyFolder { path, .. }
             | Change::Truncate { path, .. } => Target::Path(crate::protect::normal(path)),
             Change::ServiceStart { service, .. } => Target::Other(format!("svc|{}", fold(service))),
-            Change::Task { task, .. } => Target::Other(format!("task|{}", fold(task))),
+            Change::ServiceRun { service, .. } => Target::Other(format!("run|{}", fold(service))),
+            Change::Task { task, .. } | Change::DeleteTask { task } => {
+                Target::Other(format!("task|{}", fold(task)))
+            }
             Change::RemovePackage { package } => {
                 Target::Other(format!("pkg|{:?}|{}", package.kind, fold(&package.id)))
             }
@@ -904,8 +923,12 @@ pub enum State {
     Path(Option<PathInfo>),
     /// A service's start type; none when there is no such service.
     Service(Option<StartType>),
+    /// Whether a service runs; none when there is no such service.
+    Running(Option<bool>),
     /// A scheduled task on or off; none when there is no such task.
     Task(Option<bool>),
+    /// A scheduled task with all that is in it; none when there is no such task.
+    WholeTask(Option<TaskCopy>),
     /// An installed app; none when not installed.
     Package(Option<PackageInfo>),
 }
@@ -918,7 +941,9 @@ impl State {
             State::Key(b) => *b,
             State::Path(p) => p.is_some(),
             State::Service(s) => s.is_some(),
+            State::Running(r) => r.is_some(),
             State::Task(t) => t.is_some(),
+            State::WholeTask(t) => t.is_some(),
             State::Package(p) => p.is_some(),
         }
     }
@@ -932,10 +957,15 @@ impl fmt::Display for State {
             State::Key(true) => f.write_str("present"),
             State::Path(Some(p)) if p.dir => f.write_str("folder"),
             State::Path(Some(p)) => write!(f, "file, {}", size(p.size)),
-            State::Service(None) | State::Task(None) | State::Package(None) => {
-                f.write_str("not on this system")
-            }
+            State::Service(None)
+            | State::Running(None)
+            | State::Task(None)
+            | State::WholeTask(None)
+            | State::Package(None) => f.write_str("not on this system"),
             State::Service(Some(s)) => s.fmt(f),
+            State::Running(Some(true)) => f.write_str("running"),
+            State::Running(Some(false)) => f.write_str("stopped"),
+            State::WholeTask(Some(_)) => f.write_str("a scheduled task"),
             State::Task(Some(true)) => f.write_str("on"),
             State::Task(Some(false)) => f.write_str("off"),
             State::Package(Some(p)) => f.write_str(&p.name),
