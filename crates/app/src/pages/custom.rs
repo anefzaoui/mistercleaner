@@ -444,7 +444,7 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
     let mut cut: Vec<(usize, Pos2, text::Style)> = Vec::new();
     // The rows shown that aren't built yet, or lose something: where the tip that says so, under
     // the name.
-    let mut said: Vec<(usize, Pos2, &str)> = Vec::new();
+    let mut said: Vec<(usize, Pos2, String)> = Vec::new();
     let mut unbuilt: Vec<usize> = Vec::new();
     let out = list::show(ui, state, &list, |ui, row| {
         let y = row.rect.top() - o.y;
@@ -481,10 +481,15 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
                 let layout = item_layout(icon.is_some());
                 let built = rows[i].built();
                 if !built {
-                    said.push((row.id, at(layout.text, y + ROW_H + 2.0), NOT_BUILT));
+                    said.push((row.id, at(layout.text, y + ROW_H + 2.0), NOT_BUILT.into()));
                     unbuilt.push(row.id);
-                } else if let Some(what) = loses.as_ref().or(note.as_ref()) {
-                    said.push((row.id, at(layout.text, y + ROW_H + 2.0), what));
+                } else {
+                    let what = loses.as_ref().or(note.as_ref()).cloned();
+                    let stays = still_there(&rows[i].missing());
+                    let all: Vec<String> = what.into_iter().chain(stays).collect();
+                    if !all.is_empty() {
+                        said.push((row.id, at(layout.text, y + ROW_H + 2.0), all.join("\n")));
+                    }
                 }
                 let on = ticks.get(i).copied().unwrap_or(false);
                 px(
@@ -553,12 +558,12 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
         list::tip(ui, pos, &name(id), style);
     }
     // On a row that isn't built yet: that; on one that loses something: what, under it; on a safe
-    // one, what is good to know.
-    if let Some(&(_, pos, what)) = said.iter().find(|l| Some(l.0) == out.tip) {
-        list::note(ui, pos, what);
+    // one, what is good to know; and which part of it isn't built yet.
+    if let Some((_, pos, what)) = said.iter().find(|l| Some(l.0) == out.tip) {
+        list::note(ui, *pos, what);
     }
-    for &(id, _, what) in &said {
-        list::describe(ui, list.id, id, what);
+    for (id, _, what) in &said {
+        list::describe(ui, list.id, *id, &what.replace('\n', " "));
     }
     for id in unbuilt {
         list::off(ui, list.id, id);
@@ -771,6 +776,9 @@ fn cells(f: &Finding) -> Vec<String> {
     if f.cut_short {
         item.push_str(&format!(" ({NOT_FINISHED})"));
     }
+    if !f.missing.is_empty() {
+        item.push_str(&format!(" (not built yet: {})", f.missing.join(", ")));
+    }
     vec![
         item,
         size_text(f.bytes),
@@ -821,6 +829,12 @@ const NOTHING_DELETED: &str =
 
 /// What the tip of an item says that nothing does the job of yet ([`Row::built`]).
 const NOT_BUILT: &str = "Not built yet.";
+
+/// What the tip of an item says of its parts that nothing does yet; nothing when there are none.
+fn still_there(missing: &[&str]) -> Option<String> {
+    let parts = missing.join(", ");
+    (!missing.is_empty()).then(|| format!("Not built yet, so still there after a clean: {parts}."))
+}
 
 /// What a row that needs code not written yet says in place of its numbers.
 const NOT_YET: &str = "needs its own code, not yet";
@@ -1933,10 +1947,8 @@ mod tests {
             label: label.to_string(),
             files,
             bytes,
-            registry: 0,
-            skipped: 0,
             not_yet,
-            cut_short: false,
+            ..Finding::default()
         };
         let mut st = PageState::default();
         st.custom.run = Run::Done(Report {
@@ -2109,6 +2121,22 @@ mod tests {
         }
     }
 
+    /// A row of which a part isn't built keeps its numbers, and says which part they are without.
+    #[test]
+    fn a_result_says_which_part_is_not_built() {
+        let f = Finding {
+            label: "Firefox - Cookies".into(),
+            missing: vec!["the cookies themselves"],
+            ..Finding::default()
+        };
+        let cells = cells(&f);
+        assert_eq!(
+            cells[0],
+            "Firefox - Cookies (not built yet: the cookies themselves)"
+        );
+        assert!(cells.len() > 2, "its numbers: {cells:?}");
+    }
+
     /// #112: a result's name cut short of the numbers shows whole over itself once the pointer
     /// rests on it; a name that fits shows no tip.
     #[cfg(windows)]
@@ -2118,10 +2146,7 @@ mod tests {
             label,
             files: 1,
             bytes: 10,
-            registry: 0,
-            skipped: 0,
-            not_yet: false,
-            cut_short: false,
+            ..Finding::default()
         };
         let ctx = egui::Context::default();
         let mut st = PageState::default();
@@ -2272,8 +2297,17 @@ mod tests {
         );
         assert!(described("Temporary Files").is_some());
         assert_eq!(
+            read("Compact Databases"),
+            (Some("Not built yet.".to_owned()), true),
+            "an edit inside databases, and nothing else"
+        );
+        // Edge's cookies are inside a database: only the files beside it can go.
+        assert_eq!(
             described("Cookies").as_deref(),
-            Some("You are signed out of websites, and they forget what they remembered about you.")
+            Some(
+                "You are signed out of websites, and they forget what they remembered about you. \
+                 Not built yet, so still there after a clean: the cookies themselves."
+            )
         );
     }
 
@@ -2311,9 +2345,16 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             }]
         };
+        // Worked out from the definitions here again: nothing but edits inside files, or none.
+        let all = &mcl_cleaners::definitions().items;
+        let edits = |id: &String| {
+            let rules = &all.iter().find(|d| d.id == *id).unwrap().rules;
+            let edit = |r| matches!(r, &mcl_cleaners::Rule::InFile { .. });
+            rules.iter().all(edit)
+        };
         let nothing = |row: &Row| match row {
             Row::Item { id, defs, .. } => {
-                defs.is_empty() && mcl_cleaners::page::own_code(id).is_none()
+                defs.iter().all(edits) && mcl_cleaners::page::own_code(id).is_none()
             }
             Row::Group { .. } => false,
         };
