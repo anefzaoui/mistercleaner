@@ -1675,5 +1675,6 @@ fn the_bar_waits_for_a_list_that_is_true() {
     h.says("can be undone");
     h.st.clean.notice_asked(notice::Act::Undo(5));
     assert!(h.orders().contains(&undo));
+    h.settle();
     assert_eq!(h.st.clean.for_bar(), [ForBar::Over(About::CutClean)]);
 }
