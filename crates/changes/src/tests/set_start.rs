@@ -231,6 +231,66 @@ fn a_set_that_stays_has_no_intents_and_leaves_no_copy() {
     assert_eq!(kept.expect("the batch's folder").count(), 0);
 }
 
+/// A key and a file, one set, and the file written to since the preview.
+fn key_and_changed_file() -> (Env, Engine<FakeSystem>, Preview, PathBuf) {
+    let (env, mut changes) = files(1);
+    env.fake.put_value(&key(), "x", RegValue::sz("old"));
+    changes.insert(0, Change::DeleteKey { key: key() });
+    let engine = env.open();
+    let preview = engine.preview("Test", changes).together(1, 2);
+    env.fake.touch(&file(1), 9);
+    let copy = env.dir().join("holding").join("b1").join("1.key.json");
+    (env, engine, preview, copy)
+}
+
+/// The copy goes before the journal says that its key stays: cut off there, or when that can't be
+/// written, no copy is left that no line tells of.
+#[test]
+fn a_copy_that_nothing_needs_goes_before_its_line() {
+    let (env, mut engine, preview, copy) = key_and_changed_file();
+    let seen = copy.clone();
+    env.fake.before_op(Op::RestorePoint, 0, move |_| {
+        assert!(seen.parent().expect("folder").is_dir());
+        // The point's own line and the key's copy are written, the chunk's lines aren't.
+        room::fail_after(2);
+    });
+    let ran = engine.run(&preview, &mut Caller::new(&env, &[]));
+    assert!(matches!(ran, Err(EngineError::Poisoned)), "{ran:?}");
+    assert!(reasons(&env).is_empty());
+    assert!(!copy.exists());
+}
+
+/// Such a copy that couldn't be deleted is no sign of a lost line, also when something else removes the
+/// key later and a power cut leaves zeros behind the journal's last line.
+#[test]
+fn a_copy_left_over_from_a_set_that_stayed_doesnt_close_the_engine() {
+    let (env, mut engine, preview, copy) = key_and_changed_file();
+    let kept = copy.clone();
+    // What the engine saves of this key, as a removal of it alone has it.
+    let (other, _) = files(0);
+    other.fake.put_value(&key(), "x", RegValue::sz("old"));
+    let mut saves = other.open();
+    let alone = saves.preview("Test", vec![Change::DeleteKey { key: key() }]);
+    let done = saves.run(&alone, &mut |_: &SysError| true).expect("runs");
+    assert_eq!(done.done, [1]);
+    let saved = other.dir().join("holding").join("b1").join("1.key.json");
+    let saved = std::fs::read(saved).expect("the key's copy");
+
+    engine
+        .run(&preview, &mut Caller::new(&env, &[]))
+        .expect("batch runs");
+    assert_eq!(reasons(&env).len(), 2);
+    drop(engine);
+    std::fs::write(&kept, saved).expect("left over");
+    env.fake.take_key(&key());
+    let journal = env.dir().join(crate::journal::FILE);
+    let mut all = std::fs::read(&journal).expect("journal");
+    all.extend([0; 700]);
+    std::fs::write(&journal, all).expect("zeros");
+    let (_engine, recovery) = env.reopen();
+    assert!(recovery.damage.is_empty(), "{:?}", recovery.damage);
+}
+
 /// The preview says it too, so that no page counts what will stay: in whatever order the caller
 /// tells it what belongs together and what is too new.
 #[test]
