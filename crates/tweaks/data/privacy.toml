@@ -1231,3 +1231,33 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "search-location"
+name = "Search doesn't use my location"
+does = "Windows' search no longer uses where you are to choose its results."
+loses = "Results such as the weather or shops nearby fit less well."
+page = "privacy"
+group = "Search and Bing"
+words = ["GPS"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:search-permissions"
+windows = [
+    { from = 10240, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#allowsearchtouselocation" },
+    { from = 10240, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#allowsearchtouselocation", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+name = "AllowSearchToUseLocation"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
