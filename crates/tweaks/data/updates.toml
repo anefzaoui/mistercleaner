@@ -361,8 +361,8 @@ policy = true
 
 [[tweak]]
 id = "updates-install-themselves"
-name = "Updates are installed automatically"
-does = "Windows finds and installs security updates by itself. A policy that stops this is taken away."
+name = "No policy turns automatic updates off"
+does = "A policy that stops Windows from looking for updates by itself is taken away. One that only makes it ask first is not looked at."
 loses = "Nothing: this is how Windows comes."
 page = "updates"
 group = "Automatic installation"
