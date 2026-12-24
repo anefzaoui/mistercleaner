@@ -1,0 +1,37 @@
+# Mister Cleaner in French (docs/translations.md says how to translate).
+# Written by a machine (Claude, an AI).
+# Not reviewed by a speaker
+@id	language.name	Français
+	Check for updates	Rechercher des mises à jour
+	Checking for updates...	Recherche de mises à jour...
+	Couldn't check for updates. Try again later.	Impossible de rechercher les mises à jour. Réessayez plus tard.
+	Dark	Sombre
+	Follow Windows	Suivre Windows
+	Follow Windows uses the app mode set in Windows' Personalization settings.	Suivre Windows utilise le mode d'application choisi dans les paramètres de personnalisation de Windows.
+	Follow Windows uses the first of Windows' display languages that is here.	Suivre Windows utilise la première langue d'affichage de Windows disponible ici.
+	Language	Langue
+	Language: {name}	Langue : {name}
+	Light	Clair
+	No newer version found	Aucune version plus récente
+	Not saved yet: Mister Cleaner tries again when it closes.	Pas encore enregistré : Mister Cleaner réessaiera à sa fermeture.
+	Not saved: this choice is lost when Mister Cleaner closes.	Non enregistré : ce choix sera perdu à la fermeture de Mister Cleaner.
+	Placeholder: these settings come with the features they change.	Page à venir : ces réglages arriveront avec les fonctions qu'ils modifient.
+	Theme	Thème
+	Theme: {name}	Thème : {name}
+	Version {version} is available	La version {version} est disponible
+@plural	{n} byte|{n} bytes	{n} octet|{n} octets|{n} octets
+options	About	À propos
+options	Advanced	Avancé
+options	Cookies	Cookies
+options	Exclude	Exclure
+options	Include	Inclure
+options	Privacy	Confidentialité
+options	Scheduling	Planification
+options	Settings	Paramètres
+options	Smart Cleaning	Nettoyage malin
+options	Updates	Mises à jour
+options	Users	Utilisateurs
+unit	{n} GB	{n} Go
+unit	{n} KB	{n} Ko
+unit	{n} MB	{n} Mo
+unit	{n} TB	{n} To

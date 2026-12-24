@@ -1,0 +1,87 @@
+# Mister Cleaner in English: every text the program shows through crates/language.
+# Made from the source code by the `texts` tool (docs/translations.md); not changed by hand.
+# Each row: context, English text, translation, with a tab between them. A '#.' line is a note for
+# translators on the row below it, a '#:' line names the source files that show it.
+@id	language.name	English
+#: bottom_bar.rs
+	Check for updates	Check for updates
+#: bottom_bar.rs
+	Checking for updates...	Checking for updates...
+#: bottom_bar.rs
+	Couldn't check for updates. Try again later.	Couldn't check for updates. Try again later.
+#. the window's colours
+#: theme.rs
+	Dark	Dark
+#: pages/options.rs, theme.rs
+	Follow Windows	Follow Windows
+#: pages/options.rs
+	Follow Windows uses the app mode set in Windows' Personalization settings.	Follow Windows uses the app mode set in Windows' Personalization settings.
+#: pages/options.rs
+	Follow Windows uses the first of Windows' display languages that is here.	Follow Windows uses the first of Windows' display languages that is here.
+#: pages/options.rs
+	Language	Language
+#. a language's button, read aloud; {name} is the language's name
+#: pages/options.rs
+	Language: {name}	Language: {name}
+#. the window's colours
+#: theme.rs
+	Light	Light
+#: bottom_bar.rs
+	No newer version found	No newer version found
+#: pages/options.rs
+	Not saved yet: Mister Cleaner tries again when it closes.	Not saved yet: Mister Cleaner tries again when it closes.
+#: pages/options.rs
+	Not saved: this choice is lost when Mister Cleaner closes.	Not saved: this choice is lost when Mister Cleaner closes.
+#. on a page of Options that isn't built yet
+#: pages/options.rs
+	Placeholder: these settings come with the features they change.	Placeholder: these settings come with the features they change.
+#. the window's colours, light or dark
+#: pages/options.rs
+	Theme	Theme
+#. a theme's button, read aloud; {name} is the theme's name
+#: pages/options.rs
+	Theme: {name}	Theme: {name}
+#. {version} is a number like 1.2.0
+#: bottom_bar.rs
+	Version {version} is available	Version {version} is available
+#. a size below one kilobyte
+#: language/values.rs
+@plural	{n} byte|{n} bytes	{n} byte|{n} bytes
+#: nav.rs
+options	About	About
+#: nav.rs
+options	Advanced	Advanced
+#: nav.rs
+options	Cookies	Cookies
+#. what is never cleaned
+#: nav.rs
+options	Exclude	Exclude
+#. what is cleaned besides the usual: the person's own files and folders
+#: nav.rs
+options	Include	Include
+#: nav.rs
+options	Privacy	Privacy
+#: nav.rs
+options	Scheduling	Scheduling
+#: nav.rs
+options	Settings	Settings
+#. a reminder that there is something to clean
+#: nav.rs
+options	Smart Cleaning	Smart Cleaning
+#: nav.rs
+options	Updates	Updates
+#. the accounts of this PC
+#: nav.rs
+options	Users	Users
+#. a size in gigabytes
+#: language/values.rs
+unit	{n} GB	{n} GB
+#. a size in kilobytes (1024 bytes)
+#: language/values.rs
+unit	{n} KB	{n} KB
+#. a size in megabytes
+#: language/values.rs
+unit	{n} MB	{n} MB
+#. a size in terabytes
+#: language/values.rs
+unit	{n} TB	{n} TB
