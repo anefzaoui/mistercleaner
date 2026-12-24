@@ -129,16 +129,27 @@ pub struct Program {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OneDrive {
     pub signed_in: Option<bool>,
-    pub online_only: Option<Online>,
+    pub cloud: Cloud,
     /// The account's own folders that lie in OneDrive's ("Desktop").
     pub folders: Vec<&'static str>,
+}
+
+/// What is known of the files that exist only in the cloud.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cloud {
+    /// They couldn't be counted.
+    #[default]
+    Unread,
+    /// They are being counted now.
+    Counting,
+    Counted(Online),
 }
 
 /// How many files exist only in the cloud.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Online {
     pub files: u64,
-    /// The counting was stopped: there may be more.
+    /// The counting was stopped, or a folder couldn't be looked at: there may be more.
     pub more: bool,
 }
 
@@ -165,6 +176,8 @@ pub struct Facts {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum State {
     Running,
+    /// Installed, and Windows didn't say whether it runs.
+    MayRun,
     Installed,
     NotFound,
     NotKnown,
@@ -174,6 +187,7 @@ impl State {
     pub fn label(self) -> &'static str {
         match self {
             State::Running => "Running",
+            State::MayRun => "Installed, may be running",
             State::Installed => "Installed",
             State::NotFound => "Not found",
             State::NotKnown => "Not known",
@@ -222,7 +236,8 @@ impl Facts {
                     which,
                     state: match p.running {
                         Some(true) => State::Running,
-                        _ => State::Installed,
+                        Some(false) => State::Installed,
+                        None => State::MayRun,
                     },
                     program: Some(p.clone()),
                 });
@@ -354,15 +369,23 @@ fn edge_stays(facts: &Facts) -> Option<&'static str> {
 fn plan(p: &Program, facts: &Facts) -> Plan {
     let mut warnings: Vec<String> = Vec::new();
     let mut warn = |s: &str| warnings.push(s.to_owned());
-    if p.running == Some(true) {
-        warn("It is running now: save your work in it first.");
+    match p.running {
+        Some(true) => warn("It is running now: save your work in it first."),
+        Some(false) => {}
+        None => warn("Whether it is running isn't known: save your work in it first."),
     }
+    // Windows 7 and 8.1, which both Edge and OneDrive have left behind.
+    let old = (1..WINDOWS_10).contains(&facts.build);
     let (stays, back, for_good) = match p.which {
         Which::Edge | Which::WebView2 => {
-            if facts.other_browser == Some(false) {
-                warn(
+            match facts.other_browser {
+                Some(true) => {}
+                Some(false) => warn(
                     "No other browser is installed: install one first, or you can't open web pages.",
-                );
+                ),
+                None => warn(
+                    "Whether another browser is installed couldn't be read: make sure you have one.",
+                ),
             }
             if facts.edge_default == Some(true) {
                 warn("Edge opens your web links now: choose another default browser first.");
@@ -371,17 +394,28 @@ fn plan(p: &Program, facts: &Facts) -> Plan {
             (
                 "The WebView2 Runtime stays. Favourites and passwords stay unless you tick \
                  deleting them in Edge's uninstaller.",
-                "Install it again from microsoft.com/edge.",
-                false,
+                if old {
+                    "Edge 109 was the last version for this Windows and gets no more updates: a \
+                     later one can't be installed here."
+                } else {
+                    "Install it again from microsoft.com/edge."
+                },
+                old,
             )
         }
         Which::OneDrive => {
-            onedrive(&facts.onedrive, &mut warn);
+            onedrive(&facts.onedrive, old, &mut warn);
             (
-                "Files that are on this PC stay in the OneDrive folder, and all files stay on \
-                 OneDrive.com.",
-                "Install it again from onedrive.com and sign in.",
-                false,
+                "Files that are on this PC stay in the OneDrive folder, and those that were \
+                 uploaded stay on OneDrive.com.",
+                if old {
+                    "Installing it again doesn't bring syncing back: Microsoft ended it for \
+                     personal accounts on this Windows on 1 March 2022. Your files are on \
+                     OneDrive.com."
+                } else {
+                    "Install it again from onedrive.com and sign in."
+                },
+                old,
             )
         }
         Which::Teams => {
@@ -432,20 +466,28 @@ fn plan(p: &Program, facts: &Facts) -> Plan {
     }
 }
 
-fn onedrive(o: &OneDrive, warn: &mut dyn FnMut(&str)) {
-    match o.online_only {
-        Some(Online {
+fn onedrive(o: &OneDrive, old: bool, warn: &mut dyn FnMut(&str)) {
+    match o.cloud {
+        Cloud::Counted(Online {
             files: 0,
             more: false,
         }) => {}
-        Some(Online { files, more }) => warn(&format!(
+        Cloud::Counted(Online {
+            files: 0,
+            more: true,
+        }) => warn(
+            "Not every folder could be looked at: files may exist only in the cloud, and those \
+             won't be reachable from this PC.",
+        ),
+        Cloud::Counted(Online { files, more }) => warn(&format!(
             "{}{files} files exist only in the cloud: they won't be reachable from this PC. \
              Download the ones you need first.",
             if more { "At least " } else { "" }
         )),
         // Signed out, there is no folder to count in.
-        None if o.signed_in == Some(false) => {}
-        None => warn(
+        _ if o.signed_in == Some(false) => {}
+        Cloud::Counting => warn("Counting the files that exist only in the cloud..."),
+        Cloud::Unread => warn(
             "Files that exist only in the cloud couldn't be counted: they won't be reachable from \
              this PC.",
         ),
@@ -459,7 +501,8 @@ fn onedrive(o: &OneDrive, warn: &mut dyn FnMut(&str)) {
             }
         ));
     }
-    if o.signed_in == Some(true) {
+    // Personal accounts don't sync on an old Windows any more.
+    if o.signed_in == Some(true) && !old {
         warn("You are signed in: this PC stops syncing.");
     }
 }
@@ -613,7 +656,7 @@ mod tests {
         assert!(all(&f).contains("couldn't be counted"));
         f.onedrive = OneDrive {
             signed_in: Some(true),
-            online_only: Some(Online {
+            cloud: Cloud::Counted(Online {
                 files: 120,
                 more: true,
             }),
@@ -631,6 +674,60 @@ mod tests {
             ..OneDrive::default()
         };
         assert_eq!(all(&f), "");
+    }
+
+    #[test]
+    fn a_count_that_isnt_whole_or_isnt_done_says_so() {
+        let mut f = facts(26100, None, Which::OneDrive);
+        let mut all = |cloud: Cloud| {
+            f.onedrive.cloud = cloud;
+            plan_of(&f, Which::OneDrive).warnings.join("\n")
+        };
+        let counting = all(Cloud::Counting);
+        assert!(counting.contains("Counting"), "{counting}");
+        assert!(!counting.contains("couldn't"), "{counting}");
+        let none_yet = all(Cloud::Counted(Online {
+            files: 0,
+            more: true,
+        }));
+        assert!(none_yet.contains("Not every folder"), "{none_yet}");
+        assert!(!none_yet.contains('0'), "{none_yet}");
+        assert_eq!(
+            all(Cloud::Counted(Online {
+                files: 0,
+                more: false,
+            })),
+            ""
+        );
+    }
+
+    /// Personal OneDrive stopped syncing on Windows 7 to 8.1 on 1 March 2022, and Edge 109 was the
+    /// last one there (support.microsoft.com, Microsoft Lifecycle).
+    #[test]
+    fn an_old_windows_is_never_promised_the_programs_back() {
+        let back = |build, which| plan_of(&facts(build, FRANCE, which), which);
+        let onedrive = back(7601, Which::OneDrive);
+        assert!(onedrive.back.contains("1 March 2022") && onedrive.for_good);
+        assert!(!onedrive.back.contains("sign in"));
+        for build in [7601, 9600] {
+            let edge = back(build, Which::Edge);
+            assert!(edge.back.contains("109") && edge.for_good, "{build}");
+        }
+        for which in [Which::OneDrive, Which::Edge] {
+            let now = back(26100, which);
+            assert!(now.back.starts_with("Install it again") && !now.for_good);
+        }
+    }
+
+    #[test]
+    fn running_not_known_is_never_not_running() {
+        let mut f = facts(26100, FRANCE, Which::Edge);
+        f.programs[0].running = None;
+        assert_eq!(f.rows()[0].state, State::MayRun);
+        let said = plan_of(&f, Which::Edge).warnings.join("\n");
+        assert!(said.contains("isn't known"), "{said}");
+        // Nor is a browser list that couldn't be read a second browser.
+        assert!(said.contains("another browser is installed couldn't be read"));
     }
 
     #[test]
