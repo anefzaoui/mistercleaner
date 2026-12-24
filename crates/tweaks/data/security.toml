@@ -1031,3 +1031,41 @@ on = "not there"
 off = 1
 also-on = [2]
 policy = true
+
+[[tweak]]
+id = "installers-need-rights"
+name = "Installers get no administrator rights by default"
+does = "A setting that lets any .msi installer run with full rights is taken away. Microsoft warns against it."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["AlwaysInstallElevated", "msi"]
+kind = "protection"
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/windows/win32/msi/alwaysinstallelevated" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/win32/msi/alwaysinstallelevated", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-applicationmanagement#msialwaysinstallwithelevatedprivileges", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer'
+name = "AlwaysInstallElevated"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKCU\SOFTWARE\Policies\Microsoft\Windows\Installer'
+name = "AlwaysInstallElevated"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
