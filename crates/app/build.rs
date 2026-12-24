@@ -82,6 +82,7 @@ mod one_spelling {
         std::fs::create_dir_all(&to).unwrap();
         let folders = folders();
         println!("cargo:rustc-link-search=native={}", to.display());
+        let arm64 = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "aarch64";
         for name in names {
             let file = format!("{name}.lib");
             let Some(from) = folders.iter().map(|f| f.join(&file)).find(|f| f.is_file()) else {
@@ -98,7 +99,7 @@ mod one_spelling {
                 continue;
             };
             let copy = to.join(&file);
-            copied(&from, &copy, name).unwrap_or_else(|e| {
+            copied(&from, &copy, name, arm64).unwrap_or_else(|e| {
                 stop(
                     name,
                     &format!("{} (SDK {}): {e}", from.display(), sdk(&from)),
@@ -139,16 +140,17 @@ mod one_spelling {
         std::env::split_paths(&set.unwrap_or_default()).collect()
     }
 
-    fn copied(from: &Path, to: &Path, name: &str) -> Result<(), String> {
+    fn copied(from: &Path, to: &Path, name: &str, arm64: bool) -> Result<(), String> {
         let mut library = std::fs::read(from).map_err(|e| e.to_string())?;
-        respell(&mut library, name)?;
+        respell(&mut library, name, arm64)?;
         std::fs::write(to, library).map_err(|e| e.to_string())
     }
 
     /// Spells the library's name as `name` wherever the linker reads it. An import library has two
     /// indexes, three members for the table (its description, the end of all descriptions, its end)
-    /// and one member for each function; one built up in another way is an error.
-    fn respell(library: &mut [u8], name: &str) -> Result<(), String> {
+    /// and one member for each function; one built up in another way is an error. Those for ARM64 have
+    /// a third index, for the functions as programs for x64 call them.
+    fn respell(library: &mut [u8], name: &str, arm64: bool) -> Result<(), String> {
         let dll = format!("{name}.dll");
         let mut functions = 0;
         for member in members(library).ok_or("not an import library")? {
@@ -170,14 +172,16 @@ mod one_spelling {
         let short = dll.len() < 16;
         let awaited = functions + 4 + if short { functions + 3 } else { 1 };
         let names = spelled(library, &dll);
-        // The symbols that begin and end the table: in both indexes and where they are defined,
+        // The symbols that begin and end the table: in each index and where they are defined,
         // the end also where the description asks for it.
         let begin = spelled(library, &format!("__IMPORT_DESCRIPTOR_{name}\0"));
         let end = spelled(library, &format!("\x7f{name}_NULL_THUNK_DATA\0"));
-        if functions == 0 || (names, begin, end) != (awaited, 3, 4) {
+        let indexes = 2 + usize::from(arm64);
+        let (begins, ends) = (indexes + 1, indexes + 2);
+        if functions == 0 || (names, begin, end) != (awaited, begins, ends) {
             return Err(format!(
                 "with its {functions} functions, expected {dll} {awaited} times, the table's begin \
-                 3 times and its end 4 times; found them {names}, {begin} and {end} times"
+                 {begins} times and its end {ends} times; found them {names}, {begin} and {end} times"
             ));
         }
         Ok(())
