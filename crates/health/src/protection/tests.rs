@@ -101,6 +101,40 @@ fn no_antivirus_is_said_and_no_answer_is_not_the_same() {
     assert_eq!(unread.standing, Standing::Unknown);
 }
 
+/// Security Center's list can be empty, or name only a product that is off, while Defender runs.
+#[test]
+fn defenders_own_word_counts_where_the_list_has_none_that_is_on() {
+    let on = defender(Some(true));
+    for (listed, says) in [
+        (vec![], "Windows' list of antivirus programs is empty"),
+        (vec![product("A", Some(OFF))], "A: off, up to date"),
+        (vec![product("A", None)], "A: its state isn't told"),
+        (
+            vec![defender_product(OFF)],
+            "Microsoft Defender Antivirus: off, up to date",
+        ),
+    ] {
+        let p = antivirus(&Ok(listed), &on);
+        assert_eq!(p.standing, Standing::On, "{}", p.says);
+        // Both sources are told, so nobody has to wonder which one was left out.
+        assert!(p.says.starts_with("Microsoft Defender: on"), "{}", p.says);
+        assert!(p.says.contains(says), "{}", p.says);
+        assert!(p.program.is_some());
+    }
+}
+
+/// An empty list is "no antivirus" only when Defender isn't there, or says that it is off.
+#[test]
+fn an_empty_list_without_defenders_word_isnt_known() {
+    let judged = |d| antivirus(&Ok(vec![]), &d).standing;
+    assert_eq!(judged(Ok(None)), Standing::Attention);
+    assert_eq!(judged(Err(WmiError::Missing)), Standing::Attention);
+    assert_eq!(judged(defender(Some(false))), Standing::Attention);
+    assert_eq!(judged(defender(None)), Standing::Unknown);
+    assert_eq!(judged(Err(WmiError::TimedOut)), Standing::Unknown);
+    assert_eq!(judged(Err(WmiError::Denied)), Standing::Unknown);
+}
+
 fn nets(on: [Option<bool>; 3]) -> Vec<Firewall> {
     on.map(|on| Firewall {
         on,
