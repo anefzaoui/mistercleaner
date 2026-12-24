@@ -1,14 +1,24 @@
 //! Every colour of the window, in one table per theme. [`LIGHT`] holds the measured colours of the
 //! reference screens (docs/spec/; a change is checked side by side, verify skill §3); [`DARK`] is
 //! our own palette for the same layout. The window follows Windows' app theme unless the user
-//! picks one (Options > Settings, `--theme light|dark|system` or `MCL_THEME`).
+//! picks one (Options > Settings, `--theme light|dark|system` or `MCL_THEME`). While one of
+//! Windows' contrast themes is on, its colours are used instead (theme/contrast.rs).
+//!
+//! No other file writes a colour (`written.rs` tests it): a page takes [`get`]'s, and a colour
+//! nothing here has is added to both tables and to the contrast theme.
 //!
 //! Text is drawn by GDI on a known background (text.rs): every text call passes the theme's real
 //! background under it, so ClearType blends against the right colour in both themes.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::RwLock;
 
 use egui::Color32;
+
+pub mod contrast;
+#[cfg(test)]
+mod readable;
+#[cfg(test)]
+mod written;
 
 const fn rgb(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
@@ -93,6 +103,11 @@ pub struct Icons {
 
 /// One theme: every colour the window draws with.
 pub struct Theme {
+    /// Its backgrounds are dark: icons with a version for that use it (icons.rs).
+    pub dark: bool,
+    /// Made of a Windows contrast theme's colours (contrast.rs).
+    pub contrast: bool,
+
     // Header band and bottom bar.
     pub header_bg: Color32,
     pub header_title: Color32,
@@ -119,6 +134,8 @@ pub struct Theme {
     pub sidebar_hover: Color32,
     pub sidebar_sep: Color32,
     pub sidebar_label: Color32,
+    /// The open section's label and glyph.
+    pub sidebar_sel_label: Color32,
 
     // Content area.
     pub content_bg: Color32,
@@ -205,11 +222,17 @@ pub struct Theme {
     /// Between a System Info table's rows: fainter than a border.
     pub table_rule: Color32,
 
+    /// Over the window while a dialog is open (see-through); the shadow of a menu or a tooltip.
+    pub veil: Color32,
+    pub shadow: Color32,
+
     pub icons: Icons,
 }
 
 /// The measured colours of the reference screens.
 pub static LIGHT: Theme = Theme {
+    dark: false,
+    contrast: false,
     header_bg: rgb(0x4D4D4D),
     header_title: rgb(0xFFFFFF),
     header_sub: rgb(0xB6B6B6),
@@ -230,6 +253,7 @@ pub static LIGHT: Theme = Theme {
     sidebar_hover: rgb(0x747474),
     sidebar_sep: rgb(0x727272),
     sidebar_label: rgb(0xFFFFFF),
+    sidebar_sel_label: rgb(0xFFFFFF),
     content_bg: rgb(0xFFFFFF),
     text: rgb(0x333333),
     text_dim: rgb(0x808080),
@@ -296,6 +320,8 @@ pub static LIGHT: Theme = Theme {
     tint: rgb(0xDDE6F4),
     text_select: rgb(0xC5DCF5),
     table_rule: rgb(0xE6E6E6),
+    veil: Color32::from_black_alpha(120),
+    shadow: Color32::from_black_alpha(40),
     icons: Icons {
         sidebar: rgb(0xFFFFFF),
         hero: rgb(0x3474D0),
@@ -306,6 +332,8 @@ pub static LIGHT: Theme = Theme {
 
 /// Our own dark palette: the same layout and the same blue for what is selected or pressed.
 pub static DARK: Theme = Theme {
+    dark: true,
+    contrast: false,
     header_bg: rgb(0x1B1B1B),
     header_title: rgb(0xFFFFFF),
     header_sub: rgb(0xA8A8A8),
@@ -325,6 +353,7 @@ pub static DARK: Theme = Theme {
     sidebar_hover: rgb(0x3A3A3A),
     sidebar_sep: rgb(0x383838),
     sidebar_label: rgb(0xFFFFFF),
+    sidebar_sel_label: rgb(0xFFFFFF),
     content_bg: rgb(0x1E1E1E),
     text: rgb(0xE8E8E8),
     text_dim: rgb(0x9E9E9E),
@@ -380,13 +409,16 @@ pub static DARK: Theme = Theme {
     action_hover: rgb(0x2B65BB),
     action_text: rgb(0xFFFFFF),
     action_off_bg: rgb(0x3A3A3A),
-    action_off_text: rgb(0x9A9A9A),
+    action_off_text: rgb(0xA8A8A8),
     progress: rgb(0x4CAF84),
     progress_track: rgb(0x2E2E2E),
     health_ring: rgb(0x2C3B52),
     tint: rgb(0x2C3B52),
     text_select: rgb(0x264F78),
     table_rule: rgb(0x333333),
+    // A shadow on dark grey needs more black to show.
+    veil: Color32::from_black_alpha(150),
+    shadow: Color32::from_black_alpha(110),
     icons: Icons {
         sidebar: rgb(0xFFFFFF),
         hero: rgb(0x6AA7F5),
@@ -394,26 +426,85 @@ pub static DARK: Theme = Theme {
     },
 };
 
-/// The window's frame is drawn by one thread; the theme in use is a flag beside it.
-static IS_DARK: AtomicBool = AtomicBool::new(false);
+/// The dark table or the light one.
+pub fn table(dark: bool) -> &'static Theme {
+    if dark { &DARK } else { &LIGHT }
+}
 
-/// The theme in use.
-pub fn get() -> &'static Theme {
-    if IS_DARK.load(Ordering::Relaxed) {
-        &DARK
-    } else {
-        &LIGHT
+/// What the window is drawn with, and whether Windows is to draw its title bar dark: the person's
+/// choice, else Windows' app theme (`system_dark`). A contrast theme's colours go before both; its
+/// title bar is Windows' own business and stays as Windows' app theme has it.
+pub fn wanted(
+    choice: Choice,
+    system_dark: bool,
+    contrast: Option<contrast::Colours>,
+) -> (&'static Theme, bool) {
+    match contrast {
+        Some(c) => (contrast::table(c), system_dark),
+        None => {
+            let dark = choice.dark(system_dark);
+            (table(dark), dark)
+        }
     }
 }
 
-/// Uses the dark theme or the light one from now on.
-pub fn set(dark: bool) {
-    IS_DARK.store(dark, Ordering::Relaxed);
+/// The theme in use.
+static IN_USE: RwLock<&'static Theme> = RwLock::new(&LIGHT);
+
+/// The theme in use.
+pub fn get() -> &'static Theme {
+    #[cfg(test)]
+    if let Some(t) = tests::FORCED.get() {
+        return t;
+    }
+    *IN_USE.read().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Uses `theme` from now on.
+pub fn set(theme: &'static Theme) {
+    *IN_USE.write().unwrap_or_else(|e| e.into_inner()) = theme;
+}
+
+/// Tests: `f` with `theme` in use on this thread alone (other tests run beside it).
+#[cfg(test)]
+pub fn with<R>(theme: &'static Theme, f: impl FnOnce() -> R) -> R {
+    struct Back(Option<&'static Theme>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            tests::FORCED.set(self.0);
+        }
+    }
+    let _back = Back(tests::FORCED.replace(Some(theme)));
+    f()
+}
+
+/// The contrast of two colours, 1 to 21 (WCAG's ratio, from their relative luminance). Text needs
+/// 4.5, the marks of controls 3.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let l = |c: Color32| {
+        let ch = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+    };
+    let (x, y) = (l(a), l(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// The theme [`with`] forces on this thread.
+        pub static FORCED: std::cell::Cell<Option<&'static Theme>> =
+            const { std::cell::Cell::new(None) };
+    }
 
     fn args(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
@@ -450,6 +541,24 @@ mod tests {
         assert!(!Choice::Light.dark(true));
     }
 
+    /// A contrast theme goes before what is picked, and what was picked is back once it is off.
+    #[test]
+    fn a_contrast_theme_goes_before_the_choice() {
+        let (name, c) = contrast::KNOWN[0];
+        for choice in Choice::ALL {
+            for system_dark in [false, true] {
+                let (t, title) = wanted(choice, system_dark, Some(c));
+                assert!(t.contrast, "{name}, {choice:?}");
+                assert_eq!(t.content_bg, c.window);
+                assert_eq!(title, system_dark, "the title bar is left to Windows");
+                let (t, title) = wanted(choice, system_dark, None);
+                let dark = choice.dark(system_dark);
+                assert!(std::ptr::eq(t, table(dark)), "{choice:?}");
+                assert_eq!(title, dark);
+            }
+        }
+    }
+
     #[test]
     fn the_title_bar_is_set_again_when_windows_drew_it_in_the_other_theme() {
         // A light app on a dark Windows: Windows drew the title bar dark after the app set it.
@@ -463,23 +572,6 @@ mod tests {
         assert!(title_bar_stale(false, true, None));
         assert!(!title_bar_stale(false, false, None));
         assert!(!title_bar_stale(true, false, None));
-    }
-
-    /// WCAG's relative luminance and contrast ratio.
-    fn contrast(a: Color32, b: Color32) -> f32 {
-        let l = |c: Color32| {
-            let ch = |v: u8| {
-                let v = v as f32 / 255.0;
-                if v <= 0.03928 {
-                    v / 12.92
-                } else {
-                    ((v + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
-        };
-        let (x, y) = (l(a), l(b));
-        (x.max(y) + 0.05) / (x.min(y) + 0.05)
     }
 
     #[test]
