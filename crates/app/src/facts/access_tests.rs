@@ -622,7 +622,7 @@ fn the_keys_copy_all_that_the_mouse_can() {
     }
 }
 
-/// The page is one stop for Tab: the switch, Copy page, the page.
+/// The page is one stop for Tab: the switch, Copy page, Save, the page.
 #[test]
 fn tab_stops_once_at_the_page() {
     let mut h = Harness::with(mixed(), false);
@@ -633,7 +633,7 @@ fn tab_stops_once_at_the_page() {
         stops.push(h.ctx.memory(|m| m.focused()));
     }
     let different: HashSet<_> = stops.iter().flatten().collect();
-    assert_eq!(different.len(), 3, "{stops:?}");
+    assert_eq!(different.len(), 4, "{stops:?}");
 }
 
 #[test]
@@ -781,7 +781,7 @@ fn the_menu_opens_and_works_with_the_keys() {
         h.press(Key::ArrowUp);
         assert_eq!(h.said(), "Select all");
         h.press(Key::ArrowUp);
-        assert_eq!(h.said(), "Copy page");
+        assert_eq!(h.said(), "Save page...");
         h.press(Key::Escape);
         assert!(h.role(Role::Menu).is_empty());
         // Tab leaves the page, and its menu goes too.
