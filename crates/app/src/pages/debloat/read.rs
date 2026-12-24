@@ -287,7 +287,7 @@ mod tests {
     /// The size of an entry isn't said to be its program's.
     #[cfg(windows)]
     #[test]
-    fn an_entrys_size_is_told_from_an_apps() {
+    fn the_size_of_an_entry_is_told_from_an_apps() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a"), [0; 10]).unwrap();
         let of = |program| {
