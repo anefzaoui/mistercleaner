@@ -302,7 +302,7 @@ crash_reports = safe
 logs = safe
 
 [bleachbit/vuze]
-backup = loses: Vuze's spare copies of its settings and download list go: damaged ones can't be repaired.
+backup = not offered: the program's spare copies of its settings and download list.
 cache = safe
 logs = safe
 stats = loses: Vuze's record of how much you downloaded and shared goes.

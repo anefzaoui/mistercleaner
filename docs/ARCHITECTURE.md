@@ -764,6 +764,16 @@ What one entry leaves out, no other offered item may list either: a test puts ev
 and value on a made-up account and analyzes all offered items at once. A rule that would take only
 a part of a database, whose rest stays, is left out as well.
 
+**A program's backup copies are never taken in silence.** `kinds::backup_copies` finds the files an
+item deletes whose name, or whose folder's name, marks a copy (`backup`, `bkp`, `.bak`, `_bak`, a `~`
+at the end). An offered item that takes any is a loss whose sentence says that the copies go, or
+that what they are for can't be brought back. Copies of what a person made (contacts, mail filters,
+saved comparisons, connections) and Windows' own way back stay: that rule is left out, or the item isn't offered.
+`tests/backups.rs` fails when an update brings a copy no sentence names; the files that are only
+called a backup (a cache, a log) are listed there, each with its reason. An unread entry that takes a
+copy isn't offered. What the names can't show is a rule that empties a folder with copies in it:
+that is found by reading the entry.
+
 **The logs of a registry hive need no line.** `*.log*` means logs, and also takes
 `settings.dat.LOG1`, the newest changes of a Store app's settings. `sort` gives every item, read or
 not, whose rule's names take such files (`kinds::HIVE_LOGS`) and not the hive itself, an exclusion

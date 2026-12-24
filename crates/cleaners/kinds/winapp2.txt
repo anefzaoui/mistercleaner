@@ -11,6 +11,8 @@
 Windows Temporary Files = safe after a day: Files of the last day stay; older ones go, also those opened from a mail or an archive.
 Windows Font Cache = safe
 Windows Logs = loses: Besides logs, downloads Windows and programs are making in the background are lost.
+  without FileKey19=%WinDir%\AppCompat\Backup|*.json
+  without FileKey35=%WinDir%\System32\CatRoot_bak|*|REMOVESELF
   without FileKey36=%WinDir%\System32\catroot2|*.chk;*.jrs;*.log;*.txt
   without FileKey37=%WinDir%\System32\config\systemprofile\AppData\Local\DataSharing\Storage|*.log
 Windows Error Reporting = loses: Reports of past crashes go, and so do settings made for keeping crash dumps.
@@ -714,7 +716,8 @@ Google Quick Share = loses: You may be signed out of the web pages inside this p
 LINE Messenger = loses: Stickers you downloaded go until LINE downloads them again.
 MEGAsync = loses: MEGAsync's backups of its settings go, and so do its logs.
 Nextcloud = loses: Nextcloud's backups of its settings go, and so do its logs.
-Pidgin = loses: Pidgin's spare copies of its settings and contacts go, and so do recently used files.
+Pidgin = loses: Files opened last in Pidgin and programs like it are forgotten. The copies of your contacts stay.
+  without FileKey1=%AppData%\.purple|*.xml~
 Signal Messenger = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
 Syncthing = loses: Syncthing's backups of its settings go, and so do its logs.
 TeamViewer = loses: The record of who connected to this PC goes, and of the PCs you connected to.
@@ -1121,8 +1124,8 @@ Logitech G HUB = loses: You may be signed out of G HUB, and text files of its pl
 Logitech G HUB - Window Size/Location = loses: G HUB forgets the size and the place of its window.
 Logitech Logi Bolt = loses: Logi Bolt's spare copy of its settings goes.
 Logitech Streamlabs Desktop = loses: Streamlabs Desktop's backups of its settings go, and so do its logs.
-NVIDIA App = loses: Performance logs you recorded go, and the history of the web pages inside the NVIDIA app.
-NVIDIA Geforce Experience = loses: Drivers it downloaded go until it downloads them again.
+NVIDIA App = loses: Performance logs you recorded go, with its web pages' history and spare copies of its own files.
+NVIDIA Geforce Experience = loses: Drivers it downloaded go until it needs them again, and spare copies of its files.
 
 # Chat, VPNs, file sync, developer and system tools.
 [winapp2]
@@ -1283,7 +1286,8 @@ Wizards of the Coast = safe
 # Games: what was said, played or set up.
 [winapp2]
 BioShock Infinite = loses: The results of the game's benchmarks go.
-EVE Online = loses: The game's chat, fight and market logs go, and so do EVEMon's spare copies of its settings.
+EVE Online = loses: The game's chat, fight and market logs go. EVEMon's spare copies of your skill plans stay.
+  without FileKey1=%AppData%\EVEMon|*.bak
 Heroes of the Storm = loses: You may have to sign in again in the web pages inside the game.
 MTA: San Andreas = loses: What was said in the chat goes, and what servers sent your PC downloads again.
 Star Citizen = loses: You may have to sign in to the launcher again, and it forgets its settings.
@@ -1344,7 +1348,7 @@ YouTube-DL = safe
 
 # Media, drawing and office programs: recent files, lists and what a person made.
 [winapp2]
-4K Video Downloader = loses: The list of what you downloaded goes, and you may be signed out in its built-in browser.
+4K Video Downloader = loses: The list of what you downloaded and its spare copies go; its browser may be signed out.
 4K YouTube to MP3 = loses: The list of what you downloaded goes, and the program forgets your download folder.
 Adobe Photoshop Elements = loses: Photoshop Elements forgets the pictures and folders you opened last.
 Adobe Premiere Elements = loses: Premiere Elements forgets the projects you opened last.
@@ -1459,14 +1463,18 @@ WinToUSB = safe
 AdwCleaner = loses: The reports of what AdwCleaner found and removed go.
 Argus Monitor = loses: The temperature logs you recorded go.
 AutoIt3 = loses: Its editor forgets which files were open, and AutoIt forgets the folders you used last.
-BiglyBT = loses: BiglyBT's spare copies of what it knows about your downloads go.
+BiglyBT = loses: BiglyBT's logs and temporary files go. Its spare copies of your downloads' states stay.
+  without FileKey2=%AppData%\BiglyBT\active|*.bak
 Bitdefender = loses: The logs of its virus scans go.
 Caprine = loses: What its pages kept for the session that was open goes, with caches and logs.
 CefSharp = loses: You may be signed out of web pages inside programs made with CefSharp.
 Chocolatey = loses: Chocolatey may no longer fully remove programs it unpacked from zip files.
 Core Temp = loses: The temperature logs you recorded go.
 CuteFTP = loses: The logs of your transfers go.
-eMule = loses: Spare copies of eMule's settings and lists go, with its logs.
+eMule = loses: eMule's logs go. Its spare copies of your lists and settings stay.
+  without FileKey1=%LocalAppData%\eMule\config|*.bak;*.old
+  without FileKey3=%ProgramData%\eMule\config|*.bak;*.old
+  without FileKey5=%ProgramFiles%\eMule\config|*.bak;*.old
 F-Secure = loses: The reports of its virus scans go.
 FastCopy = loses: The logs of your copies go.
 FreeCommander XE = loses: FreeCommander's backups of its settings go.
@@ -1477,24 +1485,28 @@ LogMeIn Hamachi = loses: Hamachi's spare copies of its files go, with its logs.
 Macrium Reflect = loses: The reports of your backups go, not the backups.
 MetaTrader = loses: The journal of your orders and of your trading robots goes.
 Microsoft DirectX = loses: Windows forgets which program used DirectX last, and a folder chosen for captured video.
-Nicotine+ = loses: Chat and transfer logs go, and so do spare settings and other programs' recent files.
+Nicotine+ = loses: Chat and transfer logs go, and programs' recent files. The copies of your lists and settings stay.
+  without FileKey1=%AppData%\nicotine|*.backup;*.bak;*.old|RECURSE
 NSIS = loses: NSIS forgets the scripts you opened last.
 O&O Defrag = loses: The reports of past defragmentations go.
 Patch My PC = loses: Patch My PC's settings go.
 QTTabBar = loses: The tabs it would open again go, and so do recently used files and closed tabs.
 RadeonPro = loses: RadeonPro's spare copies of its settings go.
-Scooter Software Beyond Compare = loses: Beyond Compare's spare copies of its settings go, and it forgets recent files.
+Scooter Software Beyond Compare = loses: Beyond Compare forgets recent files. The backup copies of your sessions stay.
+  without FileKey1=%AppData%\Scooter Software\Beyond Compare*|*.bak
 Seagate SeaTools for Windows = loses: The results of the drive tests you ran go.
 SmartFTP = loses: The logs of your transfers go.
-SoftEther VPN = loses: The program's backups of your VPN connections go, with its logs.
+SoftEther VPN = loses: The program's logs go. Its backups of your VPN connections stay.
+  without FileKey2=%ProgramFiles%\SoftEther VPN Client\backup.vpn_client.config|*.config
 Soulseek = loses: Soulseek forgets what you searched for.
 SpeedFan = loses: The temperature logs you recorded go.
 SpyHunter = loses: The logs of its scans go.
-Sylpheed = loses: Sylpheed's spare copies of its settings and lists go.
+# Its address book and mail filters are saved with a `.bak` beside them, as its settings are.
+Sylpheed = not offered: the backup copies of the person's address book and mail filters.
 SyncBackFree = loses: The logs of your syncs go.
 Syncovery = loses: The logs of your syncs go.
 TeraCopy = loses: The history of the files you copied goes.
-Tixati = loses: Tixati's spare copies of its settings and transfers go.
+Tixati = not offered: the program's spare copies of its settings and transfers.
 Treesize = loses: TreeSize's spare copy of its settings goes.
 Wacom = loses: Spare copies of your pen settings go.
 Windows Remote Desktop Saved Connections = loses: Remote Desktop forgets the connection settings it starts with.

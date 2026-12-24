@@ -23,6 +23,13 @@
 //!   A sentence saying it goes doesn't make it cleaning. Never shown, never analyzed; the reason
 //!   is for whoever reads the file.
 //!
+//! A program's backup copies ([`BACKUP`], [`backup_copies`]) are never `safe` by accident: an
+//! item that takes any is a loss whose sentence says that the copies go, or the rule that takes
+//! them is left out, or the item isn't offered. The rule is left out, or the item isn't offered,
+//! where the copies are of something the person made (contacts, filters, saved sessions) or are
+//! Windows' own way back. `tests/backups.rs` fails otherwise, and lists by name the few files that
+//! are only called a backup (a cache, a log), each with its reason.
+//!
 //! Two kinds of file look like leftovers and are never `safe`: a game's own backup copy, which can
 //! be the way back to the player's progress, and a temporary file where a program puts what the
 //! person records, scans, draws or edits, which can be something not saved yet.
@@ -173,6 +180,43 @@ pub const WAY_BACK: &[&str] = &[
     "original",
     "preserve",
 ];
+
+/// What marks a program's backup copy in a folder or file name, in lower case. A `~` at the end of
+/// a file name marks one too. `.old` isn't here: nearly every program made with Chromium calls its
+/// last log that.
+pub const BACKUP: &[&str] = &["backup", "bkp", ".bak", "_bak"];
+
+/// The backup copies `item` deletes, by name: `folder|name` for each name with a mark of
+/// [`BACKUP`], and for every name in a folder with one (`folder|*` when the rule names none). Only names are looked at: a rule that empties
+/// a folder without a mark, or chooses by a regular expression, can take copies too, which only
+/// reading it shows. Registry values
+/// aren't files, and a rule left out isn't the item's any more.
+pub fn backup_copies(item: &Item) -> Vec<String> {
+    let marked = |text: &str| {
+        let text = text.to_lowercase();
+        BACKUP.iter().any(|m| text.contains(m))
+    };
+    let mut copies = Vec::new();
+    for rule in &item.rules {
+        match rule {
+            Rule::Files(f) => {
+                let all = marked(&f.folder);
+                if all && f.names.is_empty() {
+                    copies.push(format!("{}|*", f.folder));
+                }
+                copies.extend(
+                    f.names
+                        .iter()
+                        .filter(|n| all || marked(n) || n.ends_with('~'))
+                        .map(|n| format!("{}|{n}", f.folder)),
+                );
+            }
+            Rule::InFile { path, .. } if marked(path) => copies.push(path.clone()),
+            Rule::InFile { .. } | Rule::Registry { .. } => {}
+        }
+    }
+    copies
+}
 
 /// Words that stand for conversations, mail, unfinished downloads and work not saved yet, in lower
 /// case. An unread Winapp2 entry with one in its name, or in a folder or file name it deletes,
@@ -374,7 +418,7 @@ pub fn of(item: &Item) -> Sorted {
             Sorted::new(ItemKind::NotOffered, UNSORTED)
         } else if names_keys(item) {
             Sorted::new(ItemKind::NotOffered, KEYS_UNREAD)
-        } else if names_a_way_back(item) {
+        } else if names_a_way_back(item) || !backup_copies(item).is_empty() {
             Sorted::new(
                 ItemKind::NotOffered,
                 "it may delete a way back, and nobody has read it",
