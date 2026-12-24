@@ -1349,3 +1349,33 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "location-scripts"
+name = "Scripts can't use my location"
+does = "Scripts can no longer ask Windows where this PC is."
+loses = "A script that needs your location stops working."
+page = "privacy"
+group = "Location"
+words = ["GPS"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-location"
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-sensors" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-sensors", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors'
+name = "DisableLocationScripting"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
