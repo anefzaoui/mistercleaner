@@ -82,26 +82,20 @@ fn states(by: &mut impl Remover) -> Vec<PastState> {
 }
 
 #[test]
-fn removing_is_open_only_in_a_build_for_trying_in_a_test_machine() {
-    let mut open = 0;
-    for built in [false, true] {
-        for machine in [false, true] {
-            for raised in [false, true] {
-                let closed = closed_for(built, machine, raised);
-                assert_eq!(
-                    closed.is_none(),
-                    built && machine && !raised,
-                    "{built} {machine} {raised}"
-                );
-                open += usize::from(closed.is_none());
-            }
+fn removing_is_open_for_people_or_in_a_build_for_trying_in_a_test_machine() {
+    let both = [false, true];
+    for (open, trying) in both.into_iter().flat_map(|o| both.map(|t| (o, t))) {
+        for (machine, raised) in both.into_iter().flat_map(|m| both.map(|r| (m, r))) {
+            let closed = closed_for(open, trying, machine, raised);
+            let may = (open || trying && machine) && !raised;
+            assert_eq!(closed.is_none(), may, "{open} {trying} {machine} {raised}");
         }
     }
-    assert_eq!(open, 1);
     // A version people get says so, whatever the machine is.
-    assert_eq!(closed_for(false, true, false), Some(Closed::NotYet));
-    assert_eq!(closed_for(true, false, false), Some(Closed::NotHere));
-    assert_eq!(closed_for(true, true, true), Some(Closed::Raised));
+    assert_eq!(closed_for(false, false, true, false), Some(Closed::NotYet));
+    assert_eq!(closed_for(false, true, false, false), Some(Closed::NotHere));
+    assert_eq!(closed_for(false, true, true, true), Some(Closed::Raised));
+    assert_eq!(closed_for(true, false, false, true), Some(Closed::Raised));
 }
 
 /// Windows never answered, and the app is still there: it ends as "not removed", in the list too.

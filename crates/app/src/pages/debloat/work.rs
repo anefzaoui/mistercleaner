@@ -5,8 +5,8 @@
 //! - The engine is open only while an order runs, so other pages can use the same journal.
 //! - An app is removed only as the question showed it: each is read again, and one that is another
 //!   version by now, gone, or comes back in another way than was said is left alone.
-//! - **Not in a release yet**: [`closed`] opens this only in a debug or `dev` build that runs in a
-//!   test machine. It is asked on the page and again right before the engine is opened.
+//! - **Not in a release yet**: while [`crate::abilities::REMOVE_APPS`] is `false`, [`closed`] opens
+//!   this only in a debug or `dev` build that runs in a test machine. It is asked on the page and again right before the engine is opened.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -30,32 +30,32 @@ pub enum Closed {
     Raised,
 }
 
-/// Whether removing is closed, and why: `built` for trying it, in a test `machine`, `raised` above
-/// the account's other programs.
-fn closed_for(built: bool, machine: bool, raised: bool) -> Option<Closed> {
-    match (built, machine, raised) {
-        (false, ..) => Some(Closed::NotYet),
-        (_, false, _) => Some(Closed::NotHere),
-        (.., true) => Some(Closed::Raised),
-        (true, true, false) => None,
+/// Whether removing is closed, and why. `open`: it is there for people; else only in a build for
+/// `trying` it, in a test `machine`. Never `raised` above the account's other programs.
+fn closed_for(open: bool, trying: bool, machine: bool, raised: bool) -> Option<Closed> {
+    match (open, trying, machine) {
+        (false, false, _) => Some(Closed::NotYet),
+        (false, true, false) => Some(Closed::NotHere),
+        _ => raised.then_some(Closed::Raised),
     }
 }
 
 /// [`closed_for`] this program on this computer.
 #[cfg(windows)]
 pub fn closed() -> Option<Closed> {
-    let built = cfg!(any(debug_assertions, feature = "dev"));
-    if !built {
-        return closed_for(false, false, true);
+    let open = crate::abilities::REMOVE_APPS;
+    let trying = cfg!(any(debug_assertions, feature = "dev"));
+    if !open && !trying {
+        return closed_for(false, false, false, true);
     }
     let raised = crate::win32::changes::Win32System::new().raised();
     let machine = crate::win32::in_a_virtual_machine();
-    closed_for(built, machine, raised.unwrap_or(true))
+    closed_for(open, trying, machine, raised.unwrap_or(true))
 }
 
 #[cfg(not(windows))]
 pub fn closed() -> Option<Closed> {
-    closed_for(false, false, true)
+    closed_for(false, false, false, true)
 }
 
 /// Why an order wasn't carried out. Nothing was changed by it.

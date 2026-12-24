@@ -20,9 +20,10 @@ pub const SWITCH_STARTUP: bool = false;
 /// Tools > Uninstall: starting a program's own uninstaller.
 pub const UNINSTALL: bool = false;
 
-/// Removing Store apps (Debloat > Apps). No page has a button for it.
+/// Removing Store apps (Debloat > Apps). The page and whatever starts a removal both ask it
+/// (`pages/debloat/work.rs`); while it is `false`, only a build for trying does it, in a virtual
+/// machine.
 pub const REMOVE_APPS: bool = false;
-const _: () = assert!(!REMOVE_APPS, "nothing in the app starts it yet");
 
 /// Deleting something for good, with no way back: Tools > Drive Wiper's "Wipe".
 pub const DELETE_FOR_GOOD: bool = false;
