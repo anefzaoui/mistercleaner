@@ -78,6 +78,13 @@ pub trait Words {
 }
 
 /// Paragraphs, one under the other.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Startup's switch (#22) and Run Cleaner (#19) ask with it"
+    )
+)]
 pub struct Plain<'a>(pub &'a [String]);
 
 impl Plain<'_> {
@@ -313,8 +320,8 @@ fn body(
     pressed
 }
 
-/// One of the box's buttons; whether it was pressed.
-fn press(ui: &Ui, r: Rect, id: Id, label: &str, primary: bool, on: bool) -> bool {
+/// One of the box's buttons, or one like them on a page; whether it was pressed.
+pub fn press(ui: &Ui, r: Rect, id: Id, label: &str, primary: bool, on: bool) -> bool {
     let t = theme::get();
     let resp = ui.interact(r, id, Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(Role::Button, on, label));

@@ -43,15 +43,13 @@ pub struct OwnPlaces {
 
 impl OwnPlaces {
     /// The places: full paths, there or not. The first is the program's folder.
-    // For the tests, and the change engine once Run Cleaner opens it.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn paths(&self) -> &[PathBuf] {
         &self.paths
     }
 
     /// The change engine's holding areas, each inside one of [`OwnPlaces::paths`]: what is in them
     /// was the person's.
-    // As `paths`.
+    // For the tests, and the change engine once Run Cleaner opens it.
     #[cfg_attr(not(test), expect(dead_code))]
     pub fn holding(&self) -> &[PathBuf] {
         &self.holding
@@ -91,8 +89,6 @@ pub fn own_places() -> Result<OwnPlaces, NotProtected> {
 
 /// Where the change engine keeps the journal of the person's own changes and what it holds for an
 /// undo, for a portable copy too. Only the path: nothing is made or looked at.
-// For the tests, and the person's own changes once the app makes them.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn person_changes_dir() -> Result<PathBuf, NotProtected> {
     Ok(local_app_data().map_err(NotProtected)?.join(PERSON_CHANGES))
 }
