@@ -49,6 +49,66 @@ A search covers all 13 pages, and a filter shows what applies to this PC. There 
   and the filter for this PC, come with the pages whose items have a range of Windows versions.
 - Windows 7 has no Store apps: the page says so.
 
+## Update settings: what is there, and what isn't
+
+The entries are in `crates/tweaks/data/updates.toml`, each with Microsoft's page. **Security updates are
+never switched off, blocked or put off**, in any form and not behind a question either: most attacks on
+home PCs use holes that an update has already closed. What people want when they look for "turn updates
+off" has its own answer:
+
+| What bothers you | What to use |
+|---|---|
+| Windows restarts while I work | "Restart for updates only between midnight and 6:00": the longest active hours Windows allows, 18 of 24 |
+| It asks and reminds me all the time | "Hide update notices except restart warnings" |
+| New versions change everything | "Get new Windows versions 180 days later"; the monthly security updates go on |
+| An update broke something, or I'm travelling | Windows' own pause, in Settings: at most 35 days, and it ends by itself |
+| It replaced my graphics or printer driver | "No drivers through Windows Update" |
+| It installs unfinished things | "No optional and preview updates" |
+| It wakes the PC at night | "Never wake the PC for daily maintenance" |
+
+The group **Automatic installation** repairs what a tool or script did to stop updates.
+
+Not there, and why:
+
+- **Pausing as a switch.** Windows wants two dates counted from today, and an entry holds fixed values.
+  It needs a step of its own; until then the page can only lead to Windows' pause.
+- **Staying on one version by name.** The value is the version the PC has now, also not a fixed one. It
+  also stops security updates when that version's support ends, without a word.
+- **Putting off the monthly updates** (up to 30 days): those are the security updates.
+- **No restart while somebody is signed in.** Microsoft advises against it: on a PC that is never signed
+  out, updates are then never finished.
+- **Hiding the restart warnings too.** Windows would restart with no warning.
+- **Installing updates by hand** (the one exception under "Protections are never turned off" below): not
+  before its reminder is built.
+- **Updates for other Microsoft products.** Microsoft says that taking the policy away doesn't switch it
+  back, so there would be no exact way back.
+
+## Security: what is there, and what isn't
+
+The entries are in `crates/tweaks/data/security.toml`. Only what makes a PC safer is there, and each says
+what may stop working: an old network drive, a scanner that saves to a folder, an Office macro, a script.
+The group **Protections** shows whether one of Windows' own protections was turned off, and is there to
+turn it back on.
+
+A test (`crates/tweaks/tests/never_weaker.rs`) holds the values that are known to be safe for Defender,
+SmartScreen, User Account Control, the firewall, memory protection, sign-in and updates. It refuses any
+other in every data file, and a value in a protection's keys that nobody has looked at yet.
+
+Not there, and why:
+
+- **Anything that slows a PC less by protecting it less**: Defender, SmartScreen, User Account Control, the
+  firewall, memory integrity and the repairs for processor faults are never turned off.
+- **Windows protected print**: it removes printers and their drivers, which can't be put back exactly.
+- **PowerShell 2.0**: an optional feature, so it goes on the page Windows components.
+- **Office's own macro policies**: they are different for each version of Office. "Block tricks that
+  malware uses" stops what harmful macros do, in all of them.
+- **Hidden administrator shares**: Microsoft advises against removing them.
+
+## Home editions
+
+Microsoft's pages for most policies name Pro, Enterprise and Education only. For Home, those entries say
+"to check" and count for nobody until they were tried on a Home machine.
+
 ## What lives elsewhere
 
 | Place | What lives there | What it only links to |

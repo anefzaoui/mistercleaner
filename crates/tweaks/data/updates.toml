@@ -1,2 +1,470 @@
 # The tweaks of the area "updates". How an entry is written: README.md beside this file.
+#
+# Values and builds come from Microsoft's own pages, named in each entry. Those pages name Pro,
+# Enterprise and Education only for most policies, so Home is "to check" there.
+#
+# Turning updates off isn't offered, in any form. What people want instead and why it isn't here as a
+# switch (pausing, staying on one version, choosing when to install): docs/debloat.md, "Update settings".
 area = "updates"
+
+# Active hours may span 18 hours at most since build 15063 (12 before), so 6 to 0 (midnight) is the longest.
+# Either value in decided-by makes Windows ignore active hours.
+[[tweak]]
+id = "update-restarts-at-night"
+name = "Restart for updates only between midnight and 6:00"
+does = "Windows keeps 6:00 to midnight as your active hours and does not restart by itself for updates in that time."
+loses = "Windows no longer works out your active hours by itself, and its Settings page shows them as managed."
+warning = "If the PC is always off or asleep at night, the restart waits, and with it the security update. Restart it yourself when Windows asks."
+page = "updates"
+group = "Restarts and notices"
+words = ["active hours", "surprise restart", "reboot"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsupdate-activehours"
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#activehoursstart" },
+    { from = 15063, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#activehoursstart", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#activehoursend", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-restart", licence = "facts" },
+]
+decided-by = [
+    { key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU', name = "NoAutoRebootWithLoggedOnUsers" },
+    { key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU', name = "AlwaysAutoRebootAtScheduledTime" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "SetActiveHours"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "ActiveHoursStart"
+kind = "dword"
+on = 6
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "ActiveHoursEnd"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+# 2 would hide the restart warnings too: never offered.
+[[tweak]]
+id = "update-fewer-notices"
+name = "Hide update notices except restart warnings"
+does = "Windows Update shows no notices any more, apart from the warnings before a restart."
+loses = "You are not told that updates were found or installed. You still see them in Settings."
+warning = "If updates do not install by themselves on this PC, nothing tells you any more that one is waiting."
+page = "updates"
+group = "Restarts and notices"
+words = ["notifications", "messages"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsupdate"
+windows = [
+    { from = 17763, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#updatenotificationlevel" },
+    { from = 17763, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#updatenotificationlevel", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "SetUpdateNotificationLevel"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "UpdateNotificationLevel"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "update-no-wake"
+name = "Never wake the PC from sleep to install updates"
+does = "Windows Update no longer wakes a sleeping PC to install updates."
+loses = "Updates wait until you wake the PC yourself."
+warning = "A PC that is only awake while you use it installs security updates later."
+page = "updates"
+group = "Restarts and notices"
+words = ["sleep", "wake up"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsupdate"
+windows = [
+    { from = 7601, to = 7601, proof = "to check: no page found that names this Windows" },
+    { from = 10240, proof = "to check: only the policy file on the PC names it, no page does" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "AUPowerManagement"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+# A 1 isn't "off": it makes Windows wake the PC whatever its own setting says.
+[[tweak]]
+id = "maintenance-no-wake"
+name = "Never wake the PC for daily maintenance"
+does = "The daily automatic maintenance no longer wakes a sleeping PC."
+loses = "Maintenance waits until the PC is awake and not in use."
+page = "updates"
+group = "Restarts and notices"
+words = ["sleep", "wake up", "night"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 18362, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#automaticmaintenancewakeup" },
+    { from = 18362, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#automaticmaintenancewakeup", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Task Scheduler\Maintenance'
+name = "WakeUp"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+# 365 days is the most Windows takes, but a PC that skipped a version could then run past the end of its
+# support. Windows 10 gets no new versions any more.
+[[tweak]]
+id = "feature-updates-later"
+name = "Get new Windows versions 180 days later"
+does = "A new yearly version of Windows is offered 180 days after its release. The monthly security updates go on as before."
+loses = "New features come half a year later, and Settings shows that some settings are managed."
+warning = "Each version of Windows gets security updates for a limited time only. If yours is about to end, switch this off and take the new version."
+page = "updates"
+group = "Which updates and when"
+words = ["feature update", "defer", "upgrade", "24H2", "25H2"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsupdate"
+windows = [
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#deferfeatureupdatesperiodindays" },
+    { from = 22000, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#deferfeatureupdatesperiodindays", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-configure-wufb", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "DeferFeatureUpdates"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "DeferFeatureUpdatesPeriodInDays"
+kind = "dword"
+on = 180
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "no-preview-updates"
+name = "No optional and preview updates"
+does = "Windows Update leaves out the optional previews at the end of the month and features that are still being rolled out."
+loses = "Fixes that are not about security come with the next monthly update instead, and you can no longer choose optional updates in Settings."
+warning = "Now and then an optional update repairs a fault before the next monthly one does."
+page = "updates"
+group = "Which updates and when"
+words = ["preview", "optional", "gradual rollout"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsupdate-optionalupdates"
+windows = [
+    { from = 19045, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-configure-wufb" },
+    { from = 19045, to = 19045, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+    { from = 22621, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-configure-wufb" },
+    { from = 22621, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#allowoptionalcontent", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-configure-wufb", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "SetAllowOptionalContent"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "AllowOptionalContent"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+[[tweak]]
+id = "no-drivers-with-updates"
+name = "No drivers through Windows Update"
+does = "Windows Update installs no new drivers together with the monthly updates."
+loses = "New drivers have to come from the maker of the PC or the device. A new device may need its driver installed by hand."
+warning = "A driver update can close a security hole. Without them, look at the maker's page from time to time."
+page = "updates"
+group = "Drivers"
+words = ["driver", "graphics driver", "printer driver"]
+kind = "confirm"
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsupdate"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#excludewudriversinqualityupdate" },
+    { from = 14393, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#excludewudriversinqualityupdate", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-configure-wufb", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "ExcludeWUDriversInQualityUpdate"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "no-driver-search-online"
+name = "Do not look for drivers online for new devices"
+does = "When a device is plugged in, Windows uses only the drivers that are already on the PC."
+loses = "A new device may not work until you install its driver yourself."
+page = "updates"
+group = "Drivers"
+words = ["driver", "plug and play", "new device"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-devicesetup#driversearchplaces_searchorderconfiguration" },
+    { from = 19041, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+    { from = 7601, to = 18363, proof = "to check: no page found that names this Windows" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-devicesetup#driversearchplaces_searchorderconfiguration", licence = "facts" },
+]
+
+# 0 never, 1 always, 2 only when none is on the PC: the numbers of Windows' own policy file.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching'
+name = "SearchOrderConfig"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+[[tweak]]
+id = "no-device-maker-apps"
+name = "No device makers' apps"
+does = "Windows no longer fetches the apps that device makers offer for their devices. Microsoft is ending this service anyway."
+loses = "A maker's app has to be installed by hand."
+page = "updates"
+group = "Drivers"
+words = ["metadata", "mouse software"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 17763, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-deviceinstallation#preventdevicemetadatafromnetwork" },
+    { from = 17763, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-deviceinstallation#preventdevicemetadatafromnetwork", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Device Metadata'
+name = "PreventDeviceMetadataFromNetwork"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "no-insider-builds"
+name = "No Windows Insider test versions"
+does = "This PC can't be signed up for test versions of Windows."
+loses = "You can't join the Windows Insider Program on this PC."
+warning = "If this PC runs a test version already, it stays on it until a newer finished version comes out."
+page = "updates"
+group = "Windows Insider"
+words = ["preview builds", "beta", "dev channel", "canary"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsinsider"
+windows = [
+    { from = 16299, proof = "to check: the page gives the numbers but not the name of the value Windows reads" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#managepreviewbuilds", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "ManagePreviewBuildsPolicyValue"
+kind = "dword"
+on = 0
+off = "not there"
+also-on = [1]
+policy = true
+
+[[tweak]]
+id = "updates-install-themselves"
+name = "No policy turns automatic updates off"
+does = "A policy that stops Windows from looking for updates by itself is taken away. One that only makes it ask first is not looked at."
+loses = "Nothing: this is how Windows comes."
+page = "updates"
+group = "Automatic installation"
+words = ["turn off updates", "stop updates", "disable updates"]
+kind = "protection"
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsupdate"
+windows = [
+    { from = 10240, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings" },
+    { from = 10240, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+name = "NoAutoUpdate"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak]]
+id = "updates-from-microsoft"
+name = "No policy sends update requests to another server"
+does = "Policies that keep Windows from asking Microsoft for updates, which some tools set to stop them, are taken away."
+loses = "A PC of a company or a school gets its updates from its own server: leave this alone there."
+page = "updates"
+group = "Automatic installation"
+words = ["WSUS", "update server", "stop updates"]
+kind = "protection"
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsupdate"
+windows = [
+    { from = 10240, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings" },
+    { from = 10240, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#allowupdateservice", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+name = "UseWUServer"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "DoNotConnectToWindowsUpdateInternetLocations"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak]]
+id = "update-page-open"
+name = "No policy locks the Windows Update page"
+does = "You can look for and install updates in Settings: a policy that locks that is taken away."
+loses = "Nothing: this is how Windows comes."
+page = "updates"
+group = "Automatic installation"
+words = ["updates blocked", "managed by your organization"]
+kind = "protection"
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsupdate"
+windows = [
+    { from = 17763, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#setdisableuxwuaccess" },
+    { from = 17763, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#setdisableuxwuaccess", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-icm#removewindowsupdate_icm", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "SetDisableUXWUAccess"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "DisableWindowsUpdateAccess"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true

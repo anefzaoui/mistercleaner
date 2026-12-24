@@ -1,2 +1,1280 @@
 # The tweaks of the area "security". How an entry is written: README.md beside this file.
+#
+# Only what makes a PC safer, each with what may stop working. The entries of the group "Protections"
+# show whether one of Windows' own protections was turned off, and turn it back on.
+# tests/never_weaker.rs refuses any value that would weaken one, in every file here.
+#
+# Values and builds come from Microsoft's own pages, named in each entry. Those pages name Pro,
+# Enterprise and Education only for most policies, so Home is "to check" there.
 area = "security"
+
+# One tweak and not twelve: all of them share the first value, and a value has one owner.
+[[tweak]]
+id = "defender-attack-rules"
+name = "Block tricks that malware uses"
+does = "Defender stops twelve common ways in, such as macros that start programs, scripts that hide what they do and programs sent by mail."
+loses = "Some Office macros, add-ins, scripts and old drivers no longer work, and Windows doesn't always say why."
+warning = "Works only while Defender is this PC's antivirus. If you use macros or scripts for work, try them right after."
+page = "security"
+group = "Windows"
+words = ["attack surface reduction", "ASR", "macros", "scripts", "ransomware", "exploit guard"]
+kind = "confirm"
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 18362, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/defender-endpoint/attack-surface-reduction-rules-reference" },
+    { from = 18362, editions = ["home"], proof = "to check: whether Home reads these policy values" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/defender-endpoint/attack-surface-reduction-rules-reference", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR'
+name = "ExploitGuard_ASR_Rules"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+# Vulnerable signed drivers that programs bring along.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules'
+name = "56a863a9-875e-4185-98a7-b882c64b5ce5"
+kind = "text"
+on = "1"
+off = "not there"
+also-off = ["0"]
+policy = true
+
+# Stealing passwords from the sign-in service (lsass.exe).
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules'
+name = "9e6c4e1f-7d60-472f-ba1a-a39ef669e4b2"
+kind = "text"
+on = "1"
+off = "not there"
+also-off = ["0"]
+policy = true
+
+# Staying on the PC through WMI events.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules'
+name = "e6db77e5-3df2-4cf1-b95a-636979351e5b"
+kind = "text"
+on = "1"
+off = "not there"
+also-off = ["0"]
+policy = true
+
+# Office programs starting other programs.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules'
+name = "d4f940ab-401b-4efc-aadc-ad5f3c50688a"
+kind = "text"
+on = "1"
+off = "not there"
+also-off = ["0"]
+policy = true
+
+# Office programs writing programs to the disk.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules'
+name = "3b576869-a4ec-4529-8536-b80a7769e899"
+kind = "text"
+on = "1"
+off = "not there"
+also-off = ["0"]
+policy = true
+
+# Office macros calling Windows functions.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules'
+name = "92e97fa1-2edf-4476-bdd6-9dd0b4dddc7b"
+kind = "text"
+on = "1"
+off = "not there"
+also-off = ["0"]
+policy = true
+
+# Outlook starting other programs.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules'
+name = "26190899-1602-49e8-8b27-eb1d0a1ce869"
+kind = "text"
+on = "1"
+off = "not there"
+also-off = ["0"]
+policy = true
+
+# Adobe Reader starting other programs.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules'
+name = "7674ba52-37eb-4a4f-a9a1-f0f9a1619a2c"
+kind = "text"
+on = "1"
+off = "not there"
+also-off = ["0"]
+policy = true
+
+# Programs that arrive by mail.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules'
+name = "be9ba2d9-53ea-4cdc-84e5-9b1eeee46550"
+kind = "text"
+on = "1"
+off = "not there"
+also-off = ["0"]
+policy = true
+
+# Scripts that hide what they do.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules'
+name = "5beb7efe-fd9a-4556-801d-275e5ffc04cc"
+kind = "text"
+on = "1"
+off = "not there"
+also-off = ["0"]
+policy = true
+
+# Scripts starting a program they downloaded.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules'
+name = "d3e037e1-3eb8-44c8-a917-57927947596d"
+kind = "text"
+on = "1"
+off = "not there"
+also-off = ["0"]
+policy = true
+
+# Unknown programs started from a USB drive.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules'
+name = "b2b3f03d-6a65-4f7b-a9c7-1c7ef74a9ba4"
+kind = "text"
+on = "1"
+off = "not there"
+also-off = ["0"]
+policy = true
+
+[[tweak]]
+id = "defender-unwanted-programs"
+name = "Block unwanted programs"
+does = "Defender also stops programs that aren't viruses but bring ads, toolbars or other software with them."
+loses = "The installer of a free program that brings others along may be stopped."
+warning = "Works only while Defender is this PC's antivirus. If a program you know is stopped, you can allow it in Windows Security, under protection history."
+page = "security"
+group = "Windows"
+words = ["PUA", "PUP", "adware", "toolbar"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#puaprotection" },
+    { from = 14393, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#puaprotection", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/defender-endpoint/detect-block-potentially-unwanted-apps-microsoft-defender-antivirus", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender'
+name = "PUAProtection"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "defender-dangerous-sites"
+name = "Block dangerous addresses in every program"
+does = "Defender stops any program, not only the browser, from reaching addresses known for fraud and malware."
+loses = "A harmless site may be blocked now and then, in every browser."
+warning = "Works only while Defender is this PC's antivirus."
+page = "security"
+group = "Windows"
+words = ["network protection", "phishing"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#enablenetworkprotection" },
+    { from = 16299, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#enablenetworkprotection", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/defender-endpoint/enable-network-protection", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\Network Protection'
+name = "EnableNetworkProtection"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "defender-protected-folders"
+name = "Let only known programs change your documents"
+does = "Defender lets only programs it trusts write in Documents, Pictures, the desktop and the like, which stops ransomware."
+loses = "Games, small tools and backup programs may fail to save until you allow each of them in Windows Security."
+warning = "Works only while Defender is this PC's antivirus. Programs you use may no longer save files in your folders until you allow them one by one."
+page = "security"
+group = "Windows"
+words = ["controlled folder access", "ransomware", "CFA"]
+kind = "confirm"
+level = "expert"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#enablecontrolledfolderaccess" },
+    { from = 16299, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#enablecontrolledfolderaccess", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/defender-endpoint/controlled-folder-access-configure", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access'
+name = "EnableControlledFolderAccess"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "no-script-files"
+name = "Turn off script files (.vbs, .js)"
+does = "Windows no longer runs script files such as .vbs, .js and .wsf, which malware often arrives as."
+loses = "Old installers, sign-in scripts and tools that use such scripts fail with a message."
+warning = "Some printers, programs and company networks need such scripts to install or start."
+page = "security"
+group = "Windows"
+words = ["Windows Script Host", "WSH", "VBScript", "JScript", "wscript"]
+kind = "confirm"
+level = "expert"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, proof = "to check: the page is about Windows 2000; try it on each Windows, with 32-bit programs too" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/previous-versions/tn-archive/ee198684(v=technet.10)", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows Script Host\Settings'
+name = "Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows Script Host\Settings'
+name = "Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+view32 = true
+
+[[tweak]]
+id = "no-llmnr"
+name = "Turn off name lookups by LLMNR"
+does = "Windows no longer asks every device in the network for a name it can't find, a question an attacker there could answer."
+loses = "An old device without a name server entry may only be found by its IP address."
+page = "security"
+group = "Network"
+words = ["LLMNR", "multicast", "name resolution", "responder"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dnsclient#turn_off_multicast" },
+    { from = 19041, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+    { from = 7601, to = 18363, proof = "to check: no page found that names this Windows" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dnsclient#turn_off_multicast", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient'
+name = "EnableMulticast"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "no-netbios-names"
+name = "Turn off name lookups by NetBIOS"
+does = "Windows no longer looks names up by NetBIOS, an old way that anyone in the same network can answer falsely."
+loses = "Very old network drives, printers and PCs may only be found by their IP address."
+page = "security"
+group = "Network"
+words = ["NetBIOS", "NBT-NS", "WINS", "name resolution"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 22621, editions = ["pro", "enterprise", "education"], proof = "https://techcommunity.microsoft.com/blog/microsoft-security-baselines/windows-11-version-22h2-security-baseline/3632520" },
+    { from = 22621, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+    { from = 19041, to = 22000, proof = "to check: the page names 22H2 only" },
+]
+source = [
+    { url = "https://techcommunity.microsoft.com/blog/microsoft-security-baselines/windows-11-version-22h2-security-baseline/3632520", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dnsclient#dns_netbios", licence = "facts" },
+]
+
+# 0 never, 1 always, 2 not on public networks, 3 as a last resort: the numbers of Windows' own policy file.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient'
+name = "EnableNetbios"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1, 2, 3]
+policy = true
+
+# Enterprise and Education refuse guests by themselves, and so does Pro from 24H2 on.
+[[tweak]]
+id = "no-guest-shares"
+name = "No shared folders without a password"
+does = "Windows no longer opens a shared folder of a server that asks for no name and password."
+loses = "A network drive or router that shares files with everyone can't be opened until you set up an account on it."
+page = "security"
+group = "Network"
+words = ["guest", "NAS", "SMB", "insecure guest logon"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 17134, to = 22631, editions = ["pro"], proof = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/enable-insecure-guest-logons-smb2-and-smb3" },
+    { from = 17134, editions = ["home"], proof = "to check: the page says Home allows guests, not whether it reads the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/enable-insecure-guest-logons-smb2-and-smb3", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-lanmanworkstation#enableinsecureguestlogons", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\LanmanWorkstation'
+name = "AllowInsecureGuestAuth"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+# Pro, Enterprise and Education ask for signing by themselves from 24H2 on; Home doesn't.
+[[tweak]]
+id = "smb-signing-out"
+name = "Open shared folders only with signed traffic"
+does = "Windows opens folders on other devices only if both sides sign the traffic, so nobody in between can change it."
+loses = "Older network drives and routers that can't sign can't be opened any more, nor can shares without a password."
+page = "security"
+group = "Network"
+words = ["SMB signing", "NAS", "network drive"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 10240, to = 22631, proof = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing-overview" },
+    { from = 26100, editions = ["home"], proof = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing-overview", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters'
+name = "RequireSecuritySignature"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+# Pro, Enterprise and Education ask for signing by themselves from 24H2 on; Home doesn't.
+[[tweak]]
+id = "smb-signing-in"
+name = "Share folders only with signed traffic"
+does = "Other devices reach this PC's shared folders only if they sign the traffic, so nobody in between can change it."
+loses = "Older scanners that save to a folder on this PC, TV boxes and old PCs may no longer reach it."
+page = "security"
+group = "Network"
+words = ["SMB signing", "scan to folder", "share"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 10240, to = 22631, proof = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing-overview" },
+    { from = 26100, editions = ["home"], proof = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing-overview", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-signing", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters'
+name = "RequireSecuritySignature"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "ntlmv2-only"
+name = "Refuse the oldest sign-in methods in the network"
+does = "This PC uses and accepts only the newest form of the old Windows network sign-in (NTLMv2)."
+loses = "Very old network drives, printers and PCs can no longer sign in here or be signed in to."
+warning = "If you open files on an old network drive or server, check right after that it still lets you in."
+page = "security"
+group = "Network"
+words = ["NTLM", "LM", "LmCompatibilityLevel", "NAS"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 10240, to = 19045, proof = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-security-lan-manager-authentication-level" },
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-localpoliciessecurityoptions#networksecurity_lanmanagerauthenticationlevel" },
+    { from = 22000, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+    { from = 7601, to = 9600, proof = "to check: no page found that names this Windows" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/network-security-lan-manager-authentication-level", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-localpoliciessecurityoptions#networksecurity_lanmanagerauthenticationlevel", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa'
+name = "LmCompatibilityLevel"
+kind = "dword"
+on = 5
+off = "not there"
+also-off = [3]
+
+# Not for Windows 7: TLS 1.2 is off by default there, so nothing newer would be left.
+[[tweak]]
+id = "no-old-tls"
+name = "Turn off the old encryption TLS 1.0 and 1.1"
+does = "Programs that use Windows' own encryption no longer connect with TLS 1.0 and 1.1, which are no longer safe."
+loses = "Old programs, mail servers and the web pages of old routers and printers may no longer connect."
+page = "security"
+group = "Network"
+words = ["TLS", "SSL", "Schannel", "encryption"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 10240, to = 26100, proof = "https://learn.microsoft.com/en-us/windows/win32/secauthn/protocols-in-tls-ssl--schannel-ssp-" },
+    { from = 26200, proof = "to check: whether it is off by itself there" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/security/tls/tls-registry-settings", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/win32/secauthn/protocols-in-tls-ssl--schannel-ssp-", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/win32/secauthn/tls-10-11-deprecation-in-windows", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.0\Client'
+name = "Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.0\Server'
+name = "Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.1\Client'
+name = "Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.1\Server'
+name = "Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+# Not for Windows 7: its own default there is TLS 1.0.
+[[tweak]]
+id = "net-strong-encryption"
+name = "Newer encryption for older .NET programs"
+does = "Older programs made with .NET use the encryption Windows has today instead of the one they were built with."
+loses = "Such a program may no longer reach a very old server."
+page = "security"
+group = "Network"
+words = [".NET", "TLS 1.2", "SchUseStrongCrypto"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 10240, proof = "https://learn.microsoft.com/en-us/dotnet/framework/network-programming/tls" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/dotnet/framework/network-programming/tls", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\.NETFramework\v2.0.50727'
+name = "SchUseStrongCrypto"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\.NETFramework\v2.0.50727'
+name = "SystemDefaultTlsVersions"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\.NETFramework\v2.0.50727'
+name = "SchUseStrongCrypto"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+view32 = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\.NETFramework\v2.0.50727'
+name = "SystemDefaultTlsVersions"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+view32 = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\.NETFramework\v4.0.30319'
+name = "SchUseStrongCrypto"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\.NETFramework\v4.0.30319'
+name = "SystemDefaultTlsVersions"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\.NETFramework\v4.0.30319'
+name = "SchUseStrongCrypto"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+view32 = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\.NETFramework\v4.0.30319'
+name = "SystemDefaultTlsVersions"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+view32 = true
+
+[[tweak]]
+id = "no-remote-help"
+name = "Turn off Remote Assistance"
+does = "Nobody can be invited to see or control this PC through Windows' old Remote Assistance."
+loses = "You can't ask for help with Remote Assistance. Quick Assist and other programs still work."
+page = "security"
+group = "Remote access"
+words = ["msra", "remote help", "support scam"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-remoteassistance#solicitedremoteassistance" },
+    { from = 15063, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-remoteassistance#solicitedremoteassistance", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+name = "fAllowToGetHelp"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "no-remote-printing"
+name = "Printer service takes no orders from the network"
+does = "The print service no longer accepts connections from other devices, a way in that attacks have used."
+loses = "Other PCs can no longer print on a printer that this PC shares. Your own printing works as before."
+page = "security"
+group = "Remote access"
+words = ["print spooler", "PrintNightmare", "shared printer"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-printing2#registerspoolerremoterpcendpoint" },
+    { from = 19041, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+    { from = 7601, to = 18363, proof = "to check: no page found that names this Windows" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-printing2#registerspoolerremoterpcendpoint", licence = "facts" },
+]
+
+# 1 accept, 2 refuse: the numbers of Windows' own policy file.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Printers'
+name = "RegisterSpoolerRemoteRpcEndPoint"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "no-autorun"
+name = "Never start programs from a disc or drive by itself"
+does = "Windows ignores the start commands (autorun.inf) on discs and drives that are put in."
+loses = "The setup of an old program disc has to be started by hand."
+page = "security"
+group = "Drives and devices"
+words = ["autorun.inf", "USB stick", "CD"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-autoplay#setdefaultautorunbehavior" },
+    { from = 15063, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-autoplay#setdefaultautorunbehavior", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/win32/shell/autoplay-reg", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "NoAutorun"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [2]
+policy = true
+
+[[tweak]]
+id = "no-autoplay"
+name = "Turn off AutoPlay for all drives and devices"
+does = "Nothing opens or asks by itself any more when a disc, a USB stick, a camera or a phone is connected."
+loses = "You open a drive yourself in Explorer, and import photos by starting the Photos app."
+page = "security"
+group = "Drives and devices"
+words = ["autoplay", "USB stick", "camera", "phone"]
+level = "careful"
+after = "sign-out"
+admin = true
+settings = "ms-settings:autoplay"
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-autoplay#turnoffautoplay" },
+    { from = 15063, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-autoplay#turnoffautoplay", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-autoplay#disallowautoplayfornonvolumedevices", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/win32/shell/autoplay-reg", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "NoDriveTypeAutoRun"
+kind = "dword"
+on = 255
+off = "not there"
+also-off = [145]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer'
+name = "NoAutoplayfornonVolume"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "uac-on"
+name = "User Account Control is on"
+does = "Programs need your yes before they get an administrator's rights."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["UAC", "EnableLUA"]
+kind = "protection"
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, to = 9600, proof = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-r2-and-2008/dd835564(v=ws.10)" },
+    { from = 10240, proof = "https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/settings-and-configuration" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/settings-and-configuration", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-r2-and-2008/dd835564(v=ws.10)", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+name = "EnableLUA"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+policy = true
+
+[[tweak]]
+id = "uac-asks-administrators"
+name = "Windows asks before it gives administrator rights"
+does = "An administrator is asked too, instead of every program getting full rights in silence."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["UAC", "prompt", "consent"]
+kind = "protection"
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, to = 9600, proof = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-r2-and-2008/dd835564(v=ws.10)" },
+    { from = 10240, proof = "https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/settings-and-configuration" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/settings-and-configuration", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-r2-and-2008/dd835564(v=ws.10)", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+name = "ConsentPromptBehaviorAdmin"
+kind = "dword"
+on = 5
+off = 0
+also-on = [1, 2, 3, 4]
+also-off = ["not there"]
+policy = true
+
+[[tweak]]
+id = "uac-secure-desktop"
+name = "That question comes on the locked, dimmed screen"
+does = "Other programs can't click on the question or cover it, because it has the screen to itself."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["UAC", "secure desktop", "dimmed"]
+kind = "protection"
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, to = 9600, proof = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-r2-and-2008/dd835564(v=ws.10)" },
+    { from = 10240, proof = "https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/settings-and-configuration" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/settings-and-configuration", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-r2-and-2008/dd835564(v=ws.10)", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+name = "PromptOnSecureDesktop"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+policy = true
+
+[[tweak]]
+id = "firewall-on"
+name = "No policy turns the firewall off"
+does = "A policy that switches the Windows firewall off, for any kind of network, is taken away."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["firewall", "defender firewall"]
+kind = "protection"
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 10240, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpfas/2100c552-7f37-4a7f-9fa0-2a864ab87212" },
+    { from = 10240, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpfas/2100c552-7f37-4a7f-9fa0-2a864ab87212", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\DomainProfile'
+name = "EnableFirewall"
+kind = "dword"
+on = "not there"
+off = 0
+also-on = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PrivateProfile'
+name = "EnableFirewall"
+kind = "dword"
+on = "not there"
+off = 0
+also-on = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\PublicProfile'
+name = "EnableFirewall"
+kind = "dword"
+on = "not there"
+off = 0
+also-on = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\StandardProfile'
+name = "EnableFirewall"
+kind = "dword"
+on = "not there"
+off = 0
+also-on = [1]
+policy = true
+
+[[tweak]]
+id = "defender-on"
+name = "No policy turns Defender off"
+does = "A policy that switches Windows' own antivirus off is taken away. Newer versions of Defender may ignore it, so Defender can be running all the same."
+loses = "Nothing. With another antivirus on the PC, Defender still steps back by itself."
+page = "security"
+group = "Protections"
+words = ["antivirus", "Windows Security"]
+kind = "protection"
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-microsoftdefenderantivirus#disableantispywaredefender" },
+    { from = 19041, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-microsoftdefenderantivirus#disableantispywaredefender", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/security-malware-windows-defender-disableantispyware", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender'
+name = "DisableAntiSpyware"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender'
+name = "DisableAntiVirus"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak]]
+id = "defender-watches"
+name = "No policy stops Defender from checking files as you work"
+does = "Policies that switch off its constant watch are taken away. Whether the watch itself is on, Windows Security shows."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["real-time protection", "antivirus"]
+kind = "protection"
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#allowrealtimemonitoring" },
+    { from = 14393, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#allowrealtimemonitoring", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#allowbehaviormonitoring", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#allowioavprotection", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#allowscriptscanning", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
+name = "DisableRealtimeMonitoring"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
+name = "DisableBehaviorMonitoring"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
+name = "DisableIOAVProtection"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection'
+name = "DisableScriptScanning"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak]]
+id = "smartscreen-on"
+name = "No policy turns SmartScreen off"
+does = "Windows warns before it starts an unknown program from the internet. A policy that stops this is taken away."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["SmartScreen", "unknown program"]
+kind = "protection"
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-smartscreen#enablesmartscreeninshell" },
+    { from = 15063, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-smartscreen#enablesmartscreeninshell", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
+name = "EnableSmartScreen"
+kind = "dword"
+on = "not there"
+off = 0
+also-on = [1]
+policy = true
+
+[[tweak]]
+id = "downloads-are-marked"
+name = "No policy hides that a file was downloaded"
+does = "Windows notes that a file came from the internet, so that SmartScreen and Office can warn. A policy that stops this is taken away."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["mark of the web", "unblock", "zone"]
+kind = "protection"
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-attachmentmanager#donotpreservezoneinformation" },
+    { from = 15063, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-attachmentmanager#donotpreservezoneinformation", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Attachments'
+name = "SaveZoneInformation"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [2]
+policy = true
+
+[[tweak]]
+id = "installers-need-rights"
+name = "Installers get no administrator rights by default"
+does = "A setting that lets any .msi installer run with full rights is taken away. Microsoft warns against it."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["AlwaysInstallElevated", "msi"]
+kind = "protection"
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/windows/win32/msi/alwaysinstallelevated" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/win32/msi/alwaysinstallelevated", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-applicationmanagement#msialwaysinstallwithelevatedprivileges", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer'
+name = "AlwaysInstallElevated"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKCU\SOFTWARE\Policies\Microsoft\Windows\Installer'
+name = "AlwaysInstallElevated"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak]]
+id = "printer-drivers-need-rights"
+name = "Printer drivers from the network need your yes"
+does = "Only an administrator can install a driver that a print server offers."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["PrintNightmare", "point and print"]
+kind = "protection"
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 19041, proof = "https://support.microsoft.com/en-us/servicing/os/windows/2021/08/kb5005652-manage-new-point-and-print-default-driver-installation-behavior-cve-2021-34481" },
+]
+source = [
+    { url = "https://support.microsoft.com/en-us/servicing/os/windows/2021/08/kb5005652-manage-new-point-and-print-default-driver-installation-behavior-cve-2021-34481", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-printers#restrictdriverinstallationtoadministrators", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Printers\PointAndPrint'
+name = "RestrictDriverInstallationToAdministrators"
+kind = "dword"
+on = "not there"
+off = 0
+also-on = [1]
+policy = true
+
+[[tweak]]
+id = "explorer-memory-protection"
+name = "No policy turns off Explorer's memory protection"
+does = "A policy that switches off data execution prevention in Explorer is taken away."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["DEP"]
+kind = "protection"
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 17134, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-fileexplorer#turnoffdataexecutionpreventionforexplorer" },
+    { from = 17134, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-fileexplorer#turnoffdataexecutionpreventionforexplorer", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer'
+name = "NoDataExecutionPrevention"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak]]
+id = "no-password-in-memory"
+name = "Windows keeps no readable password in memory"
+does = "The old WDigest sign-in no longer holds your password in memory, where malware could read it."
+loses = "A very old company web page that signs you in by WDigest may ask for your password."
+page = "security"
+group = "Protections"
+words = ["WDigest", "mimikatz", "credentials"]
+kind = "protection"
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, to = 7601, proof = "https://support.microsoft.com/en-us/security/microsoft-security-advisory-update-to-improve-credentials-protection-and-management-may-13-2014" },
+    { from = 17134, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-mssecurityguide#wdigestauthentication" },
+    { from = 17134, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://support.microsoft.com/en-us/security/microsoft-security-advisory-update-to-improve-credentials-protection-and-management-may-13-2014", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-mssecurityguide#wdigestauthentication", licence = "facts" },
+]
+
+# Windows 7 keeps it unless the value says no, so "not there" isn't safe there.
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest'
+name = "UseLogonCredential"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+to = 7601
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest'
+name = "UseLogonCredential"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+from = 17134
+
+[[tweak]]
+id = "lsa-protection"
+name = "The sign-in service is protected"
+does = "Only code signed by Microsoft can be loaded into the service that holds your passwords."
+loses = "Some old smart card drivers, password tools and VPN programs may not work."
+warning = "If you sign in with a smart card or a special password program, check first that its maker supports LSA protection."
+page = "security"
+group = "Protections"
+words = ["LSA", "LSASS", "RunAsPPL", "credentials"]
+kind = "protection"
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 22621, proof = "https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/configuring-additional-lsa-protection" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/configuring-additional-lsa-protection", licence = "facts" },
+]
+decided-by = [
+    { key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System', name = "RunAsPPL" },
+]
+
+# 2 is without a copy in the firmware (UEFI), which couldn't be taken back from Windows.
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\Lsa'
+name = "RunAsPPL"
+kind = "dword"
+on = 2
+off = 0
+also-on = [1]
+also-off = ["not there"]
+
+[[tweak]]
+id = "memory-integrity"
+name = "Memory integrity is on"
+does = "Windows checks every driver in a protected area that malware can't reach, before the driver runs."
+loses = "Old drivers may stop working, and games can be a little slower."
+warning = "A driver that doesn't fit can make a device fail and, rarely, keep Windows from starting. Windows Security, Core isolation, lists such drivers: look there first."
+page = "security"
+group = "Protections"
+words = ["HVCI", "core isolation", "VBS", "games"]
+kind = "protection"
+level = "expert"
+after = "restart"
+admin = true
+windows = [
+    { from = 22000, proof = "https://learn.microsoft.com/en-us/windows/security/hardware-security/enable-virtualization-based-protection-of-code-integrity" },
+    { from = 17134, to = 19045, proof = "to check: how old drivers behave there" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/security/hardware-security/enable-virtualization-based-protection-of-code-integrity", licence = "facts" },
+]
+decided-by = [
+    { key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceGuard', name = "EnableVirtualizationBasedSecurity" },
+    { key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DeviceGuard', name = "HypervisorEnforcedCodeIntegrity" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard'
+name = "EnableVirtualizationBasedSecurity"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity'
+name = "Enabled"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "no-remote-desktop"
+name = "Remote Desktop is closed"
+does = "Nobody can sign in to this PC from another device through Remote Desktop."
+loses = "You can't reach this PC by Remote Desktop any more. Leave it if you use that."
+page = "security"
+group = "Protections"
+words = ["RDP", "remote desktop"]
+kind = "protection"
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:remotedesktop"
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-remotedesktopservices#allowuserstoconnectremotely" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-remotedesktopservices#allowuserstoconnectremotely", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/microsoft-windows-terminalservices-localsessionmanager-fdenytsconnections", licence = "facts" },
+]
+decided-by = [
+    { key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services', name = "fDenyTSConnections" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server'
+name = "fDenyTSConnections"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
