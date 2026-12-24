@@ -2,9 +2,10 @@
 //! ([`Report::sum`]), so leaving something out can't make two numbers disagree.
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::kinds::{Kind, Kinds};
+use crate::tree::MOST_IN_ONE;
 
 /// How many files are listed, the largest: of each kind, and of any choice of kinds.
 pub const MOST_FILES: usize = 1000;
@@ -69,7 +70,10 @@ pub struct Folder {
     gone: bool,
     /// With everything under it.
     pub total: Tally,
+    /// The folders in it, largest first.
     pub children: Vec<u32>,
+    /// Those of them past [`MOST_IN_ONE`], together.
+    pub(crate) rest: Tally,
 }
 
 impl Folder {
@@ -111,6 +115,27 @@ pub struct FileRow {
     /// The folder it is in, by its number.
     pub folder: u32,
     pub name: OsString,
+    /// As [`crate::Entry::id`].
+    pub id: Option<u64>,
+}
+
+/// A file or folder left out of a walk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOut {
+    /// Its path as a walk gives it.
+    pub path: PathBuf,
+    /// A file's number, so it stays out under its other names too.
+    pub id: Option<u64>,
+}
+
+/// The largest files of some kinds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Largest {
+    /// By their places in [`Report::files`], largest first; none missing between them.
+    pub ids: Vec<usize>,
+    /// Fewer than there should be: files were left out after the walk, and which come next isn't
+    /// known without another.
+    pub short: bool,
 }
 
 /// What wasn't counted, and why.
@@ -135,6 +160,9 @@ pub struct Report {
     pub kinds: [Tally; Kind::COUNT],
     pub total: Tally,
     pub aside: Aside,
+    /// Space on disk and size of the smallest file listed of each kind: none that isn't listed is
+    /// larger.
+    least: [(u64, u64); Kind::COUNT],
 }
 
 impl Report {
@@ -148,6 +176,7 @@ impl Report {
             kinds: Default::default(),
             total: Tally::default(),
             aside: Aside::default(),
+            least: Default::default(),
         };
         r.files.sort_by(|a, b| b.cmp(a));
         let mut kept = [0; Kind::COUNT];
@@ -156,6 +185,9 @@ impl Report {
             *n += 1;
             *n <= MOST_FILES
         });
+        for f in &r.files {
+            r.least[f.kind as usize] = (f.on_disk, f.size);
+        }
         r.sum();
         r
     }
@@ -199,6 +231,20 @@ impl Report {
             }
         }
         self.total = self.folders[0].total;
+        for i in 0..self.folders.len() {
+            let mut inside = std::mem::take(&mut self.folders[i].children);
+            let key = |c: &u32| {
+                let f = &self.folders[*c as usize];
+                (std::cmp::Reverse((f.total.on_disk, f.total.size)), &f.name)
+            };
+            inside.sort_by(|a, b| key(a).cmp(&key(b)));
+            let mut rest = Tally::default();
+            for c in inside.iter().skip(MOST_IN_ONE) {
+                rest.join(self.folders[*c as usize].total);
+            }
+            let f = &mut self.folders[i];
+            (f.children, f.rest) = (inside, rest);
+        }
         let folders = &self.folders;
         self.files.retain(|f| !folders[f.folder as usize].gone);
     }
@@ -220,45 +266,78 @@ impl Report {
         self.folder_path(f.folder).join(&f.name)
     }
 
-    /// The largest files of `kinds`, by their places in [`Report::files`], largest first.
-    pub fn largest(&self, kinds: Kinds) -> Vec<usize> {
-        (0..self.files.len())
-            .filter(|i| kinds.has(self.files[*i].kind))
-            .take(MOST_FILES)
-            .collect()
-    }
-
-    /// Takes the listed file at `path` out of the numbers; false when it isn't listed.
-    pub fn leave_file_out(&mut self, path: &Path) -> bool {
-        let Some(i) = self.files.iter().position(|f| self.file_path(f) == path) else {
-            return false;
-        };
-        let f = self.files.remove(i);
-        let folder = &mut self.folders[f.folder as usize];
-        if let Some((_, t)) = folder.kinds.iter_mut().find(|(k, _)| *k == f.kind) {
-            t.less(Tally {
-                files: 1,
-                size: f.size,
-                on_disk: f.on_disk,
-            });
+    /// The largest files of `kinds`: [`MOST_FILES`] of them, or fewer when there are no more, or
+    /// no more are known.
+    pub fn largest(&self, kinds: Kinds) -> Largest {
+        let mut listed = [0u64; Kind::COUNT];
+        for f in &self.files {
+            listed[f.kind as usize] += 1;
         }
-        folder.left_out += 1;
-        self.sum();
-        true
+        // No file that isn't listed is larger than this; none: every file is listed.
+        let unknown = Kind::ALL
+            .into_iter()
+            .map(|k| (k, k as usize))
+            .filter(|(k, i)| kinds.has(*k) && self.kinds[*i].files > listed[*i])
+            .map(|(_, i)| self.least[i])
+            .max();
+        let of_kinds = |i: &usize| kinds.has(self.files[*i].kind);
+        let ids: Vec<usize> = (0..self.files.len())
+            .filter(of_kinds)
+            .take_while(|i| {
+                let f = &self.files[*i];
+                unknown.is_none_or(|most| (f.on_disk, f.size) >= most)
+            })
+            .take(MOST_FILES)
+            .collect();
+        Largest {
+            short: unknown.is_some() && ids.len() < MOST_FILES,
+            ids,
+        }
     }
 
-    /// Takes folder `i` and everything under it out of the numbers; false for the folder looked
-    /// through, and for one that is out already.
-    pub fn leave_folder_out(&mut self, i: u32) -> bool {
-        let Some(f) = self.folders.get_mut(i as usize).filter(|f| !f.gone) else {
-            return false;
-        };
-        let Some(parent) = f.parent else {
-            return false;
-        };
-        f.gone = true;
-        self.folders[parent as usize].left_out += 1;
-        self.sum();
-        true
+    /// Takes listed files (by their places in [`Report::files`]) and folders, with everything under
+    /// them, out of the numbers. Gives those it took: never the folder looked through, nor one that
+    /// is out already.
+    pub fn leave_out(&mut self, files: &[usize], folders: &[u32]) -> Vec<LeftOut> {
+        let mut taken = Vec::new();
+        let mut files: Vec<usize> = files.to_vec();
+        // From the last on: the places of those before stay.
+        files.sort_unstable_by(|a, b| b.cmp(a));
+        files.dedup();
+        for i in files {
+            if i >= self.files.len() {
+                continue;
+            }
+            let f = self.files.remove(i);
+            taken.push(LeftOut {
+                path: self.file_path(&f),
+                id: f.id,
+            });
+            let folder = &mut self.folders[f.folder as usize];
+            if let Some((_, t)) = folder.kinds.iter_mut().find(|(k, _)| *k == f.kind) {
+                t.less(Tally {
+                    files: 1,
+                    size: f.size,
+                    on_disk: f.on_disk,
+                });
+            }
+            folder.left_out += 1;
+        }
+        for i in folders {
+            let out = self.folders.get(*i as usize).map(|f| (f.gone, f.parent));
+            let Some((false, Some(parent))) = out else {
+                continue;
+            };
+            taken.push(LeftOut {
+                path: self.folder_path(*i),
+                id: None,
+            });
+            self.folders[*i as usize].gone = true;
+            self.folders[parent as usize].left_out += 1;
+        }
+        if !taken.is_empty() {
+            self.sum();
+        }
+        taken
     }
 }

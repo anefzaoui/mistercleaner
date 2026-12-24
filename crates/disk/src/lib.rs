@@ -17,5 +17,5 @@ mod fake;
 mod tests;
 
 pub use kinds::{Kind, Kinds};
-pub use report::{FileRow, Folder, Report, Tally};
+pub use report::{FileRow, Folder, Largest, LeftOut, Report, Tally};
 pub use walk::{Ask, Entry, Outcome, Progress, Source, What, walk};

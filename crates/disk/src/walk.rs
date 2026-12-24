@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::kinds::{Kind, Kinds};
-use crate::report::{FileRow, Folder, MOST_FILES, Report};
+use crate::report::{FileRow, Folder, LeftOut, MOST_FILES, Report};
 
 /// What an entry of a folder is, as far as the walk cares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,8 +61,8 @@ pub struct Ask {
     pub root: PathBuf,
     /// Only files of these kinds count.
     pub kinds: Kinds,
-    /// Files and folders passed over, by their path as a walk gives it.
-    pub left_out: Vec<PathBuf>,
+    /// Files and folders passed over.
+    pub left_out: Vec<LeftOut>,
     pub threads: usize,
 }
 
@@ -118,6 +118,8 @@ struct Team<'a> {
     source: &'a dyn Source,
     ask: &'a Ask,
     left_out: HashSet<&'a Path>,
+    /// The numbers of the files left out on this volume.
+    left_ids: HashSet<u64>,
     progress: &'a Progress,
     shared: Mutex<Shared>,
     more: Condvar,
@@ -231,6 +233,10 @@ impl Team<'_> {
             own.online.add(e.size, 0);
             return;
         }
+        if e.id.is_some_and(|id| self.left_ids.contains(&id)) {
+            own.left_out += 1;
+            return;
+        }
         if let Some(id) = e.id
             && !lock(&self.seen[(id % self.seen.len() as u64) as usize]).insert(id)
         {
@@ -249,6 +255,7 @@ impl Team<'_> {
             kind,
             folder: at,
             name: e.name,
+            id: e.id,
         };
         let heap = &mut top[kind as usize];
         if heap.len() < MOST_FILES {
@@ -265,7 +272,14 @@ pub fn walk(source: &dyn Source, ask: &Ask, progress: &Progress) -> Outcome {
     let team = Team {
         source,
         ask,
-        left_out: ask.left_out.iter().map(PathBuf::as_path).collect(),
+        left_out: ask.left_out.iter().map(|l| l.path.as_path()).collect(),
+        // Another drive has files of its own with the same numbers.
+        left_ids: ask
+            .left_out
+            .iter()
+            .filter(|l| l.path.components().next() == ask.root.components().next())
+            .filter_map(|l| l.id)
+            .collect(),
         progress,
         shared: Mutex::new(Shared {
             todo: vec![(0, ask.root.clone())],
