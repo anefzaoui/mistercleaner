@@ -35,6 +35,11 @@ pub trait Rows {
     fn icon(&self, _id: usize) -> Option<&Known> {
         None
     }
+    /// The share of the largest, 0 to 1, that column `col` shows as a bar before its number
+    /// ([`Col::bar`]).
+    fn share(&self, _id: usize, _col: usize) -> Option<f32> {
+        None
+    }
     /// Drawn in the quieter ink: an item that is off.
     fn dim(&self, _id: usize) -> bool {
         false
@@ -57,6 +62,8 @@ pub struct Col {
     pub icon: bool,
     /// Takes the width the others leave, down to [`FILL_MIN`].
     pub fill: bool,
+    /// A bar stands before the number ([`Rows::share`]).
+    pub bar: bool,
 }
 
 impl Col {
@@ -67,9 +74,14 @@ impl Col {
             right: false,
             icon: false,
             fill: false,
+            bar: false,
         }
     }
 }
+
+/// A cell's bar, and the room it takes with the gap after it.
+const BAR: egui::Vec2 = vec2(60.0, 6.0);
+const BAR_ROOM: f32 = BAR.x + 8.0;
 
 /// The narrowest a column that takes the rest of the width gets.
 pub const FILL_MIN: f32 = 160.0;
@@ -393,6 +405,18 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
                     }
                     left += LIST_ICON + ICON_TEXT_GAP;
                 }
+                if col.bar {
+                    if let Some(share) = rows.share(row.id, n) {
+                        let y = row.rect.top() + ((t.row_h - BAR.y) / 2.0).floor();
+                        let whole = Rect::from_min_size(pos2(left, y), BAR);
+                        let done = (BAR.x * share.clamp(0.0, 1.0)).round();
+                        px_rect(ui, whole, c.table_rule);
+                        let done = Rect::from_min_size(whole.min, vec2(done, BAR.y));
+                        // In the selection's own ink on a selected row.
+                        px_rect(ui, done, row.colors(c.accent, own).0);
+                    }
+                    left += BAR_ROOM;
+                }
                 let whole = rows.cell(row.id, n);
                 let (shown, short) = fit(ui, &whole, x1 - left - 5.0);
                 if shown.is_empty() {
@@ -469,7 +493,8 @@ fn natural(ui: &Ui, t: &Table, ids: &[usize], levels: &[u8], rows: &dyn Rows) ->
             .filter(|(i, _)| levels.get(*i) != Some(&0))
             .map(|(_, id)| measure_to(ui, &rows.cell(*id, n), col.max))
             .fold(0.0, f32::max);
-        let text = text + icon + TEXT_ROOM + text_x(n) - TEXT_X;
+        let bar = if col.bar { BAR_ROOM } else { 0.0 };
+        let text = text + icon + bar + TEXT_ROOM + text_x(n) - TEXT_X;
         title.max(text).ceil()
     };
     t.cols.iter().enumerate().map(column).collect()
