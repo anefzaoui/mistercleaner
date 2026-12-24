@@ -7727,6 +7727,68 @@ pub(crate) mod tests {
         assert!(made);
     }
 
+    /// The short (8.3) name of what is at `path`, or `path` itself when the volume makes none.
+    pub(crate) fn short_path(path: &std::path::Path) -> std::path::PathBuf {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut buf = [0u16; 1024];
+        // SAFETY: a NUL-terminated path; `buf` holds its length in characters.
+        let n = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+        match n as usize {
+            0 => path.to_owned(),
+            n => std::ffi::OsString::from_wide(&buf[..n]).into(),
+        }
+    }
+
+    /// Gives a file or folder this date everywhere, also as the file system's own last change, which
+    /// no other call can set.
+    pub(crate) fn set_every_date(path: &std::path::Path, at: std::time::SystemTime) {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES, FileBasicInfo,
+            SetFileInformationByHandle,
+        };
+        let since = at
+            .duration_since(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        // In 100 ns since 1601.
+        let at = (since.as_nanos() / 100) as i64 + 116_444_736_000_000_000;
+        let info = FILE_BASIC_INFO {
+            CreationTime: at,
+            LastAccessTime: at,
+            LastWriteTime: at,
+            ChangeTime: at,
+            FileAttributes: 0,
+        };
+        let file = std::fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .unwrap();
+        // SAFETY: an open handle; `info` is the class's structure and outlives the call.
+        let set = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileBasicInfo,
+                (&raw const info).cast(),
+                std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+            )
+        };
+        assert_ne!(set, 0, "{}", std::io::Error::last_os_error());
+    }
+
+    /// Locks `len` bytes of an open file from `from` on: until it is closed no other handle reads or
+    /// writes them, however the file was shared.
+    pub(crate) fn lock_bytes(file: &std::fs::File, from: u32, len: u32) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::LockFile;
+        // SAFETY: an open file's handle, and numbers.
+        let locked = unsafe { LockFile(file.as_raw_handle(), from, 0, len, 0) };
+        assert_ne!(locked, 0, "{}", std::io::Error::last_os_error());
+    }
+
     /// A junction at `link` to `target` as the account's unelevated programs make one: theirs.
     /// Where the account has none (every program it runs is an administrator's, as on CI's runner,
     /// the built-in Administrator), what it makes is an administrator's: theirs is then made as a
