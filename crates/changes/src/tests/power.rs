@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::fake::Op;
-use crate::journal::Found;
+use crate::journal::{Found, Synced, synced};
 use crate::system::ErrorKind;
 use crate::{BatchKind, RegValue, Status, UndoError, UndoOptions};
 use std::time::Duration;
@@ -305,6 +305,34 @@ fn each_hive_a_batch_wrote_in_is_put_on_the_disk_once() {
     drop(engine);
     env.fake.power_cut();
     assert_eq!(env.fake.snapshot(), made);
+}
+
+/// What an undo needs is on the disk before anything counts on it: the journal's lines, the new journal
+/// of a rewrite before it takes the old one's place and after, and a key's saved copy before the key goes.
+#[test]
+fn what_an_undo_needs_is_put_on_the_disk() {
+    let env = with_key();
+    let mut engine = env.open();
+    let (lines, copies) = (synced(Synced::Journal), synced(Synced::KeyCopy));
+    env.fake.before_op(Op::DeleteKey, 0, move |_| {
+        assert_eq!(synced(Synced::KeyCopy), copies + 1);
+        assert!(synced(Synced::Journal) > lines);
+    });
+    let report = run(&mut engine, vec![Change::DeleteKey { key: app() }]);
+    assert_eq!(report.done, [1]);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    // The newest batch would stay.
+    let value = Change::SetValue {
+        key: app(),
+        name: "top".to_owned(),
+        value: RegValue::dword(2),
+    };
+    run(&mut engine, vec![value]);
+    let (lines, new) = (synced(Synced::Journal), synced(Synced::NewJournal));
+    assert_eq!(engine.compact().expect("compact"), 1);
+    assert_eq!(synced(Synced::NewJournal), new + 1);
+    assert_eq!(synced(Synced::Journal), lines + 1);
 }
 
 /// A file's move is in memory too until the journal's next flush: a cut takes it back, and the start

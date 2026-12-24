@@ -12,6 +12,7 @@ use crate::journal::{
     BatchView, Damage, End, Found, Journal, JournalError, Record, RestorePointRecord, Status, Step,
     StepView, fold, is_full, put, unseen,
 };
+use crate::journal::{Synced, sync};
 use crate::model::{
     BatchKind, Change, Exclusions, PackageInfo, PathInfo, Pos, RegKey, RegRoot, RegTree, State,
     TargetIndex, Undo, path_text, size,
@@ -4690,7 +4691,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let written = fs::File::create(&tmp)
         .and_then(|mut f| {
             put(&mut f, bytes)?;
-            f.sync_all()
+            sync(&f, Synced::KeyCopy)
         })
         .and_then(|()| fs::rename(&tmp, path));
     if written.is_err() {

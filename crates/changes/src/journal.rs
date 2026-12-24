@@ -1,6 +1,6 @@
 //! The change journal: `<dir>\journal.jsonl`, one JSON record per line, only ever appended.
 //!
-//! Each record is written with one write and flushed to the disk (`sync_data`) before the engine
+//! Each record is written with one write and flushed to the disk (`sync_all`) before the engine
 //! goes on, so after a crash or a power cut the file holds every record whose step was taken. A
 //! line is its number in the file, a checksum and the record's JSON. Part of a line at the
 //! end, without its line end, is what a cut write leaves, and so are zeros from there to the very end
@@ -460,21 +460,41 @@ pub(crate) fn put(file: &mut File, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)
 }
 
+/// What an undo needs of the engine's own files, each put on the disk before anything counts on it.
+#[derive(Clone, Copy)]
+pub(crate) enum Synced {
+    /// The journal's lines, and its place after a rewrite.
+    Journal,
+    /// A rewrite's new journal, before it takes the old one's place.
+    NewJournal,
+    /// A key's saved copy.
+    KeyCopy,
+}
+
 #[cfg(any(test, feature = "fake"))]
 thread_local! {
-    /// How often this thread put a journal on the disk.
-    static FLUSHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// How often this thread put each on the disk.
+    static SYNCED: std::cell::Cell<[u64; 3]> = const { std::cell::Cell::new([0; 3]) };
 }
 
-/// For the made-up Windows: whether a step of it came before or after the journal's last flush.
+/// How often this thread put `what` on the disk. (For the made-up Windows: whether a step of it came
+/// before or after the journal's last flush.)
 #[cfg(any(test, feature = "fake"))]
-pub(crate) fn flushes() -> u64 {
-    FLUSHES.get()
+pub(crate) fn synced(what: Synced) -> u64 {
+    SYNCED.get()[what as usize]
 }
 
-fn flushed() {
+/// Puts a file on the disk, and counts that: a flush taken out is a count that is missing.
+pub(crate) fn sync(file: &File, what: Synced) -> io::Result<()> {
+    file.sync_all()?;
     #[cfg(any(test, feature = "fake"))]
-    FLUSHES.set(FLUSHES.get() + 1);
+    {
+        let mut all = SYNCED.get();
+        all[what as usize] += 1;
+        SYNCED.set(all);
+    }
+    let _ = what;
+    Ok(())
 }
 
 /// A drive with only so much room for the journal's files, on this thread.
@@ -486,6 +506,12 @@ pub(crate) mod room {
 
     thread_local! {
         static LEFT: Cell<Option<u64>> = const { Cell::new(None) };
+        static FAILS_AFTER: Cell<Option<u32>> = const { Cell::new(None) };
+    }
+
+    /// After `n` more writes, one fails for another reason than a full drive.
+    pub(crate) fn fail_after(n: u32) {
+        FAILS_AFTER.set(Some(n));
     }
 
     /// None: as much as there really is.
@@ -510,6 +536,13 @@ pub(crate) mod room {
 
     /// As [`grow`], what still fits written: a full drive cuts a write short.
     pub(super) fn take(file: &mut File, bytes: &[u8]) -> io::Result<()> {
+        match FAILS_AFTER.get() {
+            Some(0) => {
+                FAILS_AFTER.set(None);
+                return Err(io::Error::from_raw_os_error(5));
+            }
+            n => FAILS_AFTER.set(n.map(|n| n - 1)),
+        }
         let fits = LEFT.get().unwrap_or(u64::MAX).min(bytes.len() as u64);
         if fits < bytes.len() as u64 {
             file.write_all(&bytes[..fits as usize])?;
@@ -684,12 +717,11 @@ impl Journal {
         let new = self.path.with_file_name(NEW);
         // Its new name is on the disk too before anything counts on it.
         fs::rename(&new, &self.path)
-            .and_then(|()| self.file.sync_all())
+            .and_then(|()| sync(&self.file, Synced::Journal))
             .map_err(|error| NotRewritten {
                 error,
                 whole: false,
             })?;
-        flushed();
         Ok(())
     }
 
@@ -704,7 +736,7 @@ impl Journal {
                 _ => {}
             }
             let mut f = OpenOptions::new().write(true).create_new(true).open(&new)?;
-            if let Err(e) = put(&mut f, &lines).and_then(|()| f.sync_all()) {
+            if let Err(e) = put(&mut f, &lines).and_then(|()| sync(&f, Synced::NewJournal)) {
                 drop(f);
                 let _ = fs::remove_file(&new);
                 return Err(e);
@@ -737,8 +769,8 @@ impl Journal {
 
     /// Writes lines at the journal's end, `end`, and takes them off again when the drive is full.
     fn write(&mut self, lines: &[u8], end: u64) -> Result<(), Unwritten> {
-        let Err(error) = put(&mut self.file, lines).and_then(|()| self.file.sync_data()) else {
-            flushed();
+        let wrote = put(&mut self.file, lines).and_then(|()| sync(&self.file, Synced::Journal));
+        let Err(error) = wrote else {
             return Ok(());
         };
         let full = is_full(&error) && self.cut_to(end).is_ok();

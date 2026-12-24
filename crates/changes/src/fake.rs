@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::hives::Hives;
+use crate::journal::{Synced, synced};
 use crate::model::{
     NamedValue, PackageId, PackageInfo, PathInfo, RegKey, RegRoot, RegTree, RegValue, RegView,
     StartType, fold,
@@ -371,7 +372,7 @@ impl FakeState {
             let entry = self.files.get(&p).cloned();
             (p, entry)
         });
-        self.last_step = Some((crate::journal::flushes(), were.collect()));
+        self.last_step = Some((synced(Synced::Journal), were.collect()));
     }
 }
 
@@ -953,7 +954,7 @@ impl FakeSystem {
         let Some((flushes, before)) = st.last_step.take() else {
             return;
         };
-        if flushes != crate::journal::flushes() {
+        if flushes != synced(Synced::Journal) {
             return;
         }
         for (path, entry) in before {
