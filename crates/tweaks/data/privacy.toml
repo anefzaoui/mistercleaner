@@ -253,3 +253,32 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "app-telemetry"
+name = "Turn off application telemetry"
+does = "Windows no longer records which of its parts your programs use."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Diagnostic data"
+words = ["compatibility"]
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-appcompat#appcompatturnoffapplicationimpacttelemetry" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-appcompat#appcompatturnoffapplicationimpacttelemetry", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "AITEnable"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
