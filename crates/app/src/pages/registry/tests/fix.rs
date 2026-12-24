@@ -44,18 +44,6 @@ impl Page {
         }
     }
 
-    fn key(&mut self, key: Key) {
-        for pressed in [true, false] {
-            self.frame(vec![Event::Key {
-                key,
-                physical_key: None,
-                pressed,
-                repeat: false,
-                modifiers: Modifiers::NONE,
-            }]);
-        }
-    }
-
     /// Until nothing is under way any more.
     fn settle(&mut self) {
         for _ in 0..60 {

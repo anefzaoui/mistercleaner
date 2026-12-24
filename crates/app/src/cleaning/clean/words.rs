@@ -1158,10 +1158,6 @@ pub fn delete_question(h: Held, cleans: usize) -> (String, String) {
 
 /// Which clean the question is about, and what a deletion takes of it: "Cleaned: 15 December, 09:10
 /// (88 files, 14 MB)."
-pub fn which(p: &Past) -> String {
-    which_of("Cleaned", p)
-}
-
 fn which_of(done: &str, p: &Past) -> String {
     let h = deletable(p);
     let mut what = all_of(h);

@@ -320,6 +320,7 @@ fn vm_fixes_what_was_planted() {
                 Fate::Kept => "kept",
                 Fate::Deleted => "deleted",
                 Fate::Back => "back",
+                other => panic!("{other:?}: no fate of a fix"),
             };
             println!("HELD\t{}\t{fate}\t{}\t{:?}", p.clean, f.path, f.value);
         }
