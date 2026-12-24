@@ -170,7 +170,7 @@ pub struct Finding {
     pub cut_short: bool,
     /// What was read of a row that is more than files and registry values. Its act isn't there
     /// ([`crate::abilities::CLEAN_STEPS`]), so its numbers aren't in the report's sums.
-    pub step: Option<Reading>,
+    pub step: Option<(Step, Reading)>,
 }
 
 impl Finding {
@@ -371,7 +371,7 @@ fn run(
             continue;
         }
         let read = steps::read(step, &account.env, &*account.registry, &*system, &progress);
-        f.step = Some(read);
+        f.step = Some((step, read));
         if let Reading::Found {
             files,
             bytes,
@@ -838,8 +838,14 @@ mod tests {
             (1, 700)
         );
         assert_eq!(of(Step::NetworkPasswords).registry, 2);
-        assert_eq!(of(Step::Clipboard).step, Some(Reading::There));
-        assert_eq!(of(Step::DnsCache).step, Some(Reading::Unknown));
+        assert_eq!(
+            of(Step::Clipboard).step,
+            Some((Step::Clipboard, Reading::There))
+        );
+        assert_eq!(
+            of(Step::DnsCache).step,
+            Some((Step::DnsCache, Reading::Unknown))
+        );
 
         // Cancelled first: none is read, and each says that it isn't finished.
         let (open, gate) = mpsc::channel();

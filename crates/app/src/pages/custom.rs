@@ -744,15 +744,19 @@ fn cells(f: &Finding) -> Vec<String> {
         item.push_str(&format!(" ({} skipped)", count_text(f.skipped)));
     }
     // Before the reason too: that there is something isn't that it can go.
-    if f.step
-        .is_some_and(|read| !matches!(read, Reading::NOTHING | Reading::Unknown))
+    if let Some((step, read)) = f.step
+        && !matches!(read, Reading::NOTHING | Reading::Unknown)
     {
-        item.push_str(&format!(" ({NOT_CLEANED_YET})"));
+        let why = match step.act() {
+            Some(_) => NOT_CLEANED_YET,
+            None => LEFT_ALONE,
+        };
+        item.push_str(&format!(" ({why})"));
     }
     if let Some(why) = no_numbers(f) {
         return vec![item, why.to_string()];
     }
-    if matches!(f.step, Some(Reading::Found { more: true, .. })) && !f.cut_short {
+    if matches!(f.step, Some((_, Reading::Found { more: true, .. }))) && !f.cut_short {
         item.push_str(&format!(" ({MORE})"));
     }
     if f.cut_short {
@@ -812,6 +816,9 @@ const NOT_YET: &str = "needs its own code, not yet";
 /// What is said of a row that Analyze reads and nothing can clean yet.
 const NOT_CLEANED_YET: &str = "can't be cleaned yet";
 
+/// What is said of a row that is shown and never cleaned.
+const LEFT_ALONE: &str = "left alone: may be your files";
+
 /// What is said of a row whose numbers aren't all there is: not everything could be read or counted.
 const MORE: &str = "there is more";
 
@@ -828,9 +835,9 @@ const NOT_FINISHED: &str = "not finished";
 fn no_numbers(f: &Finding) -> Option<&'static str> {
     if f.not_yet {
         Some(NOT_YET)
-    } else if f.step == Some(Reading::There) {
+    } else if matches!(f.step, Some((_, Reading::There))) {
         Some(UNCOUNTED)
-    } else if f.step == Some(Reading::Unknown) {
+    } else if matches!(f.step, Some((_, Reading::Unknown))) {
         Some(UNKNOWN)
     } else if f.cut_short && f.files == 0 && f.registry == 0 {
         Some(NOT_FINISHED)
@@ -1982,25 +1989,27 @@ mod tests {
     /// zeros for what it couldn't tell.
     #[test]
     fn a_step_says_what_it_is() {
+        use mcl_cleaners::steps::Step;
         let found = |files, more| Reading::Found {
             files,
             bytes: 2048,
             entries: 0,
             more,
         };
-        let cells = |read| {
+        let cells_of = |step, read| {
             let (files, bytes) = match read {
                 Reading::Found { files, bytes, .. } => (files, bytes),
                 _ => (0, 0),
             };
             cells(&Finding {
                 label: "x".into(),
-                step: Some(read),
+                step: Some((step, read)),
                 files,
                 bytes,
                 ..Finding::default()
             })
         };
+        let cells = |read| cells_of(Step::OldWindows, read);
         assert_eq!(cells(found(3, false))[0], "x (can't be cleaned yet)");
         assert_eq!(cells(found(3, false))[2], "3");
         assert_eq!(
@@ -2013,6 +2022,9 @@ mod tests {
         );
         assert_eq!(cells(Reading::Unknown), ["x", UNKNOWN]);
         assert_eq!(cells(Reading::NOTHING)[0], "x");
+        let saved = cells_of(Step::DiskCheckFiles, found(3, false));
+        assert_eq!(saved[0], "x (left alone: may be your files)");
+        assert_eq!(saved[2], "3");
     }
 
     /// #111: a click on Size sorts the results by their bytes (not by the text shown), again the
