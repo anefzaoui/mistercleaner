@@ -50,8 +50,12 @@ fn libraries() {
     // Elsewhere it is only checked, never linked: a linker would stop at this name.
     #[cfg(not(windows))]
     println!("cargo:rustc-link-arg=linked-on-windows-only.lib");
-    // For tests/late/mod.rs.
-    println!("cargo:rustc-env=MCL_LATE={}", LATE.join(" "));
+    // For tests/late/mod.rs. The Windows 7 build must not know Windows 8's random numbers, and
+    // neither may its tests: tools/ci/win7_imports.py looks for that name.
+    let win7 = of("CARGO_CFG_TARGET_VENDOR") == "win7";
+    let mut told = LATE.to_vec();
+    told.retain(|n| !win7 || *n != "bcryptprimitives");
+    println!("cargo:rustc-env=MCL_LATE={}", told.join(" "));
     // A program may use none of one (a test's, or one Windows 7 doesn't have): no warning.
     println!("cargo:rustc-link-arg=/IGNORE:4199");
     // The linker's helper, and before it our answer to its question (a C name: x86 adds a `_`).
