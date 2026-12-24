@@ -61,7 +61,7 @@ kind = "dword"
 on = 1
 off = "not there"
 also-on = [0]
-also-off = [3]
+also-off = [2, 3]
 policy = true
 
 [[tweak]]
