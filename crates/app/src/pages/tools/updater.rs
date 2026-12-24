@@ -329,6 +329,19 @@ impl State {
         }
     }
 
+    /// Said in place of the rows when there are none: nothing newer, as far as winget could read.
+    fn nothing(&self) -> String {
+        match self.shown {
+            Shown::List { unread: 1, .. } => {
+                "No newer version found, but 1 program couldn't be read.".into()
+            }
+            Shown::List { unread, .. } if unread > 0 => {
+                format!("No newer version found, but {unread} programs couldn't be read.")
+            }
+            _ => "winget has no newer version of the programs it knows.".into(),
+        }
+    }
+
     /// What the page says in place of the list; empty: the list is shown.
     fn words(&self) -> Vec<String> {
         match &self.shown {
@@ -560,6 +573,7 @@ pub fn updater(ui: &mut Ui, r: Rect, st: &mut State) {
 /// The programs, and what is done with their boxes.
 fn list(ui: &mut Ui, id: Id, area: Rect, st: &mut State) {
     let ids: Vec<usize> = (0..st.items.len()).collect();
+    let message = ids.is_empty().then(|| st.nothing());
     let table = Table {
         id,
         label: "Programs with a newer version",
@@ -569,9 +583,7 @@ fn list(ui: &mut Ui, id: Id, area: Rect, st: &mut State) {
         cols: &COLS,
         ids: &ids,
         levels: &[],
-        message: ids
-            .is_empty()
-            .then_some("winget has no newer version of the programs it knows."),
+        message: message.as_deref(),
         menu: &[Command::Check, Command::Uncheck, Command::Copy],
         take_keys: false,
         dev: "updater",
@@ -620,9 +632,12 @@ fn buttons(ui: &mut Ui, p: Place, st: &mut State) {
     } else {
         // Where winget can't be there, asking again tells nothing new.
         let why = match &st.shown {
-            Shown::No(no @ (NoList::OldWindows | NoList::Administrator | NoList::NoInterface)) => {
-                Some(no.words()[0].clone())
-            }
+            Shown::No(
+                no @ (NoList::OldWindows
+                | NoList::Administrator
+                | NoList::RightsUnknown
+                | NoList::NoInterface),
+            ) => Some(no.words()[0].clone()),
             _ => None,
         };
         if button(ui, at(103.0), "Check now", why.as_deref()) {

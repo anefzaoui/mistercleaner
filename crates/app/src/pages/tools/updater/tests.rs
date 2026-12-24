@@ -123,6 +123,24 @@ fn each_state_says_what_happened() {
     }
 }
 
+/// With programs that couldn't be read, nobody says that all of them are up to date.
+#[test]
+fn an_empty_list_says_what_couldnt_be_read() {
+    let (ctx, mut st) = shown("none");
+    for (unread, want) in [
+        (1, "No newer version found, but 1 program couldn't be read."),
+        (
+            3,
+            "No newer version found, but 3 programs couldn't be read.",
+        ),
+    ] {
+        st.shown = Shown::List { known: 8, unread };
+        let drawn = frame(&ctx, &mut st, vec![]);
+        assert!(drawn.iter().any(|d| d == want), "{want} in {drawn:?}");
+        assert!(!drawn.iter().any(|d| d.contains("of the programs it knows")));
+    }
+}
+
 #[test]
 fn only_sure_updates_are_ticked_at_first() {
     let (_, st) = shown("1");

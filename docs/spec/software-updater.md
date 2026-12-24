@@ -33,6 +33,7 @@ is translated and cut to the window's width.
 | This Windows has no winget | Windows 7, 8.1, and 10 before version 1809 |
 | winget isn't there for this account | its class isn't registered: App Installer is missing |
 | Mister Cleaner runs as administrator | an elevated program would have to trust what the account registered |
+| Windows doesn't say whether Mister Cleaner runs as administrator | taken as if it did |
 | This copy can't ask winget yet | `Microsoft.Management.Deployment.winmd` isn't beside the program |
 | winget is switched off | a policy of the PC |
 | winget's source has terms | with their addresses |
@@ -53,7 +54,8 @@ window; it says:
 - **Updates itself:** known to do so, from a short list in `crates/updater/src/list.rs`. Not ticked at
   first.
 
-The strip says how many there are, how many are held back, and how many couldn't be read. Versions
+The strip says how many there are, how many are held back, and how many couldn't be read. With no rows and some unread, the page says
+both, and not that all is up to date. Versions
 sort by their numbers: 4.10 after 4.9. Programs that winget doesn't know aren't listed.
 
 ## Updating (switched off)
@@ -69,6 +71,9 @@ sort by their numbers: 4.10 after 4.9. Programs that winget doesn't know aren't 
 3. A failure doesn't stop the others. "Stop" works between two programs. After an installer that
    restarts Windows none is begun.
 4. Each result stands in the row's note, with winget's error code and the installer's own.
+
+A result says that nobody knows whether something was installed only when winget had been told to
+install it.
 
 An update has no exact way back. How a person is protected is to be decided before the constant is
 set.
