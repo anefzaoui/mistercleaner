@@ -1825,36 +1825,39 @@ mod tests {
         let rows = st.custom.rows(Tab::Windows).0.to_vec();
         let ticks = |st: &PageState| st.custom.rows(Tab::Windows).1.to_vec();
         let middle = |i: usize| TREE_TOP + i as f32 * ROW_H + ROW_H / 2.0;
-        // The page opened with the heading selected and the list has the keys: Down, Shift+Down.
-        frame(
-            &ctx,
-            &mut st,
-            vec![key(egui::Key::ArrowDown, egui::Modifiers::NONE)],
-        );
+        // The page opened with the heading selected and the list has the keys: Down to Internet
+        // Explorer's first item, then Shift+Down. Both can be ticked in this version.
+        for _ in 0..11 {
+            frame(
+                &ctx,
+                &mut st,
+                vec![key(egui::Key::ArrowDown, egui::Modifiers::NONE)],
+            );
+        }
         frame(
             &ctx,
             &mut st,
             vec![key(egui::Key::ArrowDown, egui::Modifiers::SHIFT)],
         );
         let keys = tree_keys(&rows);
-        assert_eq!(st.custom_lists[0].sel.ids_in(&keys), [keys[1], keys[2]]);
+        assert_eq!(st.custom_lists[0].sel.ids_in(&keys), [keys[11], keys[12]]);
         let before = ticks(&st);
         frame(
             &ctx,
             &mut st,
             vec![key(egui::Key::Space, egui::Modifiers::NONE)],
         );
-        let on = !(before[1] && before[2]);
-        assert_eq!((ticks(&st)[1], ticks(&st)[2]), (on, on));
+        let on = !(before[11] && before[12]);
+        assert_eq!((ticks(&st)[11], ticks(&st)[12]), (on, on));
         frame(
             &ctx,
             &mut st,
             vec![key(egui::Key::Space, egui::Modifiers::NONE)],
         );
-        assert_eq!((ticks(&st)[1], ticks(&st)[2]), (!on, !on));
+        assert_eq!((ticks(&st)[11], ticks(&st)[12]), (!on, !on));
 
-        // The menu on row 1: "Uncheck all in group" (its fourth item).
-        let p = pos2(200.0, middle(1));
+        // The menu on the first of them: "Uncheck all in group" (its fourth item).
+        let p = pos2(200.0, middle(11));
         let button = |pressed| egui::Event::PointerButton {
             pos: p,
             button: egui::PointerButton::Secondary,
@@ -1874,7 +1877,7 @@ mod tests {
             &mut st,
             pos2(menu.left() + 30.0, menu.top() + 2.0 + 3.0 * 22.0 + 11.0),
         );
-        let group = group_items(&rows, 1);
+        let group = group_items(&rows, 11);
         assert!(group.len() > 2);
         assert!(group.iter().all(|i| !ticks(&st)[*i]));
     }

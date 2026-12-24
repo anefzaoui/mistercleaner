@@ -484,12 +484,12 @@ mod tests {
         // Past the end, or on a tab with no rows yet: nothing.
         c.set(Tab::Windows, &[10_000], true);
         c.set(Tab::Applications, &[0], true);
-        assert_eq!(c.selected().len(), 3);
+        assert_eq!(c.selected().len(), 2);
         // Several at once, on or off.
-        c.set(Tab::Windows, &[1, 2], true);
-        assert!(c.rows(Tab::Windows).1[1] && c.rows(Tab::Windows).1[2]);
-        c.set(Tab::Windows, &[1, 2], false);
-        assert!(!c.rows(Tab::Windows).1[1] && !c.rows(Tab::Windows).1[2]);
+        c.set(Tab::Windows, &[1, 6], true);
+        assert!(c.rows(Tab::Windows).1[1] && c.rows(Tab::Windows).1[6]);
+        c.set(Tab::Windows, &[1, 6], false);
+        assert!(!c.rows(Tab::Windows).1[1] && !c.rows(Tab::Windows).1[6]);
     }
 
     #[test]

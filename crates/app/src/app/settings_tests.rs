@@ -600,8 +600,9 @@ fn tick_box(row: usize, heading: bool) -> Pos2 {
 }
 
 /// Microsoft Edge's rows on the Windows tab, the first: its heading, then nine items, of which
-/// the first starts ticked.
+/// the first starts ticked. Of the others only Session can be ticked in this version.
 const EDGE: std::ops::Range<usize> = 1..10;
+const SESSION: usize = 6;
 
 fn ticked(w: &Window) -> Vec<usize> {
     let (_, on) = w.app.state.custom.rows(crate::cleaning::Tab::Windows);
@@ -621,45 +622,45 @@ fn a_clicked_box_is_as_it_was_left_at_the_next_start() {
     let dir = tempfile::tempdir().unwrap();
     let mut w = Window::open(dir.path(), CUSTOM);
     let first = ticked(&w);
-    assert!(first.contains(&1) && !first.contains(&2), "{first:?}");
+    assert!(first.contains(&1) && !first.contains(&SESSION), "{first:?}");
     w.click(tick_box(1, false));
-    w.click(tick_box(2, false));
+    w.click(tick_box(SESSION, false));
     let now = ticked(&w);
-    assert!(!now.contains(&1) && now.contains(&2), "{now:?}");
+    assert!(!now.contains(&1) && now.contains(&SESSION), "{now:?}");
     // Saved at the click: the window is still open, and may never be closed.
     w.app.prefs.settled();
     let list = saved(dir.path())["custom_ticks"].clone();
     assert_eq!(list.as_object().unwrap().len(), 2, "{list}");
     assert_eq!(list["mcl/edge/internet-cache"], "off");
-    assert!(is_on(&list["mcl/edge/cookies"]), "{list}");
+    assert!(is_on(&list["mcl/edge/session"]), "{list}");
     w.close();
 
     let mut w = Window::open(dir.path(), CUSTOM);
     assert_eq!(ticked(&w), now);
     w.click(tick_box(1, false));
-    w.click(tick_box(2, false));
+    w.click(tick_box(SESSION, false));
     w.close();
     assert_eq!(saved(dir.path())["custom_ticks"], serde_json::json!({}));
     assert_eq!(ticked(&Window::open(dir.path(), CUSTOM)), first);
 }
 
-/// A heading's icon, and Space on a selection, save each entry they tick.
+/// A heading's icon, and Space on a selection, save each entry they tick; what can't be ticked stays out.
 #[test]
 fn a_ticked_group_is_saved_entry_by_entry() {
     let dir = tempfile::tempdir().unwrap();
     let mut w = Window::open(dir.path(), CUSTOM);
     w.click(tick_box(0, true));
     let edge = |w: &Window| ticked(w).iter().filter(|i| EDGE.contains(i)).count();
-    assert_eq!(edge(&w), 9);
+    assert_eq!(edge(&w), 2);
     w.close();
     let list = saved(dir.path())["custom_ticks"].clone();
     // All but the one that starts ticked.
-    assert_eq!(list.as_object().unwrap().len(), 8, "{list}");
-    assert!(is_on(&list["mcl/edge/saved-passwords"]), "{list}");
+    assert_eq!(list.as_object().unwrap().len(), 1, "{list}");
+    assert!(is_on(&list["mcl/edge/session"]), "{list}");
 
-    // Open again, all are ticked: the icon unticks them all.
+    // Open again, all that can be are ticked: the icon unticks them all.
     let mut w = Window::open(dir.path(), CUSTOM);
-    assert_eq!(edge(&w), 9);
+    assert_eq!(edge(&w), 2);
     w.click(tick_box(0, true));
     w.close();
     let only = serde_json::json!({ "mcl/edge/internet-cache": "off" });
@@ -668,11 +669,11 @@ fn a_ticked_group_is_saved_entry_by_entry() {
     // The name selects, Space ticks.
     let mut w = Window::open(dir.path(), CUSTOM);
     assert_eq!(edge(&w), 0);
-    w.click(pos2(170.0, tick_box(3, false).y));
+    w.click(pos2(170.0, tick_box(SESSION, false).y));
     w.press(Key::Space);
     w.close();
     let list = saved(dir.path())["custom_ticks"].clone();
-    assert!(is_on(&list["mcl/edge/internet-history"]), "{list}");
+    assert!(is_on(&list["mcl/edge/session"]), "{list}");
 }
 
 /// A list no Mister Cleaner wrote ticks nothing, keeps the window going, and stays in the file
@@ -709,9 +710,9 @@ fn a_tick_that_cant_be_saved_is_said() {
     let dir = tmp.path().join("data");
     std::fs::write(&dir, b"in the way").unwrap();
     let mut w = Window::open(&dir, CUSTOM);
-    w.click(tick_box(2, false));
+    w.click(tick_box(SESSION, false));
     w.until("said", |d| d.contains("couldn't be saved"));
-    assert!(ticked(&w).contains(&2));
+    assert!(ticked(&w).contains(&SESSION));
 }
 
 /// What the bar has to say, all of it.
@@ -756,22 +757,25 @@ fn a_tick_taken_away_does_not_come_back_with_an_earlier_copy() {
         let mut w = Window::open(dir.path(), CUSTOM);
         w.click(tick_box(1, false));
         w.app.prefs.settled();
-        w.click(tick_box(2, false));
+        w.click(tick_box(SESSION, false));
         w.close();
         let mut w = Window::open(dir.path(), CUSTOM);
-        assert!(ticked(&w).contains(&2));
-        w.click(tick_box(2, false));
+        assert!(ticked(&w).contains(&SESSION));
+        w.click(tick_box(SESSION, false));
         w.close();
         let mut backup = file(dir.path()).into_os_string();
         backup.push(".bak");
         let backup = std::fs::read_to_string(backup).unwrap();
-        assert!(backup.contains("mcl/edge/cookies"), "{backup}");
+        assert!(backup.contains("mcl/edge/session"), "{backup}");
 
         damage(&file(dir.path()));
         for start in ["first", "second"] {
             let w = Window::open(dir.path(), CUSTOM);
             let on = ticked(&w);
-            assert!(!on.contains(&2), "{way}, {start} start: the tick is back");
+            assert!(
+                !on.contains(&SESSION),
+                "{way}, {start} start: the tick is back"
+            );
             assert!(!on.contains(&1), "{way}, {start} start: the untick is lost");
             // At once, not under another message.
             let first = w.app.prefs.bar.waiting().first().map(|n| n.text.clone());
@@ -810,8 +814,8 @@ fn a_list_too_long_is_said_and_stays_in_the_file() {
     let mut w = Window::open(dir.path(), CUSTOM);
     assert!(said(&w).contains("couldn't be used"), "{}", said(&w));
     close_bar(&mut w);
-    w.click(tick_box(2, false));
-    assert!(ticked(&w).contains(&2), "in this run");
+    w.click(tick_box(SESSION, false));
+    assert!(ticked(&w).contains(&SESSION), "in this run");
     // Something else is saved all the same.
     w.app.select(Section::Registry, None);
     w.frame(vec![]);
@@ -826,28 +830,28 @@ fn a_list_too_long_is_said_and_stays_in_the_file() {
 /// other ticks is taken, and the next click starts a list.
 #[test]
 fn ticks_that_are_no_list_cost_only_the_ticks() {
-    for ticks in ["null", "true", "7", r#"["mcl/edge/cookies"]"#, r#""on""#] {
+    for ticks in ["null", "true", "7", r#"["mcl/edge/session"]"#, r#""on""#] {
         let dir = tempfile::tempdir().unwrap();
         let json = format!(r#"{{ "version": 1, "theme": "dark", "custom_ticks": {ticks} }}"#);
         std::fs::write(file(dir.path()), json).unwrap();
         let mut backup = file(dir.path()).into_os_string();
         backup.push(".bak");
-        let old = r#"{ "version": 1, "theme": "light", "custom_ticks": { "mcl/edge/cookies": "loses" } }"#;
+        let old = r#"{ "version": 1, "theme": "light", "custom_ticks": { "mcl/edge/session": "loses" } }"#;
         std::fs::write(backup, old).unwrap();
 
         let mut w = Window::open(dir.path(), CUSTOM);
         assert_eq!(w.app.prefs.theme(), Some(Choice::Dark), "{ticks}");
-        assert!(!ticked(&w).contains(&2), "{ticks}");
+        assert!(!ticked(&w).contains(&SESSION), "{ticks}");
         assert!(
             said(&w).contains("have to be set again"),
             "{ticks}: {}",
             said(&w)
         );
         close_bar(&mut w);
-        w.click(tick_box(2, false));
+        w.click(tick_box(SESSION, false));
         w.close();
         assert!(
-            ticked(&Window::open(dir.path(), CUSTOM)).contains(&2),
+            ticked(&Window::open(dir.path(), CUSTOM)).contains(&SESSION),
             "{ticks}"
         );
     }
