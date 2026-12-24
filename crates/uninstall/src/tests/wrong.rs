@@ -236,14 +236,21 @@ fn a_silent_program_of_the_publisher_unticks() {
             assert!(doubted(&values), "{text}");
         }
     }
-    // One that is elsewhere, and one that has nothing to do with it.
-    let elsewhere = ("InstallLocation", r"C:\Program Files\Bar");
-    assert!(!doubted(&[
-        ("DisplayName", "Foo Pro"),
-        ("Publisher", "Acme"),
-        elsewhere
-    ]));
+    // One that has nothing to do with it, and one that is elsewhere, until its folder is gone.
     assert!(!doubted(&[("DisplayName", "Bar"), ("Publisher", "Other")]));
+    for there in [true, false] {
+        let found = around(
+            |pc| {
+                let folder = r"C:\Program Files\Bar";
+                pc.program("Bar", &[("Publisher", "Acme"), ("InstallLocation", folder)]);
+                if there {
+                    pc.folder(folder);
+                }
+            },
+            |_| {},
+        );
+        assert_eq!(at(&found, HOME).unwrap().ticked(), there);
+    }
 }
 
 /// Only what is known to be worth nothing goes unasked: any other file may be a person's.
