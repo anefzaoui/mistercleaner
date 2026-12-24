@@ -500,7 +500,10 @@ as before when a plain folder is at its place (no link, nothing kept in the clou
 still empty: the new folder stays, with its own rights and dates, the held one is deleted (Windows
 refuses that when something is in it), and the change is undone. Its files then go back into the new
 folder; one whose name is taken there stays held, by itself. A held folder that something was put into
-stays held too, for a person to look at, and isn't in its files' way.
+stays held too, for a person to look at, and isn't in its files' way. A file that comes back has its own
+rights, whatever folder it goes into. When the new folder vanishes right before the held one is deleted,
+the files still come back, into a folder that Windows makes for them, but the old folder's own rights are
+lost, and without a file in it no folder is back.
 
 **The holding area** (`<dir>\holding\b<batch>\<n>`, and `<n>.key.json` exports) is emptied only by
 `Engine::purge(kind, before)`, for batches of one kind (`BatchKind`: what frees the space of a
