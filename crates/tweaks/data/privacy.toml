@@ -1713,3 +1713,33 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-microphone"
+name = "Apps can't use the microphone"
+does = "No app from the Store can use the microphone. Other programs are not affected."
+loses = "Calls, voice recording and dictation in apps from the Store don't hear you."
+page = "privacy"
+group = "What apps may use"
+words = ["voice", "sound"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-microphone"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessmicrophone" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessmicrophone", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessMicrophone"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
