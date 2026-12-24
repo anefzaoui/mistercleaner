@@ -32,3 +32,3071 @@ kind = "dword"
 on = 0
 off = 1
 also-off = ["not there"]
+
+[[tweak]]
+id = "diagnostic-data-required"
+name = "Send only required diagnostic data"
+does = "Windows sends Microsoft the smallest set of diagnostic data that every edition allows, and nobody can choose more in Settings."
+loses = "Tailored tips stop, and Windows Insider builds can ask for optional data before they come."
+page = "privacy"
+group = "Diagnostic data"
+words = ["telemetry", "spying"]
+level = "careful"
+after = "restart"
+admin = true
+settings = "ms-settings:privacy-feedback"
+windows = [
+    { from = 10240, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#allowtelemetry" },
+    { from = 10240, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#allowtelemetry", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
+name = "AllowTelemetry"
+kind = "dword"
+on = 1
+off = "not there"
+also-on = [0]
+also-off = [2, 3]
+policy = true
+
+[[tweak]]
+id = "diagnostic-logs-limit"
+name = "Send no extra diagnostic logs"
+does = "Windows no longer collects additional logs for Microsoft when it wants to look closer at a problem."
+loses = "Microsoft has less to go on when something breaks on PCs like yours."
+page = "privacy"
+group = "Diagnostic data"
+words = ["telemetry"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-feedback"
+windows = [
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#limitdiagnosticlogcollection" },
+    { from = 22000, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#limitdiagnosticlogcollection", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
+name = "LimitDiagnosticLogCollection"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "diagnostic-dumps-limit"
+name = "Send only small crash dumps"
+does = "Crash reports to Microsoft hold a small dump, never a full copy of a program's memory."
+loses = "Microsoft has less to go on when it looks into a crash."
+page = "privacy"
+group = "Diagnostic data"
+words = ["telemetry", "memory"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-feedback"
+windows = [
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#limitdumpcollection" },
+    { from = 22000, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#limitdumpcollection", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
+name = "LimitDumpCollection"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "diagnostic-onesettings"
+name = "Stop downloading settings from OneSettings"
+does = "Windows no longer connects to the OneSettings service to fetch settings while it runs."
+loses = "Changes Microsoft makes to features from afar no longer reach this PC."
+warning = "Microsoft says that apps which use this service may stop working."
+page = "privacy"
+group = "Diagnostic data"
+words = ["cloud configuration", "telemetry"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#disableonesettingsdownloads" },
+    { from = 22000, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#disableonesettingsdownloads", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
+name = "DisableOneSettingsDownloads"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "feedback-questions"
+name = "Never ask me for feedback"
+does = "Windows no longer shows notices that ask what you think of it."
+loses = "Nothing you would notice. You can still open Feedback Hub yourself."
+page = "privacy"
+group = "Diagnostic data"
+words = ["Feedback Hub"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-feedback"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#donotshowfeedbacknotifications" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#donotshowfeedbacknotifications", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
+name = "DoNotShowFeedbackNotifications"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Siuf\Rules'
+name = "NumberOfSIUFInPeriod"
+kind = "dword"
+on = 0
+off = "not there"
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Siuf\Rules'
+name = "PeriodInNanoSeconds"
+kind = "dword"
+on = 0
+off = "not there"
+
+[[tweak]]
+id = "tailored-experiences"
+name = "Turn off tailored experiences"
+does = "Microsoft no longer uses your diagnostic data to choose tips, ads and recommendations for you."
+loses = "Tips and offers still come, only less matched to you."
+page = "privacy"
+group = "Diagnostic data"
+words = ["personalized offers", "ads"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-feedback"
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowtailoredexperienceswithdiagnosticdata" },
+    { from = 15063, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowtailoredexperienceswithdiagnosticdata", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableTailoredExperiencesWithDiagnosticData"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "customer-experience"
+name = "Leave the Customer Experience Program"
+does = "Windows no longer collects how you use it for the Customer Experience Improvement Program."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Diagnostic data"
+words = ["CEIP", "telemetry"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-icm#ceipenable" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-icm#ceipenable", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\SQMClient\Windows'
+name = "CEIPEnable"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "app-telemetry"
+name = "Turn off application telemetry"
+does = "Windows no longer records which of its parts your programs use."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Diagnostic data"
+words = ["compatibility"]
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-appcompat#appcompatturnoffapplicationimpacttelemetry" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-appcompat#appcompatturnoffapplicationimpacttelemetry", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "AITEnable"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "app-inventory"
+name = "Turn off the inventory of programs"
+does = "Windows no longer lists your programs, files, devices and drivers for Microsoft."
+loses = "Windows can warn you less well before an upgrade that a program or driver won't work."
+page = "privacy"
+group = "Diagnostic data"
+words = ["compatibility", "telemetry"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-appcompat#appcompatturnoffprograminventory" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-appcompat#appcompatturnoffprograminventory", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "DisableInventory"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "steps-recorder"
+name = "Turn off Steps Recorder"
+does = "Nobody can record your clicks, keys and screens with the Steps Recorder that comes with Windows."
+loses = "You can't use Steps Recorder to show somebody a problem."
+page = "privacy"
+group = "Diagnostic data"
+words = ["psr", "screenshots"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-appcompat#appcompatturnoffuseractionrecord" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-appcompat#appcompatturnoffuseractionrecord", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "DisableUAR"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "compatibility-assistant"
+name = "Turn off the Program Compatibility Assistant"
+does = "Windows no longer watches your programs for known compatibility problems."
+loses = "Windows no longer offers to run an old program in a way that works."
+page = "privacy"
+group = "Diagnostic data"
+words = ["PCA", "old programs"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-appcompat" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-appcompat", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "DisablePCA"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "app-tracing"
+name = "Turn off tracing of installs and programs"
+does = "Windows no longer traces what programs install, call and use to find compatibility problems."
+loses = "Nothing you would notice; Microsoft learns less about programs that break."
+page = "privacy"
+group = "Diagnostic data"
+words = ["install tracing", "API sampling", "application footprint"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 26100, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-appdeviceinventory" },
+    { from = 26100, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-appdeviceinventory", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "DisableInstallTracing"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "DisableAPISampling"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "DisableApplicationFootprint"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "app-backup-scan"
+name = "Turn off the scan of backed up programs"
+does = "Windows no longer checks the programs in its backup for compatibility problems."
+loses = "A program restored on another PC may turn out not to work there without a warning."
+page = "privacy"
+group = "Diagnostic data"
+words = ["MareBackup", "compatibility"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 26100, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-appdeviceinventory#turnoffwin32appbackup" },
+    { from = 26100, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-appdeviceinventory#turnoffwin32appbackup", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "DisableWin32AppBackup"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "error-reporting"
+name = "Turn off Windows Error Reporting"
+does = "When a program crashes, Windows no longer makes a report for Microsoft."
+loses = "Windows no longer finds solutions for crashes, and there are no reports to look at later."
+page = "privacy"
+group = "Diagnostic data"
+words = ["crash reports", "WER"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/windows/win32/wer/wer-settings" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/win32/wer/wer-settings", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting'
+name = "Disabled"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "activation-data"
+name = "Send no activation data of a company licence"
+does = "A PC activated by a company's own server no longer tells Microsoft about its activation."
+loses = "Nothing you would notice. Most home PCs have no such licence and send nothing of the kind."
+page = "privacy"
+group = "Diagnostic data"
+words = ["KMS", "telemetry"]
+level = "expert"
+after = "nothing"
+admin = true
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-licensing#disallowkmsclientonlineavsvalidation" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-licensing#disallowkmsclientonlineavsvalidation", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\CurrentVersion\Software Protection Platform'
+name = "NoGenTicket"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "removal-tool-reports"
+name = "Send no reports of the malware removal tool"
+does = "Microsoft's Malicious Software Removal Tool still scans and cleans, but no longer reports what it found."
+loses = "Microsoft learns nothing from an infection on this PC."
+warning = "Reports of infections help Microsoft to protect everyone. The tool itself stays on. Turn its reports off?"
+page = "privacy"
+group = "Diagnostic data"
+words = ["MRT", "MSRT"]
+kind = "confirm"
+level = "expert"
+after = "nothing"
+admin = true
+windows = [
+    { from = 14393, editions = ["enterprise"], proof = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services" },
+    { from = 14393, editions = ["home", "pro", "education"], proof = "to check: Microsoft's page is written for Enterprise only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\MRT'
+name = "DontReportInfectionInformation"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "telemetry-service"
+name = "Turn off the telemetry service"
+does = "The service \"Connected User Experiences and Telemetry\", which sends diagnostic data, no longer starts."
+loses = "Feedback Hub and Windows Insider builds stop working properly, and a company can't see this PC in its reports."
+page = "privacy"
+group = "Diagnostic data"
+words = ["DiagTrack"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 10240, proof = "to check: undocumented; how the service starts by default on each Windows" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+]
+
+[[tweak.service]]
+name = "DiagTrack"
+on = "disabled"
+off = "automatic"
+
+[[tweak]]
+id = "wap-push-service"
+name = "Turn off the WAP push service"
+does = "The service that passes on messages for device management, and also carries diagnostic data, no longer starts."
+loses = "A PC that a company or school manages can stop getting its settings."
+page = "privacy"
+group = "Diagnostic data"
+words = ["dmwappushservice"]
+level = "expert"
+after = "nothing"
+admin = true
+windows = [
+    { from = 10240, proof = "to check: undocumented; how the service starts by default on each Windows" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.service]]
+name = "dmwappushservice"
+on = "disabled"
+off = "manual"
+
+[[tweak]]
+id = "compatibility-appraiser"
+name = "Turn off the daily compatibility appraiser"
+does = "The task that looks through your programs every day and reports whether they fit the next Windows no longer runs."
+loses = "Windows can offer a new version later, or without a warning about a program that won't work."
+page = "privacy"
+group = "Diagnostic data"
+words = ["CompatTelRunner", "processor use"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, proof = "to check: undocumented; on which Windows the tasks are there and on" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser'
+on = "disabled"
+off = "enabled"
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Application Experience\ProgramDataUpdater'
+on = "disabled"
+off = "enabled"
+
+[[tweak]]
+id = "startup-app-task"
+name = "Turn off the scan of start-up programs"
+does = "The task that looks at which programs start with Windows, to warn you about too many, no longer runs."
+loses = "Windows no longer tells you that many programs start with it."
+page = "privacy"
+group = "Diagnostic data"
+words = ["StartupAppTask"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 10240, proof = "to check: undocumented; on which Windows the task is there and on" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Application Experience\StartupAppTask'
+on = "disabled"
+off = "enabled"
+
+[[tweak]]
+id = "customer-experience-tasks"
+name = "Turn off the Customer Experience tasks"
+does = "The tasks that gather how Windows and its USB devices are used no longer run."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Diagnostic data"
+words = ["CEIP", "telemetry"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, proof = "to check: undocumented; on which Windows the tasks are there and on" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Customer Experience Improvement Program\Consolidator'
+on = "disabled"
+off = "enabled"
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Customer Experience Improvement Program\UsbCeip'
+on = "disabled"
+off = "enabled"
+
+[[tweak]]
+id = "autochk-proxy"
+name = "Turn off the disk check's telemetry task"
+does = "The task that sends data about disk checks at start-up no longer runs. The disk checks themselves stay."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Diagnostic data"
+words = ["autochk", "telemetry"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, proof = "to check: undocumented; on which Windows the task is there and on" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Autochk\Proxy'
+on = "disabled"
+off = "enabled"
+
+[[tweak]]
+id = "disk-diagnostic-task"
+name = "Turn off the disk diagnostic data task"
+does = "The task that sends general data about your disks to Microsoft no longer runs."
+loses = "Nothing you would notice; Windows still warns about a failing disk by another task."
+page = "privacy"
+group = "Diagnostic data"
+words = ["telemetry"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, proof = "to check: undocumented; on which Windows the task is there and on" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.task]]
+path = '\Microsoft\Windows\DiskDiagnostic\Microsoft-Windows-DiskDiagnosticDataCollector'
+on = "disabled"
+off = "enabled"
+
+[[tweak]]
+id = "feedback-tasks"
+name = "Turn off the feedback tasks"
+does = "The tasks that fetch the questions Windows asks you for feedback no longer run."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Diagnostic data"
+words = ["Siuf"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 10240, proof = "to check: undocumented; on which Windows the tasks are there and on" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Feedback\Siuf\DmClient'
+on = "disabled"
+off = "enabled"
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Feedback\Siuf\DmClientOnScenarioDownload'
+on = "disabled"
+off = "enabled"
+
+[[tweak]]
+id = "spotlight-notices"
+name = "No Spotlight ads in the notification centre"
+does = "Windows Spotlight no longer puts suggestions among your notifications."
+loses = "You no longer see these tips."
+page = "privacy"
+group = "Ads and tips"
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:notifications"
+windows = [
+    { from = 15063, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowsspotlightonactioncenter" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowsspotlightonactioncenter", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableWindowsSpotlightOnActionCenter"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "spotlight-settings"
+name = "No Spotlight suggestions in Settings"
+does = "Windows Spotlight no longer shows suggestions in the Settings app."
+loses = "You no longer see these tips."
+page = "privacy"
+group = "Ads and tips"
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 17134, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowsspotlightonsettings" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowsspotlightonsettings", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableWindowsSpotlightOnSettings"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "spotlight-welcome"
+name = "No welcome page after updates by policy"
+does = "Windows no longer opens a page about what's new after an update."
+loses = "You find out about new features yourself."
+page = "privacy"
+group = "Ads and tips"
+words = ["welcome experience"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:notifications"
+windows = [
+    { from = 15063, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowsspotlightwindowswelcomeexperience" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowsspotlightwindowswelcomeexperience", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableWindowsSpotlightWindowsWelcomeExperience"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "account-offers"
+name = "No Microsoft 365 and account ads in Settings"
+does = "Windows no longer shows offers and reminders that depend on your Microsoft account, such as Microsoft 365 in Settings."
+loses = "A reminder about your subscription or storage no longer shows in Settings either."
+page = "privacy"
+group = "Ads and tips"
+words = ["Copilot", "OneDrive", "subscription"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 22000, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#disableconsumeraccountstatecontent" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#disableconsumeraccountstatecontent", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent'
+name = "DisableConsumerAccountStateContent"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "get-started"
+name = "Turn off the Get Started app"
+does = "The Get Started app no longer opens with tips for a new PC."
+loses = "You can't open Get Started to look around Windows."
+page = "privacy"
+group = "Ads and tips"
+words = ["tips"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 26100, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#disablegetstarted" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#disablegetstarted", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent'
+name = "DisableGetStarted"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "account-notifications-settings"
+name = "No account notices in Settings"
+does = "The Settings app no longer shows notices about your Microsoft account."
+loses = "Settings doesn't tell you either when your account needs attention."
+page = "privacy"
+group = "Ads and tips"
+words = ["Microsoft 365", "OneDrive"]
+level = "safe"
+after = "nothing"
+admin = false
+settings = "ms-settings:privacy-general"
+windows = [
+    { from = 22621, proof = "to check: undocumented; which value the switch in Settings writes" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\SystemSettings\AccountNotifications'
+name = "EnableAccountNotifications"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "phone-link-suggestions"
+name = "No suggestions to link your phone"
+does = "Windows no longer suggests using your phone together with this PC."
+loses = "You have to open Phone Link yourself."
+page = "privacy"
+group = "Ads and tips"
+words = ["Phone Link", "mobile devices"]
+level = "careful"
+after = "nothing"
+admin = false
+settings = "ms-settings:mobile-devices"
+windows = [
+    { from = 22000, proof = "to check: undocumented; which value the switch in Settings writes" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Mobility'
+name = "OptedIn"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "activity-history"
+name = "Turn off activity history"
+does = "Windows no longer keeps or uploads a list of the apps, files and web pages you open."
+loses = "Timeline stays empty, and you can't go on with something on another PC."
+page = "privacy"
+group = "Activity history"
+words = ["Timeline"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-activityhistory"
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#enableactivityfeed" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#enableactivityfeed", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#publishuseractivities", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#uploaduseractivities", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
+name = "EnableActivityFeed"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
+name = "PublishUserActivities"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
+name = "UploadUserActivities"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+from = 17134
+
+[[tweak]]
+id = "app-launch-tracking"
+name = "Don't track which apps I start"
+does = "Windows no longer counts which programs you start to sort Start and search."
+loses = "The list of most used apps and the list of last commands in Run stay empty."
+page = "privacy"
+group = "Activity history"
+words = ["most used", "Run"]
+level = "careful"
+after = "explorer"
+admin = false
+settings = "ms-settings:privacy-general"
+windows = [
+    { from = 15063, editions = ["enterprise"], proof = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services" },
+    { from = 15063, editions = ["home", "pro", "education"], proof = "to check: Microsoft's page is written for Enterprise only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_TrackProgs"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "recent-items"
+name = "Don't show recently opened files"
+does = "Start, the taskbar's jump lists and File Explorer no longer list the files you opened last."
+loses = "You can't go back to a recent file from these lists."
+page = "privacy"
+group = "Activity history"
+words = ["recent documents", "jump lists"]
+level = "careful"
+after = "explorer"
+admin = false
+settings = "ms-settings:personalization-start"
+windows = [
+    { from = 10240, to = 19044, proof = "to check: the page says Windows 10 but names no version, so only the last one counts" },
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_TrackDocs"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "recent-items-clear"
+name = "Clear the recent files each time I sign out"
+does = "Each time you sign out, Windows empties its lists of recently opened files. The files themselves stay."
+loses = "You start each day without recent files in Start, jump lists and programs."
+warning = "The lists of recent files are emptied at every sign-out and can't be brought back. Your files stay. Clear them each time?"
+page = "privacy"
+group = "Activity history"
+words = ["recent documents", "history"]
+kind = "confirm"
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-startmenu#clearrecentdocsonexit" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-startmenu#clearrecentdocsonexit", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "ClearRecentDocsOnExit"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "language-list-websites"
+name = "Don't show websites my language list"
+does = "Websites can no longer read the languages you use, which can help to recognise you."
+loses = "Some websites open in another language than yours."
+page = "privacy"
+group = "Activity history"
+words = ["fingerprinting", "browser"]
+level = "careful"
+after = "nothing"
+admin = false
+settings = "ms-settings:privacy-general"
+windows = [
+    { from = 14393, editions = ["enterprise"], proof = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services" },
+    { from = 14393, editions = ["home", "pro", "education"], proof = "to check: Microsoft's page is written for Enterprise only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Control Panel\International\User Profile'
+name = "HttpAcceptLanguageOptOut"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "start-web-search"
+name = "No web results in Start's search"
+does = "What you type into Start's search stays on this PC instead of going to Bing."
+loses = "Search finds no web pages and answers, and File Explorer no longer suggests what you searched before."
+page = "privacy"
+group = "Search and Bing"
+words = ["Bing", "internet"]
+level = "careful"
+after = "explorer"
+admin = true
+settings = "ms-settings:search-permissions"
+windows = [
+    { from = 10240, proof = "to check: Microsoft's page names only File Explorer's search box; other projects say it also stops Bing" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer#disablesearchboxsuggestions", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Search'
+name = "BingSearchEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+to = 18363
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "DisableSearchBoxSuggestions"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+from = 19041
+
+[[tweak]]
+id = "web-search-policy"
+name = "No web results in search by policy"
+does = "Windows' search sends nothing you type to the web and shows no results from there."
+loses = "Search finds no web pages and answers."
+page = "privacy"
+group = "Search and Bing"
+words = ["Bing", "internet"]
+level = "careful"
+after = "explorer"
+admin = true
+settings = "ms-settings:search-permissions"
+windows = [
+    { from = 17134, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#donotusewebresults" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#donotusewebresults", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+name = "ConnectedSearchUseWeb"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "search-highlights"
+name = "Turn off search highlights"
+does = "The search box no longer shows pictures, news and ads of the day."
+loses = "You no longer see the picture of the day in the search box."
+page = "privacy"
+group = "Search and Bing"
+words = ["ads", "news"]
+level = "safe"
+after = "explorer"
+admin = true
+settings = "ms-settings:search-permissions"
+windows = [
+    { from = 19042, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#allowsearchhighlights" },
+    { from = 19042, to = 19045, editions = ["home"], proof = "to check: whether Home follows the policy" },
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#allowsearchhighlights" },
+    { from = 22000, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#allowsearchhighlights", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+name = "EnableDynamicContentInWSB"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "cloud-search"
+name = "Don't search my files in the cloud"
+does = "Windows' search no longer looks into your OneDrive, Outlook and SharePoint."
+loses = "You find files that are only in the cloud on their website, not in Start."
+page = "privacy"
+group = "Search and Bing"
+words = ["OneDrive", "Outlook"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:search-permissions"
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#allowcloudsearch" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#allowcloudsearch", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+name = "AllowCloudSearch"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "search-location"
+name = "Search doesn't use my location"
+does = "Windows' search no longer uses where you are to choose its results."
+loses = "Results such as the weather or shops nearby fit less well."
+page = "privacy"
+group = "Search and Bing"
+words = ["GPS"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:search-permissions"
+windows = [
+    { from = 10240, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#allowsearchtouselocation" },
+    { from = 10240, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#allowsearchtouselocation", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+name = "AllowSearchToUseLocation"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "cortana"
+name = "Turn off Cortana"
+does = "Cortana no longer listens, answers or learns about you. Search still works."
+loses = "You can't use Cortana any more."
+page = "privacy"
+group = "Search and Bing"
+words = ["assistant", "voice"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 10240, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowcortana" },
+    { from = 10240, to = 19045, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowcortana", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+name = "AllowCortana"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "search-history"
+name = "Don't keep my search history on this PC"
+does = "Windows no longer remembers what you searched for on this PC."
+loses = "Search no longer suggests what you looked for before."
+page = "privacy"
+group = "Search and Bing"
+words = ["history"]
+level = "safe"
+after = "nothing"
+admin = false
+settings = "ms-settings:search-permissions"
+windows = [
+    { from = 19041, proof = "to check: undocumented; which value the switch in Settings writes" },
+]
+source = [
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\SearchSettings'
+name = "IsDeviceSearchHistoryEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "location"
+name = "Turn off location"
+does = "Windows, apps and websites can no longer ask this PC where it is."
+loses = "Maps, weather, Find my device and the automatic time zone no longer know where you are."
+page = "privacy"
+group = "Location"
+words = ["GPS", "tracking"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-location"
+windows = [
+    { from = 7601, to = 9600, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 10240, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#allowlocation" },
+    { from = 10240, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#allowlocation", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors'
+name = "DisableLocation"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "location-scripts"
+name = "Scripts can't use my location"
+does = "Scripts can no longer ask Windows where this PC is."
+loses = "A script that needs your location stops working."
+page = "privacy"
+group = "Location"
+words = ["GPS"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-location"
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-sensors" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-sensors", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors'
+name = "DisableLocationScripting"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "sensors"
+name = "Turn off all sensors"
+does = "Programs can no longer read this PC's sensors, such as those for movement, light and position."
+loses = "The screen no longer turns with a tablet or adapts to the light around it."
+page = "privacy"
+group = "Location"
+words = ["rotation", "brightness"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-sensors" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-sensors", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors'
+name = "DisableSensors"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "find-my-device"
+name = "Turn off Find my device"
+does = "This PC no longer reports its location to your Microsoft account."
+loses = "You can't find or lock this PC from afar when it is lost or stolen."
+warning = "If this PC is lost or stolen, you can no longer find or lock it with your Microsoft account. Turn it off?"
+page = "privacy"
+group = "Location"
+words = ["lost", "stolen", "tracking"]
+kind = "confirm"
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:findmydevice"
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowfindmydevice" },
+    { from = 15063, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowfindmydevice", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\FindMyDevice'
+name = "AllowFindMyDevice"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "online-speech"
+name = "Turn off online speech recognition"
+does = "What you say to this PC is no longer sent to Microsoft to be turned into text."
+loses = "Dictation and apps that need Microsoft's speech service stop working. Voice access on the PC itself stays."
+page = "privacy"
+group = "Speech and typing"
+words = ["voice", "dictation", "microphone"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-speech"
+windows = [
+    { from = 10240, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#allowinputpersonalization" },
+    { from = 10240, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#allowinputpersonalization", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\InputPersonalization'
+name = "AllowInputPersonalization"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "speech-models"
+name = "Don't download new speech models"
+does = "Windows no longer looks for updates of the data it uses to understand and speak."
+loses = "Speech recognition and voices don't get better with time."
+page = "privacy"
+group = "Speech and typing"
+words = ["voice", "downloads"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-speech"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-speech#allowspeechmodelupdate" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-speech#allowspeechmodelupdate", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Speech'
+name = "AllowSpeechModelUpdate"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "typing-data"
+name = "Don't send my typing and handwriting"
+does = "Windows no longer sends samples of what you type and write to Microsoft."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Speech and typing"
+words = ["inking", "keyboard", "keylogger"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-feedback"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-textinput#allowlinguisticdatacollection" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-textinput#allowlinguisticdatacollection", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\TextInput'
+name = "AllowLinguisticDataCollection"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "typing-dictionary"
+name = "Don't learn the words I type and write"
+does = "Windows no longer keeps a personal dictionary of what you type and write by hand."
+loses = "Suggestions while typing and handwriting recognition no longer adapt to you."
+page = "privacy"
+group = "Speech and typing"
+words = ["inking", "personal dictionary"]
+level = "careful"
+after = "nothing"
+admin = false
+settings = "ms-settings:privacy-speechtyping"
+windows = [
+    { from = 14393, editions = ["enterprise"], proof = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services" },
+    { from = 14393, editions = ["home", "pro", "education"], proof = "to check: Microsoft's page is written for Enterprise only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\InputPersonalization'
+name = "RestrictImplicitTextCollection"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\InputPersonalization'
+name = "RestrictImplicitInkCollection"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "typing-contacts"
+name = "Don't learn names from my contacts"
+does = "Windows no longer reads your contacts to learn names for typing and handwriting."
+loses = "Names of people you know are recognised less well."
+page = "privacy"
+group = "Speech and typing"
+words = ["inking", "people"]
+level = "safe"
+after = "nothing"
+admin = false
+settings = "ms-settings:privacy-speechtyping"
+windows = [
+    { from = 10240, proof = "to check: undocumented; the value comes from other projects" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\InputPersonalization\TrainedDataStore'
+name = "HarvestContacts"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "typing-insights"
+name = "Turn off typing insights"
+does = "Windows no longer counts how often its suggestions and corrections helped you."
+loses = "The page with these numbers stays empty."
+page = "privacy"
+group = "Speech and typing"
+words = ["autocorrect", "statistics"]
+level = "safe"
+after = "nothing"
+admin = false
+settings = "ms-settings:typing"
+windows = [
+    { from = 19041, proof = "to check: undocumented; which value the switch in Settings writes" },
+]
+source = [
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Input\Settings'
+name = "InsightsEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "voice-activation"
+name = "Apps don't listen for a wake word"
+does = "Apps from the Store can no longer listen all the time for a word that wakes them."
+loses = "You have to open a voice assistant yourself before you talk to it."
+page = "privacy"
+group = "Speech and typing"
+words = ["microphone", "Cortana", "wake word"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-voiceactivation"
+windows = [
+    { from = 18362, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsactivatewithvoice" },
+    { from = 18362, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsactivatewithvoice", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsActivateWithVoice"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "voice-activation-locked"
+name = "Apps don't listen while locked"
+does = "Apps from the Store can no longer be woken by voice while the PC is locked."
+loses = "A voice assistant doesn't answer until you sign in."
+page = "privacy"
+group = "Speech and typing"
+words = ["microphone", "Cortana", "wake word"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-voiceactivation"
+windows = [
+    { from = 18362, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsactivatewithvoiceabovelock" },
+    { from = 18362, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsactivatewithvoiceabovelock", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsActivateWithVoiceAboveLock"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-camera"
+name = "Apps can't use the camera"
+does = "No app from the Store can use the camera. Other programs are not affected."
+loses = "Camera, Teams and other video apps from the Store show no picture."
+page = "privacy"
+group = "What apps may use"
+words = ["webcam"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-webcam"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesscamera" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesscamera", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessCamera"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-microphone"
+name = "Apps can't use the microphone"
+does = "No app from the Store can use the microphone. Other programs are not affected."
+loses = "Calls, voice recording and dictation in apps from the Store don't hear you."
+page = "privacy"
+group = "What apps may use"
+words = ["voice", "sound"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-microphone"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessmicrophone" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessmicrophone", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessMicrophone"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-location"
+name = "Apps can't use my location"
+does = "No app from the Store can ask where you are. Other programs are not affected."
+loses = "Maps and weather apps don't know where you are."
+page = "privacy"
+group = "What apps may use"
+words = ["GPS"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-location"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesslocation" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesslocation", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessLocation"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-account-info"
+name = "Apps can't read my name and picture"
+does = "No app from the Store can read your account's name, picture and other details. Other programs are not affected."
+loses = "An app that greets or signs you in by your Windows account may ask for the details itself."
+page = "privacy"
+group = "What apps may use"
+words = ["account"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-accountinfo"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessaccountinfo" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessaccountinfo", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessAccountInfo"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-contacts"
+name = "Apps can't read my contacts"
+does = "No app from the Store can read your contacts. Other programs are not affected."
+loses = "Mail and chat apps from the Store can't suggest people you know."
+page = "privacy"
+group = "What apps may use"
+words = ["people", "address book"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-contacts"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesscontacts" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesscontacts", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessContacts"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-calendar"
+name = "Apps can't read my calendar"
+does = "No app from the Store can read your calendar. Other programs are not affected."
+loses = "Calendar apps from the Store, and apps that remind you of appointments, stay empty."
+page = "privacy"
+group = "What apps may use"
+words = ["appointments"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-calendar"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesscalendar" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesscalendar", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessCalendar"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-tasks"
+name = "Apps can't read my tasks"
+does = "No app from the Store can read your list of tasks. Other programs are not affected."
+loses = "To-do apps from the Store can't share their tasks with each other."
+page = "privacy"
+group = "What apps may use"
+words = ["to-do"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-tasks"
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesstasks" },
+    { from = 15063, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesstasks", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessTasks"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-email"
+name = "Apps can't read my mail"
+does = "No app from the Store can read and send your mail through Windows. Other programs are not affected."
+loses = "Mail apps from the Store may stop working."
+page = "privacy"
+group = "What apps may use"
+words = ["mail"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-email"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessemail" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessemail", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessEmail"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-messages"
+name = "Apps can't read my text messages"
+does = "No app from the Store can read or send text messages. Other programs are not affected."
+loses = "Messaging apps on a PC with a SIM card stop working."
+page = "privacy"
+group = "What apps may use"
+words = ["SMS", "chat"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-messaging"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessmessaging" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessmessaging", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessMessaging"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-calls"
+name = "Apps can't make phone calls"
+does = "No app from the Store can make phone calls through this PC. Other programs are not affected."
+loses = "Calling a number from an app no longer works."
+page = "privacy"
+group = "What apps may use"
+words = ["phone"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-phonecalls"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessphone" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessphone", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessPhone"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-call-history"
+name = "Apps can't read my call history"
+does = "No app from the Store can see whom you called. Other programs are not affected."
+loses = "A phone app from the Store can't show your last calls."
+page = "privacy"
+group = "What apps may use"
+words = ["phone"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-callhistory"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesscallhistory" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesscallhistory", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessCallHistory"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-notifications"
+name = "Apps can't read my notifications"
+does = "No app from the Store can read the notifications of others. Other programs are not affected."
+loses = "Watches and phones that show your PC's notifications through an app no longer get them."
+page = "privacy"
+group = "What apps may use"
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-notifications"
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessnotifications" },
+    { from = 15063, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessnotifications", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessNotifications"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-motion"
+name = "Apps can't use motion data"
+does = "No app from the Store can read how this PC, or a device with it, moves. Other programs are not affected."
+loses = "Step counters and similar apps have no data."
+page = "privacy"
+group = "What apps may use"
+words = ["sensors"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-motion"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessmotion" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessmotion", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessMotion"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-radios"
+name = "Apps can't switch Bluetooth and Wi-Fi"
+does = "No app from the Store can turn Bluetooth and other radios on or off. Other programs are not affected."
+loses = "An app that turns on Bluetooth for you can't do it any more."
+page = "privacy"
+group = "What apps may use"
+words = ["radio"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-radios"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessradios" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessradios", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessRadios"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-trusted-devices"
+name = "Apps can't use my connected devices"
+does = "No app from the Store can use devices you connected before, such as a phone or a TV. Other programs are not affected."
+loses = "Apps for these devices stop working."
+page = "privacy"
+group = "What apps may use"
+words = ["USB", "devices"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-customdevices"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesstrusteddevices" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesstrusteddevices", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessTrustedDevices"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-sync-devices"
+name = "Apps can't talk to unpaired devices"
+does = "No app from the Store can exchange data with wireless devices that you haven't paired. Other programs are not affected."
+loses = "Apps that work with beacons in shops and museums stop working."
+page = "privacy"
+group = "What apps may use"
+words = ["Bluetooth", "beacons"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-customdevices"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappssyncwithdevices" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappssyncwithdevices", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsSyncWithDevices"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-diagnostics"
+name = "Apps can't see what else is running"
+does = "No app from the Store can read details of other running apps. Other programs are not affected."
+loses = "System monitors from the Store show less."
+page = "privacy"
+group = "What apps may use"
+words = ["app diagnostics"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-appdiagnostics"
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsgetdiagnosticinfo" },
+    { from = 15063, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsgetdiagnosticinfo", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsGetDiagnosticInfo"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-eye-tracker"
+name = "Apps can't use the eye tracker"
+does = "No app from the Store can see where you look. Other programs are not affected."
+loses = "Apps that are controlled with the eyes stop working."
+page = "privacy"
+group = "What apps may use"
+words = ["gaze", "accessibility"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-eyetracker"
+windows = [
+    { from = 17134, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessgazeinput" },
+    { from = 17134, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessgazeinput", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessGazeInput"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-screenshots"
+name = "Apps can't capture the screen by themselves"
+does = "No app from the Store can take pictures of windows and screens without asking you each time. Other programs are not affected."
+loses = "Recorders and screen sharing in apps from the Store may stop working."
+page = "privacy"
+group = "What apps may use"
+words = ["screen recording"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-graphicscaptureprogrammatic"
+windows = [
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessgraphicscaptureprogrammatic" },
+    { from = 22000, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessgraphicscaptureprogrammatic", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessGraphicsCaptureProgrammatic"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-screenshot-border"
+name = "Always show the border of a screen capture"
+does = "No app from the Store can hide the coloured border that shows what is being captured. Other programs are not affected."
+loses = "The border is always there while you record or share your screen with such an app."
+page = "privacy"
+group = "What apps may use"
+words = ["screen recording"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-graphicscapturewithoutborder"
+windows = [
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessgraphicscapturewithoutborder" },
+    { from = 22000, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessgraphicscapturewithoutborder", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessGraphicsCaptureWithoutBorder"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "apps-presence"
+name = "Apps can't see whether I am there"
+does = "No app from the Store can use a sensor that sees whether somebody is in front of the PC. Other programs are not affected."
+loses = "Apps that pause when you walk away no longer do."
+page = "privacy"
+group = "What apps may use"
+words = ["presence sensing"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:presence"
+windows = [
+    { from = 26100, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesshumanpresence" },
+    { from = 26100, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesshumanpresence", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessHumanPresence"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "lock-screen-camera"
+name = "No camera on the lock screen"
+does = "Nobody can open the camera without signing in."
+loses = "You can't take a quick picture from the lock screen."
+page = "privacy"
+group = "What apps may use"
+words = ["webcam"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:lockscreen"
+windows = [
+    { from = 17134, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-devicelock#preventenablinglockscreencamera" },
+    { from = 17134, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-devicelock#preventenablinglockscreencamera", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Personalization'
+name = "NoLockScreenCamera"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "settings-sync"
+name = "Don't sync my settings"
+does = "Windows no longer copies your settings to your Microsoft account and to your other PCs."
+loses = "A new PC doesn't take over your settings, and changes stay on the PC you make them on."
+page = "privacy"
+group = "Account and sync"
+words = ["OneDrive", "Windows Backup"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:sync"
+windows = [
+    { from = 9600, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-settingsync" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-settingsync", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\SettingSync'
+name = "DisableSettingSync"
+kind = "dword"
+on = 2
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\SettingSync'
+name = "DisableSettingSyncUserOverride"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "clipboard-sync"
+name = "Don't sync my clipboard"
+does = "What you copy stays on this PC and never goes to your other devices through Microsoft."
+loses = "You can't copy on one device and paste on another."
+page = "privacy"
+group = "Account and sync"
+words = ["copy", "paste", "cloud clipboard"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:clipboard"
+windows = [
+    { from = 17763, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#allowcrossdeviceclipboard" },
+    { from = 17763, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#allowcrossdeviceclipboard", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
+name = "AllowCrossDeviceClipboard"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "clipboard-history"
+name = "Keep no clipboard history"
+does = "Windows only remembers the last thing you copied."
+loses = "Windows key + V no longer shows what you copied before."
+page = "privacy"
+group = "Account and sync"
+words = ["copy", "paste"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:clipboard"
+windows = [
+    { from = 17763, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowclipboardhistory" },
+    { from = 17763, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowclipboardhistory", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
+name = "AllowClipboardHistory"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "message-sync"
+name = "Don't save my text messages in the cloud"
+does = "Windows no longer copies text messages of a PC with a SIM card to Microsoft's cloud."
+loses = "A new device doesn't get your old text messages back."
+page = "privacy"
+group = "Account and sync"
+words = ["SMS"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-messaging#allowmessagesync" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-messaging#allowmessagesync", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Messaging'
+name = "AllowMessageSync"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "phone-linking"
+name = "Don't link this PC to a phone"
+does = "This PC can't be linked to a phone, and leaves the phones it is linked to."
+loses = "Phone Link and going on with a web page from the phone stop working."
+page = "privacy"
+group = "Account and sync"
+words = ["Phone Link", "Android", "iPhone"]
+level = "careful"
+after = "restart"
+admin = true
+settings = "ms-settings:mobile-devices"
+windows = [
+    { from = 17134, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-connectivity#allowphonepclinking" },
+    { from = 17134, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-connectivity#allowphonepclinking", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
+name = "EnableMmx"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "push-to-install"
+name = "No apps installed from afar"
+does = "Nobody can send an app to this PC from the Store's website or from another device."
+loses = "You have to install apps on this PC itself."
+page = "privacy"
+group = "Account and sync"
+words = ["Microsoft Store"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 10240, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-pushtoinstall" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-pushtoinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\PushToInstall'
+name = "DisablePushToInstall"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "copilot-sidebar"
+name = "Turn off Copilot in Windows (old side panel)"
+does = "The Copilot that opens at the side of Windows 10 and Windows 11 up to 23H2 is off, with its button."
+loses = "You can't open this Copilot. The newer Copilot app is a normal app: remove it on the page Apps."
+page = "ai"
+group = "Copilot"
+words = ["assistant", "taskbar"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 19044, to = 22631, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#turnoffwindowscopilot" },
+    { from = 19044, to = 22631, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#turnoffwindowscopilot", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\WindowsCopilot'
+name = "TurnOffWindowsCopilot"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "recall"
+name = "Turn off Recall"
+does = "Windows can't save pictures of your screen for Recall, and removes Recall's files after a restart."
+loses = "You can't search what was on your screen before."
+warning = "If you use Recall, all its saved pictures of your screen are deleted and can't be brought back, also when you turn Recall on again. Turn Recall off?"
+page = "ai"
+group = "Recall and Click to Do"
+words = ["snapshots", "screenshots", "Copilot+"]
+kind = "confirm"
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 26100, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#allowrecallenablement" },
+    { from = 26100, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#allowrecallenablement", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disableaidataanalysis", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
+name = "AllowRecallEnablement"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
+name = "DisableAIDataAnalysis"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "click-to-do"
+name = "Turn off Click to Do"
+does = "Windows no longer looks at what is on your screen to offer things to do with it."
+loses = "Windows key + click no longer offers actions for texts and pictures."
+page = "ai"
+group = "Recall and Click to Do"
+words = ["Copilot+", "screenshots"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 26100, proof = "to check: Microsoft's page names only Insider Preview builds" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disableclicktodo", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
+name = "DisableClickToDo"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "settings-agent"
+name = "Turn off the AI search in Settings"
+does = "The search in Settings no longer uses a language model to understand questions."
+loses = "You have to search for the setting's own name."
+page = "ai"
+group = "AI parts of Windows"
+words = ["agent", "Copilot+"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 26100, proof = "to check: Microsoft's page names only Insider Preview builds, and Enterprise and Education" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disablesettingsagent", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI'
+name = "DisableSettingsAgent"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "ai-service"
+name = "Start the AI service only when needed"
+does = "The service that runs Windows' AI models no longer starts with the PC, only when something needs it."
+loses = "The first use of an AI feature can take longer."
+page = "ai"
+group = "AI parts of Windows"
+words = ["WSAIFabricSvc", "Copilot+"]
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 26100, proof = "to check: undocumented; how the service starts by default" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+]
+
+[[tweak.service]]
+name = "WSAIFabricSvc"
+on = "manual"
+off = "automatic"
+
+[[tweak]]
+id = "paint-cocreator"
+name = "Turn off Cocreator in Paint"
+does = "Paint no longer makes pictures from what you draw and describe."
+loses = "You can't use Cocreator in Paint."
+page = "ai"
+group = "AI inside apps"
+words = ["Copilot", "image generation"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 22621, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disablecocreator" },
+    { from = 22621, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disablecocreator", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint'
+name = "DisableCocreator"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "paint-generative-fill"
+name = "Turn off generative fill in Paint"
+does = "Paint no longer adds things to a picture that you describe in words."
+loses = "You can't use generative fill in Paint."
+page = "ai"
+group = "AI inside apps"
+words = ["Copilot", "image generation"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 22621, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disablegenerativefill" },
+    { from = 22621, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disablegenerativefill", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint'
+name = "DisableGenerativeFill"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "paint-image-creator"
+name = "Turn off Image Creator in Paint"
+does = "Paint no longer makes pictures from a description."
+loses = "You can't use Image Creator in Paint."
+page = "ai"
+group = "AI inside apps"
+words = ["Copilot", "DALL-E", "image generation"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 22621, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disableimagecreator" },
+    { from = 22621, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disableimagecreator", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint'
+name = "DisableImageCreator"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "notepad-ai"
+name = "Turn off AI in Notepad"
+does = "Notepad no longer offers to write, rewrite or sum up texts with AI."
+loses = "You can't use these features in Notepad."
+page = "ai"
+group = "AI inside apps"
+words = ["Copilot", "rewrite"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 22621, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/manage-notepad" },
+    { from = 22621, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/manage-notepad", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\WindowsNotepad'
+name = "DisableAIFeatures"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "edge-history-ai"
+name = "No AI search of the history in Edge"
+does = "Edge searches your history only for the exact words, not by meaning. This doesn't work while Edge is signed in with a personal Microsoft account."
+loses = "You have to remember a word of the page's name or address."
+page = "ai"
+group = "AI inside apps"
+words = ["Microsoft Edge", "browser", "Copilot"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/EdgeHistoryAISearchEnabled" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/EdgeHistoryAISearchEnabled", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "EdgeHistoryAISearchEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "edge-local-model"
+name = "No AI model on this PC for Edge"
+does = "Edge doesn't download Microsoft's AI model to this PC, and deletes the one it has."
+loses = "Features of Edge that use this model stop working. It is downloaded again if you turn this off."
+page = "ai"
+group = "AI inside apps"
+words = ["Microsoft Edge", "browser", "Copilot"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/GenAILocalFoundationalModelSettings" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/GenAILocalFoundationalModelSettings", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "GenAILocalFoundationalModelSettings"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "edge-website-ai"
+name = "Websites can't use Edge's AI"
+does = "Websites can no longer ask Edge's built-in AI to write, rewrite or sum up texts. This doesn't work while Edge is signed in with a personal Microsoft account."
+loses = "A website that offers this through Edge can't do it."
+page = "ai"
+group = "AI inside apps"
+words = ["Microsoft Edge", "browser", "Copilot"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/BuiltInAIAPIsEnabled" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/BuiltInAIAPIsEnabled", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "BuiltInAIAPIsEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "edge-new-tab-chat"
+name = "No Copilot on Edge's new tab page"
+does = "The new tab page of Edge no longer offers the AI chat in and below its search box. This doesn't work while Edge is signed in with a personal Microsoft account."
+loses = "You have to open the chat yourself."
+page = "ai"
+group = "AI inside apps"
+words = ["Microsoft Edge", "browser", "Copilot"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/NewTabPageBingChatEnabled" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/NewTabPageBingChatEnabled", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "NewTabPageBingChatEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "edge-ai-themes"
+name = "No AI themes in Edge"
+does = "Edge no longer offers to make a theme with AI. This doesn't work while Edge is signed in with a personal Microsoft account."
+loses = "You can't make a theme from a description."
+page = "ai"
+group = "AI inside apps"
+words = ["Microsoft Edge", "browser", "Copilot"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/AIGenThemesEnabled" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/AIGenThemesEnabled", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "AIGenThemesEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "edge-tab-groups"
+name = "Edge sends no tabs to name groups"
+does = "Edge no longer sends addresses and titles of your tabs to Microsoft to sort and name tab groups. This doesn't work while Edge is signed in with a personal Microsoft account."
+loses = "You have to name and sort tab groups yourself."
+page = "ai"
+group = "AI inside apps"
+words = ["Microsoft Edge", "browser", "Copilot"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/TabServicesEnabled" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/TabServicesEnabled", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "TabServicesEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "edge-text-prediction"
+name = "No text predictions in Edge"
+does = "Edge no longer sends what you type on websites to a service that guesses the next words. This doesn't work while Edge is signed in with a personal Microsoft account."
+loses = "You no longer see suggestions while you type on websites."
+page = "ai"
+group = "AI inside apps"
+words = ["Microsoft Edge", "browser", "Copilot"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/TextPredictionEnabled" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/TextPredictionEnabled", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "TextPredictionEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "edge-sidebar"
+name = "Turn off Edge's sidebar"
+does = "Edge no longer shows the bar at its right side with tools and apps. This doesn't work while Edge is signed in with a personal Microsoft account."
+loses = "You can't open these tools from there. Copilot has a button of its own, which stays."
+page = "ai"
+group = "AI inside apps"
+words = ["Microsoft Edge", "browser", "Copilot"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/HubsSidebarEnabled" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/HubsSidebarEnabled", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "HubsSidebarEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "edge-work-copilot"
+name = "No Copilot for work accounts in Edge"
+does = "With a work or school account in Edge, Copilot has no button and can't read pages or help to write. With a personal Microsoft account nothing changes."
+loses = "You can't ask Copilot about a page."
+page = "ai"
+group = "AI inside apps"
+words = ["Microsoft Edge", "browser", "Copilot"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/EdgeEntraCopilotPageContext" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/EdgeEntraCopilotPageContext", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/CopilotPageContext", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/Microsoft365CopilotChatIconEnabled", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/ComposeInlineEnabled", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/ShareBrowsingHistoryWithCopilotSearchAllowed", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "EdgeEntraCopilotPageContext"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "CopilotPageContext"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "Microsoft365CopilotChatIconEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "ComposeInlineEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "ShareBrowsingHistoryWithCopilotSearchAllowed"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "chrome-ai"
+name = "Turn off AI features in Chrome"
+does = "Google Chrome's AI features are off, unless another policy turns one of them on."
+loses = "You can't use Chrome's AI help for writing, themes, tabs and history."
+page = "ai"
+group = "AI inside apps"
+words = ["Google", "Gemini", "browser"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 10240, proof = "to check: Google's page names it, no page of Microsoft's; whether Chrome follows it on a home PC" },
+]
+source = [
+    { url = "https://chromeenterprise.google/policies/gen-ai-default-settings/", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Google\Chrome'
+name = "GenAiDefaultSettings"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
