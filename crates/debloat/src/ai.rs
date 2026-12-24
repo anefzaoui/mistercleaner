@@ -112,7 +112,8 @@ pub struct Facts {
     /// couldn't be read. A Windows without a Store has an empty list.
     pub packages: Option<Vec<(String, [u16; 4])>>,
     pub recall: Optional,
-    /// Those that were asked for; one that is missing here counts as not read.
+    /// Those that were asked for: twice where the PC and the account can each have one. One that
+    /// is missing here counts as not read.
     pub policies: Vec<(Policy, Set)>,
     /// Windows lists a neural processor.
     pub npu: Option<bool>,
@@ -203,8 +204,17 @@ const SERVICES: &str = "Windows' services";
 
 impl Facts {
     fn policy(&self, of: Policy) -> Set {
-        let mut own = self.policies.iter().filter(|(p, _)| *p == of);
-        own.next().map_or(Set::Unread, |(_, s)| *s)
+        let own = self.policies.iter().filter(|(p, _)| *p == of);
+        // The one that turns it off counts first, then what couldn't be read.
+        let rank = |s: Set| match s {
+            Set::To(n) if n == of.off() => 3,
+            Set::Unread => 2,
+            Set::To(_) => 1,
+            Set::Not => 0,
+        };
+        own.map(|(_, s)| *s)
+            .max_by_key(|s| rank(*s))
+            .unwrap_or(Set::Unread)
     }
 
     /// The answer the policies give, before anything else is asked: off when one says so, not
@@ -498,6 +508,23 @@ mod tests {
         // Said even when the other one couldn't be read.
         set(&mut f, Policy::AllowRecall, Set::Unread);
         assert_eq!(state(&f, "ai.recall"), State::ByPolicy);
+    }
+
+    #[test]
+    fn a_policy_of_the_pc_or_of_the_account_is_enough() {
+        for off_first in [true, false] {
+            let mut f = copilot_pc();
+            f.policies.retain(|(p, _)| *p != Policy::NoClickToDo);
+            let mut two = [Set::To(1), Set::Not];
+            if !off_first {
+                two.reverse();
+            }
+            f.policies.extend(two.map(|s| (Policy::NoClickToDo, s)));
+            assert_eq!(state(&f, "ai.click-to-do"), State::ByPolicy);
+        }
+        let mut f = copilot_pc();
+        f.policies.push((Policy::NoClickToDo, Set::Unread));
+        assert_eq!(state(&f, "ai.click-to-do"), State::NotKnown);
     }
 
     #[test]

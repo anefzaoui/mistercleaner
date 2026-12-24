@@ -152,8 +152,8 @@ pub struct Facts {
     pub programs: Vec<Program>,
     /// Those whose places couldn't all be read: one that wasn't found may be there.
     pub unread: Vec<Which>,
-    /// The organisation's policy forbids uninstalling Edge.
-    pub edge_held: bool,
+    /// The organisation's policy forbids uninstalling Edge; none: it couldn't be read.
+    pub edge_held: Option<bool>,
     /// Edge opens web links for this account.
     pub edge_default: Option<bool>,
     /// Another browser is installed.
@@ -314,8 +314,17 @@ fn edge_stays(facts: &Facts) -> Option<&'static str> {
     if build == 0 {
         return Some("Windows' version couldn't be read, so its removal isn't offered.");
     }
-    if facts.edge_held {
-        return Some("A policy of the organisation that manages this PC keeps Edge installed.");
+    match facts.edge_held {
+        Some(false) => {}
+        Some(true) => {
+            return Some("A policy of the organisation that manages this PC keeps Edge installed.");
+        }
+        None => {
+            return Some(
+                "Whether a policy keeps Edge installed couldn't be read, so its removal isn't \
+                 offered.",
+            );
+        }
     }
     if build < WINDOWS_10 {
         // An ordinary program there.
@@ -498,6 +507,7 @@ mod tests {
             build,
             region,
             programs: vec![program(which)],
+            edge_held: Some(false),
             ..Facts::default()
         }
     }
@@ -552,9 +562,11 @@ mod tests {
     #[test]
     fn a_policy_or_its_own_entry_keeps_edge() {
         let mut f = facts(26100, FRANCE, Which::Edge);
-        f.edge_held = true;
-        assert!(matches!(of(&f, Which::Edge), Removal::Stays(w) if w.contains("policy")));
-        f.edge_held = false;
+        for held in [Some(true), None] {
+            f.edge_held = held;
+            assert!(matches!(of(&f, Which::Edge), Removal::Stays(w) if w.contains("policy")));
+        }
+        f.edge_held = Some(false);
         f.programs[0].no_remove = true;
         assert!(matches!(of(&f, Which::Edge), Removal::Stays(_)));
         f.programs[0].no_remove = false;
