@@ -220,7 +220,7 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
         "a startup entry with no icon to read",
         "our drawing for a program: its file is gone or can't be looked at, isn't on this PC's \
          drives (never opened), is kept online only, or Windows didn't answer in time; it holds no \
-         icon itself (a script, a document, a folder: Windows takes theirs from settings any \
+         icon itself (a script, a document, a library, a folder: Windows takes theirs from settings any \
          program can point anywhere); or the entry names no file (a shortcut to a thing of \
          Windows' own, without an icon) or is too long to be a command",
     ),

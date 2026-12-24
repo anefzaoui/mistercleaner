@@ -31,6 +31,8 @@ mcl-changes = { path = "crates/changes" }
 mcl-debloat = { path = "crates/debloat" }
 # The Registry section: what counts as left behind, and why (#20).
 mcl-registry = { path = "crates/registry" }
+# Tools > Startup's other lists: scheduled tasks, services and right-click entries (#22).
+mcl-startup = { path = "crates/startup" }
 
 # Atomic file writes (ipc.json, later the settings), the same storytold craft-libs commit as
 # Mister Download Manager uses.
@@ -132,6 +134,9 @@ windows = { version = "0.62.2", default-features = false, features = [
     "Win32_System_Wmi",
     # Windows Update's last check and install, from its own COM object (win32.rs `wmi`, #77).
     "Win32_System_UpdateAgent",
+    # Task Scheduler's tasks (win32/startup_tabs.rs, #22), from its own COM object: ole32 and
+    # oleaut32 again.
+    "Win32_System_TaskScheduler",
     # The networks Windows is connected to, and whether each is public or private
     # (win32/network.rs, #77).
     "Win32_Networking_NetworkListManager",

@@ -20,6 +20,8 @@ use crate::tools::demo;
 use crate::tools::reading::{News, Reading, Stands, THREADS};
 use crate::tools::startup::{Details, Entry, Listed};
 
+mod more;
+
 // Enable, Disable and Delete are drawn off, and start nothing.
 const _: () = assert!(
     !crate::abilities::SWITCH_STARTUP,
@@ -37,27 +39,12 @@ const COLS: [Col; 5] = [
     Col::new("File", 700.0),
 ];
 
-/// The tabs, their x and width, and what the ones without a list yet say.
-const TABS: [(&str, f32, f32, &str); 4] = [
-    ("Windows", 268.0, 150.0, ""),
-    (
-        "Scheduled Tasks",
-        418.0,
-        148.0,
-        "Scheduled tasks aren't listed yet. They come in a later version.",
-    ),
-    (
-        "Context Menu",
-        566.0,
-        148.0,
-        "What programs add to the right-click menu isn't listed yet. It comes in a later version.",
-    ),
-    (
-        "Windows Services",
-        714.0,
-        154.0,
-        "Services aren't listed yet. They come in a later version.",
-    ),
+/// The tabs, their x and width. The first is this file's list, the others are [`more`]'s.
+const TABS: [(&str, f32, f32); 4] = [
+    ("Windows", 268.0, 150.0),
+    ("Scheduled Tasks", 418.0, 148.0),
+    ("Context Menu", 566.0, 148.0),
+    ("Windows Services", 714.0, 154.0),
 ];
 
 /// Why the buttons beside the list are off.
@@ -96,6 +83,8 @@ pub struct State {
     /// The last frame the page was drawn in, and whether the window had the focus in it.
     seen: Option<u64>,
     focused: bool,
+    /// The other tabs' lists.
+    more: more::Lists,
 }
 
 impl State {
@@ -213,10 +202,10 @@ impl State {
                 listed.entries.clear();
                 stands = Stands::Failed;
             }
-            "tasks" => self.tab = 1,
-            "menu" => self.tab = 2,
-            "services" => self.tab = 3,
             _ => {}
+        }
+        if let Some(tab) = more::tab_of(which) {
+            self.tab = tab;
         }
         // With no answer in time, some entries' files haven't been looked at.
         let known = if stands == Stands::Late {
@@ -416,6 +405,7 @@ impl Rows for State {
 /// Draws the page in the section's content area `r` (the sub-page list is drawn already).
 pub fn startup(ui: &mut Ui, r: Rect, st: &mut State) {
     st.update(ui);
+    st.more.update(ui, st.tab);
     let c = theme::get();
     let p = Place::new(r);
 
@@ -440,7 +430,10 @@ pub fn startup(ui: &mut Ui, r: Rect, st: &mut State) {
         c.panel_border,
     );
     px(ui, p.x(256.0), p.y(60.0), 1.0, r.height(), c.panel_border);
-    let summary = st.summary();
+    let summary = match st.tab {
+        0 => st.summary(),
+        tab => st.more.summary(tab),
+    };
     label(
         ui,
         Id::unique("startup-summary"),
@@ -478,8 +471,7 @@ pub fn startup(ui: &mut Ui, r: Rect, st: &mut State) {
         table::show(ui, &table, st, &mut own);
         st.table = own;
     } else {
-        let at = area.min + vec2(12.0, 10.0);
-        label(ui, id.with("later"), at, TABS[st.tab].3, UI);
+        st.more.show(ui, p, area, st.tab, picked);
     }
 
     // The buttons, all off, and why.
@@ -533,7 +525,7 @@ fn tabs(ui: &mut Ui, p: Place, frame: Rect, tab: &mut usize) -> bool {
     let c = theme::get();
     let before = *tab;
     let rect = |i: usize| {
-        let (_, x, w, _) = TABS[i];
+        let (_, x, w) = TABS[i];
         Rect::from_min_size(p.at(x, 104.0), vec2(w, 36.0))
     };
     let mut rings = Vec::new();

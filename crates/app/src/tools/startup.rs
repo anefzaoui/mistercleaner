@@ -22,6 +22,8 @@ use super::{
 };
 use crate::appicons::Known;
 
+pub mod more;
+
 pub mod exact;
 
 use exact::{Exact, Holds};

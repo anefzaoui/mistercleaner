@@ -1,0 +1,16 @@
+[package]
+name = "mcl-startup"
+description = "Mister Cleaner's Startup page: what scheduled tasks, services and right-click entries say of themselves"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+# A task's definition and a package's manifest are XML.
+roxmltree.workspace = true
+
+[lints]
+workspace = true
