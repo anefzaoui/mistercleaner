@@ -2841,7 +2841,7 @@ policy = true
 [[tweak]]
 id = "edge-website-ai"
 name = "Websites can't use Edge's AI"
-does = "Websites can no longer ask Edge's built-in AI to write, rewrite or sum up texts."
+does = "Websites can no longer ask Edge's built-in AI to write, rewrite or sum up texts. This doesn't work while Edge is signed in with a personal Microsoft account."
 loses = "A website that offers this through Edge can't do it."
 page = "ai"
 group = "AI inside apps"
