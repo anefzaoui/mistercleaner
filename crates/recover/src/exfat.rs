@@ -45,7 +45,11 @@ impl Volume {
         }
         let long = |at| bytes::u32(boot, at).map(u64::from);
         let cluster = 1u64 << (sector + per);
-        let (first, size, heap) = (long(80)? << sector, long(84)? << sector, long(88)? << sector);
+        let (first, size, heap) = (
+            long(80)? << sector,
+            long(84)? << sector,
+            long(88)? << sector,
+        );
         // The second of two tables can be the one in use.
         let second = bytes::u16(boot, 106)? & 1 == 1 && bytes::u8(boot, 110)? == 2;
         let table = first + if second { size } else { 0 };
@@ -137,7 +141,10 @@ pub fn scan<R: Read + Seek>(
             raw.full |= space.clusters(s.size) > most || raw.steps == 0;
             if !s.live {
                 // As far as its place is still free.
-                let free = clusters.iter().take_while(|c| !space.is_used(disk, **c)).count();
+                let free = clusters
+                    .iter()
+                    .take_while(|c| !space.is_used(disk, **c))
+                    .count();
                 clusters.truncate(free);
             }
             if clusters.is_empty() {
@@ -184,12 +191,7 @@ struct Set {
 
 /// The next set of a folder's entries from number `i` on, which moves past it; in a deleted folder all
 /// are deleted.
-fn next_set(
-    entries: &[[u8; ENTRY]],
-    i: &mut usize,
-    live: bool,
-    damaged: &mut u64,
-) -> Option<Set> {
+fn next_set(entries: &[[u8; ENTRY]], i: &mut usize, live: bool, damaged: &mut u64) -> Option<Set> {
     while let Some(e) = entries.get(*i).filter(|e| e[0] != 0) {
         if e[0] | USED != FILE {
             *i += 1;

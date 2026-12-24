@@ -262,7 +262,9 @@ fn plausible(e: &[u8; ENTRY]) -> bool {
     if e[11] == 0x0F {
         return e[12] == 0 && e[26..28] == [0, 0];
     }
-    let name = e[1..11].iter().all(|b| *b >= 0x20 && !b"\"*+,./:;<=>?[\\]|".contains(b));
+    let name = e[1..11]
+        .iter()
+        .all(|b| *b >= 0x20 && !b"\"*+,./:;<=>?[\\]|".contains(b));
     e[11] & 0xC0 == 0 && name
 }
 
@@ -289,7 +291,9 @@ fn entries(b: &[u8], live: bool) -> Vec<Entry> {
         if e[11] & 0x3F == 0x0F {
             // Another name begins: a mark on its first entry, which deleting overwrites.
             let begins = e[0] != GONE && e[0] & 0x40 != 0;
-            let same = long.last().is_none_or(|l| l[13] == e[13] && (l[0] == GONE) == (e[0] == GONE));
+            let same = long
+                .last()
+                .is_none_or(|l| l[13] == e[13] && (l[0] == GONE) == (e[0] == GONE));
             if begins || !same || long.len() == 20 {
                 long.clear();
             }
@@ -302,7 +306,10 @@ fn entries(b: &[u8], live: bool) -> Vec<Entry> {
             continue;
         }
         let gone = e[0] == GONE;
-        let (word, half) = (|at| bytes::u16(e, at).unwrap_or(0), bytes::u32(e, 28).unwrap_or(0));
+        let (word, half) = (
+            |at| bytes::u16(e, at).unwrap_or(0),
+            bytes::u32(e, 28).unwrap_or(0),
+        );
         let long_name = long_name(&name, e);
         all.push(Entry {
             first_letter_gone: gone && long_name.is_none(),
@@ -361,8 +368,15 @@ fn short_name(e: &[u8; ENTRY]) -> String {
         let s: String = b.iter().map(one).collect();
         s.trim_end().to_owned()
     };
-    let (base, ext) = (part(&e[..8], e[12] & 8 != 0), part(&e[8..11], e[12] & 16 != 0));
-    if ext.is_empty() { base } else { format!("{base}.{ext}") }
+    let (base, ext) = (
+        part(&e[..8], e[12] & 8 != 0),
+        part(&e[8..11], e[12] & 16 != 0),
+    );
+    if ext.is_empty() {
+        base
+    } else {
+        format!("{base}.{ext}")
+    }
 }
 
 fn add<R: Read + Seek>(
@@ -388,7 +402,10 @@ fn add<R: Read + Seek>(
         Some(c) if count > 0 && c < space.total => {
             // Up to the drive's end, when the size goes past it.
             damaged = count > space.total - c;
-            space.piece(c, count.min(space.total - c)).into_iter().collect()
+            space
+                .piece(c, count.min(space.total - c))
+                .into_iter()
+                .collect()
         }
         _ => Vec::new(),
     };

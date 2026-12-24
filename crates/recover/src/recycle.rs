@@ -79,12 +79,18 @@ mod tests {
         for form in [1, 2] {
             let b = bin_record(form, r"D:\Photos\2026\Boat.jpg", 77, when);
             let o = read(&b).unwrap();
-            assert_eq!((o.folder.as_str(), o.name.as_str()), (r"\Photos\2026", "Boat.jpg"));
+            assert_eq!(
+                (o.folder.as_str(), o.name.as_str()),
+                (r"\Photos\2026", "Boat.jpg")
+            );
             assert_eq!(o.deleted, When::filetime(when));
             assert_eq!(o.path(), r"\Photos\2026\Boat.jpg");
         }
         let root = read(&bin_record(2, r"D:\Boat.jpg", 1, when)).unwrap();
-        assert_eq!((root.folder.as_str(), root.path().as_str()), ("\\", "\\Boat.jpg"));
+        assert_eq!(
+            (root.folder.as_str(), root.path().as_str()),
+            ("\\", "\\Boat.jpg")
+        );
     }
 
     #[test]

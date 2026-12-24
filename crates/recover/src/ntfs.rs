@@ -55,7 +55,11 @@ impl Volume {
         let sector = u64::from(bytes::u16(boot, 11)?);
         let per = u32::from(bytes::u8(boot, 13)?);
         // Above 128, the number of zeros after the 1: clusters of more than 64 KB.
-        let per = if per > 128 { 1u64.checked_shl(256 - per)? } else { u64::from(per) };
+        let per = if per > 128 {
+            1u64.checked_shl(256 - per)?
+        } else {
+            u64::from(per)
+        };
         let cluster = sector.checked_mul(per)?;
         let sane = (256..=4096).contains(&sector) && sector.is_power_of_two();
         if !sane || !per.is_power_of_two() || cluster > 2 << 20 {
@@ -203,7 +207,9 @@ fn runs(b: &[u8], space: &Space) -> (Vec<Piece>, u64, bool) {
             if long == 0 || long > 8 || far > 8 {
                 return None;
             }
-            let n = u64::try_from(number(at + 1, long)?).ok().filter(|n| *n > 0)?;
+            let n = u64::try_from(number(at + 1, long)?)
+                .ok()
+                .filter(|n| *n > 0)?;
             if far == 0 {
                 let len = n.checked_mul(space.cluster)?;
                 return Some((Piece { at: None, len }, n, lcn));
@@ -214,7 +220,9 @@ fn runs(b: &[u8], space: &Space) -> (Vec<Piece>, u64, bool) {
         let Some((piece, n, to)) = one() else {
             return (pieces, count, false);
         };
-        let Some(more) = count.checked_add(n).filter(|c| c.checked_mul(space.cluster).is_some())
+        let Some(more) = count
+            .checked_add(n)
+            .filter(|c| c.checked_mul(space.cluster).is_some())
         else {
             return (pieces, count, false);
         };
@@ -341,14 +349,19 @@ fn data<R: Read + Seek>(
                 continue;
             }
             // The record has to say that it belongs to this one.
-            let other = table.read(disk, of.no).filter(|_| asked.len() <= MOST_EXTENTS);
+            let other = table
+                .read(disk, of.no)
+                .filter(|_| asked.len() <= MOST_EXTENTS);
             let other = other.filter(|o| bytes::u64(o, 32).is_some_and(|b| link(b).no == no));
             let Some(other) = other else {
                 whole = false;
                 continue;
             };
             let theirs = attributes(&other).0;
-            theirs.iter().filter(|a| a.kind == DATA && !a.named).for_each(&mut take);
+            theirs
+                .iter()
+                .filter(|a| a.kind == DATA && !a.named)
+                .for_each(&mut take);
         }
     }
     if parts.is_empty() {
@@ -378,7 +391,10 @@ fn data<R: Read + Seek>(
     whole &= about.is_some() && valid <= size;
     if packed.is_none() {
         whole &= space.clusters(size) <= next;
-        cut(&mut pieces, space.clusters(size).saturating_mul(space.cluster));
+        cut(
+            &mut pieces,
+            space.clusters(size).saturating_mul(space.cluster),
+        );
     }
     Some(Data {
         place: if pieces.is_empty() {
@@ -653,9 +669,15 @@ mod tests {
             ("before the drive", &[0x11, 3, 0x80, 0]),
             ("no clusters", &[0x11, 0, 5, 0]),
             ("fewer than none", &[0x11, 0x80, 5, 0]),
-            ("a count of 9 bytes", &[0x19, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0]),
+            (
+                "a count of 9 bytes",
+                &[0x19, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0],
+            ),
             ("no count", &[0x10, 5, 0]),
-            ("more than there can be", &[0x08, 0, 0, 0, 0, 0, 0, 0, 0x7F, 0]),
+            (
+                "more than there can be",
+                &[0x08, 0, 0, 0, 0, 0, 0, 0, 0x7F, 0],
+            ),
         ] {
             let (pieces, _, sound) = runs(b, &space());
             assert!(!sound, "{what}");
@@ -667,7 +689,11 @@ mod tests {
     #[test]
     fn a_table_is_no_longer_than_the_drive() {
         let piece = |at, len| Piece { at, len };
-        let hole = vec![piece(Some(0), 8192), piece(None, u64::MAX / 2), piece(Some(0), 8192)];
+        let hole = vec![
+            piece(Some(0), 8192),
+            piece(None, u64::MAX / 2),
+            piece(Some(0), 8192),
+        ];
         assert_eq!(Table::new(hole, u64::MAX, 1 << 20, 1024).count(), 8);
         let again = vec![piece(Some(0), 1 << 20); 5000];
         assert_eq!(Table::new(again, u64::MAX, 1 << 20, 1024).count(), 1024);

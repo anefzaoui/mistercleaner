@@ -54,7 +54,11 @@ impl When {
 
     /// `2026-12-24 02:34`, for a clock `ahead` seconds ahead of universal time.
     pub fn text(self, ahead: i64) -> String {
-        let secs = if self.utc { self.secs + ahead } else { self.secs };
+        let secs = if self.utc {
+            self.secs + ahead
+        } else {
+            self.secs
+        };
         let (y, m, d) = civil(secs.div_euclid(86_400));
         let s = secs.rem_euclid(86_400);
         format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", s / 3600, s / 60 % 60)
@@ -117,8 +121,14 @@ mod tests {
         assert_eq!(When::dos(date, 24 << 11), None);
         // exFAT's, an hour ahead of universal time, and half an hour behind it.
         let stamp = u32::from(date) << 16 | u32::from(time);
-        assert_eq!(When::exfat(stamp, 0x84).unwrap().text(0), "2026-12-24 01:34");
-        assert_eq!(When::exfat(stamp, 0xFE).unwrap().text(0), "2026-12-24 03:04");
+        assert_eq!(
+            When::exfat(stamp, 0x84).unwrap().text(0),
+            "2026-12-24 01:34"
+        );
+        assert_eq!(
+            When::exfat(stamp, 0xFE).unwrap().text(0),
+            "2026-12-24 03:04"
+        );
         assert!(!When::exfat(stamp, 0).unwrap().utc);
     }
 }

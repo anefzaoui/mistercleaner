@@ -35,7 +35,12 @@ fn made() -> Made {
         let folder = [ROOT, photos, old][n % 3];
         m.file(folder, name, content, n % 5 != 0);
     }
-    let spread = m.file(photos, "Spread out over the drive.jpg", files::jpeg(20_000), true);
+    let spread = m.file(
+        photos,
+        "Spread out over the drive.jpg",
+        files::jpeg(20_000),
+        true,
+    );
     m.items[spread].spread = true;
     m.items[spread].clusters = vec![300, 302, 304, 306, 308];
     let note = m.file(old, "Note.txt", b"Water the plants.".to_vec(), true);
@@ -115,7 +120,10 @@ fn rounds(name: &str, disk: &[u8], seeds: std::ops::Range<u64>) {
         }
     }
     // The damage leaves most disks readable: else this would test nothing.
-    assert!(found > 1000 && refused < 150, "{name}: {found} files, {refused} refused");
+    assert!(
+        found > 1000 && refused < 150,
+        "{name}: {found} files, {refused} refused"
+    );
 }
 
 #[test]

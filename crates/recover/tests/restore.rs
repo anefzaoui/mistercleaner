@@ -68,7 +68,13 @@ fn file<'a>(scan: &'a Scan, name: &str) -> &'a Found {
 fn each_file_gets_its_own_true_answer() {
     let (mut disk, scan) = search(&made());
     let dir = tempfile::tempdir().unwrap();
-    let names_then = ["Boat.png", "Empty.txt", "Part.jpg", "Lost.jpg", "Packed.jpg"];
+    let names_then = [
+        "Boat.png",
+        "Empty.txt",
+        "Part.jpg",
+        "Lost.jpg",
+        "Packed.jpg",
+    ];
     let files_then: Vec<&Found> = names_then.iter().map(|n| file(&scan, n)).collect();
     let mut last = 0;
     let mut watch = |done: u64, all: u64| {
@@ -93,10 +99,16 @@ fn each_file_gets_its_own_true_answer() {
     assert_eq!(part.len(), was.len());
     assert_eq!(part[..3 * CLUSTER], was[..3 * CLUSTER]);
     assert!(matches!(done[3], Done::Not(Reason::Lost)));
-    assert!(matches!(done[4], Done::Not(Reason::Packed(Packed::Compressed))));
+    assert!(matches!(
+        done[4],
+        Done::Not(Reason::Packed(Packed::Compressed))
+    ));
     assert_eq!(names(dir.path()), ["Boat.png", "Empty.txt", "Part.jpg"]);
     let changed = std::fs::metadata(dir.path().join("Boat.png")).unwrap();
-    let since = changed.modified().unwrap().duration_since(std::time::UNIX_EPOCH);
+    let since = changed
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH);
     let wanted = When::filetime(CHANGED).unwrap().secs as u64;
     assert_eq!(since.unwrap().as_secs(), wanted);
 }
@@ -110,11 +122,19 @@ fn the_searched_drive_is_refused() {
     for (what, on, wanted) in [
         ("the same", Some(searched()), Refused::SameDrive),
         // Windows writes a volume's name in either case.
-        ("in capitals", Some(drive("VOLUME{A}", 7)), Refused::SameDrive),
+        (
+            "in capitals",
+            Some(drive("VOLUME{A}", 7)),
+            Refused::SameDrive,
+        ),
         ("not known", None, Refused::UnknownDrive),
         ("without a name", Some(none), Refused::UnknownDrive),
     ] {
-        assert_eq!(allowed(&searched(), dir.path(), &On(on.clone())), Err(wanted), "{what}");
+        assert_eq!(
+            allowed(&searched(), dir.path(), &On(on.clone())),
+            Err(wanted),
+            "{what}"
+        );
         let mut go = |_, _| true;
         let done = restore(&mut disk, &boat, &searched(), dir.path(), &On(on), &mut go);
         let Done::Not(Reason::Refused(why)) = &done[0] else {
@@ -125,7 +145,10 @@ fn the_searched_drive_is_refused() {
     }
     let near = On(Some(drive("Volume{B}", 1)));
     assert_eq!(allowed(&searched(), dir.path(), &near), Ok(Near::SameDisk));
-    assert_eq!(allowed(&searched(), dir.path(), &elsewhere()), Ok(Near::Other));
+    assert_eq!(
+        allowed(&searched(), dir.path(), &elsewhere()),
+        Ok(Near::Other)
+    );
     // Which disk it is on isn't known: the warning too.
     let mut unknown = drive("Volume{B}", 2);
     unknown.disks.clear();
@@ -144,16 +167,30 @@ fn a_folder_that_changes_drives_gets_no_more_files() {
     impl Drives for Moves {
         fn of(&self, _: &Path) -> Option<Drive> {
             self.0.set(self.0.get() + 1);
-            Some(if self.0.get() == 1 { drive("Volume{B}", 2) } else { searched() })
+            Some(if self.0.get() == 1 {
+                drive("Volume{B}", 2)
+            } else {
+                searched()
+            })
         }
     }
     let (mut disk, scan) = search(&made());
     let dir = tempfile::tempdir().unwrap();
     let two = [file(&scan, "Boat.png"), file(&scan, "Empty.txt")];
     let drives = Moves(Cell::new(0));
-    let done = restore(&mut disk, &two, &searched(), dir.path(), &drives, &mut |_, _| true);
+    let done = restore(
+        &mut disk,
+        &two,
+        &searched(),
+        dir.path(),
+        &drives,
+        &mut |_, _| true,
+    );
     assert!(matches!(done[0], Done::Copied { .. }));
-    assert!(matches!(done[1], Done::Not(Reason::Refused(Refused::SameDrive))));
+    assert!(matches!(
+        done[1],
+        Done::Not(Reason::Refused(Refused::SameDrive))
+    ));
     assert_eq!(names(dir.path()), ["Boat.png"]);
 }
 
@@ -165,7 +202,14 @@ fn a_file_that_is_there_is_never_overwritten() {
     std::fs::create_dir(dir.path().join("Empty.txt")).unwrap();
     let boat = file(&scan, "Boat.png");
     let three = [boat, boat, file(&scan, "Empty.txt")];
-    let done = restore(&mut disk, &three, &searched(), dir.path(), &elsewhere(), &mut |_, _| true);
+    let done = restore(
+        &mut disk,
+        &three,
+        &searched(),
+        dir.path(),
+        &elsewhere(),
+        &mut |_, _| true,
+    );
     let to = |d: &Done| match d {
         Done::Copied { to, .. } => to.clone(),
         Done::Not(why) => panic!("{why:?}"),
@@ -215,7 +259,14 @@ fn what_fails_or_is_stopped_leaves_nothing() {
     assert_eq!(film.state, State::Fair);
     let dir = tempfile::tempdir().unwrap();
     let two = [film, file(&scan, "Boat.png")];
-    let done = restore(&mut disk, &two, &searched(), dir.path(), &elsewhere(), &mut |_, _| true);
+    let done = restore(
+        &mut disk,
+        &two,
+        &searched(),
+        dir.path(),
+        &elsewhere(),
+        &mut |_, _| true,
+    );
     assert!(matches!(done[0], Done::Not(Reason::Read(_))), "{done:?}");
     // One that can't be read doesn't stop the others.
     assert!(matches!(done[1], Done::Copied { .. }), "{done:?}");
@@ -225,8 +276,18 @@ fn what_fails_or_is_stopped_leaves_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let two = [file(&scan, "Film.mp4"), file(&scan, "Boat.png")];
     let mut watch = |done: u64, _: u64| done == 0;
-    let done = restore(&mut disk, &two, &searched(), dir.path(), &elsewhere(), &mut watch);
-    assert!(done.iter().all(|d| matches!(d, Done::Not(Reason::Stopped))), "{done:?}");
+    let done = restore(
+        &mut disk,
+        &two,
+        &searched(),
+        dir.path(),
+        &elsewhere(),
+        &mut watch,
+    );
+    assert!(
+        done.iter().all(|d| matches!(d, Done::Not(Reason::Stopped))),
+        "{done:?}"
+    );
     assert!(names(dir.path()).is_empty());
 }
 
@@ -236,7 +297,14 @@ fn a_folder_that_isnt_there_is_said() {
     let dir = tempfile::tempdir().unwrap();
     let none = dir.path().join("none");
     let boat = [file(&scan, "Boat.png")];
-    let done = restore(&mut disk, &boat, &searched(), &none, &elsewhere(), &mut |_, _| true);
+    let done = restore(
+        &mut disk,
+        &boat,
+        &searched(),
+        &none,
+        &elsewhere(),
+        &mut |_, _| true,
+    );
     assert!(matches!(done[0], Done::Not(Reason::Write(_))), "{done:?}");
     assert!(!none.exists());
 }

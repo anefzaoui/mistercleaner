@@ -162,7 +162,11 @@ impl Made {
         put(&mut disk, 3, b"NTFS    ");
         put(&mut disk, 11, &(SECTOR as u16).to_le_bytes());
         disk[13] = (CLUSTER / SECTOR) as u8;
-        put(&mut disk, 40, &((CLUSTERS * CLUSTER / SECTOR) as u64).to_le_bytes());
+        put(
+            &mut disk,
+            40,
+            &((CLUSTERS * CLUSTER / SECTOR) as u64).to_le_bytes(),
+        );
         put(&mut disk, 48, &4u64.to_le_bytes());
         // Records of 2^10 bytes.
         disk[64] = (-10i8) as u8;
@@ -206,7 +210,11 @@ impl Made {
                 r.here(0x20, &list, 0);
                 r.runs(0, a, size, flags);
                 let mut more = Record::new(2, !i.deleted, false);
-                put(&mut more.0, 32, &(1u64 << 48 | (24 + n as u64)).to_le_bytes());
+                put(
+                    &mut more.0,
+                    32,
+                    &(1u64 << 48 | (24 + n as u64)).to_le_bytes(),
+                );
                 more.runs(a.len() as u64, b, 0, flags);
                 spread.push(more);
             } else {
@@ -221,7 +229,12 @@ impl Made {
         let clusters = count.div_ceil(CLUSTER / 1024) as u64;
         assert!(4 + clusters <= FIRST, "too many files");
         let own = [
-            (0usize, "$MFT", (4..4 + clusters).collect(), clusters * CLUSTER as u64),
+            (
+                0usize,
+                "$MFT",
+                (4..4 + clusters).collect(),
+                clusters * CLUSTER as u64,
+            ),
             (5, ".", Vec::new(), 0),
             (6, "$Bitmap", vec![1], bits.len() as u64),
         ];
@@ -282,7 +295,11 @@ impl Made {
         put(&mut disk, 510, &[0x55, 0xAA]);
         for (n, e) in self.table(&[(0, 0)]).iter().enumerate() {
             put(&mut disk, RESERVED * SECTOR + 4 * n, &e.to_le_bytes());
-            put(&mut disk, (RESERVED + TABLE) * SECTOR + 4 * n, &e.to_le_bytes());
+            put(
+                &mut disk,
+                (RESERVED + TABLE) * SECTOR + 4 * n,
+                &e.to_le_bytes(),
+            );
         }
         self.contents(&mut disk, HEAP);
         for (n, folder) in self.items.iter().enumerate().filter(|(_, i)| i.folder) {
@@ -291,7 +308,13 @@ impl Made {
             if n != ROOT {
                 let up = self.items[folder.parent].clusters.first();
                 b.extend(short(b".          ", 0x10, own + 2, 0, folder.changed));
-                b.extend(short(b"..         ", 0x10, up.map_or(0, |c| c + 2), 0, folder.changed));
+                b.extend(short(
+                    b"..         ",
+                    0x10,
+                    up.map_or(0, |c| c + 2),
+                    0,
+                    folder.changed,
+                ));
             }
             for (n, i) in self.children(n) {
                 b.extend(fat_entries(n, i));
@@ -312,7 +335,13 @@ impl Made {
         put(&mut disk, 3, b"EXFAT   ");
         let sectors = (disk.len() / SECTOR) as u64;
         put(&mut disk, 72, &sectors.to_le_bytes());
-        for (at, v) in [(80, TABLE), (84, SIZE), (88, TABLE + SIZE), (92, CLUSTERS), (96, 3)] {
+        for (at, v) in [
+            (80, TABLE),
+            (84, SIZE),
+            (88, TABLE + SIZE),
+            (92, CLUSTERS),
+            (96, 3),
+        ] {
             put(&mut disk, at, &(v as u32).to_le_bytes());
         }
         // Sectors of 2^9 bytes, clusters of 2^3 sectors, one table.
@@ -445,7 +474,10 @@ impl Record {
 
     fn runs(&mut self, start: u64, clusters: &[u64], size: u64, flags: u16) {
         let mut b = Vec::new();
-        for v in [start, start + clusters.len() as u64 - u64::from(!clusters.is_empty())] {
+        for v in [
+            start,
+            start + clusters.len() as u64 - u64::from(!clusters.is_empty()),
+        ] {
             b.extend(v.to_le_bytes());
         }
         b.extend([64, 0, 0, 0, 0, 0, 0, 0]);
@@ -520,7 +552,10 @@ fn short(name: &[u8; 11], attributes: u8, cluster: u64, size: u32, changed: u64)
 
 fn fat_entries(n: usize, i: &Item) -> Vec<u8> {
     let (base, ext) = i.name.rsplit_once('.').unwrap_or((&i.name, ""));
-    let plain = |s: &str| s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
+    let plain = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    };
     let is_short = base.len() <= 8 && ext.len() <= 3 && plain(base) && plain(ext);
     let mut name = [b' '; 11];
     if is_short {
@@ -530,13 +565,20 @@ fn fat_entries(n: usize, i: &Item) -> Vec<u8> {
         let first = i.name.bytes().next().filter(u8::is_ascii_alphanumeric);
         name[0] = first.map_or(b'_', |b| b.to_ascii_uppercase());
         name[1..8].copy_from_slice(format!("{n:07}").as_bytes());
-        for (at, b) in ext.bytes().filter(u8::is_ascii_alphanumeric).take(3).enumerate() {
+        for (at, b) in ext
+            .bytes()
+            .filter(u8::is_ascii_alphanumeric)
+            .take(3)
+            .enumerate()
+        {
             name[8 + at] = b.to_ascii_uppercase();
         }
     }
     let mut all = Vec::new();
     if !is_short {
-        let check = name.iter().fold(0u8, |s, b| s.rotate_right(1).wrapping_add(*b));
+        let check = name
+            .iter()
+            .fold(0u8, |s, b| s.rotate_right(1).wrapping_add(*b));
         let mut units = utf16(&i.name);
         let parts = units.len().div_ceil(26);
         if units.len() % 26 != 0 {
@@ -555,7 +597,13 @@ fn fat_entries(n: usize, i: &Item) -> Vec<u8> {
     }
     let cluster = i.clusters.first().map_or(0, |c| c + 2);
     let attributes = if i.folder { 0x10 } else { 0x20 };
-    all.push(short(&name, attributes, cluster, i.content.len() as u32, i.changed));
+    all.push(short(
+        &name,
+        attributes,
+        cluster,
+        i.content.len() as u32,
+        i.changed,
+    ));
     if i.deleted {
         for e in &mut all {
             e[0] = 0xE5;
@@ -578,9 +626,20 @@ fn exfat_set(i: &Item) -> Vec<u8> {
     // Both in universal time.
     (e[22], e[23]) = (0x80, 0x80);
     let d = &mut all[1];
-    (d[0], d[1], d[3]) = (0xC0, if one_stretch(i) { 3 } else { 1 }, (name.len() / 2) as u8);
+    (d[0], d[1], d[3]) = (
+        0xC0,
+        if one_stretch(i) { 3 } else { 1 },
+        (name.len() / 2) as u8,
+    );
     put(d, 8, &size.to_le_bytes());
-    put(d, 20, &i.clusters.first().map_or(0, |c| *c as u32 + 2).to_le_bytes());
+    put(
+        d,
+        20,
+        &i.clusters
+            .first()
+            .map_or(0, |c| *c as u32 + 2)
+            .to_le_bytes(),
+    );
     put(d, 24, &size.to_le_bytes());
     for (e, part) in all[2..].iter_mut().zip(name.chunks(30)) {
         e[0] = 0xC1;
@@ -588,7 +647,9 @@ fn exfat_set(i: &Item) -> Vec<u8> {
     }
     let mut b = all.concat();
     let sum = b.iter().enumerate().filter(|(n, _)| !(2..4).contains(n));
-    let sum = sum.fold(0u16, |s, (_, b)| s.rotate_right(1).wrapping_add(u16::from(*b)));
+    let sum = sum.fold(0u16, |s, (_, b)| {
+        s.rotate_right(1).wrapping_add(u16::from(*b))
+    });
     put(&mut b, 2, &sum.to_le_bytes());
     if i.deleted {
         for e in b.chunks_mut(32) {

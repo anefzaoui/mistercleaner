@@ -192,9 +192,7 @@ impl Why {
                 "Windows had packed it, and Mister Cleaner can't unpack that yet.".into()
             }
             Why::Damaged => "What the drive still says about it is damaged.".into(),
-            Why::OtherContent => {
-                "What is at its place doesn't look like this kind of file.".into()
-            }
+            Why::OtherContent => "What is at its place doesn't look like this kind of file.".into(),
             Why::Unreadable => "Its place on the drive couldn't be read.".into(),
             Why::SamePlace => {
                 "Another deleted file was at the same place. Unless it is the same one under \
@@ -269,33 +267,143 @@ mod tests {
         let g = GOOD;
         for (f, wanted) in [
             (g, (Excellent, Why::Proven)),
-            (Facts { in_bin: true, used: 3, ..g }, (Excellent, Why::InBin)),
-            (Facts { in_bin: true, packed: true, ..g }, (Poor, Why::Packed)),
-            (Facts { size: 0, placed: false, ..g }, (Excellent, Why::Empty)),
+            (
+                Facts {
+                    in_bin: true,
+                    used: 3,
+                    ..g
+                },
+                (Excellent, Why::InBin),
+            ),
+            (
+                Facts {
+                    in_bin: true,
+                    packed: true,
+                    ..g
+                },
+                (Poor, Why::Packed),
+            ),
+            (
+                Facts {
+                    size: 0,
+                    placed: false,
+                    ..g
+                },
+                (Excellent, Why::Empty),
+            ),
             // What a damaged record says of a size is no size.
-            (Facts { size: 0, placed: false, damaged: true, ..g }, (Lost, Why::NoPlace)),
+            (
+                Facts {
+                    size: 0,
+                    placed: false,
+                    damaged: true,
+                    ..g
+                },
+                (Lost, Why::NoPlace),
+            ),
             (Facts { placed: false, ..g }, (Lost, Why::NoPlace)),
             (Facts { used: 3, ..g }, (Lost, Why::AllUsed)),
-            (Facts { content: Content::Zeros, ..g }, (Lost, Why::Zeros)),
+            (
+                Facts {
+                    content: Content::Zeros,
+                    ..g
+                },
+                (Lost, Why::Zeros),
+            ),
             (Facts { used: 1, ..g }, (Poor, Why::SomeUsed(1, 3))),
             (Facts { packed: true, ..g }, (Poor, Why::Packed)),
             (Facts { damaged: true, ..g }, (Poor, Why::Damaged)),
-            (Facts { content: Content::Other, ..g }, (Poor, Why::OtherContent)),
-            (Facts { content: Content::Unreadable, ..g }, (Poor, Why::Unreadable)),
-            (Facts { content: Content::Broken, ..g }, (Poor, Why::Broken)),
-            (Facts { content: Content::PartZeros, ..g }, (Poor, Why::PartZeros)),
+            (
+                Facts {
+                    content: Content::Other,
+                    ..g
+                },
+                (Poor, Why::OtherContent),
+            ),
+            (
+                Facts {
+                    content: Content::Unreadable,
+                    ..g
+                },
+                (Poor, Why::Unreadable),
+            ),
+            (
+                Facts {
+                    content: Content::Broken,
+                    ..g
+                },
+                (Poor, Why::Broken),
+            ),
+            (
+                Facts {
+                    content: Content::PartZeros,
+                    ..g
+                },
+                (Poor, Why::PartZeros),
+            ),
             (Facts { shared: true, ..g }, (Poor, Why::SamePlace)),
             // A guessed place is borne out by its content, or says nothing: not even "lost".
             (Facts { guess: true, ..g }, (Excellent, Why::Proven)),
-            (Facts { guess: true, content: Content::Start, ..g }, (Poor, Why::Guess)),
-            (Facts { guess: true, used: 3, content: Content::NotCompared, ..g }, (Poor, Why::Guess)),
-            (Facts { guess: true, content: Content::Zeros, ..g }, (Poor, Why::Guess)),
-            (Facts { sure: false, content: Content::Start, ..g }, (Poor, Why::Assumed)),
+            (
+                Facts {
+                    guess: true,
+                    content: Content::Start,
+                    ..g
+                },
+                (Poor, Why::Guess),
+            ),
+            (
+                Facts {
+                    guess: true,
+                    used: 3,
+                    content: Content::NotCompared,
+                    ..g
+                },
+                (Poor, Why::Guess),
+            ),
+            (
+                Facts {
+                    guess: true,
+                    content: Content::Zeros,
+                    ..g
+                },
+                (Poor, Why::Guess),
+            ),
+            (
+                Facts {
+                    sure: false,
+                    content: Content::Start,
+                    ..g
+                },
+                (Poor, Why::Assumed),
+            ),
             // One cluster has no order to forget.
-            (Facts { sure: false, clusters: 1, content: Content::Start, ..g }, (Fair, Why::Unproven)),
-            (Facts { sure: false, content: Content::Fits, ..g }, (Fair, Why::Unproven)),
+            (
+                Facts {
+                    sure: false,
+                    clusters: 1,
+                    content: Content::Start,
+                    ..g
+                },
+                (Fair, Why::Unproven),
+            ),
+            (
+                Facts {
+                    sure: false,
+                    content: Content::Fits,
+                    ..g
+                },
+                (Fair, Why::Unproven),
+            ),
             (Facts { sure: false, ..g }, (Excellent, Why::Proven)),
-            (Facts { in_record: true, clusters: 0, ..g }, (Excellent, Why::InRecord)),
+            (
+                Facts {
+                    in_record: true,
+                    clusters: 0,
+                    ..g
+                },
+                (Excellent, Why::InRecord),
+            ),
         ] {
             assert_eq!(rate(&f), wanted, "{f:?}");
         }
@@ -326,7 +434,11 @@ mod tests {
                 shared: bit(2),
                 sure: !bit(3),
                 used: u64::from(bit(4)),
-                content: if bit(5) { Content::Other } else { Content::Proven },
+                content: if bit(5) {
+                    Content::Other
+                } else {
+                    Content::Proven
+                },
                 ..GOOD
             };
             let state = rate(&f).0;
@@ -337,7 +449,10 @@ mod tests {
                 Facts { sure: false, ..f },
                 Facts { used: 3, ..f },
                 Facts { placed: false, ..f },
-                Facts { content: Content::Zeros, ..f },
+                Facts {
+                    content: Content::Zeros,
+                    ..f
+                },
             ] {
                 assert!(rate(&worse).0 >= state, "{f:?} -> {worse:?}");
             }
@@ -347,7 +462,11 @@ mod tests {
     #[test]
     fn a_share_is_never_none_nor_all() {
         assert!(Why::SomeUsed(1, 100_000).text().starts_with("About 1 %"));
-        assert!(Why::SomeUsed(99_999, 100_000).text().starts_with("About 99 %"));
+        assert!(
+            Why::SomeUsed(99_999, 100_000)
+                .text()
+                .starts_with("About 99 %")
+        );
         assert!(Why::SomeUsed(1, 2).text().starts_with("About 50 %"));
     }
 }

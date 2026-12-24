@@ -108,7 +108,9 @@ impl<R: Read + Seek> Disk<R> {
     /// Reads only what is around `buf`: a block with one bad sector still gives the others.
     fn around(&mut self, at: u64, buf: &mut [u8]) -> io::Result<()> {
         let from = at / SMALL * SMALL;
-        let to = (at + buf.len() as u64).next_multiple_of(SMALL).min(self.len);
+        let to = (at + buf.len() as u64)
+            .next_multiple_of(SMALL)
+            .min(self.len);
         let mut bytes = vec![0; (to - from) as usize];
         self.source.seek(SeekFrom::Start(from))?;
         self.source.read_exact(&mut bytes)?;
@@ -299,7 +301,11 @@ mod tests {
         let bytes = numbers(10_000);
         let mut disk = Disk::new(Cursor::new(bytes.clone())).unwrap();
         let piece = |at, len| Piece { at, len };
-        let pieces = [piece(Some(5000), 100), piece(None, 50), piece(Some(10), 100)];
+        let pieces = [
+            piece(Some(5000), 100),
+            piece(None, 50),
+            piece(Some(10), 100),
+        ];
         let mut s = Stream::new(&pieces, 200);
         let mut whole = vec![9; 260];
         s.read(&mut disk, 0, &mut whole).unwrap();
@@ -312,6 +318,10 @@ mod tests {
         s.read(&mut disk, 90, &mut back).unwrap();
         assert_eq!(back, whole[90..110]);
         // Pieces that end before the file does.
-        assert!(Stream::new(&pieces, 1000).read(&mut disk, 240, &mut [0; 20]).is_err());
+        assert!(
+            Stream::new(&pieces, 1000)
+                .read(&mut disk, 240, &mut [0; 20])
+                .is_err()
+        );
     }
 }

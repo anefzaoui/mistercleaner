@@ -152,7 +152,11 @@ pub fn finish<R: Read + Seek>(
             return !f.live;
         };
         let known = bin.contains_key(&(f.parent.no, rest.to_owned()));
-        if record { !known && !f.live } else { known || !f.live }
+        if record {
+            !known && !f.live
+        } else {
+            known || !f.live
+        }
     });
 
     let mut facts: Vec<Facts> = files.iter().map(|f| facts(disk, space, f)).collect();
@@ -210,7 +214,10 @@ fn bin_records<R: Read + Seek>(
             break;
         }
         let mut b = vec![0; f.size as usize];
-        let Some(o) = read_all(disk, f, &mut b).then(|| recycle::read(&b)).flatten() else {
+        let Some(o) = read_all(disk, f, &mut b)
+            .then(|| recycle::read(&b))
+            .flatten()
+        else {
             continue;
         };
         let key = (f.parent.no, rest.to_owned());

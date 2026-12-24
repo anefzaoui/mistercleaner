@@ -59,7 +59,10 @@ fn look<R: Read + Seek>(disk: &mut Disk<R>, space: &mut Space, scan: &mut Scan, 
         }
         let Some(at) = space.at(c) else { return };
         let mut start = [0; kinds::START];
-        let kind = disk.read(at, &mut start).ok().and_then(|()| Kind::at_start(&start));
+        let kind = disk
+            .read(at, &mut start)
+            .ok()
+            .and_then(|()| Kind::at_start(&start));
         let Some(kind) = kind.filter(|_| !listed.contains(&at)) else {
             c += 1;
             continue;
@@ -95,7 +98,9 @@ fn look<R: Read + Seek>(disk: &mut Disk<R>, space: &mut Space, scan: &mut Scan, 
         view.left = LEAST;
         let ending = kinds::ending(kind, &mut view);
         let count = space.clusters(size);
-        let Some(piece) = space.piece(c, count) else { return };
+        let Some(piece) = space.piece(c, count) else {
+            return;
+        };
         let content = match kinds::followed(kind) {
             Proof::Checksums => Content::Proven,
             Proof::Fits => Content::Fits,

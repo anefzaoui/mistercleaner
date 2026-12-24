@@ -4,8 +4,8 @@ use std::io::Cursor;
 
 use mcl_recover::made_up::{CHANGED, CLUSTER, FIRST, Made, ROOT, files};
 use mcl_recover::{
-    Content, Disk, Error, Found, Fs, Origin, Packed, Place, Scan, State, Step, When, Why,
-    deep, quick,
+    Content, Disk, Error, Found, Fs, Origin, Packed, Place, Scan, State, Step, When, Why, deep,
+    quick,
 };
 
 type Image = Disk<Cursor<Vec<u8>>>;
@@ -34,7 +34,9 @@ fn search(m: &Made, fs: Fs) -> (Image, Scan) {
 fn file<'a>(scan: &'a Scan, name: &str) -> &'a Found {
     let mut named = scan.files.iter().filter(|f| f.name == name);
     let all = || scan.files.iter().map(|f| &f.name).collect::<Vec<_>>();
-    let found = named.next().unwrap_or_else(|| panic!("no {name}: {:?}", all()));
+    let found = named
+        .next()
+        .unwrap_or_else(|| panic!("no {name}: {:?}", all()));
     assert!(named.next().is_none(), "{name} twice");
     found
 }
@@ -56,18 +58,36 @@ fn deleted_files_come_back_with_name_folder_size_and_date() {
     let cases = [
         (ROOT, "Boat.png", files::png(60, 60), "\\"),
         (photos, "Größe 船.jpg", files::jpeg(12_000), "\\Photos"),
-        (old, long, files::png(50, 40), "\\Photos\\Old harbour pictures"),
-        (old, "Notes.txt", b"A boat, a lamp.".to_vec(), "\\Photos\\Old harbour pictures"),
+        (
+            old,
+            long,
+            files::png(50, 40),
+            "\\Photos\\Old harbour pictures",
+        ),
+        (
+            old,
+            "Notes.txt",
+            b"A boat, a lamp.".to_vec(),
+            "\\Photos\\Old harbour pictures",
+        ),
     ];
     for (folder, name, content, _) in &cases {
         m.file(*folder, name, content.clone(), true);
     }
     for fs in ALL {
         let (mut disk, scan) = search(&m, fs);
-        assert_eq!(scan.files.len(), cases.len(), "{fs:?}: only the deleted ones");
+        assert_eq!(
+            scan.files.len(),
+            cases.len(),
+            "{fs:?}: only the deleted ones"
+        );
         for (_, name, wanted, folder) in &cases {
             let f = file(&scan, name);
-            assert_eq!((&*f.folder, f.folder_known), (*folder, true), "{fs:?} {name}");
+            assert_eq!(
+                (&*f.folder, f.folder_known),
+                (*folder, true),
+                "{fs:?} {name}"
+            );
             assert_eq!(f.size, wanted.len() as u64, "{fs:?} {name}");
             // Only a PNG proves itself, by its checksums.
             let proven = if name.ends_with(".png") {
@@ -81,7 +101,10 @@ fn deleted_files_come_back_with_name_folder_size_and_date() {
             // FAT32 counts in steps of two seconds, by the clock on the wall.
             let when = f.changed.unwrap();
             let secs = When::filetime(CHANGED).unwrap().secs;
-            assert!(secs - when.secs < 2 && when.utc == (fs != Fs::Fat32), "{fs:?}");
+            assert!(
+                secs - when.secs < 2 && when.utc == (fs != Fs::Fat32),
+                "{fs:?}"
+            );
         }
         assert_eq!(file(&scan, "Notes.txt").content, Content::NoKnownKind);
     }
@@ -170,10 +193,20 @@ fn excellent_means_proven() {
         for (name, then) in &were {
             let f = file(&scan, name);
             let excellent = f.state == State::Excellent;
-            assert_eq!(excellent, name.ends_with(".png"), "{fs:?} {name}: {:?}", f.why);
+            assert_eq!(
+                excellent,
+                name.ends_with(".png"),
+                "{fs:?} {name}: {:?}",
+                f.why
+            );
             assert_eq!(&content(&mut disk, f), then, "{fs:?} {name}");
             let over = file(&scan, &format!("over {name}"));
-            assert_ne!(over.state, State::Excellent, "{fs:?} {name}: {:?}", over.why);
+            assert_ne!(
+                over.state,
+                State::Excellent,
+                "{fs:?} {name}: {:?}",
+                over.why
+            );
         }
     }
 }
@@ -240,8 +273,16 @@ fn a_folder_from_the_bin_gives_its_files_their_old_path() {
     for fs in ALL {
         let (_, scan) = search(&m, fs);
         let f = file(&scan, "Map.png");
-        assert_eq!((&*f.folder, f.folder_known), ("\\Work\\Trip", true), "{fs:?}");
-        assert_eq!(scan.files.len(), 1, "{fs:?}: the bin's own record isn't listed");
+        assert_eq!(
+            (&*f.folder, f.folder_known),
+            ("\\Work\\Trip", true),
+            "{fs:?}"
+        );
+        assert_eq!(
+            scan.files.len(),
+            1,
+            "{fs:?}: the bin's own record isn't listed"
+        );
     }
 }
 
@@ -328,7 +369,11 @@ fn files_at_the_same_place_are_both_poor() {
         assert_eq!(file(&scan, "Alone.png").state, State::Excellent, "{fs:?}");
         for name in ["New.jpg", "Old.jpg", "Before.png", "After.png"] {
             let f = file(&scan, name);
-            assert_eq!((f.state, f.why), (State::Poor, Why::SamePlace), "{fs:?} {name}");
+            assert_eq!(
+                (f.state, f.why),
+                (State::Poor, Why::SamePlace),
+                "{fs:?} {name}"
+            );
         }
     }
 }
@@ -384,7 +429,12 @@ fn the_deep_scan_finds_files_by_their_content() {
             assert_eq!(f.origin, Origin::Content);
             assert_eq!(f.name.split_once('.').unwrap().1, &name[2..]);
             let excellent = f.state == State::Excellent;
-            assert_eq!(excellent, name.ends_with(".png"), "{fs:?} {name}: {:?}", f.why);
+            assert_eq!(
+                excellent,
+                name.ends_with(".png"),
+                "{fs:?} {name}: {:?}",
+                f.why
+            );
             assert_eq!(&content(&mut disk, f), wanted, "{fs:?} {name}");
         }
     }
@@ -447,10 +497,16 @@ fn circles_and_giants_end() {
     // The photo's size, the last entry of the root, becomes 4 GB.
     let root = &mut fat[heap..heap + CLUSTER];
     let first = m.items[photo].clusters[0] as u16 + 2;
-    let entry = root.chunks_mut(32).find(|e| e[26..28] == first.to_le_bytes()).unwrap();
+    let entry = root
+        .chunks_mut(32)
+        .find(|e| e[26..28] == first.to_le_bytes())
+        .unwrap();
     entry[28..32].fill(0xFF);
     let mut disk = Disk::new(Cursor::new(fat)).unwrap();
     let scan = quick(&mut disk, &mut |_, _, _| true).unwrap();
     let f = file(&scan, "Photo.jpg");
-    assert_eq!((f.size, f.state, f.why), (u64::from(u32::MAX), State::Poor, Why::Damaged));
+    assert_eq!(
+        (f.size, f.state, f.why),
+        (u64::from(u32::MAX), State::Poor, Why::Damaged)
+    );
 }

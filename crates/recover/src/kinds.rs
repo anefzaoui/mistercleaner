@@ -402,7 +402,11 @@ impl Crc {
             while i < 256 {
                 let (mut c, mut k) = (i as u32, 0);
                 while k < 8 {
-                    c = if c & 1 == 1 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+                    c = if c & 1 == 1 {
+                        0xEDB8_8320 ^ (c >> 1)
+                    } else {
+                        c >> 1
+                    };
                     k += 1;
                 }
                 t[i] = c;
@@ -568,8 +572,14 @@ fn zip_ending(b: &mut dyn Bytes, record: u64) -> &'static str {
             for (mark, ending) in [
                 (&b"application/epub+zip"[..], "epub"),
                 (&b"application/vnd.oasis.opendocument.text"[..], "odt"),
-                (&b"application/vnd.oasis.opendocument.spreadsheet"[..], "ods"),
-                (&b"application/vnd.oasis.opendocument.presentation"[..], "odp"),
+                (
+                    &b"application/vnd.oasis.opendocument.spreadsheet"[..],
+                    "ods",
+                ),
+                (
+                    &b"application/vnd.oasis.opendocument.presentation"[..],
+                    "odp",
+                ),
             ] {
                 if kind.starts_with(mark) {
                     return Some(ending);
@@ -587,7 +597,11 @@ fn zip_ending(b: &mut dyn Bytes, record: u64) -> &'static str {
             if !b.read(at + 46, &mut name) {
                 return None;
             }
-            for (start, ending) in [(&b"word/"[..], "docx"), (&b"xl/"[..], "xlsx"), (&b"ppt/"[..], "pptx")] {
+            for (start, ending) in [
+                (&b"word/"[..], "docx"),
+                (&b"xl/"[..], "xlsx"),
+                (&b"ppt/"[..], "pptx"),
+            ] {
                 if name.starts_with(start) {
                     return Some(ending);
                 }
@@ -677,7 +691,9 @@ mod tests {
     impl Bytes for Flat<'_> {
         fn read(&mut self, at: u64, buf: &mut [u8]) -> bool {
             let from = usize::try_from(at).unwrap_or(usize::MAX);
-            let part = from.checked_add(buf.len()).and_then(|e| self.0.get(from..e));
+            let part = from
+                .checked_add(buf.len())
+                .and_then(|e| self.0.get(from..e));
             part.map(|p| buf.copy_from_slice(p)).is_some()
         }
         fn len(&self) -> u64 {
@@ -690,7 +706,11 @@ mod tests {
         for (name, file) in files::all() {
             let ext = extension(name);
             let kind = Kind::at_start(&file).unwrap_or_else(|| panic!("{name}: no kind"));
-            assert_eq!(fits(&ext, &file[..file.len().min(START)]), Some(true), "{name}");
+            assert_eq!(
+                fits(&ext, &file[..file.len().min(START)]),
+                Some(true),
+                "{name}"
+            );
             let n = file.len() as u64;
             assert_eq!(end(kind, &mut Flat(&file)), Some(n), "{name}");
             assert!(whole(kind, &mut Flat(&file)), "{name}");
@@ -729,7 +749,11 @@ mod tests {
         for (name, mut file) in files::all() {
             let kind = Kind::at_start(&file).unwrap();
             assert_eq!(proof(kind, &mut Flat(&file)), followed(kind), "{name}");
-            assert_eq!(followed(kind) == Proof::Checksums, name == "a.png", "{name}");
+            assert_eq!(
+                followed(kind) == Proof::Checksums,
+                name == "a.png",
+                "{name}"
+            );
             let n = file.len();
             file[n / 3..n / 2].fill(b'x');
             assert_ne!(proof(kind, &mut Flat(&file)), Proof::Checksums, "{name}");
