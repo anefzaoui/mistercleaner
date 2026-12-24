@@ -10,6 +10,7 @@
 //!   the file system has), and the own folders are made real the same way first;
 //! - it stops at the [`Limits`] (entries looked at, targets listed, depth, time) and says so.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
@@ -152,6 +153,9 @@ pub struct Skipped {
 pub struct ItemReport {
     pub item: String,
     pub targets: Vec<Target>,
+    /// The folders its rules name, as they are on this computer, that a file or folder was listed
+    /// in: each of those is in one of these, or is one.
+    pub roots: Vec<PathBuf>,
     /// Files' bytes (each file counted once, for the first item that lists it).
     pub bytes: u64,
     pub files: u64,
@@ -188,6 +192,9 @@ pub struct Plan {
     pub targets: Vec<Target>,
     /// Listed by Analyze, and no longer sure not to be Mister Cleaner's own.
     pub left_out: Vec<Target>,
+    /// Listed by Analyze, and not at that place any more: a file or folder that is gone, or to which a
+    /// link leads now, or where that can't be told.
+    pub gone: Vec<Target>,
     /// Mister Cleaner's own folders, and what other copies met keep ([`crate::Copies`]): the change
     /// engine protects these too.
     pub own: Vec<PathBuf>,
@@ -214,22 +221,27 @@ impl Analysis {
         let mut own = self.own.settle(&mut disk)?;
         own.met(&self.copies);
         let mut seen = HashSet::new();
-        let (mut targets, left_out): (Vec<Target>, Vec<Target>) = self
+        let (there, gone): (Vec<Target>, Vec<Target>) = self
             .items
             .iter()
             .flat_map(|i| i.targets.iter())
             .filter(|t| seen.insert(identity(t)))
             .cloned()
             .partition(|t| match t {
-                Target::File { path, .. } => {
+                Target::File { path, .. } | Target::Folder { path } => {
                     is_still_real(path, &mut disk)
-                        && !own.holds(path, false)
+                }
+                Target::RegistryValue { .. } | Target::RegistryKey { .. } => true,
+            });
+        let (mut targets, left_out): (Vec<Target>, Vec<Target>) =
+            there.into_iter().partition(|t| match t {
+                Target::File { path, .. } => {
+                    !own.holds(path, false)
                         && !own.is_in_a_copy(path, &mut disk)
                         && !own.is_other_name(path, &mut disk)
                 }
                 Target::Folder { path } => {
-                    is_still_real(path, &mut disk)
-                        && !own.holds(path, true)
+                    !own.holds(path, true)
                         && !own.is_in_a_copy(path, &mut disk)
                         && !own.has_a_copy(path, &mut disk)
                 }
@@ -255,10 +267,52 @@ impl Analysis {
         Ok(Plan {
             targets,
             left_out,
+            gone,
             own: protect,
             cut_short: self.stopped,
         })
     }
+
+    /// Mister Cleaner's own files as they are now, to ask about a file that isn't listed: one that
+    /// would go because a listed one does. Refused as [`Analysis::plan`] is.
+    pub fn own_files(&self) -> Result<OwnFiles, NotProtected> {
+        let mut disk = Disk::default();
+        let mut own = self.own.settle(&mut disk)?;
+        own.met(&self.copies);
+        Ok(OwnFiles(RefCell::new((own, disk))))
+    }
+}
+
+/// See [`Analysis::own_files`].
+pub struct OwnFiles(RefCell<(Settled, Disk)>);
+
+impl OwnFiles {
+    /// Whether the file at `path` (a real path) is Mister Cleaner's own or another copy's, or may be.
+    pub fn may_hold(&self, path: &Path) -> bool {
+        let (own, disk) = &mut *self.0.borrow_mut();
+        own.holds(path, false) || own.is_in_a_copy(path, disk) || own.is_other_name(path, disk)
+    }
+}
+
+impl Item {
+    /// Whether the item leaves the file at `path` alone because it was made or changed too short a
+    /// time before `now` ([`Item::min_age`]); one whose dates can't be read counts as recent.
+    pub fn is_too_recent(&self, path: &Path, now: SystemTime) -> bool {
+        self.settled(now)
+            .is_some_and(|settled| touched_after(path, settled))
+    }
+
+    /// The age limit as a moment: what was made or changed after it is too recent.
+    pub fn settled(&self, now: SystemTime) -> Option<SystemTime> {
+        let age = self.min_age?;
+        Some(now.checked_sub(age).unwrap_or(SystemTime::UNIX_EPOCH))
+    }
+}
+
+/// Whether the file or folder at `path` was made or changed after `settled`; one whose dates can't be
+/// read counts as that.
+pub fn touched_after(path: &Path, settled: SystemTime) -> bool {
+    Disk::default().touched(path).is_none_or(|at| at > settled)
 }
 
 /// Whether a registry value (its name, or the text it holds) names a place in Mister Cleaner's
@@ -291,7 +345,8 @@ fn identity(t: &Target) -> String {
     }
 }
 
-pub(crate) fn fold_path(p: &Path) -> String {
+/// A real path as it is compared: without a difference between large and small letters.
+pub fn fold_path(p: &Path) -> String {
     p.to_string_lossy().replace('/', "\\").to_lowercase()
 }
 
@@ -363,6 +418,8 @@ pub fn analyze(
                 }
             }
         }
+        report.roots.sort_unstable();
+        report.roots.dedup();
         report.cut_short = walk.stopped.is_some();
         out.items.push(report);
     }
@@ -934,9 +991,13 @@ impl Walk<'_> {
                 if self.over() {
                     return;
                 }
+                let listed = report.targets.len();
                 let keeps = self.in_folder(&folder, 0, rule, &names, &compiled, excludes, report);
                 if rule.folders == FolderPolicy::SubfoldersAndSelf && !keeps {
                     self.folder_target(&folder, rule, &compiled, excludes, report);
+                }
+                if report.targets.len() > listed {
+                    report.roots.push(folder);
                 }
             }
         }

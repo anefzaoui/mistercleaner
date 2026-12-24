@@ -11,6 +11,12 @@
 /// Custom Clean's Run Cleaner.
 pub const CLEAN: bool = false;
 
+/// Not an act, but how far [`CLEAN`] may go: whether files that belong together (a browser's database
+/// with its `-wal`, `-shm` and `-journal`, a LevelDB folder) are proven to go whole and to come back
+/// whole: when one of them is in use, after a crash, and at an undo. While it is `false` every plan
+/// leaves such a set whole (`cleaning/plan.rs`). Set it in the change that has the proof.
+pub const SETS_PROVEN: bool = false;
+
 /// Registry's "Fix selected Issues...".
 pub const FIX_REGISTRY: bool = false;
 
