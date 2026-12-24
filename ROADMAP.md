@@ -212,7 +212,7 @@ Phase E, the classic cleaner's features done properly:
 - 📋 Disk Analyzer ([#26](https://github.com/anefzaoui/mistercleaner/issues/26))
 - 🔄 Duplicate Finder ([#27](https://github.com/anefzaoui/mistercleaner/issues/27))
   - ✅ The search by name, size, date and content, with what to leave out, folders to search and to skip, progress and Cancel; the groups in a list, saved to a text file (it only reads)
-  - 📋 Deleting the ticked files through the change engine, with Undo: written, and off until the engine is in use in the app
+  - 📋 Deleting the ticked files through the change engine, with Undo: written, and off until the engine is in use in the app and lets a person who is no administrator delete from Documents, Downloads and the like
   - 📋 A window to pick folders in; the choices kept for the next start
 - 📋 Drive Wiper ([#28](https://github.com/anefzaoui/mistercleaner/issues/28))
 - 📋 Health Check, with repairs for disabled protections ([#29](https://github.com/anefzaoui/mistercleaner/issues/29))

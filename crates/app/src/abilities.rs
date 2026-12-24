@@ -25,7 +25,8 @@ pub const REMOVE_APPS: bool = false;
 const _: () = assert!(!REMOVE_APPS, "nothing in the app starts it yet");
 
 /// Tools > Duplicate Finder's "Delete Selected...": files go through the change engine, which can put
-/// them back (#27).
+/// them back (#27). Before it is switched on: the engine for a person who is no administrator refuses
+/// Documents, Downloads and the like, where most duplicates are.
 pub const DELETE_DUPLICATES: bool = false;
 
 /// Deleting something for good, with no way back: Tools > Drive Wiper's "Wipe".
