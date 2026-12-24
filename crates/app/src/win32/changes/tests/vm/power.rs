@@ -611,8 +611,8 @@ fn undo_what_stands(
     for (batch, seq, change) in open.iter().rev() {
         let (batch, seq) = (*batch, *seq);
         let r = match engine.undo_change(batch, seq, UndoOptions::default()) {
-            // Cut in the middle of putting it back: the engine can't tell that from another
-            // program's change, and asks before it writes over it. Nothing is lost as long as what
+            // Cut in the middle of putting it back, among a key's values: the engine can't tell that
+            // from another program's change, and asks before it writes over it. Nothing is lost as long as what
             // was there before is still held whole; then it is told to. Only for a change that the
             // cut hit: behind a "done" it would be a fault.
             Err(UndoError::Drifted(why)) if hit(batch, seq) && whole_in(change, holding, keys) => {

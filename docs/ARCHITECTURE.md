@@ -421,7 +421,7 @@ aside, untouched, so that a new one can start.
 nothing is left to do for, so it grows with what can still be undone, not with history.
 
 **After a crash**, opening replays the journal and looks at the system for each change with an
-intent and no outcome: as after → applied; as before → not applied; a key partly removed → partial
+intent and no outcome: as after → applied; as before → not applied; a key partly removed, or put back but for some of its subkeys → partial
 (its undo makes only the subkeys that are missing, each first one where nothing is, and looks at the whole
 key after it); anything else → unknown (undo needs `force`). A key is only partly
 removed when all that is left of it is in its saved copy, unchanged; one that its program wrote into, or

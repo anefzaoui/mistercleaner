@@ -369,9 +369,9 @@ impl Counts {
             Some(HALF_BACK) => (
                 Counts {
                     undone: keys - half - 1,
-                    unknown: 1,
+                    // What is back is as in its copy: the undo makes the rest, and asks nothing.
+                    partial: 1,
                     not_undone: half,
-                    back_in_part: 1,
                     ..none
                 },
                 0,
@@ -478,7 +478,7 @@ fn a_cut_at_each_stop_is_counted_and_all_comes_back() {
         (
             "removal",
             HALF_BACK,
-            "19 Undone, 20 NotUndone, 1 Unknown, 1 put back in part",
+            "1 Partial, 0 NotApplied, 19 Undone, 20 NotUndone, 0 Unknown, 0 put back in part",
         ),
         ("removal", NOT_UNDONE, "40 Undone,"),
         (
