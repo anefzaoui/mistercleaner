@@ -79,13 +79,23 @@ pub trait Ask {
     fn continue_without_restore_point(&mut self, error: &SysError) -> bool;
 
     /// The first file of a set is about to move ([`Preview::together`]): the last moment to see that
-    /// its program runs. `set`: those of its changes that are still to be made, this one first. One
-    /// that was left already isn't among them, so fewer than the set has are a part of it.
+    /// its program runs. `set`: all of its changes that are to be made, this one first. When one of them
+    /// can't be made, as far as can be seen without opening it, nobody is asked and the set stays.
     ///
     /// What it gives is kept until the last file of the set has moved, or was left, and dropped before
     /// anything of the next set is asked: a lock file held open, for one. An error leaves every change
     /// of `set` as it is, with why, and the batch goes on. The journal has their intents by then; a
-    /// crash in here finds that none was made.
+    /// crash in here finds that none was made. After a panic in here, or as what it gave is dropped, the
+    /// engine does nothing more until it is opened again.
+    ///
+    /// What the caller has to keep to:
+    /// - Nothing limits how long it takes, and a stop isn't heard meanwhile: the set still moves after a
+    ///   yes. All of `set` is looked at once more then: when one of its files, values or other targets
+    ///   isn't as it was, that counts as a no for all of them, and so does a first one that is in use as it is
+    ///   to move. A later one that is in use, or is written to after the first one was made, stays alone:
+    ///   the set is left half made, and the report and the journal say which one stayed.
+    /// - It never holds open a file of the set itself: that one couldn't be moved.
+    /// - It never opens this engine's folder a second time: that is refused as in use.
     fn before_set(&mut self, set: &[u32]) -> Result<Box<dyn Any>, (Left, String)> {
         let _ = set;
         Ok(Box::new(()))
@@ -1928,6 +1938,8 @@ impl<S: System> Engine<S> {
         let mut halted: Option<(u32, Halt, String)> = None;
         let mut stopped = false;
         let mut dealt_with = 0;
+        // The set of the last change made, or that may be.
+        let mut begun = None;
         progress.count_from_0(items.len());
         for chunk in preview.chunks() {
             dealt_with += chunk.len();
@@ -2017,6 +2029,15 @@ impl<S: System> Engine<S> {
                     }
                 }
             }
+            // One of a set that can't be made keeps the others, while nothing of the set is.
+            let copies = self.leave_sets(
+                preview,
+                begun,
+                halted.as_ref().map(|(at, _, why)| (*at, why.as_str())),
+                &mut before,
+                &mut steps,
+                &mut report,
+            );
             // 2. Their intents reach the disk before any of them is made.
             if let Err(e) = self.append_intents(before, false) {
                 let EngineError::Full = e else {
@@ -2024,6 +2045,9 @@ impl<S: System> Engine<S> {
                     return Err(unwritten(e, report));
                 };
                 // None of the chunk is begun: the batch ends here, and what it made stays to undo.
+                for copy in &copies {
+                    let _ = fs::remove_file(copy);
+                }
                 for (seq, step, _) in &steps {
                     if let (Change::DeleteKey { .. }, Some(copy)) =
                         (&step.change, self.held((batch, *seq), step))
@@ -2035,6 +2059,9 @@ impl<S: System> Engine<S> {
                 halted = Some((at, Halt::Full, e.to_string()));
                 break;
             }
+            for copy in copies {
+                let _ = fs::remove_file(copy);
+            }
             // 3. Made in order; their outcomes reach the disk together.
             let mut after = Vec::new();
             // The saved copy of each key to remove.
@@ -2045,19 +2072,21 @@ impl<S: System> Engine<S> {
                 .collect();
             let mut failed: Option<(u32, Halt, String)> = None;
             let mut in_set = None;
-            let members: Vec<(u32, Option<u32>)> = steps
+            let members: Vec<(u32, Step, Option<OnDisk>)> = steps
                 .iter()
-                .map(|(seq, step, _)| (*seq, step.set))
+                .filter(|(_, step, _)| step.set.is_some())
+                .cloned()
                 .collect();
             // What the caller said of the set being moved, once it was asked.
-            let mut asked: Option<Result<Box<dyn Any>, (Left, String)>> = None;
+            let mut asked: Option<Result<Box<dyn Any>, SetStays>> = None;
             for (seq, step, seen) in steps {
                 let pos = (batch, seq);
                 let time = self.now();
                 // Between two changes, never inside a set.
                 stopped |= progress.is_stopping() && (step.set.is_none() || step.set != in_set);
                 if step.set != in_set {
-                    asked = None;
+                    let before = asked.take();
+                    self.outside(|| drop(before));
                 }
                 in_set = step.set;
                 if stopped {
@@ -2072,32 +2101,55 @@ impl<S: System> Engine<S> {
                 }
                 let _one = progress.one();
                 let left = |why: Left| step.change.goes_on().then_some(why);
-                // Right before it, with nothing remembered from the changes before it: a folder
-                // swapped for a junction, a target moved out of its root or a hard link made
-                // since (by another program, during this very chunk) leaves it untouched.
-                let checked = match self.check(&step.change, &guard, &mut IdCache::default()) {
-                    // The very file or folder the preview saw, not one that looks like it.
-                    Ok(checked) if !same_file(step.id, checked.target) => {
-                        tracing::warn!(batch, seq, "change target replaced since the preview");
-                        let reason = "replaced since the preview: left untouched".to_owned();
-                        let why = match checked.target {
-                            Some(_) => Left::Changed,
-                            None => Left::Gone,
-                        };
-                        after.push(self.skipped(pos, reason, left(why), &mut report));
-                        continue;
+                let mut looked = None;
+                if step.set.is_some() && asked.is_none() && !step.change.removes_app() {
+                    let of_set: Vec<_> = members
+                        .iter()
+                        .filter(|(n, one, _)| *n >= seq && one.set == step.set)
+                        .collect();
+                    // One that isn't as it was keeps all of the set, and nobody is asked.
+                    let mut answer = self.still_whole(batch, &of_set, &guard).and_then(|_| {
+                        let numbers: Vec<u32> = of_set.iter().map(|(n, ..)| *n).collect();
+                        let answer = self.outside(|| ask.before_set(&numbers));
+                        answer.map_err(|(why, reason)| (None, (Some(why), reason)))
+                    });
+                    // The caller may have taken its time: looked at once more, before anything of the
+                    // set is made.
+                    if answer.is_ok() {
+                        match self.still_whole(batch, &of_set, &guard) {
+                            Ok(now) => looked = Some(now),
+                            Err(stays) => {
+                                let held = std::mem::replace(&mut answer, Err(stays));
+                                self.outside(|| drop(held));
+                            }
+                        }
                     }
+                    asked = Some(answer);
+                }
+                if let Some(Err((of, stays))) = &asked {
+                    tracing::info!(batch, seq, ?of, why = ?stays.0, "its set is left as it is");
+                    let (why, reason) = match of {
+                        Some(of) if *of != seq => for_its_set(*of, stays, &step.change),
+                        _ => stays.clone(),
+                    };
+                    after.push(self.skipped(pos, reason, why, &mut report));
+                    continue;
+                }
+                let looked = match looked {
+                    Some(checked) => Ok(checked),
+                    None => self.last_look(pos, &step, &guard),
+                };
+                let checked = match looked {
                     Ok(checked) => checked,
-                    Err(r) => {
-                        tracing::warn!(batch, seq, "change refused when it was to be made");
-                        let reason = format!("{r}: left untouched");
-                        after.push(self.skipped(pos, reason, left((&r).into()), &mut report));
+                    Err((why, reason)) => {
+                        after.push(self.skipped(pos, reason, why, &mut report));
                         continue;
                     }
                 };
                 if step.change.removes_app() {
                     after.push(match self.remove_app(&step) {
                         AppEnd::Gone => {
+                            begun = step.set;
                             report.done.push(seq);
                             Record::Done { batch, seq, time }
                         }
@@ -2107,6 +2159,7 @@ impl<S: System> Engine<S> {
                         }
                         AppEnd::Unknown(why) => {
                             tracing::warn!(batch, seq, "app removal not known yet");
+                            begun = step.set;
                             report.unknown.push((seq, why.clone()));
                             let found = Found::Unknown(why);
                             Record::Recovered {
@@ -2119,27 +2172,8 @@ impl<S: System> Engine<S> {
                     });
                     continue;
                 }
-                // What another program wrote since the chunk's checks is in no undo.
-                if let Some((why, reason)) = self.moved_on(&step) {
-                    tracing::info!(batch, seq, ?why, "left as it is");
-                    after.push(self.skipped(pos, reason, Some(why), &mut report));
-                    continue;
-                }
-                // The very last look, with only the move after it.
-                if step.set.is_some() {
-                    let answer = asked.get_or_insert_with(|| {
-                        let of_set = members
-                            .iter()
-                            .filter(|(n, set)| *n >= seq && *set == step.set);
-                        ask.before_set(&of_set.map(|(n, _)| *n).collect::<Vec<u32>>())
-                    });
-                    if let Err((why, reason)) = answer {
-                        tracing::info!(batch, seq, ?why, "its set is left as it is");
-                        let (why, reason) = (*why, reason.clone());
-                        after.push(self.skipped(pos, reason, Some(why), &mut report));
-                        continue;
-                    }
-                }
+                // Why it stays, when nothing of it was made.
+                let mut stays: Option<Stays> = None;
                 match self.apply(
                     pos,
                     &step,
@@ -2160,10 +2194,11 @@ impl<S: System> Engine<S> {
                         }
                         after.push(Record::Done { batch, seq, time });
                         report.done.push(seq);
+                        begun = step.set;
                     }
                     Ok(Made::NotEmpty) => {
                         let reason = "not empty: left as it is".to_owned();
-                        after.push(self.skipped(pos, reason, left(Left::NotEmpty), &mut report));
+                        stays = Some((left(Left::NotEmpty), reason));
                     }
                     // Swapped between its check and the call (the system saw another file on the
                     // handle it opened): nothing was done. Of a key too: its removal answers so only
@@ -2176,7 +2211,7 @@ impl<S: System> Engine<S> {
                     {
                         tracing::warn!(batch, seq, "change target swapped as it was made");
                         let reason = format!("changed as it was to be made ({e}): left untouched");
-                        after.push(self.skipped(pos, reason, Some(Left::Changed), &mut report));
+                        stays = Some((Some(Left::Changed), reason));
                     }
                     // A file or folder to clean that didn't move: left, the next one may go.
                     Err(e)
@@ -2186,7 +2221,7 @@ impl<S: System> Engine<S> {
                     {
                         tracing::info!(batch, seq, error = %e.log_form(), "left as it is");
                         let reason = format!("{e}: left as it is");
-                        after.push(self.skipped(pos, reason, left(Left::of(&e)), &mut report));
+                        stays = Some((left(Left::of(&e)), reason));
                     }
                     Err(e) => {
                         if self.moved(pos, &step).is_some() {
@@ -2226,8 +2261,17 @@ impl<S: System> Engine<S> {
                         failed = Some((seq, Halt::of(&e), e.to_string()));
                     }
                 }
+                if let Some((why, reason)) = stays {
+                    // The first of its set: the others stay with it.
+                    if step.set.is_some() && step.set != begun {
+                        let all = Err((Some(seq), (why, reason.clone())));
+                        let held = asked.replace(all);
+                        self.outside(|| drop(held));
+                    }
+                    after.push(self.skipped(pos, reason, why, &mut report));
+                }
             }
-            drop(asked);
+            self.outside(|| drop(asked));
             // On the disk before "done" is: a power cut would bring back what was removed, or half of
             // a key, and take back a value. All after the last write, each hive once: one flush writes
             // the whole of it. What is in one that can't be written isn't called done: it stays open, as
@@ -2798,6 +2842,142 @@ impl<S: System> Engine<S> {
             | Change::Truncate { .. } => Ok(()),
         };
         made.map(|()| Made::Yes)
+    }
+
+    /// Code that isn't the engine's: when it panics, nothing more is done until the engine is opened
+    /// again, which looks at every change that has no outcome.
+    fn outside<T>(&mut self, f: impl FnOnce() -> T) -> T {
+        self.poisoned = true;
+        let given = f();
+        self.poisoned = false;
+        given
+    }
+
+    /// Whether a change may be made now, or why it is left. Right before it, with nothing remembered
+    /// from the changes before it: a folder swapped for a junction, a target moved out of its root or a
+    /// hard link made since (by another program, during this very chunk) leaves it untouched. So does
+    /// what another program wrote since the chunk's checks: it is in no undo.
+    fn last_look(&self, (batch, seq): Pos, step: &Step, guard: &Guard) -> Result<Checked, Stays> {
+        let left = |why: Left| step.change.goes_on().then_some(why);
+        let checked = match self.check(&step.change, guard, &mut IdCache::default()) {
+            // The very file or folder the preview saw, not one that looks like it.
+            Ok(checked) if !same_file(step.id, checked.target) => {
+                tracing::warn!(batch, seq, "change target replaced since the preview");
+                let reason = "replaced since the preview: left untouched".to_owned();
+                let why = match checked.target {
+                    Some(_) => Left::Changed,
+                    None => Left::Gone,
+                };
+                return Err((left(why), reason));
+            }
+            Ok(checked) => checked,
+            Err(r) => {
+                tracing::warn!(batch, seq, "change refused when it was to be made");
+                return Err((left((&r).into()), format!("{r}: left untouched")));
+            }
+        };
+        match self.moved_on(step) {
+            None => Ok(checked),
+            Some((why, reason)) => {
+                tracing::info!(batch, seq, ?why, "left as it is");
+                Err((Some(why), reason))
+            }
+        }
+    }
+
+    /// Whether all of a set, with nothing of it made, is as the preview and its undo have it: what was
+    /// read of the first one, or the first that isn't.
+    fn still_whole(
+        &self,
+        batch: u64,
+        of_set: &[&(u32, Step, Option<OnDisk>)],
+        guard: &Guard,
+    ) -> Result<Checked, SetStays> {
+        let mut first = None;
+        for (seq, step, seen) in of_set {
+            let checked = self
+                .still((batch, *seq), step, seen.as_ref(), guard)
+                .map_err(|stays| (Some(*seq), stays))?;
+            first.get_or_insert(checked);
+        }
+        Ok(first.unwrap_or_default())
+    }
+
+    /// Before the intents of a chunk are written: of a set that one change can't be made of, none is, but
+    /// for the set that was begun in an earlier chunk. `halted`: the change the batch ends at, and why.
+    /// What it gives are the saved copies of keys that no change needs any more.
+    fn leave_sets(
+        &self,
+        preview: &Preview,
+        begun: Option<u32>,
+        halted: Option<(u32, &str)>,
+        before: &mut [Record],
+        steps: &mut Vec<(u32, Step, Option<OnDisk>)>,
+        report: &mut BatchReport,
+    ) -> Vec<PathBuf> {
+        let mut stay: BTreeMap<u32, (u32, Stays)> = BTreeMap::new();
+        let left = before.iter().filter_map(|r| match r {
+            Record::Skipped {
+                seq, reason, left, ..
+            } => Some((*seq, (*left, reason.clone()))),
+            _ => None,
+        });
+        for (seq, stays) in left.chain(halted.map(|(at, why)| (at, (None, why.to_owned())))) {
+            if let Some(set) = preview.set_of(seq).filter(|s| Some(*s) != begun) {
+                stay.entry(set).or_insert((seq, stays));
+            }
+        }
+        if stay.is_empty() {
+            return Vec::new();
+        }
+        let mut copies = Vec::new();
+        for record in before {
+            let Record::Intent {
+                batch, seq, step, ..
+            } = record
+            else {
+                continue;
+            };
+            let Some((of, stays)) = step.set.and_then(|s| stay.get(&s)) else {
+                continue;
+            };
+            let pos = (*batch, *seq);
+            if let Change::DeleteKey { .. } = step.change {
+                copies.extend(self.held(pos, step));
+            }
+            let (why, reason) = for_its_set(*of, stays, &step.change);
+            *record = self.skipped(pos, reason, why, report);
+        }
+        steps.retain(|(_, step, _)| step.set.is_none_or(|s| !stay.contains_key(&s)));
+        copies
+    }
+
+    /// Whether a change of a set is still what the preview and its undo have, content and dates too:
+    /// asked while nothing of the set is made. [`Engine::apply`] asks the same of each as it is made.
+    fn still(
+        &self,
+        at: Pos,
+        step: &Step,
+        seen: Option<&OnDisk>,
+        guard: &Guard,
+    ) -> Result<Checked, Stays> {
+        let checked = self.last_look(at, step, guard)?;
+        let same = match &step.change {
+            Change::Clean { path, .. } => self.sys.look(path).map(|now| now.as_ref() == seen),
+            Change::DeleteKey { key } => self.key_digest(key).map(|now| now == step.digest),
+            change => read_state(&self.sys, &self.hives, change).map(|now| now == step.old),
+        };
+        match same {
+            Ok(true) => Ok(checked),
+            Ok(false) => {
+                let reason = "changed since the preview: left as it is".to_owned();
+                Err((Some(Left::Changed), reason))
+            }
+            Err(e) => {
+                let reason = format!("it couldn't be read ({e}): left as it is");
+                Err((Some(Left::of(&e)), reason))
+            }
+        }
     }
 
     /// Why a registry value, a service or a task isn't what the undo would bring back any more: read
@@ -4563,6 +4743,18 @@ impl Fence {
             }
         }
     }
+}
+
+/// Why a change isn't made: what its report says of it, if it has a word, and the reason.
+type Stays = (Option<Left>, String);
+
+/// Why nothing of a set is made. With a number: that change isn't as it was, and the reason is its own.
+type SetStays = (Option<u32>, Stays);
+
+/// Why a change stays that could be made: change `of` of its set can't.
+fn for_its_set(of: u32, (why, reason): &Stays, change: &Change) -> Stays {
+    let why = why.or(change.goes_on().then_some(Left::Refused));
+    (why, format!("its set stays, for change {of}: {reason}"))
 }
 
 /// What a path's check read: its file id (none when missing), those of the folders above it
