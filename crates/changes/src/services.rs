@@ -60,24 +60,36 @@ pub struct TaskInfo {
 const MOST_XML: usize = 256 * 1024;
 
 /// Services Windows can't start, sign in or be put right without. Their start type and state are
-/// never changed: the undo needs a Windows that starts, and the service manager and the task
-/// scheduler themselves.
-const CORE: [&str; 15] = [
+/// never changed: the undo needs a Windows that starts, somebody signed in (with a password, a PIN, a
+/// card or a domain's account, typed), administrator rights, which come from `appinfo`, and the
+/// service manager and the task scheduler themselves.
+const CORE: [&str; 26] = [
+    "appinfo",
     "brokerinfrastructure",
     "coremessagingregistrar",
     "cryptsvc",
     "dcomlaunch",
     "eventlog",
+    "eventsystem",
     "gpsvc",
+    "keyiso",
     "lsm",
+    "netlogon",
+    "ngcctnrsvc",
+    "ngcsvc",
     "plugplay",
     "power",
     "profsvc",
     "rpceptmapper",
     "rpcss",
     "samss",
+    "scardsvr",
     "schedule",
+    "sens",
+    "staterepository",
     "systemeventsbroker",
+    "textinputmanagementservice",
+    "usermanager",
 ];
 
 /// Why nothing of this service may be changed.
@@ -183,20 +195,11 @@ pub(crate) fn same(a: &State, b: &State) -> bool {
     }
 }
 
-/// Whether `now` is what a cut between the two calls leaves that set a start type: Windows keeps
+/// Whether `now` is what a cut leaves in the middle of setting the start type `to`: Windows keeps
 /// "automatic" and "delayed" apart, and the second is written after the first.
-pub(crate) fn half_set(change: &Change, old: &State, new: &State, now: &State) -> bool {
-    let auto = |s: &State| {
-        matches!(
-            s,
-            State::Service(Some(StartType::Automatic | StartType::AutomaticDelayed))
-        )
-    };
-    matches!(change, Change::ServiceStart { .. })
-        && now != old
-        && now != new
-        && auto(now)
-        && (auto(old) || auto(new))
+pub(crate) fn half_set(to: &State, now: &State) -> bool {
+    *to == State::Service(Some(StartType::AutomaticDelayed))
+        && *now == State::Service(Some(StartType::Automatic))
 }
 
 #[cfg(test)]
