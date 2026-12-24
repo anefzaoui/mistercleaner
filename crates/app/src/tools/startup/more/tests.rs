@@ -128,9 +128,17 @@ fn an_entry_that_hands_over_somebody_elses_file_is_shown() {
     handed.parameters = Some(vec![r"%ProgramFiles%\App\app.exe".into()]);
     let mut unknown = service("Q", own, None);
     unknown.parameters = None;
+    let started_in = |name: &str, folder: &str| {
+        let mut task = task(name, own, "a.dll");
+        let folder = format!("<WorkingDirectory>{folder}</WorkingDirectory></Exec>");
+        task.xml = task.xml.map(|x| x.replace("</Exec>", &folder));
+        task
+    };
     let answers = Answers {
         tasks: tasks::Found {
             tasks: vec![
+                started_in(r"\Microsoft\Windows\c", r"C:\App"),
+                started_in(r"\Microsoft\Windows\d", r"%windir%\system32"),
                 task(r"\Microsoft\Windows\a", own, r"%windir%\b.dll,Entry /x"),
                 task(r"\Microsoft\Windows\b", own, r"%ProgramFiles%\App\menu.dll"),
             ],
@@ -158,7 +166,10 @@ fn an_entry_that_hands_over_somebody_elses_file_is_shown() {
     let want = |of: &[(&str, bool)]| -> Vec<(String, bool)> {
         of.iter().map(|(n, own)| (n.to_string(), *own)).collect()
     };
-    assert_eq!(told(List::Tasks), want(&[("a", true), ("b", false)]));
+    assert_eq!(
+        told(List::Tasks),
+        want(&[("a", true), ("b", false), ("c", false), ("d", true)])
+    );
     assert_eq!(
         told(List::Services),
         want(&[("M", true), ("N", false), ("P", false), ("Q", false)])

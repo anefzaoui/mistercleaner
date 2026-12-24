@@ -116,7 +116,7 @@ struct Definition {
     starts: String,
     /// Never empty.
     runs: Vec<Runs>,
-    /// The data its classes are handed.
+    /// The data its classes are handed, and the folders its programs are started in.
     given: Vec<String>,
 }
 
@@ -162,7 +162,8 @@ fn definition(xml: &str, classes: &dyn Classes) -> Option<Definition> {
         .collect();
     let given = actions
         .iter()
-        .filter_map(|a| text(*a, "Data"))
+        .flat_map(|a| [text(*a, "Data"), text(*a, "WorkingDirectory")])
+        .flatten()
         .map(Into::into)
         .collect();
     let mut runs: Vec<Runs> = actions.into_iter().map(|a| action(a, classes)).collect();
@@ -425,6 +426,17 @@ mod tests {
             r"<ComHandler><ClassId>x</ClassId><Data><![CDATA[C:\App\a.dll]]></Data></ComHandler>";
         let row = one(given(r"\a", xml("", "", action)));
         assert_eq!(row.given, Some(vec![r"C:\App\a.dll".into()]));
+    }
+
+    /// A bare name among the arguments is looked for in the folder the program is started in.
+    #[test]
+    fn a_programs_working_folder_is_handed_on() {
+        let action = concat!(
+            "<Exec><Command>a.exe</Command><Arguments>a.dll</Arguments>",
+            r"<WorkingDirectory>C:\App</WorkingDirectory></Exec>"
+        );
+        let row = one(given(r"\a", xml("", "", action)));
+        assert_eq!(row.given, Some(vec![r"C:\App".into()]));
     }
 
     #[test]

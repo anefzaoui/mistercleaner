@@ -74,8 +74,8 @@ pub struct Row {
     pub notes: Vec<String>,
     /// All it starts, in order. Never empty.
     pub runs: Vec<Runs>,
-    /// What it hands to what it starts, beside a command line's own arguments: a task's data, a
-    /// service's parameters. None when that couldn't be read.
+    /// What it hands to what it starts, beside a command line's own arguments: a task's data and
+    /// working folder, a service's parameters. None when that couldn't be read.
     pub given: Option<Vec<String>>,
     /// The icon it names itself (`file,index`).
     pub icon: Option<String>,
