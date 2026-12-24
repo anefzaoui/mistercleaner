@@ -1,7 +1,7 @@
 //! A stand-in for the change engine, on the made-up PC: what the page is tried and shown with.
 //! It judges with the real rules and writes nothing, no file either.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -9,7 +9,9 @@ use mcl_changes::{RegKey, RegTree, RegValue};
 use mcl_registry::fake::{FakePc, hkcu};
 use mcl_registry::{Again, Entry, Finding, Pc, again, backup, real_key};
 
-use super::{Became, Ended, Failed, Fixed, Fixer, News, Order, PutBack, StaysOut, Why, name};
+use super::{
+    Became, Ended, Failed, Fixed, Fixer, News, NoFile, Order, PutBack, StaysOut, Why, name,
+};
 use super::{past, told};
 use crate::cleaning::clean::{self, Cleaner, CutFile, Day, Deleted, Fate, File, Moment, Progress};
 
@@ -21,6 +23,8 @@ struct Kept {
     pc: FakePc,
     /// Fix 1 is the first.
     fixes: Vec<Earlier>,
+    /// The next entry to put back comes back only in part, once.
+    in_part: bool,
 }
 
 struct Earlier {
@@ -35,9 +39,13 @@ pub struct StandIn {
     pub refused: Vec<String>,
     /// Fixes nothing, and says so.
     pub off: Option<&'static str>,
-    pub no_file: bool,
+    pub no_file: Option<NoFile>,
+    /// Entries that belong to administrators, by their data.
+    pub no_way_back: Vec<String>,
+    /// It stands for this PC, where nothing may be fixed yet.
+    pub real: Rc<Cell<bool>>,
     /// Why a fix isn't even started.
-    pub fails: Option<Failed>,
+    pub fails: Rc<Cell<Option<Failed>>>,
     /// Something puts the first fixed entry back by itself.
     pub in_the_way: bool,
     /// A fix waits before this entry: for pictures.
@@ -70,11 +78,17 @@ impl StandIn {
     pub fn new(pc: FakePc) -> StandIn {
         let fixes = Vec::new();
         StandIn {
-            kept: Rc::new(RefCell::new(Kept { pc, fixes })),
+            kept: Rc::new(RefCell::new(Kept {
+                pc,
+                fixes,
+                in_part: false,
+            })),
             refused: Vec::new(),
             off: None,
-            no_file: false,
-            fails: None,
+            no_file: None,
+            no_way_back: Vec::new(),
+            real: Rc::default(),
+            fails: Rc::default(),
             in_the_way: false,
             holds_at: None,
             order: None,
@@ -87,6 +101,12 @@ impl StandIn {
     #[cfg(test)]
     pub fn change(&self, change: impl FnOnce(&mut FakePc)) {
         change(&mut self.kept.borrow_mut().pc);
+    }
+
+    /// The next undo puts its first entry back only in part.
+    #[cfg(test)]
+    pub fn undo_in_part(&self) {
+        self.kept.borrow_mut().in_part = true;
     }
 
     /// Two fixes were made before: one that was undone, then one that wasn't.
@@ -223,7 +243,9 @@ impl Kept {
                 if fate != Fate::Kept || which.is_some_and(|w| !w.contains(&n)) {
                     continue;
                 }
-                if self.later(fix, &entry) {
+                if std::mem::take(&mut self.in_part) {
+                    done.out.push((name(&entry), StaysOut::Partly));
+                } else if self.later(fix, &entry) {
                     done.out.push((name(&entry), StaysOut::Later));
                 } else if self.is_there(&entry) {
                     done.out.push((name(&entry), StaysOut::InPlace));
@@ -245,7 +267,8 @@ impl Fixer for StandIn {
     }
 
     fn pc(&self) -> Option<Box<dyn Pc + Send>> {
-        Some(Box::new(self.kept.borrow().pc.clone()))
+        let made_up = self.kept.borrow().pc.clone();
+        (!self.real.get()).then(|| Box::new(made_up) as _)
     }
 
     fn past(&self) -> Box<dyn Cleaner> {
@@ -291,18 +314,26 @@ impl Fixer for StandIn {
             Ordered::Look(entries) => News::Looked {
                 entries: {
                     let kept = self.kept.borrow();
-                    entries.entries().iter().map(|f| kept.judge(f)).collect()
+                    let judge = |f: &Finding| match self.no_way_back.contains(&f.data) {
+                        true => Some(Became::Left(Why::NoWayBack)),
+                        false => kept.judge(f),
+                    };
+                    entries.entries().iter().map(judge).collect()
                 },
                 file: FILE.into(),
             },
             Ordered::BackUp(entries) => {
                 let all: Vec<&Entry> = entries.entries().iter().map(|f| &f.entry).collect();
-                let whole = !self.no_file && backup::file(&all, &[]).is_ok();
-                self.file = whole.then(|| FILE.into());
-                News::BackedUp(self.file.clone())
+                let file = match (self.no_file, backup::file(&all, &[])) {
+                    (Some(why), _) => Err(why),
+                    (None, Err(_)) => Err(NoFile::Name),
+                    (None, Ok(_)) => Ok(FILE.to_owned()),
+                };
+                self.file = file.clone().ok();
+                News::BackedUp(file)
             }
             Ordered::Fix(entries, mut became) => {
-                if let Some(failed) = self.fails {
+                if let Some(failed) = self.fails.get() {
                     return Some((order, News::Failed(failed)));
                 }
                 let holds = self.holds_at == Some(became.len());

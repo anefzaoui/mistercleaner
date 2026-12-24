@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use mcl_changes::fake::{FakeSystem, Op, SID};
 use mcl_changes::{Config, NamedValue, RegKey, RegRoot, RegTree, RegValue, Side};
@@ -25,6 +26,7 @@ struct World {
     judged: Cell<usize>,
     hook: RefCell<Option<Hook>>,
     clock: Cell<Duration>,
+    progress: Arc<RunProgress>,
 }
 
 /// Its files are asked once for each entry that is judged.
@@ -85,6 +87,7 @@ impl World {
             judged: Cell::new(0),
             hook: RefCell::new(None),
             clock: Cell::new(Duration::ZERO),
+            progress: RunProgress::new(),
         }
     }
 
@@ -150,7 +153,7 @@ impl World {
     }
 
     fn fix(&self, engine: &mut Engine<FakeSystem>, order: &Order) -> Fixed {
-        self.fix_with(engine, order, Exclusions::default(), &mut |_| true)
+        self.fix_with(engine, order, Exclusions::default(), &mut |_| {})
     }
 
     fn fix_with(
@@ -158,13 +161,14 @@ impl World {
         engine: &mut Engine<FakeSystem>,
         order: &Order,
         exclusions: Exclusions,
-        on: &mut dyn FnMut(usize) -> bool,
+        on: &mut dyn FnMut(usize),
     ) -> Fixed {
         let start = Instant::now();
         let with = With {
             pc: self,
             exclusions,
             file: Some("copy.reg"),
+            progress: &self.progress,
             now: &|| start + self.clock.get(),
             on,
         };
@@ -368,12 +372,56 @@ fn a_fix_that_is_stopped_says_what_it_didnt_reach() {
     }
     let order = w.order(&[Check::Startup]);
     let mut engine = w.open();
+    let stop = w.progress.clone();
     let fixed = w.fix_with(&mut engine, &order, Exclusions::default(), &mut |done| {
-        done == 0
+        if done > 0 {
+            stop.stop();
+        }
     });
     assert_eq!(fixed.ended, Some(Ended::Stopped));
     assert_eq!(fixed.count(Became::Fixed), GROUP);
     assert_eq!(fixed.count(Became::NotReached), 3);
+}
+
+/// Stop pressed while the second of five goes: that one is finished, and no other goes, though all
+/// five are one group. What went comes back.
+#[test]
+fn a_stop_ends_the_fix_after_the_entry_it_is_at() {
+    let w = World::new();
+    ["One", "Two", "Three", "Four", "Five"]
+        .iter()
+        .for_each(|n| w.start(n));
+    let before = w.fake.snapshot();
+    let order = w.order(&[Check::Startup]);
+    let stop = w.progress.clone();
+    w.fake.before_op(Op::DeleteValue, 1, move |_| stop.stop());
+    let mut engine = w.open();
+    let fixed = w.fix(&mut engine, &order);
+    let (out, not) = (Became::Fixed, Became::NotReached);
+    assert_eq!(fixed.became, [out, out, not, not, not]);
+    assert_eq!(fixed.ended, Some(Ended::Stopped));
+    assert_eq!(undo(&mut engine, &w, fixed.run, None).back, 2);
+    assert_eq!(w.fake.snapshot(), before);
+}
+
+/// Stop pressed while the entries are judged: nothing goes.
+#[test]
+fn a_stop_while_judging_leaves_all() {
+    let w = World::new();
+    ["One", "Two", "Three"].iter().for_each(|n| w.start(n));
+    let before = w.fake.snapshot();
+    let order = w.order(&[Check::Startup]);
+    w.when_judged(|n, w| {
+        if n == 1 {
+            w.progress.stop();
+        }
+    });
+    let mut engine = w.open();
+    let fixed = w.fix(&mut engine, &order);
+    assert_eq!(fixed.became, [Became::NotReached; 3]);
+    assert_eq!(fixed.ended, Some(Ended::Stopped));
+    assert_eq!(engine.batches().count(), 0);
+    assert_eq!(w.fake.snapshot(), before);
 }
 
 #[test]
@@ -387,7 +435,7 @@ fn what_is_excluded_or_mister_cleaners_own_stays() {
         paths: Vec::new(),
         keys: vec![mine],
     };
-    let fixed = w.fix_with(&mut w.open(), &order, exclusions, &mut |_| true);
+    let fixed = w.fix_with(&mut w.open(), &order, exclusions, &mut |_| {});
     let became = |data| fixed.became[at(&order, data)];
     assert_eq!(became("Mister Cleaner"), Became::Left(Why::Own));
     assert_eq!(became("Mine"), Became::Left(Why::Excluded));
@@ -589,6 +637,76 @@ fn a_part_with_something_newer_in_it_is_left() {
         assert_eq!((back.back, back.out), (0, mixed), "{n}");
         assert_eq!(w.fake.snapshot(), there, "{n}");
     }
+}
+
+/// Windows stopped a key's removal half way, and the key's program wrote there since: that stays.
+/// With nothing newer in it, the rest comes back.
+#[test]
+fn a_half_removed_key_comes_back_unless_something_newer_is_in_it() {
+    for newer in [false, true] {
+        let w = World::new();
+        let boat = w.program("Boat");
+        for part in ["A", "B"] {
+            w.fake.put_value(&boat.child(part), "x", RegValue::dword(1));
+        }
+        let before = w.fake.snapshot();
+        let order = w.order(&[Check::Applications]);
+        w.fake.fail_key_delete_partway();
+        let mut engine = w.open();
+        let fixed = w.fix(&mut engine, &order);
+        assert_eq!(fixed.became, [Became::Partly]);
+        if newer {
+            w.fake
+                .put_value(&boat, "DisplayName", RegValue::sz("Newer"));
+        }
+        let there = w.fake.snapshot();
+        let back = undo(&mut engine, &w, fixed.run, None);
+        if newer {
+            assert_eq!(back.out, [(boat.to_string(), StaysOut::Mixed)]);
+            assert_eq!(w.fake.snapshot(), there);
+        } else {
+            assert_eq!((back.back, back.out), (1, vec![]));
+            assert_eq!(w.fake.snapshot(), before);
+        }
+    }
+}
+
+/// A value was changed while it was to go, so its removal failed with nothing of ours in its place:
+/// an undo doesn't put the old one over it.
+#[test]
+fn a_value_that_changed_as_it_was_to_go_is_never_written_over() {
+    let w = World::new();
+    w.start("One");
+    w.start("Two");
+    let order = w.order(&[Check::Startup]);
+    let one = at(&order, "One");
+    w.fake.before_op(Op::DeleteValue, one, |fake| {
+        fake.put_value(&run_key(), "One", RegValue::sz("newer"));
+    });
+    let denied = SysError::new(ErrorKind::AccessDenied, "denied").with_code(5);
+    w.fake.fail(Op::DeleteValue, one, denied);
+    let mut engine = w.open();
+    let fixed = w.fix(&mut engine, &order);
+    assert_eq!(fixed.became[one], Became::Left(Why::Changed));
+    let back = undo(&mut engine, &w, fixed.run, None);
+    assert_eq!(back.back, 1);
+    assert_eq!(w.fake.value(&run_key(), "One"), Some(RegValue::sz("newer")));
+}
+
+/// Each reason in its own words: only what Windows refused is said to be Windows'.
+#[test]
+fn an_undo_that_failed_isnt_always_windows_fault() {
+    let w = World::new();
+    let engine = w.open();
+    let why = |e| stays_out(&engine, (1, 1), e);
+    assert_eq!(
+        why(UndoError::Journal("full".into())),
+        Some(StaysOut::Notes)
+    );
+    let link = UndoError::Refused(Refusal::KeyLink);
+    assert_eq!(why(link), Some(StaysOut::Unsafe));
+    let denied = SysError::new(ErrorKind::AccessDenied, "denied");
+    assert_eq!(why(UndoError::System(denied)), Some(StaysOut::Refused));
 }
 
 /// The program ended in the middle of a key's removal: what is left gets the rest back.

@@ -54,12 +54,34 @@ pub enum News {
         /// The name the backup file would get.
         file: String,
     },
-    /// The file's name, or none when it couldn't be written whole.
-    BackedUp(Option<String>),
+    /// The file's name, or why there is none.
+    BackedUp(Result<String, NoFile>),
     Fixed(Fixed),
     PutBack(PutBack),
     /// The order wasn't started: nothing was changed, for sure.
     Failed(Failed),
+}
+
+/// Why no backup file was made. Nothing of it is left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoFile {
+    /// Windows wouldn't read an entry's name back the same from such a file.
+    Name,
+    /// It couldn't be written whole.
+    Folder,
+}
+
+impl NoFile {
+    pub fn text(self) -> &'static str {
+        match self {
+            NoFile::Name => {
+                "One of these entries has a name that a backup file can't hold, so none was made and nothing was fixed."
+            }
+            NoFile::Folder => {
+                "The backup file couldn't be written whole in your Documents folder, so nothing was fixed."
+            }
+        }
+    }
 }
 
 /// Why an order wasn't started.
@@ -71,12 +93,21 @@ pub enum Failed {
 }
 
 impl Failed {
-    pub fn text(self) -> &'static str {
-        match self {
-            Failed::Busy => {
+    /// `before`: something was changed before this order, and can be undone.
+    pub fn text(self, before: bool) -> &'static str {
+        match (self, before) {
+            (Failed::Busy, false) => {
                 "Mister Cleaner is changing something else. Nothing was done here; try again after."
             }
-            Failed::Inside => "It couldn't start. Nothing was changed; the log has the details.",
+            (Failed::Busy, true) => {
+                "Mister Cleaner is changing something else. Nothing more was done here; try again after."
+            }
+            (Failed::Inside, false) => {
+                "It couldn't start. Nothing was changed; the log has the details."
+            }
+            (Failed::Inside, true) => {
+                "It couldn't go on. Nothing more was changed; the log has the details."
+            }
         }
     }
 }
@@ -128,6 +159,8 @@ pub enum Why {
     Own,
     /// Another entry of the same fix holds it.
     Overlaps,
+    /// It belongs to administrators: this copy could take it out, and not put it back.
+    NoWayBack,
     /// It is as it was, but it couldn't be taken out safely.
     Refused,
 }
@@ -140,6 +173,9 @@ impl Why {
             Why::Excluded => "You excluded it.",
             Why::Own => "It is Mister Cleaner's own.",
             Why::Overlaps => "It is part of another entry of this fix.",
+            Why::NoWayBack => {
+                "It belongs to administrators, so it couldn't be put back afterwards."
+            }
             Why::Refused => "Mister Cleaner couldn't take it out safely.",
         }
     }
@@ -201,10 +237,23 @@ pub enum StaysOut {
     Mixed,
     /// What is in its place can't be read.
     Unread,
+    /// Mister Cleaner couldn't write in its own journal, so it didn't touch it.
+    Notes,
+    /// Its place isn't one to write in any more.
+    Unsafe,
+    /// By Windows.
     Refused,
 }
 
 impl StaysOut {
+    /// Whether the same undo once more may do it, with nothing done by the person in between.
+    pub fn again_may_do(self) -> bool {
+        matches!(
+            self,
+            StaysOut::Partly | StaysOut::Unread | StaysOut::Notes | StaysOut::Refused
+        )
+    }
+
     pub fn text(self) -> &'static str {
         match self {
             StaysOut::InPlace => "something is in its place again, and that was left as it is.",
@@ -218,6 +267,10 @@ impl StaysOut {
             StaysOut::Unread => {
                 "what is in its place couldn't be read, and that was left as it is."
             }
+            StaysOut::Notes => {
+                "Mister Cleaner couldn't write in its own journal, so it left it alone."
+            }
+            StaysOut::Unsafe => "its place isn't safe to write in any more.",
             StaysOut::Refused => "Windows didn't let Mister Cleaner put it back.",
         }
     }
@@ -267,6 +320,9 @@ pub fn told(fixes: &[(PutBack, Option<String>)]) -> clean::PutBack {
         StaysOut::Later => Kept::Later,
         StaysOut::NoCopy => Kept::Missing,
         StaysOut::OtherAccount => Kept::OtherAccount,
+        StaysOut::Unsafe => Kept::Unsafe,
+        StaysOut::Notes => Kept::Unknown,
+        // Windows stopped it, or didn't let it read; the notes tell which.
         StaysOut::Partly | StaysOut::Unread | StaysOut::Refused => Kept::Denied,
     };
     let mut notes: Vec<String> = out

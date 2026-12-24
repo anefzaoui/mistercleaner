@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use mcl_changes::{
     Action, BatchKind, BatchView, Change, Engine, ErrorKind, Exclusions, NamedValue, Outcome,
-    Preview, Refusal, RegTree, State, Status, Step, StepView, SysError, System, UndoError,
-    UndoOptions, UndoReport,
+    Preview, Refusal, RegTree, RunProgress, State, Status, Step, StepView, SysError, System,
+    UndoError, UndoOptions,
 };
 use mcl_registry::{Again, Entry, Finding, Pc, again, real_key};
 
@@ -39,8 +39,10 @@ pub struct With<'a> {
     /// The name of the backup file that has the entries, when one was made.
     pub file: Option<&'a str>,
     pub now: &'a dyn Fn() -> Instant,
-    /// Hears after each group how many entries are dealt with; `false` stops the fix.
-    pub on: &'a mut dyn FnMut(usize) -> bool,
+    /// Its stop ends the fix after the entry it is at.
+    pub progress: &'a RunProgress,
+    /// Hears before each group how many entries are dealt with.
+    pub on: &'a mut dyn FnMut(usize),
 }
 
 /// Takes the entries of `order` out, each with its undo.
@@ -54,7 +56,8 @@ pub fn fix<S: System>(engine: &mut Engine<S>, order: &Order, with: With) -> Fixe
     };
     let mut waiting: VecDeque<usize> = (0..entries.len()).collect();
     while !waiting.is_empty() && fixed.ended.is_none() {
-        if !(with.on)(entries.len() - waiting.len()) {
+        (with.on)(entries.len() - waiting.len());
+        if with.progress.is_stopping() {
             fixed.ended = Some(Ended::Stopped);
             break;
         }
@@ -73,6 +76,10 @@ pub fn fix<S: System>(engine: &mut Engine<S>, order: &Order, with: With) -> Fixe
             &mut waiting,
             &mut fixed,
         );
+    }
+    // Stopped while the last group was judged.
+    if with.progress.is_stopping() && fixed.count(Became::NotReached) > 0 {
+        fixed.ended.get_or_insert(Ended::Stopped);
     }
     let count = |b| fixed.count(b);
     tracing::info!(
@@ -115,6 +122,10 @@ fn judged<S: System>(
         let mut good = Vec::new();
         let mut late = Vec::new();
         for (n, (i, item)) in group.iter().zip(preview.items()).enumerate() {
+            // Judging can take long too. What was judged isn't dealt with.
+            if with.progress.is_stopping() {
+                return None;
+            }
             // At least one a round, so that every group comes to an end.
             if n > 0 && (with.now)().duration_since(began) > LONG {
                 late = group[n..].to_vec();
@@ -174,7 +185,7 @@ fn make<S: System>(
 ) {
     let last = engine.batches().map(|b| b.id).max().unwrap_or(0);
     // On the person's side no restore point is made, so nothing is asked.
-    let report = engine.run(preview, &mut |_: &SysError| false);
+    let report = engine.run_with_progress(preview, &mut |_: &SysError| false, with.progress);
     let batch = engine.batches().filter(|b| b.id > last).last();
     let step = |n: usize| batch.and_then(|b| b.steps.get(&(n as u32 + 1)));
     // The first entry that wasn't dealt with.
@@ -349,21 +360,30 @@ pub fn undo<S: System>(
         .iter()
         .map(|(batch, s)| ((*batch, s.seq), name(&s.step.change)))
         .collect();
-    // Those of which a part may be there, by an earlier undo or fix that was cut off.
+    // Those of which a part may be there: an undo or a removal of theirs was cut off.
     let cut: BTreeSet<(u64, u32)> = steps
         .iter()
-        .filter(|(_, s)| matches!(s.status, Status::Unknown(_)))
+        .filter(|(_, s)| {
+            let part = Status::Failed { partial: true };
+            s.status == part || matches!(s.status, Status::Unknown(_))
+        })
         .map(|(batch, s)| (*batch, s.seq))
         .collect();
-    let mut report = UndoReport::default();
-    if let Some(only) = only {
-        let some = only.iter().filter_map(|n| steps.get(*n));
-        let mut some: Vec<(u64, u32)> = some.map(|(batch, s)| (*batch, s.seq)).collect();
-        some.sort_unstable_by(|a, b| b.cmp(a));
-        for (batch, seq) in some {
-            match engine.undo_change(batch, seq, UndoOptions::default()) {
-                Ok(()) => report.undone.push((batch, seq)),
-                Err(e) => report.failed.push((batch, seq, e)),
+    let mut wanted: Vec<(u64, u32)> = match only {
+        Some(only) => only.iter().filter_map(|n| steps.get(*n)).collect(),
+        None => steps.iter().collect::<Vec<_>>(),
+    }
+    .into_iter()
+    .map(|(batch, s)| (*batch, s.seq))
+    .collect();
+    wanted.sort_unstable_by(|a, b| b.cmp(a));
+    let mut back = 0;
+    let mut failed = Vec::new();
+    if only.is_some() || !cut.is_empty() {
+        for at in wanted {
+            match undo_one(engine, pc, at, cut.contains(&at)) {
+                Ok(()) => back += 1,
+                Err(why) => failed.push((at, why)),
             }
         }
     } else {
@@ -371,29 +391,17 @@ pub fn undo<S: System>(
         let batches: BTreeSet<u64> = names.keys().map(|(batch, _)| *batch).collect();
         for batch in batches.into_iter().rev() {
             let part = engine.undo_batch(batch, UndoOptions::default());
-            report.undone.extend(part.undone);
-            report.failed.extend(part.failed);
+            back += part.undone.len();
+            for (batch, seq, e) in part.failed {
+                failed.push(((batch, seq), stays_out(engine, (batch, seq), e)));
+            }
         }
     }
-    let mut out = Vec::new();
-    for (batch, seq, e) in report.failed {
-        let at = (batch, seq);
-        let again = matches!(e, UndoError::Drifted(_)) && cut.contains(&at);
-        let stays = if again {
-            go_on(engine, pc, at)
-        } else {
-            Err(stays_out(engine, at, e))
-        };
-        match stays {
-            Ok(()) => report.undone.push(at),
-            Err(None) => {}
-            Err(Some(why)) => out.push((names.get(&at).cloned().unwrap_or_default(), why)),
-        }
-    }
-    let put_back = PutBack {
-        back: report.undone.len(),
-        out,
+    let named = |(at, why): ((u64, u32), Option<StaysOut>)| {
+        Some((names.get(&at).cloned().unwrap_or_default(), why?))
     };
+    let out: Vec<_> = failed.into_iter().filter_map(named).collect();
+    let put_back = PutBack { back, out };
     tracing::info!(
         run,
         back = put_back.back,
@@ -403,20 +411,27 @@ pub fn undo<S: System>(
     put_back
 }
 
-/// Goes on with an undo of which a part may be there. The error is as [`stays_out`] says it.
-fn go_on<S: System>(
+/// Undoes one entry; `cut`: a part of it may be there. The error is as [`stays_out`] says it.
+fn undo_one<S: System>(
     engine: &mut Engine<S>,
     pc: &dyn Pc,
     at: (u64, u32),
+    cut: bool,
 ) -> Result<(), Option<StaysOut>> {
-    let view = engine.batch(at.0).and_then(|b| b.steps.get(&at.1));
-    let stays = view.map_or(Some(StaysOut::Refused), |v| part(engine, pc, &v.step));
-    if stays.is_some() {
-        return Err(stays);
+    if cut {
+        // Before the engine is asked, too: nothing newer is written over, whatever it does with a
+        // change that failed half way.
+        let view = engine.batch(at.0).and_then(|b| b.steps.get(&at.1));
+        let stays = view.map_or(Some(StaysOut::Refused), |v| part(engine, pc, &v.step));
+        if stays.is_some() {
+            return Err(stays);
+        }
     }
-    // Over what was just seen to be the entry's own; all else is checked as always.
-    let over = UndoOptions { force: true };
-    let done = engine.undo_change(at.0, at.1, over);
+    let mut done = engine.undo_change(at.0, at.1, UndoOptions::default());
+    if cut && matches!(done, Err(UndoError::Drifted(_))) {
+        // Over what was just seen to be the entry's own; all else is checked as always.
+        done = engine.undo_change(at.0, at.1, UndoOptions { force: true });
+    }
     done.map_err(|e| stays_out(engine, at, e))
 }
 
@@ -435,6 +450,9 @@ fn stays_out<S: System>(engine: &Engine<S>, at: (u64, u32), e: UndoError) -> Opt
         UndoError::OtherAccount => StaysOut::OtherAccount,
         // It stopped in the middle.
         UndoError::System(_) if cut => StaysOut::Partly,
+        UndoError::Journal(_) => StaysOut::Notes,
+        // A link or another account's folder on its way by now, for example.
+        UndoError::Refused(_) => StaysOut::Unsafe,
         _ => StaysOut::Refused,
     })
 }
