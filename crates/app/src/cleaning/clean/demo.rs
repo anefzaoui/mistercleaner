@@ -34,6 +34,8 @@ pub enum State {
     Full,
     /// Long names, every reason, 200,000 files.
     Long,
+    /// Files that wait: for a restart, for what isn't built yet, for one they belong with.
+    Waits,
     /// The installed applications are looked for first.
     Finding,
     /// Being looked at.
@@ -108,7 +110,7 @@ pub enum State {
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 43] = [
+    pub const ALL: [(&'static str, State); 44] = [
         ("question", State::Question),
         ("delete-now", State::DeleteNow),
         ("one", State::One),
@@ -117,6 +119,7 @@ impl State {
         ("too-many", State::TooMany),
         ("full", State::Full),
         ("long", State::Long),
+        ("waits", State::Waits),
         ("finding", State::Finding),
         ("checking", State::Checking),
         ("cleaning", State::Cleaning),
@@ -884,6 +887,13 @@ fn looked(state: State, closed: bool, told: u64) -> Looked {
         State::Long => long(closed),
         State::One => of(vec![item(TEMP, "", "", 1, 4096)], vec![]),
         State::Registry => of(vec![entries(RUN, "Run dialog history", 18)], vec![]),
+        State::Waits => of(
+            vec![
+                item(TEMP, "", "", 120, 48 << 20),
+                stay(vec![(Why::ToEmpty, 12), (Why::Restart, 3), (Why::Set, 2)]),
+            ],
+            vec![],
+        ),
         State::Nothing => of(
             vec![stay(vec![(Why::Recent, 6), (Why::ReadOnly, 3)])],
             vec![],
