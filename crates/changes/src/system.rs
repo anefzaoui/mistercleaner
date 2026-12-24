@@ -585,6 +585,10 @@ pub trait System {
     /// Whether this account has a Store app in any version, by its family name.
     fn has_app(&self, family: &str) -> SysResult<bool>;
 
+    /// Whether Windows says that it is at work on an installed Store app now: installing, updating or
+    /// removing it.
+    fn app_at_work(&self, package: &PackageId) -> SysResult<bool>;
+
     /// Gives this account a Store app back from the files Windows keeps
     /// (`RegisterPackageByFamilyNameAsync`), waiting for it to finish; [`ErrorKind::NotFound`]
     /// when it keeps none.

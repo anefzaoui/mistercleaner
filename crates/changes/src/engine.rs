@@ -860,6 +860,9 @@ enum Seen {
 /// several times what Windows gets to answer, which is much more than a removal takes.
 const SETTLED: Duration = Duration::from_secs(10 * 60);
 
+/// The same where Windows can't say whether it is at work on the app.
+const SETTLED_UNTOLD: Duration = Duration::from_secs(60 * 60);
+
 /// How an app's removal ended.
 enum AppEnd {
     Gone,
@@ -2538,11 +2541,12 @@ impl<S: System> Engine<S> {
     /// Looks again at the apps whose removal Windows hadn't answered in time, and writes down what
     /// became of each: gone, or still there. One that can't be read stays unknown, and so does one
     /// that is there less than ten minutes after it was asked for, or was found so after a crash:
-    /// Windows may still remove it.
+    /// Windows may still remove it. A restart of the computer proves nothing, as Windows can go on
+    /// after it; while Windows says that it is at work on the app, it stays unknown.
     pub fn settle_apps(&mut self) -> Result<Vec<(u64, u32, Found)>, EngineError> {
         let now = self.now();
         let this = &*self;
-        let unknown: Vec<(Pos, bool, Step)> = this
+        let unknown: Vec<(Pos, Duration, Step)> = this
             .batches
             .values()
             .flat_map(|b| b.steps.values().map(move |s| (b, s)))
@@ -2551,15 +2555,24 @@ impl<S: System> Engine<S> {
             .filter(|(b, s)| !this.foreign(b, &s.step, false))
             .map(|(b, s)| {
                 // Either way: a clock set back mustn't make it wait for years.
-                let over = u128::from(now.abs_diff(s.time)) >= SETTLED.as_millis();
-                ((b.id, s.seq), over, s.step.clone())
+                let waited = Duration::from_millis(now.abs_diff(s.time));
+                ((b.id, s.seq), waited, s.step.clone())
             })
             .collect();
         let mut settled = Vec::new();
-        for ((batch, seq), over, step) in unknown {
+        for ((batch, seq), waited, step) in unknown {
+            let over = || {
+                let Change::RemovePackage { package } = &step.change else {
+                    return false;
+                };
+                match self.sys.app_at_work(package) {
+                    Ok(at_work) => !at_work && waited >= SETTLED,
+                    Err(_) => waited >= SETTLED_UNTOLD,
+                }
+            };
             let found = match self.seen((batch, seq), &step) {
                 Ok(Seen::New) => Found::Applied,
-                Ok(Seen::Old) if over => Found::NotApplied,
+                Ok(Seen::Old) if over() => Found::NotApplied,
                 Ok(_) | Err(_) => continue,
             };
             self.append(Record::Recovered {

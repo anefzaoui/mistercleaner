@@ -689,6 +689,7 @@ fn an_app_that_is_still_there_is_settled_after_ten_minutes() {
         env.fake.fail(Op::RemovePackage, 0, late);
         run(&mut engine, vec![first]);
         drop(engine);
+        env.fake.at_work(Some(false));
         env.fake.advance(minutes(9));
         assert!(theirs(&env).1.found.is_empty());
         match back {
@@ -700,4 +701,39 @@ fn an_app_that_is_still_there_is_settled_after_ten_minutes() {
         assert_eq!(status(&engine, 1), Status::Failed { partial: false });
         assert!(env.fake.has_package(&one));
     }
+}
+
+/// A removal that is really still running isn't called over, however long it takes; where Windows
+/// can't say, an hour has to do.
+#[test]
+fn a_removal_windows_is_still_at_isnt_called_over() {
+    let env = Env::new();
+    let (one, first) = app(&env, "One", Back::Here);
+    let (mut engine, _) = theirs(&env);
+    let late = SysError::new(ErrorKind::NoAnswer, "no answer yet");
+    env.fake.fail(Op::RemovePackage, 0, late);
+    run(&mut engine, vec![first]);
+    drop(engine);
+    env.fake.at_work(Some(true));
+    env.fake.advance(HOURS);
+    let (engine, recovery) = theirs(&env);
+    assert!(recovery.found.is_empty(), "{recovery:?}");
+    assert!(matches!(status(&engine, 1), Status::Unknown(_)));
+    drop(engine);
+    // It ends: gone, or left there.
+    env.fake.take_package(&one);
+    assert_eq!(theirs(&env).1.found, [(1, 1, Found::Applied)]);
+
+    let env = Env::new();
+    let (_, first) = app(&env, "One", Back::Here);
+    let (mut engine, _) = theirs(&env);
+    let late = SysError::new(ErrorKind::NoAnswer, "no answer yet");
+    env.fake.fail(Op::RemovePackage, 0, late);
+    run(&mut engine, vec![first]);
+    drop(engine);
+    env.fake.at_work(None);
+    env.fake.advance(std::time::Duration::from_secs(30 * 60));
+    assert!(theirs(&env).1.found.is_empty());
+    env.fake.advance(std::time::Duration::from_secs(31 * 60));
+    assert_eq!(theirs(&env).1.found, [(1, 1, Found::NotApplied)]);
 }

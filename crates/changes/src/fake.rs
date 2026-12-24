@@ -121,6 +121,8 @@ struct FakeState {
     kept_apps: BTreeMap<String, (String, PackageInfo)>,
     /// Looking for an app by its family fails.
     apps_hidden: bool,
+    /// Windows is at work on every app; none: it doesn't say.
+    at_work: Option<bool>,
     /// How often the apps were read for one app, and for several at once.
     app_reads: std::cell::Cell<(usize, usize)>,
     restore_points: Vec<String>,
@@ -646,6 +648,11 @@ impl FakeSystem {
     /// Something else removed an app.
     pub fn take_package(&self, id: &PackageId) {
         self.state.borrow_mut().packages.remove(&package_id(id));
+    }
+
+    /// Whether Windows says that it is at work on the apps; none: it can't say.
+    pub fn at_work(&self, says: Option<bool>) {
+        self.state.borrow_mut().at_work = says;
     }
 
     /// How often the apps were read, for one app and for several at once, since the last time this was
@@ -1730,6 +1737,11 @@ impl System for FakeSystem {
         }
         let same = |p: &PackageInfo| p.family.as_deref().is_some_and(|f| fold(f) == fold(family));
         Ok(st.packages.values().any(same))
+    }
+
+    fn app_at_work(&self, _package: &PackageId) -> SysResult<bool> {
+        let says = self.state.borrow().at_work;
+        says.ok_or_else(|| SysError::new(ErrorKind::Unsupported, "Windows doesn't say"))
     }
 
     fn register_app(&mut self, family: &str) -> SysResult<()> {
