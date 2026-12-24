@@ -149,7 +149,7 @@ async fn from_pages(
     let tag = github::latest_tag(net.hops.to(&sources.web), &sources.web, REPO).await?;
     tracing::info!("the latest release is {tag}, from GitHub's pages");
     let version = version_of(&tag)?;
-    if !newer(version, current) {
+    if !offered(version, current) {
         return Ok(Found::Latest);
     }
     let log = github::file_at(&sources.raw, REPO, &tag, "CHANGELOG.md");
@@ -204,12 +204,18 @@ fn version_of(tag: &str) -> Result<&str, Error> {
     tag_version(tag).ok_or_else(|| Error::BadRelease(format!("the release {tag:?} has no version")))
 }
 
+/// Whether a copy of version `current` is told of the release `version`: a newer one, and never a
+/// test version, which is no release (RELEASING.md).
+pub(crate) fn offered(version: &str, current: &str) -> bool {
+    newer(version, current) && !mcl_version::is_pre(version)
+}
+
 /// GitHub's latest-release JSON against the running `current` version.
 fn parse_release(json: &str, current: &str) -> Result<Found, Error> {
     let v: serde_json::Value =
         serde_json::from_str(json).map_err(|e| Error::BadRelease(e.to_string()))?;
     let version = version_of(v["tag_name"].as_str().unwrap_or(""))?;
-    if !newer(version, current) {
+    if !offered(version, current) {
         return Ok(Found::Latest);
     }
     let s = |k: &str| v[k].as_str().unwrap_or("").to_owned();
@@ -280,6 +286,9 @@ mod tests {
             parse_release(json, "0.2.0-pre.4"),
             Ok(Found::Newer(_))
         ));
+        // A test version is never offered, whatever the server calls it.
+        let test = json.replace("v0.2.0", "v0.3.0-pre.1");
+        assert_eq!(parse_release(&test, "0.1.0").unwrap(), Found::Latest);
         // No version, or not JSON: no answer rather than a wrong one.
         for bad in [r#"{"tag_name":"next"}"#, "{}", "<html>"] {
             assert!(
