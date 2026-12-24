@@ -271,6 +271,71 @@ fn only_the_button_starts_it() {
     assert_eq!(page.started().len(), 1);
 }
 
+/// A screen reader presses by name, wherever something is: under the question Uninstall, the rows and
+/// the search box are off, and a press on them does nothing.
+#[test]
+fn a_reader_presses_nothing_under_the_question() {
+    use egui::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
+    let mut page = Page::new();
+    page.ctx.enable_accesskit();
+    page.asked(1);
+    let run = |page: &mut Page, events: Vec<Event>| {
+        page.st.due.still(&page.ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1008.0, 669.0))),
+            events,
+            ..Default::default()
+        };
+        let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 627.0));
+        let st = &mut page.st;
+        let mut out = page
+            .ctx
+            .run_ui(input, |ui| super::super::uninstall(ui, area, st));
+        out.textures_delta.clear();
+        out.platform_output.accesskit_update.expect("a tree").nodes
+    };
+    let press = |target_node: NodeId| {
+        vec![Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node,
+            data: None,
+        })]
+    };
+    let nodes = run(&mut page, vec![]);
+    assert!(nodes.iter().any(|(_, n)| n.role() == Role::Dialog));
+    let button = nodes
+        .iter()
+        .find(|(_, n)| n.role() == Role::Button && n.label() == Some("Uninstall"));
+    let other = page.st.shown[2];
+    let row = crate::list::access::row_id(Id::unique("tools-uninstall"), other).accesskit_id();
+    let row = nodes.iter().find(|(id, _)| *id == row);
+    let search = nodes
+        .iter()
+        .find(|(_, n)| matches!(n.role(), Role::TextInput | Role::SearchInput));
+    let button = button.expect("the button");
+    let before = format!("{:?}", page.st.table.list.sel);
+    for (id, n) in [button, row.expect("its row"), search.expect("the box")] {
+        assert!(n.is_disabled(), "{:?}", n.label());
+        run(&mut page, press(*id));
+        run(&mut page, vec![]);
+        assert_eq!(format!("{:?}", page.st.table.list.sel), before);
+        assert!(
+            matches!(page.st.asking.at, At::Asking(_)),
+            "{:?}",
+            n.label()
+        );
+        assert!(page.started().is_empty(), "{:?}", n.label());
+    }
+    // Once it is answered the button is there again.
+    page.key(Key::Escape);
+    assert!(matches!(page.st.asking.at, At::Nothing));
+    run(&mut page, vec![]);
+    run(&mut page, press(button.0));
+    page.until(|p| matches!(p.st.asking.at, At::Asking(_)));
+    assert!(page.started().is_empty());
+}
+
 /// None and two selected leave the button off, and so does an uninstaller that is known to be open.
 #[test]
 fn the_button_waits_for_one_program_and_for_an_open_uninstaller() {
