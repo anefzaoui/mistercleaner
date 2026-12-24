@@ -12,6 +12,7 @@ are libraries:
 | `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests; through the system's proxy, except to this computer itself, which is asked directly), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app runs the release check from the bottom bar's link (`bottom_bar.rs`), and downloads nothing yet; the cleaners must leave `<data>\updates` alone |
 | `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
 | `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app's Custom Clean page uses it through `crates/app/src/cleaning/` |
+| `crates/browserdata` (`mcl-browserdata`) | edits inside a browser's own files for Custom Clean (#19): a few rows of a database, one line of the settings, or compacting, on a checked copy (see its section below). Contains SQLite. The app doesn't use it yet |
 | `crates/debloat` (`mcl-debloat`) | the Debloat section's data (#30, #143): the Store apps' groups, by package name (`data/store-apps.tsv`) and publisher, the search and the totals. Plain values only: the app reads Windows (`win32/apps.rs`) |
 | `crates/registry` (`mcl-registry`) | the Registry section's rules (#20): where each check looks, when an entry leads nowhere, and what speaks against ticking it (`proof.rs`: the one place that ticks, only with everything in the entry understood and surely gone). A PC is asked through its `Pc` trait, for reading only; a finding holds the entry as it was read and gives the change engine's `Change`. Safe Rust, a made-up PC for tests (feature `fake`). The app doesn't use it yet |
 | `crates/sysinfo` (`mcl-sysinfo`) | System Info's facts (#77): a category as a `Page` of sections (rows, chips, tables), its plain-text copy and the selection over it (`copy.rs`, `select.rs`), each fact in words for a screen reader (`speak.rs`), the CPU's own decoding (CPUID, Windows' processor records, the SMBIOS table), the Summary, the Operating System (`os.rs`: the registry, a few calls and WMI's answers, never `Win32_Product`; `os_more.rs` the rest of what Windows says about itself: the licence's time left and KMS server, the antivirus, Defender, the firewall, SmartScreen, Windows Update's last check and install from its own COM object, languages and region, DirectX, WSL, Hyper-V, power and recovery), RAM (`ram.rs`: the SMBIOS memory records, JEDEC makers in `jedec.rs`) and Motherboard (`board.rs`: the firmware's tables and the PCI devices, decoded in `pci.rs`) and Network (`network.rs`: the adapters, routes, neighbours and Wi-Fi of one moment, the rates between two, its field list with each one's source; `network_page.rs` the page) pages, the Storage page (`storage.rs`: its field list, the questions it may ask and its reader, one queue for each drive and the volumes on it, which reads the Summary's drive letters too; `storage_guard.rs`: the program's one record of the drives that failed or still owe an answer, and the gate every question goes through; `storage_decode.rs`: Windows' answers, SMART and NVMe records; `storage_page.rs`), and the live values each second's sample gives (`live.rs`: memory, the kernel's pools and the page files too); Windows behind the `CpuSystem`, `OsSystem`, `RamSystem`, `BoardSystem`, `NetSystem` and `StorageProbe` traits, answered in the app's `win32.rs` (`NetSystem` in `win32/network.rs`, `StorageProbe` in `win32/storage.rs`), so every reader is tested on made-up and random input. Safe Rust, no dependencies |
@@ -1255,3 +1256,52 @@ apply time, without trusting the list:
   has several names);
 - for a registry key, it re-checks that no exclusion lies inside it and that it isn't one of the
   shared roots, and it opens keys without following registry links.
+
+## Edits inside a browser's files (`crates/browserdata`)
+
+Some of Custom Clean's rows can't delete a file: Download History is a few rows of the database that
+also holds the history. The way there, for each file:
+
+1. `rows.rs` names each row's files in the profiles of Chrome, Edge and Firefox. `sets::group`
+   (above) says which files are one database and lets it go only while the browser is closed.
+2. `prepare.rs` copies the set into a folder of ours and never writes to the browser's. What changed
+   between the start and the end of the copying, or has a journal with something in it, stays.
+3. `sqlite.rs` applies the edit to the copy, or `settings.rs` cuts the setting out of the text of
+   `Preferences`.
+4. The copy is checked. Before the edit every table is summed up without the rows that go; after it
+   every table has to give the same sum, the ones no edit names included. The schema, the header's
+   settings and SQLite's own check have to be right too, and nothing may lie beside the copy. A
+   difference anywhere means that the file stays.
+5. `swap.rs` holds the old files and puts the copy in, or puts the old ones back. **It is switched
+   off** (`SWITCHED_ON`), and nothing calls it.
+
+What goes and what stays, with the sources it was read in, is in `edits.rs`:
+
+| Row | File | Goes | Stays |
+|---|---|---|---|
+| Download History (Chrome, Edge) | `History` | entries of finished and cancelled downloads | the files; downloads that can go on; pages visited |
+| Download History (Firefox) | `places.sqlite` | the visits that were downloads, what is noted about them, addresses nothing else needs | the files; bookmarks; other visits; downloads that can go on |
+| Last Download Location (Chrome, Edge) | `Preferences` | the folder last saved in | the download folder the person chose |
+| Saved Form Information (Chrome, Edge) | `Web Data` | form entries; addresses, cards and bank account numbers saved in this browser | what the account keeps; search engines |
+| Compact Databases (all three) | databases that grow | free space | every row |
+
+Files of saved passwords and their keys (`rows::NEVER`) are never opened, not even to compact them.
+
+**Versions.** An edit goes by what the file has, not by the browser's number. A table or column it
+needs that is missing, a trigger, or (Chromium) a `last_compatible_version` above the one that was read
+for this means that the file stays. A table it doesn't know that would lose rows along with the known
+ones fails the check.
+
+**Synced form entries stay.** The browser would fetch them again from the account, or keep notes about
+entries that are gone. The person deletes them in the browser, which deletes them everywhere.
+
+**SQLite.** The databases' format has many cases (a `-wal` to read in, indexes, pages freed), so an
+editor of our own would be the greater risk. `rusqlite` brings SQLite itself, compiled in: MIT, SQLite
+in the public domain. A file is treated as made up by somebody: no trigger and no function in its schema
+runs. What is deleted is overwritten in the file.
+
+**What is missing before a row can work:** a change of the change engine that takes a set away and puts
+a file in its place, with the old file's owner and access rules, written to its journal first; then
+Analyze's count from `Prepared` (`entries`, `freed`), the row's word in `OWN_CODE`, and a switch in
+`abilities.rs`. An undo has to say that it brings back the state from before the clean, and is refused
+once the browser has written to the file.
