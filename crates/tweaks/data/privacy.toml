@@ -2981,7 +2981,7 @@ policy = true
 [[tweak]]
 id = "edge-sidebar"
 name = "Turn off Edge's sidebar"
-does = "Edge no longer shows the bar at its right side with tools and apps."
+does = "Edge no longer shows the bar at its right side with tools and apps. This doesn't work while Edge is signed in with a personal Microsoft account."
 loses = "You can't open these tools from there. Copilot has a button of its own, which stays."
 page = "ai"
 group = "AI inside apps"
