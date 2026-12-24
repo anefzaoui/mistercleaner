@@ -73,13 +73,17 @@ does over a stand-in on a made-up PC, in debug and `dev` builds.
 - **The backup file** is written before the first fix, with every issue that can be fixed, as a new `.reg`
   file in Documents. When it can't be written whole, nothing is fixed until the person says "Fix without
   it". Mister Cleaner never reads one back in.
-- **While it works** the bar and the line show how far it is, and the scan's button is Stop.
+- **While it works** the bar and the line show how far it is, and the scan's button is Stop: the entry it
+  is at is finished, and no other goes.
+- **What this copy couldn't put back** (an entry that belongs to administrators) is left out before the
+  question, with that reason in the list.
 - **The result** is in the line above the list, with Undo and the file's name. What was fixed or was gone
   already leaves the list; what was left stays in it, unticked, with the reason in its tip.
 - **Undo** puts back everything of the last fix. An entry with something in its place again is left
   as it is; a box names each of those, with the backup file that has its names and values.
 - **An undo that stopped in the middle of a key** says that only a part of it is back, and the next one
-  puts back the rest. When another program wrote something in that part since, it is left as it is.
+  puts back the rest: the line keeps its Undo for that. When another program wrote something in that part
+  since, it is left as it is.
 - After an undo the line asks for a new scan: rows don't come back by themselves.
 - **"Past fixes"**, a button beside the scan's once there is a fix, shows the earlier ones in the panel that
   Custom Clean has for its earlier cleans: the date, the number of entries and what can still be done.
