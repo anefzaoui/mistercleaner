@@ -2,7 +2,8 @@
 //! beside the program. On a thread of its own, which the window can stop. At its end nothing of the
 //! program has changed yet: that takes the person's "Restart and update" and the app's end.
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -33,21 +34,69 @@ pub enum Ready {
     Setup(Checked),
 }
 
-/// The switches the setup is started with: none of its windows, no restart of Windows, and Mister
-/// Cleaner started again at its end. A contract with the setup program (its script is written in
-/// #302), as Mister Download Manager's.
+/// Who an installed copy is there for. A PC can have one of each, and the setup would pick by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstalledFor {
+    /// Everyone who uses the PC: the setup asks for administrator rights.
+    Everyone,
+    /// This account.
+    Account,
+}
+
+impl InstalledFor {
+    /// Who the copy in `program_dir` is there for, by the folders that setups wrote down in Windows'
+    /// lists of installed programs: `everyones`, and the `accounts`. In both, it is everyone's: only
+    /// an administrator writes that list, and any program the account's. `None` when it is in neither.
+    pub fn of(program_dir: &Path, everyones: &[String], accounts: &[String]) -> Option<Self> {
+        // By the text alone: a folder that any program may have written down is never looked at.
+        let plain = |dir: &str| {
+            let dir = dir.replace('/', "\\").to_lowercase();
+            dir.trim_end_matches('\\').to_owned()
+        };
+        let here = plain(program_dir.to_str()?);
+        let has = |dirs: &[String]| dirs.iter().any(|dir| plain(dir) == here);
+        if here.is_empty() {
+            None
+        } else if has(everyones) {
+            Some(InstalledFor::Everyone)
+        } else if has(accounts) {
+            Some(InstalledFor::Account)
+        } else {
+            None
+        }
+    }
+}
+
+/// The switches the setup is started with: none of its windows, no restart of Windows, Mister Cleaner
+/// started again at its end, and which copy it updates: the one that runs, by its kind and its folder
+/// `program_dir`. A contract with the setup program (tools/installer/mister-cleaner.iss, #302), which
+/// stops when that isn't the folder it wrote down.
 ///
-/// `/relaunch=1` means: once the files are in place, the setup starts the installed Mister Cleaner,
-/// once, without a question and without arguments, as the person who is signed in and not with the
-/// setup's own administrator rights. Without that switch a silent setup starts nothing. A setup that
-/// fails or is given up starts nothing either and leaves the version from before as it was. Before it
-/// replaces a file it waits until Mister Cleaner has ended: this copy closes right after it starts it.
-pub const SETUP_ARGS: [&str; 4] = [
-    "/VERYSILENT",
-    "/SUPPRESSMSGBOXES",
-    "/NORESTART",
-    "/relaunch=1",
-];
+/// `/relaunch=1` means: the setup waits up to a minute for this copy, which closes once the setup is at
+/// work. When the files are in place it starts the new version, without a question and with the rights
+/// this copy had: a copy that ran as administrator comes back as administrator, another one doesn't get
+/// the setup's rights. When it stops after that, it starts the version that is there with
+/// `/update-undone=in-use` or `/update-undone=other`, which that version explains. A setup that never got
+/// to work (its question for administrator rights was refused) starts nothing: this copy is still open.
+pub fn setup_args(installed_for: InstalledFor, program_dir: &Path) -> Vec<OsString> {
+    let whose = match installed_for {
+        InstalledFor::Everyone => "/ALLUSERS",
+        InstalledFor::Account => "/CURRENTUSER",
+    };
+    let mut args: Vec<OsString> = [
+        "/VERYSILENT",
+        "/SUPPRESSMSGBOXES",
+        "/NORESTART",
+        "/relaunch=1",
+        whose,
+    ]
+    .map(Into::into)
+    .into();
+    let mut folder = OsString::from("/DIR=");
+    folder.push(program_dir);
+    args.push(folder);
+    args
+}
 
 /// How the person ended the download before its end.
 enum Stop {

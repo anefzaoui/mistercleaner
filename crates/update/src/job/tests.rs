@@ -127,6 +127,52 @@ async fn a_setup_is_handed_over_checked_and_held() {
     }
 }
 
+/// The setup is told to update the copy that runs, also where the PC has one of each kind.
+#[test]
+fn the_setup_updates_the_copy_that_runs() {
+    let everyones = [r"C:\Program Files\Mister Cleaner\".to_owned()];
+    let accounts = [r"C:\Users\someone\AppData\Local\Programs\Mister Cleaner".to_owned()];
+    let of = |dir: &str| InstalledFor::of(Path::new(dir), &everyones, &accounts);
+    for (dir, installed_for, switch) in [
+        (
+            r"c:\program files\mister cleaner",
+            InstalledFor::Everyone,
+            "/ALLUSERS",
+        ),
+        (
+            r"C:\Users\someone\AppData\Local\Programs\Mister Cleaner\",
+            InstalledFor::Account,
+            "/CURRENTUSER",
+        ),
+    ] {
+        assert_eq!(of(dir), Some(installed_for), "{dir}");
+        let folder = format!("/DIR={dir}");
+        assert_eq!(
+            setup_args(installed_for, Path::new(dir)),
+            [
+                "/VERYSILENT",
+                "/SUPPRESSMSGBOXES",
+                "/NORESTART",
+                "/relaunch=1",
+                switch,
+                folder.as_str(),
+            ]
+        );
+    }
+    // One folder in both lists: only an administrator could write everyone's.
+    let both = InstalledFor::of(Path::new(&everyones[0]), &everyones, &everyones);
+    assert_eq!(both, Some(InstalledFor::Everyone));
+    for dir in [
+        r"D:\Mister Cleaner",
+        r"C:\Program Files\Mister Cleaner 2",
+        "",
+    ] {
+        assert_eq!(of(dir), None, "{dir}");
+    }
+    let empty = [String::new()];
+    assert_eq!(InstalledFor::of(Path::new(""), &empty, &empty), None);
+}
+
 /// Each release that must not be installed ends the job with its own error, before the program's
 /// folder is touched.
 #[tokio::test]
