@@ -2376,3 +2376,32 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "clipboard-sync"
+name = "Don't sync my clipboard"
+does = "What you copy stays on this PC and never goes to your other devices through Microsoft."
+loses = "You can't copy on one device and paste on another."
+page = "privacy"
+group = "Account and sync"
+words = ["copy", "paste", "cloud clipboard"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:clipboard"
+windows = [
+    { from = 17763, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#allowcrossdeviceclipboard" },
+    { from = 17763, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#allowcrossdeviceclipboard", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
+name = "AllowCrossDeviceClipboard"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
