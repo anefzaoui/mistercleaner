@@ -3,7 +3,7 @@
 use super::*;
 use crate::text::take_drawn;
 use crate::tools::startup::Place as From;
-use egui::{Context, RawInput};
+use egui::{Context, Key, RawInput, pos2};
 
 fn area(w: f32, h: f32) -> Rect {
     Rect::from_min_max(pos2(106.0, 60.0), pos2(w, h - 42.0))
@@ -32,7 +32,7 @@ fn shown(which: &str) -> (Context, State) {
 
 /// As if the page had been drawn in the frame before: nothing makes it read this PC.
 fn still(ctx: &Context, st: &mut State) {
-    (st.seen, st.focused) = (Some(ctx.cumulative_frame_nr()), true);
+    st.due.still(ctx);
 }
 
 const SIZE: (f32, f32) = (1008.0, 669.0);
@@ -95,13 +95,14 @@ fn each_state_says_what_happened() {
     assert!(icons, "each row has an icon");
 }
 
-/// The switched-off reason and every button show whole in the narrowest and a larger window.
+/// What there is to say beside the list shows whole in the narrowest and a larger window.
 #[test]
 fn the_reason_for_the_buttons_shows_whole() {
     for size in [SIZE, (1400.0, 900.0)] {
         let (ctx, mut st) = shown("1");
         let drawn = frame(&ctx, &mut st, size, vec![]).join(" ");
-        assert!(drawn.contains(OFF), "{drawn}");
+        let words = format!("{} {OFF}", switching::NOTHING_SELECTED);
+        assert!(drawn.contains(&words), "{drawn}");
     }
 }
 
@@ -234,16 +235,16 @@ fn the_list_is_read_when_the_page_opens_when_the_window_is_back_and_with_f5() {
     assert!(!run(&mut st, false, vec![]), "another window is used");
     assert!(run(&mut st, true, vec![]), "back");
     // Another page was shown in between.
-    st.seen = st.seen.map(|n| n - 1);
+    st.due.away();
     assert!(run(&mut st, true, vec![]), "opened again");
 }
 
-/// Enable, Disable, Delete and Save are off: a click on each changes nothing and starts nothing.
+/// With nothing selected every button is off: a click on each changes nothing and starts nothing.
 #[test]
-fn the_buttons_do_nothing() {
+fn without_a_selection_the_buttons_do_nothing() {
     let (ctx, mut st) = shown("1");
     let before: Vec<Entry> = st.items.iter().map(|i| i.entry.clone()).collect();
-    for y in [119.0, 157.0, 195.0, 600.0] {
+    for y in [119.0, 157.0, 195.0, 233.0, 600.0] {
         for pressed in [true, false] {
             let p = pos2(938.0, y);
             let button = egui::Event::PointerButton {
@@ -268,4 +269,70 @@ fn the_buttons_do_nothing() {
     let after: Vec<Entry> = st.items.iter().map(|i| i.entry.clone()).collect();
     assert_eq!(before, after);
     assert_eq!(st.tab, 0);
+}
+
+/// Frames until `there`.
+fn until(ctx: &Context, st: &mut State, there: impl Fn(&State) -> bool) -> Vec<String> {
+    let end = Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        still(ctx, st);
+        let drawn = frame(ctx, st, SIZE, vec![]);
+        if there(st) {
+            return drawn;
+        }
+        assert!(Instant::now() < end, "it didn't come");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// A click on Disable asks first; after a yes the record is written and the list read again.
+#[test]
+fn disable_asks_then_switches_and_reads_the_list_again() {
+    use mcl_changes::fake::FakeSystem;
+    use mcl_changes::{RegKey, RegRoot};
+    let (ctx, mut st) = shown("1");
+    let (system, dir) = (FakeSystem::new(), tempfile::tempdir().unwrap());
+    let (s, d) = (system.clone(), dir.path().to_path_buf());
+    let entry = st.items[0].entry.clone();
+    let mine = switching::tests::Entries::of(&[(&entry.name, &entry.command)]);
+    let watch = mine.watch(&system);
+    st.switching = Switching::with(
+        Box::new(move |_| crate::own_changes::made_up(&d, s.clone())),
+        watch,
+    );
+    frame(&ctx, &mut st, SIZE, vec![]);
+    let id = st.items[0].id;
+    assert_eq!(st.items[0].entry.name, "Example Chat");
+    st.table.list = crate::list::ListState::with(crate::list::Selection::one(id));
+    let at = pos2(938.0, 157.0);
+    for pressed in [true, false] {
+        still(&ctx, &mut st);
+        let button = egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        let events = vec![egui::Event::PointerMoved(at), button];
+        frame(&ctx, &mut st, SIZE, events);
+    }
+    until(&ctx, &mut st, |st| st.switching.shows_a_question());
+    let drawn = frame(&ctx, &mut st, SIZE, vec![]).join("|");
+    assert!(drawn.contains("Example Chat: switched off."), "{drawn}");
+    let key = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    let key = RegKey::new(RegRoot::CurrentUser, key);
+    assert_eq!(
+        system.value(&key, "Example Chat"),
+        None,
+        "not before the yes"
+    );
+    st.items.clear();
+    st.switching.answer(true);
+    let drawn = until(&ctx, &mut st, |st| st.switching.idle()).join(" ");
+    assert_eq!(
+        system.value(&key, "Example Chat").map(|v| v.data[0]),
+        Some(3)
+    );
+    assert_eq!(st.items.len(), 12, "read again");
+    assert!(drawn.contains("Example Chat is switched off."), "{drawn}");
 }

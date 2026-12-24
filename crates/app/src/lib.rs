@@ -20,6 +20,7 @@ mod nav;
 mod navlist;
 mod notice;
 mod nowindow;
+mod own_changes;
 mod own_places;
 mod pages;
 mod prefs;

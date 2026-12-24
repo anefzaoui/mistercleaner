@@ -1,5 +1,5 @@
 //! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
-//! `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as Browser
+//! `false`: nothing in the app starts any of them for people. (Other pages will change a PC too, such as Browser
 //! Plugins and System Restore; their acts aren't here yet.)
 //!
 //! A page whose button for an act does nothing yet checks at build time that the act's constant is
@@ -14,7 +14,8 @@ pub const CLEAN: bool = false;
 /// Registry's "Fix selected Issues...".
 pub const FIX_REGISTRY: bool = false;
 
-/// Tools > Startup: Enable, Disable and Delete.
+/// Tools > Startup: Enable and Disable. `own_changes/door.rs` asks it each time; a build for tests
+/// also does them in a test machine. (Delete isn't there yet, and stays off.)
 pub const SWITCH_STARTUP: bool = false;
 
 /// Tools > Uninstall: starting a program's own uninstaller.
@@ -83,7 +84,7 @@ mod tests {
     }
 
     /// The real pages: the button for an act that isn't there yet takes no click. (Startup's own
-    /// test, `the_buttons_do_nothing`, clicks on its three.)
+    /// test is `a_closed_page_says_why_and_does_nothing`.)
     #[test]
     fn the_button_of_an_act_that_isnt_there_takes_no_click() {
         for (id, label, there) in [
