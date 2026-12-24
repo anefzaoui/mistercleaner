@@ -608,3 +608,28 @@ off = "enabled"
 path = '\Microsoft\Windows\Application Experience\ProgramDataUpdater'
 on = "disabled"
 off = "enabled"
+
+[[tweak]]
+id = "startup-app-task"
+name = "Turn off the scan of start-up programs"
+does = "The task that looks at which programs start with Windows, to warn you about too many, no longer runs."
+loses = "Windows no longer tells you that many programs start with it."
+page = "privacy"
+group = "Diagnostic data"
+words = ["StartupAppTask"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 10240, proof = "to check: undocumented; on which Windows the task is there and on" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Application Experience\StartupAppTask'
+on = "disabled"
+off = "enabled"
