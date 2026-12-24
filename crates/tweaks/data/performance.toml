@@ -1,2 +1,31 @@
-# The tweaks of the area "performance". How an entry is written: README.md beside this file.
+# The tweaks of the area "performance". How an entry is written: README.md beside this file. What was left
+# out because it does nothing or harms: docs/tweaks-that-do-nothing.md.
 area = "performance"
+
+[[tweak]]
+id = "performance-fast-startup-off"
+name = "Turn off fast startup"
+does = "Shutting down closes Windows completely, so the next start is a full one, as after a restart."
+loses = "Starting after a shutdown takes longer."
+page = "performance"
+group = "Power and start-up"
+words = ["hiberboot", "hybrid shutdown", "dual boot"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 9600, to = 10239, proof = "to check: Microsoft's pages say 8.1 has fast startup, not that this value sets it there" },
+    { from = 10240, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/configuration/unified-write-filter/hibernate-once-resume-many-horm" },
+    { from = 10240, editions = ["home", "pro"], proof = "to check: the page names Enterprise and Education only; try it on Home and Pro" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/configuration/unified-write-filter/hibernate-once-resume-many-horm", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/troubleshoot/windows-client/setup-upgrade-and-drivers/fast-startup-causes-system-hibernation-shutdown-fail", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power'
+name = "HiberbootEnabled"
+kind = "dword"
+on = 0
+off = 1
