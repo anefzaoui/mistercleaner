@@ -5,7 +5,7 @@ are libraries:
 
 | Crate | What it holds |
 |---|---|
-| `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`changes\journal.jsonl` in the administrators' folder), holding area, exact undo; Windows behind its `System` trait (see below). No act is open in a release yet (`abilities.rs`); debug and `dev` builds switch a startup entry with it in a test machine (`own_changes/door.rs`) |
+| `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`changes\journal.jsonl` in the administrators' folder), holding area, exact undo; Windows behind its `System` trait (see below). No act is open in a release yet (`abilities.rs`); debug and `dev` builds switch a startup entry with it, and clean, in a test machine (`own_changes/door.rs`) |
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), wired into the app by `crash.rs` and `crashui.rs` |
 | `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
 | `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own, a way to start anew with the old files kept) and `Settings`. A file over 8 MiB counts as damaged. The app keeps the theme, the last section and Custom Clean's ticks in it (`prefs.rs`) |
@@ -778,7 +778,7 @@ The app's own files:
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`; the fallback icons by kind of program in `kinds/` drawn by `tools/icon/draw_kind_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
 | `appicons.rs` | the own icons of what MCL lists (#87): where each item's icon comes from (`Source`: a file and index, the shell, a stock icon, a device or its class, a packaged app's logo, a browser extension's icon from its profile's own folder, our own drawing by kind), the resolver that orders an item's sources (what was found for it: its program, its `DetectFile`; then what names it elsewhere: its Uninstall entry's `DisplayIcon`, App Paths, install folder; then a Windows item's stock icon, then ours; local paths only, never a network or device path; a file read from a package's or an extension's folder is opened first and checked where it really is, on the handle it is read from), a loader thread that resolves items and reads icons off the window's thread, holding the window's loader only weakly, and caches by item and by source and size in physical pixels (bounded), drawn one texel per pixel; `GENERIC_USES`, where a generic icon is still shown; `--dump-icons <folder>` (debug and `dev` builds) writes a fixed list's icons as PNG files |
 | `win32.rs` | the only module with `unsafe` (crash test programs aside, see below): Windows calls (the icons of files, the shell's stock icons, devices and packaged apps, as pixels at the size asked, with what Windows 7 lacks looked up at run time; GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward, the session's end, the crash handler, the clipboard, links and folders opened by the desktop's shell, unelevated; System Info's readers, among them `LiveReader`, which `pages/sysinfo.rs` runs on a thread of its own about once a second while the page is on screen, and `OsWin`, `RamWin` and `BoardWin`, read once per visit on threads of their own (Windows Update's times on one more, with a limit of their own, so the other slow facts don't wait for them; a read past its limit is read anew on the next visit), `win32/storage.rs`'s `StorageWin`, asked with the live values while the Storage or the Summary page shows, on threads of its own: `LiveReader` asks no drive, and `win32/network.rs`'s `NetWin`, read once when the Network page opens and then with each live sample while that page is on screen (wlanapi.dll looked up at run time; from Windows 11 24H2 on it never makes the Wi-Fi calls that ask the user for the PC's location, and asks for the connection's quality instead, which needs no permission); WMI goes through its one helper, `wmi`, with COM started per thread, a time limit (its method calls too) and `Win32_Product` refused) |
-| `own_changes/door.rs` | the one door to the change engine with the person's own rights, for every act on the account's own (switching a startup entry today; fixing the registry and removing apps come through it). Each act has its constant in `abilities.rs`, asked each time, and its own list of changes: one that isn't on it is neither shown, made nor undone. Never as administrator. One act at a time in a process, stopped and waited for as the app ends; the journal is where `own_places.rs` says. Beside the constant, debug and `dev` builds open an act in a test machine when its variable asks for it |
+| `own_changes/door.rs` | the one door to the change engine with the person's own rights, for every act on the account's own (switching a startup entry, cleaning, deleting for good what cleans keep; fixing the registry and removing apps come through it). Each act has its constant in `abilities.rs`, asked each time, and its own list of changes: one that isn't on it is neither shown, made nor undone. Never as administrator. One act at a time in a process, stopped and waited for as the app ends; the journal is where `own_places.rs` says. Beside the constant, debug and `dev` builds open an act in a test machine when its variable asks for it |
 | `own_changes.rs` | a session behind that door for a page without a thread of its own: one order after the other. Right before and right after each change it looks again at what the record belongs to; a switch that hit another entry is taken back at once |
 | `pages/tools/startup/switching.rs` | Startup's Enable, Disable and Undo: the questions, the orders to `own_changes.rs`, and what came of them. What a switch writes, and what an entry is at one moment, is in `tools/startup/switch.rs`, from the exact entry (`tools/startup/exact.rs`) |
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
@@ -1067,6 +1067,35 @@ later, and anything that can't be read. The files are let go at the end, as the 
 again; until the engine moves them by the handles they were held by, another program can open one in
 between, and the engine then finds it in use.
 
+**Who really cleans** (the app's `cleaning/real.rs`) stands between Custom Clean's page and the engine. The
+page orders and reads the answers (`cleaning/clean.rs`), one thread does the orders, one after the other,
+and the engine is opened for each and closed after it, through `own_changes/door.rs` alone. The door asks
+for every order anew whether cleaning is open; without that there is no such thread, and the page's button
+is off.
+
+- **A look** runs Analyze, asks which programs run (`win32/running.rs`: names from Windows' own list, no
+  program is opened), makes the plan and has the engine preview it. Everything the page is told, the
+  numbers of what goes, what stays and why, comes from that one preview and that one plan. It is kept under
+  the look's number.
+- **A clean** makes that preview, once: a file that came later isn't in it, and one that isn't as it was
+  stays. Right before a set moves, the engine asks (`Ask::before_set`): the set is looked at once more
+  (`cleaning/hold.rs`), and it stays when a part of it does. Each file and entry of an item that belongs to
+  a program is a set of one, so a program that was started since the look keeps what is left of its items.
+  Which programs run is read again for that when the last answer is older than a quarter of a second; a file
+  that such a program has open in between is refused by the engine, which opens each alone.
+- **What came of each change** is read from the engine's report: gone, stayed and why, not tried as a
+  registry entry had changed, partly gone, not known, or not begun as the clean ended before it. An error in
+  the middle comes with what was done until then, and is told with it. Only an order that failed before its
+  first change says that nothing was changed; after a panic nobody knows, and the page says that.
+- **An undo** takes the newest clean first, and never writes over something newer. **Deleting for good** is
+  an act of its own behind the door (`Act::DeleteCleans`), with its own switch: it makes and undoes nothing,
+  and sees only batches that were made as a clean. What it deleted is read from the journal after it, not
+  from its report, which counts what it only wrote off too.
+- Nothing is looked at when Windows doesn't say where one of the person's own folders is (Documents,
+  Desktop, Downloads, Music, Pictures, Videos, Startup), which programs run, or where Mister Cleaner's own
+  folders are.
+- A test profile has only the stand-in: its registry is made up, and the engine's is the account's.
+
 **A SQLite database** starts with `SQLite format 3` and a zero byte. It may have side files beside
 it, which have its name and
 `-journal`, `-wal`, `-shm` or `-mj` and more after it (`a.db-mj5C2E1A90F`). A journal holds what to
@@ -1250,7 +1279,8 @@ failure, and a thread that ends without an answer counts as one too: the log say
 says so in its own words, and the tab (or Analyze) tries again; nothing waits forever. Both
 threads, like the icon loader's and System Info's, fail a call on a drive with no media in it
 quietly (`win32::quiet_thread_errors`, for the calling thread only) instead of raising Windows'
-"No Disk" box. Run Cleaner stays off until the change engine is wired to the system.
+"No Disk" box. Run Cleaner stays off in every build people get until it has cleaned and undone in the test
+machines (`abilities.rs`).
 
 Each row that names a program or a Windows item shows its own icon (`icons.rs`, then
 `appicons.rs`): a group heading's in the left column, an item's between its check box and its
