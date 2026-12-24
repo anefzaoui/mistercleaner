@@ -30,6 +30,8 @@ pub mod class {
     pub const IMAGE: &str = "6bdd1fc6-810f-11d0-bec7-08002be2092f";
     pub const BIOMETRIC: &str = "53d29ef7-377c-4d14-864b-eb3a85769359";
     pub const SMART_CARD_READER: &str = "50dd5230-ba8a-11d1-bf5d-0000f805f530";
+    /// Phones, cameras and players that hold files.
+    pub const PORTABLE: &str = "eec5ad98-8080-425f-922a-dabf3de3f69a";
     pub const PRINT_QUEUE: &str = "1ed2bbf9-11f0-4084-b21f-ad83a8e6dcdc";
 }
 
@@ -57,7 +59,8 @@ impl Device {
         self.found_by().eq_ignore_ascii_case(name)
     }
 
-    /// Whether Windows says it doesn't work.
+    /// Whether Windows says it doesn't work. None is also what it is when Windows didn't say
+    /// ([`pci::Device::problem`] is none then, and 0 for a device that works).
     pub fn problem(&self) -> Option<u32> {
         self.base.problem.filter(|code| *code != 0)
     }
@@ -70,6 +73,14 @@ pub struct Screen {
     pub monitor: Option<String>,
     /// The adapter's name.
     pub adapter: String,
+    /// None: it couldn't be read.
+    pub mode: Option<Mode>,
+    pub primary: bool,
+}
+
+/// What a screen shows now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mode {
     pub width: u32,
     pub height: u32,
     /// Hertz, where Windows knows it (0 and 1 mean the hardware's own).
@@ -78,7 +89,6 @@ pub struct Screen {
     pub bits: u32,
     /// Where its top left corner is on the desktop.
     pub at: (i32, i32),
-    pub primary: bool,
 }
 
 /// One printer, as the registry lists it.
@@ -100,24 +110,32 @@ pub struct Printer {
 pub struct Devices {
     /// None: the list couldn't be read.
     pub devices: Option<Vec<Device>>,
-    pub screens: Vec<Screen>,
+    /// There were more than [`MOST`]: the rest isn't here.
+    pub cut: bool,
+    /// None: they couldn't be read.
+    pub screens: Option<Vec<Screen>>,
     /// Each monitor's EDID, by its instance id in lower case.
     pub edids: HashMap<String, Edid>,
-    pub printers: Vec<Printer>,
+    /// None: the list couldn't be read.
+    pub printers: Option<Vec<Printer>>,
 }
 
 /// What they ask Windows. Every method only reads, and none opens a device.
 pub trait DeviceSystem {
-    /// Every device that is present, [`MOST`] at most; none if the list couldn't be read.
+    /// Every device that is present, one more than [`MOST`] at most, which says that the list
+    /// goes on; none if it couldn't be read.
     fn devices(&self) -> Option<Vec<Device>>;
-    /// The desktop's screens with the mode each is in.
-    fn screens(&self) -> Vec<Screen>;
+    /// The desktop's screens with the mode each is in; none if they couldn't be read.
+    fn screens(&self) -> Option<Vec<Screen>>;
     fn reg(&self, view: View, key: &str, value: &str) -> Option<RegValue>;
-    fn subkeys(&self, view: View, key: &str) -> Vec<String>;
+    /// The names of a key's subkeys; none if there is no such key, or it couldn't be read.
+    fn subkeys(&self, view: View, key: &str) -> Option<Vec<String>>;
 }
 
 pub fn read(w: &dyn DeviceSystem) -> Devices {
+    let mut cut = false;
     let devices = w.devices().map(|mut all| {
+        cut = all.len() > MOST;
         all.truncate(MOST);
         all
     });
@@ -139,12 +157,13 @@ pub fn read(w: &dyn DeviceSystem) -> Devices {
         edids,
         screens: w.screens(),
         printers: printers(w),
+        cut,
         devices,
     }
 }
 
-/// This PC's printers, and the account's on other PCs.
-fn printers(w: &dyn DeviceSystem) -> Vec<Printer> {
+/// This PC's printers, and the account's on other PCs; none if this PC's couldn't be read.
+fn printers(w: &dyn DeviceSystem) -> Option<Vec<Printer>> {
     const LOCAL: &str = r"SYSTEM\CurrentControlSet\Control\Print\Printers";
     const SHARED: u32 = 0x8;
     const WORK_OFFLINE: u32 = 0x400;
@@ -158,7 +177,7 @@ fn printers(w: &dyn DeviceSystem) -> Vec<Printer> {
         _ => String::new(),
     };
     let is_default = |name: &str| !default.is_empty() && name.to_lowercase() == default;
-    let local = w.subkeys(View::Native, LOCAL).into_iter().map(|name| {
+    let local = w.subkeys(View::Native, LOCAL)?.into_iter().map(|name| {
         let key = format!(r"{LOCAL}\{name}");
         let text = |value: &str| match w.reg(View::Native, &key, value) {
             Some(RegValue::Str(s)) if !s.trim().is_empty() => Some(s),
@@ -181,7 +200,8 @@ fn printers(w: &dyn DeviceSystem) -> Vec<Printer> {
         }
     });
     // ",,server,printer" is \\server\printer.
-    let remote = w.subkeys(View::User, r"Printers\Connections").into_iter();
+    let remote = w.subkeys(View::User, r"Printers\Connections");
+    let remote = remote.into_iter().flatten();
     let remote = remote.map(|key| {
         let name = key.replace(',', r"\");
         Printer {
@@ -198,7 +218,7 @@ fn printers(w: &dyn DeviceSystem) -> Vec<Printer> {
         .filter(|p| seen.insert(p.name.to_lowercase()))
         .collect();
     out.sort_by_key(|p| (!p.default, p.name.to_lowercase()));
-    out
+    Some(out)
 }
 
 /// How a device is connected.
@@ -254,20 +274,31 @@ impl Devices {
         std::iter::successors(Some(d), next).take(16)
     }
 
-    /// How `d` is connected: a keyboard is only "HID", and what that hangs on says how.
+    /// How `d` is connected: a keyboard is only "HID", and what that hangs on says how. Nor does
+    /// "SCSI" say it: Windows calls the drives of a SATA controller so, those of a fast USB box
+    /// (UASP) and an ISO file's, so it is SATA only when a controller of the PC's is above it.
     pub fn link(&self, d: &Device) -> Option<Link> {
-        self.up(d).find_map(|d| {
+        let (mut scsi, mut ide) = (false, false);
+        let above = self.up(d).find_map(|d| {
             let by = d.found_by().to_ascii_uppercase();
             Some(match by.as_str() {
                 "USB" | "USBSTOR" => Link::Usb,
                 "BTH" | "BTHENUM" | "BTHLE" | "BTHLEDEVICE" | "BTHHFENUM" => Link::Bluetooth,
                 "ACPI" => Link::BuiltIn,
                 "PCI" => Link::Pci,
-                "SCSI" | "IDE" => Link::Sata,
-                "ROOT" | "SW" | "SWD" => Link::Software,
-                _ => return None,
+                "ROOT" | "SW" | "SWD" | "VMBUS" => Link::Software,
+                other => {
+                    scsi |= other == "SCSI";
+                    ide |= other == "IDE";
+                    return None;
+                }
             })
-        })
+        });
+        match above {
+            Some(Link::Pci | Link::BuiltIn) if scsi || ide => Some(Link::Sata),
+            None if ide => Some(Link::Sata),
+            other => other,
+        }
     }
 
     /// The game controllers: Windows has no class for them, but their ids say joystick or
@@ -307,7 +338,7 @@ impl Devices {
     /// The screen a monitor shows.
     pub fn screen(&self, monitor: &Device) -> Option<&Screen> {
         let id = &monitor.base.instance;
-        self.screens.iter().find(|s| {
+        self.screens.iter().flatten().find(|s| {
             s.monitor
                 .as_ref()
                 .is_some_and(|m| m.eq_ignore_ascii_case(id))
