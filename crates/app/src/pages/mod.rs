@@ -155,7 +155,11 @@ pub(crate) fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<us
             picked = Some(i);
         }
         let on = picked.unwrap_or(sel) == i;
-        let name = mcl_language::tc(s.id(), pg.label);
+        // The other sections' names are translated once they are marked in nav.rs.
+        let name = match s {
+            Section::Options => mcl_language::tc(s.id(), pg.label),
+            _ => pg.label,
+        };
         nav.tell(&resp, i, name, on);
         let bg = if on {
             t.subnav_sel
