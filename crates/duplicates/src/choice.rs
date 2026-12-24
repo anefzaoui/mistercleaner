@@ -23,6 +23,8 @@ pub struct Ticked {
     pub last: usize,
     /// Groups whose content wasn't compared: nothing in them can be ticked.
     pub possible: usize,
+    /// Groups on a drive the change engine takes no file from.
+    pub fixed: usize,
 }
 
 /// Why no plan is made.
@@ -34,6 +36,8 @@ pub enum Refused {
     NoneStays,
     /// The content of a group's files wasn't compared.
     NotCompared,
+    /// A group's files can't be told for sure by the change engine (FAT, exFAT).
+    NotRemovable,
     /// A tick on a file that isn't there: made for other results.
     Unknown,
     /// More files than are taken at once.
@@ -82,6 +86,10 @@ impl Choice {
                 out.possible += 1;
                 continue;
             }
+            if !group.removable() {
+                out.fixed += 1;
+                continue;
+            }
             let count = group.files().len();
             let new: Vec<usize> = wanted
                 .into_iter()
@@ -125,6 +133,9 @@ impl Choice {
             }
             if !group.compared() {
                 return Err(Refused::NotCompared);
+            }
+            if !group.removable() {
+                return Err(Refused::NotRemovable);
             }
             let (mut go, mut stay) = (Vec::new(), Vec::new());
             for (f, twin) in group.files().iter().enumerate() {
