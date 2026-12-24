@@ -25,6 +25,8 @@ and the raw measurements are private and stay outside this repository.
 - [Custom Clean](custom-clean.md): its list, and its rows' own icons, a deliberate difference
   from the reference.
 - [Registry](registry.md): its checks, list and buttons, what is looked for, and what starts ticked.
+- [Run Cleaner and Past cleans](run-cleaner.md): the question, the result and the earlier cleans,
+  our own design.
 - [Startup](startup.md): its frame, tabs, table and buttons, and what is listed.
 - [System Info's tables](system-info-tables.md): how they sort, our own design.
 - [A larger window](resizing.md): what stays where it was measured, what keeps its distance

@@ -161,13 +161,22 @@ Added as misses show up, each under the paths or kinds of change that trigger it
         (`JOHNDO~1`), a trailing dot or space, `\\?\` and UNC prefixes, `/` for `\`, and junctions on
         the way; or the comparison is by file identity (volume serial and file id) instead of text.
         (Missed twice: the log scrub in #11, protected folders in #50.)
+- **Triggered by:** code that opens, moves, deletes, starts or fingerprints a file by a name or path it
+  was given.
+  - [ ] A name that ends in a dot or a space, a folder like that on the way, and a device name
+        (`COM1.tmp`) never lead to another file: Windows drops the last dot or space of an ordinary
+        path. A test has the plain twin beside it. (Missed twice: the change engine, fixed in #236, and
+        the exact Startup list, #22.)
 
 ### System changes
 
 - **Triggered by:** code that deletes files, writes the registry, changes services, tasks,
   startup items, apps or settings.
   - [ ] It previews before acting, can be undone (backup or restore point), touches only what the
-        preview listed, and was run in a VM only, never on the maintainer's PC.
+        preview listed, and was run in a VM only, never on the maintainer's PC. The one exception, to
+        the undo only: Tools > Uninstall starting a program's own uninstaller, after a question before
+        every start that names the program and says it can't be undone, a question that is never
+        remembered or switched off (#21).
 - **Triggered by:** an entry of Custom Clean sorted as safe or as losing something
   (`crates/cleaners/kinds/`; what each entry deletes is in the vendored files in
   `crates/cleaners/data/`, how entries are sorted in `crates/cleaners/src/kinds.rs`).

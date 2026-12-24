@@ -39,7 +39,7 @@ mod scrollbar;
 mod selection;
 mod sort;
 
-pub use access::describe;
+pub use access::{describe, off};
 pub use dev::dev;
 pub use header::{
     CHEVRON_ROOM, Cell, Column, Look, bounds, header, header_cells, header_id, paint_header,
@@ -917,16 +917,22 @@ pub fn tip(ui: &Ui, at: Pos2, text: &str, style: crate::text::Style) {
 }
 
 /// What a row has to say besides its name (Custom Clean: what cleaning it loses), in a tip like
-/// [`tip`]'s, under the row: its first letter at `at`. Both can show at once.
+/// [`tip`]'s, under the row: its first letter at `at`, and each line of `text` under the one before.
+/// Both can show at once.
 pub fn note(ui: &Ui, at: Pos2, text: &str) {
     tip_as(ui, "mcl-list-note", at, text, crate::text::UI);
 }
 
+/// From one line of a tip to the next.
+const TIP_LINE: f32 = 15.0;
+
 fn tip_as(ui: &Ui, id: &'static str, at: Pos2, text: &str, style: crate::text::Style) {
     let t = theme::get();
-    let w = crate::text::width(ui, text, style);
+    let wide = |line| crate::text::width(ui, line, style);
+    let w = text.lines().map(wide).fold(0.0, f32::max);
     let screen = ui.ctx().content_rect();
-    let size = vec2(w + 8.0, 18.0);
+    let below = text.lines().count().saturating_sub(1) as f32 * TIP_LINE;
+    let size = vec2(w + 8.0, 18.0 + below);
     let min = pos2(
         (at.x - 4.0).min(screen.max.x - size.x).max(screen.min.x),
         at.y - 2.0,
@@ -939,7 +945,10 @@ fn tip_as(ui: &Ui, id: &'static str, at: Pos2, text: &str, style: crate::text::S
         .show(ui.ctx(), |ui| {
             crate::widgets::fill_px(ui, r, t.border);
             crate::widgets::fill_px(ui, r.shrink(1.0), t.content_bg);
-            crate::text::draw(ui, min + vec2(4.0, 2.0), text, style, t.text, t.content_bg);
+            for (n, line) in text.lines().enumerate() {
+                let at = min + vec2(4.0, 2.0 + n as f32 * TIP_LINE);
+                crate::text::draw(ui, at, line, style, t.text, t.content_bg);
+            }
         });
 }
 

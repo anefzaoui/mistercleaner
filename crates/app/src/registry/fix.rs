@@ -302,7 +302,10 @@ pub fn past(run: u64, at: Moment, fates: &[Fate]) -> Past {
             (0, _) => PastState::Deleted,
             (n, _) if n == all => PastState::Kept,
             (_, 0) => PastState::PartlyUndone(held),
-            _ => PastState::PartlyDeleted(held),
+            _ => PastState::PartlyDeleted {
+                kept: held,
+                stuck: Held::default(),
+            },
         },
         ..Past::default()
     }

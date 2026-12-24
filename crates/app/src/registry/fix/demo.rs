@@ -13,7 +13,10 @@ use super::{
     Became, Ended, Failed, Fixed, Fixer, News, NoFile, Order, PutBack, StaysOut, Why, name,
 };
 use super::{past, told};
-use crate::cleaning::clean::{self, Cleaner, CutFile, Day, Deleted, Fate, File, Moment, Progress};
+use crate::cleaning::clean::{
+    self, Cleaner, CutFile, Day, Deleted, Fate, File, How, Moment, Of, Progress,
+};
+use crate::cleaning::task::Selected;
 
 /// The backup file's name, always the same.
 pub const FILE: &str = "mistercleaner_20261224_0930.reg";
@@ -375,6 +378,18 @@ impl Earliers {
 }
 
 impl Cleaner for Earliers {
+    /// Fixes are ordered of the [`Fixer`], never here.
+    fn look(&mut self, order: u64, _: Vec<Selected>) {
+        self.tell(order, clean::News::Failed(clean::Failed::Inside));
+    }
+
+    fn clean(&mut self, order: u64, _: u64, _: How) {
+        self.tell(order, clean::News::Failed(clean::Failed::Inside));
+    }
+
+    /// Each order is through at once.
+    fn stop(&mut self, _: u64) {}
+
     fn undo(&mut self, order: u64, fixes: Vec<u64>) {
         let done = self.kept.borrow_mut().undo(&fixes, None);
         self.tell(order, clean::News::PutBack(told(&done)));
@@ -413,7 +428,10 @@ impl Cleaner for Earliers {
         self.tell(order, clean::News::Past(all));
     }
 
-    fn ask_files(&mut self, order: u64, fix: u64) {
+    fn ask_files(&mut self, order: u64, of: Of) {
+        let Of::Clean(fix) = of else {
+            return self.tell(order, clean::News::Failed(clean::Failed::Inside));
+        };
         let file = |(entry, fate): &(Entry, Fate)| {
             let (key, value) = match entry {
                 Entry::Value { key, name, .. } => (key, Some(name.clone())),

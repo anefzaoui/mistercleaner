@@ -85,7 +85,8 @@ fn run(
         Axis::Across => track.width(),
     };
     let max = (total - page).max(0.0);
-    let resp = ui.interact(track, id, Sense::click_and_drag());
+    // Not a stop for Tab: it has no name to say, and what it scrolls has keys of its own.
+    let resp = ui.interact(track, id, Sense::CLICK | Sense::DRAG);
     let along = |q: Pos2| match axis {
         Axis::Down => q.y - track.top(),
         Axis::Across => q.x - track.left(),

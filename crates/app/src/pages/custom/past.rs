@@ -2,17 +2,16 @@
 //! with it, and the question before kept files are deleted for good, or put back over something.
 //! That can't be undone, so it is asked every time and never remembered.
 
-use egui::accesskit::Role;
-use egui::{Id, Rect, Sense, Ui, pos2, vec2};
+use egui::{Id, Rect, Ui, pos2, vec2};
 
 use super::clean::{self, Act, Shown, number, say};
 use super::lines;
-use crate::cleaning::clean::{CutFile, Failed, Held, Past, Whose, words};
+use crate::cleaning::clean::{CutFile, Failed, Held, Of, Past, PastState, Whose, words};
 use crate::list::{Command, SortKey};
 use crate::metrics::Place;
 use crate::pages::dialog::{self, Dialog, LINE, Plain, Pressed, UNDER, paragraph};
 use crate::pages::table::{self, Col, Rows};
-use crate::text::{self, Style, UI};
+use crate::text::{self, UI};
 use crate::theme;
 
 /// What is asked about before it is done.
@@ -24,11 +23,8 @@ pub(super) enum Doing {
     PutBackAnyway(Vec<CutFile>),
 }
 
-/// Each paragraph in lines, and what they were broken for: the width, the scale, [`Confirm::all`].
-type Broken = ((f32, f32, bool), Vec<Vec<String>>);
-
-/// So many files are named before "and 2 more".
-const NAMED: usize = 5;
+/// Each paragraph in lines, and what they were broken for: the width and the scale.
+type Broken = ((f32, f32), Vec<Vec<String>>);
 
 /// The question before kept files are deleted for good, or put back over something.
 pub(super) struct Confirm {
@@ -37,9 +33,8 @@ pub(super) struct Confirm {
     title: String,
     button: String,
     says: Vec<String>,
-    /// The files that are replaced; `all`: each is named.
+    /// The files that are replaced: each is named, however many.
     names: Vec<String>,
-    all: bool,
     scroll: f32,
     /// A long list of files in lines, kept from pass to pass.
     broken: Option<Broken>,
@@ -54,7 +49,6 @@ impl Confirm {
             button,
             says,
             names: Vec::new(),
-            all: false,
             scroll: 0.0,
             broken: None,
         }
@@ -64,15 +58,19 @@ impl Confirm {
     pub fn delete(of: Whose, past: &[Past], cleans: &[u64]) -> Option<Confirm> {
         let held: Vec<&Past> = past
             .iter()
-            .filter(|p| cleans.contains(&p.clean) && words::held(p).any())
+            .filter(|p| cleans.contains(&p.clean) && p.state.deletable())
             .collect();
-        let all = sum(held.iter().copied());
-        all.any().then(|| Confirm {
+        let all = sum(held.iter().copied(), words::deletable);
+        all.takes_room().then(|| Confirm {
             of,
             ..Confirm::new(
                 Doing::DeleteForGood(held.iter().map(|p| p.clean).collect()),
                 of.delete_question(all, held.len()),
-                words::deleting_says(all),
+                // Which ones: the list is dimmed under the question, or scrolled away.
+                held.iter()
+                    .map(|p| of.which(p))
+                    .chain(words::deleting_says(all))
+                    .collect(),
             )
         })
     }
@@ -108,42 +106,26 @@ impl Confirm {
         }
     }
 
-    /// How many files aren't named.
-    fn more(&self) -> usize {
-        if self.all {
-            0
-        } else {
-            self.names.len().saturating_sub(NAMED)
-        }
-    }
-
-    fn paragraphs(&self) -> Vec<&String> {
-        let named = self.names.len() - self.more();
-        self.says.iter().chain(&self.names[..named]).collect()
+    fn paragraphs(&self) -> impl Iterator<Item = &String> {
+        self.says.iter().chain(&self.names)
     }
 
     fn break_lines(&mut self, ui: &Ui, width: f32) {
-        let key = (width, ui.ctx().pixels_per_point(), self.all);
+        let key = (width, ui.ctx().pixels_per_point());
         if self.broken.as_ref().is_none_or(|(k, _)| *k != key) {
             let fits = |s: &str| text::width(ui, s, UI) <= width;
-            let all = self.paragraphs();
-            let all = all.into_iter().map(|p| lines(p, fits)).collect();
+            let all = self.paragraphs().map(|p| lines(p, fits)).collect();
             self.broken = Some((key, all));
         }
     }
-
-    fn more_id() -> Id {
-        Id::unique("past-question-more")
-    }
 }
 
-/// With more files than are named at first; else [`Plain`] words do.
+/// With names of files, of which there can be many; else [`Plain`] words do.
 impl dialog::Words for Confirm {
     fn height(&mut self, ui: &Ui, width: f32) -> f32 {
         self.break_lines(ui, width);
         let (_, all) = self.broken.as_ref().expect("just broken");
-        let words: f32 = all.iter().map(|p| p.len() as f32 * LINE + UNDER).sum();
-        words + if self.more() > 0 { LINE + UNDER } else { 0.0 }
+        all.iter().map(|p| p.len() as f32 * LINE + UNDER).sum()
     }
 
     fn draw(&mut self, ui: &mut Ui, at: Rect) -> Option<Rect> {
@@ -152,7 +134,7 @@ impl dialog::Words for Confirm {
         let clip = ui.clip_rect();
         let mut y = at.min.y;
         let (_, all) = self.broken.as_ref().expect("just broken");
-        for (n, (whole, broken)) in self.paragraphs().into_iter().zip(all).enumerate() {
+        for (n, (whole, broken)) in self.paragraphs().zip(all).enumerate() {
             let size = vec2(at.width(), broken.len() as f32 * LINE);
             let place = Rect::from_min_size(pos2(at.min.x, y), size);
             paragraph(ui, ui.scope_id().with(("said", n)), place, whole);
@@ -164,56 +146,26 @@ impl dialog::Words for Confirm {
             }
             y += UNDER;
         }
-        let more = self.more();
-        if more == 0 {
-            return None;
-        }
-        // All of them, one press away.
-        let label = format!("and {more} more");
-        let size = vec2(text::width(ui, &label, UI).ceil() + 2.0, LINE);
-        let place = Rect::from_min_size(pos2(at.min.x, y), size);
-        let resp = ui.interact(place, Confirm::more_id(), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(Role::Button, true, &label));
-        let style = Style {
-            underline: true,
-            ..UI
-        };
-        text::draw(ui, place.min, &label, style, t.group_text, t.content_bg);
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        let focused = resp.has_focus();
-        if focused && crate::list::keyboard_in_use(ui.ctx()) {
-            crate::list::focus_mark(ui, place.expand(1.0), t.text);
-        }
-        if resp.clicked() {
-            self.all = true;
-            ui.ctx().request_repaint();
-        }
-        focused.then_some(place)
+        None
     }
 }
 
 /// Asks it over the whole window: whether it is to be done, once answered. The keys start
 /// on the box, so Enter does nothing by itself.
 pub(super) fn confirm(ui: &Ui, c: &mut Confirm) -> Option<bool> {
-    let said: Vec<String> = c.paragraphs().into_iter().cloned().collect();
-    let mut description = said.clone();
-    if c.more() > 0 {
-        description.push(format!("and {} more", c.more()));
-    }
+    let said: Vec<String> = c.paragraphs().cloned().collect();
     let (title, button, mut scroll) = (c.title.clone(), c.button.clone(), c.scroll);
     let d = Dialog {
         id: Id::unique(("past-question", matches!(c.doing, Doing::DeleteForGood(_)))),
         title: &title,
-        description: &description.join("\n"),
+        description: &said.join("\n"),
         button: &button,
         on: true,
     };
-    let pressed = if c.names.len() > NAMED {
-        dialog::show(ui, &d, &mut scroll, c)
-    } else {
+    let pressed = if c.names.is_empty() {
         dialog::show(ui, &d, &mut scroll, &mut Plain(&said))
+    } else {
+        dialog::show(ui, &d, &mut scroll, c)
     };
     c.scroll = scroll;
     pressed.map(|p| p == Pressed::Do)
@@ -260,7 +212,7 @@ impl Rows for PastRows<'_> {
             1 => super::count_text(p.files),
             2 => super::size_text(p.bytes),
             3 => super::count_text(p.registry),
-            _ => words::state(p.state),
+            _ => words::state_of(p),
         }
     }
 
@@ -278,7 +230,7 @@ impl Rows for PastRows<'_> {
             1 => SortKey::Num(p.files as f64),
             2 => SortKey::Num(p.bytes as f64),
             3 => SortKey::Num(p.registry as f64),
-            _ => SortKey::text(&words::state(p.state)),
+            _ => SortKey::text(&words::state_of(p)),
         }
     }
 
@@ -286,8 +238,13 @@ impl Rows for PastRows<'_> {
         let Some(p) = self.get(id) else {
             return String::new();
         };
-        let state = words::state(p.state);
-        let all = words::amount(p.files, p.registry);
+        let state = words::state_of(p);
+        let all = words::all_of(Held {
+            files: p.files,
+            registry: p.registry,
+            folders: p.folders,
+            ..Held::default()
+        });
         if p.files == 0 {
             return format!("{}, {all}, {state}", words::moment(p.at));
         }
@@ -296,13 +253,13 @@ impl Rows for PastRows<'_> {
 
     /// Nothing can be done with it any more.
     fn dim(&self, id: usize) -> bool {
-        self.get(id).is_none_or(|p| !p.state.held())
+        self.get(id).is_none_or(|p| !p.state.deletable())
     }
 }
 
-/// What these still keep, together.
-fn sum<'a>(past: impl Iterator<Item = &'a Past>) -> Held {
-    past.map(words::held).fold(Held::default(), Held::and)
+/// What these have together of what `of` tells of each.
+fn sum<'a>(past: impl Iterator<Item = &'a Past>, of: fn(&Past) -> Held) -> Held {
+    past.map(of).fold(Held::default(), Held::and)
 }
 
 /// What is known of the earlier cleans. Only a true list takes orders.
@@ -334,41 +291,58 @@ pub(super) fn list(
     for line in said.iter().skip(1) {
         n = say(ui, p, n, line, false);
     }
-    // Only cleans that still keep something can be undone or deleted.
-    let held = |ids: &[usize]| -> Vec<u64> {
+    // Only cleans that still keep something can be undone. What a deletion failed at can only be
+    // deleted.
+    let able = |ids: &[usize], can: fn(PastState) -> bool| -> Vec<u64> {
         let of = |id: &usize| past.iter().find(|p| p.clean as usize == *id);
-        let held = ids.iter().filter_map(of).filter(|p| p.state.held());
-        held.map(|p| p.clean).filter(|_| fresh).collect()
+        let able = ids.iter().filter_map(of).filter(|p| can(p.state));
+        able.map(|p| p.clean).filter(|_| fresh).collect()
     };
+    let held = |ids: &[usize]| able(ids, PastState::held);
+    let deletable = |ids: &[usize]| able(ids, PastState::deletable);
     let ids: Vec<usize> = past.iter().map(|p| p.clean as usize).collect();
-    let picked = held(&st.list.sel.ids_in(&ids));
-    let kept = sum(past.iter().filter(|p| picked.contains(&p.clean)));
+    let selected = st.list.sel.ids_in(&ids);
+    let (picked, doomed) = (held(&selected), deletable(&selected));
+    let total = |some: &[u64], what| sum(past.iter().filter(|p| some.contains(&p.clean)), what);
+    let kept = total(&picked, words::held);
+    let (all, stuck) = (
+        total(&doomed, words::deletable),
+        total(&doomed, words::stuck),
+    );
+    let any = |p: &Past| p.state.held() || (deletes && p.state.deletable());
     let note = if let Listed::Unread(why) = listed {
         of.list_unread(why)
     } else if !fresh {
         of.reading().into()
-    } else if kept.any() && deletes {
-        words::deleting_frees(kept)
+    } else if all.any() && deletes {
+        let mut note = words::deleting_frees(all);
+        if stuck.any() {
+            note = format!("{note} {}", words::only_deletable(stuck));
+        }
+        note
     } else if kept.any() {
         words::still_kept(kept)
-    } else if sum(past.iter()).any() {
+    } else if past.iter().any(any) {
         of.select(deletes).into()
     } else {
         of.nothing(deletes).into()
     };
     n = say(ui, p, n, &note, false);
-    let some = |act: Act| (!picked.is_empty()).then_some(act);
     let mut buttons = vec![
         ("Back", Some(Act::Back)),
-        ("Undo", some(Act::Undo(picked.clone()))),
+        (
+            "Undo",
+            (!picked.is_empty()).then(|| Act::Undo(picked.clone())),
+        ),
     ];
-    if deletes {
-        let act = some(Act::AskDelete(picked.clone()));
-        buttons.push(("Delete for good now", act));
-    }
     if !cut.is_empty() {
         let act = Act::AskAnyway(cut.to_vec());
         buttons.push(("Put back anyway", fresh.then_some(act)));
+    }
+    // The last, and away from those that give something back.
+    if deletes {
+        let act = (!doomed.is_empty()).then(|| Act::AskDelete(doomed.clone()));
+        buttons.push((clean::DELETE, act));
     }
     let act = clean::under(ui, p, n, &buttons);
     let mut menu = vec![of.show(), Command::Undo];
@@ -392,11 +366,11 @@ pub(super) fn list(
     };
     let rows = PastRows(past, of);
     let out = clean::table(ui, p, &shown, &rows, st);
-    let files = |id: usize| Act::Files(id as u64, rows.cell(id, 0));
+    let files = |id: usize| Act::Files(Of::Clean(id as u64), rows.cell(id, 0));
     let asked = match out.command {
         Some((Command::ShowFiles | Command::ShowEntries, ids)) => ids.first().map(|id| files(*id)),
         Some((Command::Undo, ids)) => Some(held(&ids)).filter(|h| !h.is_empty()).map(Act::Undo),
-        Some((Command::DeleteForGood, ids)) => Some(held(&ids))
+        Some((Command::DeleteForGood, ids)) => Some(deletable(&ids))
             .filter(|h| !h.is_empty())
             .map(Act::AskDelete),
         _ => out.open.map(files),

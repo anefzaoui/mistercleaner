@@ -711,6 +711,7 @@ The app's own files:
 | `nav.rs` | the sections and their sub-pages, with their ids and labels |
 | `abilities.rs` | six acts that change a PC (cleaning, fixing the registry, switching startup entries, uninstalling, removing Store apps, deleting for good), a constant for each: whether the app does it for people, all `false` today; the pages check them at build time. One more, `SETS_PROVEN`, says whether files that belong together may go |
 | `metrics.rs` | every measured size and position of the window's frame |
+| `fit.rs` | a small screen: the window put inside its free space, and how much smaller the pages are drawn where they wouldn't fit |
 | `prefs.rs` | the settings kept between runs: opens mcl-settings' store, only in the copy that holds the single instance's lock; hands over what the person changed at each frame (never what the command line asked for); says what is wrong with the file or a save in the notice bar; saves at the end, before the lock goes, and when Windows ends the session (a second at most at its question, three at the end itself). A start doesn't reopen a section whose pages ask devices (`Section::asks_devices` in `nav.rs`: System Info), nor any after a crash or a freeze |
 | `notice.rs` | the bar above the page for what the person has to know about Mister Cleaner's own data ([docs/spec/notice-bar.md](spec/notice-bar.md)); debug and `dev` builds read `MCL_SETTINGS_BAR` for screenshots |
 | `theme.rs` | every colour, one table per theme: light (the measured colours of the reference screens) and our own dark palette |
@@ -1236,7 +1237,8 @@ two versions, so a tick counts only for what it was given to:
 | `on:` and a mark, and nobody has read the entry | not ticked |
 | `on:` and a mark, and the entry is safe now | ticked, also when its rules changed |
 | `on:` and a mark, and it loses something now | ticked while the mark is the same |
-| `on:nothing`, given while the entry did nothing | ticked while it does nothing; then its default |
+| `on:nothing`, given while the entry did nothing | ticked once it does something, when it is safe; not ticked when it loses something |
+| anything, and the entry isn't built yet | not ticked, and it can't be; what is saved counts once it is built |
 | anything else | not ticked, also where the default is ticked |
 
 The mark (`crates/cleaners/src/mark.rs`, which describes its fixed form) is a short hash of what the
@@ -1244,7 +1246,11 @@ person agreed to: whether something is lost, the sentence the page says, and eve
 of the definitions. A safe entry keeps its tick when they change: it deletes only what comes back by
 itself, and an update of the definitions would otherwise untick harmless boxes for no reason a person could
 see. An item of the page that does nothing yet has the mark `nothing`; `OWN_CODE` in `page.rs` ends
-that on the day our own code does its job.
+that on the day our own code does its job. Whether an item is built is asked in one place, `built` in
+`page.rs`: it goes by the rules of its definitions, and by `OWN_CODE`. Files and registry entries can be
+carried out; an edit inside a file can't yet (`Rule::not_built`). So an item is built by itself once a
+definition of files does its job, one that is only such edits isn't, and one that is partly such edits
+says which part is missing. The change that writes an edit takes its command out of `Rule::not_built`.
 
 What isn't used stays in the file: another word, an id of a newer version, an application that
 isn't on this PC. When the list itself can't be used, the bar above the page says so:

@@ -588,7 +588,7 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut State) {
             egui::Stroke::new(1.0, t.panel_border),
             egui::StrokeKind::Inside,
         );
-        st.fixing.past.panel(ui, p);
+        st.fixing.past.panel(ui, p, None);
     } else {
         issues(ui, p, st);
     }
@@ -651,7 +651,7 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut State) {
         t.panel_dim,
         t.content_bg,
     );
-    st.fixing.past.ask(ui);
+    st.fixing.past.ask(ui, Vec::new);
     if let Some(then) = st.fixing.show(ui) {
         st.then(then, ui.ctx());
     }
