@@ -7218,7 +7218,7 @@ pub mod icon {
 
         /// Reading a file that is kept online only would download it.
         #[test]
-        fn a_file_kept_online_is_not_opened_for_its_icon() {
+        fn a_file_kept_online_is_not_read_for_its_icon() {
             use windows_sys::Win32::Storage::FileSystem::{
                 FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_OFFLINE, SetFileAttributesW,
             };

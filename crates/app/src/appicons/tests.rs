@@ -761,7 +761,6 @@ fn the_generic_icons_uses_only_shrink() {
             "System Info's antivirus without a program file",
             "a startup entry with no icon to read",
             "Debloat's apps without a picture in their package",
-            "a browser extension without a picture to read",
         ],
         "the generic icon uses changed: {GENERIC_USES:#?}"
     );
@@ -1372,16 +1371,24 @@ fn a_program_that_changed_is_read_again() {
         ..Default::default()
     };
     let l = Loader::new(fake_load, BUDGET, 100);
-    let ask = || l.sources_known_for(&k, Duration::ZERO);
+    let ask = || l.sources_known_for(&k, Duration::ZERO, Duration::ZERO);
     assert!(ask().is_none());
     assert!(l.settle(WAIT));
     let key = Key {
-        source: l.sources_known_for(&k, Duration::MAX).unwrap()[0].clone(),
+        source: l
+            .sources_known_for(&k, Duration::MAX, Duration::ZERO)
+            .unwrap()[0]
+            .clone(),
         px: 16,
     };
     l.status(&key);
     assert!(l.settle(WAIT));
     let bytes = l.bytes();
+    // A list that shows it all the time doesn't look at its file again.
+    let always = Duration::from_secs(3600);
+    assert!(l.sources_known_for(&k, Duration::ZERO, always).is_some());
+    assert!(l.settle(WAIT));
+    assert_eq!(l.resolves(), 1);
     // Looked at again, the same as before: not read again.
     assert!(ask().is_some());
     assert!(l.settle(WAIT));
@@ -1400,48 +1407,74 @@ fn a_program_that_changed_is_read_again() {
     assert_eq!(l.loads(), 2, "once");
 }
 
-/// Shut: reads of files called "stuck" wait until it is opened.
-static GATE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+/// A gate that reads wait at until the test opens it.
+struct Gate(Mutex<bool>, Condvar);
 
-fn stuck_load(s: &Source, px: u32) -> Option<Pixels> {
-    if matches!(s, Source::File { path, .. } if path.to_string_lossy().contains("stuck")) {
-        let mut open = GATE.0.lock().unwrap();
+impl Gate {
+    const fn shut() -> Gate {
+        Gate(Mutex::new(false), Condvar::new())
+    }
+
+    fn open(&self) {
+        *self.0.lock().unwrap() = true;
+        self.1.notify_all();
+    }
+
+    fn wait(&self) {
+        let mut open = self.0.lock().unwrap();
         while !*open {
-            open = GATE.1.wait(open).unwrap();
+            open = self.1.wait(open).unwrap();
         }
     }
-    fake_load(s, px)
 }
 
-/// A read that doesn't end is given up, and the icons after it still come; when several don't end,
-/// nothing more is read until they do. No list waits forever.
-#[test]
-fn a_read_that_never_ends_keeps_no_other_icon_away() {
-    let l = Loader::new(stuck_load, BUDGET, 100);
-    let key = |name: String| Key {
+fn is_called(s: &Source, name: &str) -> bool {
+    matches!(s, Source::File { path, .. } if path.to_string_lossy().contains(name))
+}
+
+fn key_of(name: &str) -> Key {
+    Key {
         source: Source::File {
             path: name.into(),
             index: 0,
         },
         px: 16,
-    };
-    let stuck = |n: u32| key(format!("stuck{n}.exe"));
-    let until = |done: &dyn Fn(&State) -> bool| {
-        let end = Instant::now() + WAIT;
-        while !done(&l.lock()) {
-            assert!(Instant::now() < end, "it hangs");
-            std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Waits for `done`; the limit is only there so that a hang fails.
+fn until(l: &Loader, done: &dyn Fn(&State) -> bool) {
+    let end = Instant::now() + WAIT;
+    while !done(&l.lock()) {
+        assert!(Instant::now() < end, "it hangs");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn reading(k: &Key) -> impl Fn(&State) -> bool {
+    let k = k.clone();
+    move |s| matches!(&s.busy, Some((Job::Load(b), _)) if *b == k)
+}
+
+/// A read that doesn't end is given up, and the icons after it still come; when several don't end,
+/// nothing more is read until one does. No list waits forever, and what wasn't read is read then.
+#[test]
+fn a_read_that_never_ends_keeps_no_other_icon_away() {
+    static GATE: Gate = Gate::shut();
+    fn stuck_load(s: &Source, px: u32) -> Option<Pixels> {
+        if is_called(s, "stuck") {
+            GATE.wait();
         }
-    };
-    let at_it = |k: &Key| {
-        let k = k.clone();
-        move |s: &State| matches!(&s.busy, Some((Job::Load(b), _)) if *b == k)
-    };
+        fake_load(s, px)
+    }
+    let l = Loader::new(stuck_load, BUDGET, 100);
+    assert_eq!(l.waiting(), None);
+    let stuck = |n: u32| key_of(&format!("stuck{n}.exe"));
+    let after = |n: u32| key_of(&format!("after{n}.exe"));
     for n in 1..=MOST_STUCK {
         l.status(&stuck(n));
-        let after = key(format!("after{n}.exe"));
-        l.status(&after);
-        until(&at_it(&stuck(n)));
+        l.status(&after(n));
+        until(&l, &reading(&stuck(n)));
         // Not before its time.
         l.check(WAIT * 100);
         assert_eq!(l.status(&stuck(n)), Status::Loading);
@@ -1449,12 +1482,13 @@ fn a_read_that_never_ends_keeps_no_other_icon_away() {
         assert_eq!(l.status(&stuck(n)), Status::Missing, "{n}");
         if n < MOST_STUCK {
             assert!(l.settle(WAIT));
-            assert_eq!(l.status(&after), Status::Ready, "{n}");
+            assert_eq!(l.status(&after(n)), Status::Ready, "{n}");
         } else {
-            assert_eq!(l.status(&after), Status::Missing);
+            assert_eq!(l.status(&after(n)), Status::Missing);
         }
     }
-    assert_eq!(l.status(&key("later.exe".into())), Status::Missing);
+    let later = key_of("later.exe");
+    assert_eq!(l.status(&later), Status::Missing);
     let unread = Known {
         kind: Kind::Office,
         ..Default::default()
@@ -1463,17 +1497,70 @@ fn a_read_that_never_ends_keeps_no_other_icon_away() {
         *l.sources(&unread).unwrap(),
         [Source::Bundled(Kind::Office)]
     );
-
-    *GATE.0.lock().unwrap() = true;
-    GATE.1.notify_all();
-    until(&|s| s.stuck == 0);
-    let later = key("later.exe".into());
-    assert_eq!(l.status(&later), Status::Loading);
-    assert!(l.settle(WAIT));
-    assert_eq!(l.status(&later), Status::Ready);
     assert_eq!(
-        l.status(&stuck(1)),
-        Status::Missing,
-        "a late answer is dropped"
+        l.waiting(),
+        Some(LATE_POLL),
+        "drawn again for a late answer"
     );
+
+    GATE.open();
+    until(&l, &|s| s.stuck == 0);
+    for n in 1..=MOST_STUCK {
+        assert_eq!(l.status(&stuck(n)), Status::Ready, "a late answer counts");
+    }
+    // Neither was read while nothing was: both are now.
+    l.status(&after(MOST_STUCK));
+    l.status(&later);
+    assert!(l.settle(WAIT));
+    assert_eq!(l.status(&after(MOST_STUCK)), Status::Ready);
+    assert_eq!(l.status(&later), Status::Ready);
+    assert_eq!(l.waiting(), None);
+}
+
+/// A drive that is slow to wake: its icon shows once it answers, with no restart, and it isn't
+/// read a second time meanwhile, which would use up the threads.
+#[test]
+fn a_slow_read_that_ends_after_it_was_given_up_still_gives_its_icon() {
+    static GATE: Gate = Gate::shut();
+    fn slow_load(s: &Source, px: u32) -> Option<Pixels> {
+        if is_called(s, "slow") {
+            GATE.wait();
+        }
+        fake_load(s, px)
+    }
+    let l = Loader::new(slow_load, BUDGET, 100);
+    let slow = key_of("slow.exe");
+    l.status(&slow);
+    until(&l, &reading(&slow));
+    l.check(Duration::ZERO);
+    assert_eq!(l.status(&slow), Status::Missing);
+    assert!(l.settle(WAIT));
+    assert_eq!((l.loads(), l.lock().stuck), (0, 1));
+    GATE.open();
+    until(&l, &|s| s.stuck == 0);
+    assert_eq!(l.status(&slow), Status::Ready);
+    assert!(l.pixels(&slow).is_some());
+    assert_eq!(l.loads(), 1);
+}
+
+/// The same for the look at an item's files: its own sources take our drawing's place.
+#[test]
+fn a_slow_look_at_the_files_still_gives_the_items_sources() {
+    static GATE: Gate = Gate::shut();
+    fn slow_resolve(k: &Known) -> Vec<Source> {
+        GATE.wait();
+        vec![key_of("own.exe").source, Source::Bundled(k.kind)]
+    }
+    let l = Loader::new(fake_load, BUDGET, 100).resolving_with(slow_resolve);
+    let k = Known::default();
+    let ask = || l.sources_known_for(&k, Duration::ZERO, Duration::ZERO);
+    assert!(ask().is_none());
+    until(&l, &|s| s.busy.is_some());
+    l.check(Duration::ZERO);
+    assert_eq!(*ask().unwrap(), [Source::Bundled(Kind::App)]);
+    assert!(l.lock().queue.is_empty(), "not looked at a second time");
+    GATE.open();
+    until(&l, &|s| s.stuck == 0);
+    let found = l.sources(&k).unwrap();
+    assert_eq!(found[0], key_of("own.exe").source);
 }

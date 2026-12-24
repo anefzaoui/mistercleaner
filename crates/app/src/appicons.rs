@@ -17,7 +17,7 @@
 //!   (`pages/table.rs`) draws it.
 //!
 //! The thread gives a read ten seconds, then goes on without it ([`PATIENCE`]); a program that
-//! changed on the disk is read again while its row shows ([`RECHECK`]).
+//! changed on the disk is read again when its list is next shown ([`RECHECK`]).
 //!
 //! A generic icon is the last resort: [`GENERIC_USES`] lists where one is still used.
 
@@ -234,11 +234,6 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
         "Debloat's apps without a picture in their package",
         "Bundled(kind): some hidden parts of Windows (dialogs, first-run pages) name a logo that \
          isn't in their folder, or is an empty picture, so there is none to read",
-    ),
-    (
-        "a browser extension without a picture to read",
-        "Bundled(Addon), our puzzle piece: its manifest names none, only a drawing (.svg), or one \
-         that isn't in its folder or package",
     ),
 ];
 
@@ -1240,8 +1235,12 @@ struct Entry {
     /// When it was last asked for (the clock below), for dropping the oldest first.
     used: u64,
     bytes: usize,
-    /// Its file changed since: it is read again when next asked for, and shown as it was until then.
+    /// It is read again when next asked for, and shown as it was until then: its file changed
+    /// since, or it was never read because nothing was ([`MOST_STUCK`]).
     changed: bool,
+    /// Its read was given up and hasn't come back: the answer still counts, however late, and it
+    /// isn't read a second time meanwhile.
+    late: bool,
 }
 
 /// An item's sources, once its `Known` is resolved on the loader's thread.
@@ -1252,6 +1251,10 @@ struct Chain {
     used: u64,
     /// When it was resolved, or last asked for again.
     at: Instant,
+    /// When a list last showed it.
+    shown: Instant,
+    /// Its look at the files was given up and hasn't come back, as [`Entry::late`].
+    late: bool,
 }
 
 /// The loader thread's work: an item to resolve, or one icon to read.
@@ -1309,16 +1312,25 @@ pub struct Loader {
 pub const BUDGET: usize = 32 << 20;
 
 /// How long one read may take. A drive that is failing, or a program of the shell's that hangs, would
-/// else keep every other icon away: the read counts as having no icon, and a new thread goes on.
+/// else keep every other icon away: the item shows its next source and a new thread goes on. A drive
+/// that was only slow to wake still answers, and its icon is shown then.
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// The most threads given up at one time. Then nothing more is read, and what isn't there yet shows
 /// our own icons, until one of them comes back.
 const MOST_STUCK: u32 = 4;
 
-/// How old what is known of an item may be, while a list shows it, before its files are looked at
-/// again: a program that was updated, installed or removed meanwhile.
+/// How old what is known of an item may be, when a list shows it again, before its files are looked
+/// at again: a program that was updated, installed or removed meanwhile.
 const RECHECK: Duration = Duration::from_secs(30);
+
+/// How long a list mustn't have shown an item for it to count as shown again. A page that is drawn
+/// all the time (live values) never looks at the files again, which could keep a drive awake.
+const PAUSE: Duration = Duration::from_secs(5);
+
+/// How often a list is drawn again while a read that was given up may still answer. Shorter than
+/// [`PAUSE`], so this drawing alone never counts as showing an item again.
+const LATE_POLL: Duration = Duration::from_secs(2);
 
 /// How often a list with an icon still being read is drawn again: the thread never wakes the
 /// window itself (holding the window would keep both alive).
@@ -1405,7 +1417,7 @@ impl Loader {
             tracing::error!("the icon loader's thread didn't start ({e}): lists show our icons");
             let mut s = self.lock();
             s.worker = false;
-            s.without_reading();
+            s.without_reading(false);
         }
     }
 
@@ -1427,13 +1439,13 @@ impl Loader {
             Job::Load(key) => kind_of(&key.source),
         };
         tracing::warn!("the icon loader gave up a read that didn't end ({what})");
-        s.give_up(&job);
+        s.give_up(&job, true, false);
         s.thread += 1;
         s.stuck += 1;
         if s.stuck >= MOST_STUCK {
             tracing::error!("{} icon reads didn't end: lists show our icons", s.stuck);
             s.worker = false;
-            s.without_reading();
+            s.without_reading(true);
             return;
         }
         drop(s);
@@ -1444,12 +1456,17 @@ impl Loader {
     /// (it reads files and the registry, which the window's thread never does).
     pub fn sources(&self, k: &Known) -> Option<Arc<Vec<Source>>> {
         self.check(PATIENCE);
-        self.sources_known_for(k, RECHECK)
+        self.sources_known_for(k, RECHECK, PAUSE)
     }
 
-    /// [`Loader::sources`], resolved again when older than `recheck`; until that is done, as they
-    /// were.
-    fn sources_known_for(&self, k: &Known, recheck: Duration) -> Option<Arc<Vec<Source>>> {
+    /// [`Loader::sources`], resolved again when older than `recheck` and not shown for `pause`;
+    /// until that is done, as they were.
+    fn sources_known_for(
+        &self,
+        k: &Known,
+        recheck: Duration,
+        pause: Duration,
+    ) -> Option<Arc<Vec<Source>>> {
         let mut s = self.lock();
         s.clock += 1;
         let now = s.clock;
@@ -1457,7 +1474,8 @@ impl Loader {
         if let Some(c) = s.chains.get_mut(k) {
             c.used = now;
             let sources = c.sources.clone();
-            if reads && sources.is_some() && c.at.elapsed() >= recheck {
+            let again = std::mem::replace(&mut c.shown, Instant::now()).elapsed() >= pause;
+            if reads && again && !c.late && sources.is_some() && c.at.elapsed() >= recheck {
                 c.at = Instant::now();
                 self.enqueue(s, Job::Resolve(Box::new(k.clone())));
             }
@@ -1473,6 +1491,8 @@ impl Loader {
                 stamps: Vec::new(),
                 used: now,
                 at: Instant::now(),
+                shown: Instant::now(),
+                late: false,
             },
         );
         self.enqueue(s, Job::Resolve(Box::new(k.clone())));
@@ -1493,7 +1513,7 @@ impl Loader {
                 Slot::Missing => Status::Missing,
                 Slot::Ready { .. } => Status::Ready,
             };
-            if reads && std::mem::take(&mut e.changed) {
+            if reads && !e.late && std::mem::take(&mut e.changed) {
                 self.enqueue(s, Job::Load(key.clone()));
             }
             return status;
@@ -1508,10 +1528,22 @@ impl Loader {
                 used: now,
                 bytes: 0,
                 changed: false,
+                late: false,
             },
         );
         self.enqueue(s, Job::Load(key.clone()));
         Status::Loading
+    }
+
+    /// When to draw a list again for an answer that may still come: none when nothing is being
+    /// read. The thread can't wake the window itself ([`POLL`]).
+    fn waiting(&self) -> Option<Duration> {
+        let s = self.lock();
+        if s.busy.is_some() || !s.queue.is_empty() {
+            Some(POLL)
+        } else {
+            (s.stuck > 0).then_some(LATE_POLL)
+        }
     }
 
     /// The pixels of a key that is ready and not yet made a texture (tests).
@@ -1585,35 +1617,39 @@ impl Loader {
 
 impl State {
     /// `job` ended without an answer: an icon not read yet is missing, an item not resolved yet
-    /// shows ours. What was read before stays.
-    fn give_up(&mut self, job: &Job) {
+    /// shows ours. What was read before stays. `late`: a thread is still at it and may answer.
+    /// `again`: an icon never tried is read when next asked for (an item is looked at again when
+    /// its list is, [`RECHECK`]).
+    fn give_up(&mut self, job: &Job, late: bool, again: bool) {
         match job {
             Job::Resolve(k) => {
-                if let Some(c) = self.chains.get_mut(&**k)
-                    && c.sources.is_none()
-                {
-                    c.sources = Some(Arc::new(vec![Source::Bundled(k.kind)]));
+                if let Some(c) = self.chains.get_mut(&**k) {
+                    c.late = late;
+                    c.sources
+                        .get_or_insert_with(|| Arc::new(vec![Source::Bundled(k.kind)]));
                 }
             }
             Job::Load(key) => {
-                if let Some(e) = self.entries.get_mut(key)
-                    && matches!(e.slot, Slot::Loading)
-                {
-                    e.slot = Slot::Missing;
+                if let Some(e) = self.entries.get_mut(key) {
+                    e.late = late;
+                    e.changed |= again;
+                    if matches!(e.slot, Slot::Loading) {
+                        e.slot = Slot::Missing;
+                    }
                 }
             }
         }
     }
 
     /// Nothing is read for now: every job waiting ends without an answer.
-    fn without_reading(&mut self) {
+    fn without_reading(&mut self, again: bool) {
         for job in std::mem::take(&mut self.queue) {
-            self.give_up(&job);
+            self.give_up(&job, false, again);
         }
     }
 
-    /// Takes thread `number`'s answer, unless it was given up meanwhile: then a newer thread is at
-    /// work, and this one ends.
+    /// Thread `number` is back from its read: whether it is still the one at work. One that was
+    /// given up gives its answer to what still waits for it, then ends: a newer one is at work.
     fn back(&mut self, number: u64) -> bool {
         if self.thread == number {
             self.busy = None;
@@ -1676,12 +1712,11 @@ fn work(
                     return;
                 };
                 let mut s = sh.state.lock().unwrap_or_else(|e| e.into_inner());
-                if !s.back(number) {
-                    return;
-                }
+                let at_work = s.back(number);
                 s.resolves += 1;
                 let mut changed = Vec::new();
-                if let Some(c) = s.chains.get_mut(&*k) {
+                if let Some(c) = s.chains.get_mut(&*k).filter(|c| at_work || c.late) {
+                    c.late = false;
                     let before = c.sources.iter().flat_map(|b| b.iter()).zip(&c.stamps);
                     let before: HashMap<&Source, &u64> = before.collect();
                     changed.extend(got.iter().zip(&stamps).filter_map(|(source, now)| {
@@ -1699,6 +1734,9 @@ fn work(
                     }
                 }
                 evict(&mut s, budget, max_entries, None);
+                if !at_work {
+                    return;
+                }
             }
             Job::Load(key) => {
                 let got =
@@ -1714,12 +1752,11 @@ fn work(
                     return;
                 };
                 let mut s = sh.state.lock().unwrap_or_else(|e| e.into_inner());
-                if !s.back(number) {
-                    return;
-                }
+                let at_work = s.back(number);
                 s.loads += 1;
                 let bytes = got.as_ref().map_or(0, |p| p.rgba.len());
-                if let Some(e) = s.entries.get_mut(&key) {
+                if let Some(e) = s.entries.get_mut(&key).filter(|e| at_work || e.late) {
+                    e.late = false;
                     e.slot = match got {
                         Some(p) => Slot::Ready {
                             pixels: Some(Arc::new(p)),
@@ -1731,6 +1768,9 @@ fn work(
                     s.bytes = s.bytes - before + bytes;
                 }
                 evict(&mut s, budget, max_entries, Some(&key));
+                if !at_work {
+                    return;
+                }
             }
         }
     }
@@ -1799,6 +1839,15 @@ pub fn draw(ui: &Ui, k: &Known, r: Rect) {
         ctx.request_repaint_after(POLL);
         return;
     };
+    // An answer on its way while something else is shown (a changed program, a slow drive) is drawn
+    // without waiting for the person to move the mouse. Asked right after each look, so none that
+    // comes between two is missed.
+    let wake = || {
+        if let Some(soon) = loader.waiting() {
+            ctx.request_repaint_after(soon);
+        }
+    };
+    wake();
     for source in sources.iter() {
         if let Source::Bundled(kind) = source {
             icons::draw(ui, kind.icon(), r, Color32::WHITE);
@@ -1808,7 +1857,9 @@ pub fn draw(ui: &Ui, k: &Known, r: Rect) {
             source: source.clone(),
             px,
         };
-        match loader.status(&key) {
+        let status = loader.status(&key);
+        wake();
+        match status {
             Status::Loading => {
                 ctx.request_repaint_after(POLL);
                 return;
