@@ -2405,3 +2405,32 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "clipboard-history"
+name = "Keep no clipboard history"
+does = "Windows only remembers the last thing you copied."
+loses = "Windows key + V no longer shows what you copied before."
+page = "privacy"
+group = "Account and sync"
+words = ["copy", "paste"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:clipboard"
+windows = [
+    { from = 17763, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowclipboardhistory" },
+    { from = 17763, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowclipboardhistory", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
+name = "AllowClipboardHistory"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
