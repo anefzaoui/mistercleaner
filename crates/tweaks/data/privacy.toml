@@ -1014,3 +1014,31 @@ kind = "dword"
 on = 0
 off = "not there"
 also-off = [1]
+
+[[tweak]]
+id = "recent-items"
+name = "Don't show recently opened files"
+does = "Start, the taskbar's jump lists and File Explorer no longer list the files you opened last."
+loses = "You can't go back to a recent file from these lists."
+page = "privacy"
+group = "Activity history"
+words = ["recent documents", "jump lists"]
+level = "careful"
+after = "explorer"
+admin = false
+settings = "ms-settings:personalization-start"
+windows = [
+    { from = 10240, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_TrackDocs"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
