@@ -225,6 +225,12 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
          Windows' own, without an icon) or is too long to be a command",
     ),
     (
+        "Disk Analyzer's files that hold no icon of their own",
+        "the shell's stock icon or our drawing for the file's kind: Explorer takes a document's icon \
+         from its type's settings, which any program can point anywhere; programs and icon files \
+         show their own",
+    ),
+    (
         "Debloat's apps without a picture in their package",
         "Bundled(kind): some hidden parts of Windows (dialogs, first-run pages) name a logo that \
          isn't in their folder, or is an empty picture, so there is none to read",
