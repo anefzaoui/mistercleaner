@@ -7,7 +7,6 @@ use mcl_lists::{Kept as Entry, List, Lists};
 
 use super::{NOT_KEPT, NOT_YET, cookies, demo, exclude, include, parts, schedule};
 use crate::prefs::Kept;
-use crate::widgets::button;
 
 /// What an earlier run saved.
 #[derive(Clone, Debug, Default)]
@@ -16,8 +15,6 @@ pub struct Saved {
     pub plan: Plan,
     /// The saved plan isn't understood: nothing is planned.
     pub plan_unread: bool,
-    /// The settings are an earlier copy's.
-    pub earlier: bool,
 }
 
 #[derive(Default)]
@@ -95,12 +92,19 @@ pub fn list_page(ui: &mut Ui, r: Rect, id: &str, st: &mut State, kept: Kept) {
         "exclude" => exclude::page(ui, r, st),
         _ => schedule::page(ui, r, st, made_up.is_some()),
     }
+    let unsure = st.saved.lists.unsure && id != "scheduling";
+    if unsure {
+        let size = vec2(104.0, parts::H);
+        let at = Rect::from_min_size(r.max - vec2(16.0 + size.x, 32.0), size);
+        if parts::push(ui, at, "They are right", false, None) {
+            st.saved.lists.unsure = false;
+            st.lists_changed();
+        }
+    }
     let said = match kept {
+        _ if unsure => Some(UNSURE),
         Kept::No => Some(NOT_KEPT),
         Kept::NotYet => Some(NOT_YET),
-        Kept::Yes if st.saved.earlier => Some(
-            "An earlier copy of your settings is in use: your newest entries may be missing here.",
-        ),
         Kept::Yes => None,
     };
     if let Some(said) = said {
@@ -108,6 +112,10 @@ pub fn list_page(ui: &mut Ui, r: Rect, id: &str, st: &mut State, kept: Kept) {
         parts::label(ui, Id::unique("options-kept"), at, said, false);
     }
 }
+
+/// Under a list that may miss something (`Lists::unsure`), beside the button that says it doesn't.
+const UNSURE: &str = "Your settings couldn't be read in full. Is an entry missing here? Nothing is \
+    analyzed until you say.";
 
 /// Entries just taken out of a list, to put back.
 pub struct Undo<T> {
@@ -126,7 +134,8 @@ pub fn remove<T: Entry + Clone>(
 ) -> bool {
     let size = vec2(96.0, parts::H);
     let can = !selected.is_empty();
-    let pressed = button(ui, Rect::from_min_size(at, size), "Remove", false, can).clicked();
+    let why = (!can).then_some("Select an entry in the list first.");
+    let pressed = parts::push(ui, Rect::from_min_size(at, size), "Remove", false, why);
     if can && (pressed || by_key) {
         let before = list.clone();
         list.remove(selected);
@@ -140,7 +149,7 @@ pub fn remove<T: Entry + Clone>(
     undo.take_if(|u| u.after != *list);
     if undo.is_some() {
         let at = Rect::from_min_size(at + vec2(0.0, 34.0), size);
-        if button(ui, at, "Put back", false, true).clicked()
+        if parts::push(ui, at, "Put back", false, None)
             && let Some(u) = undo.take()
         {
             *list = u.before;
@@ -214,7 +223,7 @@ mod tests {
     /// The real pages in every made-up state, with all their text inside the page.
     #[test]
     fn every_page_draws_in_every_state() {
-        for which in ["1", "empty", "unread"] {
+        for which in ["1", "empty", "unread", "unsure"] {
             for id in ["cookies", "include", "exclude", "scheduling"] {
                 assert!(is_list(id));
                 let mut w = Window::new(which);
@@ -262,6 +271,52 @@ mod tests {
         // Nothing to put back any more.
         w.click("exclude", pos2(930.0, 171.0));
         assert_eq!(w.st.lists().exclude, before);
+    }
+
+    /// Lists that may miss something stay so until the person says that they are right.
+    #[test]
+    fn unsure_lists_are_right_once_the_person_says_so() {
+        let mut w = Window::new("unsure");
+        for id in ["exclude", "cookies", "include"] {
+            w.frame(id, vec![]);
+            let drawn = w.frame(id, vec![]);
+            assert!(drawn.iter().any(|d| d.text == UNSURE), "{id}");
+        }
+        assert!(w.st.lists().check().is_err());
+        w.click("exclude", pos2(930.0, 690.0));
+        let saved = w.st.lists_to_save().expect("a change");
+        assert!(saved.check().is_ok());
+        assert_eq!(saved.exclude, demo::saved("1").lists.exclude);
+    }
+
+    /// What is drawn is said to a screen reader where it is drawn, and what is off says why.
+    #[test]
+    fn hints_and_buttons_that_are_off_are_said() {
+        use egui::accesskit::Role;
+        for id in ["cookies", "include", "exclude", "scheduling"] {
+            let mut st = State::default();
+            st.use_saved(demo::saved("1"));
+            let ctx = Context::default();
+            ctx.enable_accesskit();
+            let body = Rect::from_min_max(pos2(256.0, 60.0), pos2(1008.0, 709.0));
+            let mut nodes = Vec::new();
+            for _ in 0..2 {
+                let mut out = ctx.run_ui(RawInput::default(), |ui| {
+                    list_page(ui, body, id, &mut st, Kept::Yes);
+                });
+                out.textures_delta.clear();
+                let update = out.platform_output.accesskit_update.expect("a tree");
+                nodes = update.nodes.into_iter().map(|(_, n)| n).collect::<Vec<_>>();
+            }
+            for n in &nodes {
+                if matches!(n.role(), Role::Button | Role::CheckBox) && n.is_disabled() {
+                    assert!(n.description().is_some(), "{id}: {:?} is off", n.label());
+                }
+                if let Some(hint) = n.placeholder() {
+                    assert_eq!(n.description(), Some(hint), "{id}");
+                }
+            }
+        }
     }
 
     /// Made-up lists for a picture never reach the settings.

@@ -9,7 +9,6 @@ use super::parts::{self, H, Line, Lines};
 use crate::appicons::{Known, Stock};
 use crate::pages::heading;
 use crate::pages::table::Col;
-use crate::widgets::button;
 
 const COLS: [Col; 3] = [
     Col {
@@ -69,7 +68,7 @@ fn line(entry: &Entry<Exclusion>) -> Line {
 /// The row of an entry this version can't read: it stays, and can be removed.
 pub fn unknown<T: std::fmt::Debug>(entry: &Entry<T>, note: &str) -> Line {
     let text = match entry {
-        Entry::Unknown(value) => value.to_string(),
+        Entry::Unknown(value) | Entry::NoList(value) => value.to_string(),
         Entry::Known(_) => String::new(),
     };
     Line {
@@ -105,14 +104,20 @@ impl Page {
         match self.typed() {
             Err(why) => self.said = why.says().to_owned(),
             Ok(entry) => {
-                let name = entry.names();
-                if list.add(entry) {
-                    self.said = format!("Added: {name}");
-                    self.first.clear();
-                    self.second.clear();
-                    return true;
+                self.said = format!("Added: {}", entry.names());
+                if let Exclusion::Kinds { kinds, .. } = &entry
+                    && let Some(hint) = mcl_lists::paths::hint(kinds)
+                {
+                    self.said = format!("{}. {hint}", self.said);
                 }
-                self.said = "This is on the list already.".to_owned();
+                match list.add(entry) {
+                    Ok(()) => {
+                        self.first.clear();
+                        self.second.clear();
+                        return true;
+                    }
+                    Err(why) => self.said = why.to_owned(),
+                }
             }
         }
         false
@@ -172,7 +177,7 @@ pub fn page(ui: &mut Ui, r: Rect, st: &mut State) {
         enter |= parts::field(ui, id.with("second"), second, &mut page.second, name, hint);
     }
     let add = Rect::from_min_size(pos2(right - 96.0, y), vec2(96.0, H));
-    if button(ui, add, "Add", true, true).clicked() || enter {
+    if parts::push(ui, add, "Add", true, None) || enter {
         changed |= page.add(list);
     }
     let at = pos2(r.left() + 16.0, y + 36.0);
@@ -215,5 +220,9 @@ mod tests {
             line(&list.0[1]).cells,
             ["Kinds of files", "Every drive", "*.pst"]
         );
+        assert_eq!(page.said, "Added: Every drive");
+        page.second = "docx".into();
+        assert!(page.add(&mut list));
+        assert!(page.said.contains("*.docx"), "{}", page.said);
     }
 }

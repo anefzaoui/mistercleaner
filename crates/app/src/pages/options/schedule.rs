@@ -9,7 +9,6 @@ use super::demo;
 use super::lists::State;
 use super::parts;
 use crate::pages::heading;
-use crate::widgets::button;
 
 // The button that would make the task is drawn off, and starts nothing.
 const _: () = assert!(!crate::abilities::SCHEDULE, "no code makes the task yet");
@@ -144,13 +143,13 @@ pub fn page(ui: &mut Ui, r: Rect, st: &mut State, made_up: bool) {
         plan.minute = parts::step(ui, id.with("minute"), at, "Minute", plan.minute, (0, 59));
         y += 40.0;
         let words = "Start it as soon as possible after a time the PC was off";
-        if parts::check(ui, id.with("late"), pos2(x, y), words, plan.catch_up, true) {
+        if parts::check(ui, id.with("late"), pos2(x, y), words, plan.catch_up, None) {
             plan.catch_up = !plan.catch_up;
         }
         y += 24.0;
         let words = "Also when a notebook runs on its battery";
         let battery = plan.on_battery;
-        if parts::check(ui, id.with("battery"), pos2(x, y), words, battery, true) {
+        if parts::check(ui, id.with("battery"), pos2(x, y), words, battery, None) {
             plan.on_battery = !plan.on_battery;
         }
         y += 36.0;
@@ -179,9 +178,7 @@ pub fn page(ui: &mut Ui, r: Rect, st: &mut State, made_up: bool) {
         );
     }
     let r_button = Rect::from_min_size(pos2(left, bottom), vec2(130.0, 30.0));
-    let resp = button(ui, r_button, "Start by itself", true, false);
-    ui.ctx()
-        .accesskit_node_builder(resp.id, |b| b.set_description(OFF));
+    parts::push(ui, r_button, "Start by itself", true, Some(OFF));
     let width = r.right() - 16.0 - left;
     let at = pos2(left, r_button.bottom() + 10.0);
     parts::lines(ui, id.with("off"), at, width, OFF, true);

@@ -61,19 +61,32 @@ pub fn field(ui: &mut Ui, id: Id, r: Rect, words: &mut String, name: &str, hint:
     let got = inner.add(edit);
     ui.ctx().accesskit_node_builder(got.id, |n| {
         n.set_label(name);
-        n.set_placeholder(hint);
+        if empty {
+            // Said as well as shown: not every reader says a placeholder.
+            n.set_placeholder(hint);
+            n.set_description(hint);
+        }
     });
     if empty {
         // Drawn here: egui's own hint is faded for its light look, unreadable in the dark theme.
         let at = r.min + vec2(8.0, 6.0);
         text::draw(ui, at, hint, UI, t.text_dim, t.box_fill);
     }
-    if got.has_focus() {
-        let stroke = egui::Stroke::new(1.0, t.accent);
-        ui.painter()
-            .rect_stroke(r, 0.0, stroke, egui::StrokeKind::Inside);
+    if got.has_focus() && crate::list::keyboard_in_use(ui.ctx()) {
+        crate::list::focus_mark(ui, r.shrink(2.0), t.text);
     }
     got.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
+}
+
+/// A button that is off for the reason in `off`, which a screen reader says with it; true when it was
+/// pressed.
+pub fn push(ui: &mut Ui, r: Rect, name: &str, primary: bool, off: Option<&str>) -> bool {
+    let resp = w::button(ui, r, name, primary, off.is_none());
+    if let Some(why) = off {
+        ui.ctx()
+            .accesskit_node_builder(resp.id, |b| b.set_description(why));
+    }
+    off.is_none() && resp.clicked()
 }
 
 /// Joined buttons, one of which is on, as the theme's. Each has a width of its own; `what` is what is
@@ -118,14 +131,20 @@ pub fn choices(
     picked
 }
 
-/// A check box with its text; true when it was clicked. One that is off for now (`can`) takes none.
-pub fn check(ui: &mut Ui, id: Id, at: Pos2, name: &str, on: bool, can: bool) -> bool {
+/// A check box with its text; true when it was clicked. One that can't be used for now takes none, for
+/// the reason in `off`.
+pub fn check(ui: &mut Ui, id: Id, at: Pos2, name: &str, on: bool, off: Option<&str>) -> bool {
     let t = theme::get();
+    let can = off.is_none();
     let width = 20.0 + text::width(ui, name, UI);
     let r = Rect::from_min_size(at, vec2(width, 16.0));
     let sense = if can { Sense::click() } else { Sense::hover() };
     let resp = ui.interact(r, id, sense);
     resp.widget_info(|| WidgetInfo::selected(Role::CheckBox, can, on, name));
+    if let Some(why) = off {
+        ui.ctx()
+            .accesskit_node_builder(id, |b| b.set_description(why));
+    }
     let b = Rect::from_min_size(at + vec2(0.0, 1.0), vec2(13.0, 13.0));
     px_rect(ui, b, if can { t.button_border } else { t.border });
     px_rect(ui, b.shrink(1.0), t.box_fill);
@@ -216,6 +235,7 @@ pub fn step(ui: &mut Ui, id: Id, at: Pos2, name: &str, n: u8, (least, most): (u8
     ui.ctx().accesskit_node_builder(id, |b| {
         b.set_role(Role::SpinButton);
         b.set_label(name);
+        b.set_value(shown.as_str());
         b.set_numeric_value(f64::from(out));
         b.set_min_numeric_value(f64::from(least));
         b.set_max_numeric_value(f64::from(most));

@@ -5,7 +5,8 @@
 use std::time::{Duration, Instant};
 
 use egui::{Id, Rect, Ui, pos2, vec2};
-use mcl_lists::{Disk, Entry, Inclusion, List, Look, Refused};
+use mcl_lists::include::Goes;
+use mcl_lists::{Entry, Inclusion, List, Refused};
 
 use super::demo;
 use super::exclude::unknown;
@@ -15,7 +16,6 @@ use crate::appicons::{Known, Stock};
 use crate::pages::heading;
 use crate::pages::table::Col;
 use crate::tools::reading::{News, Reading, Stands, THREADS};
-use crate::widgets::button;
 
 const COLS: [Col; 3] = [
     Col {
@@ -71,19 +71,22 @@ impl Default for Page {
     }
 }
 
-/// Each entry with its answer from the disk, its path spelled as it is there.
-fn judge(entries: Vec<Inclusion>) -> Vec<Judged> {
-    let account = crate::cleaning::account::Account::current();
-    let places = crate::cleaning::person::places(&account.env);
+/// Each entry with its answer from the disk. A `new` one comes back as it goes on the list
+/// ([`Inclusion::found`]).
+fn judge(entries: Vec<Inclusion>, new: bool) -> Vec<Judged> {
+    use crate::cleaning::person::{DISK, places};
+    let places = places(&crate::cleaning::account::Account::current());
     entries
         .into_iter()
-        .map(|e| {
-            let answer = e.judge(&places, &Disk);
-            let real = Disk.real(e.path()).filter(|_| answer.is_ok());
-            match real {
-                Some(real) => (e.at(real), answer),
-                None => (e, answer),
+        .map(|e| match new {
+            false => {
+                let answer = e.judge(&places, &DISK);
+                (e, answer)
             }
+            true => match e.clone().found(&places, &DISK) {
+                Ok(found) => (found, Ok(())),
+                Err(why) => (e, Err(why)),
+            },
         })
         .collect()
 }
@@ -103,13 +106,14 @@ fn judge_made_up(entries: Vec<Inclusion>) -> Vec<Judged> {
 fn start(
     ctx: &egui::Context,
     entries: Vec<Inclusion>,
+    new: bool,
     made_up: bool,
 ) -> Option<Reading<Vec<Judged>, ()>> {
     let ctx = ctx.clone();
     let work = move |tell: &dyn Fn(News<Vec<Judged>, ()>) -> bool| {
         tell(News::Rows(match made_up || cfg!(test) {
             true => judge_made_up(entries),
-            false => judge(entries),
+            false => judge(entries, new),
         }));
     };
     Reading::start(&THREADS, Instant::now(), work, move || {
@@ -120,11 +124,7 @@ fn start(
 impl Page {
     /// The answer for `entry`: none while it isn't known.
     fn state(&self, entry: &Inclusion) -> Option<Result<(), Refused>> {
-        let at = self.judged.iter().find(|(e, _)| {
-            // The disk's spelling of the same path may differ in its letter case.
-            e.path().eq_ignore_ascii_case(entry.path())
-                && matches!(e, Inclusion::File(_)) == matches!(entry, Inclusion::File(_))
-        });
+        let at = self.judged.iter().rev().find(|(e, _)| e.same_place(entry));
         at.map(|(_, answer)| *answer)
     }
 
@@ -141,9 +141,9 @@ impl Page {
                 true,
             ),
         };
-        let stock = match e {
-            Inclusion::File(_) => Stock::Document,
-            Inclusion::Folder(_) => Stock::Folder,
+        let stock = match e.goes {
+            Goes::File(_) => Stock::Document,
+            Goes::Folder(_) => Stock::Folder,
         };
         Line {
             key: format!("{e:?}"),
@@ -167,7 +167,7 @@ impl Page {
         if opened && self.looking.is_none() {
             let entries: Vec<Inclusion> = list.known().cloned().collect();
             if !entries.is_empty() {
-                self.looking = start(ui.ctx(), entries, made_up.is_some());
+                self.looking = start(ui.ctx(), entries, false, made_up.is_some());
                 fresh = true;
             }
         }
@@ -218,16 +218,20 @@ impl Page {
             match answer {
                 Err(why) => self.said = why.says().to_owned(),
                 Ok(()) => {
-                    let name = entry.path().to_owned();
-                    if list.add(entry.clone()) {
-                        self.judged.push((entry, answer));
-                        self.said = format!("Added: {name}");
-                        self.path.clear();
-                        self.kinds.clear();
-                        changed = true;
-                    } else {
-                        self.said = "This is on the list already.".to_owned();
+                    if let Err(why) = list.add(entry.clone()) {
+                        self.said = why.to_owned();
+                        continue;
                     }
+                    self.said = format!("Added: {}", entry.path());
+                    if let Goes::Folder(f) = &entry.goes
+                        && let Some(hint) = mcl_lists::paths::hint(&f.kinds)
+                    {
+                        self.said = format!("{}. {hint}", self.said);
+                    }
+                    self.judged.push((entry, answer));
+                    self.path.clear();
+                    self.kinds.clear();
+                    changed = true;
                 }
             }
         }
@@ -244,7 +248,7 @@ impl Page {
             Err(why) => self.said = why.says().to_owned(),
             Ok(entry) => {
                 self.said.clear();
-                self.adding = start(ctx, vec![entry], made_up);
+                self.adding = start(ctx, vec![entry], true, made_up);
                 if self.adding.is_none() {
                     self.said = "Windows didn't answer for this place, so it isn't added.".into();
                 }
@@ -315,21 +319,23 @@ pub fn page(ui: &mut Ui, r: Rect, st: &mut State, made_up: Option<&str>) {
     }
     let add = Rect::from_min_size(pos2(right - 96.0, y), vec2(96.0, H));
     let free = page.adding.is_none();
-    if (button(ui, add, "Add", true, free).clicked() || enter) && free {
+    let why = (!free).then_some("The place above is being looked at.");
+    if (parts::push(ui, add, "Add", true, why) || enter) && free {
         page.add(ui.ctx(), made_up.is_some());
     }
     let mut y = y + 36.0;
     if folder {
         let at = pos2(left, y);
         let name = "Also in the folders in it";
-        if parts::check(ui, id.with("sub"), at, name, page.subfolders, true) {
+        if parts::check(ui, id.with("sub"), at, name, page.subfolders, None) {
             page.subfolders = !page.subfolders;
         }
         // The folder can only go when all that is in it does.
         let can = page.subfolders && page.kinds.trim().is_empty();
+        let why = (!can).then_some("It can only go when all that is in it does.");
         let name = "The folder itself too";
         let at = pos2(left + 240.0, y);
-        if parts::check(ui, id.with("itself"), at, name, page.itself && can, can) {
+        if parts::check(ui, id.with("itself"), at, name, page.itself && can, why) {
             page.itself = !page.itself;
         }
         y += 26.0;

@@ -17,7 +17,6 @@ use crate::appicons::{Kind, Known};
 use crate::pages::heading;
 use crate::pages::table::Col;
 use crate::tools::reading::{News, Reading, Stands, THREADS};
-use crate::widgets::button;
 
 const FOUND: [Col; 3] = [
     Col {
@@ -184,7 +183,8 @@ impl Page {
         let offered: Vec<_> = found
             .sites
             .iter()
-            .filter(|s| !kept.known().any(|k| *k == s.site) && s.site.name().contains(search))
+            .filter(|s| !kept.known().any(|k| *k == s.site))
+            .filter(|s| s.site.name().contains(search) || s.site.shown().contains(search))
             .collect();
         self.offered = offered.iter().map(|s| s.site.clone()).collect();
         let browsers = |s: &[String]| s.first().map_or_else(|| browser(""), |b| browser(b));
@@ -193,11 +193,7 @@ impl Page {
                 .iter()
                 .map(|s| Line {
                     key: s.site.name().to_owned(),
-                    cells: vec![
-                        s.site.name().to_owned(),
-                        s.cookies.to_string(),
-                        s.browsers.join(", "),
-                    ],
+                    cells: vec![s.site.shown(), s.cookies.to_string(), s.browsers.join(", ")],
                     number: Some((1, s.cookies)),
                     icon: browsers(&s.browsers),
                     ..Line::default()
@@ -209,12 +205,12 @@ impl Page {
                 let on = found.sites.iter().find(|s| s.site == *site);
                 Line {
                     key: site.name().to_owned(),
-                    cells: vec![site.name().to_owned()],
+                    cells: vec![site.shown()],
                     icon: browsers(on.map_or(&[][..], |s| &s.browsers)),
                     ..Line::default()
                 }
             }
-            Entry::Unknown(_) => {
+            Entry::Unknown(_) | Entry::NoList(_) => {
                 let mut line = unknown(e, "Every cookie stays while this entry is here");
                 line.cells = vec![format!("Can't be read: {}", line.cells[1])];
                 line
@@ -290,13 +286,16 @@ pub fn page(ui: &mut Ui, r: Rect, st: &mut State, made_up: Option<&str>) {
         "A site to keep",
         "example.com",
     );
-    if button(ui, add, "Add", false, true).clicked() || enter {
+    if parts::push(ui, add, "Add", false, None) || enter {
         match Site::new(&page.typed) {
             Err(why) => page.said = why.says().to_owned(),
             Ok(site) => {
                 page.said.clear();
                 page.typed.clear();
-                changed |= list.add(site);
+                match list.add(site) {
+                    Ok(()) => changed = true,
+                    Err(why) => page.said = why.to_owned(),
+                }
             }
         }
     }
@@ -321,16 +320,24 @@ pub fn page(ui: &mut Ui, r: Rect, st: &mut State, made_up: Option<&str>) {
     // Between the two.
     let (from, back) = (page.left.selected(), page.right.selected());
     let at = |n: f32| Rect::from_min_size(pos2(middle + 8.0, y + 60.0 + 34.0 * n), vec2(40.0, H));
-    let keep = button(ui, at(0.0), "Keep", false, !from.is_empty());
-    if keep.clicked() {
+    let why = from
+        .is_empty()
+        .then_some("Select a site in the left list first.");
+    if parts::push(ui, at(0.0), "Keep", false, why) {
         for place in from {
             if let Some(site) = page.offered.get(place) {
-                changed |= list.add(site.clone());
+                match list.add(site.clone()) {
+                    Ok(()) => changed = true,
+                    Err(why) => page.said = why.to_owned(),
+                }
             }
         }
     }
-    let off = button(ui, at(1.0), "Drop", false, !back.is_empty());
-    if (off.clicked() || key) && !back.is_empty() {
+    let why = back
+        .is_empty()
+        .then_some("Select a site in the right list first.");
+    let drop = parts::push(ui, at(1.0), "Drop", false, why);
+    if (drop || key) && !back.is_empty() {
         list.remove(&back);
         changed = true;
     }

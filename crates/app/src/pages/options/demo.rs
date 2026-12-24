@@ -1,11 +1,12 @@
 //! Made-up lists for tests and published pictures (`MCL_OPTIONS_DEMO=1`, debug and `dev` builds): the
 //! sites and folders of the PC a picture is taken on are nobody else's business. With it no browser's
-//! file is read and nothing is saved. `MCL_OPTIONS_DEMO=empty`, `reading`, `late` and `unread` show the
-//! pages' other states.
+//! file is read and nothing is saved. `MCL_OPTIONS_DEMO=empty`, `reading`, `late`, `unread` and
+//! `unsure` show the pages' other states.
 
 use mcl_lists::cookies::{Found, FoundSite, NotRead};
+use mcl_lists::places::{At, Programs};
 use mcl_lists::schedule::{Often, Plan, When};
-use mcl_lists::{Entry, Exclusion, Inclusion, List, Lists, Places, Site};
+use mcl_lists::{Entry, Exclusion, Folders, Inclusion, List, Lists, Look, Places, Site};
 use serde_json::json;
 
 use super::lists::Saved;
@@ -55,6 +56,7 @@ pub fn saved(which: &str) -> Saved {
                 Site::new("mail.example.org"),
                 Site::new("shop.example"),
             ]),
+            unsure: which == "unsure",
         },
         plan: Plan {
             often: Often::Weekly(4),
@@ -63,7 +65,24 @@ pub fn saved(which: &str) -> Saved {
             ..Plan::default()
         },
         plan_unread: which == "unread",
-        earlier: false,
+    }
+}
+
+/// No disk is asked for made-up places: each is where its name says.
+struct NoDisk;
+
+impl Look for NoDisk {
+    fn at(&self, _: &str) -> At {
+        At::Nothing
+    }
+    fn real(&self, path: &str) -> Option<String> {
+        Some(path.to_owned())
+    }
+    fn programs(&self, _: &str, _: bool) -> Programs {
+        Programs::Unread
+    }
+    fn drive(&self, _: &str) -> Option<u32> {
+        None
     }
 }
 
@@ -74,7 +93,7 @@ pub fn places() -> Places {
         .with("ProgramFiles", r"C:\Program Files")
         .with("ProgramData", r"C:\ProgramData")
         .with("UserProfile", r"C:\Users\someone");
-    Places::new(&env, [])
+    Places::new(&env, Some(&Folders::default()), [], &NoDisk)
 }
 
 pub fn found() -> Found {
