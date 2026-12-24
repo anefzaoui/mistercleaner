@@ -45,6 +45,8 @@ pub enum About {
     CutDeletion,
     /// The damaged list of kept files: closing it says that it was read.
     KeptList,
+    /// That list, written by a newer Mister Cleaner.
+    NewerList,
 }
 
 /// What its button does.

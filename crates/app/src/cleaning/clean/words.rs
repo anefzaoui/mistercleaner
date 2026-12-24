@@ -823,6 +823,10 @@ pub fn put_back(b: &PutBack) -> Vec<String> {
                 "what became of it when the PC or Mister Cleaner stopped isn't known, so it isn't \
                  put back"
             }
+            Kept::Half => {
+                "Mister Cleaner was cut off in the middle of it; its backup is kept, and something \
+                 may have been written there since"
+            }
             Kept::Cut => {
                 "being put back when the PC or Mister Cleaner stopped; the kept copy is whole"
             }
@@ -880,65 +884,88 @@ fn back_of(back: Held, of: Held) -> String {
     }
 }
 
+/// While the window waits very long for an order to end.
+pub const CLOSE_AGAIN: &str = "This takes long. Close the window again and it closes at once: the next \
+                               start settles what is cut off.";
+
 /// What the start found, for the bar above the page.
 pub fn found(f: Found) -> String {
-    let by = if f.closed {
-        "as Mister Cleaner was closed"
-    } else {
-        "(a crash or a power cut)"
-    };
+    const BY: &str = "(a crash, a power cut or a forced end)";
     let said = match f.what {
         Cutoff::Clean {
             files: 0,
             registry: 0,
             ..
-        } => format!("A clean was cut off {by} before anything was cleaned."),
+        } => format!("A clean was cut off {BY} before anything was cleaned."),
         Cutoff::Clean {
             files: n, registry, ..
         } => format!(
-            "A clean was cut off {by}. {} had been cleaned, {} still kept and \
-             can be undone; the rest wasn't touched.",
+            "A clean was cut off {BY}. {} had been cleaned, {} still kept and can be undone.",
             amount(n, registry),
             if n + registry == 1 { "is" } else { "are" }
         ),
         Cutoff::Undo { back, of, .. } => {
-            format!("An undo was cut off {by}. {} are back.", back_of(back, of))
+            format!("An undo was cut off {BY}. {} are back.", back_of(back, of))
         }
-        Cutoff::Deletion { gone: h, rest, .. } if rest.any() => {
-            let (is, it) = if rest.files + rest.registry == 1 {
-                ("is", "it")
-            } else {
-                ("are", "they")
-            };
-            format!(
-                "A deletion was cut off {by}. {} {} gone for good. {} {is} still kept: {it} can be \
-                 undone or deleted in Past cleans.",
-                gone(h.files, h.registry),
-                if h.files + h.registry == 1 {
-                    "is"
-                } else {
-                    "are"
-                },
-                amount(rest.files, rest.registry)
-            )
+        Cutoff::Deletion {
+            gone: h,
+            rest,
+            stuck,
+            ..
+        } if rest.any() || stuck.any() => {
+            let is = |h: Held| if h.one() { "is" } else { "are" };
+            let mut said = format!("A deletion was cut off {BY}.");
+            if h.takes_room() {
+                let what = gone(h.files, h.registry);
+                said.push_str(&format!(" {what} {} gone for good.", is(h)));
+            }
+            if stuck.any() {
+                let it = if stuck.one() { "it" } else { "them" };
+                said.push_str(&format!(
+                    " {} couldn't be deleted yet, and can't be undone any more: a program may have \
+                     {it} open. Try again in Past cleans.",
+                    all_of(stuck)
+                ));
+            }
+            if rest.any() {
+                let it = if rest.one() { "it" } else { "they" };
+                said.push_str(&format!(
+                    " {} {} still kept: {it} can be undone or deleted in Past cleans.",
+                    all_of(rest),
+                    is(rest)
+                ));
+            }
+            said
         }
         Cutoff::Deletion { gone: h, .. } => format!(
-            "Mister Cleaner finished the deletion you had confirmed: {}.",
+            "A deletion was cut off {BY}. Mister Cleaner finished it for this clean: {}.",
             gone(h.files, h.registry)
         ),
         Cutoff::Damage => "The list of kept files was damaged, most likely by a power cut. Mister \
                            Cleaner changed nothing and deletes nothing. What can still be read of \
                            it is in Past cleans."
             .into(),
+        Cutoff::Newer => "A newer Mister Cleaner wrote the list of kept files, and this one can't \
+                          read it. It cleans and undoes nothing: use the newer one."
+            .into(),
     };
-    match f.unsure {
-        0 => said,
-        1 => format!("{said} 1 file isn't as Mister Cleaner left it. It wasn't touched."),
+    let half = match f.half {
+        0 => String::new(),
+        1 => " 1 registry key was left half done, and its backup is still kept.".into(),
         n => format!(
-            "{said} {} aren't as Mister Cleaner left them. They weren't touched.",
+            " {} registry keys were left half done, and their backup is still kept.",
+            count_text(n)
+        ),
+    };
+    let unsure = match f.unsure {
+        0 => String::new(),
+        1 => " 1 file isn't as Mister Cleaner left it. It wasn't touched.".into(),
+        n => format!(
+            " {} aren't as Mister Cleaner left them. They weren't touched.",
             files(n)
         ),
-    }
+    };
+    said + &half + &unsure
 }
 
 /// What a deletion for good did: a line, then one for each reason something is still there, with
@@ -1573,7 +1600,7 @@ mod tests {
             found(Found {
                 what,
                 unsure: 0,
-                closed: false,
+                half: 0,
             })
         };
         let clean = |files, registry| Cutoff::Clean {
@@ -1603,8 +1630,9 @@ mod tests {
                 clean: 3,
                 gone: held(40, 0, 18),
                 rest: Held::default(),
+                stuck: Held::default(),
             })
-            .ends_with("confirmed: 40 files and the backup of 18 registry entries.")
+            .ends_with("for this clean: 40 files and the backup of 18 registry entries.")
         );
     }
 
@@ -1619,7 +1647,7 @@ mod tests {
         let said = found(Found {
             what,
             unsure: 0,
-            closed: false,
+            half: 0,
         });
         assert!(said.contains("still kept and can be undone"), "{said}");
     }
@@ -1630,13 +1658,14 @@ mod tests {
             found(Found {
                 what,
                 unsure,
-                closed: false,
+                half: 0,
             })
         };
         let deletion = |files, rest| Cutoff::Deletion {
             clean: 3,
             gone: held(files, 0, 0),
             rest: held(rest, 0, 0),
+            stuck: Held::default(),
         };
         let clean = |files| Cutoff::Clean {
             clean: 5,
@@ -1645,8 +1674,8 @@ mod tests {
         };
         assert_eq!(
             say(clean(212), 0),
-            "A clean was cut off (a crash or a power cut). 212 files had been cleaned, are still \
-             kept and can be undone; the rest wasn't touched."
+            "A clean was cut off (a crash, a power cut or a forced end). 212 files had been \
+             cleaned, are still kept and can be undone."
         );
         assert!(!say(clean(0), 0).contains("undone"), "nothing to undo");
         assert!(
@@ -1660,36 +1689,75 @@ mod tests {
         };
         assert_eq!(
             say(undo, 3),
-            "An undo was cut off (a crash or a power cut). 30 of 88 files are back. 3 files \
+            "An undo was cut off (a crash, a power cut or a forced end). 30 of 88 files are back. 3 files \
              aren't as Mister Cleaner left them. They weren't touched."
         );
         assert_eq!(
             say(deletion(40, 0), 0),
-            "Mister Cleaner finished the deletion you had confirmed: 40 files."
+            "A deletion was cut off (a crash, a power cut or a forced end). Mister Cleaner finished it for \
+             this clean: 40 files."
         );
         // Only the part that was under way is finished at the start; the rest was never begun.
         assert_eq!(
             say(deletion(768, 4_232), 0),
-            "A deletion was cut off (a crash or a power cut). 768 files are gone for good. 4,232 files \
+            "A deletion was cut off (a crash, a power cut or a forced end). 768 files are gone for good. 4,232 files \
              are still kept: they can be undone or deleted in Past cleans."
         );
-        // Whoever closed the window, or signed out of Windows, had no crash.
-        for what in [clean(0), clean(212), undo, deletion(1, 2)] {
-            let closed = found(Found {
-                what,
-                unsure: 0,
-                closed: true,
-            });
-            assert!(
-                closed.contains("cut off as Mister Cleaner was closed"),
-                "{closed}"
-            );
-            assert!(
-                !closed.contains("crash") && !closed.contains("power cut"),
-                "{closed}"
-            );
-        }
         assert!(say(Cutoff::Damage, 0).contains("deletes nothing"));
+    }
+
+    /// What the start couldn't finish deleting is neither finished nor can it be undone.
+    #[test]
+    fn a_deletion_the_start_could_not_finish_says_so() {
+        let say = |gone, rest, stuck| {
+            found(Found {
+                what: Cutoff::Deletion {
+                    clean: 2,
+                    gone,
+                    rest,
+                    stuck,
+                },
+                unsure: 0,
+                half: 0,
+            })
+        };
+        let none = Held::default();
+        let said = say(held(38, 0, 0), none, held(2, 0, 0));
+        assert!(!said.contains("finished"), "{said}");
+        assert!(
+            said.contains("2 files couldn't be deleted yet, and can't be undone any more"),
+            "{said}"
+        );
+        assert!(!said.contains("can be undone"), "{said}");
+        let said = say(none, held(5, 0, 0), held(1, 0, 0));
+        assert!(!said.contains("gone for good"), "{said}");
+        assert!(said.contains("1 file couldn't be deleted yet"), "{said}");
+        assert!(said.contains("5 files are still kept: they can be undone"));
+    }
+
+    /// Mister Cleaner itself left a registry key half done: that isn't "It wasn't touched".
+    #[test]
+    fn a_half_done_key_is_not_said_to_be_untouched() {
+        let say = |unsure, half| {
+            found(Found {
+                what: Cutoff::Clean {
+                    clean: 5,
+                    files: 0,
+                    registry: 17,
+                },
+                unsure,
+                half,
+            })
+        };
+        let said = say(0, 1);
+        assert!(
+            said.ends_with("1 registry key was left half done, and its backup is still kept."),
+            "{said}"
+        );
+        assert!(!said.contains("touched"), "{said}");
+        let said = say(3, 2);
+        assert!(said.contains("2 registry keys were left half done"));
+        assert!(said.ends_with("They weren't touched."), "{said}");
     }
 
     fn done(files: u64, left: Vec<(Why, u64)>) -> Cleaned {
@@ -1909,6 +1977,7 @@ mod tests {
             Kept::Unsafe,
             Kept::OtherAccount,
             Kept::Unknown,
+            Kept::Half,
             Kept::Cut,
         ];
         said.extend(kept.map(|why| {

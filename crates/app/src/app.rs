@@ -411,7 +411,11 @@ impl App {
                 self.state.clean.notice_asked(act);
             }
             Asked::Close(
-                about @ (About::CutClean | About::CutUndo | About::CutDeletion | About::KeptList),
+                about @ (About::CutClean
+                | About::CutUndo
+                | About::CutDeletion
+                | About::KeptList
+                | About::NewerList),
             ) => self.state.clean.notice_closed(about),
             asked => self.prefs.asked(asked),
         }
