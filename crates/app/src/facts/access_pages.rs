@@ -12,7 +12,7 @@ use mcl_sysinfo::os::{self, OsFacts};
 use mcl_sysinfo::ram::{self, RamFacts};
 use mcl_sysinfo::smbios::{Module, Socket};
 use mcl_sysinfo::summary::{self, Basics, Cpu, Got};
-use mcl_sysinfo::{Page, network_page, storage_page};
+use mcl_sysinfo::{Page, devices_page, network_page, storage_page};
 
 fn id(what: &str) -> Option<String> {
     Some(format!("ID-{what}"))
@@ -166,7 +166,15 @@ pub fn all() -> Vec<Page> {
         chassis: Some(Chassis::default()),
         ..BoardFacts::default()
     };
-    vec![
+    let devices = crate::pages::devices_demo::shown();
+    let live_devices = Live {
+        gpus: crate::pages::devices_demo::gpus(),
+        ..Live::default()
+    };
+    let of_devices = ["graphics", "optical", "audio", "peripherals"].map(|id| {
+        devices_page::page(id, Got::Read(&devices), Some(&live_devices)).expect("one of its pages")
+    });
+    let mut all = vec![
         summary::page(&Basics::default(), Cpu::Read(&cpu), Some(&live)),
         cpu::page(&cpu),
         os::page(Got::Read(&os), Got::Reading, Got::TimedOut, Some(&live)),
@@ -174,5 +182,7 @@ pub fn all() -> Vec<Page> {
         board::page(&board),
         storage_page::page(Got::Read(&crate::pages::storage_demo::snapshot())),
         network_page::page(Got::Read(&network()), None),
-    ]
+    ];
+    all.extend(of_devices);
+    all
 }
