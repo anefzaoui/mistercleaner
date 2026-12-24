@@ -655,7 +655,7 @@ fn a_short_name_goes_by_the_long_one() {
 
 /// The same for the library `rundll32` carries.
 #[test]
-fn a_librarys_short_name_goes_by_the_long_one() {
+fn a_short_name_of_a_library_goes_by_the_long_one() {
     let of = |pc: FakePc, library: &str| {
         let line = format!("rundll32.exe {library},Remove");
         command_of(&entry(pc, Hive::Machine, "x", &line))
