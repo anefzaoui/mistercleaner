@@ -668,6 +668,8 @@ pub enum Outcome {
     /// The preview had nothing to change: no batch, no restore point.
     NothingToDo,
     Complete,
+    /// It went to its end, and what became of some changes isn't known yet ([`BatchReport::unknown`]).
+    Unsettled,
     /// Stopped at change `at`: the ones before it stay made. The caller offers to undo the batch
     /// ([`Engine::undo_batch`]).
     Halted {
@@ -885,6 +887,9 @@ pub enum UndoError {
     /// The try to put a Store app back ([`Undo::Try`]) failed: its removal stands as it was, and
     /// the Store may still have it.
     NotBack(SysError),
+    /// Back in the running Windows, which couldn't write its registry to the disk: a power cut could take
+    /// it away again. Its saved copy is kept, and the undo can be asked for again.
+    NotOnDisk(SysError),
     System(SysError),
     Journal(String),
 }
@@ -911,6 +916,10 @@ impl fmt::Display for UndoError {
             UndoError::NotKnownYet => {
                 f.write_str("whether Windows removed it isn't known yet: look again later")
             }
+            UndoError::NotOnDisk(e) => write!(
+                f,
+                "it is back, but Windows couldn't write the registry to the disk ({e}): try again"
+            ),
             UndoError::NotBack(e) if e.kind == ErrorKind::NoAnswer => {
                 f.write_str("whether it is back isn't known yet: look again later")
             }

@@ -505,7 +505,7 @@ fn no_answer_in_time_is_not_known_yet_until_it_is_looked_at_again() {
         let late = SysError::new(ErrorKind::NoAnswer, "no answer yet");
         env.fake.fail(Op::RemovePackage, 0, late);
         let report = run(&mut engine, vec![first, second]);
-        assert_eq!(report.outcome, Outcome::Complete);
+        assert_eq!(report.outcome, Outcome::Unsettled);
         assert_eq!(report.done, [2], "the next one goes");
         assert!(matches!(&report.unknown[..], [(1, _)]), "{report:?}");
         assert!(report.skipped.is_empty());

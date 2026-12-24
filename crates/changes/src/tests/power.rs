@@ -127,8 +127,9 @@ fn an_undo_that_cant_reach_the_disk_isnt_undone_and_can_be_tried_again() {
         let e = engine
             .undo_change(1, 1, UndoOptions::default())
             .expect_err("not undone");
-        assert!(matches!(e, UndoError::System(_)), "{e}");
-        assert_eq!(status(&engine), Status::Done);
+        assert!(matches!(e, UndoError::NotOnDisk(_)), "{e}");
+        assert!(e.to_string().contains("the disk said no"), "{e}");
+        assert_eq!(status(&engine), Status::Undoing);
         // Again, without force, also when it is found as it was before: on the disk this time.
         engine
             .undo_change(1, 1, UndoOptions::default())
@@ -138,15 +139,15 @@ fn an_undo_that_cant_reach_the_disk_isnt_undone_and_can_be_tried_again() {
         assert_eq!(status(&env.open()), Status::Undone);
         assert_eq!(env.fake.snapshot(), before, "{change:?}");
     }
-    // The same when the next start finds it: it stands until its undo is on the disk.
+    // The same when the next start finds it: it stays open until its undo is on the disk.
     let env = with_key();
     let engine = made(&env, &kinds()[0]);
     env.fake.crash_before(Op::FlushKey);
     undo_dying(engine);
     env.fake.fail(Op::FlushKey, 0, no());
     let (engine, recovery) = env.reopen();
-    assert_eq!(recovery.found, vec![(1, 1, Found::NotUndone)]);
-    assert_eq!(status(&engine), Status::Done);
+    assert_eq!(recovery.found, vec![]);
+    assert_eq!(status(&engine), Status::Undoing);
 }
 
 /// Also of a value: set, removed, or made in a new key. No cut brings back what was called done.
@@ -263,6 +264,7 @@ fn what_isnt_on_the_disk_isnt_called_done() {
             let report = run(&mut engine, vec![change.clone()]);
             assert!(report.done.is_empty(), "{report:?}");
             assert!(matches!(report.unknown[..], [(1, _)]), "{report:?}");
+            assert_eq!(report.outcome, crate::Outcome::Unsettled);
             let made = env.fake.snapshot();
             assert_eq!(status(&engine), Status::Pending);
             deleted_for_good(&env, &mut engine);
@@ -308,7 +310,8 @@ fn an_undo_that_isnt_on_the_disk_isnt_called_undone() {
             let mut engine = made(&env, &change);
             the_disk_says_no(&env);
             let undo = engine.undo_change(1, 1, UndoOptions::default());
-            assert!(matches!(undo, Err(UndoError::System(_))), "{undo:?}");
+            assert!(matches!(undo, Err(UndoError::NotOnDisk(_))), "{undo:?}");
+            assert_eq!(status(&engine), Status::Undoing);
             if cut {
                 drop(engine);
                 env.fake.power_cut();
@@ -322,6 +325,130 @@ fn an_undo_that_isnt_on_the_disk_isnt_called_undone() {
             env.fake.power_cut();
             assert_eq!(env.fake.snapshot(), before, "{change:?}, {cut}");
         }
+    }
+}
+
+/// Windows can't write its registry to the disk at all: not after the change, not at the next start, not
+/// after the undo. What was there is back in the running Windows all the same, with its copy kept.
+#[test]
+fn a_change_comes_back_though_the_disk_never_takes_it() {
+    for change in kinds() {
+        let env = with_key();
+        let before = env.fake.snapshot();
+        let mut engine = env.open();
+        the_disk_says_no(&env);
+        run(&mut engine, vec![change.clone()]);
+        drop(engine);
+        the_disk_says_no(&env);
+        let mut engine = env.open();
+        for _ in 0..2 {
+            the_disk_says_no(&env);
+            let undo = engine.undo_change(1, 1, UndoOptions::default());
+            assert!(matches!(undo, Err(UndoError::NotOnDisk(_))), "{undo:?}");
+            assert_eq!(env.fake.snapshot(), before, "{change:?}");
+            assert_eq!(status(&engine), Status::Undoing);
+        }
+        deleted_for_good(&env, &mut engine);
+        assert_eq!(status(&engine), Status::Undoing, "its copy is kept");
+        let undo = engine.undo_batch(1, UndoOptions::default());
+        assert_eq!(undo.undone, vec![(1, 1)], "{undo:?}");
+        drop(engine);
+        env.fake.power_cut();
+        assert_eq!(env.fake.snapshot(), before, "{change:?}");
+    }
+}
+
+/// A half removed key that is on the disk as it is.
+fn half_removed(env: &Env) -> Engine<FakeSystem> {
+    let mut engine = env.open();
+    env.fake.fail_key_delete_partway();
+    run(&mut engine, vec![Change::DeleteKey { key: app() }]);
+    assert_eq!(status(&engine), Status::Failed { partial: true });
+    env.fake.registry_written();
+    engine
+}
+
+/// The undo of a half removed key completes it, and that doesn't reach the disk: a cut brings the half
+/// back, which must not stand as "done", or a deletion for good would take its copy.
+#[test]
+fn a_half_removed_key_whose_undo_isnt_on_the_disk_stays_open() {
+    for restarted in [false, true] {
+        let env = with_key();
+        env.fake
+            .put_value(&app().child("Tail"), "y", RegValue::sz("two"));
+        env.fake.registry_written();
+        let before = env.fake.snapshot();
+        let mut engine = half_removed(&env);
+        if restarted {
+            env.fake.crash_before(Op::FlushKey);
+            undo_dying(engine);
+            the_disk_says_no(&env);
+            engine = env.open();
+        } else {
+            the_disk_says_no(&env);
+            let undo = engine.undo_change(1, 1, UndoOptions::default());
+            assert!(matches!(undo, Err(UndoError::NotOnDisk(_))), "{undo:?}");
+        }
+        assert_eq!(status(&engine), Status::Undoing);
+        assert_eq!(env.fake.snapshot(), before);
+        drop(engine);
+        env.fake.power_cut();
+        assert_ne!(env.fake.snapshot(), before, "the half is back");
+        let (mut engine, recovery) = env.reopen();
+        assert_eq!(recovery.found, vec![(1, 1, Found::Partial)]);
+        deleted_for_good(&env, &mut engine);
+        engine
+            .undo_change(1, 1, UndoOptions::default())
+            .expect("undone");
+        assert_eq!(env.fake.snapshot(), before);
+    }
+}
+
+/// 1 to 7, not on the disk, then 7 to 1 as a change of its own: the first is settled before the second is
+/// made, or the second isn't made. Undoing both gives 1.
+#[test]
+fn an_open_change_is_settled_before_another_on_the_same_place() {
+    for (what, settles) in [("value", true), ("value", false), ("key", false)] {
+        let env = with_key();
+        let before = env.fake.snapshot();
+        let to = |n: u32| Change::SetValue {
+            key: app(),
+            name: "top".to_owned(),
+            value: RegValue::dword(n),
+        };
+        let mut engine = env.open();
+        the_disk_says_no(&env);
+        run(&mut engine, vec![to(7)]);
+        assert_eq!(status(&engine), Status::Pending);
+        if !settles {
+            the_disk_says_no(&env);
+        }
+        let second = match what {
+            "key" => Change::DeleteKey { key: app() },
+            _ => to(1),
+        };
+        let other = Change::SetValue {
+            key: hkcu(r"Software\Other"),
+            name: "v".to_owned(),
+            value: RegValue::dword(1),
+        };
+        let report = run(&mut engine, vec![second, other]);
+        if settles {
+            assert_eq!(status(&engine), Status::Done);
+            assert_eq!(report.done, vec![1, 2], "{report:?}");
+        } else {
+            assert_eq!(status(&engine), Status::Pending);
+            assert_eq!(report.done, vec![2], "{report:?}");
+            assert!(matches!(report.skipped[..], [(1, _)]), "{report:?}");
+            assert_eq!(env.fake.value(&app(), "top"), Some(RegValue::dword(7)));
+        }
+        drop(engine);
+        let mut engine = env.open();
+        for batch in [2, 1] {
+            let undo = engine.undo_batch(batch, UndoOptions::default());
+            assert!(undo.failed.is_empty(), "{undo:?}");
+        }
+        assert_eq!(env.fake.snapshot(), before, "{what}, {settles}");
     }
 }
 
