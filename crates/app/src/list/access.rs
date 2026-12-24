@@ -134,7 +134,10 @@ pub fn expose(
             } else {
                 Role::ListBoxOption
             });
-            b.set_label(name(id));
+            b.set_label(match checked(id) {
+                Some(on) => with_box(&name(id), on),
+                None => name(id),
+            });
             b.set_selected(selected(id));
             if tree {
                 b.set_level(usize::from(level(i)) + 1);
@@ -157,6 +160,14 @@ pub fn expose(
             });
         });
     }
+}
+
+/// A row's name with its check box. Windows gives a reader of a row either whether it is selected
+/// or whether it is checked, never both (accesskit_windows: a selection item has no toggle), and a
+/// row here has both. So the box is said in words, which every reader on every Windows gets; a tick
+/// changes the name.
+pub fn with_box(name: &str, on: bool) -> String {
+    format!("{name}, {}", if on { "checked" } else { "not checked" })
 }
 
 /// Adds what a row says besides its name, for screen readers, to a row shown this frame (after

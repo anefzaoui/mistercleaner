@@ -2210,6 +2210,9 @@ mod tests {
             let ctx = egui::Context::default();
             ctx.enable_accesskit();
             let mut st = PageState::default();
+            let on = st.custom.rows(Tab::Windows).1[place(&st, label)];
+            let named = crate::list::access::with_box(label, on);
+            let label = named.as_str();
             let mut found = None;
             for _ in 0..2 {
                 let input = egui::RawInput {
