@@ -589,7 +589,7 @@ pub fn still_kept(h: Held) -> String {
             } else {
                 ("them", "They take")
             };
-            let folders = empty_folders(h.folders);
+            let folders = all_of(h);
             return format!("{folders} went: an undo makes {it} again. {takes} no space.");
         }
         0 => return format!("The backup of {} is kept.", entries(h.registry)),
@@ -1482,6 +1482,7 @@ mod tests {
         let g = Goes {
             label: "Google Chrome - Cookies".into(),
             what: held(2, 4 << 20, 0),
+            shared: 0,
             missing: missing.clone(),
         };
         assert_eq!(
