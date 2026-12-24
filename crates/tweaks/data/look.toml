@@ -1109,3 +1109,615 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+# File Explorer: files and folders.
+
+[[tweak]]
+id = "explorer-file-endings"
+name = "Show file name endings"
+does = "File names show their ending, such as .pdf or .exe."
+loses = "Changing an ending by mistake while renaming can stop a file from opening."
+page = "explorer"
+group = "Files and folders"
+words = ["extensions", "file types"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "HideFileExt"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-hidden-files"
+name = "Show hidden files"
+does = "Hidden files and folders show, a little paler than the others."
+loses = "You see files that programs keep out of sight."
+page = "explorer"
+group = "Files and folders"
+words = ["AppData", "invisible"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Hidden"
+kind = "dword"
+on = 1
+off = 2
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-system-files"
+name = "Show protected system files"
+does = "Files that Windows protects show too."
+loses = "You see files that are easy to break."
+warning = "Deleting or moving one of these files can stop Windows from starting."
+page = "explorer"
+group = "Files and folders"
+words = ["operating system files", "desktop.ini"]
+kind = "confirm"
+level = "expert"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowSuperHidden"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-full-path"
+name = "Full path in the title"
+does = "The title of a folder window shows its whole path."
+loses = "A long path can be cut off."
+page = "explorer"
+group = "Files and folders"
+words = ["address", "title bar"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\CabinetState'
+name = "FullPath"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-no-thumbnails"
+name = "Icons instead of thumbnails"
+does = "Pictures and videos show an icon, not a small picture of what is in them."
+loses = "You can no longer tell pictures apart without opening them."
+page = "explorer"
+group = "Files and folders"
+words = ["preview", "slow folders"]
+level = "careful"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "IconsOnly"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-thumbnail-icon"
+name = "No program icon on thumbnails"
+does = "Thumbnails no longer carry the small icon of the program that opens them."
+loses = "Nothing you would notice."
+page = "explorer"
+group = "Files and folders"
+words = ["overlay"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowTypeOverlay"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-folder-size-tip"
+name = "No folder size when pointing"
+does = "Pointing at a folder no longer counts its size."
+loses = "You see a folder's size in its Properties instead."
+page = "explorer"
+group = "Files and folders"
+words = ["tooltip", "hover"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "FolderContentsInfoTip"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-info-tips"
+name = "No descriptions when pointing"
+does = "Pointing at a file or folder no longer opens a description."
+loses = "You see its details in its Properties instead."
+page = "explorer"
+group = "Files and folders"
+words = ["tooltip", "hover"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowInfoTip"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-compressed-colour"
+name = "Colour compressed and encrypted files"
+does = "Names of compressed files show in blue, of encrypted ones in green."
+loses = "Nothing you would notice."
+page = "explorer"
+group = "Files and folders"
+words = ["NTFS", "color"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 10240, proof = "to check: the web page names ShowCompColor, two projects set ShowEncryptCompressedColor" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowEncryptCompressedColor"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "explorer-separate-process"
+name = "Folder windows in their own process"
+does = "A folder window that hangs no longer takes the taskbar with it."
+loses = "Each window uses a little more memory."
+page = "explorer"
+group = "Files and folders"
+words = ["crash", "hang"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "SeparateProcess"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-reopen-folders"
+name = "Reopen folders at sign-in"
+does = "Folder windows open when you signed out open again when you sign in."
+loses = "Signing in takes a little longer."
+page = "explorer"
+group = "Files and folders"
+words = ["restore", "session"]
+level = "safe"
+after = "sign-out"
+admin = false
+windows = [
+    { from = 7601, proof = "to check: Microsoft's page describes the value otherwise than the projects do" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "PersistBrowsers"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "explorer-drive-letters-first"
+name = "Drive letters before the names"
+does = "A drive shows as (C:) Windows, not as Windows (C:)."
+loses = "Nothing you would notice."
+page = "explorer"
+group = "Files and folders"
+words = ["disk"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "to check: Microsoft's page and the projects give different numbers" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer'
+name = "ShowDriveLettersFirst"
+kind = "dword"
+on = 4
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "explorer-sharing-wizard"
+name = "Turn off the Sharing Wizard"
+does = "Sharing a folder opens its full settings, not the simple assistant."
+loses = "You set accounts and permissions yourself."
+page = "explorer"
+group = "Files and folders"
+words = ["permissions", "network"]
+level = "careful"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "SharingWizardOn"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-tick-boxes"
+name = "Tick boxes to select files"
+does = "Files and folders have a tick box when you point at them."
+loses = "Nothing you would notice."
+page = "explorer"
+group = "Files and folders"
+words = ["check boxes", "selection"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "to check: Microsoft's page spells the value otherwise than the projects do" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "AutoCheckSelect"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-merge-warning"
+name = "Ask before folders merge"
+does = "Windows asks when a folder you copy already exists at the place it goes to."
+loses = "One more question while copying."
+page = "explorer"
+group = "Files and folders"
+words = ["copy", "conflict"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 9600, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "HideMergeConflicts"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-empty-drives"
+name = "Show empty drives"
+does = "Card readers and disc drives show also when nothing is in them."
+loses = "More drives in the list."
+page = "explorer"
+group = "Files and folders"
+words = ["card reader", "DVD"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "HideDrivesWithNoMedia"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-compact"
+name = "Compact rows in File Explorer"
+does = "Files are listed with less space between them, as in Windows 10."
+loses = "They are harder to hit with a finger."
+page = "explorer"
+group = "Files and folders"
+words = ["spacing", "density"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 22000, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "UseCompactMode"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "explorer-copy-details"
+name = "Details while copying"
+does = "The copy window opens with its speed graph and details."
+loses = "Nothing you would notice."
+page = "explorer"
+group = "Files and folders"
+words = ["transfer", "progress"]
+level = "safe"
+after = "nothing"
+admin = false
+windows = [
+    { from = 9600, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\OperationStatusManager'
+name = "EnthusiastMode"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "explorer-ribbon-small"
+name = "Folders open with the ribbon closed"
+does = "The bar with buttons at the top of a folder window starts closed."
+loses = "One more click to reach its buttons."
+page = "explorer"
+group = "Files and folders"
+words = ["toolbar", "minimized"]
+level = "safe"
+after = "explorer"
+admin = true
+windows = [
+    { from = 9600, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, to = 19045, proof = "to check: Microsoft's page has the policy, but not its numbers" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer#explorerribbonstartsminimized", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "ExplorerRibbonStartsMinimized"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+[[tweak]]
+id = "explorer-long-paths"
+name = "Allow paths over 260 characters"
+does = "Programs made for it can open files whose path is longer than 260 characters."
+loses = "File Explorer and older programs still can't open such files."
+page = "explorer"
+group = "Files and folders"
+words = ["MAX_PATH", "long names"]
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 14393, proof = "https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\FileSystem'
+name = "LongPathsEnabled"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-thumbs-db"
+name = "No Thumbs.db on network folders"
+does = "Windows no longer leaves hidden Thumbs.db files in network folders."
+loses = "Thumbnails there take longer to appear."
+page = "explorer"
+group = "Files and folders"
+words = ["NAS", "share"]
+level = "safe"
+after = "explorer"
+admin = true
+windows = [
+    { from = 7601, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-thumbnails#disablethumbsdbonnetworkfolders" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-thumbnails#disablethumbsdbonnetworkfolders", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "DisableThumbsDBOnNetworkFolders"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "explorer-confirm-delete"
+name = "Ask before deleting a file"
+does = "Windows asks before a file goes to the Recycle Bin."
+loses = "One more question each time."
+page = "explorer"
+group = "Files and folders"
+words = ["recycle bin", "confirmation"]
+level = "safe"
+after = "explorer"
+admin = true
+windows = [
+    { from = 7601, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer#confirmfiledelete" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer#confirmfiledelete", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "ConfirmFileDelete"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
