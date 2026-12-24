@@ -146,6 +146,9 @@ fn second() {
         // the command before the launch gets its answer, so it may have quit already. No app
         // holds the lock then, and there is nothing left to ask.
         Err(_) if exit && !running() => println!("@@SENT:ended"),
+        Err(why) if why == mcl_ipc::SendError::OtherSession.to_string() => {
+            println!("@@SENT:other-session");
+        }
         Err(why) => panic!("not handed over: {why}"),
     }
 }
@@ -364,23 +367,25 @@ fn an_exit_whose_answer_never_comes_ends_with_the_app() {
 
 /// The same account signed in twice (#178), its two copies on one data folder: a launch in the
 /// other session is told so at once, and the app isn't given its command. `/exit` is taken from
-/// there too, and a launch in the app's own session is taken as ever.
+/// there too, and a launch in the app's own session is taken as ever. No launch has a time limit of
+/// its own: a machine that stands still changes nothing.
 #[test]
 fn a_launch_in_another_session_is_told_so() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
     let mut first = Copy::start(&me(), "first", &[(SESSION, "1")], Some(&data));
     first.said("READY", WAIT);
-    let other = Copy::start(&me(), "send", &[(SESSION, "2")], Some(&data));
-    let said = other.said("SEND", WAIT);
-    assert!(said.starts_with("other-session "), "{said}");
-    let same = Copy::start(&me(), "send", &[(SESSION, "1")], Some(&data));
-    let said = same.said("SEND", WAIT);
-    assert!(said.starts_with("ok "), "{said}");
-    let env = [(ARGS, "/exit"), (SESSION, "2")];
-    let mut exit = Copy::start(&me(), "second", &env, Some(&data));
-    exit.said("SENT", WAIT);
-    assert!(exit.ended_well(WAIT));
+    let launch = |args: &str, session: &str| {
+        let env = [(ARGS, args), (SESSION, session), (NO_LIMIT, "1")];
+        let mut launch = Copy::start(&me(), "second", &env, Some(&data));
+        let said = launch.said("SENT", WAIT);
+        assert!(launch.ended_well(WAIT));
+        said
+    };
+    assert_eq!(launch("/show|registry", "2"), "other-session");
+    assert_eq!(launch("/show|custom", "1"), "taken");
+    // "taken", or "ended" when the first was quicker to end than to answer.
+    assert_ne!(launch("/exit", "2"), "other-session");
     // Its first command is the one from its own session: the other never reached it.
     assert_eq!(first.said("GOT", WAIT), "show=custom exit=false");
     assert_eq!(first.said("GOT", WAIT), "show=- exit=true");
