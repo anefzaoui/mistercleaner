@@ -1197,3 +1197,40 @@ on = 2
 off = 0
 also-on = [1]
 also-off = ["not there"]
+
+[[tweak]]
+id = "memory-integrity"
+name = "Memory integrity is on"
+does = "Windows checks every driver in a protected area that malware can't reach, before the driver runs."
+loses = "Old drivers may stop working, and games can be a little slower."
+warning = "A driver that doesn't fit can make a device fail and, rarely, keep Windows from starting. Windows Security, Core isolation, lists such drivers: look there first."
+page = "security"
+group = "Protections"
+words = ["HVCI", "core isolation", "VBS", "games"]
+kind = "protection"
+level = "expert"
+after = "restart"
+admin = true
+windows = [
+    { from = 22000, proof = "https://learn.microsoft.com/en-us/windows/security/hardware-security/enable-virtualization-based-protection-of-code-integrity" },
+    { from = 17134, to = 19045, proof = "to check: how old drivers behave there" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/security/hardware-security/enable-virtualization-based-protection-of-code-integrity", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard'
+name = "EnableVirtualizationBasedSecurity"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity'
+name = "Enabled"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
