@@ -372,21 +372,18 @@ pub enum NoPoint {
     Stopped,
 }
 
+/// Whether the person stopped it. Asked from the acts' own thread and from beside it.
+pub type Stop<'a> = &'a (dyn Fn() -> bool + Sync);
+
 /// The system's side of the acts.
 pub trait Updater {
     /// Whether this program may change the PC.
     fn is_administrator(&self) -> bool;
     /// Whether Windows waits for a restart to finish earlier updates.
     fn restart_waits(&self) -> bool;
-    fn restore_point(&mut self, description: &str, stop: &dyn Fn() -> bool) -> Result<(), NoPoint>;
+    fn restore_point(&mut self, description: &str, stop: Stop) -> Result<(), NoPoint>;
     /// Does `act` to `update`, found anew by its id. `tell` hears how far it is, 0 to 100.
-    fn act(
-        &mut self,
-        act: Act,
-        update: &Update,
-        tell: &dyn Fn(u8),
-        stop: &dyn Fn() -> bool,
-    ) -> Became;
+    fn act(&mut self, act: Act, update: &Update, tell: &dyn Fn(u8), stop: Stop) -> Became;
 }
 
 /// Does what the person said yes to. `without_point`: they said to go on without a restore point.
@@ -396,7 +393,7 @@ pub fn run(
     system: &mut dyn Updater,
     without_point: bool,
     tell: &dyn Fn(usize, u8),
-    stop: &dyn Fn() -> bool,
+    stop: Stop,
 ) -> Report {
     if plan.is_empty() {
         return Report::Refused("There is nothing to do.");
@@ -440,7 +437,8 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
     use crate::made_up::{driver, update};
@@ -478,11 +476,11 @@ mod tests {
         fn restart_waits(&self) -> bool {
             self.restart
         }
-        fn restore_point(&mut self, d: &str, _: &dyn Fn() -> bool) -> Result<(), NoPoint> {
+        fn restore_point(&mut self, d: &str, _: Stop) -> Result<(), NoPoint> {
             self.log.borrow_mut().push(format!("point: {d}"));
             self.point.clone()
         }
-        fn act(&mut self, act: Act, u: &Update, tell: &dyn Fn(u8), _: &dyn Fn() -> bool) -> Became {
+        fn act(&mut self, act: Act, u: &Update, tell: &dyn Fn(u8), _: Stop) -> Became {
             self.log.borrow_mut().push(format!("{act:?}: {}", u.title));
             tell(250);
             self.answers.remove(0)
@@ -592,12 +590,9 @@ mod tests {
     #[test]
     fn after_a_stop_the_rest_isnt_tried() {
         let plan = Plan::new(Act::Install, &[update("a"), update("b"), update("c")]);
-        let (mut pc, asked) = (Fake::default(), Cell::new(0));
+        let (mut pc, asked) = (Fake::default(), AtomicUsize::new(0));
         // Yes from the second look between updates on.
-        let stop = || {
-            asked.set(asked.get() + 1);
-            asked.get() > 1
-        };
+        let stop = || asked.fetch_add(1, Ordering::SeqCst) > 0;
         let Report::Ran(all) = run(&plan, &mut pc, true, &|_, _| {}, &stop) else {
             panic!("it ran");
         };
