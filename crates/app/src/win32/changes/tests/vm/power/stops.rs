@@ -502,6 +502,7 @@ fn a_cut_at_each_stop_is_counted_and_all_comes_back() {
     for (kind, stop, counted) in stops {
         let (passed, words) = killed_at(kind, stop, |_| {});
         assert!(passed, "{kind}, {stop}: {words}");
+        assert!(words.contains(&format!("kind: {kind}")), "{words}");
         assert!(words.contains(counted), "{kind}, {stop}: {words}");
         let ends = match kind {
             "written" => format!("| {stop} | written into since"),

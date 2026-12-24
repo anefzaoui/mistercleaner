@@ -453,6 +453,8 @@ fn vm_works_until_the_power_goes() {
 #[ignore = "looks at what a power cut left: test machines only"]
 fn vm_nothing_is_lost_after_the_power_went() {
     right_account();
+    let kind = std::env::var("MCL_CUT_KIND");
+    println!("kind: {}", kind.as_deref().unwrap_or("not said"));
     let steps = std::fs::read(folder("MCL_CUT_LOG").join("steps.log")).unwrap();
     let steps = String::from_utf8_lossy(&steps);
     let phase = steps.lines().rfind(|l| l.starts_with("round"));
@@ -479,7 +481,7 @@ fn vm_nothing_is_lost_after_the_power_went() {
         rewrites().count(),
         rewrites().next_back().unwrap_or(" none")
     );
-    if std::env::var("MCL_CUT_KIND").is_ok_and(|kind| kind == "freed") {
+    if kind.as_deref() == Ok("freed") {
         return freed::check(&steps);
     }
     let holding = config().dir.join(HOLDING);
@@ -536,8 +538,7 @@ fn vm_nothing_is_lost_after_the_power_went() {
     if phase.is_some_and(|p| p.ends_with(": rest")) {
         assert_eq!((keys_away, changed), (0, 0), "undone, and not on the disk");
     }
-    let written = std::env::var("MCL_CUT_KIND").is_ok_and(|kind| kind == "written")
-        && stops::written_since(steps.lines().last());
+    let written = kind.as_deref() == Ok("written") && stops::written_since(steps.lines().last());
     let (mut engine, cut) = open_after_the_cut();
     // A journal that is gone or empty opens as a new one, and everything in its place would look right.
     // The newest batch always stays in it.

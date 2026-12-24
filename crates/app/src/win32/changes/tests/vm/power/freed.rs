@@ -149,21 +149,15 @@ pub(super) fn work() {
         say(&mut log, &format!("round {round}: delete ({made} made)"));
         let before = size();
         stops.deletion_begins();
-        // In odd rounds the rewrite at its end can't be made, and is made after: so there is a moment
-        // between the two. In even rounds it is halted in its middle.
+        // The rewrite at its end can't be made at first, so there is a moment between the two; then it is
+        // made, the same one, and halted in its middle.
         let dir = config().dir;
-        let held_up = (round % 2 == 1).then(|| Stops::hold_up_the_rewrite(&dir));
-        let freed = match &held_up {
-            Some(_) => engine.purge_batch(batch),
-            None => Stops::halted_in(&dir, || engine.purge_batch(batch)),
-        }
-        .expect("deletes");
-        if let Some(held_up) = held_up {
-            assert!(freed.still_told, "{freed:?}");
-            stops::deleted(&mut log);
-            drop(held_up);
-            engine.compact().expect("rewritten");
-        }
+        let held_up = Stops::hold_up_the_rewrite(&dir);
+        let freed = engine.purge_batch(batch).expect("deletes");
+        assert!(freed.still_told, "{freed:?}");
+        stops::deleted(&mut log);
+        drop(held_up);
+        Stops::halted_in(&dir, || engine.compact()).expect("rewritten");
         assert!(freed.kept.is_empty(), "{:?}", freed.kept);
         // A held file the scanner has open is deleted at the next start; nothing else may fail.
         for (_, seq, why) in &freed.failed {
