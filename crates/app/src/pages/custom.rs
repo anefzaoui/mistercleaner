@@ -481,11 +481,12 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
                 let layout = item_layout(icon.is_some());
                 let built = rows[i].built();
                 if !built {
-                    said.push((row.id, at(layout.text, y + ROW_H + 2.0), NOT_BUILT.into()));
+                    let why = rows[i].reach_said().unwrap_or_default().to_owned();
+                    said.push((row.id, at(layout.text, y + ROW_H + 2.0), why));
                     unbuilt.push(row.id);
                 } else {
                     let what = loses.as_ref().or(note.as_ref()).cloned();
-                    let stays = still_there(&rows[i].missing());
+                    let stays = rows[i].reach_said().map(str::to_owned);
                     let all: Vec<String> = what.into_iter().chain(stays).collect();
                     if !all.is_empty() {
                         said.push((row.id, at(layout.text, y + ROW_H + 2.0), all.join("\n")));
@@ -776,8 +777,8 @@ fn cells(f: &Finding) -> Vec<String> {
     if f.cut_short {
         item.push_str(&format!(" ({NOT_FINISHED})"));
     }
-    if !f.missing.is_empty() {
-        item.push_str(&format!(" (not built yet: {})", f.missing.join(", ")));
+    if f.databases_stay {
+        item.push_str(" (databases stay for now)");
     }
     vec![
         item,
@@ -827,17 +828,8 @@ fn sort_key(f: &Finding, col: usize) -> crate::list::SortKey {
 const NOTHING_DELETED: &str =
     "Nothing was deleted: Analyze only looks, and Run Cleaner isn't available yet.";
 
-/// What the tip of an item says that nothing does the job of yet ([`Row::built`]).
-const NOT_BUILT: &str = "Not built yet.";
-
-/// What the tip of an item says of its parts that nothing does yet; nothing when there are none.
-fn still_there(missing: &[&str]) -> Option<String> {
-    let parts = missing.join(", ");
-    (!missing.is_empty()).then(|| format!("Not built yet, so still there after a clean: {parts}."))
-}
-
-/// What a row that needs code not written yet says in place of its numbers.
-const NOT_YET: &str = "needs its own code, not yet";
+/// What a row of which nothing is done yet says in place of its numbers.
+const NOT_YET: &str = "not in this version";
 
 /// What is said of a row Analyze wasn't through with when it stopped.
 const NOT_FINISHED: &str = "not finished";
@@ -1397,6 +1389,7 @@ mod tests {
             note: None,
             unread: false,
             defs: Vec::new(),
+            reach: mcl_cleaners::reach::Reach::Whole,
             icon: None,
         };
         let before = [group("Utilities"), item("Utilities", "7-Zip")];
@@ -2123,17 +2116,14 @@ mod tests {
 
     /// A row of which a part isn't built keeps its numbers, and says which part they are without.
     #[test]
-    fn a_result_says_which_part_is_not_built() {
+    fn a_result_says_that_databases_stay() {
         let f = Finding {
             label: "Firefox - Cookies".into(),
-            missing: vec!["the cookies themselves"],
+            databases_stay: true,
             ..Finding::default()
         };
         let cells = cells(&f);
-        assert_eq!(
-            cells[0],
-            "Firefox - Cookies (not built yet: the cookies themselves)"
-        );
+        assert_eq!(cells[0], "Firefox - Cookies (databases stay for now)");
         assert!(cells.len() > 2, "its numbers: {cells:?}");
     }
 
@@ -2296,19 +2286,11 @@ mod tests {
             (Some("Not built yet.".to_owned()), true)
         );
         assert!(described("Temporary Files").is_some());
-        assert_eq!(
-            read("Compact Databases"),
-            (Some("Not built yet.".to_owned()), true),
-            "an edit inside databases, and nothing else"
-        );
-        // Edge's cookies are inside a database: only the files beside it can go.
-        assert_eq!(
-            described("Cookies").as_deref(),
-            Some(
-                "You are signed out of websites, and they forget what they remembered about you. \
-                 Not built yet, so still there after a clean: the cookies themselves."
-            )
-        );
+        // What is kept in a database is off too, and says why: not what would be lost.
+        const DATABASE: &str = "Not in this version: this is kept in a database, and Mister Cleaner leaves databases alone for now.";
+        for label in ["Cookies", "Internet History", "Compact Databases"] {
+            assert_eq!(read(label), (Some(DATABASE.to_owned()), true), "{label}");
+        }
     }
 
     /// An item that nothing does the job of can't be ticked, whichever way it is tried, and says
@@ -2345,16 +2327,18 @@ mod tests {
                 modifiers: egui::Modifiers::NONE,
             }]
         };
-        // Worked out from the definitions here again: nothing but edits inside files, or none.
-        let all = &mcl_cleaners::definitions().items;
-        let edits = |id: &String| {
-            let rules = &all.iter().find(|d| d.id == *id).unwrap().rules;
-            let edit = |r| matches!(r, &mcl_cleaners::Rule::InFile { .. });
-            rules.iter().all(edit)
-        };
+        // Told here again, without the rule the page asks: no definition, or a job in a database.
+        const IN_A_DATABASE: [&str; 5] = [
+            "mcl/edge/cookies",
+            "mcl/edge/internet-history",
+            "mcl/edge/saved-form-information",
+            "mcl/edge/saved-passwords",
+            "mcl/edge/compact-databases",
+        ];
         let nothing = |row: &Row| match row {
             Row::Item { id, defs, .. } => {
-                defs.iter().all(edits) && mcl_cleaners::page::own_code(id).is_none()
+                IN_A_DATABASE.contains(&id.as_str())
+                    || (defs.is_empty() && mcl_cleaners::page::own_code(id).is_none())
             }
             Row::Group { .. } => false,
         };
