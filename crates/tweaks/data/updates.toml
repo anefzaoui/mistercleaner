@@ -158,3 +158,45 @@ kind = "dword"
 on = 0
 off = "not there"
 policy = true
+
+# 365 days is the most Windows takes, but a PC that skipped a version could then run past the end of its
+# support. Windows 10 gets no new versions any more.
+[[tweak]]
+id = "feature-updates-later"
+name = "Get new Windows versions 180 days later"
+does = "A new yearly version of Windows is offered 180 days after its release. The monthly security updates go on as before."
+loses = "New features come half a year later, and Settings shows that some settings are managed."
+warning = "Each version of Windows gets security updates for a limited time only. If yours is about to end, switch this off and take the new version."
+page = "updates"
+group = "Which updates and when"
+words = ["feature update", "defer", "upgrade", "24H2", "25H2"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsupdate"
+windows = [
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#deferfeatureupdatesperiodindays" },
+    { from = 22000, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#deferfeatureupdatesperiodindays", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/deployment/update/waas-configure-wufb", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "DeferFeatureUpdates"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "DeferFeatureUpdatesPeriodInDays"
+kind = "dword"
+on = 180
+off = "not there"
+also-off = [0]
+policy = true
