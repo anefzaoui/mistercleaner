@@ -99,7 +99,7 @@ fn the_programs_to_close_first_are_read() {
             assert!(name.ends_with(".exe") || name.ends_with(".bin"), "{name}");
         }
     }
-    assert_eq!(files.len(), 27, "{files:?}");
+    assert_eq!(files.len(), 30, "{files:?}");
 }
 
 #[test]
