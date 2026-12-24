@@ -20,6 +20,8 @@ dev = ["mcl-ipc/dev"]
 # `cargo run -p mcl-app --features native-symbols`. Never in a release (a symbol reader of several
 # MB): its reports are named with its .sym files.
 native-symbols = ["mcl-crash/native-symbols"]
+# The Recover section (#60), hidden until a step of it is released (nav.rs `RECOVER`).
+recover = []
 
 [dependencies]
 eframe.workspace = true
@@ -35,6 +37,8 @@ mcl-changes.workspace = true
 mcl-debloat.workspace = true
 # The Registry section's rules (#20): the page's scan takes them next.
 mcl-registry.workspace = true
+# The Recover section: deleted files, read from a drive or a made-up one (#60).
+mcl-recover.workspace = true
 mcl-ipc.workspace = true
 # The settings, kept between runs (prefs.rs, #16).
 mcl-settings.workspace = true

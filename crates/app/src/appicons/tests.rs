@@ -759,6 +759,8 @@ fn the_generic_icons_uses_only_shrink() {
             "System Info's antivirus without a program file",
             "a startup entry with no icon to read",
             "Debloat's apps without a picture in their package",
+            "Recover's files and kinds of files",
+            "Recover's drives",
         ],
         "the generic icon uses changed: {GENERIC_USES:#?}"
     );

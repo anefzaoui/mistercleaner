@@ -1,0 +1,18 @@
+[package]
+name = "mcl-recover"
+description = "Mister Cleaner's Recover section: finds deleted files on NTFS, FAT32 and exFAT, and copies them to another drive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+# None: a disk is anything that can be read and sought, handed over by the caller.
+[dependencies]
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

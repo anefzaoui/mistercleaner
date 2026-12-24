@@ -1,4 +1,4 @@
-//! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
+//! Seven acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
 //! `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as Browser
 //! Plugins and System Restore; their acts aren't here yet.)
 //!
@@ -26,6 +26,9 @@ const _: () = assert!(!REMOVE_APPS, "nothing in the app starts it yet");
 
 /// Deleting something for good, with no way back: Tools > Drive Wiper's "Wipe".
 pub const DELETE_FOR_GOOD: bool = false;
+
+/// Recover: copying found files to another drive.
+pub const RESTORE_FILES: bool = false;
 
 #[cfg(all(test, windows))]
 mod tests {
