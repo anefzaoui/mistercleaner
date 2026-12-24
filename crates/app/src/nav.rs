@@ -1,6 +1,8 @@
 //! The window's sections and their sub-pages: ids used on the command line (`--section`),
 //! labels, and order.
 
+use mcl_language::mark_in;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Section {
     Health,
@@ -98,7 +100,8 @@ pub fn reopened(id: &str) -> Option<(Section, Option<String>)> {
     target(id).filter(|(s, _)| !s.asks_devices())
 }
 
-/// A sub-page of a section: its command-line id and label.
+/// A sub-page of a section: its command-line id and label. The label is English; it is shown in
+/// the person's language once it is marked here (`mark_in`, with the section's id).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Page {
     pub id: &'static str,
@@ -139,17 +142,21 @@ pub const DEBLOAT: &[Page] = &[
 ];
 
 pub const OPTIONS: &[Page] = &[
-    p("settings", "Settings"),
-    p("cookies", "Cookies"),
-    p("include", "Include"),
-    p("exclude", "Exclude"),
-    p("scheduling", "Scheduling"),
-    p("smart", "Smart Cleaning"),
-    p("users", "Users"),
-    p("updates", "Updates"),
-    p("advanced", "Advanced"),
-    p("privacy", "Privacy"),
-    p("about", "About"),
+    p("settings", mark_in("options", "Settings")),
+    p("cookies", mark_in("options", "Cookies")),
+    // For translators: what is cleaned besides the usual: the person's own files and folders
+    p("include", mark_in("options", "Include")),
+    // For translators: what is never cleaned
+    p("exclude", mark_in("options", "Exclude")),
+    p("scheduling", mark_in("options", "Scheduling")),
+    // For translators: a reminder that there is something to clean
+    p("smart", mark_in("options", "Smart Cleaning")),
+    // For translators: the accounts of this PC
+    p("users", mark_in("options", "Users")),
+    p("updates", mark_in("options", "Updates")),
+    p("advanced", mark_in("options", "Advanced")),
+    p("privacy", mark_in("options", "Privacy")),
+    p("about", mark_in("options", "About")),
 ];
 
 pub const SYSINFO: &[Page] = &[

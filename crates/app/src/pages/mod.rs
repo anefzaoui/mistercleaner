@@ -75,6 +75,8 @@ pub struct PageState {
     pub theme: theme::Choice,
     pub picked: Option<theme::Choice>,
     pub kept: crate::prefs::Kept,
+    /// The language chosen in Options > Settings, and the one just picked there.
+    pub language: crate::languages::State,
     /// System Info's facts, read when first needed, and its view's state.
     pub sysinfo: sysinfo::State,
     /// Debloat's facts, read when its page is first shown.
@@ -99,6 +101,7 @@ impl Default for PageState {
             theme: theme::Choice::default(),
             picked: None,
             kept: crate::prefs::Kept::Yes,
+            language: crate::languages::State::default(),
             sysinfo: sysinfo::State::default(),
             debloat: debloat::State::default(),
         }
@@ -122,7 +125,9 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
             } else if s == Section::Tools {
                 let list = st.tools_lists.entry(pg.id).or_default();
                 tools::tools_page(ui, body, pg, list);
-            } else if let Some(c) = options::options_page(ui, body, pg, st.theme, st.kept) {
+            } else if let Some(c) =
+                options::options_page(ui, body, pg, st.theme, st.kept, &mut st.language)
+            {
                 st.theme = c;
                 st.picked = Some(c);
             }
@@ -150,7 +155,8 @@ pub(crate) fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<us
             picked = Some(i);
         }
         let on = picked.unwrap_or(sel) == i;
-        nav.tell(&resp, i, pg.label, on);
+        let name = mcl_language::tc(s.id(), pg.label);
+        nav.tell(&resp, i, name, on);
         let bg = if on {
             t.subnav_sel
         } else if resp.hovered() {
@@ -169,18 +175,22 @@ pub(crate) fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<us
             );
             crate::icons::draw(ui, icon, at, egui::Color32::WHITE);
         }
-        crate::text::draw(
-            ui,
-            pos2(item.min.x + SUBNAV_TEXT_X, item.min.y + 10.0),
-            pg.label,
-            if on {
-                crate::text::UI_BOLD
-            } else {
-                crate::text::UI
-            },
-            t.subnav_text,
-            bg,
-        );
+        let at = pos2(item.min.x + SUBNAV_TEXT_X, item.min.y + 10.0);
+        let style = if on {
+            crate::text::UI_BOLD
+        } else {
+            crate::text::UI
+        };
+        // The English names were chosen to fit; a longer translation is cut, and shown whole under
+        // the pointer.
+        let shown = match name == pg.label {
+            true => name.to_owned(),
+            false => dialog::cut(ui, name, style, item.max.x - 4.0 - at.x),
+        };
+        crate::text::draw(ui, at, &shown, style, t.subnav_text, bg);
+        if shown != name && resp.hovered() {
+            crate::list::tip(ui, at, name, style);
+        }
         // Clear of the open page's bar at the left.
         nav.mark(&resp, item.shrink2(vec2(5.0, 3.0)), t.subnav_text);
     }

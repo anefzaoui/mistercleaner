@@ -122,7 +122,7 @@ impl Words for Plain<'_> {
 
 /// `s` as it fits in `width`: whole, or cut with "…". Measured from its start and no further than
 /// it has to be: the picture of a very long text would be larger than a texture may be.
-fn cut(ui: &Ui, s: &str, style: Style, width: f32) -> String {
+pub(super) fn cut(ui: &Ui, s: &str, style: Style, width: f32) -> String {
     let mut short = String::new();
     for (at, c) in s.char_indices() {
         let kept = &s[..at + c.len_utf8()];
