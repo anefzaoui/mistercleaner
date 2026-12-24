@@ -9,6 +9,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::Color32;
+use mcl_language::mark;
 
 const fn rgb(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
@@ -35,11 +36,14 @@ impl Choice {
         }
     }
 
+    /// In English: `mcl_language::t` gives it in the person's language.
     pub fn label(self) -> &'static str {
         match self {
-            Choice::System => "Follow Windows",
-            Choice::Light => "Light",
-            Choice::Dark => "Dark",
+            Choice::System => mark("Follow Windows"),
+            // For translators: the window's colours
+            Choice::Light => mark("Light"),
+            // For translators: the window's colours
+            Choice::Dark => mark("Dark"),
         }
     }
 
