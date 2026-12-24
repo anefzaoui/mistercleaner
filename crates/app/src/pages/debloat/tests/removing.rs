@@ -411,6 +411,25 @@ fn a_question_with_nothing_agreed_removes_nothing() {
     assert!(log.lock().unwrap().removed.is_empty());
 }
 
+/// The second click of a double click on the page's button, or one meant for what was there before.
+#[test]
+fn a_click_before_the_question_can_be_read_removes_nothing() {
+    let (mut p, log) = page(None, whole);
+    p.ask(&["Calculator"]);
+    let start = p.ctx.input(|i| i.time);
+    for after in [0.05, 0.3] {
+        let at = p.node("Remove").place.center();
+        p.frame_at(Some(start + after), vec![]);
+        p.click(at);
+        p.frame(vec![]);
+        assert!(p.says("Cancel"), "still asked");
+        assert!(log.lock().unwrap().removed.is_empty(), "{after}");
+    }
+    p.press("Remove");
+    p.until("removed", |p| p.says("Back to the apps"));
+    assert_eq!(log.lock().unwrap().removed, [["Calculator"]]);
+}
+
 #[test]
 fn enter_and_escape_never_remove() {
     let (mut p, log) = page(None, whole);
