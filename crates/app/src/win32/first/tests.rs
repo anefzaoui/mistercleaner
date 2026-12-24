@@ -8,6 +8,9 @@ use super::super::quiet_errors;
 use super::super::tests::{Scratch, scratch};
 use super::*;
 
+#[path = "../../../tests/late/mod.rs"]
+mod late;
+
 /// What the line of a started program begins with.
 const SAID: &str = "said: ";
 /// A name Windows' folder doesn't have.
@@ -23,6 +26,14 @@ unsafe extern "system" {
 unsafe extern "system" {
     /// Random numbers, the way Rust's own library asks for them on Windows 7.
     fn SystemFunction036(buffer: *mut u8, length: u32) -> u8;
+}
+
+/// This program has the app's own code in it, with functions the app's start doesn't use.
+#[test]
+fn this_programs_first_uses_find_their_functions() {
+    let (functions, wrong) = late::functions(&std::env::current_exe().unwrap());
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(functions > 20, "only {functions}");
 }
 
 fn system_dll(name: &str) -> PathBuf {
