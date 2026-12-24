@@ -267,7 +267,7 @@ fn serve_hearing(
 
 /// How long the monitor waits, once the app's process is gone, for its connection to say how it
 /// ended (a connection closes a moment after its process). Past it the app went before it said
-/// anything: one that had connected leaves a report, one that never did leaves none.
+/// anything, and leaves a report.
 pub const PARENT_GRACE: Duration = Duration::from_secs(8);
 
 /// How the monitor's watch ended.
@@ -282,10 +282,10 @@ pub enum Outcome {
         notes: Box<Notes>,
         events: Receiver<Event>,
     },
-    /// The app ended without closing normally, and without a crash being caught, after it said
-    /// who it was: its report (kind Exit) is saved, with no window.
+    /// The app ended without closing normally, and without a crash being caught, also in its first
+    /// moments, before it connected: its report (kind Exit) is saved, with no window.
     Exited(Box<Made>),
-    /// The app closed normally, or went before it ever connected: nothing to report.
+    /// The app closed normally, or went before it gave its key: nothing to report.
     Closed,
     /// The monitor couldn't listen, or has no folder to write in: the app can never connect.
     Failed(String),
@@ -358,8 +358,15 @@ fn watch_with(
         let (data, events, failed) = (m.data.clone(), tx.clone(), tx.clone());
         let parent = m.parent;
         let ready = move |port: u16| {
-            app.write_all(loopback::port_line(port).as_bytes())?;
-            app.flush()
+            let told = app
+                .write_all(loopback::port_line(port).as_bytes())
+                .and_then(|()| app.flush());
+            // Its end of the pipe is closed: it is gone, which the watch on its process tells. (One
+            // that still runs and can't read the port ends this monitor itself.)
+            if let Err(e) = told {
+                tracing::warn!("crash monitor: the app wasn't told the port ({e})");
+            }
+            Ok(())
         };
         let spawned = std::thread::Builder::new()
             .name("crash monitor serve".into())
@@ -375,7 +382,7 @@ fn watch_with(
             return Outcome::Failed(format!("no thread to serve the app: {e}"));
         }
     }
-    // An app that died before it connected never disconnects: leave once it is gone.
+    // An app that died before it connected never disconnects: its end is seen here.
     let watching = std::thread::Builder::new()
         .name("crash monitor parent".into())
         .spawn(move || {
@@ -403,8 +410,6 @@ fn watch_with(
 
 /// What the watch comes to, from its events in the order they came. `about` as [`watch`]'s.
 fn until_over(m: &MonitorArgs, rx: Receiver<Event>, about: impl FnOnce() -> Session) -> Outcome {
-    // The app connected, and that connection went before a word from it was read.
-    let mut unheard = false;
     loop {
         match rx.recv() {
             Ok(Event::Dump { path, kind, notes }) => {
@@ -437,26 +442,22 @@ fn until_over(m: &MonitorArgs, rx: Receiver<Event>, about: impl FnOnce() -> Sess
                 }
                 return Outcome::Closed;
             }
-            Ok(Event::Unheard) => unheard = true,
-            // Its first message can be lost with it when it ends right after it connected: Windows
-            // may drop what a process that ends has sent and the other side hasn't read yet.
-            Ok(Event::ParentGone) if unheard => {
+            // It ended before it connected, or right after: Windows may drop what a process that ends
+            // has sent and the other side hasn't read yet. Neither is a normal end: an app that closes
+            // before it connected ends this monitor itself ([`crate::client::Reporter::clean`]).
+            Ok(Event::ParentGone) => {
                 let notes = Notes {
                     session: Some(about()),
                     ..Default::default()
                 };
                 let made = report::make(None, Kind::Exit, notes, &m.data, &[]);
                 tracing::warn!(
-                    "Mister Cleaner ended right after it connected: {}",
+                    "Mister Cleaner ended before a word from it was read: {}",
                     made.path.display()
                 );
                 return Outcome::Exited(Box::new(made));
             }
-            Ok(Event::ParentGone) => {
-                tracing::info!("crash monitor: the app went before it connected");
-                return Outcome::Closed;
-            }
-            Ok(Event::Recovered) => {}
+            Ok(Event::Unheard | Event::Recovered) => {}
             Ok(Event::ServeFailed(e)) => {
                 tracing::error!("crash monitor: {e}");
                 return Outcome::Failed(e);

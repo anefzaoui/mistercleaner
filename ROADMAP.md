@@ -91,6 +91,7 @@ changelog says.
     - ✅ Signing out waits a second at most for a crash monitor that doesn't answer, and a monitor that hears of the sign-out late makes no report of it ([#259](https://github.com/anefzaoui/mistercleaner/issues/259))
     - ✅ A crash report without a snapshot says in plain words why its folder was refused, a sentence for each reason; Windows' own message and number are on a details line ([#216](https://github.com/anefzaoui/mistercleaner/issues/216))
     - ✅ The window says when a run makes no crash reports and why, and what to do where moving its folder helps; the note of a start as administrator no longer promises them then ([#222](https://github.com/anefzaoui/mistercleaner/issues/222))
+    - 🔄 A crash in the app's first moments leaves a report: from the start of the crash monitor on, yes, without a snapshot until the two are connected; before that, not yet ([#176](https://github.com/anefzaoui/mistercleaner/issues/176))
     - ✅ A crash whose own record can't be read still gets its snapshot, without that record, and the report says so ([#100](https://github.com/anefzaoui/mistercleaner/issues/100))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
