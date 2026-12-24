@@ -244,9 +244,10 @@ fn a_preview_of_a_set_with_one_that_cant_be_made_has_nothing_of_it_to_do() {
     let preview = preview.together(4, 6);
     let to_make = |p: &Preview| p.to_apply().map(|i| i.seq).collect::<Vec<_>>();
     assert_eq!(to_make(&preview), [1, 4, 6]);
-    let its_set = Action::Refused(Refusal::ItsSet(3, Left::ReadOnly));
+    let its_set = Action::Refused(Refusal::ItsSet(3));
     assert_eq!(preview.items()[1].action, its_set);
-    assert_eq!(preview.items()[1].left(), Some(Left::ReadOnly));
+    assert_eq!(preview.items()[1].left(), Some(Left::ItsSet));
+    assert_eq!(preview.items()[2].left(), Some(Left::ReadOnly));
 
     // 6 was written to after the limit.
     let limit = std::time::UNIX_EPOCH;
@@ -257,7 +258,8 @@ fn a_preview_of_a_set_with_one_that_cant_be_made_has_nothing_of_it_to_do() {
             false => preview.settled_before(6, 6, limit).together(4, 6),
         };
         assert_eq!(to_make(&preview), [1, 2], "{set_first}");
-        assert_eq!(preview.items()[3].left(), Some(Left::Recent), "{set_first}");
+        assert_eq!(preview.items()[3].left(), Some(Left::ItsSet), "{set_first}");
+        assert_eq!(preview.items()[5].left(), Some(Left::Recent), "{set_first}");
     }
 }
 
@@ -277,8 +279,13 @@ fn a_file_in_use_keeps_its_set_while_nothing_of_it_has_moved() {
         let report = engine.run(&preview, &mut caller).expect("batch runs");
         assert_eq!(report.outcome, Outcome::Complete, "{open}");
         assert_eq!(report.done, done, "{open}");
-        let in_use: Vec<_> = left.iter().map(|n| (*n, Left::InUse)).collect();
-        assert_eq!(report.left, in_use, "{open}");
+        // Only the one that is in use says so: the others stay for it.
+        let why = |n: &u32| match *n == open {
+            true => (*n, Left::InUse),
+            false => (*n, Left::ItsSet),
+        };
+        let whys: Vec<_> = left.iter().map(why).collect();
+        assert_eq!(report.left, whys, "{open}");
         assert_eq!(
             reasons(&env).into_keys().collect::<Vec<_>>(),
             left,
@@ -496,11 +503,9 @@ fn what_is_written_while_the_caller_answers_stays_and_the_set_with_it() {
         let report = engine.run(&preview, &mut caller).expect("batch runs");
         assert_eq!(report.outcome, Outcome::Complete, "{name}");
         assert!(report.done.is_empty(), "{name}: {report:?}");
-        assert_eq!(
-            report.left,
-            [(1, Left::Changed), (2, Left::Changed)],
-            "{name}"
-        );
+        let mut left = [(1, Left::ItsSet), (2, Left::ItsSet)];
+        left[at].1 = Left::Changed;
+        assert_eq!(report.left, left, "{name}");
         assert!(exists(&env, &file(1)), "{name}");
         let moved = |op: &Op| *op == Op::Move;
         assert!(!env.fake.ops()[before..].iter().any(moved), "{name}");

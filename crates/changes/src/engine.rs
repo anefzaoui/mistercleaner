@@ -192,8 +192,8 @@ pub enum Refusal {
     /// A Store app belongs to one account: only that account's own side ([`Side::Person`])
     /// removes it, never the computer's.
     OneAccounts,
-    /// Change `.0` of its set can't be made, for `.1`, and none of a set is without the others.
-    ItsSet(u32, Left),
+    /// This change of its set can't be made, and none of a set is without the others.
+    ItsSet(u32),
 }
 
 /// Why a file or folder to clean was left where it is: what a page counts.
@@ -227,6 +227,8 @@ pub enum Left {
     Refused,
     /// An app Windows or other apps rely on, or that may be one.
     Needed,
+    /// Nothing is wrong with it: another one of its set stays ([`Preview::together`]).
+    ItsSet,
 }
 
 impl Left {
@@ -250,7 +252,7 @@ impl From<&Refusal> for Left {
             Refusal::Cloud => Left::Cloud,
             Refusal::Recent => Left::Recent,
             Refusal::Needed => Left::Needed,
-            Refusal::ItsSet(_, why) => *why,
+            Refusal::ItsSet(_) => Left::ItsSet,
             _ => Left::Refused,
         }
     }
@@ -339,7 +341,7 @@ impl fmt::Display for Refusal {
                 "it is in a folder of the person's own things (Documents, Downloads, …)",
             ),
             Refusal::Unchecked(e) => write!(f, "it couldn't be checked ({e})"),
-            Refusal::ItsSet(seq, _) => {
+            Refusal::ItsSet(seq) => {
                 write!(f, "its set stays: change {seq} of this batch can't be made")
             }
             Refusal::Needed => {
@@ -573,17 +575,13 @@ impl Preview {
         let Some(of_set) = self.items.get_mut(from..to) else {
             return;
         };
-        let stays = of_set.iter().find_map(|i| {
-            let why = match &i.action {
-                Action::Refused(r) => r.into(),
-                Action::Unreadable(_) => Left::Denied,
-                _ => return None,
-            };
-            Some(Refusal::ItsSet(i.seq, why))
-        });
-        let Some(stays) = stays else { return };
+        let stays =
+            |i: &PreviewItem| matches!(i.action, Action::Refused(_) | Action::Unreadable(_));
+        let Some(stays) = of_set.iter().find(|i| stays(i)).map(|i| i.seq) else {
+            return;
+        };
         for item in of_set.iter_mut().filter(|i| i.action == Action::Apply) {
-            item.action = Action::Refused(stays.clone());
+            item.action = Action::Refused(Refusal::ItsSet(stays));
         }
     }
 
@@ -2129,7 +2127,7 @@ impl<S: System> Engine<S> {
                 if let Some(Err((of, stays))) = &asked {
                     tracing::info!(batch, seq, ?of, why = ?stays.0, "its set is left as it is");
                     let (why, reason) = match of {
-                        Some(of) if *of != seq => for_its_set(*of, stays, &step.change),
+                        Some(of) if *of != seq => for_its_set(*of, stays),
                         _ => stays.clone(),
                     };
                     after.push(self.skipped(pos, reason, why, &mut report));
@@ -2945,7 +2943,7 @@ impl<S: System> Engine<S> {
             if let Change::DeleteKey { .. } = step.change {
                 copies.extend(self.held(pos, step));
             }
-            let (why, reason) = for_its_set(*of, stays, &step.change);
+            let (why, reason) = for_its_set(*of, stays);
             *record = self.skipped(pos, reason, why, report);
         }
         steps.retain(|(_, step, _)| step.set.is_none_or(|s| !stay.contains_key(&s)));
@@ -4752,9 +4750,9 @@ type Stays = (Option<Left>, String);
 type SetStays = (Option<u32>, Stays);
 
 /// Why a change stays that could be made: change `of` of its set can't.
-fn for_its_set(of: u32, (why, reason): &Stays, change: &Change) -> Stays {
-    let why = why.or(change.goes_on().then_some(Left::Refused));
-    (why, format!("its set stays, for change {of}: {reason}"))
+fn for_its_set(of: u32, (_, reason): &Stays) -> Stays {
+    let reason = format!("its set stays, for change {of}: {reason}");
+    (Some(Left::ItsSet), reason)
 }
 
 /// What a path's check read: its file id (none when missing), those of the folders above it
