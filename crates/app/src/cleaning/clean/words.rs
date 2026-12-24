@@ -1482,6 +1482,7 @@ mod tests {
         let g = Goes {
             label: "Google Chrome - Cookies".into(),
             what: held(2, 4 << 20, 0),
+            shared: 0,
             missing: missing.clone(),
         };
         assert_eq!(
