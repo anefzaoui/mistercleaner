@@ -353,6 +353,8 @@ pub struct PutBack {
     pub left_folders: Vec<(Kept, u64)>,
     /// The files that [`Kept::Cut`] counts.
     pub cut: Vec<CutFile>,
+    /// The programs that ran, whose files [`Kept::Open`] counts.
+    pub open: Vec<OpenProgram>,
     /// Not begun, as the person stopped it: still kept, for a later undo.
     pub rest: Held,
 }
@@ -369,10 +371,6 @@ pub struct CutFile {
 }
 
 /// Why a file or a registry entry wasn't put back.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the engine's side tells the others (#19)")
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept {
     /// Something newer is in its place.
