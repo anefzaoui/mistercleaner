@@ -216,7 +216,7 @@ fn says_nothing_there(e: &std::io::Error) -> bool {
 
 /// `path` as this program has to ask for it. A 32-bit program that asks 64-bit Windows for System32
 /// is given another folder; the real one goes by the name Sysnative there.
-fn asked_as(path: &Path) -> PathBuf {
+pub(super) fn asked_as(path: &Path) -> PathBuf {
     if cfg!(target_pointer_width = "64") || !ThisPc.has_32_bit_view() {
         return path.to_path_buf();
     }

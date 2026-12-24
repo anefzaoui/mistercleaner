@@ -32,6 +32,8 @@ pub mod message;
 pub mod network;
 /// What the Tools pages' lists ask Windows (#22), in a file of its own too.
 pub mod programs;
+/// What Tools > Startup's other lists ask Windows (#22), in a file of its own too.
+pub mod startup_tabs;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
 
