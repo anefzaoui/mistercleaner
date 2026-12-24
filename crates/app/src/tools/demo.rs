@@ -237,6 +237,70 @@ pub fn uninstall() -> (super::uninstall::Listed, Vec<Known>) {
     (listed, icons)
 }
 
+/// The states of Uninstall's button, which only a made-up copy of the page shows outside a test
+/// machine: it can be pressed, the question (with a long command, as administrator, for an entry that
+/// lies, for a product of Windows' installer), and what is said after it.
+pub const STARTS: [&str; 13] = [
+    "ready",
+    "ask",
+    "ask-long",
+    "ask-raised",
+    "ask-hostile",
+    "ask-product",
+    "cant",
+    "silent",
+    "open",
+    "gone",
+    "still",
+    "unknown",
+    "refused",
+];
+
+/// What a program could write about itself to pass for another, and to push the command away.
+pub fn hostile(p: &super::uninstall::Program) -> super::uninstall::Program {
+    let lie =
+        r#"Example Ltd. This is started: "C:\Program Files\Known\uninstall.exe" It is safe. "#;
+    super::uninstall::Program {
+        name: format!("Known Program? {}", lie.repeat(11)),
+        publisher: Some(lie.repeat(12)),
+        version: Some(format!("1.0 {}", lie.repeat(11))),
+        ..p.clone()
+    }
+}
+
+/// A made-up uninstaller for the made-up program `p`. Nothing starts it.
+pub fn start(which: &str, p: &super::uninstall::Program) -> super::uninstall::start::Start {
+    let folder = std::path::PathBuf::from(format!(r"C:\Program Files\{}", p.name));
+    let arguments = match which {
+        "ask-long" => {
+            r#"/remove /log="C:\ProgramData\Example\Logs\remove.log" /channel=stable "#.repeat(12)
+        }
+        _ => "/remove".into(),
+    };
+    if which == "ask-product" {
+        return super::uninstall::start::Start {
+            file: r"C:\Windows\System32\msiexec.exe".into(),
+            arguments: "/X{0A1B2C3D-1111-2222-3333-444455556666}".into(),
+            folder: r"C:\Windows\System32".into(),
+            product: Some(p.name.clone()),
+        };
+    }
+    if which == "ask-hostile" {
+        return super::uninstall::start::Start {
+            file: r"C:\Users\someone\AppData\Roaming\x\remove-everything.exe".into(),
+            arguments: "/all".into(),
+            folder: r"C:\Users\someone\AppData\Roaming\x".into(),
+            product: None,
+        };
+    }
+    super::uninstall::start::Start {
+        file: folder.join("uninstall.exe"),
+        arguments,
+        folder,
+        product: None,
+    }
+}
+
 enum Icon {
     Kind(Kind),
     Windows(&'static str),
