@@ -2677,3 +2677,238 @@ kind = "dword"
 on = 0
 off = "not there"
 also-off = [1]
+
+# Desktop: lock screen, sounds, messages.
+
+[[tweak]]
+id = "lock-no-lock-screen"
+name = "Straight to the sign-in screen"
+does = "The picture before the sign-in screen is gone. You still sign in as before."
+loses = "No time, weather or notifications before you sign in."
+page = "desktop"
+group = "Lock and sign-in screen"
+words = ["lock screen", "swipe"]
+level = "careful"
+after = "sign-out"
+admin = true
+settings = "ms-settings:lockscreen"
+windows = [
+    { from = 9600, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-controlpaneldisplay#cpl_personalization_nolockscreen" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-controlpaneldisplay#cpl_personalization_nolockscreen", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Personalization'
+name = "NoLockScreen"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "lock-clear-background"
+name = "Clear picture on the sign-in screen"
+does = "The picture behind the sign-in box is no longer blurred."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Lock and sign-in screen"
+words = ["acrylic", "blur"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 18362, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-logon#disableacrylicbackgroundonlogon" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-logon#disableacrylicbackgroundonlogon", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
+name = "DisableAcrylicBackgroundOnLogon"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "lock-no-notifications"
+name = "No app notifications on the lock screen"
+does = "Messages no longer show on the lock screen, where others could read them."
+loses = "You unlock the PC to see what arrived."
+page = "desktop"
+group = "Lock and sign-in screen"
+words = ["privacy", "messages"]
+level = "safe"
+after = "sign-out"
+admin = true
+settings = "ms-settings:lockscreen"
+windows = [
+    { from = 9600, to = 14393, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowslogon#disablelockscreenappnotifications" },
+    { from = 15063, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowslogon#disablelockscreenappnotifications", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
+name = "DisableLockScreenAppNotifications"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "lock-no-first-animation"
+name = "No welcome animation for a new account"
+does = "The first sign-in of a new account shows no animation."
+loses = "A new Microsoft account isn't offered its first services there."
+warning = "The value is in the same key as the settings of User Account Control. Only the animation is changed."
+page = "desktop"
+group = "Lock and sign-in screen"
+words = ["Hi", "first sign-in"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 9600, to = 17763, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 18362, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowslogon#enablefirstlogonanimation" },
+    { from = 18362, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowslogon#enablefirstlogonanimation", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+name = "EnableFirstLogonAnimation"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "sounds-calls"
+name = "Sounds stay loud during a call"
+does = "Windows no longer turns other sounds down while you are in a call."
+loses = "Music or a video can drown out the call."
+page = "desktop"
+group = "Sounds"
+words = ["ducking", "volume", "Teams"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:sound"
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Multimedia\Audio'
+name = "UserDuckingPreference"
+kind = "dword"
+on = 3
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "sounds-no-startup"
+name = "No sound when Windows starts"
+does = "Windows starts without its sound."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Sounds"
+words = ["startup", "boot"]
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 22000, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI\BootAnimation'
+name = "DisableStartupSound"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "messages-detailed-status"
+name = "Say what Windows does at start and end"
+does = "While starting, signing in and shutting down, Windows says which step it is at."
+loses = "Nothing you would notice."
+warning = "The value is in the same key as the settings of User Account Control. Only the messages are changed."
+page = "desktop"
+group = "Messages"
+words = ["verbose", "status"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-logon#verbosestatus" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-logon#verbosestatus", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+name = "VerboseStatus"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "settings-no-home-page"
+name = "Hide the Home page of Settings"
+does = "Settings opens on System, without the page that advertises Microsoft's services."
+loses = "You no longer see its shortcuts to settings you use often."
+page = "desktop"
+group = "Messages"
+words = ["Microsoft 365", "settings home"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 22621, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-settings#pagevisibilitylist" },
+    { from = 22621, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-settings#pagevisibilitylist", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "SettingsPageVisibility"
+kind = "text"
+on = "hide:home"
+off = "not there"
+policy = true
