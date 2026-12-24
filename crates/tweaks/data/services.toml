@@ -509,3 +509,40 @@ off = "manual"
 name = "HomeGroupProvider"
 on = "disabled"
 off = "manual"
+
+[[tweak]]
+id = "tasks-offline-maps"
+name = "Turn off the offline maps tasks"
+does = "Windows no longer starts these tasks to update downloaded maps or to show messages about them."
+loses = "Downloaded maps get old, and you see no messages about them."
+page = "services"
+group = "Scheduled tasks"
+words = ["MapsToastTask", "MapsUpdateTask"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 10240, to = 10586, proof = "to check: no page of Microsoft's says how it starts there" },
+    { from = 14393, to = 14393, proof = "https://learn.microsoft.com/en-us/previous-versions/windows-server/it-pro/windows-server-2019/remote/remote-desktop-services/rds-vdi-recommendations" },
+    { from = 15063, to = 18362, proof = "to check: no page of Microsoft's says how it starts there" },
+    { from = 18363, to = 19045, proof = "https://learn.microsoft.com/en-us/previous-versions/windows-server/it-pro/windows-server-2019/remote/remote-desktop-services/rds-vdi-recommendations-2004" },
+    { from = 22000, proof = "to check: whether Windows 11 still has these tasks" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows-server/it-pro/windows-server-2019/remote/remote-desktop-services/rds-vdi-recommendations", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows-server/it-pro/windows-server-2019/remote/remote-desktop-services/rds-vdi-recommendations-2004", licence = "facts" },
+    { url = "https://github.com/LeDragoX/Win-Debloat-Tools/blob/9de201e088785e4c94d011e425ff544e92acd092/src/scripts/Optimize-TaskScheduler.ps1", licence = "facts" },
+    { url = "https://github.com/W4RH4WK/Debloat-Windows-10/blob/73c226b9818b9cdc9d0b165f9c4603bf78268fc5/utils/disable-scheduled-tasks.ps1", licence = "facts" },
+]
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Maps\MapsToastTask'
+on = "disabled"
+off = "enabled"
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Maps\MapsUpdateTask'
+on = "disabled"
+off = "enabled"
+from = 14393
+to = 14393
