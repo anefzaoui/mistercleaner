@@ -1098,3 +1098,32 @@ on = "not there"
 off = 0
 also-on = [1]
 policy = true
+
+[[tweak]]
+id = "explorer-memory-protection"
+name = "Explorer keeps its memory protection"
+does = "A policy that switches off data execution prevention in Explorer is taken away."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["DEP"]
+kind = "protection"
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 17134, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-fileexplorer#turnoffdataexecutionpreventionforexplorer" },
+    { from = 17134, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-fileexplorer#turnoffdataexecutionpreventionforexplorer", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer'
+name = "NoDataExecutionPrevention"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
