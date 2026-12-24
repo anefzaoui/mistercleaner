@@ -1922,3 +1922,13 @@ fn a_press_as_the_question_closes_lands_on_nothing() {
         assert!(!past(&h));
     }
 }
+
+/// Two presses in one frame, the first of which opens a question: the second changes nothing under it.
+#[test]
+fn the_press_that_opens_a_question_is_the_last_one() {
+    let mut h = Harness::at(State::Selected);
+    h.frame(h.asks(&["Delete for good now", "Analyze"]));
+    assert!(h.st.clean.confirm.is_some());
+    assert!(matches!(h.st.clean.view, View::Past { .. }));
+    assert!(matches!(h.st.custom.run, Run::Idle));
+}
