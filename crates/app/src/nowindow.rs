@@ -399,6 +399,10 @@ mod tests {
             "maker",
             "virtual machine",
             "remote session",
+            // Where to look when Windows doesn't know the card, and when to stop looking.
+            "PC's model",
+            "guest tools",
+            "too old",
         ] {
             assert!(text.contains(part), "no {part:?} in: {text}");
         }
