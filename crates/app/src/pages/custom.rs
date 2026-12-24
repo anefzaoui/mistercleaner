@@ -1523,6 +1523,7 @@ mod tests {
             ),
             own: true,
             left_out: Vec::new(),
+            folders: None,
         };
         let installed = icons::installed(&account);
         let defs = &mcl_cleaners::definitions().items;
@@ -2017,6 +2018,7 @@ mod tests {
             ),
             own: false,
             left_out: Vec::new(),
+            folders: None,
         };
         let ctx = egui::Context::default();
         let mut st = analyzed();

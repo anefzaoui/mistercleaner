@@ -30,6 +30,9 @@ pub struct Account {
     pub own: bool,
     /// The account's folders that aren't looked at ([`account_env`]), as the page names them.
     pub left_out: Vec<&'static str>,
+    /// Where Windows says the account's main folders are, also those `env` leaves out: what Options >
+    /// Include refuses. None when Windows didn't say, and then nothing of it is cleaned.
+    pub folders: Option<mcl_lists::Folders>,
 }
 
 /// The folders every account shares, and the account's name, as Windows itself gives them.
@@ -99,6 +102,7 @@ impl Account {
                     windows: windows_version(),
                     protected,
                     own: true,
+                    folders: main_folders(),
                 }
             }
         }
@@ -117,6 +121,8 @@ impl Account {
             windows: test_windows(&read("windows.txt")),
             protected,
             own: false,
+            // Made up too: where they are in every profile.
+            folders: Some(mcl_lists::Folders::default()),
         }
     }
 }
@@ -180,6 +186,17 @@ fn own_registry() -> Arc<dyn RegistryView + Send + Sync> {
 #[cfg(not(windows))]
 fn own_registry() -> Arc<dyn RegistryView + Send + Sync> {
     Arc::new(mcl_cleaners::NoRegistry)
+}
+
+#[cfg(windows)]
+fn main_folders() -> Option<mcl_lists::Folders> {
+    crate::win32::main_folders()
+}
+
+#[cfg(not(windows))]
+fn main_folders() -> Option<mcl_lists::Folders> {
+    // Not built for other systems yet: Mister Cleaner is Windows-only for now.
+    None
 }
 
 /// The variables of the account this copy runs as, and its folders that are left out.
@@ -676,6 +693,58 @@ mod tests {
         .unwrap();
         let targets = analysis.items.iter().flat_map(|i| &i.targets);
         targets.map(|t| format!("{t:?}")).collect()
+    }
+
+    /// The variables leave out a folder that was moved out of the profile; Options > Include has to
+    /// refuse it all the same, by what Windows says of it.
+    #[test]
+    fn a_main_folder_outside_the_profile_is_never_included() {
+        use mcl_lists::places::{At, Programs};
+        use mcl_lists::{Folders, Look, Refused};
+        struct NoDisk;
+        impl Look for NoDisk {
+            fn at(&self, _: &str) -> At {
+                At::Nothing
+            }
+            fn real(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn programs(&self, _: &str, _: bool) -> Programs {
+                Programs::Unread
+            }
+            fn drive(&self, _: &str) -> Option<u32> {
+                None
+            }
+        }
+        let pc = Pc::new();
+        let (env, left_out) = pc.with("Personal", r"Q:\Data\Papers");
+        assert_eq!(left_out, ["Documents"]);
+        let mut account = Account {
+            env,
+            left_out,
+            registry: Arc::new(MemoryRegistry::default()),
+            windows: WinVer(10, 0),
+            protected: protect(&pc.root.join("Mister Cleaner")),
+            own: true,
+            folders: Some(Folders {
+                personal: vec![r"Q:\Data\Papers".to_owned(), r"Q:\Desk".to_owned()],
+                data: Vec::new(),
+            }),
+        };
+        let places = crate::cleaning::person::places_of(&account, Vec::new(), &NoDisk);
+        for (path, wanted) in [
+            (r"Q:\Data\Papers", Err(Refused::Personal)),
+            (r"Q:\Data", Err(Refused::Personal)),
+            (r"Q:\Desk", Err(Refused::Personal)),
+            (r"Q:\Data\Papers\old", Ok(())),
+            (r"Q:\Cache", Ok(())),
+        ] {
+            assert_eq!(places.judge(path), wanted, "{path}");
+        }
+        // Windows doesn't say: nothing can be made sure of.
+        account.folders = None;
+        let places = crate::cleaning::person::places_of(&account, Vec::new(), &NoDisk);
+        assert_eq!(places.judge(r"Q:\Cache"), Err(Refused::Unsure));
     }
 
     #[test]

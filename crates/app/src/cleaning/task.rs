@@ -407,6 +407,7 @@ mod tests {
             protected: protect(&root.join("Mister Cleaner")),
             own: false,
             left_out: Vec::new(),
+            folders: Some(mcl_lists::Folders::default()),
         })
     }
 
@@ -560,7 +561,7 @@ mod tests {
     /// in every item, and a place that is refused is counted as left out.
     #[test]
     fn options_lists_decide_what_is_found() {
-        use mcl_lists::{Entry, Exclusion, Inclusion, List};
+        use mcl_lists::{Entry, Exclusion, Inclusion, List, Look};
         let tmp = tempfile::tempdir().unwrap();
         let root = mcl_cleaners::real_path(tmp.path()).unwrap();
         let mine = root.join(r"Users\tester\old");
@@ -568,7 +569,10 @@ mod tests {
         file(&root, r"Users\tester\old\keep\b.log", 7);
         file(&root, r"Users\tester\AppData\Local\Alpha\c.log", 11);
         let at = |p: &Path| p.display().to_string();
-        let folder = |p: &Path| Inclusion::folder(&at(p), "", true, false).unwrap();
+        let folder = |p: &Path| Inclusion {
+            drive: person::DISK.drive(&at(p)),
+            ..Inclusion::folder(&at(p), "", true, false).unwrap()
+        };
         let lists = Lists {
             include: List(vec![
                 Entry::Known(folder(&mine)),
@@ -614,6 +618,16 @@ mod tests {
         let a = Analyzing::start_with(jobs, loader(defs(INI)), account(&root, ""), unread, || {});
         let why = wait(|| ready(a.poll())).unwrap_err();
         assert!(why.0.contains("Options > Exclude"), "{why}");
+
+        // Nor while the settings couldn't be read, and the lists may miss something.
+        let unsure = Lists {
+            unsure: true,
+            ..Lists::default()
+        };
+        let jobs = selected("winapp2/Alpha Logs");
+        let a = Analyzing::start_with(jobs, loader(defs(INI)), account(&root, ""), unsure, || {});
+        let why = wait(|| ready(a.poll())).unwrap_err();
+        assert_eq!(why.0, mcl_lists::UNSURE);
     }
 
     /// Asked for by its id (a saved setting's, an older version's), an item that isn't offered
@@ -796,6 +810,7 @@ mod tests {
             protected: protect(&local.join(r"Gamma\own")),
             own: false,
             left_out: Vec::new(),
+            folders: Some(mcl_lists::Folders::default()),
         });
         let a = Analyzing::start(
             vec![

@@ -602,6 +602,7 @@ mod tests {
             ),
             own: false,
             left_out: Vec::new(),
+            folders: None,
         };
         let group = |name: &str, kind| Row::Group {
             name: name.into(),
@@ -891,6 +892,7 @@ mod tests {
             ),
             own: false,
             left_out: Vec::new(),
+            folders: None,
         };
         let seven = root.join(r"Program Files\7-Zip");
         std::fs::create_dir_all(&seven).unwrap();

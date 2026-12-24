@@ -313,6 +313,7 @@ mod tests {
             ),
             own: false,
             left_out: Vec::new(),
+            folders: None,
         };
         Custom::new(fixture, Some(Arc::new(account)))
     }
