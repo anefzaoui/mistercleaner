@@ -11,8 +11,10 @@
 //!
 //! The entries are written by any program: no text in them is trusted.
 
+mod classes;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
+mod files;
 mod proof;
 mod real;
 mod rules;
@@ -62,8 +64,9 @@ impl<T> Default for Listed<T> {
 }
 
 /// What the rules ask of a PC. Reading only. No link key is followed: a key behind one is
-/// [`Unread`]. `HKCU\Software\Classes` is such a link on every Windows, so [`scan`] and [`again`]
-/// ask for the key it leads to by its own name ([`real_key`]).
+/// [`Unread`]. `HKCU\Software\Classes` is such a link on every Windows, and so is the way to the
+/// classes of 32-bit programs, so [`scan`] and [`again`] ask for the key a link leads to by its
+/// own name ([`real_key`]).
 pub trait Pc {
     /// Whether 32-bit programs have a registry view of their own (64-bit Windows).
     fn two_views(&self) -> bool;
@@ -95,23 +98,31 @@ pub trait Pc {
     fn program(&self, command: &str) -> There;
 }
 
-/// The checks of the first step. The page has more, which aren't made yet.
+/// The checks, in the page's order. The page has more, which aren't made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Check {
     SharedDlls,
     FileExtensions,
+    Classes,
+    TypeLibraries,
     Applications,
+    Fonts,
     AppPaths,
+    HelpFiles,
     Startup,
     MuiCache,
 }
 
 impl Check {
-    pub const ALL: [Check; 6] = [
+    pub const ALL: [Check; 10] = [
         Check::SharedDlls,
         Check::FileExtensions,
+        Check::Classes,
+        Check::TypeLibraries,
         Check::Applications,
+        Check::Fonts,
         Check::AppPaths,
+        Check::HelpFiles,
         Check::Startup,
         Check::MuiCache,
     ];
@@ -123,6 +134,8 @@ impl Check {
 pub enum Doubt {
     /// Of a kind that is never ticked by itself.
     Harmless,
+    /// Any program can ask for it by its number, and may bring its file back.
+    Shared,
     /// A path may stand for another folder than it seems to, or end in another place.
     OddPath,
     /// It names a place that can be Windows' own.
@@ -140,8 +153,9 @@ pub enum Doubt {
 }
 
 impl Doubt {
-    pub const ALL: [Doubt; 8] = [
+    pub const ALL: [Doubt; 9] = [
         Doubt::Harmless,
+        Doubt::Shared,
         Doubt::OddPath,
         Doubt::Windows,
         Doubt::OtherDrive,
@@ -155,6 +169,7 @@ impl Doubt {
     pub fn reason(self) -> &'static str {
         match self {
             Doubt::Harmless => "it does no harm.",
+            Doubt::Shared => "another program may still ask for it.",
             Doubt::OddPath => "its path may mean another place.",
             Doubt::Windows => "it names a place that can be Windows' own.",
             Doubt::OtherDrive => "another disk may have that drive letter today.",

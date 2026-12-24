@@ -2,18 +2,24 @@
 
 use mcl_changes::{NamedValue, RegKey, RegRoot, RegTree, RegValue, RegView};
 
+use crate::classes::{class, type_library};
+use crate::files::{font, help};
 use crate::proof::{Judge, Named, folders, only_path};
 use crate::text::{number, text, unquoted};
 use crate::{Check, Doubt, Entry, Finding, Listed, Pc, Progress, Report, Unread};
 
 const CURRENT: &str = r"Software\Microsoft\Windows\CurrentVersion";
-const CLASSES: &str = r"Software\Classes";
+pub(crate) const CLASSES: &str = r"Software\Classes";
+const FONTS: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Fonts";
 const MUI_CACHE: &str =
     r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache";
 
 /// Whether a check's entries are the values of its keys (or the keys under them).
 fn of_values(check: Check) -> bool {
-    matches!(check, Check::SharedDlls | Check::Startup | Check::MuiCache)
+    matches!(
+        check,
+        Check::SharedDlls | Check::Fonts | Check::HelpFiles | Check::Startup | Check::MuiCache
+    )
 }
 
 /// The keys whose entries `check` looks at. One that both views share is there once.
@@ -21,15 +27,30 @@ fn places(check: Check, pc: &dyn Pc) -> Vec<RegKey> {
     let user = |path: &str| RegKey::new(RegRoot::CurrentUser, path);
     let machine = |path: &str| RegKey::new(RegRoot::LocalMachine, path);
     let current = |name: &str| format!(r"{CURRENT}\{name}");
-    let both = |name: &str| {
-        let key = machine(&current(name));
+    let views = |key: RegKey| {
         let other = pc.two_views().then(|| key.clone().in_view(RegView::Bits32));
         [key].into_iter().chain(other).collect::<Vec<_>>()
     };
+    let both = |name: &str| views(machine(&current(name)));
     let users_and_both = |name: &str| [vec![user(&current(name))], both(name)].concat();
     match check {
         Check::SharedDlls => both("SharedDLLs"),
         Check::FileExtensions => vec![user(CLASSES), machine(CLASSES)],
+        Check::Classes => {
+            let ids = format!(r"{CLASSES}\CLSID");
+            [views(user(&ids)), views(machine(&ids))].concat()
+        }
+        // Both views share these two (Microsoft: "Registry Keys Affected by WOW64").
+        Check::TypeLibraries => {
+            let ids = format!(r"{CLASSES}\TypeLib");
+            vec![user(&ids), machine(&ids)]
+        }
+        Check::Fonts => vec![user(FONTS), machine(FONTS)],
+        Check::HelpFiles => [
+            views(machine(r"Software\Microsoft\Windows\Help")),
+            views(machine(r"Software\Microsoft\Windows\HTML Help")),
+        ]
+        .concat(),
         Check::Applications => users_and_both("Uninstall"),
         Check::AppPaths => vec![user(&current("App Paths")), machine(&current("App Paths"))],
         Check::Startup => users_and_both("Run"),
@@ -131,9 +152,15 @@ fn judge_value(
     let judge = judge(&key, pc);
     let (data, doubt) = match check {
         Check::SharedDlls => shared_dll(&name, &value, &judge),
+        Check::Fonts => font(&value, &judge),
+        Check::HelpFiles => help(&name, &value, &judge),
         Check::Startup => startup(&value, &judge),
         Check::MuiCache => mui_cache(&name, &judge),
-        Check::FileExtensions | Check::Applications | Check::AppPaths => None,
+        Check::FileExtensions
+        | Check::Classes
+        | Check::TypeLibraries
+        | Check::Applications
+        | Check::AppPaths => None,
     }?;
     Some(Finding {
         check,
@@ -151,9 +178,13 @@ fn judge_key(
 ) -> Result<Option<Finding>, Unread> {
     let found = match check {
         Check::FileExtensions => extension(&key, &tree, pc)?,
+        Check::Classes => class(&key, &tree, &judge(&key, pc))?,
+        Check::TypeLibraries => type_library(&key, &tree, &judge(&key, pc)),
         Check::Applications => application(&key, &tree, &judge(&key, pc)),
         Check::AppPaths => app_path(&tree, &judge(&key, pc)),
-        Check::SharedDlls | Check::Startup | Check::MuiCache => None,
+        Check::SharedDlls | Check::Fonts | Check::HelpFiles | Check::Startup | Check::MuiCache => {
+            None
+        }
     };
     Ok(found.map(|(data, doubt)| Finding {
         check,
@@ -164,7 +195,7 @@ fn judge_key(
 }
 
 /// What an entry names, and what speaks against ticking it.
-type Found = (String, Option<Doubt>);
+pub(crate) type Found = (String, Option<Doubt>);
 
 fn judge<'a>(key: &RegKey, pc: &'a dyn Pc) -> Judge<'a> {
     let everyones = key.root != RegRoot::CurrentUser;
@@ -256,7 +287,7 @@ fn extension(key: &RegKey, tree: &RegTree, pc: &dyn Pc) -> Result<Option<Found>,
 }
 
 /// The value `name` of a key, in any case.
-fn value_of<'a>(tree: &'a RegTree, name: &str) -> Option<&'a RegValue> {
+pub(crate) fn value_of<'a>(tree: &'a RegTree, name: &str) -> Option<&'a RegValue> {
     let mut all = tree.values.iter();
     all.find(|v| v.name.eq_ignore_ascii_case(name))
         .map(|v| &v.value)
@@ -273,7 +304,7 @@ fn application(key: &RegKey, tree: &RegTree, judge: &Judge) -> Option<Found> {
         || ["ParentKeyName", "ParentDisplayName", "ReleaseType"]
             .iter()
             .any(|n| value(n).is_some())
-        || is_product_code(key.path.rsplit('\\').next().unwrap_or_default());
+        || is_guid(key.path.rsplit('\\').next().unwrap_or_default());
     if not_judged {
         return None;
     }
@@ -300,8 +331,8 @@ fn application(key: &RegKey, tree: &RegTree, judge: &Judge) -> Option<Found> {
     Some((shown, judge.decide(&named, None, &more).ok()?))
 }
 
-/// A product code of Windows Installer: a GUID in braces and nothing else.
-fn is_product_code(name: &str) -> bool {
+/// A GUID in braces and nothing else: a class, or a product of Windows Installer.
+pub(crate) fn is_guid(name: &str) -> bool {
     let inner = name.strip_prefix('{').and_then(|n| n.strip_suffix('}'));
     inner.is_some_and(|n| {
         n.len() == 36

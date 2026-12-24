@@ -54,6 +54,23 @@ pub fn pc() -> FakePc {
         pc.value(&classes(ext), "", text(class));
     }
 
+    let everyones = hklm(r"Software\Classes");
+    let id = "{0B0A7000-1111-4222-8333-000000000001}";
+    let class = everyones.child("CLSID").child(id).child("InprocServer32");
+    let part = r"C:\Program Files\Paper Boat\preview.dll";
+    pc.value(&class, "", text(part));
+    pc.value(&class, "ThreadingModel", text("Apartment"));
+    let library = everyones.child("TypeLib").child(id).child(r"1.0\0\win64");
+    let file = r"C:\Program Files\Paper Boat\boat.tlb";
+    pc.value(&library, "", text(file));
+    let fonts = hklm(r"Software\Microsoft\Windows NT\CurrentVersion\Fonts");
+    let font = r"C:\Program Files\Paper Boat\harbour.ttf";
+    pc.value(&fonts, "Harbour (TrueType)", text(font));
+    // Windows' own, by its bare name: not judged.
+    pc.value(&fonts, "Example (TrueType)", text("example.ttf"));
+    let help = hklm(r"Software\Microsoft\Windows\HTML Help");
+    pc.value(&help, "boat.chm", text(r"C:\Program Files\Paper Boat"));
+
     let mut app = |key: RegKey, name: &str, folder: &str| {
         pc.value(&key, "DisplayName", text(name));
         let uninstall = format!("\"{folder}\\uninstall.exe\" /remove");

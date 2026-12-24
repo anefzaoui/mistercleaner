@@ -1,14 +1,25 @@
-//! Windows' own link in the account's registry: `HKCU\Software\Classes` is `HKU\<SID>_Classes`. A
-//! [`Pc`] follows no link, so the rules' questions go through [`Real`], which names the key itself.
-//! What is found keeps the name people know.
+//! Windows' own links: `HKCU\Software\Classes` is `HKU\<SID>_Classes`, and the classes of 32-bit
+//! programs (`Software\Wow6432Node\Classes`) are in `Software\Classes\Wow6432Node`. A [`Pc`]
+//! follows no link, so the rules' questions go through [`Real`], which names the key itself. What
+//! is found keeps the name people know.
 
-use mcl_changes::{NamedValue, RegKey, RegRoot, RegTree};
+use mcl_changes::{NamedValue, RegKey, RegRoot, RegTree, RegView};
 
 use crate::{Listed, Pc, There, Unread};
 
+/// The parts of the classes that 32-bit programs have of their own; both views share the others
+/// (Microsoft: "Registry Keys Affected by WOW64").
+const APART: [&str; 5] = [
+    "CLSID",
+    "DirectShow",
+    "Interface",
+    "Media Type",
+    "MediaFoundation",
+];
+
 /// `key` by the name that leads through no link of Windows' own.
 pub fn real_key(pc: &dyn Pc, key: &RegKey) -> Result<RegKey, Unread> {
-    if key.root != RegRoot::CurrentUser {
+    if !matches!(key.root, RegRoot::CurrentUser | RegRoot::LocalMachine) {
         return Ok(key.clone());
     }
     let mut parts = key.path.split('\\').filter(|p| !p.is_empty());
@@ -16,8 +27,22 @@ pub fn real_key(pc: &dyn Pc, key: &RegKey) -> Result<RegKey, Unread> {
     if !next_is("Software") || !next_is("Classes") {
         return Ok(key.clone());
     }
-    let classes = pc.account_classes()?.in_view(key.view);
-    Ok(parts.fold(classes, |key, part| key.child(part)))
+    let everyones = key.root == RegRoot::LocalMachine;
+    let of_32_bit = key.view == RegView::Bits32 && pc.two_views();
+    if everyones && !of_32_bit {
+        return Ok(key.clone());
+    }
+    let mut real = if everyones {
+        RegKey::new(key.root, r"Software\Classes")
+    } else {
+        pc.account_classes()?
+    };
+    let mut parts = parts.peekable();
+    let apart = |part: &&str| APART.iter().any(|a| part.eq_ignore_ascii_case(a));
+    if of_32_bit && parts.peek().is_some_and(apart) {
+        real = real.child("Wow6432Node");
+    }
+    Ok(parts.fold(real, |key, part| key.child(part)))
 }
 
 /// A PC, asked for each key by its real name.
