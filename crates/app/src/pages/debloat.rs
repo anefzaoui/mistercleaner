@@ -864,6 +864,7 @@ mod tests {
 
     /// A node as screen readers get it.
     struct Node {
+        id: egui::accesskit::NodeId,
         name: String,
         place: Rect,
         /// A box's state; none for what has no box.
@@ -938,9 +939,10 @@ mod tests {
                 if let Some(n) = boxes.next() {
                     self.typed = (n.label().map(str::to_owned), n.value().map(str::to_owned));
                 }
-                let nodes = update.nodes.iter().map(|(_, n)| {
+                let nodes = update.nodes.iter().map(|(id, n)| {
                     let b = n.bounds().unwrap_or_default();
                     Node {
+                        id: *id,
                         name: n
                             .label()
                             .or_else(|| n.value())

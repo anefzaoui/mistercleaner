@@ -430,6 +430,52 @@ fn a_click_before_the_question_can_be_read_removes_nothing() {
     assert_eq!(log.lock().unwrap().removed, [["Calculator"]]);
 }
 
+/// Neither a screen reader's press nor Ctrl+A reaches the list or the page's button.
+#[test]
+fn what_is_behind_the_question_stays_as_it_is() {
+    let (mut p, log) = page(None, whole);
+    p.click(p.at("Paint"));
+    p.frame(vec![]);
+    let row = |p: &Page, name: &str| {
+        let start = format!("{name}, ");
+        let row = p.nodes.iter().find(|n| n.name.starts_with(&start));
+        row.expect("a row").id
+    };
+    let behind = [
+        p.node(words::REMOVE).id,
+        row(&p, "Calculator"),
+        row(&p, "Notes"),
+    ];
+    let selected = |p: &Page| {
+        let rows = p.st.view.rows.iter();
+        let rows = rows.filter(|r| p.st.table.list.sel.contains(r.id));
+        rows.map(|r| r.app.name().to_owned()).collect::<Vec<_>>()
+    };
+    p.ask(&["Calculator"]);
+    let before = selected(&p);
+    assert_eq!(before, ["Paint"]);
+    let now = p.ctx.input(|i| i.time);
+    p.frame_at(Some(now + 1.0), vec![]);
+    for target_node in behind {
+        p.frame(vec![Event::AccessKitActionRequest(
+            egui::accesskit::ActionRequest {
+                action: egui::accesskit::Action::Click,
+                target_tree: egui::accesskit::TreeId::ROOT,
+                target_node,
+                data: None,
+            },
+        )]);
+        p.frame(vec![]);
+    }
+    p.keys(Key::A, Modifiers::COMMAND);
+    p.key(Key::Space);
+    assert_eq!(selected(&p), before);
+    assert_eq!(p.ticked(), ["Calculator"]);
+    assert!(p.says("Cancel"), "still asked");
+    let log = log.lock().unwrap();
+    assert_eq!((log.asked.len(), log.removed.len()), (1, 0));
+}
+
 #[test]
 fn enter_and_escape_never_remove() {
     let (mut p, log) = page(None, whole);
