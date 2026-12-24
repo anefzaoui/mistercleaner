@@ -2,7 +2,7 @@
 
 use mcl_changes::{NamedValue, RegKey, RegRoot, RegTree, RegValue, RegView};
 
-use crate::proof::{Judge, Named, folders, only_path};
+use crate::proof::{Judge, Named, folders, is_temporary, only_path};
 use crate::text::{number, text, unquoted};
 use crate::{Check, Doubt, Entry, Finding, Listed, Pc, Progress, Report, Unread};
 
@@ -283,15 +283,17 @@ fn application(key: &RegKey, tree: &RegTree, judge: &Judge) -> Option<Found> {
         return None;
     }
     let mut named: Vec<Named> = tree.values.iter().map(Named::value).collect();
-    let located = value("InstallLocation").is_some_and(|v| !Named::data(v).paths.is_empty());
+    let location = value("InstallLocation").map_or_else(Vec::new, |v| Named::data(v).paths);
+    let located = !location.is_empty();
     let folders = folders(&Named::data(uninstaller).paths, judge.pc);
     if !located && folders.as_ref().is_none_or(Vec::is_empty) {
         return None;
     }
     named.extend(folders.iter().flatten().map(|f| Named::path(f)));
     let mut more = Vec::new();
-    if !located {
-        // An installer may keep its uninstaller far from the program.
+    if location.iter().all(|path| is_temporary(path, judge.pc)) {
+        // An installer may keep its uninstaller far from the program, and one that ran from a
+        // temporary folder may have written that down.
         more.push(Doubt::NoFolder);
     }
     if !tree.subkeys.is_empty() {

@@ -681,6 +681,34 @@ fn the_uninstallers_folder_in_both_places() {
     assert_eq!(entry(&[uninstaller(), old], &[data]), []);
 }
 
+/// Setup may have run from Temp and written its own place down: that says nothing of the program's.
+#[test]
+fn an_uninstall_entry_that_names_only_temp_isnt_ticked() {
+    let temp = r"C:\Users\someone\AppData\Local\Temp\is-1";
+    // The account's: in everyone's entry %TEMP% says nothing.
+    let own = hkcu(&current("Uninstall")).child("Gone");
+    let elsewhere = r"C:\Program Files\Gone";
+    for (uninstaller, location, why) in [
+        (temp, temp, Some(Doubt::NoFolder)),
+        (r"%TEMP%\is-1", r"%ProgramFiles%\Tmp", Some(Doubt::NoFolder)),
+        (elsewhere, temp, Some(Doubt::NoFolder)),
+        (temp, elsewhere, None),
+        (elsewhere, r"C:\Program Files\Temperature", None),
+    ] {
+        let mut pc = FakePc::default();
+        pc.variable("TEMP", r"C:\Users\someone\AppData\Local\Temp");
+        pc.value(&own, "DisplayName", RegValue::sz("Gone"));
+        let expand = |text: &str| RegValue {
+            kind: RegValue::EXPAND_SZ,
+            ..RegValue::sz(text)
+        };
+        let command = format!("\"{uninstaller}\\unins000.exe\"");
+        pc.value(&own, "UninstallString", expand(&command));
+        pc.value(&own, "InstallLocation", expand(location));
+        assert_eq!(doubt(&found(&pc)), why, "{uninstaller} {location}");
+    }
+}
+
 /// The uninstaller's folder is asked for whatever the uninstaller's ending is, or without one.
 #[test]
 fn the_folder_of_an_uninstaller_with_any_ending() {

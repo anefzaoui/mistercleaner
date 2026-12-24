@@ -405,6 +405,12 @@ fn can_be_windows_own(path: &str) -> bool {
     })
 }
 
+/// Whether `path` is in a folder for temporary files, or is one.
+pub(crate) fn is_temporary(path: &str, pc: &dyn Pc) -> bool {
+    let path = low(&pc.expand(path));
+    path.split('\\').any(|part| part == "temp" || part == "tmp")
+}
+
 /// The folders that `paths` are in; none when one of them is at its drive's top.
 pub(crate) fn folders(paths: &[String], pc: &dyn Pc) -> Option<Vec<String>> {
     let folder = |path: &String| {
