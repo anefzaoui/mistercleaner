@@ -1,7 +1,8 @@
 //! What Custom Clean says about earlier cleans, in words: counts, days and states.
 
 use super::{
-    CutFile, Day, Deleted, Failed, Fate, Held, Kept, Moment, NotDeleted, Past, PastState, PutBack,
+    CutFile, Day, Deleted, Failed, Fate, Held, Kept, Moment, NotDeleted, Past, PastState, Progress,
+    PutBack,
 };
 use crate::pages::custom::{count_text, size_text};
 
@@ -21,11 +22,36 @@ pub fn entries(n: u64) -> String {
 
 /// "403 files", "18 registry entries", or both: never no files where there are entries.
 pub fn amount(n: u64, registry: u64) -> String {
-    match (n, registry) {
-        (n, 0) => files(n),
-        (0, r) => entries(r),
-        (n, r) => format!("{} and {}", files(n), entries(r)),
+    all_of(Held {
+        files: n,
+        registry,
+        ..Held::default()
+    })
+}
+
+/// "403 files, 12 empty folders and 18 registry entries": each kind there is some of.
+pub fn all_of(h: Held) -> String {
+    let mut kinds = Vec::new();
+    if h.files > 0 || !h.any() {
+        kinds.push(files(h.files));
     }
+    if h.folders > 0 {
+        kinds.push(counted(h.folders, "empty folder", "empty folders"));
+    }
+    if h.registry > 0 {
+        kinds.push(entries(h.registry));
+    }
+    let last = kinds.pop().unwrap_or_default();
+    match kinds.len() {
+        0 => last,
+        _ => format!("{} and {last}", kinds.join(", ")),
+    }
+}
+
+/// How far an order is: "1,204 of 2,018 done." Files, folders and registry entries are counted together,
+/// so none is named.
+pub fn progress(p: &Progress) -> String {
+    format!("{} of {} done.", count_text(p.done), count_text(p.of))
 }
 
 /// "the backup of 18 registry entries"
@@ -168,39 +194,40 @@ pub fn moment(m: Moment) -> String {
     format!("{date}, {:02}:{:02}", m.hour, m.minute)
 }
 
-/// What can still be done with an earlier clean.
-pub fn state(s: PastState) -> String {
+/// What can still be done with an earlier clean, and what can't any more.
+pub fn state_of(p: &Past) -> String {
+    let mut out = state(p.state);
+    if p.gone.any() {
+        let copy = if p.gone.one() { "its" } else { "their" };
+        out.push_str(&format!(
+            "; {} can't come back: {copy} kept copy is gone",
+            all_of(p.gone)
+        ));
+    }
+    if p.unsure.any() {
+        out.push_str(&format!(
+            "; what became of {} isn't known",
+            all_of(p.unsure)
+        ));
+    }
+    out
+}
+
+fn state(s: PastState) -> String {
+    let still = |h: Held| {
+        let are = if h.one() { "is" } else { "are" };
+        format!("{} {are} still kept", all_of(h))
+    };
     match s {
         PastState::Kept => "can be undone".into(),
-        PastState::PartlyUndone(h) => {
-            let are = if h.files + h.registry == 1 {
-                "is"
-            } else {
-                "are"
-            };
-            format!(
-                "partly undone: {} {are} still kept",
-                amount(h.files, h.registry)
-            )
-        }
+        PastState::PartlyUndone(h) => format!("partly undone: {}", still(h)),
         PastState::PartlyDeleted { kept, stuck } => {
             let mut left = Vec::new();
             if kept.any() {
-                let are = if kept.files + kept.registry == 1 {
-                    "is"
-                } else {
-                    "are"
-                };
-                left.push(format!(
-                    "{} {are} still kept",
-                    amount(kept.files, kept.registry)
-                ));
+                left.push(still(kept));
             }
             if stuck.any() {
-                left.push(format!(
-                    "{} couldn't be deleted yet",
-                    amount(stuck.files, stuck.registry)
-                ));
+                left.push(format!("{} couldn't be deleted yet", all_of(stuck)));
             }
             format!("partly deleted: {}", left.join(", "))
         }
@@ -209,11 +236,15 @@ pub fn state(s: PastState) -> String {
     }
 }
 
-/// So many of one kind that an undo was about: those that are back, that stay, and whose kept copy
-/// is gone.
+/// It can't be said to stay kept: its copy is gone, or nobody knows what became of it.
+fn lost(why: Kept) -> bool {
+    matches!(why, Kept::Missing | Kept::Unknown)
+}
+
+/// So many of one kind that an undo was about: those that are back, that stay kept, and the others.
 fn undone(back: u64, left: &[(Kept, u64)]) -> (u64, u64, u64) {
     let count = |gone: bool| -> u64 {
-        let of = |(why, n): &(Kept, u64)| (gone == (*why == Kept::Missing)).then_some(*n);
+        let of = |(why, n): &(Kept, u64)| (gone == lost(*why)).then_some(*n);
         left.iter().filter_map(of).sum()
     };
     let (stay, gone) = (count(false), count(true));
@@ -221,22 +252,25 @@ fn undone(back: u64, left: &[(Kept, u64)]) -> (u64, u64, u64) {
 }
 
 /// What an undo did: a line, then one for each reason a file or a registry entry stays kept, and one
-/// for those whose kept copy is gone, as they don't stay.
+/// for those of which that can't be said, last.
 pub fn put_back(b: &PutBack) -> Vec<String> {
     let (all, stay, gone) = undone(b.files, &b.left);
     let (all_entries, stay_entries, gone_entries) = undone(b.registry, &b.left_registry);
-    let mut out = vec![if all + all_entries == 0 {
+    let mut out = vec![if all + all_entries + b.folders == 0 {
         "There was nothing to put back.".into()
     } else if stay + gone + stay_entries + gone_entries == 0 {
-        let (are, they) = if all + all_entries == 1 {
+        let all = Held {
+            files: all,
+            registry: all_entries,
+            folders: b.folders,
+            ..Held::default()
+        };
+        let (are, they) = if all.one() {
             ("is", "it was")
         } else {
             ("are", "they were")
         };
-        format!(
-            "Undone: {} {are} back where {they}.",
-            amount(all, all_entries)
-        )
+        format!("Undone: {} {are} back where {they}.", all_of(all))
     } else {
         let kept = match stay + stay_entries {
             0 => String::new(),
@@ -255,14 +289,14 @@ pub fn put_back(b: &PutBack) -> Vec<String> {
         };
         format!("{back} are back.{kept}")
     }];
-    // Those that are gone come last.
+    // Those that don't stay kept come last.
     let of = |left: &[(Kept, u64)], registry| -> Vec<(Kept, u64, bool)> {
         let some = left.iter().filter(|(_, n)| *n > 0);
         some.map(|(why, n)| (*why, *n, registry)).collect()
     };
     let mut left = of(&b.left, false);
     left.extend(of(&b.left_registry, true));
-    left.sort_by_key(|(why, ..)| *why == Kept::Missing);
+    left.sort_by_key(|(why, ..)| lost(*why));
     out.extend(left.into_iter().map(|(why, n, registry)| {
         let what = if registry { entries(n) } else { files(n) };
         let why = match why {
@@ -278,7 +312,10 @@ pub fn put_back(b: &PutBack) -> Vec<String> {
             Kept::Unsafe if registry => "its place isn't safe any more",
             Kept::Unsafe => "its folder isn't safe any more",
             Kept::OtherAccount => "it belongs to another account",
-            Kept::Unknown => "not known until Mister Cleaner is started again",
+            Kept::Unknown => {
+                "what became of it when the PC or Mister Cleaner stopped isn't known, so it isn't \
+                 put back"
+            }
             Kept::Cut => {
                 "being put back when the PC or Mister Cleaner stopped; the kept copy is whole"
             }
@@ -335,23 +372,30 @@ pub fn deleted(d: &Deleted) -> Vec<String> {
             NotDeleted::Denied => "Windows doesn't allow it",
             NotDeleted::Unknown => "Windows couldn't say that it is gone for good",
             NotDeleted::Unsettled => {
-                "what became of it in a crash isn't known, so it isn't deleted"
+                "what became of it when the PC or Mister Cleaner stopped isn't known"
             }
         };
         format!("{} {}: {why}.", count_text(*n), became(*w, *n))
     }));
+    if d.still_told {
+        out.push(STILL_TOLD.into());
+    }
     if d.left.iter().any(|(w, n)| w.begun() && *n > 0) {
         out.push("\"Delete for good now\" tries again what couldn't be deleted.".into());
     }
     out
 }
 
+/// Of registry entries that were deleted while something of their clean wasn't.
+const STILL_TOLD: &str = "What the deleted registry entries held is still in Mister Cleaner's own \
+                          record. It goes when the rest of that clean is deleted.";
+
 /// What so many that weren't deleted are now.
 fn became(why: NotDeleted, n: u64) -> &'static str {
     match (why.begun(), n) {
         (true, _) => "couldn't be deleted yet, and can't be undone any more",
-        (false, 1) => "is still kept, and can be undone",
-        (false, _) => "are still kept, and can be undone",
+        (false, 1) => "isn't deleted, and an undo doesn't put it back either",
+        (false, _) => "aren't deleted, and an undo doesn't put them back either",
     }
 }
 
@@ -392,7 +436,7 @@ pub fn delete_question(h: Held, cleans: usize) -> (String, String) {
 /// (88 files, 14 MB)."
 pub fn which(p: &Past) -> String {
     let h = deletable(p);
-    let mut what = amount(h.files, h.registry);
+    let mut what = all_of(h);
     if h.files > 0 {
         what.push_str(&format!(", {}", size_text(h.bytes)));
     }
@@ -417,9 +461,12 @@ pub fn stuck(p: &Past) -> Held {
     }
 }
 
-/// What a deletion takes of `past`.
+/// What a deletion takes of `past`: of an emptied folder nothing is kept.
 pub fn deletable(p: &Past) -> Held {
-    held(p).and(stuck(p))
+    Held {
+        folders: 0,
+        ..held(p).and(stuck(p))
+    }
 }
 
 /// What is still kept of `past`: what an undo puts back.
@@ -430,7 +477,9 @@ pub fn held(p: &Past) -> Held {
             files: p.files,
             bytes: p.bytes,
             registry: p.registry,
-        },
+            folders: p.folders,
+        }
+        .without(p.gone.and(p.unsure)),
         PastState::Undone | PastState::Deleted => Held::default(),
     }
 }
@@ -454,6 +503,7 @@ mod tests {
             files,
             bytes,
             registry,
+            folders: 0,
         }
     }
 
@@ -532,7 +582,7 @@ mod tests {
                 files: h.files,
                 bytes: h.bytes,
                 registry: h.registry,
-                left: vec![],
+                ..Deleted::default()
             })
             .concat()
         };
@@ -556,6 +606,101 @@ mod tests {
             "Put 1 file and 1 registry entry back"
         );
         assert!(!anyway(&[key(true)]).concat().contains("file"));
+    }
+
+    /// What can't come back, or that nobody knows about, is told in the list as well, and isn't
+    /// counted as kept: not after the undo, and not for ever after.
+    #[test]
+    fn what_is_lost_or_not_known_is_not_said_to_be_kept() {
+        let past = |state, gone, unsure| Past {
+            files: 10,
+            bytes: 100,
+            state,
+            gone: held(gone, 0, 0),
+            unsure: held(unsure, 0, 0),
+            ..Past::default()
+        };
+        let kept = past(PastState::Kept, 1, 2);
+        assert_eq!(super::held(&kept).files, 7);
+        assert_eq!(
+            state_of(&kept),
+            "can be undone; 1 file can't come back: its kept copy is gone; what became of 2 files \
+             isn't known"
+        );
+        let undone = past(PastState::Undone, 0, 1);
+        assert_eq!(
+            state_of(&undone),
+            "undone; what became of 1 file isn't known"
+        );
+        assert!(!super::held(&undone).any() && !undone.state.deletable());
+        let said = put_back(&PutBack {
+            files: 6,
+            left: vec![(Kept::Unknown, 2), (Kept::Missing, 1), (Kept::Denied, 1)],
+            ..PutBack::default()
+        });
+        assert_eq!(said[0], "6 of 10 files are back. 1 stays kept:");
+        assert!(
+            said[2].starts_with("2 files: what became of it"),
+            "{said:?}"
+        );
+        assert!(!said.concat().contains("started again"), "{said:?}");
+    }
+
+    /// An emptied folder is put back too, and none is left out of the numbers.
+    #[test]
+    fn empty_folders_are_counted() {
+        let some = |files, folders, registry| Held {
+            files,
+            folders,
+            registry,
+            ..Held::default()
+        };
+        assert_eq!(all_of(some(0, 0, 0)), "0 files");
+        assert_eq!(all_of(some(0, 1, 0)), "1 empty folder");
+        assert_eq!(all_of(some(3, 0, 1)), "3 files and 1 registry entry");
+        assert_eq!(
+            all_of(some(3, 2, 1)),
+            "3 files, 2 empty folders and 1 registry entry"
+        );
+        let back = |files, folders| {
+            put_back(&PutBack {
+                files,
+                folders,
+                ..PutBack::default()
+            })
+        };
+        assert_eq!(back(0, 1), ["Undone: 1 empty folder is back where it was."]);
+        assert_eq!(
+            back(4, 2),
+            ["Undone: 4 files and 2 empty folders are back where they were."]
+        );
+        let folders = PastState::PartlyUndone(some(0, 2, 0));
+        assert!(folders.held() && !folders.deletable(), "nothing to delete");
+    }
+
+    /// Several cleans have one bar: what the engine tells of the second goes on from the first.
+    #[test]
+    fn several_cleans_have_one_count() {
+        let p = |done, of| Progress { done, of };
+        let told = [(p(200, 212), 0), (p(0, 88), 212), (p(88, 88), 212)];
+        let all = told.map(|(p, before)| p.within(before, 300).fraction());
+        assert!(all.is_sorted(), "{all:?}");
+        assert_eq!(all[2], 1.0);
+        assert_eq!(progress(&p(40, 88).within(212, 300)), "252 of 300 done.");
+    }
+
+    /// What of deleted registry entries is still in the record is said.
+    #[test]
+    fn old_registry_data_that_is_still_there_is_told() {
+        let said = |still_told| {
+            deleted(&Deleted {
+                registry: 7,
+                still_told,
+                ..Deleted::default()
+            })
+        };
+        assert!(said(true).contains(&STILL_TOLD.to_owned()));
+        assert!(!said(false).contains(&STILL_TOLD.to_owned()));
     }
 
     #[test]
@@ -657,11 +802,12 @@ mod tests {
             ..Deleted::default()
         });
         assert_eq!(said[0], "Nothing was deleted.");
-        // What was begun on can't be undone: the engine refuses it.
+        // What was begun on can't be undone: the engine refuses it. What nobody knows about isn't put
+        // back either.
         for (why, line) in all.iter().zip(&said[1..]) {
-            let undone = line.contains("is still kept, and can be undone");
-            assert_eq!(undone, *why == NotDeleted::Unsettled, "{line}");
-            assert_eq!(line.contains("can't be undone any more"), !undone, "{line}");
+            assert!(!line.contains("can be undone"), "{line}");
+            let begun = line.contains("can't be undone any more");
+            assert_eq!(begun, *why != NotDeleted::Unsettled, "{line}");
         }
         said.sort();
         said.dedup();
@@ -722,8 +868,8 @@ mod tests {
         let d = Deleted {
             files: 401,
             bytes: 2_180 << 20,
-            registry: 0,
             left: vec![(NotDeleted::InUse, 2)],
+            ..Deleted::default()
         };
         assert_eq!(
             deleted(&d),
