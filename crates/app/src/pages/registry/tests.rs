@@ -12,6 +12,8 @@ struct Page {
     time: f64,
     /// What the last frame drew.
     shapes: Vec<egui::epaint::ClippedShape>,
+    /// What the last frame told a screen reader, when one is on.
+    told: Option<egui::accesskit::TreeUpdate>,
 }
 
 impl Page {
@@ -22,6 +24,7 @@ impl Page {
             st: State::default(),
             time: 0.0,
             shapes: Vec::new(),
+            told: None,
         };
         page.st.started = true;
         page.st.account = Some("someone".into());
@@ -47,6 +50,7 @@ impl Page {
         let mut out = self.ctx.run_ui(input, |ui| registry(ui, area, st));
         out.textures_delta.clear();
         self.shapes = out.shapes;
+        self.told = out.platform_output.accesskit_update.take();
         take_drawn().into_iter().map(|s| (s.text, s.pos)).collect()
     }
 
@@ -254,6 +258,40 @@ fn saving_never_holds_the_page_up() {
     assert!(said.contains("didn't say where"), "{said}");
     page.st.start(&page.ctx);
     assert_eq!(page.st.saved, None);
+}
+
+/// The notes beside Fix: a save's end doesn't take the place of why Fix is off, and a screen
+/// reader has both, whole where the page cuts them.
+#[test]
+fn the_notes_beside_fix_are_there_for_everyone() {
+    use egui::accesskit::{Live, Role};
+    const WHY: &str = "Fixing isn't available yet.";
+    let mut page = Page::shown("1");
+    page.ctx.enable_accesskit();
+    let told = |page: &Page| -> Vec<String> {
+        let nodes = &page.told.as_ref().unwrap().nodes;
+        let notes = nodes.iter().filter(|(_, n)| n.role() == Role::Label);
+        let notes = notes.filter(|(_, n)| n.live() == Some(Live::Polite));
+        notes
+            .filter_map(|(_, n)| n.label().map(str::to_owned))
+            .collect()
+    };
+    assert!(page.says(WHY));
+    assert_eq!(told(&page), [WHY]);
+
+    let saved = format!(
+        "Saved as C:\\Users\\someone\\{}\\list.txt",
+        "long".repeat(20)
+    );
+    page.st.saved = Some(saved.clone());
+    let drawn = page.frame(vec![]);
+    let at = |from: &str| drawn.iter().find(|(s, _)| s.starts_with(from)).unwrap();
+    let (first, why) = (at("Saved as "), at(WHY));
+    assert!(first.0.ends_with('…'), "cut: {}", first.0);
+    assert!(first.1.y + 13.0 <= why.1.y, "one under the other");
+    let mut both = told(&page);
+    both.sort();
+    assert_eq!(both, [WHY.to_owned(), saved]);
 }
 
 /// Every row says why it is listed, why it isn't ticked, and what a fix needs.

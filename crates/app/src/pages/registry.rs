@@ -6,7 +6,8 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use egui::{Id, Rect, Ui, pos2, vec2};
+use egui::accesskit::{Live, Role};
+use egui::{Id, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
 use mcl_registry::Check;
 
 use super::custom::{
@@ -583,22 +584,33 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut State) {
         ),
         "Fix selected Issues...",
     );
-    // Why Fix is off, or where the list was saved.
-    let note = st.saved.as_deref().unwrap_or(if st.made_up {
+    // Why Fix is off, and above it where the list was saved.
+    let why_off = if st.made_up {
         "A test build: it looks at a made-up PC, not at this one."
     } else {
         "Fixing isn't available yet."
-    });
-    let room = p.right(867.0) - scan.right() - 10.0;
-    text::draw_right(
-        ui,
-        p.right(867.0),
-        p.bottom(591.0),
-        &table::fit(ui, note, room).0,
-        UI,
-        t.panel_dim,
-        t.content_bg,
-    );
+    };
+    let (left, right) = (scan.right() + 10.0, p.right(867.0));
+    let line = |top: f32| Rect::from_min_max(pos2(left, top), pos2(right, top + 14.0));
+    match &st.saved {
+        None => note(ui, line(p.bottom(591.0)), "why-off", why_off),
+        Some(saved) => {
+            note(ui, line(p.bottom(584.0)), "saved", saved);
+            note(ui, line(p.bottom(598.0)), "why-off", why_off);
+        }
+    }
+}
+
+/// `words` in the line `r`, to its right end and cut to its width; a screen reader has them whole
+/// and says them when they change.
+fn note(ui: &Ui, r: Rect, id: &str, words: &str) {
+    let t = theme::get();
+    let shown = table::fit(ui, words, r.width()).0;
+    text::draw_right(ui, r.max.x, r.min.y, &shown, UI, t.panel_dim, t.content_bg);
+    let said = ui.interact(r, issues_id().with(id), Sense::hover());
+    said.widget_info(|| WidgetInfo::labeled(Role::Label, true, words));
+    ui.ctx()
+        .accesskit_node_builder(said.id, |node| node.set_live(Live::Polite));
 }
 
 /// The issues list's id (its keyboard focus is kept by it).
