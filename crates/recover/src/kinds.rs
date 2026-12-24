@@ -289,7 +289,45 @@ pub fn end(kind: Kind, b: &mut dyn Bytes) -> Option<u64> {
     (end > 0 && end <= b.len()).then_some(end)
 }
 
-/// Whether the file is a whole one of its kind: it ends where its record says.
+/// What a look at a file's content shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Proof {
+    /// Its own checksums hold for every part of it, and it ends where its record says.
+    Checksums,
+    /// Its start and its end fit together: something between them can be another file's.
+    Fits,
+    /// Its start alone: a size in it is only what the start says, whatever lies further on.
+    Start,
+    /// Its structure breaks off.
+    Broken,
+}
+
+/// What it shows that a file of `kind` was followed to its own end ([`end`]).
+pub fn followed(kind: Kind) -> Proof {
+    match kind {
+        Kind::Png => Proof::Checksums,
+        Kind::Jpeg | Kind::Gif | Kind::Pdf | Kind::Zip => Proof::Fits,
+        Kind::Bmp | Kind::Webp | Kind::Wav | Kind::Avi | Kind::SevenZip | Kind::Mp4 => Proof::Start,
+    }
+}
+
+/// What the content of a file of `kind` shows, whose record gives it the length `b` has.
+pub fn proof(kind: Kind, b: &mut dyn Bytes) -> Proof {
+    match (kind, followed(kind)) {
+        (_, Proof::Start) => Proof::Start,
+        (Kind::Png | Kind::Jpeg | Kind::Gif, best) => match end(kind, b) {
+            Some(n) if n == b.len() => best,
+            // Some programs write more after the picture.
+            Some(_) => Proof::Start,
+            None => Proof::Broken,
+        },
+        (_, best) if whole(kind, b) => best,
+        _ => Proof::Start,
+    }
+}
+
+/// Whether the file ends where its record says, by its own account ([`proof`] says what that is
+/// worth).
 pub fn whole(kind: Kind, b: &mut dyn Bytes) -> bool {
     match kind {
         // Its list is at its end: found from there, without reading all of a large archive.
@@ -612,7 +650,10 @@ pub fn ending(kind: Kind, b: &mut dyn Bytes) -> &'static str {
         Kind::Bmp => "bmp",
         Kind::Webp => "webp",
         Kind::Pdf => "pdf",
-        Kind::Zip => zip_ending(b, b.len().saturating_sub(22)),
+        Kind::Zip => {
+            let at = b.len().saturating_sub(22);
+            zip_ending(b, at)
+        }
         Kind::SevenZip => "7z",
         Kind::Wav => "wav",
         Kind::Avi => "avi",
@@ -679,6 +720,26 @@ mod tests {
         let middle = png.len() / 2;
         png[middle] ^= 1;
         assert!(!whole(Kind::Png, &mut Flat(&png)));
+    }
+
+    /// Only checksums prove a content: another file's bytes in the middle go unseen by the others,
+    /// and none of them claims more than it knows.
+    #[test]
+    fn what_is_in_the_middle_is_proven_by_checksums_only() {
+        for (name, mut file) in files::all() {
+            let kind = Kind::at_start(&file).unwrap();
+            assert_eq!(proof(kind, &mut Flat(&file)), followed(kind), "{name}");
+            assert_eq!(followed(kind) == Proof::Checksums, name == "a.png", "{name}");
+            let n = file.len();
+            file[n / 3..n / 2].fill(b'x');
+            assert_ne!(proof(kind, &mut Flat(&file)), Proof::Checksums, "{name}");
+        }
+        for name in ["a.bmp", "a.webp", "a.7z", "a.mp4", "a.wav", "a.avi"] {
+            let all = files::all();
+            let (_, file) = all.iter().find(|f| f.0 == name).unwrap();
+            let kind = Kind::at_start(file).unwrap();
+            assert_eq!(proof(kind, &mut Flat(file)), Proof::Start, "{name}");
+        }
     }
 
     /// `past` finds what a plain search does, also across the edge of a window.
