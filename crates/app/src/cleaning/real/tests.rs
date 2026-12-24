@@ -176,6 +176,7 @@ fn world_of(ini: &str, change: impl FnOnce(&mut Tried)) -> World {
         item.unread = false;
         if item.name.contains("Program") {
             item.application = "Sample Editor".into();
+            item.program = Some("Sample Editor".into());
             item.close_first = vec!["Editor.exe".into()];
         }
     }
@@ -515,6 +516,206 @@ fn a_program_that_starts_later_keeps_its_items_too() {
     }
 }
 
+/// A file that an item without a program counts and a program's item names too stays when that program was
+/// started since the look, whichever item comes first; and the program is named.
+#[test]
+fn a_program_of_any_item_that_names_a_file_keeps_it() {
+    let ini = "[Temps *]\nLangSecRef=3021\nFileKey1=%AppData%\\Editor|a.*\n\
+               [Program *]\nLangSecRef=3021\nFileKey1=%AppData%\\Editor|*.tmp\n";
+    let mut w = world_of(ini, |_| {});
+    let (a, b) = (w.roaming(r"Editor\a.tmp"), w.roaming(r"Editor\b.tmp"));
+    write(&a, b"aa");
+    write(&b, b"b");
+    let (look, looked) = w.look();
+    let going: Vec<_> = looked.goes.iter().map(|g| &g.label[..]).collect();
+    assert_eq!((going, looked.all.files), (vec!["Temps", "Program"], 2));
+    let programs = w.programs.clone();
+    w.programs.when_asked(move |n| {
+        if n == 1 {
+            programs.runs("editor.exe", true);
+        }
+    });
+    let cleaned = w.clean(look, How::Keep);
+    assert!(a.exists() && b.exists(), "{cleaned:?}");
+    assert_eq!((cleaned.all.files, cleaned.clean), (0, None));
+    // The first item's own files aren't the program's to tell, so it is told by itself.
+    assert_eq!(cleaned.items[0].counts.left, [(Why::InUse, 1)]);
+    let [started] = &cleaned.started[..] else {
+        panic!("{cleaned:?}")
+    };
+    assert_eq!(
+        (&started.name[..], started.files, started.bytes),
+        ("Sample Editor", 1, 2)
+    );
+    let open = cleaned.items[1].open.as_ref().expect("its program ran");
+    assert_eq!((open.files, open.bytes), (1, 1));
+}
+
+/// Registry entries that stay have their true reason, at the look and in the clean: rights, the running
+/// program by its name, before the look or after it.
+#[test]
+fn registry_entries_that_stay_say_why() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let value = mcl_changes::RegValue::dword(7);
+    for name in ["one", "two"] {
+        sys.reg_set_value(&key.0, name, &value).unwrap();
+    }
+    let path = format!(r"HKCU\{}", key.0.path);
+    let computers = r"HKLM\Software\MisterCleanerTest";
+    let ini = format!(
+        "[Program *]\nLangSecRef=3021\nRegKey1={path}|one\nRegKey2={path}|two\n\
+         [Computer *]\nLangSecRef=3021\nRegKey1={computers}|x\n"
+    );
+    let listed = format!("{path}|one\n{path}|two\n{computers}|x");
+    for from_the_start in [true, false] {
+        let mut w = world_of(&ini, |t| t.registry = listed.clone());
+        if from_the_start {
+            w.programs.runs("editor.exe", true);
+        }
+        let (look, looked) = w.look();
+        assert_eq!(looked.all.left_registry, [(Why::Rights, 1)], "{looked:?}");
+        assert_eq!(looked.all.registry, if from_the_start { 0 } else { 2 });
+        if from_the_start {
+            assert_eq!(looked.open[0].registry, 2, "{looked:?}");
+        }
+        let programs = w.programs.clone();
+        w.programs.when_asked(move |n| {
+            if n == 1 && !from_the_start {
+                programs.runs("editor.exe", true);
+            }
+        });
+        let cleaned = w.clean(look, How::Keep);
+        assert_eq!(cleaned.all.left_registry, [(Why::Rights, 1)], "{cleaned:?}");
+        let open = cleaned.items[0].open.as_ref().expect("its program ran");
+        assert_eq!((&open.name[..], open.registry), ("Sample Editor", 2));
+        assert_eq!(fates(&w.files(Of::Item(1)))[0].1, Fate::Stayed(Why::Rights));
+        for name in ["one", "two"] {
+            assert_eq!(sys.reg_value(&key.0, name).unwrap(), Some(value.clone()));
+        }
+    }
+}
+
+/// When it can't be told in the middle of a clean which programs run, a program's files stay, and that is
+/// the reason said: they aren't in a place that isn't cleaned.
+#[test]
+fn what_could_not_be_told_is_said_to_be_that() {
+    let mut w = world(|_| {});
+    let (log, tmp) = (w.local(r"Cache\one.log"), w.roaming(r"Editor\a.tmp"));
+    write(&log, b"one");
+    write(&tmp, b"tmp");
+    let (look, _) = w.look();
+    let programs = w.programs.clone();
+    w.programs
+        .when_asked(move |n| programs.with(|p| p.unknown = n > 1));
+    let cleaned = w.clean(look, How::Keep);
+    assert!(!log.exists() && tmp.exists(), "{cleaned:?}");
+    assert_eq!(cleaned.all.left, [(Why::Untold, 1)]);
+    assert!(cleaned.started.is_empty());
+}
+
+/// Two browsers can run under the same file name: then both are named, and one that isn't here never is.
+#[test]
+fn browsers_with_one_file_name_are_told_apart_or_all_named() {
+    let row = |label: &str, def: &str| Selected {
+        label: label.into(),
+        defs: vec![def.into()],
+    };
+    let rows = || {
+        vec![
+            row("Google Chrome - Cache", "bleachbit/google_chrome/cache"),
+            row("Helium - Cache", "bleachbit/helium/cache"),
+        ]
+    };
+    let chrome = r"Google\Chrome\User Data\Default\Cache\f_1";
+    let helium = r"imput\Helium\User Data\Default\Cache\f_1";
+    for (here, exe, named) in [
+        (
+            vec![chrome, helium],
+            "chrome.exe",
+            vec!["Google Chrome or Helium"],
+        ),
+        (vec![chrome], "chrome.exe", vec!["Google Chrome"]),
+        (vec![helium], "chrome.exe", vec!["Helium"]),
+        (vec![chrome, helium], "helium.exe", vec!["Helium"]),
+    ] {
+        let defs = &mcl_cleaners::definitions().items[..];
+        let mut w = world_with(defs, rows(), |_| {});
+        for path in &here {
+            write(&w.local(path), b"cached");
+        }
+        w.programs.runs(exe, true);
+        let (_, looked) = w.look();
+        let names: Vec<&str> = looked.open.iter().map(|p| &p.name[..]).collect();
+        assert_eq!(names, named, "{exe}, {here:?}");
+    }
+}
+
+/// The definitions people get: Winapp2's Discord is kept out while Discord runs, and comes back only when it
+/// has ended; of Evernote nobody can tell, so its name is told before the clean and with it.
+#[test]
+fn programs_of_winapp2_are_seen_or_named() {
+    let rows = |name: &str| {
+        vec![Selected {
+            label: format!("Applications - {name}"),
+            defs: vec![format!("winapp2/{name}")],
+        }]
+    };
+    let defs = &mcl_cleaners::definitions().items[..];
+    let mut w = world_with(defs, rows("Discord"), |_| {});
+    let cached = w.roaming(r"Discord\Crashpad\reports\one.dmp");
+    write(&cached, b"cached");
+    w.programs.runs("Discord.exe", false);
+    let (_, looked) = w.look();
+    assert_eq!((looked.all.files, looked.open.len()), (0, 1), "{looked:?}");
+    assert_eq!(looked.open[0].name, "Discord");
+    w.programs.with(|p| p.now.clear());
+    let (look, looked) = w.look();
+    assert_eq!((looked.all.files, &looked.unseen[..]), (1, &[][..]));
+    let clean = w.clean(look, How::Keep).clean.expect("cleaned");
+    assert!(w.past()[0].unseen.is_empty());
+    w.programs.runs("discord.exe", true);
+    let back = w.undo(vec![clean]);
+    assert_eq!((back.files, &back.open[0].name[..]), (0, "Discord"));
+
+    let mut w = world_with(defs, rows("Evernote"), |_| {});
+    let update = w.local(r"Evernote\Evernote\AutoUpdate\setup.exe");
+    write(&update, b"setup");
+    let (look, looked) = w.look();
+    assert_eq!(
+        (looked.all.files, &looked.unseen[..]),
+        (1, &["Evernote".to_owned()][..])
+    );
+    let clean = w.clean(look, How::Keep).clean.expect("cleaned");
+    assert_eq!(w.past()[0].unseen, ["Evernote"]);
+    assert_eq!(w.undo(vec![clean]).files, 1);
+    assert!(update.exists());
+}
+
+/// Every folder of the person's own that Windows tells of is left alone: these, each somewhere else. Only
+/// asked, nothing is looked into.
+#[test]
+fn every_personal_folder_is_known() {
+    let all = crate::win32::personal_folders();
+    let names: Vec<&str> = all.iter().map(|(name, _)| *name).collect();
+    for name in [
+        "Documents",
+        "Desktop",
+        "Downloads",
+        "Favorites",
+        "Contacts",
+        "Saved Games",
+    ] {
+        assert!(names.contains(&name), "{name} may be cleaned");
+    }
+    let there: HashSet<&PathBuf> = all.iter().filter_map(|(_, path)| path.as_ref()).collect();
+    assert_eq!(
+        there.len(),
+        all.len(),
+        "one isn't told, or two are the same"
+    );
+}
+
 /// Stopped in the middle: what went is told, listed and can be undone; the rest was not begun.
 #[test]
 fn a_stop_leaves_what_was_done_undoable() {
@@ -783,6 +984,62 @@ fn delete_now_deletes_what_it_kept_and_nothing_else() {
     assert_eq!(w.past(), []);
 }
 
+/// "Delete them now" that can't delete one of them: the list of the files says of each what became of it,
+/// and what the record still holds of the deleted entries is told.
+#[test]
+fn delete_now_tells_each_file_apart() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let value = mcl_changes::RegValue::dword(7);
+    sys.reg_set_value(&key.0, "goes", &value).unwrap();
+    let path = format!(r"HKCU\{}", key.0.path);
+    let ini = format!("{ITEMS}[Entries *]\nLangSecRef=3021\nRegKey1={path}|goes\n");
+    let mut w = world_of(&ini, |t| t.registry = format!("{path}|goes"));
+    for (name, bytes) in [("a", "first"), ("b", "2nd"), ("c", "3")] {
+        write(&w.roaming(&format!(r"Editor\{name}.tmp")), bytes.as_bytes());
+    }
+    let (look, looked) = w.look();
+    assert_eq!((looked.all.files, looked.all.registry), (3, 1));
+    // Another program has the first kept copy open, and lets nobody delete it.
+    let held = Arc::new(Mutex::new(None));
+    let (data, holds) = (w.root.join("data"), held.clone());
+    w.programs.when_asked(move |n| {
+        if n != 4 {
+            return;
+        }
+        let all = fs::read_dir(kept_folder(&data, 1)).unwrap().flatten();
+        let first = all
+            .map(|e| e.path())
+            .find(|p| fs::read(p).is_ok_and(|b| b == b"first"));
+        let open = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(first.expect("kept"));
+        *holds.lock().unwrap() = Some(open.unwrap());
+    });
+    let cleaned = w.clean(look, How::DeleteNow);
+    drop(held.lock().unwrap().take().expect("it was held"));
+    assert_eq!(
+        (cleaned.stuck.files, cleaned.clean),
+        (1, Some(1)),
+        "{cleaned:?}"
+    );
+    let program = cleaned
+        .items
+        .iter()
+        .position(|i| i.label.contains("Program"));
+    assert_eq!(
+        fates(&w.files(Of::Item(program.unwrap()))),
+        [
+            ("a.tmp", Fate::Stuck),
+            ("b.tmp", Fate::Deleted),
+            ("c.tmp", Fate::Deleted)
+        ]
+    );
+    assert!(cleaned.still_told, "{cleaned:?}");
+}
+
 /// While deleting for good is closed, nobody can order it: not a deletion, and not a clean that ends in
 /// one, which then doesn't clean either.
 #[test]
@@ -891,8 +1148,8 @@ fn registry_entries_go_and_come_back() {
     sys.reg_set_value(&key.0, "changes", &other).unwrap();
     let cleaned = w.clean(look, How::Keep);
     assert_eq!(
-        (cleaned.all.registry, cleaned.skipped),
-        (1, 1),
+        (cleaned.all.registry, &cleaned.all.left_registry[..]),
+        (1, &[(Why::Changed, 1)][..]),
         "{cleaned:?}"
     );
     assert_eq!(sys.reg_value(&key.0, "goes").unwrap(), None);
@@ -1128,20 +1385,32 @@ fn the_real_firefox_item_cleans_its_cache() {
     }
 }
 
-/// How long 10,000 small files take, by themselves and as a program's: `--ignored --nocapture`. Measured
-/// and told, held against nothing.
+/// How long the most files that go at once take: by themselves, a program's, and a browser's with its lock
+/// file. `--ignored --nocapture`, in a release build. Measured and told, held against nothing.
 #[test]
 #[ignore = "a measurement, some minutes long"]
-fn how_long_ten_thousand_files_take() {
-    const FILES: usize = 10_000;
-    for (what, folder, end) in [("files", "Cache", "log"), ("of a program", "Editor", "tmp")] {
-        let mut w = world(|_| {});
-        let dir = match folder {
-            "Cache" => w.local(folder),
-            _ => w.roaming(folder),
+fn how_long_many_files_take() {
+    let files: usize = std::env::var("MCL_TEST_FILES").map_or(50_000, |n| n.parse().unwrap());
+    let firefox = r"Mozilla\Firefox\Profiles\a.default";
+    for what in ["files", "of a program", "of Firefox"] {
+        let mut w = match what {
+            "of Firefox" => {
+                let row = Selected {
+                    label: "Firefox - Cache".into(),
+                    defs: vec!["bleachbit/firefox/cache".into()],
+                };
+                world_with(&mcl_cleaners::definitions().items, vec![row], |_| {})
+            }
+            _ => world(|_| {}),
         };
-        for n in 0..FILES {
-            write(&dir.join(format!("{n}.{end}")), &[n as u8; 4096]);
+        let (dir, end) = match what {
+            "files" => (w.local("Cache"), ".log"),
+            "of a program" => (w.roaming("Editor"), ".tmp"),
+            _ => (w.local(&format!(r"{firefox}\cache2\entries")), ""),
+        };
+        write(&w.roaming(&format!(r"{firefox}\parent.lock")), b"");
+        for n in 0..files {
+            write(&dir.join(format!("{n:08X}{end}")), &[n as u8; 4096]);
         }
         let mut times = Vec::new();
         let mut timed = |what: &str, from: Instant| {
@@ -1150,18 +1419,28 @@ fn how_long_ten_thousand_files_take() {
         let from = Instant::now();
         let (look, looked) = w.look();
         timed("look", from);
-        assert_eq!(looked.all.files, FILES as u64);
+        assert_eq!(looked.all.files, files as u64);
+        // Asked right before the first set moves; plain files aren't asked about.
+        let first = Arc::new(Mutex::new(None));
+        let at = first.clone();
+        w.programs.when_asked(move |_| {
+            at.lock().unwrap().get_or_insert_with(Instant::now);
+        });
         let from = Instant::now();
         let cleaned = w.clean(look, How::Keep);
         timed("clean", from);
-        assert_eq!(cleaned.all.files, FILES as u64);
+        w.programs.when_asked(|_| {});
+        let before = first.lock().unwrap().map(|at| at - from);
+        assert_eq!(cleaned.all.files, files as u64);
         let from = Instant::now();
-        assert_eq!(w.undo(vec![cleaned.clean.unwrap()]).files, FILES as u64);
+        assert_eq!(w.past().len(), 1);
+        timed("past cleans", from);
+        let from = Instant::now();
+        assert_eq!(w.undo(vec![cleaned.clean.unwrap()]).files, files as u64);
         timed("undo", from);
-        let clean = w.cleaned();
-        let from = Instant::now();
-        assert_eq!(w.delete(vec![clean]).files, FILES as u64);
-        timed("delete", from);
-        println!("10,000 {what}: {}", times.join(", "));
+        println!(
+            "{files} {what}: {}, first moved after {before:?}",
+            times.join(", ")
+        );
     }
 }
