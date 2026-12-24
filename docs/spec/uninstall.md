@@ -133,7 +133,7 @@ needed): others use the numbers as they like.
 ## Deliberate differences
 
 - An entry that is in both of the computer's views with the same uninstaller is one row; Windows' own
-  list shows it twice.
+  list shows it twice, unless it is a product of Windows' installer: then it shows one row too.
 - A name too long to be one isn't read: the row goes by its key. Windows' own list shows the first 259
   characters of any longer name.
 - A product of Windows' installer goes by the name in its entry. Windows' own list shows the installer's
