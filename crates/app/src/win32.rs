@@ -2608,24 +2608,44 @@ mod wmi {
         query: &str,
         stop: &dyn Fn() -> bool,
     ) -> Result<Vec<WmiRow>, WmiError> {
+        query_whole_for(namespace, query, WAIT, stop)
+    }
+
+    /// [`query_whole`] for a class whose answers take longer than most: waited for `wait`.
+    pub fn query_whole_for(
+        namespace: &str,
+        query: &str,
+        wait: std::time::Duration,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<WmiRow>, WmiError> {
         if refused(query) {
             return Err(WmiError::Denied);
         }
         let (namespace, query) = (namespace.to_owned(), query.to_owned());
         on_com(stop, move || {
-            rows(&connect(&namespace)?, &query, Cut::Refused)
+            rows_for(&connect(&namespace)?, &query, Cut::Refused, wait)
         })
     }
 
     /// A query's objects, asked of a namespace's services, on a thread COM is started on.
     pub fn rows(services: &IWbemServices, query: &str, cut: Cut) -> Result<Vec<WmiRow>, WmiError> {
+        rows_for(services, query, cut, WAIT)
+    }
+
+    /// [`rows`], waited for `wait` all together.
+    fn rows_for(
+        services: &IWbemServices,
+        query: &str,
+        cut: Cut,
+        wait: std::time::Duration,
+    ) -> Result<Vec<WmiRow>, WmiError> {
         let flags =
             WBEM_GENERIC_FLAG_TYPE(WBEM_FLAG_FORWARD_ONLY.0 | WBEM_FLAG_RETURN_IMMEDIATELY.0);
         // SAFETY: a COM call with BSTRs that outlive it.
         let found: IEnumWbemClassObject =
             unsafe { services.ExecQuery(&BSTR::from("WQL"), &BSTR::from(query), flags, None) }
                 .map_err(fail)?;
-        let deadline = std::time::Instant::now() + WAIT;
+        let deadline = std::time::Instant::now() + wait;
         gather(cut, || {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() {
