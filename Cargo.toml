@@ -95,6 +95,8 @@ windows-sys = { version = "0.61.2", features = [
     "Wdk_Graphics_Direct3D",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
+    # Whether the PC is joined to a domain, whose policies come from there (win32/tweaks.rs, #31).
+    "Win32_NetworkManagement_NetManagement",
     # System Info's Network page (#77): socket addresses, Wi-Fi's structures (its functions are
     # looked up at run time, win32/network.rs) and the proxies as they are set.
     "Win32_NetworkManagement_WiFi",
