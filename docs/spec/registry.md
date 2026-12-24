@@ -40,10 +40,11 @@ listed at all when a path in it is in a folder that can be Windows' or Microsoft
 drive than Windows', or written with a short name (`PROGRA~1`). One exception: a font in the account's
 own font folder is listed and not ticked. What else keeps an entry off the list:
 
-- **A class:** any path in it that leads somewhere (another server, a handler, an icon); a bare file
-  name, `ole32.dll` and `mscoree.dll` among them; a key that isn't known only to describe it, such as
-  `TreatAs`, `AutoConvertTo` or `ShellFolder`; a list that Windows Installer wrote, since it can put
-  the file back; an `AppID` that names a service or another computer.
+- **A class:** any path in it that leads somewhere (another server, a handler, an icon); a text about
+  its servers or its icon that Mister Cleaner doesn't understand; a bare file name, `ole32.dll` and
+  `mscoree.dll` among them; a key that isn't known only to describe it, such as `TreatAs`,
+  `AutoConvertTo` or `ShellFolder`; a list that Windows Installer wrote, since it can put the file
+  back; an `AppID` that names a service or another computer.
 - **A type library:** a file that is there for any version, language or kind of program, also when the
   path has a number behind it (`a.dll\3`); a help folder that is there; an assembly that .NET programs
   use in its place.
@@ -52,7 +53,8 @@ own font folder is listed and not ticked. What else keeps an entry off the list:
 
 Classes, type libraries and fonts are read for the account and for everyone, help files for everyone
 only. Classes and help files are read in both views of a 64-bit Windows; type libraries and fonts are
-one key for both.
+one key for both. The classes of 32-bit programs are behind another link of Windows' own
+(`Wow6432Node\Classes`): they are read in `Software\Classes\Wow6432Node\CLSID`.
 
 ## The list
 
