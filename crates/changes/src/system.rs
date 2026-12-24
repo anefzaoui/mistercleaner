@@ -74,7 +74,9 @@
 //!    `CommandLineToArgvW`, whose program is an absolute path that exists, never through a
 //!    shell.
 //! 8. [`System::create_restore_point`] never reports a point it didn't make.
-//! 9. [`System::user_sid`] is the token's user; [`System::canonical_path`] gives
+//! 9. [`System::service_on_disk`] and [`System::task_on_disk`] say `Ok` only for what was read back
+//!    after it was put on the disk; [`System::service`] and [`System::task`] write nothing.
+//! 10. [`System::user_sid`] is the token's user; [`System::canonical_path`] gives
 //!    `GetFinalPathNameByHandleW`'s answer without its `\\?\`.
 
 use std::fmt;
@@ -83,6 +85,7 @@ use std::time::SystemTime;
 
 use crate::model::{PackageId, PackageInfo, PathInfo, RegKey, RegTree, RegValue, StartType};
 use crate::progress::{RestorePointResult, RunProgress};
+use crate::services::{ServiceInfo, TaskCopy, TaskInfo};
 
 /// What kind of failure, as the engine decides by it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -563,21 +566,55 @@ pub trait System {
 
     // ---- Services ----
 
-    /// A service's start type (`QueryServiceConfigW`, with `SERVICE_CONFIG_DELAYED_AUTO_START_INFO`
-    /// for the delayed flag); `Ok(None)` when there is no such service.
-    fn service_start(&self, service: &str) -> SysResult<Option<StartType>>;
+    /// A service, by its own name (not the one people see): its start type (`QueryServiceConfigW`,
+    /// with `SERVICE_CONFIG_DELAYED_AUTO_START_INFO` for the delayed flag), whether it runs
+    /// (`QueryServiceStatusEx`), who needs it (`EnumDependentServicesW`) and why it is never changed;
+    /// `Ok(None)` when there is no such service. Only read: whether this process may change it is
+    /// told by opening it with those rights, with nothing written.
+    fn service(&self, service: &str) -> SysResult<Option<ServiceInfo>>;
 
     /// Sets a service's start type (`ChangeServiceConfigW`, then the delayed flag on or off for
-    /// automatic starts). Doesn't start or stop the service.
+    /// automatic starts). Doesn't start or stop the service. When the second call fails the first
+    /// is taken back; a cut between the two leaves the type set and the flag as it was.
     fn set_service_start(&mut self, service: &str, start: StartType) -> SysResult<()>;
+
+    /// Puts a service's start type on the disk (`RegFlushKey` on its key), then reads what is
+    /// written there: an error, never [`ErrorKind::Changed`], when it isn't `start`. Only after an
+    /// `Ok` does the journal say that the change, or its undo, is made.
+    fn service_on_disk(&mut self, service: &str, start: StartType) -> SysResult<()>;
+
+    /// Starts or stops a service (`StartServiceW`, `ControlService`) and waits until it is so. One
+    /// that is so already is fine. Services that need it are never stopped with it
+    /// ([`ErrorKind::InUse`]); those it needs are started by Windows itself. One that doesn't get
+    /// there in time is [`ErrorKind::NoAnswer`].
+    fn set_service_running(&mut self, service: &str, run: bool) -> SysResult<()>;
 
     // ---- Scheduled tasks ----
 
-    /// Whether a task (full path, `\Microsoft\Windows\…\Name`) is on; `Ok(None)` when missing.
-    fn task_enabled(&self, task: &str) -> SysResult<Option<bool>>;
+    /// A task (full path, `\Microsoft\Windows\…\Name`) with its whole definition; `Ok(None)` when
+    /// missing. One that is there in part only (a cut in the middle of its removal) is an error.
+    fn task(&self, task: &str) -> SysResult<Option<TaskInfo>>;
 
     /// Turns a task on or off (`IRegisteredTask::put_Enabled`), nothing else.
     fn set_task_enabled(&mut self, task: &str, enabled: bool) -> SysResult<()>;
+
+    /// Deletes a task (`ITaskFolder::DeleteTask`) as long as it is what `saved` says, read again
+    /// right before; else [`ErrorKind::Changed`] and nothing is done. One that runs just then runs
+    /// to its end. Of all the calls to the task scheduler: one that doesn't answer in time is
+    /// [`ErrorKind::NoAnswer`], and may still be done.
+    fn delete_task(&mut self, task: &str, saved: &TaskCopy) -> SysResult<()>;
+
+    /// Registers a deleted task again (`ITaskFolder::RegisterTask` with its definition and its rule),
+    /// and makes the folders it was in where they are gone. With `new`, one that is there is
+    /// [`ErrorKind::AlreadyExists`] and stays as it is; without it, it is written over. It isn't
+    /// started by that, whatever its triggers say (`TASK_IGNORE_REGISTRATION_TRIGGERS`).
+    fn put_task_back(&mut self, task: &str, saved: &TaskCopy, new: bool) -> SysResult<()>;
+
+    /// Puts a task on the disk as it is now, or that it is gone: its file, the folder the file is or
+    /// was in, and its key (the task scheduler keeps both, and takes neither without the other).
+    /// Then looks at both: an error, never [`ErrorKind::Changed`], when they don't say `now` (on,
+    /// off, or none when it is gone).
+    fn task_on_disk(&mut self, task: &str, now: Option<bool>) -> SysResult<()>;
 
     // ---- Apps ----
 

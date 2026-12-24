@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::journal::FILE;
-use crate::{BatchKind, HOLDING, RegTree, RegValue, Status, UndoError, UndoOptions};
+use crate::{BatchKind, HOLDING, RegTree, RegValue, StartType, Status, UndoError, UndoOptions};
 use std::collections::BTreeMap;
 use std::fs;
 use std::time::{Duration, SystemTime};
@@ -17,6 +17,8 @@ enum Kind {
     Files,
     Emptied,
     Keys,
+    /// Services and scheduled tasks.
+    Switches,
 }
 
 fn file(i: u32) -> PathBuf {
@@ -30,7 +32,38 @@ fn key(i: u32) -> RegKey {
 fn world(kind: Kind) -> (Env, Vec<Change>) {
     let env = Env::new();
     env.fake.put_dir(&p(r"D:\Junk"));
+    env.fake.put_service("Boat", StartType::Automatic);
+    env.fake.alter_service("Boat", |s| s.running = true);
+    env.fake.put_service("Oar", StartType::Manual);
+    env.fake.put_service("Sail", StartType::AutomaticDelayed);
+    for (task, on) in TASKS {
+        env.fake.put_task(task, on);
+    }
     let mut changes = Vec::new();
+    if kind == Kind::Switches {
+        let start = |service: &str, start| Change::ServiceStart {
+            service: service.to_owned(),
+            start,
+        };
+        changes.extend([
+            Change::ServiceRun {
+                service: "Boat".to_owned(),
+                run: false,
+            },
+            start("Boat", StartType::Disabled),
+            start("Oar", StartType::AutomaticDelayed),
+            start("Sail", StartType::Manual),
+        ]);
+        changes.extend(TASKS[..2].iter().map(|&(task, on)| Change::Task {
+            task: task.to_owned(),
+            enabled: !on,
+        }));
+        changes.push(Change::DeleteTask {
+            task: TASKS[2].0.to_owned(),
+        });
+        env.fake.registry_written();
+        return (env, changes);
+    }
     for i in 1..=ITEMS {
         env.fake.put_file(&file(i), u64::from(i));
         let text = RegValue::sz(&i.to_string());
@@ -46,6 +79,7 @@ fn world(kind: Kind) -> (Env, Vec<Change>) {
                 root: None,
             },
             Kind::Keys => Change::DeleteKey { key: key(i) },
+            Kind::Switches => unreachable!("made above"),
         });
     }
     if kind == Kind::Keys {
@@ -66,8 +100,14 @@ fn world(kind: Kind) -> (Env, Vec<Change>) {
     (env, changes)
 }
 
-/// The files and keys as they are now.
-type Now = (Vec<Option<u64>>, Vec<Option<RegTree>>);
+const TASKS: [(&str, bool); 3] = [
+    (r"\Paper\On", true),
+    (r"\Paper\Off", false),
+    (r"\Gone", true),
+];
+
+/// The files, the keys, and the services and tasks as they are now.
+type Now = (Vec<Option<u64>>, Vec<Option<RegTree>>, Vec<String>);
 
 fn now(env: &Env) -> Now {
     let size = |i| {
@@ -78,7 +118,17 @@ fn now(env: &Env) -> Now {
     (
         (1..=ITEMS).map(size).collect(),
         (1..=ITEMS).chain([9]).map(tree).collect(),
+        switches(env),
     )
+}
+
+fn switches(env: &Env) -> Vec<String> {
+    let starts = ["Boat", "Oar", "Sail"].map(|s| format!("{s}: {:?}", env.fake.service(s)));
+    let tasks =
+        TASKS.map(|(t, _)| format!("{:?}", System::task(&env.fake, t).expect("task reads")));
+    // What else runs is Windows' to say when it starts again.
+    let runs = format!("{:?}", env.fake.runs("Boat"));
+    starts.into_iter().chain(tasks).chain([runs]).collect()
 }
 
 /// The steps of the loop, twice around: the second time a rewrite has a batch to drop.
@@ -334,6 +384,15 @@ fn every_cut_of_a_loop_over_keys_is_told_right() {
     for power in [false, true] {
         let cuts = walk(Kind::Keys, power);
         println!("keys, power {power}: {cuts} cuts");
+        assert!(cuts > 50, "{cuts}");
+    }
+}
+
+#[test]
+fn every_cut_of_a_loop_over_services_and_tasks_is_told_right() {
+    for power in [false, true] {
+        let cuts = walk(Kind::Switches, power);
+        println!("services and tasks, power {power}: {cuts} cuts");
         assert!(cuts > 50, "{cuts}");
     }
 }

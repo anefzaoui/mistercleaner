@@ -18,6 +18,7 @@ use crate::model::{
 };
 use crate::progress::{CancelledPoint, NoRestorePoint, RunProgress};
 use crate::protect::{self, Protected};
+use crate::services;
 use crate::system::{
     EntryKind, ErrorKind, FileId, HELD_SECURITY, OnDisk, SysError, SysResult, System, Taken,
 };
@@ -168,6 +169,29 @@ pub enum Refusal {
     /// A Store app belongs to one account: only that account's own side ([`Side::Person`])
     /// removes it, never the computer's.
     OneAccounts,
+    /// A service Windows protects, or can't do without.
+    Protected,
+    /// A service marked for deletion: it goes by itself, and nothing of it could be put back.
+    BeingDeleted,
+    /// A driver.
+    Driver,
+    /// A service that Windows makes for each account that signs in.
+    PerUser,
+    /// A service that is starting, stopping or paused just now.
+    Between,
+    /// A disabled service can't be started, and one that is stopped couldn't be started again.
+    StartsNever,
+    /// A service that takes no request to stop.
+    NotStoppable,
+    /// Other services that run need this one.
+    NeededRunning,
+    /// A scheduled task whose rule doesn't let this process write it.
+    NotWritable,
+    /// One of Windows' own scheduled tasks: switched off, never deleted.
+    WindowsTask,
+    /// A scheduled task that couldn't be put back as it is (a stored password, a start only Windows
+    /// can set).
+    NoWayBack,
 }
 
 /// Why a file or folder to clean was left where it is: what a page counts.
@@ -298,6 +322,23 @@ impl fmt::Display for Refusal {
             Refusal::OneAccounts => f.write_str(
                 "a Store app is removed by the account it belongs to, not for the whole computer",
             ),
+            Refusal::Protected => f.write_str("Windows protects it, or can't do without it"),
+            Refusal::BeingDeleted => {
+                f.write_str("it is marked for deletion and goes when Windows starts again")
+            }
+            Refusal::Driver => f.write_str("it is a driver"),
+            Refusal::PerUser => f.write_str("Windows makes it anew for each account that signs in"),
+            Refusal::Between => f.write_str("it is starting, stopping or paused just now"),
+            Refusal::StartsNever => f.write_str(
+                "its start type is \"Disabled\", so it couldn't be started, now or by the undo",
+            ),
+            Refusal::NotStoppable => f.write_str("it can't be stopped while Windows runs"),
+            Refusal::NeededRunning => f.write_str("other services that run need it"),
+            Refusal::NotWritable => f.write_str("Windows doesn't let Mister Cleaner change it"),
+            Refusal::WindowsTask => {
+                f.write_str("it is one of Windows' own: it can be turned off, not deleted")
+            }
+            Refusal::NoWayBack => f.write_str("it couldn't be put back as it is"),
         }
     }
 }
@@ -384,8 +425,19 @@ impl PreviewItem {
             Change::ServiceStart { service, .. } => {
                 format!("Service {service}: start {} → {}", self.old, self.new)
             }
+            Change::ServiceRun { service, run } => format!(
+                "Service {service}: {} now, until Windows starts again",
+                if *run {
+                    "start, with those it needs,"
+                } else {
+                    "stop"
+                }
+            ),
             Change::Task { task, .. } => {
                 format!("Scheduled task {task}: {} → {}", self.old, self.new)
+            }
+            Change::DeleteTask { task } => {
+                format!("Scheduled task {task}: delete, its definition kept first")
             }
             Change::RemovePackage { package } => match &self.old {
                 State::Package(Some(p)) => {
@@ -1301,7 +1353,10 @@ impl<S: System> Engine<S> {
                                 Ok(Some(s)) if s.read_only => Action::Refused(Refusal::ReadOnly),
                                 Ok(seen) => {
                                     item.seen = seen;
-                                    Action::Apply
+                                    match self.not_now(&item.change, &items) {
+                                        Some(refusal) => Action::Refused(refusal),
+                                        None => Action::Apply,
+                                    }
                                 }
                             }
                         };
@@ -1351,7 +1406,9 @@ impl<S: System> Engine<S> {
                 change,
                 Change::Truncate { .. }
                     | Change::ServiceStart { .. }
+                    | Change::ServiceRun { .. }
                     | Change::Task { .. }
+                    | Change::DeleteTask { .. }
                     | Change::RemovePackage { .. }
             )
         {
@@ -1383,6 +1440,24 @@ impl<S: System> Engine<S> {
                     }
                 }
                 return Ok(Checked::default());
+            }
+            // One that can't be read isn't judged here: its state is read right after, and that says
+            // so. (An undo with `force` puts back a task that a cut left in part.)
+            Change::ServiceStart { service, .. } | Change::ServiceRun { service, .. } => {
+                let refusal = match self.sys.service(service) {
+                    Ok(Some(info)) => services::stays(service, &info),
+                    _ => None,
+                };
+                return refusal.map_or_else(|| Ok(Checked::default()), Err);
+            }
+            Change::Task { task, .. } | Change::DeleteTask { task } => {
+                if let Some(refusal) = services::task_path(task) {
+                    return Err(refusal);
+                }
+                return match self.sys.task(task) {
+                    Ok(Some(info)) if !info.writable => Err(Refusal::NotWritable),
+                    _ => Ok(Checked::default()),
+                };
             }
             _ => return Ok(Checked::default()),
         };
@@ -1417,6 +1492,42 @@ impl<S: System> Engine<S> {
             Ok(false) => Ok(Checked::default()),
             Ok(true) => Err(Refusal::KeyLink),
             Err(e) => Err(Refusal::Unchecked(e.to_string())),
+        }
+    }
+
+    /// Why a service can't be started or stopped, or a task not be deleted, as they are now: asked in
+    /// the preview, with the changes `before` it in the batch, and right before it is made. Not of an
+    /// undo, which asks only for what [`Engine::check`] does.
+    fn not_now(&self, change: &Change, before: &[PreviewItem]) -> Option<Refusal> {
+        match change {
+            Change::ServiceRun { service, run } => {
+                let info = self.sys.service(service).ok().flatten()?;
+                let mut start = info.start;
+                let mut stopped = Vec::new();
+                for item in before.iter().filter(|i| i.action == Action::Apply) {
+                    match &item.change {
+                        Change::ServiceStart {
+                            service: s,
+                            start: to,
+                        } if crate::model::fold(s) == crate::model::fold(service) => {
+                            start = *to;
+                        }
+                        Change::ServiceRun {
+                            service,
+                            run: false,
+                        } => {
+                            stopped.push(crate::model::fold(service));
+                        }
+                        _ => {}
+                    }
+                }
+                services::no_run(&info, *run, start, &stopped)
+            }
+            Change::DeleteTask { task } => {
+                let info = self.sys.task(task).ok().flatten()?;
+                services::no_removal(task, &info)
+            }
+            _ => None,
         }
     }
 
@@ -1793,7 +1904,7 @@ impl<S: System> Engine<S> {
                         break;
                     }
                 };
-                if now != item.old {
+                if !services::same(&now, &item.old) {
                     let why = match now.exists() || self.app_there(&item.old) != Ok(false) {
                         true => Left::Changed,
                         false => Left::Gone,
@@ -1981,8 +2092,10 @@ impl<S: System> Engine<S> {
                         after.push(self.skipped(pos, reason, left(Left::of(&e)), &mut report));
                     }
                     Err(e) => {
-                        // Did it change anything before failing?
-                        let partial = !matches!(self.seen(pos, &step), Ok(Seen::Old));
+                        // Did it change anything before failing? Windows may still do what it
+                        // hasn't answered.
+                        let partial = e.kind == ErrorKind::NoAnswer
+                            || !matches!(self.seen(pos, &step), Ok(Seen::Old));
                         tracing::warn!(batch, seq, error = %e.log_form(), partial, "change failed");
                         after.push(Record::Failed {
                             batch,
@@ -2507,8 +2620,24 @@ impl<S: System> Engine<S> {
                 }
                 self.sys.reg_delete_key(&real(&self.hives, key)?)
             }
-            Change::ServiceStart { service, start } => self.sys.set_service_start(service, *start),
-            Change::Task { task, enabled } => self.sys.set_task_enabled(task, *enabled),
+            // On the disk at once, not with the rest of the chunk: one that isn't stops the batch,
+            // and the journal never says that it is made.
+            Change::ServiceStart { service, start } => self
+                .sys
+                .set_service_start(service, *start)
+                .and_then(|()| self.flush(at, true)),
+            Change::ServiceRun { service, run } => self.sys.set_service_running(service, *run),
+            Change::Task { task, enabled } => self
+                .sys
+                .set_task_enabled(task, *enabled)
+                .and_then(|()| self.flush(at, true)),
+            Change::DeleteTask { task } => match &step.old {
+                State::WholeTask(Some(saved)) => self
+                    .sys
+                    .delete_task(task, saved)
+                    .and_then(|()| self.flush(at, true)),
+                _ => Err(SysError::new(ErrorKind::Changed, "it wasn't there")),
+            },
             Change::RemovePackage { package } => self.sys.remove_package(package),
             Change::Clean { .. }
             | Change::Remove { .. }
@@ -2527,13 +2656,24 @@ impl<S: System> Engine<S> {
                 | Change::DeleteValue { .. }
                 | Change::HideMenuEntry { .. }
                 | Change::ServiceStart { .. }
+                | Change::ServiceRun { .. }
                 | Change::Task { .. }
+                | Change::DeleteTask { .. }
         ) {
             return None;
         }
         match read_state(&self.sys, &self.hives, &step.change) {
-            Ok(now) if now == step.old => None,
-            Ok(now) if !now.exists() && matches!(step.change, Change::DeleteValue { .. }) => {
+            Ok(now) if services::same(&now, &step.old) => {
+                let refusal = self.not_now(&step.change, &[])?;
+                Some((Left::Changed, format!("{refusal}: left as it is")))
+            }
+            Ok(now)
+                if !now.exists()
+                    && matches!(
+                        step.change,
+                        Change::DeleteValue { .. } | Change::DeleteTask { .. }
+                    ) =>
+            {
                 Some((Left::Gone, "already gone".to_owned()))
             }
             Ok(_) => {
@@ -2545,6 +2685,13 @@ impl<S: System> Engine<S> {
                 Some((Left::of(&e), reason))
             }
         }
+    }
+
+    /// Whether a service's start type is what a cut in the middle of setting it to `to` leaves.
+    fn half_set(&self, step: &Step, to: &State) -> bool {
+        matches!(step.change, Change::ServiceStart { .. })
+            && read_state(&self.sys, &self.hives, &step.change)
+                .is_ok_and(|now| services::half_set(to, &now))
     }
 
     /// Whether the account still has the app `old` names, in any version: an update changes its
@@ -2691,7 +2838,7 @@ impl<S: System> Engine<S> {
                 let now = read_state(&self.sys, &self.hives, change)?;
                 Ok(if now == step.new {
                     Seen::New
-                } else if now == step.old {
+                } else if services::same(&now, &step.old) {
                     Seen::Old
                 } else {
                     Seen::Neither(now.to_string())
@@ -2894,6 +3041,17 @@ impl<S: System> Engine<S> {
                     // What is held stays unsettled until it can be looked at.
                     (Err(_), _) if step.change.moves() => continue,
                     (Err(e), _) => Found::Unknown(format!("couldn't be read: {e}")),
+                    // A service or a task is only said to be changed when it is on the disk: until
+                    // then it stands, and can be put back.
+                    (Ok(Seen::New), Status::Pending) if told_only_on_disk(&step.change) => {
+                        match self.flush((batch, seq), true) {
+                            Ok(()) => Found::Applied,
+                            Err(e) => {
+                                tracing::warn!(batch, seq, error = %e.log_form(), "change not on the disk yet");
+                                Found::Partial
+                            }
+                        }
+                    }
                     // As in the run itself: a removed key is gone from the disk before it says so.
                     (Ok(Seen::New), Status::Pending) => {
                         if matches!(step.change, Change::DeleteKey { .. })
@@ -2931,9 +3089,17 @@ impl<S: System> Engine<S> {
                     {
                         Found::Partial
                     }
+                    // A start type set in part, by the change or by its undo: the next undo puts the
+                    // rest back.
+                    (Ok(Seen::Neither(_)), Status::Pending) if self.half_set(&step, &step.new) => {
+                        Found::HalfSet
+                    }
+                    (Ok(Seen::Neither(_)), Status::Undoing) if self.half_set(&step, &step.old) => {
+                        Found::HalfSet
+                    }
                     // Undone only once it is on the disk, as in the undo itself: until then it
                     // stands, and an undo finds it as it was before and flushes again.
-                    (Ok(Seen::Old), _) => match self.flush_registry((batch, seq)) {
+                    (Ok(Seen::Old), _) => match self.flush((batch, seq), false) {
                         Ok(()) => Found::Undone,
                         Err(_) => Found::NotUndone,
                     },
@@ -3042,6 +3208,12 @@ impl<S: System> Engine<S> {
             .ok_or(UndoError::NoSuchChange)?;
         let force = match &view.status {
             Status::Done => options.force,
+            // A service or a task is as the change left it, as a cut left it (a start found that, and
+            // it is still so), or someone else's by now.
+            Status::Failed { partial: true } if told_only_on_disk(&view.step.change) => {
+                let cut = [&view.step.old, &view.step.new];
+                options.force || view.half_set && cut.iter().any(|to| self.half_set(&view.step, to))
+            }
             Status::Failed { partial: true } => true,
             Status::Failed { partial: false } => return Err(UndoError::NothingToUndo),
             // Windows may still be at it: what is there now says nothing.
@@ -3083,7 +3255,15 @@ impl<S: System> Engine<S> {
         if let Err(r) = self.check(&step.change, guard, &mut IdCache::default()) {
             return Err(UndoError::Refused(r));
         }
-        match self.seen((batch, seq), step).map_err(UndoError::System)? {
+        let seen = match self.seen((batch, seq), step) {
+            // What a cut left of a task's removal can't be read: the person can say that the whole
+            // one may go over it.
+            Err(e) if options.force && matches!(step.change, Change::DeleteTask { .. }) => {
+                Seen::Neither(e.to_string())
+            }
+            seen => seen.map_err(UndoError::System)?,
+        };
+        match seen {
             Seen::New => {}
             // Already as before: nothing to write; recorded as undone.
             Seen::Old => return Ok(UndoPlan::AlreadyBefore),
@@ -3237,7 +3417,7 @@ impl<S: System> Engine<S> {
             // since one flush writes every key of a hive.
             for i in undone {
                 let (batch, seq) = chunk[i];
-                let flushed = self.flush_registry((batch, seq));
+                let flushed = self.flush((batch, seq), false);
                 let time = self.now();
                 after.push(match flushed {
                     Ok(()) => Record::Undone { batch, seq, time },
@@ -3281,6 +3461,44 @@ impl<S: System> Engine<S> {
         );
     }
 
+    /// Puts on the disk what a change (`made`), or its undo, wrote in the registry, of a service or of
+    /// a task, and for the last two makes sure that it is there. Nothing for the others: a file's
+    /// move is on the disk with the journal's next line, and that a service runs never is.
+    fn flush(&mut self, at: Pos, made: bool) -> SysResult<()> {
+        let Some(step) = self.step(at.0, at.1).map(|s| &s.step) else {
+            return Ok(());
+        };
+        if !told_only_on_disk(&step.change) {
+            return self.flush_registry(at);
+        }
+        let now = if made { &step.new } else { &step.old }.clone();
+        let done = match (step.change.clone(), now) {
+            (Change::ServiceStart { service, .. }, State::Service(Some(start))) => {
+                self.sys.service_on_disk(&service, start)
+            }
+            (Change::Task { task, .. }, State::Task(on)) => self.sys.task_on_disk(&task, on),
+            (Change::DeleteTask { task }, State::WholeTask(None)) => {
+                self.sys.task_on_disk(&task, None)
+            }
+            // On or off is in its definition: as it is now that it is back.
+            (Change::DeleteTask { task }, State::WholeTask(Some(_))) => {
+                match self.sys.task(&task)?.map(|t| t.enabled) {
+                    Some(on) => self.sys.task_on_disk(&task, Some(on)),
+                    None => Err(SysError::new(ErrorKind::Other, "the task isn't there")),
+                }
+            }
+            _ => Ok(()),
+        };
+        // "Changed" would say that nothing was done.
+        done.map_err(|e| match e.kind {
+            ErrorKind::Changed => SysError {
+                kind: ErrorKind::Other,
+                ..e
+            },
+            _ => e,
+        })
+    }
+
     /// Puts on the disk what a change, or its undo, wrote in the registry; nothing for the others.
     fn flush_registry(&mut self, (batch, seq): Pos) -> SysResult<()> {
         let key = self.step(batch, seq).and_then(|s| s.step.change.key());
@@ -3294,7 +3512,9 @@ impl<S: System> Engine<S> {
     fn found_taken(&self, at: Pos, step: &Step, undone: &SysResult<()>) -> bool {
         let Err(e) = undone else { return false };
         match (&step.change, e.kind) {
-            (Change::DeleteKey { .. }, ErrorKind::AlreadyExists) => true,
+            (Change::DeleteKey { .. } | Change::DeleteTask { .. }, ErrorKind::AlreadyExists) => {
+                true
+            }
             (Change::Truncate { .. }, ErrorKind::Changed) => true,
             // Refused at the open, or with a part of the content written already: another program
             // can hold a lock on the rest of the file.
@@ -3378,9 +3598,17 @@ impl<S: System> Engine<S> {
                 State::Service(Some(start)) => self.sys.set_service_start(service, start),
                 _ => Err(SysError::new(ErrorKind::NotFound, "no old start type")),
             },
+            Change::ServiceRun { service, .. } => match step.old {
+                State::Running(Some(run)) => self.sys.set_service_running(service, run),
+                _ => Err(SysError::new(ErrorKind::NotFound, "no old state")),
+            },
             Change::Task { task, .. } => match step.old {
                 State::Task(Some(on)) => self.sys.set_task_enabled(task, on),
                 _ => Err(SysError::new(ErrorKind::NotFound, "no old task state")),
+            },
+            Change::DeleteTask { task } => match &step.old {
+                State::WholeTask(Some(saved)) => self.sys.put_task_back(task, saved, !over),
+                _ => Err(SysError::new(ErrorKind::NotFound, "no copy of the task")),
             },
             Change::RemovePackage { .. } => match &step.old {
                 State::Package(Some(PackageInfo {
@@ -4295,7 +4523,9 @@ fn new_state(change: &Change) -> State {
             modified: 0,
         })),
         Change::ServiceStart { start, .. } => State::Service(Some(*start)),
+        Change::ServiceRun { run, .. } => State::Running(Some(*run)),
         Change::Task { enabled, .. } => State::Task(Some(*enabled)),
+        Change::DeleteTask { .. } => State::WholeTask(None),
         Change::RemovePackage { .. } => State::Package(None),
     }
 }
@@ -4323,8 +4553,14 @@ fn read_state<S: System>(sys: &S, hives: &Hives, change: &Change) -> SysResult<S
                 modified: 0,
             }))
         }
-        Change::ServiceStart { service, .. } => State::Service(sys.service_start(service)?),
-        Change::Task { task, .. } => State::Task(sys.task_enabled(task)?),
+        Change::ServiceStart { service, .. } => {
+            State::Service(sys.service(service)?.map(|s| s.start))
+        }
+        Change::ServiceRun { service, .. } => {
+            State::Running(sys.service(service)?.map(|s| s.running))
+        }
+        Change::Task { task, .. } => State::Task(sys.task(task)?.map(|t| t.enabled)),
+        Change::DeleteTask { task } => State::WholeTask(sys.task(task)?.map(|t| t.copy)),
         Change::RemovePackage { package } => State::Package(sys.package(package)?),
     })
 }
@@ -4412,9 +4648,24 @@ pub(crate) fn ms(t: SystemTime) -> u64 {
         .as_millis() as u64
 }
 
-/// A change of one registry value: what its undo needs is in its line of the journal.
+/// A change of one registry value, or a deleted task: what its undo needs is in its line of the
+/// journal.
 fn of_value(change: &Change) -> bool {
-    matches!(change, Change::SetValue { .. } | Change::DeleteValue { .. })
+    matches!(
+        change,
+        Change::SetValue { .. } | Change::DeleteValue { .. } | Change::DeleteTask { .. }
+    )
+}
+
+/// A service or a task: "made" and "undone" are only ever said of one that is on the disk.
+fn told_only_on_disk(change: &Change) -> bool {
+    matches!(
+        change,
+        Change::ServiceStart { .. }
+            | Change::ServiceRun { .. }
+            | Change::Task { .. }
+            | Change::DeleteTask { .. }
+    )
 }
 
 /// Whether it changed an account's own registry (`HKCU`) or apps, which are others for each

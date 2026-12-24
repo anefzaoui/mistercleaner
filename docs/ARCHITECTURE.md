@@ -285,7 +285,9 @@ and journalled with its old value, and can be undone where the table below names
 | `Remove` (file or folder), `RemoveEmptyFolder` | kind, size, write time; the item itself in the holding area | exact until the holding area is purged: moved back |
 | `Truncate` (empty a file in place) | size, write time; a copy of the content in the holding area | exact until purged: the copy written back into the same file |
 | `ServiceStart` | the start type (delayed included) | exact |
+| `ServiceRun` (start or stop it now) | whether it runs | exact, but only until Windows starts again: then the start type decides. Of a start: services Windows started along with it go on |
 | `Task` | on or off | exact |
+| `DeleteTask` | the whole task: its definition and its rule, in the journal line itself | registered again as it was, but for the record of its past runs |
 | `HideMenuEntry` | the `Blocked` or `LegacyDisable` value | exact (it is a registry value) |
 | `RemovePackage` | name, publisher, version, Store family | a Store app, each by the way back found for it and kept in the journal: put back from the files Windows keeps, without its data; one from the Store: tried from the files Windows may still have (it tells only administrators, and nothing is downloaded), else installed again from the Store by the person; or not at all, also when where it came from can't be read. Whether it is back is read from Windows, and a failed try leaves the removal as it was; a removal whose outcome isn't known yet isn't put back, forced or not. A provisioned app or a desktop program: only with the restore point. The preview says so. A Store app goes one by one, only from the side of the account that has it: its intent is written when its turn comes, never before (a crash leaves no word about the ones after it), it is read again right before, judged after by whether it is there, and "not known yet" when Windows doesn't answer in time or the question fails (`settle_apps` looks again; what it then finds gone is said to be gone, not to have been removed here: `StepView::looked`) |
 
@@ -305,6 +307,9 @@ Two disk flushes per chunk, not per change: 4,000 file moves take about 0.2 s ag
 The registry is put on the disk too (`System::reg_flush`) before the journal says that a key is
 removed or that a change of it is undone: Windows does that only seconds later, and a power cut in
 between would make the journal's word untrue. If it can't be, the undo isn't done and can be tried again.
+A service's start type and a scheduled task are put on the disk right after the act
+(`System::service_on_disk`, `task_on_disk`), which then read back what is written there; only then is
+the change, or its undo, said to be made. See "Services and scheduled tasks" below.
 A change whose undo can't be saved whole (a key whose security can't be read) is skipped, not
 made without it.
 
@@ -601,6 +606,28 @@ it as administrator. Only `HKLM` uninstall commands run, never through a shell. 
 program's id is read strictly (`PackageId::desktop_app`: `<name>` or `HKLM32\<name>`, one key
 name, nothing else); any other is refused.
 
+**Services and scheduled tasks (#237).** The same promise as for files and keys: the intent on the disk
+first, the act, the proof that it is on the disk, then "done".
+- *When the disk says no* the change has failed in part and the batch stops: it is never "done", and its
+  undo is still there. After a cut the next start looks at the target: as before is "not made"; as wanted
+  is flushed first and only then "made". A start type that was half set (automatic and its delay are two
+  calls) or a task half removed is "in part", and can be put back. Half set is only ever what a start
+  found after a cut (`Found::HalfSet`), never guessed later from how the start type looks.
+- *Whether a service runs is never on the disk.* Windows decides at each start, from the start type, and
+  the preview says so. To switch a service off for good: stop it, then set its start type to disabled; to
+  bring it back, the start type first.
+- *An undo writes only over what the engine left:* the state before, the one it made, or the half between
+  them. Anything else is newer, and is asked about (`UndoError::Drifted`). A task put back doesn't start by
+  that, whatever its triggers say.
+- *An act Windows doesn't answer* (a hung task scheduler: a minute) has failed in part, since it may still
+  be done; the engine doesn't wait for it.
+- *Refused in the preview:* a service Windows protects (its launch protection, its rules, and a short list
+  Windows can't start, sign in or give administrator rights without: an undo needs all three), one marked
+  for deletion, a driver, one made for each account at sign-in, one on its way between two states, one that takes no stop or that a running one needs, and the
+  start of a disabled one; a task this process may not write, the removal of one below
+  `\Microsoft\Windows` (they can be switched off), and of one that couldn't be put back the same: it runs
+  with a stored password, or by a start only Windows can register.
+
 **The log** gets batch numbers, counts by kind (`Preview::summary`), and error kinds and codes.
 Never a path, key, value or error text. The journal has them (undo needs them); it stays in the
 engine's folder and never goes into a crash report.
@@ -707,8 +734,14 @@ in a test folder and key of their own; the `vm_*` ones (HKLM, System32, `%Progra
 restore points, FAT and exFAT disks, owners given back) run only in the test machines, elevated,
 with the rest of the module.
 
-Still to do on the Windows side: services, scheduled tasks and app removal (they answer
-`Unsupported`, "not supported yet", so the engine refuses those changes in the preview); a
+Services go through the service manager (`win32/changes/services.rs`), scheduled tasks through the task
+scheduler's COM interfaces on a thread of their own (`tasks.rs`). The scheduler keeps a task in a file and in
+registry keys, and takes neither without the other, so both are flushed and read back. Its System32 isn't
+the one a 32-bit program sees on 64-bit Windows: there tasks answer `Unsupported`. Written, and not run in a
+test machine yet.
+
+Still to do on the Windows side: the removal of desktop and provisioned apps (it answers
+`Unsupported`, "not supported yet", so the engine refuses it in the preview); a
 holding folder per volume (admin-only) so files on other drives can be taken; running an
 account's uninstaller de-elevated instead of refusing it.
 

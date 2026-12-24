@@ -123,6 +123,8 @@ raw-window-handle = "0.6"
 windows = { version = "0.62.2", default-features = false, features = [
     "Win32_System_Com",
     "Win32_System_Ole",
+    # The task scheduler, for the change engine (win32/changes/tasks.rs, #237): on Windows 7 too.
+    "Win32_System_TaskScheduler",
     "Win32_System_Variant",
     "Win32_UI_Shell",
     # WMI: System Restore's list of restore points (its SystemRestore class), to tell whether a

@@ -171,6 +171,9 @@ pub enum Found {
     NotApplied,
     /// The change was partly made (a key partly removed); undo puts back what is missing.
     Partial,
+    /// A start type is half set, as only a cut in the change or in its undo leaves it: the undo puts
+    /// the whole back without asking.
+    HalfSet,
     /// The undo was made.
     Undone,
     /// The undo wasn't made: the change stands.
@@ -188,6 +191,7 @@ impl Found {
             Found::Applied => "applied",
             Found::NotApplied => "not applied",
             Found::Partial => "partly applied",
+            Found::HalfSet => "half set",
             Found::Undone => "undone",
             Found::NotUndone => "not undone",
             Found::Purged => "purged",
@@ -982,6 +986,8 @@ pub struct StepView {
     /// Nothing told its outcome: it was found by looking later, so another program or the person
     /// may have done it. A page says "it is gone", never that it was removed here.
     pub looked: bool,
+    /// A start found it half set ([`Found::HalfSet`]).
+    pub(crate) half_set: bool,
     /// Lines of the journal were lost after it was written: its status may not be the last word.
     pub(crate) doubtful: bool,
 }
@@ -1104,6 +1110,7 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
                     last_error: None,
                     unlocked: false,
                     looked: false,
+                    half_set: false,
                     doubtful: false,
                 },
             );
@@ -1173,11 +1180,12 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
             batch, seq, found, ..
         } => set(batches, *batch, *seq, |s| {
             // An undo that a crash cut doesn't tell who made the change.
+            s.half_set = *found == Found::HalfSet;
             s.looked = *found == Found::Applied || s.looked && *found == Found::NotUndone;
             s.status = match found {
                 Found::Applied | Found::NotUndone => Status::Done,
                 Found::NotApplied => Status::Failed { partial: false },
-                Found::Partial => Status::Failed { partial: true },
+                Found::Partial | Found::HalfSet => Status::Failed { partial: true },
                 Found::Undone => Status::Undone,
                 Found::Purged => Status::Purged,
                 Found::Unknown(why) => Status::Unknown(why.clone()),

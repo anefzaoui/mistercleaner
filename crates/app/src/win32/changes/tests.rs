@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 use mcl_changes::{
     ErrorKind, FileId, HELD_SECURITY, KeyInfo, OnDisk, PackageId, PackageKind, RegKey, RegRoot,
-    RegTree, RegValue, StartType, SysError, SysResult, System, Taken,
+    RegTree, RegValue, ServiceInfo, StartType, SysError, SysResult, System, Taken, TaskCopy,
+    TaskInfo,
 };
 
 use super::super::tests::{junction, scratch};
@@ -1641,22 +1642,12 @@ fn the_restore_point_helper_takes_one_short_description_only() {
 }
 
 #[test]
-fn services_tasks_and_apps_are_not_supported_yet() {
+fn desktop_apps_are_not_supported_yet() {
     let mut sys = Win32System::new();
     let unsupported = |e: SysError| {
         assert_eq!(e.kind, ErrorKind::Unsupported, "{e}");
         assert!(e.detail.contains("not supported yet"), "{e}");
     };
-    unsupported(sys.service_start("Spooler").unwrap_err());
-    unsupported(
-        sys.set_service_start("Spooler", StartType::Manual)
-            .unwrap_err(),
-    );
-    unsupported(sys.task_enabled(r"\Microsoft\Windows\x").unwrap_err());
-    unsupported(
-        sys.set_task_enabled(r"\Microsoft\Windows\x", false)
-            .unwrap_err(),
-    );
     let package = PackageId {
         kind: PackageKind::Desktop,
         id: r"HKLM\x".to_owned(),
@@ -1873,14 +1864,29 @@ impl System for Probe {
         self.before("write_back", to);
         self.sys.write_back(from, to, expected, empty)
     }
-    fn service_start(&self, service: &str) -> SysResult<Option<StartType>> {
-        self.sys.service_start(service)
+    fn service(&self, service: &str) -> SysResult<Option<ServiceInfo>> {
+        self.sys.service(service)
     }
     fn set_service_start(&mut self, service: &str, start: StartType) -> SysResult<()> {
         self.sys.set_service_start(service, start)
     }
-    fn task_enabled(&self, task: &str) -> SysResult<Option<bool>> {
-        self.sys.task_enabled(task)
+    fn service_on_disk(&mut self, service: &str, start: StartType) -> SysResult<()> {
+        self.sys.service_on_disk(service, start)
+    }
+    fn set_service_running(&mut self, service: &str, run: bool) -> SysResult<()> {
+        self.sys.set_service_running(service, run)
+    }
+    fn task(&self, task: &str) -> SysResult<Option<TaskInfo>> {
+        self.sys.task(task)
+    }
+    fn delete_task(&mut self, task: &str, saved: &TaskCopy) -> SysResult<()> {
+        self.sys.delete_task(task, saved)
+    }
+    fn put_task_back(&mut self, task: &str, saved: &TaskCopy, new: bool) -> SysResult<()> {
+        self.sys.put_task_back(task, saved, new)
+    }
+    fn task_on_disk(&mut self, task: &str, now: Option<bool>) -> SysResult<()> {
+        self.sys.task_on_disk(task, now)
     }
     fn set_task_enabled(&mut self, task: &str, enabled: bool) -> SysResult<()> {
         self.sys.set_task_enabled(task, enabled)
