@@ -534,7 +534,7 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/4K Video Downloader", "downloaded"),
         ("winapp2/Chocolatey", "zip"),
         ("winapp2/Patch My PC", "settings"),
-        ("winapp2/SoftEther VPN", "connections"),
+        ("winapp2/SoftEther VPN", "logs go"),
         ("winapp2/Native Instruments Software", "Traktor"),
         ("winapp2/CefSharp", "signed out"),
         ("winapp2/QTTabBar", "tabs"),

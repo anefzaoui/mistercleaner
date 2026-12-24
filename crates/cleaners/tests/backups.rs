@@ -163,6 +163,10 @@ fn copies_of_a_persons_own_things_stay() {
         "winapp2/Pidgin",
         "winapp2/Scooter Software Beyond Compare",
         "winapp2/Windows Logs",
+        // Skill plans, VPN connections, a list of users.
+        "winapp2/EVE Online",
+        "winapp2/SoftEther VPN",
+        "winapp2/Nicotine+",
     ] {
         let item = defs.get(id).expect(id);
         assert!(!item.rules.is_empty(), "{id}");
@@ -191,7 +195,7 @@ fn copies_are_found_by_folder_and_by_name() {
     );
     assert_eq!(
         copies(r"FileKey1=%AppData%\MadeUp\Backups|*.xml|RECURSE"),
-        [r"%AppData%\MadeUp\Backups|*"]
+        [r"%AppData%\MadeUp\Backups|*.xml"]
     );
     assert_eq!(
         copies(r"FileKey1=%AppData%\MadeUp\lists_bak|*"),
@@ -210,6 +214,10 @@ fn only_a_loss_that_says_so_may_take_copies() {
     // What is good to know about a safe item doesn't make it a loss.
     assert!(silent(ItemKind::Safe, Some("Its spare copies go.")));
     assert!(silent(ItemKind::Loses, Some("The program's logs go.")));
+    // Logs of copies and of backups aren't the copies.
+    for logs in ["The logs of your copies go.", "The logs of past backups go."] {
+        assert!(silent(ItemKind::Loses, Some(logs)), "{logs}");
+    }
     // The copies that go aren't the ones it says stay.
     assert!(silent(
         ItemKind::Loses,
