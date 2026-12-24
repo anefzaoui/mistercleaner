@@ -71,6 +71,8 @@ pub struct Startup {
     pub unknown: usize,
     /// The places that couldn't be read whole.
     pub unread: Vec<String>,
+    /// Whose list it is: with another administrator's password, that account's.
+    pub account: Option<String>,
 }
 
 /// What a check gave, or why it gave nothing.
@@ -136,11 +138,12 @@ pub fn files(topic: Topic, found: &Looked<Files>, size: SizeText) -> Card {
             if f.unticked == 1 { "was" } else { "were" }
         ));
     }
-    let whole = !f.cut_short && !f.no_programs && f.skipped == 0;
+    let whole = !f.cut_short && !f.no_programs && f.skipped == 0 && f.unticked == 0;
     let (number, counts) = match (f.files, f.registry) {
-        (0, 0) if f.items == 0 && !whole => ("?".to_string(), "not known".to_string()),
+        // Nothing was looked at: that is never "nothing to clean".
+        (0, 0) if f.items == 0 => ("?".to_string(), "not looked at".to_string()),
         (0, 0) if whole => ("0".into(), "files to clean".into()),
-        (0, 0) => ("0".into(), "files found where it could look".into()),
+        (0, 0) => ("0".into(), "files in what was looked at".into()),
         (0, n) => (
             count(n, "", "").trim().to_string(),
             if n == 1 {
@@ -154,8 +157,14 @@ pub fn files(topic: Topic, found: &Looked<Files>, size: SizeText) -> Card {
             format!("in {} safe to clean", count(n, "file", "files")),
         ),
     };
-    let items = count(f.items as u64, "item", "items");
+    let items = format!(
+        "{} ticked by default on Custom Clean",
+        count(f.items as u64, "item", "items")
+    );
     let looked = match topic {
+        _ if f.items == 0 && f.unticked > 0 => {
+            "Every item that is safe to look at is unticked on Custom Clean.".into()
+        }
         Topic::Privacy if f.items == 0 => "No browser with safe items was found.".into(),
         Topic::Privacy => format!(
             "Copies of pages and pictures that browsers keep: {items}. Cookies, history and \
@@ -193,6 +202,10 @@ pub fn speed(found: &Looked<Startup>) -> Card {
         ));
     }
     let blind = s.on + s.off + s.unknown == 0 && !s.unread.is_empty();
+    let whose = match &s.account {
+        Some(account) => format!(", for the account {account}"),
+        None => String::new(),
+    };
     let off = match s.off {
         0 => String::new(),
         n => format!(" {} switched off.", count(n as u64, "more is", "more are")),
@@ -206,7 +219,7 @@ pub fn speed(found: &Looked<Startup>) -> Card {
             _ => "programs start with Windows".into(),
         },
         looked: format!(
-            "The registry's Run keys and the Startup folders.{off} Each program can make a start \
+            "The registry's Run keys and the Startup folders{whose}.{off} Each program can make a start \
              longer; which ones you need, you know best."
         ),
         note: sentences(note),
@@ -395,6 +408,12 @@ mod tests {
             ("1", "program starts with Windows")
         );
         assert!(c.looked.contains("2 more are switched off."));
+        let theirs = speed(&Ok(Startup {
+            on: 1,
+            account: Some("someone".into()),
+            ..Startup::default()
+        }));
+        assert!(theirs.looked.contains("for the account someone."));
         assert_eq!(c.note, None);
         let c = speed(&Ok(Startup::default()));
         assert_eq!(
