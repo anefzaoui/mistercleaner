@@ -5,8 +5,8 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 use mcl_changes::{
-    BatchReport, Change, Engine, HOLDING, Left, Named, Names, Outcome, Preview, SysError, System,
-    UndoError, UndoOptions,
+    BatchReport, Change, Engine, ErrorKind, HOLDING, Left, Named, Names, Outcome, Preview,
+    SysError, System, UndoError, UndoOptions,
 };
 
 use super::super::take_set::MOVED;
@@ -228,6 +228,102 @@ fn a_set_comes_back_into_a_folder_that_is_gone() {
         let text = std::fs::read(place(&w, name)).unwrap();
         assert_eq!(text, format!("SQLite format 3\0 {name}").as_bytes());
     }
+}
+
+/// A browser's lock file, held open by the browser: the set stays, and it doesn't come back. While the set
+/// moves, no browser can open it, and afterwards one can.
+#[test]
+fn a_lock_file_keeps_the_set_and_the_browser_apart() {
+    let w = world();
+    let lock = w.work().join("parent.lock");
+    std::fs::write(&lock, "").unwrap();
+    let before = files(&w);
+    let mut engine = open(&w);
+    let told = |engine: &Engine<Probe>| preview(&w, engine).locked_by(1, vec![lock.clone()]);
+    // As Firefox opens it: for itself alone. Chromium lets others read.
+    for share in [0, 1] {
+        let mut options = std::fs::OpenOptions::new();
+        let browser = options.read(true).write(true).share_mode(share).open(&lock);
+        let report = engine.run(&told(&engine), &mut yes).expect("batch runs");
+        assert!(report.done.is_empty(), "{report:?}");
+        assert!(report.left.iter().all(|l| l.1 == Left::InUse), "{report:?}");
+        drop(browser.unwrap());
+        assert_eq!(files(&w), before);
+    }
+    let started = lock.clone();
+    let starts = move |count| {
+        let e = std::fs::File::open(&started).expect_err("the browser started");
+        assert_eq!(e.raw_os_error(), Some(32), "{count} moved: {e}");
+    };
+    let preview = told(&engine);
+    let report = while_moving(starts.clone(), || engine.run(&preview, &mut yes));
+    let batch = report.expect("batch runs");
+    assert_eq!(batch.done.len(), 3, "{batch:?}");
+    let batch = batch.batch.expect("a batch");
+
+    let browser = std::fs::File::open(&lock).unwrap();
+    match engine.undo_change(batch, 1, UndoOptions { force: true }) {
+        Err(UndoError::System(e)) => assert_eq!(e.kind, ErrorKind::InUse),
+        r => panic!("{r:?}"),
+    }
+    assert!(files(&w).is_empty());
+    drop(browser);
+    let undo = while_moving(starts, || engine.undo_batch(batch, UndoOptions::default()));
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(files(&w), before);
+    std::fs::File::open(&lock).expect("nobody keeps it any more");
+}
+
+/// A set cut in two, and a program has a file open that never went: nothing is put beside it.
+#[test]
+fn a_file_at_its_place_is_opened_before_the_others_come_back() {
+    let w = world();
+    let before = files(&w);
+    let mut engine = open(&w);
+    let told = preview(&w, &engine);
+    let cut = |count| assert!(count < 1, "cut");
+    let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        while_moving(cut, || engine.run(&told, &mut yes))
+    }));
+    MOVED.set(None);
+    assert!(died.is_err());
+    drop(engine);
+    assert!(held(&w, 1).exists() && place(&w, DB[2]).exists());
+    let mut options = std::fs::OpenOptions::new();
+    let other = options.read(true).share_mode(7).open(place(&w, DB[2]));
+    let (engine, recovery) = Engine::open(w.system(), w.config()).expect("opens");
+    assert!(!place(&w, DB[0]).exists(), "put beside an open file");
+    assert_eq!(recovery.halves.len(), 1);
+    assert!(recovery.halves[0].waiting);
+    drop((engine, other));
+    let (_, recovery) = Engine::open(w.system(), w.config()).expect("opens");
+    assert!(recovery.halves.is_empty(), "{recovery:?}");
+    assert_eq!(files(&w), before);
+}
+
+/// Its program made a new database meanwhile: the old one is taken out into a folder of its own, whole, and
+/// never into one with something in it.
+#[test]
+fn a_set_is_taken_out_beside_a_new_one() {
+    let w = world();
+    let mut engine = open(&w);
+    run(&w, &mut engine);
+    std::fs::write(place(&w, DB[0]), "new").unwrap();
+    let refused = engine.take_out(1, 1, &folder(&w));
+    assert!(
+        matches!(refused, Err(UndoError::InTheWay(_))),
+        "{refused:?}"
+    );
+    let out = w.work().join("out");
+    let copies = engine.take_out(1, 1, &out).expect("taken out");
+    for (copy, name) in copies.iter().zip(DB) {
+        assert_eq!(copy, &out.join(name));
+        let text = std::fs::read(copy).unwrap();
+        assert_eq!(text, format!("SQLite format 3\0 {name}").as_bytes());
+    }
+    assert_eq!(copies.len(), 3);
+    assert_eq!(std::fs::read(place(&w, DB[0])).unwrap(), b"new");
+    assert!((1..=3).all(|n| !held(&w, n).exists()));
 }
 
 /// What is in a folder: a link is shown and not entered, a folder that isn't there has nothing.

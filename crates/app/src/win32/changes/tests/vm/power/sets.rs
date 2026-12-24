@@ -1,16 +1,18 @@
 //! The kind `sets`: files that belong together go and come back in a loop, and in the middle of every few
 //! sets the loop puts what has moved so far on the disk and waits, so that many cuts find a set in two
 //! halves. After the next start each is whole, at its place or held. With `sets-new`, the program of
-//! each set cut in two started first and made a new database: the old files are held then, all of
-//! them, and never beside it.
+//! each set cut in two started first and made a new database, and like SQLite deleted the old `-wal` it
+//! found beside it. Where that log had moved already, the old files are all held then, and none lies
+//! beside the new one. Where it hadn't, the set stays in two halves: that is told, and the held part can
+//! be taken out.
 
 use super::super::super::super::take_set::MOVED;
 use super::*;
 use mcl_changes::{Named, Names};
 
-/// Databases of three files each, and one set of many (a LevelDB folder).
+/// Databases of three files each, and one set of many (a LevelDB folder), more than a chunk of changes.
 const DATABASES: usize = 10;
-const MANY: usize = 120;
+const MANY: usize = mcl_changes::CHUNK + 44;
 /// How long the loop stays in the middle of a set.
 const HOLD: std::time::Duration = std::time::Duration::from_millis(1500);
 const IN_TWO: &str = "  in the middle of a set, on the disk";
@@ -175,10 +177,24 @@ pub(super) fn check(steps: &str, new: bool) {
         write(&sets[*i][0], b"a new one");
     }
     println!("new databases made before the start: {made:?}");
+    let mut without_log = Vec::new();
+    for i in made.iter().copied().filter(|i| *i < DATABASES) {
+        if sets[i][1].exists() {
+            std::fs::remove_file(&sets[i][1]).unwrap();
+            without_log.push(i);
+        }
+    }
+    println!("their old logs deleted: {without_log:?}");
 
     let (mut engine, _) = open_after_the_cut();
+    for i in &without_log {
+        stays_in_halves(&mut engine, *i, &sets[*i]);
+    }
     let held = contents_below(&config().dir.join(HOLDING));
     for (i, set) in sets.iter().enumerate() {
+        if without_log.contains(&i) {
+            continue;
+        }
         let kept = set.iter().filter(|p| held.contains(&content_of(p))).count();
         if made.contains(&i) {
             assert_eq!(kept, set.len(), "set {i}: old files beside a new database");
@@ -189,7 +205,12 @@ pub(super) fn check(steps: &str, new: bool) {
             assert!(kept == 0 || kept == set.len(), "set {i} is in two halves");
         }
     }
-    let whole = stand(&sets);
+    // Those that lost their log are made anew at the end.
+    let others: Vec<Vec<PathBuf>> = (0..sets.len())
+        .filter(|i| !without_log.contains(i))
+        .map(|i| sets[i].clone())
+        .collect();
+    let whole = stand(&others);
     println!(
         "sets at their places: {}, held: {}",
         whole.iter().filter(|s| s.1 == 0).count(),
@@ -206,10 +227,52 @@ pub(super) fn check(steps: &str, new: bool) {
     }
     let ids: Vec<u64> = engine.batches().map(|b| b.id).collect();
     for batch in ids.into_iter().rev() {
-        let undo = engine.undo_batch(batch, UndoOptions::default());
+        let mut undo = engine.undo_batch(batch, UndoOptions::default());
+        // What was taken out can't come back.
+        undo.failed.retain(|f| f.2 != UndoError::Purged);
         assert!(undo.failed.is_empty(), "{:?}", undo.failed);
     }
-    assert!(stand(&sets).iter().all(|s| s.1 == 0), "still held");
-    assert_eq!(files_now(), std::fs::read_to_string(before()).unwrap());
+    assert!(stand(&others).iter().all(|s| s.1 == 0), "still held");
+    let others_of = |text: &str| -> Vec<String> {
+        let lost = |line: &str| {
+            let mut names = without_log.iter().map(|i| format!("s{i}.db"));
+            names.any(|name| line.starts_with(&name))
+        };
+        text.lines()
+            .filter(|l| !lost(l))
+            .map(str::to_owned)
+            .collect()
+    };
+    let was = std::fs::read_to_string(before()).unwrap();
+    assert_eq!(others_of(&files_now()), others_of(&was));
     println!("all files are as they were");
+    if !without_log.is_empty() {
+        for path in without_log.iter().flat_map(|i| &sets[*i]) {
+            write(path, &content_of(path));
+        }
+        write(&before(), files_now().as_bytes());
+    }
+}
+
+/// A set whose old log is gone: nothing makes it whole. It is told, and what is held of it comes out
+/// whole, beside nothing. (That a purge keeps it is for the tests on made-up disks: here it would take
+/// the other sets' undo.)
+fn stays_in_halves(engine: &mut Engine<Probe>, i: usize, set: &[PathBuf]) {
+    let halves = engine.half_sets();
+    let half = halves
+        .iter()
+        .find(|h| h.held.contains(&set[0]) || h.not_held.contains(&set[0]))
+        .unwrap_or_else(|| panic!("set {i} in two halves isn't told: {halves:?}"));
+    assert_eq!(half.held, set[..1], "set {i}");
+    assert!(!half.waiting, "set {i}");
+    let out = folder("MCL_CUT_WORK").join(format!("out{i}"));
+    let _ = std::fs::remove_dir_all(&out);
+    let copies = engine
+        .take_out(half.batch, half.set, &out)
+        .expect("taken out");
+    assert_eq!(copies.len(), 1);
+    assert_eq!(std::fs::read(&copies[0]).unwrap(), content_of(&set[0]));
+    assert_eq!(std::fs::read(&set[0]).unwrap(), b"a new one");
+    std::fs::remove_file(&set[0]).unwrap();
+    println!("set {i}: its held part taken out");
 }
