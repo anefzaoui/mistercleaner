@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
-use mcl_cleaners::page::{APP_GROUPS, Built, PAGE_ITEMS, WINDOWS_TAB_HEADINGS};
+use mcl_cleaners::page::{APP_GROUPS, PAGE_ITEMS, WINDOWS_TAB_HEADINGS};
+use mcl_cleaners::reach::Reach;
 use mcl_cleaners::{Item, Limits, NotProtected, Options, Progress, Stopped, Target};
 
 use super::account::Account;
@@ -161,11 +162,10 @@ pub struct Finding {
     /// too deep, and paths it couldn't use (an unknown variable). The person's own exclusions
     /// aren't counted: leaving those out is what they asked for.
     pub skipped: u64,
-    /// The row needs Mister Cleaner's own code, which isn't written yet: nothing was looked at.
+    /// Nothing of the row's job is done in this version ([`mcl_cleaners::page::built`]).
     pub not_yet: bool,
-    /// The parts of the row that nothing does yet, so its numbers are without them
-    /// ([`mcl_cleaners::page::Built::Partly`]).
-    pub missing: Vec<&'static str>,
+    /// The databases among its files stay for now, so not all it names goes.
+    pub databases_stay: bool,
     /// Analyze stopped before it was through with this row: there may be more.
     pub cut_short: bool,
 }
@@ -322,14 +322,11 @@ fn run(
                 .defs
                 .iter()
                 .filter_map(|id| by_id.get(id.as_str()).copied());
-            let built = mcl_cleaners::page::built(named, None);
+            let reach = mcl_cleaners::page::built(named, None, crate::abilities::SETS_PROVEN);
             Finding {
                 label: s.label.clone(),
-                not_yet: built == Built::Not,
-                missing: match built {
-                    Built::Partly(missing) => missing,
-                    Built::Not | Built::Whole => Vec::new(),
-                },
+                not_yet: !reach.can_be_ticked(),
+                databases_stay: reach == Reach::DatabasesStay,
                 ..Finding::default()
             }
         })
@@ -562,18 +559,8 @@ mod tests {
             || {},
         );
         let report = wait(|| ready(a.poll())).unwrap();
-        let told: Vec<_> = report
-            .findings
-            .iter()
-            .map(|f| (f.not_yet, f.missing.clone()))
-            .collect();
-        let cookies = vec!["the cookies themselves"];
-        let wanted = [
-            (true, vec![]),
-            (true, vec![]),
-            (false, cookies),
-            (false, vec![]),
-        ];
+        let told: Vec<_> = report.findings.iter().map(|f| f.not_yet).collect();
+        let wanted = [true, true, true, false];
         assert_eq!(told, wanted);
     }
 
