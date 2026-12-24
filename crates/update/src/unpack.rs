@@ -160,7 +160,10 @@ pub(crate) mod tests {
             let zip = zip_of(&dir.path().join(format!("{n}.zip")), &files);
             let into = dir.path().join(format!("in{n}"));
             let got = unpack(&zip, &into);
-            assert!(matches!(got, Err(Error::BadRelease(_))), "{files:?}: {got:?}");
+            assert!(
+                matches!(got, Err(Error::BadRelease(_))),
+                "{files:?}: {got:?}"
+            );
             assert!(!dir.path().join("out.txt").exists(), "{files:?}");
         }
         let not = dir.path().join("not.zip");
@@ -177,7 +180,16 @@ pub(crate) mod tests {
         ] {
             assert_eq!(safe(bad), None, "{bad:?}");
         }
-        for fine in ["a", "a/b.txt", "a\\b", "a/", "common.txt", "com.txt", "null", ".x"] {
+        for fine in [
+            "a",
+            "a/b.txt",
+            "a\\b",
+            "a/",
+            "common.txt",
+            "com.txt",
+            "null",
+            ".x",
+        ] {
             assert!(safe(fine).is_some(), "{fine:?}");
         }
     }

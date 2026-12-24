@@ -29,7 +29,10 @@ mod tests {
         assert_eq!(due(false, None, start), Err(None));
         let hour = Duration::from_secs(3600);
         assert_eq!(due(true, Some(start), start), Err(Some(EVERY)));
-        assert_eq!(due(true, Some(start), start + hour), Err(Some(EVERY - hour)));
+        assert_eq!(
+            due(true, Some(start), start + hour),
+            Err(Some(EVERY - hour))
+        );
         assert_eq!(due(true, Some(start), start + EVERY), Ok(()));
         assert_eq!(due(true, Some(start), start + EVERY * 3), Ok(()));
         assert_eq!(due(false, Some(start), start + EVERY), Err(None));

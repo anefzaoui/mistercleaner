@@ -251,19 +251,13 @@ async fn a_lost_connection_is_gone_on_from() {
     };
     restart(&bytes[..1000]);
     server.route(&path, Reply::ok(bytes.clone()).without_ranges());
-    assert_eq!(
-        std::fs::read(fetch().await.unwrap().path()).unwrap(),
-        bytes
-    );
+    assert_eq!(std::fs::read(fetch().await.unwrap().path()).unwrap(), bytes);
 
     // What was there is damaged, or longer than the file: once more from the start.
     server.route(&path, Reply::ok(bytes.clone()));
     for damaged in [vec![0; 1000], vec![0; bytes.len() + 5]] {
         restart(&damaged);
-        assert_eq!(
-            std::fs::read(fetch().await.unwrap().path()).unwrap(),
-            bytes
-        );
+        assert_eq!(std::fs::read(fetch().await.unwrap().path()).unwrap(), bytes);
     }
 
     // All of it was there, only not renamed yet.
@@ -410,7 +404,9 @@ async fn an_update_comes_through_a_proxy() {
         (SUMS_SIG.to_owned(), key.sign(&sums)),
         (zip_name(), zip.to_vec()),
     ];
-    let assets = files.clone().map(|(n, _)| (n.clone(), format!("{away}/{n}")));
+    let assets = files
+        .clone()
+        .map(|(n, _)| (n.clone(), format!("{away}/{n}")));
     for (name, body) in files {
         proxy.route(&format!("{away}/{name}"), Reply::ok(body));
     }

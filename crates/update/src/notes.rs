@@ -69,7 +69,9 @@ fn plain(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s.trim();
     while let Some(c) = rest.chars().next() {
-        if c == '[' && let Some((text, after)) = link(rest) {
+        if c == '['
+            && let Some((text, after)) = link(rest)
+        {
             out.push_str(&plain(text));
             rest = after;
             continue;
