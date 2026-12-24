@@ -25,6 +25,8 @@ mcl-settings = { path = "crates/settings" }
 mcl-sysinfo = { path = "crates/sysinfo" }
 # Custom Clean's items and Analyze.
 mcl-cleaners = { path = "crates/cleaners" }
+# Options' lists: what a clean leaves alone, takes besides and keeps, and when it would start (#19).
+mcl-lists = { path = "crates/lists" }
 # The change engine: preview, journal and undo of every system change (#18).
 mcl-changes = { path = "crates/changes" }
 # The Debloat section: the Store apps, their groups and totals (#30, #143).
