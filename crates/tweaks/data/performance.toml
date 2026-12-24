@@ -95,3 +95,39 @@ kind = "dword"
 on = 1
 off = "not there"
 policy = true
+
+# Microsoft documents the delay, not the two values. The second address holds the published
+# measurement: a trace with 2 min 30 s before and 30 s after, and people who gained 3 to 6 s.
+[[tweak]]
+id = "performance-startup-delay-off"
+name = "Start startup programs without a delay"
+does = "Programs that start with Windows start at once, not after Windows has settled down."
+loses = "The desktop can feel slower in its first moments, as everything starts together."
+page = "performance"
+group = "Power and start-up"
+words = ["StartupDelayInMSec", "boot", "autostart"]
+level = "careful"
+after = "sign-out"
+admin = false
+settings = "ms-settings:startupapps"
+windows = [
+    { from = 9600, proof = "to check: Microsoft documents the delay but neither value; measure a start with and without" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys", licence = "facts" },
+    { url = "https://www.windowslatest.com/2026/11/13/your-pc-isnt-slow-to-start-windows-11-is-quietly-holding-your-apps-back-on-purpose-and-one-tweak-cut-a-users-wait-from-2-5-minutes-to-30-seconds/", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize'
+name = "StartupDelayInMSec"
+kind = "dword"
+on = 0
+off = "not there"
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize'
+name = "WaitForIdleState"
+kind = "dword"
+on = 0
+off = "not there"
