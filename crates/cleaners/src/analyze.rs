@@ -742,11 +742,23 @@ impl Disk {
         real_path(path)
     }
 
-    /// Whether nothing is at `path`, as the file system says it: no access, or any other error, is no
-    /// answer.
+    /// Whether surely nothing is at `path`, a full one: every folder on the way that is there is a
+    /// plain one, and the first name that isn't there is missing as the file system says it. Behind a
+    /// link everything looks missing while the link's drive is away, so a link on the way is no
+    /// answer; nor is a file on the way, no access, or any other error.
     pub(crate) fn is_missing(&mut self, path: &Path) -> bool {
-        self.questions += 1;
-        fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound)
+        let mut way: Vec<&Path> = path.ancestors().collect();
+        // The drive itself, last here, isn't asked for.
+        way.pop();
+        for at in way.into_iter().rev() {
+            self.questions += 1;
+            match fs::symlink_metadata(at) {
+                Ok(m) if matches!(kind_of(&m), Kind::Folder) => {}
+                Ok(_) => return false,
+                Err(e) => return e.kind() == ErrorKind::NotFound,
+            }
+        }
+        false
     }
 
     /// Whether `path` is a file whose content is on this computer, not only in the cloud.

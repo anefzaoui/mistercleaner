@@ -5,6 +5,7 @@
 //! place on Windows' own drive, which was a fixed one when it was made, outside the Windows folder,
 //! and nothing is there. Every other one is left alone:
 //! - to a share, or another drive: that may only be unplugged, locked or switched off;
+//! - with a link among the folders on the way: what is behind it may only be away;
 //! - into the Windows folder: a 32-bit copy of ours doesn't see all of it;
 //! - to what isn't a file (a Store app, a printer, a page of the Control Panel);
 //! - of a program that Windows installs at its first start, or whose path has a variable;
@@ -130,6 +131,17 @@ pub(crate) fn leads_nowhere(path: &Path, env: &Env, disk: &mut Disk) -> bool {
     is_missing(&target, drive, windows, disk)
 }
 
+/// Whether a name, with or without an ending, is one Windows keeps for a device.
+fn is_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default();
+    let stem = stem.trim_end().to_uppercase();
+    let port = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"));
+    ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str())
+        || port.is_some_and(|n| n.chars().count() == 1)
+}
+
 /// Whether nothing is at `target`, a place on Windows' drive and outside its folder. Any doubt is a no.
 pub(crate) fn is_missing(target: &str, drive: &str, windows: &str, disk: &mut Disk) -> bool {
     let named = target.replace('/', "\\");
@@ -143,6 +155,9 @@ pub(crate) fn is_missing(target: &str, drive: &str, windows: &str, disk: &mut Di
                 && !n.contains([':', '*', '?', '"', '<', '>', '|'])
                 && !n.contains(char::is_control)
                 && !n.ends_with(['.', ' '])
+                // A short name can be the Windows folder's; a device's name can open the device.
+                && !n.contains('~')
+                && !is_device(n)
         });
     if !plain || on(&named) != on(drive) {
         return false;
@@ -259,7 +274,6 @@ pub(crate) mod tests {
         let mut missing = |target: &str| is_missing(target, &root, &windows, &mut disk);
         assert!(missing(&format!(r"{root}\gone.exe")));
         assert!(missing(&format!(r"{root}\gone\deep\x.exe")));
-        assert!(missing(&format!(r"{root}\there.exe\below")));
         let other = if root.starts_with(['q', 'Q']) {
             "R"
         } else {
@@ -267,6 +281,9 @@ pub(crate) mod tests {
         };
         for left in [
             format!(r"{root}\there.exe"),
+            format!(r"{root}\there.exe\below"),
+            format!(r"{root}\GONE~1\x.exe"),
+            format!(r"{root}\gone\Nul.txt"),
             root.clone(),
             format!(r"{windows}\System32\gone.exe"),
             windows.clone(),
