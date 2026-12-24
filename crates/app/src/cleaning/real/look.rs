@@ -124,6 +124,7 @@ pub(super) struct Row {
     loses: Option<String>,
     pub program: Option<Program>,
     /// The name of a program of it that nobody can see running or not: a row can have another one beside it.
+    /// Known limit: of two such programs in one row only the first is named; no row of the page has two.
     unseen: Option<String>,
     /// It ran at the look: nothing of the row is in the preview.
     pub open: Option<OpenProgram>,
