@@ -677,7 +677,7 @@ The app's own files:
 | `crashui.rs` | the crash report window: the report to offer, the pre-filled issue's address, the window itself |
 | `app.rs` | the main window: header, sidebar, the selected section, bottom bar; picks the theme each frame (the user's choice or Windows' app mode) |
 | `nav.rs` | the sections and their sub-pages, with their ids and labels |
-| `abilities.rs` | six acts that change a PC (cleaning, fixing the registry, switching startup entries, uninstalling, removing Store apps, deleting for good), a constant for each: whether the app does it for people, all `false` today; the pages check them at build time |
+| `abilities.rs` | six acts that change a PC (cleaning, fixing the registry, switching startup entries, uninstalling, removing Store apps, deleting for good), a constant for each: whether the app does it for people, all `false` today; the pages check them at build time. One more, `SETS_PROVEN`, says whether files that belong together may go |
 | `metrics.rs` | every measured size and position of the window's frame |
 | `prefs.rs` | the settings kept between runs: opens mcl-settings' store, only in the copy that holds the single instance's lock; hands over what the person changed at each frame (never what the command line asked for); says what is wrong with the file or a save in the notice bar; saves at the end, before the lock goes, and when Windows ends the session (a second at most at its question, three at the end itself). A start doesn't reopen a section whose pages ask devices (`Section::asks_devices` in `nav.rs`: System Info), nor any after a crash or a freeze |
 | `notice.rs` | the bar above the page for what the person has to know about Mister Cleaner's own data ([docs/spec/notice-bar.md](spec/notice-bar.md)); debug and `dev` builds read `MCL_SETTINGS_BAR` for screenshots |
@@ -846,7 +846,7 @@ page must not promise free space for what is only held: it comes with the purge.
 that all ticked items list, and what has to stay (excluded, too recent, Mister Cleaner's own), and
 gives back sets, single files, and files that stay with the reason. A file's first bytes decide, not
 its name alone: `SQLite format 3` and a zero byte, `regf`, or `0x89abcdef` at byte 4 (ESE). It
-opens a file only when it has a side file's name beside it, lies beside ESE logs, or has a size a database can have (whole 512 bytes), and never one that is only in the cloud.
+opens every file that is long enough to start like a database, and never one that is only in the cloud.
 A file that has a side file's name beside it and doesn't start like a database may still be one
 (encrypted, or empty): if all of them are listed they go together, else all stay. Where the main
 file can't be read or is only in the cloud, all stay, and so does a file by itself that can't be
@@ -876,8 +876,8 @@ Where a lock file can't tell, the set stays:
   they stay when there is no lock file at all.
 - Firefox's `Profile Groups` lies beside `Profiles` and belongs to all of them: it names every
   profile's `parent.lock`, and stays when there is none. `profiles.ini` can name profiles elsewhere:
-  theirs count too. It stays when one of those has no `parent.lock` or is a network path
-  (`\\server\...`), or when `profiles.ini` can't be read or understood.
+  theirs count too. It stays when one of those has no `parent.lock`, is a network path
+  (`\\server\...`) or has a `..`, or when `profiles.ini` can't be read or understood.
 
 **The other files of a browser** need no other file, but they need the browser closed. In a cache
 one file tells where the others are (Chromium's `index` and `data_*` for its `f_*`, the `index` of
@@ -900,6 +900,73 @@ the set. For SQLite these are `-wal`, `-shm`, `-journal`, `-mj*` and a folder `1
 `1.sqlite`, for a hive its logs, for LevelDB another of its files, for IndexedDB, `Service Worker` and a
 website's folder in Firefox any file in them, the `.blob` folder's too. A `.log` beside a database that
 is no hive is another program's and keeps nothing.
+
+**What has become a database** (planned, with the engine's side of Run Cleaner). A single file, or a
+browser's file that is no database, may have changed since it was sorted. So right before its move its first bytes are read once more, from the file that is about
+to move (`starts_like_a_database`). If they are a database's, or can't be read, the file stays.
+
+**The plan** (the app's `cleaning/plan.rs`) turns what Analyze listed for the ticked items into the
+engine's changes, and changes nothing itself. In this order: files, item by item and a set's next to
+each other; folders, the deepest first; registry values; keys. A change's number is its place. A set is
+handed over with its first and last number, its lock files, and where and how to look for what came
+later. The rest is decided there:
+
+- An item's own exclusions count for its own files; the person's count for all. A file nobody listed
+  that belongs to a listed database is asked about the exclusions and the age limit of the items that
+  take something in its folder, and whether it is Mister Cleaner's own.
+- What an item of an open program lists stays, also when another ticked item lists it.
+- An item nobody has read, or whose exclusions can't be placed, takes nothing, and the plan says so.
+- A folder or key that holds something known to stay stays. A value or key inside a key that goes
+  isn't told again: the engine would refuse the second change to the same place.
+- A list that Analyze didn't finish gives a plan that says so (`cut_short`); a cancelled one gives none.
+- A plan has at most 50,000 files and folders, fewer when the engine has less room. A database that
+  doesn't fit waits whole, and the plan counts what waits for the page.
+- **Databases stay for now** (`SETS_PROVEN` in the app's `abilities.rs`, the one switch), and with
+  them every file named like a part of one: `-wal`, `-journal`, `-shm`, a LevelDB log or table, a hive's
+  logs, also where an item lists it by itself or its database isn't there. Each says that reason and no
+  other: closing its browser changes nothing yet. So every file that is long enough is opened to read
+  how it starts, whatever its size. Undo, a crash or a file in
+  use could still part a database from its newest changes. The switch is turned on in the change that
+  makes the engine keep a set whole in all four cases: moved whole or not, in use, a crash, undo.
+- Before anything is looked at, `mcl_cleaners::reach` tells from an item's definitions how much of
+  its job a clean does meanwhile: nothing (all it names is in databases, or an edit inside a file), only
+  files beside its main job, all but some databases, or all. The first two can't be ticked and say why.
+  The main job of each item of the page that names a database is marked there; a test fails without a mark.
+- An item's age limit goes with each of its changes, as a moment (`Step::older_than`): a file made,
+  written, or changed in any way after it stays. The file system's own time counts too, as a file that
+  is moved keeps its other dates. In the temporary folder so does that of the topmost folder below the
+  item's own: what is in a folder that was moved there today is as old as before, and stays.
+  It is asked when the plan is made, once more after the plan has noted how a database's files are,
+  and has to be asked by the engine of what its preview saw and of the file it holds open for the move.
+- What is gone since Analyze, or is behind a link now, says so (`Why::Gone`).
+- The page's numbers of what goes come from the engine's preview, not from the plan: it can still refuse
+  a file.
+- Two names in a folder that differ only in large and small letters: nothing in that folder goes.
+- Where a folder or a link has taken a file's place before the plan is made, nothing goes. The engine
+  still has to refuse a folder where the plan has a file.
+- What Windows moves, replaces or deletes at its next start (`PendingFileRenameOperations` and its
+  second list, only read) stays: in the temporary folder with everything in the same folder there. When
+  the lists can't be read or understood, all of the temporary folder stays.
+- The plan has the person's own places only: files by the nearest folder that a variable names, the
+  registry by its hive. Windows' own, those that all accounts share and those that can't be told are
+  listed with the reason, are in no count of what goes and take no room.
+- Two items can list the same file. It counts for the first, and the plan names every ticked item that
+  would take it (`CleanPlan::takers`), so that what is lost is told for each.
+- A database in a folder that is kept in the cloud stays whole, and so does an empty folder there. Of
+  each file by itself the engine asks it; before it runs a plan, a file of a set that it refuses has
+  to keep the whole set.
+- Mister Cleaner's own places, those of other copies it met too, go to the engine, which refuses them
+  again right before each change (`CleanPlan::protected`).
+
+**The last look at a set** (the app's `cleaning/hold.rs`), right before its first file moves. Its lock
+files are opened so that no other program can open them, and held until the last file has moved; one
+that isn't there isn't made. Then all its files are opened the same way, held together, and compared
+with what the plan saw. Then the lock files that weren't there are looked for once more, and its folders
+for files that came since. A program that has one file open keeps all of them, also one that shares it
+and has only locked some of its bytes; so does a browser that was started meanwhile, a file that came
+later, and anything that can't be read. The files are let go at the end, as the engine opens each alone
+again; until the engine moves them by the handles they were held by, another program can open one in
+between, and the engine then finds it in use.
 
 **A SQLite database** starts with `SQLite format 3` and a zero byte. It may have side files beside
 it, which have its name and
@@ -969,7 +1036,7 @@ program's own `foo.dat`. Beside it are files that have its name and more after i
 and `.LOG2`, and `{<id>}.TM.blf` and `{<id>}.TMContainer<number>.regtrans-ms`. The `.LOG*` files
 hold changes that aren't in the hive yet, as a `-wal` does; the others hold its open transactions.
 Where such files are beside a file that can't be read, it counts as a hive, and the set stays. A hive
-with none of them is a set of one, known when its size is a whole number of 512 bytes, as a hive's is.
+with none of them is a set of one, whatever its size.
 
 1. The hive is listed: it and every file of its own beside it, listed or not, are the set. The hive
    goes first, then the others: left without a hive, they hold changes to nothing. Going back is

@@ -664,23 +664,12 @@ fn file_ids_name_one_file_whatever_its_spelling() {
 
 #[test]
 fn a_short_name_gives_the_same_id() {
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
     let s = scratch();
     let sys = Win32System::new();
     let f = s.path().join("a rather long file name.text");
     std::fs::write(&f, b"x").unwrap();
-    let wide: Vec<u16> = f.as_os_str().encode_wide().chain(Some(0)).collect();
-    let mut buf = [0u16; 1024];
-    // SAFETY: a NUL-terminated path; `buf` holds its length in characters.
-    let n = unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(
-            wide.as_ptr(),
-            buf.as_mut_ptr(),
-            buf.len() as u32,
-        )
-    } as usize;
-    let short = PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]));
-    if n == 0 || short == f {
+    let short = super::super::tests::short_path(&f);
+    if short == f {
         eprintln!("this volume makes no short names: nothing to compare");
         return;
     }
@@ -1952,10 +1941,19 @@ fn nothing_starts_a_clean_yet() {
         }
     }
     assert!(found.len() > 20, "{} files", found.len());
+    // The plan of a clean names its changes and starts nothing: that one text, in that one file.
+    let plan = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cleaning/plan.rs");
+    let plan = plan.canonicalize().expect("the plan's source");
+    let mut plans = 0;
     for file in found {
-        let source = std::fs::read_to_string(&file).expect("source");
+        let mut source = std::fs::read_to_string(&file).expect("source");
+        if file.canonicalize().expect("source") == plan {
+            source = source.replace("Change::Clean", "");
+            plans += 1;
+        }
         assert_eq!(starts(&source), None, "{}", file.display());
     }
+    assert_eq!(plans, 1);
 }
 
 /// Before Windows 10 1809 a read-only mark has to come off before the deletion: it is there again

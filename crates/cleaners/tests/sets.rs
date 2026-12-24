@@ -129,7 +129,7 @@ impl Place {
             .map(|g| match g {
                 Group::Set(s) => format!("set {}", names(&s.files)),
                 Group::Single(p) => format!("one {}", self.name(p)),
-                Group::Stays { files, why } => format!("stay {}: {why:?}", names(files)),
+                Group::Stays { files, why, .. } => format!("stay {}: {why:?}", names(files)),
             })
             .collect();
         out.sort();
@@ -509,6 +509,12 @@ fn an_ese_database_stays_with_its_logs() {
     }
     check(&[
         (&["x.edb=ese"], &["x.edb"], &["stay x.edb: Ese"]),
+        // Without its checkpoint: the numbered log says whose the other one is.
+        (
+            &["V01.log", "V0100012.log", "app.log"],
+            &["V01.log", "V0100012.log", "app.log"],
+            &["one app.log", "stay V01.log: Ese", "stay V0100012.log: Ese"],
+        ),
         // Pieces chkdsk found, and a log beside them.
         (
             &["FILE0000.CHK", "app.log"],
@@ -824,14 +830,14 @@ fn firefoxs_profile_groups_ask_the_profiles_that_lie_elsewhere() {
     }
     // Elsewhere, by its whole path or from the folder of `profiles.ini`.
     let far = r"far\parent.lock";
-    for path in [
-        "IsRelative=0\nPath=HERE\\far",
-        "Path=HERE\\far\nIsRelative=0",
-        "IsRelative=1\nPath=../far",
+    let near = r"Firefox\far\parent.lock";
+    for (path, far) in [
+        ("IsRelative=0\nPath=HERE\\far", far),
+        ("Path=HERE\\far\nIsRelative=0", far),
+        ("IsRelative=1\nPath=./far", near),
     ] {
         let ini = format!("{inside}[Profile1]\nName=y\n{path}\n");
         let mut p = place(&ini, &[far]);
-        // Without a `..`, which Windows doesn't resolve in every way of opening a file.
         assert_eq!(p.only_set(&[db]).locks, [p.at(lock), p.at(far)], "{path}");
         p.held.insert(p.at(far));
         assert_eq!(p.told(&[db]), [format!("stay {db}: BrowserOpen")], "{path}");
@@ -845,7 +851,9 @@ fn firefoxs_profile_groups_ask_the_profiles_that_lie_elsewhere() {
         "[Profile1]\nIsRelative=0\nPath=\\\\server\\share\\far\n",
         "[Profile1]\nIsRelative=1\nPath=HERE\\far\n",
         "[Profile1]\nIsRelative=1\n",
-        &format!("[Profile1]\nIsRelative=1\nPath={}far\n", "../".repeat(99)),
+        // Firefox writes no `..`, though its lock file would be found here.
+        "[Profile1]\nIsRelative=1\nPath=../far\n",
+        "[Profile1]\nIsRelative=0\nPath=HERE\\x\\..\\far\n",
         "\0",
     ] {
         let p = place(&format!("{inside}{more}"), &[far]);
@@ -1133,17 +1141,70 @@ fn the_first_bytes_tell_a_database() {
     }
 }
 
+/// Whatever its size: only a file too short to start like a database isn't opened.
 #[test]
-fn few_files_are_opened_to_read_how_they_start() {
-    // A cache holds thousands of files; only one whose size fits a database is opened.
-    let p = Place::new(&["f_000001", "f_000002", "x.log", "a.db=sqlite"]);
-    p.groups(&["f_000001", "f_000002", "x.log", "a.db"]);
-    assert_eq!(*p.asked.lock().unwrap(), [p.at("a.db")]);
-    // In a browser's profile too, where most of the files are.
-    let cache = [r"p\cache2\entries\A1", r"p\cache2\entries\B2"];
-    let p = Place::new(&[&cache[..], &[r"p\parent.lock", r"p\a.db=sqlite"]].concat());
-    p.groups(&[&cache[..], &[r"p\a.db"]].concat());
-    assert_eq!(*p.asked.lock().unwrap(), [p.at(r"p\a.db")]);
+fn every_file_that_can_be_a_database_is_opened() {
+    let p = Place::new(&["empty=empty", "short", "f_000001", "cut", "ese", "hive"]);
+    fs::write(p.at("short"), b"reg").unwrap();
+    fs::write(p.at("cut"), [SQLITE, &[0; 7]].concat()).unwrap();
+    fs::write(p.at("ese"), &ESE[..9]).unwrap();
+    fs::write(p.at("hive"), b"regf").unwrap();
+    assert_eq!(
+        p.told(&["empty", "short", "f_000001", "cut", "ese", "hive"]),
+        [
+            "one empty",
+            "one f_000001",
+            "one short",
+            "set cut",
+            "set hive",
+            "stay ese: Ese",
+        ]
+    );
+    let asked = p.asked.lock().unwrap().clone();
+    assert!(!asked.contains(&p.at("empty")) && !asked.contains(&p.at("short")));
+    // Named like the log of the file beside it, and a database by itself.
+    let p = Place::new(&["app", "app.log=sqlite"]);
+    assert_eq!(p.told(&["app", "app.log"]), ["one app", "set app.log"]);
+}
+
+/// Whether a file that stays is one of a database is told apart from why it stays.
+#[test]
+fn what_stays_says_whether_it_is_a_database() {
+    let database = |p: &Place, listed: &[&str]| -> Vec<bool> {
+        let groups = p.groups(listed);
+        let stays = groups.iter().map(|g| match g {
+            Group::Stays { database, .. } => *database,
+            other => panic!("{other:?}"),
+        });
+        stays.collect()
+    };
+    let part = Place::new(&["a.db=sqlite", "a.db-wal"]);
+    assert_eq!(database(&part, &["a.db-wal"]), [true]);
+    let ese = Place::new(&["x.edb=ese"]);
+    assert_eq!(database(&ese, &["x.edb"]), [true]);
+    // Of an open browser a database, and a file of its cache.
+    let mut open = Place::new(&[r"p\parent.lock", r"p\c.sqlite=sqlite", r"p\cache"]);
+    open.held.insert(open.at(r"p\parent.lock"));
+    assert_eq!(database(&open, &[r"p\c.sqlite"]), [true]);
+    assert_eq!(database(&open, &[r"p\cache"]), [false]);
+    // What can't be read is known by the journal beside it, or not at all.
+    for (side, known) in [("a-wal", true), ("a.log1", false)] {
+        let mut p = Place::new(&["a", side]);
+        p.denied.insert(p.at("a"));
+        assert_eq!(database(&p, &["a"]), [known], "{side}");
+    }
+}
+
+/// Two names that differ only in how a letter is written are two files for Windows, and one here:
+/// nothing in their folder goes. The Kelvin sign's small letter is `k`.
+#[test]
+fn two_files_with_one_name_keep_their_folder() {
+    let p = Place::new(&["k.txt", "\u{212A}.txt", "other.txt", r"next\1.txt"]);
+    assert_eq!(fs::read_dir(p.dir.path()).unwrap().count(), 4, "two files");
+    assert_eq!(
+        p.told(&["k.txt", "other.txt", r"next\1.txt"]),
+        [r"one next\1.txt", "stay k.txt other.txt: Unreadable"]
+    );
 }
 
 /// All offered items ticked at once on made-up profiles: whatever they list, no database comes out
@@ -1271,7 +1332,7 @@ fn no_offered_item_takes_a_part_of_a_browsers_database() {
                     wrong.push(name);
                 }
             }
-            Group::Stays { files, why } => {
+            Group::Stays { files, why, .. } => {
                 if !matches!(why, Why::LockFile) {
                     wrong.push(format!("{why:?}: {files:?}"));
                 }
