@@ -3071,3 +3071,30 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "chrome-ai"
+name = "Turn off AI features in Chrome"
+does = "Google Chrome's AI features are off, unless another policy turns one of them on."
+loses = "You can't use Chrome's AI help for writing, themes, tabs and history."
+page = "ai"
+group = "AI inside apps"
+words = ["Google", "Gemini", "browser"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 10240, proof = "to check: Google's page names it, no page of Microsoft's; whether Chrome follows it on a home PC" },
+]
+source = [
+    { url = "https://chromeenterprise.google/policies/gen-ai-default-settings/", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Google\Chrome'
+name = "GenAiDefaultSettings"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
