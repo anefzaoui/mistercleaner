@@ -2027,8 +2027,9 @@ impl<S: System> Engine<S> {
                     }
                 }
             }
-            // One of a set that can't be made keeps the others, while nothing of the set is.
-            let copies = self.leave_sets(
+            // One of a set that can't be made keeps the others, while nothing of the set is. Keys' copies
+            // that nothing needs any more go before that is written down: no line would tell of them.
+            let unneeded = self.leave_sets(
                 preview,
                 begun,
                 halted.as_ref().map(|(at, _, why)| (*at, why.as_str())),
@@ -2036,6 +2037,9 @@ impl<S: System> Engine<S> {
                 &mut steps,
                 &mut report,
             );
+            for copy in unneeded {
+                let _ = fs::remove_file(copy);
+            }
             // 2. Their intents reach the disk before any of them is made.
             if let Err(e) = self.append_intents(before, false) {
                 let EngineError::Full = e else {
@@ -2043,9 +2047,6 @@ impl<S: System> Engine<S> {
                     return Err(unwritten(e, report));
                 };
                 // None of the chunk is begun: the batch ends here, and what it made stays to undo.
-                for copy in &copies {
-                    let _ = fs::remove_file(copy);
-                }
                 for (seq, step, _) in &steps {
                     if let (Change::DeleteKey { .. }, Some(copy)) =
                         (&step.change, self.held((batch, *seq), step))
@@ -2056,9 +2057,6 @@ impl<S: System> Engine<S> {
                 let at = steps.first().map_or(first, |(seq, ..)| *seq);
                 halted = Some((at, Halt::Full, e.to_string()));
                 break;
-            }
-            for copy in copies {
-                let _ = fs::remove_file(copy);
             }
             // 3. Made in order; their outcomes reach the disk together.
             let mut after = Vec::new();
