@@ -824,14 +824,14 @@ fn firefoxs_profile_groups_ask_the_profiles_that_lie_elsewhere() {
     }
     // Elsewhere, by its whole path or from the folder of `profiles.ini`.
     let far = r"far\parent.lock";
-    for path in [
-        "IsRelative=0\nPath=HERE\\far",
-        "Path=HERE\\far\nIsRelative=0",
-        "IsRelative=1\nPath=../far",
+    let near = r"Firefox\far\parent.lock";
+    for (path, far) in [
+        ("IsRelative=0\nPath=HERE\\far", far),
+        ("Path=HERE\\far\nIsRelative=0", far),
+        ("IsRelative=1\nPath=./far", near),
     ] {
         let ini = format!("{inside}[Profile1]\nName=y\n{path}\n");
         let mut p = place(&ini, &[far]);
-        // Without a `..`, which Windows doesn't resolve in every way of opening a file.
         assert_eq!(p.only_set(&[db]).locks, [p.at(lock), p.at(far)], "{path}");
         p.held.insert(p.at(far));
         assert_eq!(p.told(&[db]), [format!("stay {db}: BrowserOpen")], "{path}");
@@ -845,7 +845,9 @@ fn firefoxs_profile_groups_ask_the_profiles_that_lie_elsewhere() {
         "[Profile1]\nIsRelative=0\nPath=\\\\server\\share\\far\n",
         "[Profile1]\nIsRelative=1\nPath=HERE\\far\n",
         "[Profile1]\nIsRelative=1\n",
-        &format!("[Profile1]\nIsRelative=1\nPath={}far\n", "../".repeat(99)),
+        // Firefox writes no `..`, though its lock file would be found here.
+        "[Profile1]\nIsRelative=1\nPath=../far\n",
+        "[Profile1]\nIsRelative=0\nPath=HERE\\x\\..\\far\n",
         "\0",
     ] {
         let p = place(&format!("{inside}{more}"), &[far]);

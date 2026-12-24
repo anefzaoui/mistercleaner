@@ -166,6 +166,7 @@ pub enum Why {
     LockFile,
     Ese,
     FilesBeside,
+    NoFile,
 }
 
 impl fmt::Display for Why {
@@ -185,6 +186,7 @@ impl fmt::Display for Why {
             Why::LockFile => "a browser shows with this file that it is open",
             Why::Ese => "a database of Windows, which Mister Cleaner doesn't clean yet",
             Why::FilesBeside => "a folder beside this database holds a part of it",
+            Why::NoFile => "a folder or a link has taken its place",
         })
     }
 }
@@ -604,8 +606,9 @@ impl Sorter<'_> {
         let Some(entry) = folder.get(name) else {
             return self.single(listed);
         };
+        // Listed as a file, and since then a folder or a link is in its place.
         let What::File { len, .. } = entry.what else {
-            return self.single(listed);
+            return self.stay(listed, Why::NoFile);
         };
         if len > 0 && is_super_journal(name) {
             return self.stay(listed, Why::Unfinished);
@@ -816,12 +819,23 @@ pub fn starts_like_a_database(head: &[u8]) -> bool {
     head.starts_with(SQLITE) || head.starts_with(REGF) || is_ese_head(head)
 }
 
+/// Whether a file is named like a part of a database that means nothing, or harm, without the rest: the
+/// side files of SQLite, the tables and logs of LevelDB, the logs of a registry hive. A hive's plain
+/// `.log` can't be told from any other log.
+pub fn may_be_a_part(path: &Path) -> bool {
+    let name = folded_name(path);
+    matches!(side_of(&name), Some((_, side)) if side == Side::Sqlite || !name.ends_with(".log"))
+        || name.starts_with("manifest-")
+        || [".ldb", ".sst"].iter().any(|end| name.ends_with(end))
+        || is_numbered_log(&name)
+}
+
 /// The most bytes that a `profiles.ini` is read for; Firefox's has a few hundred.
 const INI: usize = 256 * 1024;
 
 /// The profiles' folders that Firefox's `profiles.ini` in `root` names. `None`: a part of it can't
-/// be understood, or names a network path (`\\server\...`). A `..` is resolved: a lock file whose path
-/// still had one could look missing, and so free.
+/// be understood, names a network path (`\\server\...`) or has a `..`: Firefox writes none, and a lock file
+/// looked for in the wrong place could look missing, and so free.
 /// How Firefox reads it: toolkit/profile/nsToolkitProfileService.cpp.
 fn profile_folders(root: &Path, ini: &[u8]) -> Option<Vec<PathBuf>> {
     let text = std::str::from_utf8(ini).ok()?;
@@ -868,17 +882,13 @@ fn profile_folders(root: &Path, ini: &[u8]) -> Option<Vec<PathBuf>> {
     Some(folders)
 }
 
-/// The same place without `.` and `..`, by its parts. `None`: it leads out of its drive.
+/// The same place without `.`. `None`: a part of it is `..`.
 fn without_dots(path: &Path) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for part in path.components() {
         match part {
             Component::CurDir => {}
-            Component::ParentDir => {
-                if !out.pop() {
-                    return None;
-                }
-            }
+            Component::ParentDir => return None,
             part => out.push(part),
         }
     }
