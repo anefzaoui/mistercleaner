@@ -19,7 +19,7 @@
 	Theme	Thème
 	Theme: {name}	Thème : {name}
 	Version {version} is available	La version {version} est disponible
-@plural	{n} byte|{n} bytes	{n} octet|{n} octets|{n} octets
+@plural	{n} byte|{n} bytes	{n} octet|{n} octets
 options	About	À propos
 options	Advanced	Avancé
 options	Cookies	Cookies

@@ -18,7 +18,7 @@ translation.
 ```text
 	Check for updates	Rechercher des mises à jour
 options	Settings	Paramètres
-@plural	{n} byte|{n} bytes	{n} octet|{n} octets|{n} octets
+@plural	{n} byte|{n} bytes	{n} octet|{n} octets
 @id	language.name	Français
 ```
 
@@ -26,7 +26,7 @@ options	Settings	Paramètres
   the sentence needs it.
 - The context tells two uses of one English word apart: `options` is the name of a page of Options.
 - An `@plural` row has the two English forms, then every form your language has, in the order
-  zero, one, two, few, many, other, leaving out the ones it doesn't have. French has three, Arabic six.
+  zero, one, two, few, many, other, leaving out the ones it doesn't have. French has two (one, other), Arabic six.
 - `@id language.name` is the language's name in itself, as its button in Options shows it.
 - `\n`, `\t` and `\\` stand for a new line, a tab and a backslash.
 - A line that starts with `#` isn't shown. `#? ` marks a text that waits for its translation; it
