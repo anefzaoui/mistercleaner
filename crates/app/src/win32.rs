@@ -31,6 +31,8 @@ pub mod network;
 pub mod programs;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
+/// Starting a program's own uninstaller (#21), in a file of its own too.
+pub mod uninstaller;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
