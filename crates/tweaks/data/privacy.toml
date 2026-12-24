@@ -2953,7 +2953,7 @@ policy = true
 [[tweak]]
 id = "edge-text-prediction"
 name = "No text predictions in Edge"
-does = "Edge no longer sends what you type on websites to a service that guesses the next words."
+does = "Edge no longer sends what you type on websites to a service that guesses the next words. This doesn't work while Edge is signed in with a personal Microsoft account."
 loses = "You no longer see suggestions while you type on websites."
 page = "ai"
 group = "AI inside apps"
