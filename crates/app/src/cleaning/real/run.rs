@@ -60,7 +60,7 @@ impl<W: Way> Ask for Last<'_, W> {
         };
         // Whole or not at all: one that stays by now keeps the others.
         if set.len() != (files.last - files.first + 1) as usize {
-            return Err((Left::Changed, "a file it belongs to stays".into()));
+            return Err((Left::ItsSet, "a file it belongs to stays".into()));
         }
         match files.hold() {
             Ok(held) => Ok(Box::new(held)),
