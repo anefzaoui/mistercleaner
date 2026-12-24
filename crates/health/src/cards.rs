@@ -161,6 +161,14 @@ pub fn files(topic: Topic, found: &Looked<Files>, size: SizeText) -> Card {
         "{} ticked by default on Custom Clean",
         count(f.items as u64, "item", "items")
     );
+    // The number is the files'; registry entries have no size and are told beside it.
+    let beside = match f.registry {
+        n if n > 0 && f.files > 0 => format!(
+            " Also found: {} safe to clean.",
+            count(n, "registry entry", "registry entries")
+        ),
+        _ => String::new(),
+    };
     let looked = match topic {
         _ if f.items == 0 && f.unticked > 0 => {
             "Every item that is safe to look at is unticked on Custom Clean.".into()
@@ -168,12 +176,12 @@ pub fn files(topic: Topic, found: &Looked<Files>, size: SizeText) -> Card {
         Topic::Privacy if f.items == 0 => "No browser with safe items was found.".into(),
         Topic::Privacy => format!(
             "Copies of pages and pictures that browsers keep: {items}. Cookies, history and \
-             passwords weren't looked at."
+             passwords weren't looked at.{beside}"
         ),
         _ if f.items == 0 => "No safe items to look at were found.".into(),
         _ => format!(
             "Temporary files, caches and logs of Windows and your programs: {items}. What loses \
-             something wasn't looked at."
+             something wasn't looked at.{beside}"
         ),
     };
     Card {
@@ -201,7 +209,8 @@ pub fn speed(found: &Looked<Startup>) -> Card {
             count(s.unknown as u64, "more is", "more are")
         ));
     }
-    let blind = s.on + s.off + s.unknown == 0 && !s.unread.is_empty();
+    // None that is surely on is "0" only when nothing was left out.
+    let blind = s.on == 0 && (s.unknown > 0 || !s.unread.is_empty());
     let whose = match &s.account {
         Some(account) => format!(", for the account {account}"),
         None => String::new(),
@@ -219,8 +228,8 @@ pub fn speed(found: &Looked<Startup>) -> Card {
             _ => "programs start with Windows".into(),
         },
         looked: format!(
-            "The registry's Run keys and the Startup folders{whose}.{off} Each program can make a start \
-             longer; which ones you need, you know best."
+            "The registry's Run keys and the Startup folders{whose}.{off} Scheduled tasks and services weren't looked at. Each \
+             program can make a start longer; which ones you need, you know best."
         ),
         note: sentences(note),
     }
