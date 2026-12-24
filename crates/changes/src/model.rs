@@ -590,6 +590,9 @@ pub enum Undo {
     /// The engine puts it back with all it was set to; what Windows wrote down of its past isn't
     /// (a scheduled task's last run and its result).
     WithoutHistory,
+    /// The engine stops the service it started; those that Windows started with it, because it needs
+    /// them, go on.
+    OnlyItself,
     /// Nothing known brings it back.
     Never,
     /// Only the batch's restore point can bring it back.
@@ -613,7 +616,12 @@ impl Undo {
     pub fn is_automatic(&self) -> bool {
         matches!(
             self,
-            Undo::Exact | Undo::UntilPurged | Undo::WithoutData | Undo::WithoutHistory | Undo::Try
+            Undo::Exact
+                | Undo::UntilPurged
+                | Undo::WithoutData
+                | Undo::WithoutHistory
+                | Undo::OnlyItself
+                | Undo::Try
         )
     }
 }
@@ -626,6 +634,9 @@ impl fmt::Display for Undo {
             Undo::WithoutData => f.write_str("can be put back here, without its own data"),
             Undo::WithoutHistory => {
                 f.write_str("can be put back as it was, but for the record of its past runs")
+            }
+            Undo::OnlyItself => {
+                f.write_str("can be stopped again; services started along with it go on running")
             }
             Undo::Try => f.write_str(TRY),
             Undo::Never => f.write_str("can't be put back from here, nor can its own data"),
@@ -726,6 +737,7 @@ impl Change {
                 ),
             },
             Change::DeleteTask { .. } => Undo::WithoutHistory,
+            Change::ServiceRun { run: true, .. } => Undo::OnlyItself,
             _ => Undo::Exact,
         }
     }

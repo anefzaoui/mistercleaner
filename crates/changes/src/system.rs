@@ -600,12 +600,14 @@ pub trait System {
 
     /// Deletes a task (`ITaskFolder::DeleteTask`) as long as it is what `saved` says, read again
     /// right before; else [`ErrorKind::Changed`] and nothing is done. One that runs just then runs
-    /// to its end.
+    /// to its end. Of all the calls to the task scheduler: one that doesn't answer in time is
+    /// [`ErrorKind::NoAnswer`], and may still be done.
     fn delete_task(&mut self, task: &str, saved: &TaskCopy) -> SysResult<()>;
 
     /// Registers a deleted task again (`ITaskFolder::RegisterTask` with its definition and its rule),
     /// and makes the folders it was in where they are gone. With `new`, one that is there is
-    /// [`ErrorKind::AlreadyExists`] and stays as it is; without it, it is written over.
+    /// [`ErrorKind::AlreadyExists`] and stays as it is; without it, it is written over. It isn't
+    /// started by that, whatever its triggers say (`TASK_IGNORE_REGISTRATION_TRIGGERS`).
     fn put_task_back(&mut self, task: &str, saved: &TaskCopy, new: bool) -> SysResult<()>;
 
     /// Puts a task on the disk as it is now, or that it is gone: its file, the folder the file is or
