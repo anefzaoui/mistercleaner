@@ -150,3 +150,47 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "feedback-questions"
+name = "Never ask me for feedback"
+does = "Windows no longer shows notices that ask what you think of it."
+loses = "Nothing you would notice. You can still open Feedback Hub yourself."
+page = "privacy"
+group = "Diagnostic data"
+words = ["Feedback Hub"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-feedback"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#donotshowfeedbacknotifications" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#donotshowfeedbacknotifications", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
+name = "DoNotShowFeedbackNotifications"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Siuf\Rules'
+name = "NumberOfSIUFInPeriod"
+kind = "dword"
+on = 0
+off = "not there"
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Siuf\Rules'
+name = "PeriodInNanoSeconds"
+kind = "dword"
+on = 0
+off = "not there"
