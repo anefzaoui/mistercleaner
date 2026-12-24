@@ -3,6 +3,7 @@
 //! PC and sees every path that was asked for.
 //!
 //! - [`startup`]: the programs that start with Windows (#22);
+//! - [`uninstalled`]: the acts that follow an uninstall, switched off (#21);
 //! - [`command`]: the program a command line starts; [`lnk`]: what a shortcut starts;
 //! - [`plain`]: any text a program wrote, made fit for one line of a list;
 //! - [`reading`]: the reading on a thread of its own, with a limit;
@@ -20,6 +21,9 @@ pub mod lnk;
 pub mod plain;
 pub mod reading;
 pub mod startup;
+// No page asks for its acts yet (#21).
+#[allow(dead_code)]
+pub mod uninstalled;
 
 use std::path::{Component, Path, PathBuf};
 
