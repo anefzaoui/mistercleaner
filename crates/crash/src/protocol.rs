@@ -26,6 +26,16 @@ pub mod kind {
     pub const ENDING: u32 = 8;
 }
 
+/// What the app says over the monitor's standard input, after its key: a byte each time, the last
+/// one counts. What it sent over its connection is lost when it is ended before the monitor has
+/// read it; a pipe keeps what is in it for the monitor to read, however late.
+pub mod pipe {
+    /// Windows is ending the session, as [`super::kind::ENDING`] says.
+    pub const ENDING: u8 = b'E';
+    /// It was called off.
+    pub const GOES_ON: u8 = b'G';
+}
+
 /// The app and the system it runs on, sent when the session starts.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Session {
@@ -158,6 +168,10 @@ pub struct Notes {
     /// report only; the app never says it).
     #[serde(default)]
     pub no_dump: Option<String>,
+    /// What the computer itself says of `no_dump`, for whoever looks into it: Windows' own words, in
+    /// its language, with their number.
+    #[serde(default)]
+    pub no_dump_details: Option<String>,
     /// The thread that asked for this report's dump, when the crash's own record couldn't be read
     /// and isn't in it: the dump doesn't say which thread it was for then (the monitor's own note,
     /// as `no_dump`).

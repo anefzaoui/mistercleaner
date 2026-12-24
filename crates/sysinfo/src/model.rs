@@ -8,7 +8,30 @@ pub struct Page {
     /// The category's id (`cpu`, `summary`...), as nav.rs names it.
     pub id: String,
     pub title: String,
+    /// How old the values are, when they are an earlier look's and new ones are being read
+    /// ([`Page::from_before`]).
+    pub note: Option<String>,
     pub sections: Vec<Section>,
+}
+
+impl Page {
+    /// Marks the page's values as `age` old, with new ones on the way.
+    pub fn from_before(mut self, age: std::time::Duration) -> Page {
+        self.note = Some(format!("Values from {}. Reading again...", ago(age)));
+        self
+    }
+}
+
+/// "under a minute ago", "3 minutes ago": the largest whole unit.
+fn ago(age: std::time::Duration) -> String {
+    let minutes = age.as_secs() / 60;
+    let (n, unit) = match minutes {
+        0 => return "under a minute ago".into(),
+        1..60 => (minutes, "minute"),
+        60..1440 => (minutes / 60, "hour"),
+        _ => (minutes / 1440, "day"),
+    };
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
 }
 
 /// A group of facts under a heading; the view can fold it.

@@ -14,11 +14,33 @@
 //! junction: `D:\<name>\...` for `C:\Users\<name>\...`), and a share's path may come as
 //! `\\?\UNC\server\share\...`. This account's folders are found by those too
 //! ([`Homes::of_this_account`] asks the disk once, when the log starts).
+//!
+//! An account's SID (`S-1-5-21-...`, Microsoft's accounts' `S-1-12-1-...`) says whose it is too: it
+//! shows as `<account>`. The ones every Windows has (`S-1-5-32-544`) stay.
 
 use std::ffi::OsString;
 
 /// What another account's folder name shows as.
 pub const OTHER: &str = "<user>";
+
+/// What an account's SID shows as.
+const SID: &str = "<account>";
+
+/// The end of the account's SID that starts at `at`, if one does.
+fn sid_at(t: &[u8], at: usize) -> Option<usize> {
+    if at > 0 && t[at - 1].is_ascii_alphanumeric() {
+        return None;
+    }
+    let numbers = ["S-1-5-21-", "S-1-12-1-"]
+        .iter()
+        .find_map(|start| prefix_at(t, at, start.as_bytes()))?;
+    let digits = |b: &&u8| b.is_ascii_digit() || **b == b'-';
+    let mut end = numbers + t[numbers..].iter().take_while(digits).count();
+    while t[end - 1] == b'-' {
+        end -= 1;
+    }
+    (end > numbers).then_some(end)
+}
 
 /// The account folders a log hides, read from one account's variables.
 #[derive(Clone, Debug, Default)]
@@ -143,6 +165,12 @@ impl Homes {
         // bytes are) and ends before an ASCII byte or at the end, so every slice below is on
         // character boundaries.
         'scan: while at < t.len() {
+            if let Some(end) = sid_at(t, at) {
+                out.push_str(&text[from..at]);
+                out.push_str(SID);
+                (at, from) = (end, end);
+                continue;
+            }
             for (home, held) in &self.homes {
                 if let Some(end) = prefix_at(t, at, home.as_bytes())
                     && self.ends_home(t, end, *held)
@@ -706,5 +734,29 @@ mod tests {
         // A TEMP outside the home folder (the system's) says nothing about it.
         let system = account(&[("TEMP", r"C:\Windows\Temp"), ("APPDATA", r"C:\AppData")]);
         assert!(system.is_empty(), "{system:?}");
+    }
+
+    /// An account's SID is hidden wherever it is written; those of every Windows aren't, nor what
+    /// only looks like one.
+    #[test]
+    fn an_accounts_sid_is_hidden() {
+        let homes = Homes::default();
+        for (text, want) in [
+            (
+                r"data folder: C:\ProgramData\x\S-1-5-21-1-22-333-1001\logs",
+                r"data folder: C:\ProgramData\x\<account>\logs",
+            ),
+            (
+                "s-1-5-21-1-2-3-500, S-1-12-1-9-8-7-6.",
+                "<account>, <account>.",
+            ),
+            ("é S-1-5-21-1-2-3-500é", "é <account>é"),
+            ("S-1-5-21-7-", "<account>-"),
+            ("S-1-5-32-544 and S-1-5-18", "S-1-5-32-544 and S-1-5-18"),
+            ("S-1-5-21-", "S-1-5-21-"),
+            ("XS-1-5-21-1-2", "XS-1-5-21-1-2"),
+        ] {
+            assert_eq!(homes.scrub(text), want, "{text}");
+        }
     }
 }

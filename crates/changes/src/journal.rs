@@ -3,10 +3,12 @@
 //! Each record is written with one write and flushed to the disk (`sync_data`) before the engine
 //! goes on, so after a crash or a power cut the file holds every record whose step was taken. A
 //! line is its number in the file, a checksum and the record's JSON. Part of a line at the
-//! end, without its line end, is what a cut write leaves: it is saved beside the journal and taken
-//! off when it is opened. Anything else that doesn't read, a line missing or out of its order is
-//! damage the engine didn't make. So are zero bytes, which a power cut can leave in the place of a
-//! line, of all from there on or of the whole file: nothing tells what stood there. Then the journal refuses to open ([`JournalError::Corrupt`])
+//! end, without its line end, is what a cut write leaves, and so are zeros from there to the very end
+//! (the disk had made room for the write, and its bytes never arrived): it is saved beside the
+//! journal and taken off when it is opened. Anything else that doesn't read, a line missing or out of
+//! its order is damage the engine didn't make. So are zeros anywhere else, a file of only zeros, and
+//! zeros at the end while something is held that no line tells of: lines that had arrived were lost
+//! then. Then the journal refuses to open ([`JournalError::Corrupt`])
 //! rather than guess; [`crate::Engine::open_damaged`] opens it from its good lines.
 //!
 //! **A new field.** One this version doesn't know is ignored when it is read. So a field, or a
@@ -32,7 +34,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -44,7 +46,7 @@ use crate::system::RestorePoint;
 
 /// The journal's format; a journal of a newer format is opened by nothing older, and one of an
 /// older one (none was released) by nothing.
-pub const FORMAT: u32 = 3;
+pub const FORMAT: u32 = 4;
 /// The journal's file name in the engine's folder.
 pub const FILE: &str = "journal.jsonl";
 /// The file one engine at a time holds locked.
@@ -317,6 +319,13 @@ pub enum Record {
     Damaged {
         time: u64,
         lines: usize,
+        /// The file name of the damaged journal, kept beside this one.
+        #[serde(default)]
+        kept: String,
+    },
+    /// The person has seen what was said of the damage before this line.
+    DamageSeen {
+        time: u64,
     },
 }
 
@@ -372,51 +381,111 @@ pub(crate) struct Journal {
     path: std::path::PathBuf,
     /// The number of the next line.
     next: u64,
+    /// What a cut write left at its end, until [`Journal::take_off_cut`].
+    cut: Option<Cut>,
     _lock: File,
+}
+
+/// The end of a journal that a write was cut in.
+struct Cut {
+    bytes: Vec<u8>,
+    /// The journal's length without it, and the number of its line.
+    good_len: u64,
+    line: usize,
 }
 
 /// What a damaged journal was opened without.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Damage {
-    /// The lines that were left out (from 1).
-    pub lines: Vec<usize>,
-    /// The journal as it was, kept beside the new one.
-    pub kept: std::path::PathBuf,
+    /// When it was opened from its good lines (ms since 1970).
+    pub time: u64,
+    /// How many lines were left out.
+    pub lines: usize,
+    /// The file name of the journal as it was, kept beside the new one.
+    pub kept: String,
+}
+
+/// The damage the person hasn't seen yet, oldest first: what `record`, the journal's next one,
+/// makes of `found`.
+pub(crate) fn unseen(found: &mut Vec<Damage>, record: &Record) {
+    match record {
+        Record::Damaged { time, lines, kept } => found.push(Damage {
+            time: *time,
+            lines: *lines,
+            kept: kept.clone(),
+        }),
+        Record::DamageSeen { .. } => found.clear(),
+        _ => {}
+    }
 }
 
 /// Where a rewritten journal is written before it takes the journal's place.
 const NEW: &str = "journal.jsonl.new";
 
 impl Journal {
-    /// Opens (or starts) the journal in `dir`, takes off what a cut write left at its end (saved
-    /// beside it first), and returns its records.
-    pub(crate) fn open(dir: &Path) -> Result<(Journal, Vec<Record>), JournalError> {
+    /// Opens (or starts) the journal in `dir`, what a cut write left at its end still on it (until
+    /// [`Journal::take_off_cut`]), and gives each of its records to `each`, in order, as it reads it: they
+    /// aren't all in memory at once. After an error, what `each` was given counts for nothing.
+    pub(crate) fn open(dir: &Path, each: &mut dyn FnMut(Record)) -> Result<Journal, JournalError> {
         let lock = Journal::lock(dir)?;
         let path = dir.join(FILE);
-        let read = parse_file(&path)?;
+        let read = parse_file(&path, each)?;
         if let Some(&line) = read.bad.first() {
             return Err(JournalError::Corrupt { line });
-        }
-        if !read.cut.is_empty() {
-            keep(dir, "journal.cut-", ".txt", &read.cut)?;
-            let f = OpenOptions::new().write(true).open(&path)?;
-            f.set_len(read.good_len)?;
-            f.sync_all()?;
         }
         let file = OpenOptions::new().create(true).append(true).open(&path)?;
         let mut journal = Journal {
             file,
             path,
-            next: read.records.len() as u64 + 1,
+            next: read.good + 1,
+            cut: (!read.cut.is_empty()).then_some(Cut {
+                bytes: read.cut,
+                good_len: read.good_len,
+                line: read.good as usize + 1,
+            }),
             _lock: lock,
         };
-        let mut records = read.records;
-        if records.is_empty() {
+        if read.good == 0 {
             let header = Record::Header { format: FORMAT };
             journal.append(&header)?;
-            records.push(header);
+            each(header);
         }
-        Ok((journal, records))
+        Ok(journal)
+    }
+
+    /// The line that ends in zeros, if the journal does: a write that never arrived, or, when
+    /// something is held that no line tells of, lines that were lost.
+    pub(crate) fn zeros_at(&self) -> Option<usize> {
+        let cut = self.cut.as_ref()?;
+        cut.bytes.contains(&0).then_some(cut.line)
+    }
+
+    /// Whether a damaged journal is kept beside this one ([`set_aside`]), or it can't be told.
+    pub(crate) fn has_one_aside(&self) -> bool {
+        let Some(Ok(entries)) = self.path.parent().map(fs::read_dir) else {
+            return true;
+        };
+        entries.into_iter().any(|e| {
+            e.map_or(true, |e| {
+                let name = e.file_name();
+                name.to_string_lossy().starts_with("journal.damaged-")
+            })
+        })
+    }
+
+    /// Takes off what a cut write left at the end, saved beside the journal first. Before anything is
+    /// written.
+    pub(crate) fn take_off_cut(&mut self) -> io::Result<()> {
+        let Some(cut) = &self.cut else {
+            return Ok(());
+        };
+        let dir = self.path.parent().unwrap_or(Path::new(""));
+        keep(dir, "journal.cut-", ".txt", &cut.bytes)?;
+        let f = OpenOptions::new().write(true).open(&self.path)?;
+        f.set_len(cut.good_len)?;
+        f.sync_all()?;
+        self.cut = None;
+        Ok(())
     }
 
     /// [`Journal::open`] for one that is damaged: from its good lines, the damaged file kept
@@ -424,35 +493,40 @@ impl Journal {
     pub(crate) fn open_damaged(
         dir: &Path,
         time: u64,
-    ) -> Result<(Journal, Vec<Record>, Option<Damage>), JournalError> {
+        each: &mut dyn FnMut(Record),
+    ) -> Result<Journal, JournalError> {
         let lock = Journal::lock(dir)?;
         let path = dir.join(FILE);
-        let read = parse_file(&path)?;
-        if read.bad.is_empty() {
-            drop(lock);
-            return Journal::open(dir).map(|(journal, records)| (journal, records, None));
+        // All of them at once here: they are written again.
+        let mut records = Vec::new();
+        let read = parse_file(&path, &mut |r| records.push(r))?;
+        // Zeros at the end are damage here: who asks for this was told so ([`Journal::zeros_at`]).
+        if read.bad.is_empty() && !read.cut.contains(&0) {
+            drop((lock, records));
+            return Journal::open(dir, each);
         }
         let kept = keep(dir, "journal.damaged-", ".jsonl", &fs::read(&path)?)?;
-        let mut records = read.records;
         if !matches!(records.first(), Some(Record::Header { .. })) {
             records.insert(0, Record::Header { format: FORMAT });
         }
         records.push(Record::Damaged {
             time,
-            lines: read.bad.len(),
+            lines: read.bad.len().max(1),
+            kept: kept
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
         });
         let mut journal = Journal {
             file: OpenOptions::new().append(true).open(&path)?,
             path,
             next: 1,
+            cut: None,
             _lock: lock,
         };
         journal.rewrite(&records)?;
-        let damage = Damage {
-            lines: read.bad,
-            kept,
-        };
-        Ok((journal, records, Some(damage)))
+        records.into_iter().for_each(each);
+        Ok(journal)
     }
 
     /// The folder's lock, held while the journal is open.
@@ -484,7 +558,12 @@ impl Journal {
         let new = self.path.with_file_name(NEW);
         let lines = to_lines(1, records)?;
         {
-            let mut f = File::create(&new)?;
+            // Always a file of its own: never one that another program put there meanwhile.
+            match fs::remove_file(&new) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+            let mut f = OpenOptions::new().write(true).create_new(true).open(&new)?;
             f.write_all(&lines)?;
             f.sync_all()?;
         }
@@ -560,18 +639,19 @@ fn keep(dir: &Path, name: &str, ending: &str, bytes: &[u8]) -> io::Result<std::p
 /// Reads a journal without opening it for writing (a support tool, a test): its records, what a
 /// cut write left at the end left out.
 pub fn read(path: &Path) -> Result<Vec<Record>, JournalError> {
-    let read = parse_file(path)?;
+    let mut records = Vec::new();
+    let read = parse_file(path, &mut |r| records.push(r))?;
     match read.bad.first() {
         Some(&line) => Err(JournalError::Corrupt { line }),
-        None => Ok(read.records),
+        None => Ok(records),
     }
 }
 
 /// A journal's file, read.
 #[derive(Default)]
 struct Lines {
-    /// The records of its good lines.
-    records: Vec<Record>,
+    /// How many good lines it has.
+    good: u64,
     /// The lines that are damaged, missing before this one, or there twice.
     bad: Vec<usize>,
     /// What a cut write left at the end, and the length of the file without it.
@@ -579,26 +659,31 @@ struct Lines {
     good_len: u64,
 }
 
-fn parse_file(path: &Path) -> Result<Lines, JournalError> {
-    let mut bytes = Vec::new();
-    match File::open(path) {
-        Ok(mut f) => {
-            f.read_to_end(&mut bytes)?;
-        }
+/// Reads the journal line by line, each good one's record given to `each` before the next is read.
+fn parse_file(path: &Path, each: &mut dyn FnMut(Record)) -> Result<Lines, JournalError> {
+    let mut file = match File::open(path) {
+        Ok(f) => BufReader::new(f),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Lines::default()),
         Err(e) => return Err(e.into()),
-    }
-    // Every write ends with a line end: what comes after the last one was cut.
-    let whole = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |n| n + 1);
-    let mut read = Lines {
-        cut: bytes[whole..].to_vec(),
-        good_len: whole as u64,
-        ..Lines::default()
     };
+    let mut read = Lines::default();
     let mut next = 1u64;
     let mut started = std::collections::HashSet::new();
-    for (at, line) in bytes[..whole].split_inclusive(|&b| b == b'\n').enumerate() {
-        let line = &line[..line.len() - 1];
+    // The first lines, as long as none of them is ours.
+    let mut foreign = Vec::new();
+    let mut lines = 0;
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        file.read_until(b'\n', &mut bytes)?;
+        // Every write ends with a line end: what comes after the last one was cut.
+        let Some(line) = bytes.strip_suffix(b"\n") else {
+            read.cut = bytes;
+            break;
+        };
+        let at = lines;
+        lines += 1;
+        read.good_len += bytes.len() as u64;
         if at == 0
             && let Some(format) = format_of(line)
         {
@@ -607,6 +692,9 @@ fn parse_file(path: &Path) -> Result<Lines, JournalError> {
             } else if format < FORMAT {
                 return Err(JournalError::OldFormat(format));
             }
+        }
+        if read.good == 0 && at < NEWER_WITHIN {
+            foreign.extend_from_slice(&bytes);
         }
         let Some((n, record)) = read_line(line).filter(|(n, _)| *n >= next) else {
             read.bad.push(at + 1);
@@ -627,19 +715,20 @@ fn parse_file(path: &Path) -> Result<Lines, JournalError> {
             read.bad.push(at + 1);
         }
         next = n.saturating_add(1);
-        read.records.push(record);
+        read.good += 1;
+        each(record);
     }
     // Not one line of ours: perhaps a newer format's, whose first line was lost.
-    if read.records.is_empty()
-        && let Some(format) = newer_lines(&bytes[..whole])
+    if read.good == 0
+        && let Some(format) = newer_lines(&foreign)
     {
         return Err(JournalError::NewerFormat(format));
     }
-    // Zeros may stand where whole lines were, and a file without one whole line isn't a new
-    // journal: neither is only a write that was cut.
-    if !read.cut.is_empty() && (read.cut.contains(&0) || whole == 0) {
-        read.bad
-            .push(bytes[..whole].iter().filter(|&&b| b == b'\n').count() + 1);
+    // Only zeros to the very end are a write that was cut (its room was made, its bytes never
+    // arrived), and a file without one whole line isn't a new journal.
+    let end = read.cut.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1);
+    if !read.cut.is_empty() && (read.cut[..end].contains(&0) || lines == 0) {
+        read.bad.push(lines + 1);
     }
     Ok(read)
 }
@@ -662,10 +751,13 @@ fn format_named(json: &str) -> Option<u32> {
     }
 }
 
+/// How many lines at the start are asked whether they are a newer format's.
+const NEWER_WITHIN: usize = 100;
+
 /// The newer format whose checksum one of these lines has: the next few formats are tried, on the
 /// first lines.
 fn newer_lines(bytes: &[u8]) -> Option<u32> {
-    let lines = bytes.split(|&b| b == b'\n').take(100);
+    let lines = bytes.split(|&b| b == b'\n').take(NEWER_WITHIN);
     lines.filter_map(parts).find_map(|(n, given, json)| {
         (FORMAT + 1..=FORMAT + 20).find(|&format| sum(format, n, json) == given)
     })
@@ -675,7 +767,7 @@ impl Record {
     /// The batch a record is about; none for the header.
     pub fn batch(&self) -> Option<u64> {
         match self {
-            Record::Header { .. } | Record::Damaged { .. } => None,
+            Record::Header { .. } | Record::Damaged { .. } | Record::DamageSeen { .. } => None,
             Record::Batch { batch, .. }
             | Record::RestorePoint { batch, .. }
             | Record::Intent { batch, .. }
@@ -725,6 +817,9 @@ pub struct StepView {
     pub last_error: Option<String>,
     /// Its held item isn't for administrators only yet: tried again at each start.
     pub unlocked: bool,
+    /// Nothing told its outcome: it was found by looking later, so another program or the person
+    /// may have done it. A page says "it is gone", never that it was removed here.
+    pub looked: bool,
     /// Lines of the journal were lost after it was written: its status may not be the last word.
     pub(crate) doubtful: bool,
 }
@@ -771,7 +866,7 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
         }
     }
     match record {
-        Record::Header { .. } => {}
+        Record::Header { .. } | Record::DamageSeen { .. } => {}
         Record::Damaged { .. } => {
             for s in batches.values_mut().flat_map(|b| b.steps.values_mut()) {
                 s.doubtful = true;
@@ -845,6 +940,7 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
                     status: Status::Pending,
                     last_error: None,
                     unlocked: false,
+                    looked: false,
                     doubtful: false,
                 },
             );
@@ -913,6 +1009,8 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
         Record::Recovered {
             batch, seq, found, ..
         } => set(batches, *batch, *seq, |s| {
+            // An undo that a crash cut doesn't tell who made the change.
+            s.looked = *found == Found::Applied || s.looked && *found == Found::NotUndone;
             s.status = match found {
                 Found::Applied | Found::NotUndone => Status::Done,
                 Found::NotApplied => Status::Failed { partial: false },

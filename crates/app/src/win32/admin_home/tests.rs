@@ -63,7 +63,7 @@ fn a_new_folder_is_open_to_nobody_else() {
     // The real one: no account but these two, not even this one.
     assert_eq!(
         Rules::default().make(),
-        "O:S-1-5-32-544D:P(A;OICI;FA;;;S-1-5-32-544)(A;OICI;FA;;;S-1-5-18)"
+        "O:S-1-5-32-544D:P(A;OICI;RC;;;S-1-3-4)(A;OICI;FA;;;S-1-5-32-544)(A;OICI;FA;;;S-1-5-18)"
     );
 }
 
@@ -125,6 +125,53 @@ fn nothing_is_made_where_nothing_can_be_kept() {
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
         assert_eq!(find_in(tmp.path(), &record), Ok(Found::default()));
     }
+}
+
+/// A link where `%ProgramData%` should be: nothing is made in it or where it leads, not for a moment
+/// either, at this start or the next.
+#[test]
+fn nothing_is_made_through_a_link() {
+    let (tmp, key) = (scratch(), TestKey::new());
+    let (target, link) = (tmp.path().join("target"), tmp.path().join("link"));
+    std::fs::create_dir(&target).unwrap();
+    super::super::tests::junction(&link, &target);
+    let (rules, record) = (rules(&link), Record(key.0.clone()));
+    let mut none = || -> String { panic!("a folder is being made") };
+    for _ in 0..2 {
+        let why = take_in(&rules, &record, None, &mut none).unwrap_err();
+        assert!(why.contains("a link"), "{why}");
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+        assert_eq!(find_in(&link, &record), Ok(Found::default()));
+    }
+}
+
+/// `%ProgramData%` kept open by a program that lets nobody else in: this start goes without a folder,
+/// says so, and nothing is made or lost; the next one has it.
+#[test]
+fn while_another_program_keeps_what_is_above_there_is_no_folder() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (tmp, key) = (scratch(), TestKey::new());
+    let (rules, record) = (rules(tmp.path()), Record(key.0.clone()));
+    let keep = || {
+        let mut alone = std::fs::File::options();
+        alone.access_mode(1).share_mode(0).custom_flags(0x0200_0000);
+        alone.open(tmp.path()).unwrap()
+    };
+    let mut none = || -> String { panic!("a folder is being made") };
+    let kept = keep();
+    let why = take_in(&rules, &record, None, &mut none).unwrap_err();
+    assert!(why.contains("(error 0x20)"), "{why}");
+    drop(kept);
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+    let dir = take_in(&rules, &record, None, &mut in_turn())
+        .unwrap()
+        .dir()
+        .to_owned();
+    let kept = keep();
+    take_in(&rules, &record, None, &mut none).unwrap_err();
+    drop(kept);
+    let again = take_in(&rules, &record, None, &mut none).unwrap();
+    assert_eq!((again.dir(), again.refused()), (&*dir, None));
 }
 
 /// And one that is written down isn't blamed for it: it isn't used, and stays the one written down.
@@ -324,7 +371,9 @@ fn vm_the_accounts_programs_get_neither_in_nor_in_its_place() {
     let top = dir.parent().unwrap().to_owned();
     let inside = dir.join("inside.txt");
     std::fs::write(&inside, "x").unwrap();
-    // What an elevated program makes may be the account's own, whose owner may change its rule.
+    // What an elevated program makes may be the account's own, and an owner may change the rule but
+    // for the folder's first entry.
+    crate::win32::set_owner_restoring(&inside, &crate::win32::user_sid().unwrap()).unwrap();
     let rule_of = |path: &Path| {
         const WRITE_DAC: u32 = 0x0004_0000;
         let mut file = std::fs::File::options();
@@ -386,7 +435,7 @@ fn vm_the_accounts_programs_get_neither_in_nor_in_its_place() {
     assert_eq!(found.now.as_deref(), Some(third.dir()));
     assert!(found.before.ends_with(&[theirs.clone(), second.clone()]));
     // Cleaning leaves out all of them.
-    let own = crate::cleaning::account::own_folders().unwrap();
+    let own = crate::own_places::own_places().unwrap();
     for folder in [third.dir(), &*theirs, &*second] {
         assert!(
             own.paths().contains(&folder.to_owned()),
@@ -400,5 +449,58 @@ fn vm_the_accounts_programs_get_neither_in_nor_in_its_place() {
     Record::real().write(&old).unwrap();
     for made in [&theirs, &second, &third_dir] {
         std::fs::remove_dir(made).unwrap();
+    }
+}
+
+/// The change engine, given the list of Mister Cleaner's own places (own_places.rs), refuses a file
+/// in each, whatever asks for it: by its path, in capitals, through a junction. It never empties one by a
+/// second name either (removing that name alone leaves the file as it is). Another program's file
+/// passes.
+#[test]
+fn the_change_engine_refuses_a_file_in_each_own_place() {
+    use super::super::changes::Win32System;
+    use super::super::tests::junction;
+    use mcl_changes::{Action, Change, Config, Engine, Refusal, Side};
+    for portable in [false, true] {
+        let (tmp, engines) = (scratch(), scratch());
+        let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+        let (places, files) = crate::own_places::tests::made_up(&root, portable);
+        let config = Config {
+            side: Side::Windows,
+            dir: engines.path().join("Mister Cleaner").join("changes"),
+            protected_paths: places.paths().to_vec(),
+            protected_keys: Vec::new(),
+        };
+        let sys = Win32System::with_rules(rules(engines.path()));
+        let (engine, _) = Engine::open(sys, config).unwrap();
+        let theirs = root.join("theirs.log");
+        std::fs::write(&theirs, b"x").unwrap();
+        let asked = |change: Change| {
+            engine.preview("a clean", vec![change]).items()[0]
+                .action
+                .clone()
+        };
+        assert_eq!(asked(Change::remove(theirs)), Action::Apply);
+        for (i, file) in files.iter().enumerate() {
+            let link = root.join(format!("to{i}"));
+            junction(&link, file.parent().unwrap());
+            let second = root.join(format!("second{i}.log"));
+            std::fs::hard_link(file, &second).unwrap();
+            let capitals = PathBuf::from(file.display().to_string().to_uppercase());
+            let emptied = Change::Truncate {
+                path: second,
+                root: None,
+            };
+            assert_eq!(asked(emptied), Action::Refused(Refusal::HardLinks));
+            for path in [file.clone(), capitals, link.join("own.log")] {
+                let got = asked(Change::remove(path.clone()));
+                assert_eq!(
+                    got,
+                    Action::Refused(Refusal::OwnFiles),
+                    "{}",
+                    path.display()
+                );
+            }
+        }
     }
 }
