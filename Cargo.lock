@@ -2290,6 +2290,7 @@ dependencies = [
  "mcl-cleaners",
  "mcl-crash",
  "mcl-debloat",
+ "mcl-health",
  "mcl-ipc",
  "mcl-registry",
  "mcl-settings",
@@ -2356,6 +2357,13 @@ dependencies = [
 [[package]]
 name = "mcl-debloat"
 version = "0.1.0-pre.1"
+
+[[package]]
+name = "mcl-health"
+version = "0.1.0-pre.1"
+dependencies = [
+ "mcl-sysinfo",
+]
 
 [[package]]
 name = "mcl-ipc"

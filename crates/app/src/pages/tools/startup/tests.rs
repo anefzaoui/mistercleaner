@@ -105,6 +105,28 @@ fn the_reason_for_the_buttons_shows_whole() {
     }
 }
 
+/// Health Check asks for the list as it is now: an answer still held from an earlier reading (one
+/// of a check that was cancelled) is never counted as new.
+#[test]
+fn health_check_never_takes_an_older_readings_answer() {
+    static OLD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let (ctx, mut st) = (Context::default(), State::default());
+    let old = Listed {
+        entries: vec![Entry::made_up(From::AccountRun, true, "old", "old.exe")],
+        ..Listed::default()
+    };
+    let work = move |tell: &dyn Fn(News<Listed, Details>) -> bool| {
+        tell(News::Rows(old));
+    };
+    st.reading = Reading::start(&OLD, Instant::now(), work, || {});
+    st.read_now(&ctx);
+    while st.look(&ctx) {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(st.items.iter().all(|i| i.entry.name != "old"));
+    assert_eq!(st.told().unwrap().on, 10);
+}
+
 /// A new reading: an entry keeps its number and what was known of it; a changed command
 /// doesn't; one that went is gone.
 #[test]

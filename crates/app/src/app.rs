@@ -342,6 +342,10 @@ impl App {
         if let Some(new) = pages::show(ui, content, s, idx, &mut self.state) {
             self.page[s as usize] = new;
         }
+        if let Some((s, page)) = self.state.go.take() {
+            self.select(s, Some(page));
+            ui.ctx().request_repaint();
+        }
         if let Some(ticks) = self.state.custom.ticks_to_save() {
             self.prefs.keep_ticks(ticks);
         }

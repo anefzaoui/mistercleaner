@@ -79,6 +79,10 @@ pub struct PageState {
     pub sysinfo: sysinfo::State,
     /// Debloat's facts, read when its page is first shown.
     pub debloat: debloat::State,
+    /// Health Check: where it stands, and what it found.
+    pub health: health::State,
+    /// A page asked for another one (section, sub-page's id): the window goes there next.
+    pub go: Option<(Section, &'static str)>,
 }
 
 impl Default for PageState {
@@ -101,6 +105,8 @@ impl Default for PageState {
             kept: crate::prefs::Kept::Yes,
             sysinfo: sysinfo::State::default(),
             debloat: debloat::State::default(),
+            health: health::State::default(),
+            go: None,
         }
     }
 }
@@ -108,7 +114,7 @@ impl Default for PageState {
 /// Draws the section; returns a newly picked sub-page index.
 pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -> Option<usize> {
     match s {
-        Section::Health => health::health(ui, r),
+        Section::Health => health::health(ui, r, st),
         Section::Custom => custom::custom(ui, r, st),
         Section::Registry => registry::registry(ui, r, st),
         Section::SysInfo => return sysinfo::sysinfo(ui, r, page, st),
