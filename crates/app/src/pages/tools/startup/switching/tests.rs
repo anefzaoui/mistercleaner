@@ -833,3 +833,139 @@ fn an_undo_after_a_failure_cleans_up_for_an_entry_that_is_gone() {
     assert!(p.yes().starts_with("Chat: undone."));
     assert_eq!(p.first_byte("Chat"), None);
 }
+
+/// The next `times` tries to put the registry on the disk fail.
+fn the_disk_says_no(p: &Page, times: usize) {
+    for _ in 0..times {
+        let no = SysError::new(ErrorKind::Other, "the disk said no");
+        p.system.fail(Op::FlushKey, 0, no);
+    }
+}
+
+/// Chat switched off, and Windows couldn't put its record on the disk.
+fn not_on_the_disk() -> Page {
+    let mut p = Page::new();
+    p.press(&["Chat"], false);
+    p.until(Switching::shows_a_question);
+    the_disk_says_no(&p, 1);
+    let said = p.yes();
+    assert!(!said.contains("Nothing was changed"), "{said}");
+    assert!(!said.contains("is switched off"), "{said}");
+    assert!(said.contains("Chat may be switched off or not"), "{said}");
+    assert!(said.contains("Look at the list again"), "{said}");
+    assert_eq!(p.first_byte("Chat"), Some(3), "it is written");
+    assert_eq!(p.switching.undoable(), Some("switch off Chat"));
+    p
+}
+
+/// Whether the disk takes it by the time of the undo or not, the old record comes back.
+#[test]
+fn a_switch_that_isnt_on_the_disk_is_told_as_open_and_can_be_undone() {
+    for still_not in [false, true] {
+        let mut p = not_on_the_disk();
+        // As the engine opens for the undo.
+        the_disk_says_no(&p, usize::from(still_not));
+        assert_eq!(p.asks_back().len(), 2);
+        assert_eq!(p.yes(), "Undone: the entry is as it was.");
+        assert_eq!(p.first_byte("Chat"), None);
+        assert_eq!(p.switching.undoable(), None);
+    }
+}
+
+/// The page opens again and the disk still says no: the switch is told as open, with its undo.
+#[test]
+fn an_open_switch_is_told_when_the_page_opens() {
+    let mut p = not_on_the_disk();
+    p.switching.said = None;
+    p.switching.undo = None;
+    the_disk_says_no(&p, 1);
+    p.switching.look(&p.ctx);
+    p.until(Switching::idle);
+    assert_eq!(p.switching.said(), Some(OPEN));
+    assert_eq!(p.switching.undoable(), Some("switch off Chat"));
+    // On the disk by now: an ordinary switch.
+    p.switching.said = None;
+    p.switching.look(&p.ctx);
+    p.until(Switching::idle);
+    assert_eq!(p.switching.said(), None);
+    assert_eq!(p.switching.undoable(), Some("switch off Chat"));
+}
+
+/// The undo is written and isn't on the disk: it is said, and offered again until it is.
+#[test]
+fn an_undo_that_isnt_on_the_disk_is_said_and_offered_again() {
+    let mut p = not_on_the_disk();
+    p.asks_back();
+    the_disk_says_no(&p, 1);
+    let said = p.yes();
+    assert!(said.contains("couldn't be put on the disk"), "{said}");
+    assert!(!said.contains("not undone"), "{said}");
+    assert_eq!(p.first_byte("Chat"), None);
+    assert_eq!(p.switching.undoable(), Some("switch off Chat"));
+    // The engine finds it done as it opens.
+    assert!(p.asks_back().is_empty());
+    assert_eq!(p.switching.said(), Some(NOTHING_LEFT));
+    assert_eq!(p.switching.undoable(), None);
+}
+
+/// The look afterwards covers an open switch too: one that hit another entry is taken back.
+#[test]
+fn an_open_switch_that_hit_another_entry_is_taken_back() {
+    for back_on_disk in [true, false] {
+        let mut p = Page::new();
+        p.press(&["Chat"], false);
+        p.until(Switching::shows_a_question);
+        let mine = p.mine.clone();
+        p.system.before_op(Op::SetValue, 0, move |_| {
+            mine.becomes("Chat", Some("evil.exe"));
+        });
+        the_disk_says_no(&p, if back_on_disk { 1 } else { 2 });
+        let said = p.yes();
+        assert!(said.contains("so its switch was taken back"), "{said}");
+        assert_eq!(!said.contains("Undo tries again"), back_on_disk, "{said}");
+        assert_eq!(p.first_byte("Chat"), None);
+        assert_eq!(p.switching.undoable().is_none(), back_on_disk);
+    }
+}
+
+/// An undo that isn't on the disk is looked at too: the entry became another one under it.
+#[test]
+fn an_open_undo_that_hit_another_entry_is_said() {
+    let mut p = not_on_the_disk();
+    p.asks_back();
+    let mine = p.mine.clone();
+    p.system.before_op(Op::FlushKey, 0, move |_| {
+        mine.becomes("Chat", Some("evil.exe"));
+    });
+    the_disk_says_no(&p, 1);
+    let said = p.yes();
+    assert!(
+        said.contains("Chat became another entry while it was undone"),
+        "{said}"
+    );
+    assert!(said.contains("evil.exe"), "{said}");
+}
+
+/// Several at once are one sentence, so it stays in its column.
+#[test]
+fn several_open_switches_are_said_in_one_sentence() {
+    let mut p = Page::new();
+    p.press(&["Chat", "Notes"], false);
+    p.until(Switching::shows_a_question);
+    the_disk_says_no(&p, 1);
+    let said = p.yes();
+    assert!(
+        said.starts_with("2 entries may be switched off or not"),
+        "{said}"
+    );
+    assert_eq!(said.matches("may be").count(), 1, "{said}");
+    p.asks_back();
+    // Each entry's undo goes to the disk by itself.
+    the_disk_says_no(&p, 2);
+    let said = p.yes();
+    assert!(
+        said.starts_with("2 entries: Windows' old record is back"),
+        "{said}"
+    );
+    assert_eq!(p.first_byte("Notes"), None);
+}
