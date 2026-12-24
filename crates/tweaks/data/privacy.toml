@@ -986,3 +986,31 @@ off = "not there"
 also-off = [1]
 policy = true
 from = 17134
+
+[[tweak]]
+id = "app-launch-tracking"
+name = "Don't track which apps I start"
+does = "Windows no longer counts which programs you start to sort Start and search."
+loses = "The list of most used apps and the list of last commands in Run stay empty."
+page = "privacy"
+group = "Activity history"
+words = ["most used", "Run"]
+level = "careful"
+after = "explorer"
+admin = false
+settings = "ms-settings:privacy-general"
+windows = [
+    { from = 15063, editions = ["enterprise"], proof = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services" },
+    { from = 15063, editions = ["home", "pro", "education"], proof = "to check: Microsoft's page is written for Enterprise only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_TrackProgs"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
