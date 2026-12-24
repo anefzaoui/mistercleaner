@@ -85,7 +85,8 @@ fn run(
         Axis::Across => track.width(),
     };
     let max = (total - page).max(0.0);
-    let resp = ui.interact(track, id, Sense::click_and_drag());
+    // For the pointer alone: the keys scroll the list itself, so Tab doesn't stop here.
+    let resp = ui.interact(track, id, Sense::CLICK | Sense::DRAG);
     let along = |q: Pos2| match axis {
         Axis::Down => q.y - track.top(),
         Axis::Across => q.x - track.left(),
