@@ -2925,7 +2925,7 @@ policy = true
 [[tweak]]
 id = "edge-tab-groups"
 name = "Edge sends no tabs to name groups"
-does = "Edge no longer sends addresses and titles of your tabs to Microsoft to sort and name tab groups."
+does = "Edge no longer sends addresses and titles of your tabs to Microsoft to sort and name tab groups. This doesn't work while Edge is signed in with a personal Microsoft account."
 loses = "You have to name and sort tab groups yourself."
 page = "ai"
 group = "AI inside apps"
