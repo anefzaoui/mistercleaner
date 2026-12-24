@@ -1,0 +1,17 @@
+[package]
+name = "mcl-health"
+description = "Mister Cleaner's Health Check: what it takes from the other sections, how protections are judged, and what its cards say"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+# What Windows says is read in the app (the only place allowed `unsafe`); this crate judges it.
+[dependencies]
+# The antivirus, firewall and User Account Control facts, as System Info has them.
+mcl-sysinfo.workspace = true
+
+[lints]
+workspace = true
