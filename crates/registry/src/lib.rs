@@ -64,8 +64,9 @@ impl<T> Default for Listed<T> {
 }
 
 /// What the rules ask of a PC. Reading only. No link key is followed: a key behind one is
-/// [`Unread`]. `HKCU\Software\Classes` is such a link on every Windows, so [`scan`] and [`again`]
-/// ask for the key it leads to by its own name ([`real_key`]).
+/// [`Unread`]. `HKCU\Software\Classes` is such a link on every Windows, and so is the way to the
+/// classes of 32-bit programs, so [`scan`] and [`again`] ask for the key a link leads to by its
+/// own name ([`real_key`]).
 pub trait Pc {
     /// Whether 32-bit programs have a registry view of their own (64-bit Windows).
     fn two_views(&self) -> bool;

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use mcl_changes::{NamedValue, RegKey, RegRoot, RegTree, RegValue};
+use mcl_changes::{NamedValue, RegKey, RegRoot, RegTree, RegValue, RegView};
 
 use crate::text::{low, program_paths};
 use crate::{Listed, Pc, There, Unread, real_key};
@@ -11,8 +11,8 @@ use crate::{Listed, Pc, There, Unread, real_key};
 const CLASSES: &str = "S-1-5-21-9-9-9-1001_Classes";
 
 /// A 64-bit Windows with nothing on it but its own folders. As on a real one,
-/// `HKCU\Software\Classes` is a link: what is put there is under `HKU\<SID>_Classes`, and nothing
-/// is read through the link.
+/// `HKCU\Software\Classes` is a link: what is put there is under `HKU\<SID>_Classes`. The classes
+/// of 32-bit programs are behind another one. Nothing is read through a link.
 pub struct FakePc {
     /// By the real key's identity: its own name, and its values.
     keys: BTreeMap<String, (RegKey, Vec<NamedValue>)>,
@@ -134,7 +134,11 @@ impl FakePc {
     }
 
     fn listed<T>(&self, key: &RegKey, items: Vec<T>) -> Result<Listed<T>, Unread> {
-        if self.real(key) != *key || self.unread.contains(&key.id()) {
+        // `Software\Wow6432Node\Classes` is a link of Windows' own too.
+        let linked = !self.one_view
+            && key.view == RegView::Bits32
+            && key.is_within(&hklm(r"Software\Classes").in_view(RegView::Bits32));
+        if linked || self.real(key) != *key || self.unread.contains(&key.id()) {
             return Err(Unread);
         }
         Ok(Listed {
