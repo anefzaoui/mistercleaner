@@ -8,7 +8,7 @@
 //! [`Folder`] writes and removes files with mcl-wiper's names in that one folder, never through a
 //! link. Windows is told at their making to delete them when they are closed, so they go when the
 //! program ends in any way; after a power cut mcl-wiper's `tidy` has the rest removed. Only
-//! `tools/wiper.rs` makes one, after it asked `abilities::DELETE_FOR_GOOD`.
+//! `tools/wiper.rs` makes one, after it asked `abilities::WIPE_FREE_SPACE`.
 //!
 //! Every function here is in kernel32 as on Windows 7 SP1.
 
@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use mcl_sysinfo::cpu::RegValue;
 use mcl_sysinfo::storage::{DEVICE, SEEK_PENALTY, StorageProbe, bus};
 use mcl_sysinfo::storage_decode as decode;
-use mcl_wiper::drives::{Drive, Kind, Uses, page_file_roots};
+use mcl_wiper::drives::{Drive, Kind, Medium, Uses, page_file_roots};
 use mcl_wiper::{Disk, Entry, Fault, Note, file_name, file_number};
 use windows_sys::Win32::Storage::FileSystem as win;
 
@@ -132,18 +132,21 @@ impl InUse {
     }
 }
 
-/// What kind of drive the volume is on: from what Windows keeps of its device, and for one inside
-/// the PC, whether it has moving parts.
-fn kind(probe: &StorageWin, volume: &str, removable: bool) -> Kind {
+/// What kind of drive the volume is on, and whether it is a real one: from what Windows keeps of
+/// its device, and for one inside the PC, whether it has moving parts.
+fn kind(probe: &StorageWin, volume: &str, removable: bool) -> (Kind, Medium) {
     if removable {
-        return Kind::Stick;
+        return (Kind::Stick, Medium::Own);
     }
     let path = volume.trim_end_matches('\\');
     let found = probe.ask(path, DEVICE).ok();
     let Some(drive) = found.and_then(|b| decode::descriptor(&b)) else {
-        return Kind::Unknown;
+        return (Kind::Unknown, Medium::Unsure);
     };
-    match drive.bus {
+    let kind = match drive.bus {
+        bus::VIRTUAL | bus::VIRTUAL_FILE | bus::SPACES => {
+            return (Kind::Unknown, Medium::Virtual);
+        }
         bus::USB => Kind::Usb,
         bus::NVME => Kind::Ssd,
         bus::ATA | bus::SATA | bus::RAID => {
@@ -154,8 +157,10 @@ fn kind(probe: &StorageWin, volume: &str, removable: bool) -> Kind {
                 None => Kind::Unknown,
             }
         }
+        // Also SAS, SCSI, eMMC and UFS: written over once, as any that may be an SSD.
         _ => Kind::Unknown,
-    }
+    };
+    (kind, Medium::Own)
 }
 
 /// Reads this PC's drives: those with a letter or a folder that Windows has open already. `tell`
@@ -180,6 +185,7 @@ pub fn drives(tell: &mut dyn FnMut(&[Drive]) -> bool) -> Result<(), ()> {
         }
         let info = probe.volume_info(&volume).ok();
         let (free, total) = room(&volume).unwrap_or_default();
+        let (kind, medium) = kind(&probe, &volume, what.removable);
         all.push(Drive {
             root,
             // Whoever formatted a stick wrote it.
@@ -191,7 +197,8 @@ pub fn drives(tell: &mut dyn FnMut(&[Drive]) -> bool) -> Result<(), ()> {
             file_system: info.map(|i| i.file_system).unwrap_or_default(),
             total,
             free,
-            kind: kind(&probe, &volume, what.removable),
+            kind,
+            medium,
             removable: what.removable,
             uses: in_use.on(&volume),
             volume,
