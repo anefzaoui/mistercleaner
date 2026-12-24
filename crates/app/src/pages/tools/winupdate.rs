@@ -125,7 +125,11 @@ enum Asked<T> {
     Going(Job<Result<T, Fail>>),
     Have(T),
     Failed(Fail),
-    /// Our own fault, or too many questions that never came back.
+    /// It didn't end when it was asked to: its thread is left behind.
+    LetGo,
+    /// Not asked: too many questions never came back.
+    Full,
+    /// Our own fault.
     Broken,
 }
 
@@ -136,15 +140,17 @@ impl<T: Send + 'static> Asked<T> {
     ) -> Asked<T> {
         let ctx = ctx.clone();
         Job::start(&job::THREADS, ask, move || ctx.request_repaint())
-            .map_or(Asked::Broken, Asked::Going)
+            .map_or(Asked::Full, Asked::Going)
     }
 
-    /// Takes in an answer that has come; true when something changed.
-    fn look(&mut self) -> bool {
+    /// Takes in an answer that has come, or lets go of a question that was stopped and hasn't ended
+    /// after `patience`; true when something changed.
+    fn look(&mut self, patience: Duration) -> bool {
         let Asked::Going(job) = self else {
             return false;
         };
         *self = match job.look() {
+            Look::Going if job.is_lost(patience) => Asked::LetGo,
             Look::Going => return false,
             Look::Done(Ok(answer)) => Asked::Have(answer),
             Look::Done(Err(why)) => Asked::Failed(why),
@@ -178,6 +184,11 @@ enum Acting {
         /// The update being done, by its place, and how far it is.
         at: Arc<Mutex<(usize, u8)>>,
     },
+    /// It didn't end when it was asked to. The lists go on; no other act starts beside it.
+    Left {
+        plan: Plan,
+        job: Job<Report>,
+    },
 }
 
 impl Acting {
@@ -190,11 +201,16 @@ impl Acting {
     }
 }
 
+/// Longer than the reader itself waits for Windows to let a stopped question go.
+const PATIENCE: Duration = Duration::from_secs(30);
+
 /// The page's state across frames.
 pub struct State {
     source: Source,
     /// Whether an act may be started; a test says yes, with a made-up system behind it.
     on: fn(Act) -> bool,
+    /// How long a stopped question may still take before it is let go of.
+    patience: Duration,
     tab: Tab,
     standing: Standing,
     /// The last frame the page was drawn in.
@@ -214,6 +230,7 @@ impl Default for State {
         State {
             source: demo::SOURCE,
             on: is_on,
+            patience: PATIENCE,
             tab: Tab::default(),
             standing: Standing::default(),
             seen: None,
@@ -250,14 +267,14 @@ impl State {
             self.standing = (self.source.standing)();
         }
 
-        if self.offered.look() {
+        if self.offered.look(self.patience) {
             self.lay(Tab::Offered);
             self.lay(Tab::Hidden);
         }
-        if self.installed.look() {
+        if self.installed.look(self.patience) {
             self.lay(Tab::Installed);
         }
-        if self.history.look() {
+        if self.history.look(self.patience) {
             self.lay(Tab::History);
         }
         self.look_at_act();
@@ -372,7 +389,8 @@ impl State {
 
     /// Asks the person about `act` on the chosen updates.
     fn ask_about(&mut self, act: Act) {
-        if (self.on)(act) && !self.is_busy() {
+        let free = matches!(self.acting, Acting::No);
+        if (self.on)(act) && free && !self.is_busy() {
             self.acting = Acting::asking(Plan::new(act, &self.chosen()));
         }
     }
@@ -381,6 +399,10 @@ impl State {
     fn go(&mut self, ctx: &egui::Context, plan: Plan, without_point: bool) {
         // Asked here too, and once more where the act itself is.
         if !(self.on)(plan.act) {
+            return;
+        }
+        // One at a time, one that was left behind too.
+        if matches!(self.acting, Acting::Going { .. } | Acting::Left { .. }) {
             return;
         }
         let at = Arc::new(Mutex::new((0, 0)));
@@ -403,16 +425,35 @@ impl State {
     }
 
     fn look_at_act(&mut self) {
-        let Acting::Going { job, .. } = &self.acting else {
+        let (Acting::Going { job, .. } | Acting::Left { job, .. }) = &self.acting else {
             return;
         };
         let look = job.look();
-        if look == Look::Going {
+        let lost = job.is_lost(self.patience);
+        if look == Look::Going && !lost {
             return;
         }
-        let Acting::Going { plan, .. } = std::mem::replace(&mut self.acting, Acting::No) else {
-            return;
+        let (plan, job) = match std::mem::replace(&mut self.acting, Acting::No) {
+            Acting::Going { plan, job, .. } => {
+                if look == Look::Going {
+                    self.last = Some(
+                        "Windows is still at it and didn't stop when asked. No other change \
+                         starts until it ends."
+                            .into(),
+                    );
+                }
+                (plan, job)
+            }
+            Acting::Left { plan, job } => (plan, job),
+            other => {
+                self.acting = other;
+                return;
+            }
         };
+        if look == Look::Going {
+            self.acting = Acting::Left { plan, job };
+            return;
+        }
         match look {
             Look::Done(report) => self.ended(&plan, report),
             _ => {
@@ -502,6 +543,12 @@ impl State {
                 Asked::Going(job) => going(job),
                 Asked::Have(_) => none.into(),
                 Asked::Failed(why) => fail_text(*why),
+                Asked::LetGo => "Windows Update didn't answer, and didn't stop when asked. Mister \
+                                 Cleaner let go of the question; you can ask again."
+                    .into(),
+                Asked::Full => "Windows Update hasn't answered the earlier questions, so no more \
+                                are asked. Restart Mister Cleaner to ask again."
+                    .into(),
                 Asked::Broken => {
                     "Something went wrong inside Mister Cleaner. Its log says what.".into()
                 }
@@ -510,6 +557,7 @@ impl State {
         let ask = "Nothing was asked yet. \"Check for updates\" asks the update service over the \
                    internet.";
         let search = "Asking the update service. This can take some minutes.";
+        let waits = "This is read once the check that goes on now has ended.";
         let read = "Reading what Windows Update has on this PC.";
         Some(match self.tab {
             Tab::Offered => of(&self.offered, "Windows offers nothing.", ask, |j| {
@@ -521,10 +569,10 @@ impl State {
             Tab::Installed => of(
                 &self.installed,
                 "Windows Update knows of no installed update.",
-                "",
+                waits,
                 |j| going(j.lasted(), j.is_stopping(), read),
             ),
-            Tab::History => of(&self.history, "The history is empty.", "", |j| {
+            Tab::History => of(&self.history, "The history is empty.", waits, |j| {
                 going(j.lasted(), j.is_stopping(), read)
             }),
         })
@@ -581,7 +629,9 @@ fn fail_text(why: Fail) -> String {
         Fail::Code(code) => {
             let words = codes::words(code);
             match codes::cause(code) {
-                Cause::Offline | Cause::Server | Cause::Busy => format!("{words} Try again later."),
+                Cause::Offline | Cause::Server | Cause::Busy if !words.contains("again") => {
+                    format!("{words} Try again later.")
+                }
                 Cause::ServiceOff => format!(
                     "{words} Turn it on in Windows' Services (Windows Update) to use this page."
                 ),
@@ -630,7 +680,7 @@ fn past_text(h: &History) -> String {
         s += &format!(", {} failed", count_text(h.failed() as u64));
     }
     if h.unread > 0 {
-        s += &format!(". {} older ones aren't shown", count_text(h.unread as u64));
+        s += &format!(". {} more couldn't be shown", count_text(h.unread as u64));
     }
     s + "."
 }
@@ -1144,7 +1194,8 @@ fn buttons(ui: &mut Ui, bar: Rect, left: f32, right: f32, st: &mut State) {
     let mut x = right;
     for act in st.tab.acts().iter().rev() {
         x -= 120.0;
-        let on = (st.on)(*act) && !busy && !chosen.is_empty();
+        let free = matches!(st.acting, Acting::No);
+        let on = (st.on)(*act) && free && !busy && !chosen.is_empty();
         if w::button(ui, button(x, 120.0), act.label(), false, on).clicked() {
             st.ask_about(*act);
         }

@@ -1,8 +1,9 @@
 //! A question to Windows Update, or an act, on a thread of its own. It may take minutes, so it has
 //! no limit: the page shows how long it has been and offers a stop. A stop, or the page's state
-//! going away, is heard by the work itself ([`Job::stop`]); a thread that never comes back is left
-//! behind, and only a few may be.
+//! going away, is heard by the work itself ([`Job::stop`]). When it isn't ([`Job::is_lost`]), the
+//! page lets go of the job: its thread is left behind, and only a few may be.
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -18,6 +19,8 @@ pub struct Job<T> {
     answer: Receiver<T>,
     stop: Arc<AtomicBool>,
     since: Instant,
+    /// When it was first asked to stop.
+    stopped: OnceCell<Instant>,
 }
 
 /// How a job stands.
@@ -77,6 +80,7 @@ impl<T: Send + 'static> Job<T> {
             answer,
             stop,
             since: Instant::now(),
+            stopped: OnceCell::new(),
         })
     }
 
@@ -93,10 +97,16 @@ impl<T> Job<T> {
     /// Asks the work to stop. It ends when it has heard.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
+        self.stopped.get_or_init(Instant::now);
     }
 
     pub fn is_stopping(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
+    }
+
+    /// Asked to stop longer than `patience` ago, and still not over: a call that never comes back.
+    pub fn is_lost(&self, patience: Duration) -> bool {
+        self.stopped.get().is_some_and(|s| s.elapsed() > patience)
     }
 
     pub fn lasted(&self) -> Duration {
