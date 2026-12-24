@@ -135,16 +135,24 @@ pub fn waits(crashes: &Path) -> bool {
     reports_in(crashes).iter().any(|n| !seen.contains(n))
 }
 
-/// The newest report not offered yet, and how many more wait besides it; every report there
-/// is marked offered now, so each is offered once (the list keeps only reports still there).
+/// The newest report not offered yet that can be read, and how many more wait besides it. That one
+/// alone is marked offered now, so each is shown once, and only what was shown may ever be removed;
+/// the next starts offer the others. (The list keeps only reports still there.)
 pub fn take_offer(crashes: &Path) -> Option<(Report, usize)> {
     let all = reports_in(crashes);
     let seen = offered(crashes);
     let new: Vec<&String> = all.iter().filter(|n| !seen.contains(n)).collect();
-    let first = new.first()?;
-    let path = crashes.join(first.as_str());
-    let text = read(&path, MAX_TEXT)?;
-    let list = all.join("\r\n");
+    let (first, path, text) = new.iter().find_map(|name| {
+        let path = crashes.join(name.as_str());
+        let text = read(&path, MAX_TEXT)?;
+        Some((*name, path, text))
+    })?;
+    let list: Vec<&str> = all
+        .iter()
+        .filter(|n| *n == first || seen.contains(n))
+        .map(String::as_str)
+        .collect();
+    let list = list.join("\r\n");
     if let Err(e) = mcl_ipc::private_write(&crashes.join(OFFERED), list.as_bytes()) {
         tracing::warn!("crash report: the list of reports shown can't be written ({e})");
     }
@@ -172,13 +180,18 @@ pub fn at_start(crashes: PathBuf) -> (Option<(Report, usize)>, Option<JoinHandle
     (offer, started.ok())
 }
 
-/// How long a report stays, as the window says it.
-fn how_long() -> String {
-    use mcl_crash::tidy::{DAYS, MOST};
-    format!(
-        "Mister Cleaner removes this report when it is {DAYS} days old or {MOST} newer ones are kept. \
-         Options > Privacy deletes it sooner."
-    )
+/// How long a report stays, as the window says it, in two lines.
+fn how_long() -> [String; 2] {
+    use mcl_crash::tidy::{DAYS, MOST, ROOM};
+    [
+        format!(
+            "Mister Cleaner removes this report when it is {DAYS} days old, or when {MOST} newer ones"
+        ),
+        format!(
+            "or {} of them are kept. Options > Privacy deletes it sooner.",
+            crate::pages::custom::size_text(ROOM)
+        ),
+    ]
 }
 
 /// Where reports go: a new issue on the project's bug form (`.github/ISSUE_TEMPLATE/bug.yml`).
@@ -630,7 +643,7 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
         1 => notes.push("1 more report from before is in the folder.".to_owned()),
         n => notes.push(format!("{n} more reports from before are in the folder.")),
     }
-    notes.push(how_long());
+    notes.extend(how_long());
     // The report, to read, select and copy, taking the room the notes leave.
     let bottom = r.max.y - PAD - BUTTON.1;
     let notes_top = bottom - 12.0 - 18.0 * notes.len() as f32;
