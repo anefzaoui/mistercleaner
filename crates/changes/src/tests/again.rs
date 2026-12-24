@@ -5,6 +5,7 @@ use super::*;
 use crate::fake::Op;
 use crate::system::ErrorKind;
 use crate::{HOLDING, Left, RegValue, StartType, Status, UndoError, UndoOptions};
+use std::time::SystemTime;
 
 fn place(n: u32) -> RegKey {
     hkcu(&format!(r"Software\Again{n}"))
@@ -185,6 +186,92 @@ fn a_key_made_at_the_last_moment_isnt_written_into() {
         .undo_change(1, 1, UndoOptions { force: true })
         .expect("undone");
     assert_eq!(env.fake.value(&key, "v"), Some(RegValue::dword(2)));
+}
+
+/// Key 2 half removed in batch 1, then value 1 removed in batch 2: undone together, value 1 goes back
+/// first, after both were looked at.
+fn half_a_key() -> (Env, Engine<FakeSystem>) {
+    let env = world();
+    for sub in ["A", "B"] {
+        env.fake
+            .put_value(&place(2).child(sub), "x", RegValue::dword(1));
+    }
+    let mut engine = env.open();
+    env.fake.fail_key_delete_partway();
+    run(&mut engine, vec![Change::DeleteKey { key: place(2) }]);
+    let status = engine.batch(1).expect("batch").steps[&1].status.clone();
+    assert_eq!(status, Status::Failed { partial: true });
+    assert!(!env.fake.key_exists(&place(2).child("A")));
+    assert_eq!(run(&mut engine, vec![delete(1)]).done, [1]);
+    (env, engine)
+}
+
+/// Its program writes into the half removed key between the undo's look at it and its turn.
+#[test]
+fn a_half_removed_key_written_into_during_the_undo_is_asked_about() {
+    let (env, mut engine) = half_a_key();
+    env.fake.before_op(Op::SetValue, 0, nine);
+    let undo = engine.undo_since(SystemTime::UNIX_EPOCH, UndoOptions::default());
+    assert_eq!(undo.undone, [(2, 1)]);
+    assert!(
+        matches!(undo.failed[..], [(1, 1, UndoError::Drifted(_))]),
+        "{:?}",
+        undo.failed
+    );
+    assert_eq!(env.fake.value(&place(2), "v"), Some(RegValue::dword(NINE)));
+    drop(engine);
+    let mut engine = env.open();
+    let again = engine.undo_change(1, 1, UndoOptions::default());
+    assert!(matches!(again, Err(UndoError::Drifted(_))), "{again:?}");
+    engine
+        .undo_change(1, 1, UndoOptions { force: true })
+        .expect("undone");
+    assert_eq!(env.fake.value(&place(2), "v"), Some(RegValue::dword(2)));
+    assert!(env.fake.key_exists(&place(2).child("A")));
+}
+
+/// Even as it is put back: only what is missing is written, and only where nothing is.
+#[test]
+fn what_is_left_of_a_half_removed_key_is_never_written_over() {
+    let (env, mut engine) = half_a_key();
+    env.fake.before_op(Op::ImportKey, 0, nine);
+    engine
+        .undo_change(1, 1, UndoOptions::default())
+        .expect("undone");
+    assert_eq!(env.fake.value(&place(2), "v"), Some(RegValue::dword(NINE)));
+    let missing = place(2).child("A");
+    assert_eq!(env.fake.value(&missing, "x"), Some(RegValue::dword(1)));
+
+    let (env, mut engine) = half_a_key();
+    let theirs = missing.clone();
+    env.fake.before_op(Op::ImportKey, 0, move |f| {
+        f.put_value(&theirs, "x", RegValue::dword(NINE))
+    });
+    let undo = engine.undo_change(1, 1, UndoOptions::default());
+    assert!(undo.is_err());
+    assert_eq!(env.fake.value(&missing, "x"), Some(RegValue::dword(NINE)));
+}
+
+/// The removal of a value failed because the value had just gone. What its program makes of it later is
+/// its own.
+#[test]
+fn a_value_made_again_after_a_failure_is_asked_about() {
+    let env = world();
+    let mut engine = env.open();
+    env.fake
+        .before_op(Op::DeleteValue, 0, |f| f.take_key(&place(2)));
+    let report = run(&mut engine, vec![delete(2)]);
+    assert!(report.done.is_empty(), "{report:?}");
+    let status = engine.batch(1).expect("batch").steps[&1].status.clone();
+    assert_eq!(status, Status::Failed { partial: true });
+    nine(&env.fake);
+    let undo = engine.undo_change(1, 1, UndoOptions::default());
+    assert!(matches!(undo, Err(UndoError::Drifted(_))), "{undo:?}");
+    assert_eq!(env.fake.value(&place(2), "v"), Some(RegValue::dword(NINE)));
+    engine
+        .undo_change(1, 1, UndoOptions { force: true })
+        .expect("undone");
+    assert_eq!(env.fake.value(&place(2), "v"), Some(RegValue::dword(2)));
 }
 
 /// The same for a log: emptied, and written again at the last moment.

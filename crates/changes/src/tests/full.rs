@@ -212,6 +212,34 @@ fn a_key_whose_copy_doesnt_fit_leaves_nothing_behind() {
     assert_eq!(fs::read_dir(folder).map_or(0, Iterator::count), 0);
 }
 
+/// The journal can't be written any more as the second 256 are about to begin: the error still says what
+/// the first were.
+#[test]
+fn a_journal_that_fails_between_two_chunks_doesnt_lose_the_report() {
+    let env = Env::new();
+    let changes = cleaning(&env, CHUNK + 1);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes);
+    // The first chunk's outcomes are written, the second one's intents aren't.
+    env.fake
+        .before_op(Op::Move, CHUNK - 1, |_| room::fail_after(1));
+    let result = engine.run(&preview, &mut yes);
+    let Err(EngineError::NotWritten {
+        report,
+        full: false,
+    }) = result
+    else {
+        panic!("{result:?}");
+    };
+    assert_eq!(report.done.len(), CHUNK);
+    assert!(exists(&env, &file(CHUNK + 1)));
+    drop(engine);
+    let mut engine = env.open();
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(undo.undone.len(), CHUNK);
+}
+
 /// The room goes while changes are made, the spare room too: what was made can't be written down as made.
 /// The error says so, with the report, and the next start finds it all.
 #[test]
