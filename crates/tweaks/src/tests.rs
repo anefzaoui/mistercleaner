@@ -1,7 +1,6 @@
-use mcl_changes::fake::{FakeSystem, SID};
+use mcl_changes::fake::{FakeSystem, Op, SID};
 use mcl_changes::{
-    Change, Config, Engine, Outcome, RegKey, RegRoot, RegValue, Side, StartType, SysError, System,
-    UndoOptions,
+    Change, Config, Engine, ErrorKind, RegKey, RegRoot, RegValue, Side, StartType, SysError, System,
 };
 
 use super::*;
@@ -130,7 +129,7 @@ fn a_right_entry_is_read_whole() {
 fn a_broken_entry_is_refused_with_its_reason() {
     for (from, to, reason) in [
         ("level = \"careful\"", "", "missing field `level`"),
-        ("level = \"careful\"", "levle = \"safe\"", "unknown field"),
+        ("level = \"careful\"", "levels = \"safe\"", "unknown field"),
         ("area = \"privacy\"", "area = \"look\"", "its area is"),
         ("id = \"boat-reports\"", "id = \"Boat reports\"", "an id is"),
         ("boat reports\"", "boat reports.\"", "no full stop"),
@@ -352,14 +351,47 @@ fn what_isnt_on_this_pc_is_passed_over() {
     assert!(matches!(state(&only, &facts), State::NotForThis(_)));
 }
 
-fn engine(sys: &FakeSystem, dir: &std::path::Path) -> Engine<FakeSystem> {
-    let config = Config {
-        side: Side::Windows,
-        dir: dir.to_owned(),
-        protected_paths: Vec::new(),
-        protected_keys: Vec::new(),
-    };
-    Engine::open(sys.clone(), config).unwrap().0
+/// An engine for each side, on one Windows.
+struct Two {
+    admin: Engine<FakeSystem>,
+    own: Engine<FakeSystem>,
+}
+
+impl Two {
+    fn on(sys: &FakeSystem, dir: &std::path::Path) -> Two {
+        let open = |side: Side, name: &str| {
+            let config = Config {
+                side,
+                dir: dir.join(name),
+                protected_paths: Vec::new(),
+                protected_keys: Vec::new(),
+            };
+            Engine::open(sys.clone(), config).unwrap().0
+        };
+        let person = Side::Person {
+            places: Vec::new(),
+            personal: Vec::new(),
+        };
+        Two {
+            admin: open(Side::Windows, "admin"),
+            own: open(person, "own"),
+        }
+    }
+}
+
+impl act::Engines for Two {
+    type System = FakeSystem;
+    fn engine(&mut self, admin: bool) -> Result<&mut Engine<FakeSystem>, String> {
+        Ok(if admin {
+            &mut self.admin
+        } else {
+            &mut self.own
+        })
+    }
+}
+
+fn go_on(_: &SysError) -> bool {
+    true
 }
 
 /// Everything the tweak touches, as it is.
@@ -384,7 +416,7 @@ fn on_and_back_through_the_engine() {
     sys.put_value(&user(BOATS), "SendReports", RegValue::dword(7));
     let before = all(&sys);
     let dir = tempfile::tempdir().unwrap();
-    let mut engine = engine(&sys, &dir.path().join("changes"));
+    let mut engines = Two::on(&sys, dir.path());
     let look = |sys: &FakeSystem| look(sys, &t, windows(19045, Edition::Pro));
 
     let p = plan(&t, &look(&sys), Want::On).unwrap();
@@ -398,29 +430,56 @@ fn on_and_back_through_the_engine() {
     };
     assert_eq!(key.to_string(), format!(r"HKU\{SID}\{HARBOUR}"));
 
-    let mut batches = Vec::new();
-    for part in &p.parts {
-        let preview = engine.preview(&p.title, part.changes.clone());
-        assert_eq!(
-            preview.to_apply().count(),
-            part.changes.len(),
-            "{:?}",
-            preview.lines()
-        );
-        let report = engine.run(&preview, &mut |_: &SysError| true).unwrap();
-        assert!(
-            matches!(report.outcome, Outcome::Complete),
-            "{:?}",
-            report.outcome
-        );
-        batches.push(report.batch.unwrap());
-    }
+    let made = act::make(&p, &mut engines, &mut go_on).unwrap();
+    assert_eq!(made.batches.len(), 2);
     assert_eq!(state(&t, &look(&sys)), State::On);
     assert_eq!(plan(&t, &look(&sys), Want::On), Err(NoPlan::Already));
 
-    for batch in batches.into_iter().rev() {
-        engine.undo_batch(batch, UndoOptions::default());
+    act::take_back(&made, &mut engines).unwrap();
+    assert_eq!(all(&sys), before);
+}
+
+/// The last change fails: what was made before it, on the other side too, is taken back.
+#[test]
+fn one_that_fails_leaves_nothing_changed() {
+    let t = one(RIGHT);
+    let sys = fresh();
+    let before = all(&sys);
+    let dir = tempfile::tempdir().unwrap();
+    let mut engines = Two::on(&sys, dir.path());
+    let facts = look(&sys, &t, windows(19045, Edition::Pro));
+    let p = plan(&t, &facts, Want::On).unwrap();
+    // The first value is the administrator's, the second the person's own.
+    let no = SysError::new(ErrorKind::AccessDenied, "refused");
+    sys.fail(Op::SetValue, 1, no);
+    match act::make(&p, &mut engines, &mut go_on) {
+        Err(act::Stopped::Failed { left, .. }) => assert!(left.is_empty(), "{left:?}"),
+        other => panic!("{other:?}"),
     }
+    assert_eq!(all(&sys), before);
+}
+
+/// What the preview refuses stops the whole switch before its first change.
+#[test]
+fn one_that_is_refused_changes_nothing() {
+    let t = one(RIGHT);
+    let sys = fresh();
+    let dir = tempfile::tempdir().unwrap();
+    let mut engines = Two::on(&sys, dir.path());
+    let facts = look(&sys, &t, windows(19045, Edition::Pro));
+    let mut p = plan(&t, &facts, Want::On).unwrap();
+    // A service is never the person's own to change.
+    let all_own: Vec<Change> = p.parts.iter().flat_map(|p| p.changes.clone()).collect();
+    p.parts = vec![Part {
+        admin: false,
+        changes: all_own,
+    }];
+    let before = all(&sys);
+    let stopped = act::make(&p, &mut engines, &mut go_on);
+    assert!(
+        matches!(stopped, Err(act::Stopped::Refused(_))),
+        "{stopped:?}"
+    );
     assert_eq!(all(&sys), before);
 }
 

@@ -1,0 +1,167 @@
+# Invented tweaks for screenshots and tests (demo.rs): nothing here exists on any Windows, and none
+# of it is ever offered. The end of an id is the state the made-up facts give it.
+area = "made-up"
+
+[[tweak]]
+id = "harbour-reports-off"
+name = "Turn off harbour reports"
+does = "Windows no longer sends a daily report about your boats to the harbour."
+loses = "The harbour can't suggest a quieter berth any more."
+page = "privacy"
+group = "Diagnostic data"
+words = ["telemetry"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [{ from = 10240, proof = "tried: a made-up Windows" }]
+source = [{ url = "https://example.com/harbour", licence = "facts" }]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Example\Harbour'
+name = "AllowReports"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+[[tweak.service]]
+name = "HarbourSvc"
+on = "disabled"
+off = "automatic-delayed"
+
+[[tweak.task]]
+path = '\Example\Harbour\Daily report'
+on = "disabled"
+off = "enabled"
+
+[[tweak]]
+id = "tide-log-partly"
+name = "Stop keeping the tide log"
+does = "Windows no longer writes down each tide."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Diagnostic data"
+level = "safe"
+after = "sign-out"
+admin = false
+windows = [{ from = 7601, proof = "tried: a made-up Windows" }]
+source = [{ url = "https://example.com/tide", licence = "facts" }]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Example\Tide'
+name = "KeepLog"
+kind = "dword"
+on = 0
+off = 1
+
+[[tweak.registry]]
+key = 'HKCU\Software\Example\Tide'
+name = "KeepOldLogs"
+kind = "dword"
+on = 0
+off = 1
+
+[[tweak]]
+id = "paper-boat-on"
+name = "Hide paper boat offers"
+does = "Start no longer shows offers for paper boats."
+loses = "You no longer hear of a new paper boat."
+page = "privacy"
+group = "Ads and tips"
+words = ["suggestions"]
+level = "safe"
+after = "nothing"
+admin = false
+windows = [{ from = 22000, proof = "tried: a made-up Windows" }]
+source = [{ url = "https://example.com/paper-boat", licence = "facts" }]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Example\Start'
+name = "PaperBoatOffers"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "lighthouse-tips-changed"
+name = "Turn off lighthouse tips"
+does = "The lock screen no longer shows tips about lighthouses."
+loses = "You no longer see the lighthouse of the day."
+page = "privacy"
+group = "Ads and tips"
+level = "safe"
+after = "nothing"
+admin = false
+windows = [{ from = 10240, proof = "tried: a made-up Windows" }]
+source = [{ url = "https://example.com/lighthouse", licence = "facts" }]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Example\Lighthouse'
+name = "Tips"
+kind = "dword"
+on = 0
+off = 1
+
+[[tweak]]
+id = "sail-history-policy"
+name = "Turn off the sail history"
+does = "Windows no longer keeps a list of the sails you opened."
+loses = "You can't go back to a sail from the list."
+page = "privacy"
+group = "Activity history"
+level = "careful"
+after = "nothing"
+admin = false
+windows = [{ from = 10240, proof = "tried: a made-up Windows" }]
+source = [{ url = "https://example.com/sail", licence = "facts" }]
+decided-by = [{ key = 'HKLM\SOFTWARE\Policies\Example\Sail', name = "KeepHistory" }]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Example\Sail'
+name = "History"
+kind = "dword"
+on = 0
+off = 1
+
+[[tweak]]
+id = "compass-unread"
+name = "Keep the compass on this PC"
+does = "The compass no longer asks the internet where north is."
+loses = "North may be a little less exact."
+warning = "On a boat, take a real compass with you."
+page = "privacy"
+group = "Location"
+kind = "confirm"
+level = "expert"
+after = "explorer"
+admin = true
+windows = [{ from = 10240, proof = "tried: a made-up Windows" }]
+source = [{ url = "https://example.com/compass", licence = "facts" }]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Example\Compass'
+name = "AskOnline"
+kind = "dword"
+on = 0
+off = 1
+
+[[tweak]]
+id = "old-anchor"
+name = "Turn off the old anchor sound"
+does = "Dropping the anchor no longer makes a sound."
+loses = "You no longer hear the anchor."
+page = "privacy"
+group = "What apps may use"
+level = "safe"
+after = "nothing"
+admin = false
+windows = [{ from = 7601, to = 9600, proof = "tried: a made-up Windows" }]
+source = [{ url = "https://example.com/anchor", licence = "facts" }]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Example\Anchor'
+name = "Sound"
+kind = "text"
+on = ""
+off = "splash.wav"

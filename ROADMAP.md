@@ -217,6 +217,11 @@ Phase E, the classic cleaner's features done properly:
 Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout](docs/debloat.md); each tweak its own switch with an exact undo, each removal saying whether it can come back; from the feature catalog, #9):
 - 📋 The Debloat section, its search and its filter for this PC, once the change engine is in use ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
   - ✅ The layout agreed and written down, with where each menu of the other debloaters is planned
+  - 🔄 The core every tweak page shares
+    - 🔄 The tweaks as data, one file per area, checked strictly when read; their states; the plan of a change and its way back
+    - 🔄 One page for every area: groups, state, search, filter, and what exactly changes, value by value (it only shows them)
+    - 📋 Tried on Windows 7, 10 and 11: the states, then the switches with their undo
+    - 📋 The switches turned on, with their question
   - 📋 The Windows versions of each item confirmed; the features the catalog missed worked through
 - 🔄 Apps ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
   - ✅ The Debloat section in the sidebar, and its Apps page: this account's Store apps by group, each with its icon, publisher, version, date and size, with a search (it only shows them)

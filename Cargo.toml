@@ -142,6 +142,9 @@ windows = { version = "0.62.2", default-features = false, features = [
     "ApplicationModel",
     "Management_Deployment",
     "Win32_System_WinRT",
+    # Whether a scheduled task a tweak names is on (win32/tweaks.rs, #32): the Task Scheduler's COM
+    # object, as on Windows 7.
+    "Win32_System_TaskScheduler",
 ] }
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
 tracing = "0.1.44"

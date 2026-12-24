@@ -3,8 +3,10 @@
 //! Each tweak is an entry of a data file, `data/<area>.toml`; `data/README.md` says how one is
 //! written. This crate reads and checks them ([`read()`]), says what there is to ask Windows
 //! ([`Catalog::asks`]), works out each one's state from the answers ([`state()`]) and what a switch
-//! would change ([`plan()`]), as changes of the change engine. It asks and changes nothing itself.
+//! would change ([`plan()`]), as changes of the change engine, which makes and undoes them
+//! ([`act`]). It has no Windows call of its own.
 
+pub mod act;
 pub mod guarded;
 mod model;
 mod plan;
@@ -14,7 +16,7 @@ mod state;
 pub use model::*;
 pub use plan::{NoPlan, Part, Plan, Want, plan};
 pub use read::{Problem, read};
-pub use state::{Ask, Detail, Fact, Facts, State, Windows, asks, details, state};
+pub use state::{Ask, Detail, Fact, Facts, State, Windows, asks, details, state, windows_name};
 
 /// A page of the Debloat section that holds tweaks, with its groups in the order they are shown.
 #[derive(Clone, Copy, Debug)]
