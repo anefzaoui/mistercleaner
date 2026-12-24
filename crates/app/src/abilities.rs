@@ -9,7 +9,7 @@
 //! only the page that draws the button. An act can also be started by a key, a menu or a command.
 //!
 //! The exception: Mister Cleaner deletes its own old crash reports, for good and with no undo, and no
-//! constant here switches that off.
+//! constant here switches that off (agreed with the maintainer on 24 December 2026, #271).
 //! - What: a report (`.txt`) and the snapshot of its memory beside it (`.dmp`), once the report was
 //!   shown. At a start those over the limits (30 days, the 10 newest, 100 MB) go without a question,
 //!   as does a snapshot alone after 30 days. The button in Options > Privacy asks first, then deletes
