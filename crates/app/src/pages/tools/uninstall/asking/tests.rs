@@ -304,6 +304,9 @@ fn an_entry_cant_push_the_command_away_or_pass_for_it() {
     let lies: Vec<_> = lies.map(|s| s.text.as_str()).collect();
     assert_eq!(lies.len(), 3, "{lies:?}");
     assert!(lies.iter().all(|s| s.ends_with('…')), "{lies:?}");
+    // Cut to the line's own width, well before the end of what is read out.
+    let short = |s: &&str| s.chars().count() < MOST_WRITTEN - 20;
+    assert!(lies.iter().all(short), "{lies:?}");
     // Before the program's own words, not after them.
     assert!(opened.iter().position(|s| s.text == "Program:") > Some(n));
     let last = |drawn: &[crate::text::Seen]| {
