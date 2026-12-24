@@ -282,3 +282,32 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "app-inventory"
+name = "Turn off the inventory of programs"
+does = "Windows no longer lists your programs, files, devices and drivers for Microsoft."
+loses = "Windows can warn you less well before an upgrade that a program or driver won't work."
+page = "privacy"
+group = "Diagnostic data"
+words = ["compatibility", "telemetry"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-appcompat#appcompatturnoffprograminventory" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-appcompat#appcompatturnoffprograminventory", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "DisableInventory"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
