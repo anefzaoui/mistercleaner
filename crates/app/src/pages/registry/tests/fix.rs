@@ -490,7 +490,9 @@ fn why_there_is_no_file_is_said() {
         page.press("Continue");
         page.press("Fix all 6 issues");
         page.settle();
-        assert!(page.has(why.text()), "{:?}", page.texts());
+        // It may take two lines.
+        let all = page.texts().join(" ");
+        assert!(all.contains(why.text()), "{all}");
     }
 }
 
