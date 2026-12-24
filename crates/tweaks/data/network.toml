@@ -209,3 +209,32 @@ kind = "dword"
 on = 1
 off = "not there"
 policy = true
+
+# Only this value is offered: Microsoft advises against turning IPv6 off.
+[[tweak]]
+id = "network-prefer-ipv4"
+name = "Prefer IPv4 over IPv6"
+does = "Windows tries a site's IPv4 address first. IPv6 stays on."
+loses = "On a network with good IPv6, connections no longer use it first."
+warning = "This helps only when your network's IPv6 is broken or slow. Windows is made to use IPv6 first."
+page = "network"
+group = "IP settings"
+words = ["DisabledComponents", "slow websites"]
+kind = "confirm"
+level = "expert"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/configure-ipv6-in-windows" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/configure-ipv6-in-windows", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters'
+name = "DisabledComponents"
+kind = "dword"
+on = 32
+off = "not there"
+also-off = [0]
