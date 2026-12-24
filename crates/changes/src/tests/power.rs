@@ -601,6 +601,13 @@ fn what_an_undo_needs_is_put_on_the_disk() {
     assert_eq!(engine.compact().expect("compact"), 1);
     assert_eq!(synced(Synced::NewJournal), new + 1);
     assert_eq!(synced(Synced::Journal), lines + 1);
+    // The undone removal stays as long as its saved copy: without its line nothing would say whose that is.
+    let saved = env.dir().join(r"holding\b1\1.key.json");
+    assert!(saved.exists() && engine.batch(1).is_some());
+    env.fake.advance(Duration::from_secs(90 * 24 * 3600));
+    engine.purge_batch(1).expect("deleted");
+    engine.compact().expect("compact");
+    assert!(!saved.exists() && engine.batch(1).is_none());
 }
 
 /// A file's move is in memory too until the journal's next flush: a cut takes it back, and the start
