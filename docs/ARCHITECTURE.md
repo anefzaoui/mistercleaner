@@ -1151,7 +1151,8 @@ is off.
   Desktop, Downloads, Music, Pictures, Videos, Favorites, Contacts, Saved Games, Startup), which programs run, or where Mister Cleaner's own
   folders are.
 - Notes and texts that were never saved are left alone like those folders (`NEVER_SAVED`: Notepad's open tabs,
-  Sticky Notes, Voice Recorder, the mail store, Office's unsaved files), whatever a definition says.
+  Sticky Notes, Voice Recorder, snips, the mail store, Office's unsaved files; and, as they are on the disk at each order, the
+  script editor's own saves and Word's `*.asd` files), whatever a definition says.
 - When the window closes, or Windows ends the session, `own_changes::finish` stops what is at work after
   the change it is at and waits, 5 seconds and 2; at Windows' question before the session ends nothing is
   stopped, as another program may refuse. No order opens the engine after that. What is cut all the same
