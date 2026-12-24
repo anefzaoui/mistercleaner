@@ -2313,14 +2313,17 @@ fn switched_and_undone<S: System>(mut engine: mcl_changes::Engine<S>, key: &RegK
     }
 }
 
-/// Nothing outside the tests cleans or deletes for good yet: Run Cleaner (#19) is built in steps,
-/// and the step that puts it behind its button changes this test. The engine is opened in one place
-/// only, `own_changes/door.rs`, and nobody gets there without asking whether the act is closed.
+/// Nothing in the app cleans or deletes for good past the one door, `own_changes/door.rs`: the engine is
+/// opened there and nowhere else, nobody gets there without asking whether the act is closed, and only
+/// there is anything deleted for good (#19). A file to clean is named by the plan, and read by the cleaner.
 #[test]
-fn nothing_starts_a_clean_yet() {
-    const STARTS: [&str; 7] = [
+fn only_the_door_starts_a_clean() {
+    const STARTS: [&str; 10] = [
         "Engine::open",
         "Change::Clean",
+        ".run_with_progress(",
+        ".run_asking(",
+        ".delete_for_good(",
         ".purge(",
         ".purge_batch(",
         ".purge_batch_counted(",
@@ -2355,10 +2358,19 @@ fn nothing_starts_a_clean_yet() {
         }
     }
     assert!(found.len() > 20, "{} files", found.len());
-    // The plan of a clean names its changes and starts nothing: that one text, in that one file.
-    let plan = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/cleaning/plan.rs");
-    let plan = plan.canonicalize().expect("the plan's source");
-    let mut plans = 0;
+    // Who else may name what, and how often. The plan and the cleaner name the changes and start
+    // nothing by that; the cleaner starts a clean, and a deletion, once each, by the door.
+    const MAY: [(&str, &str, usize); 7] = [
+        ("app/src/cleaning/plan.rs", "Change::Clean", 0),
+        ("app/src/cleaning/real/look.rs", "Change::Clean", 0),
+        ("app/src/cleaning/real/run.rs", "Change::Clean", 0),
+        ("app/src/cleaning/real/past.rs", "Change::Clean", 0),
+        ("app/src/cleaning/real/run.rs", ".run_asking(", 1),
+        ("app/src/cleaning/real/past.rs", ".delete_for_good(", 1),
+        // The page orders it of whoever cleans.
+        ("app/src/pages/custom/clean.rs", ".delete_for_good(", 1),
+    ];
+    let mut met = 0;
     let mut doors = 0;
     for file in found {
         let source = std::fs::read_to_string(&file).expect("source");
@@ -2385,20 +2397,30 @@ fn nothing_starts_a_clean_yet() {
             assert!(source.contains(named), "a release knows no test machine");
             let once = "        let (engine, recovery) = Engine::open(system, config)?;\n";
             assert_eq!(source.matches(once).count(), 1);
-            source.replacen("Engine::open(", "", 1)
+            let mut source = source.replacen("Engine::open(", "", 1);
+            for (what, n) in [
+                ("Change::Clean", 1),
+                (".run_with_progress(", 1),
+                (".run_asking(", 1),
+                (".purge_batch_counted(", 1),
+            ] {
+                assert_eq!(source.matches(what).count(), n, "{what}");
+                source = source.replace(what, "");
+            }
+            source
         } else {
             source
         };
-        let source = match file.canonicalize().expect("source") == plan {
-            true => {
-                plans += 1;
-                source.replace("Change::Clean", "")
-            }
-            false => source,
-        };
+        let mut source = source;
+        for (_, what, n) in MAY.iter().filter(|(of, ..)| file.ends_with(of)) {
+            let times = source.matches(what).count();
+            assert!(times > 0 && (*n == 0 || times == *n), "{what}: {times}");
+            source = source.replace(what, "");
+            met += 1;
+        }
         assert_eq!(starts(&source), None, "{}", file.display());
     }
-    assert_eq!((doors, plans), (1, 1), "one door, one plan");
+    assert_eq!((doors, met), (1, MAY.len()), "one door, one cleaner");
 }
 
 /// Before Windows 10 1809 a read-only mark has to come off before the deletion: it is there again
