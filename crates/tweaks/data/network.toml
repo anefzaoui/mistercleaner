@@ -33,3 +33,34 @@ on = 0
 off = "not there"
 also-on = [99]
 policy = true
+
+# Offered elsewhere as a cure for DNS leaks. By Microsoft's text DNS still asks every network, so
+# it isn't called that here.
+[[tweak]]
+id = "network-dns-first"
+name = "Ask DNS before the local network for a name"
+does = "Windows asks DNS first, LLMNR only when DNS has no answer, and NetBIOS last, instead of all at once."
+loses = "Names of devices on your own network can take longer to find."
+page = "network"
+group = "DNS"
+words = ["VPN", "smart multi-homed name resolution"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 9600, to = 19040, proof = "to check: Microsoft's page begins with Windows 10 2004; Windows' policy file says older ones have it" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dnsclient" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dnsclient", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows NT\DNSClient'
+name = "DisableSmartNameResolution"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
