@@ -11,6 +11,7 @@ use crate::theme;
 
 mod custom;
 mod debloat;
+mod defrag;
 #[cfg_attr(
     not(test),
     expect(
@@ -79,6 +80,8 @@ pub struct PageState {
     pub sysinfo: sysinfo::State,
     /// Debloat's facts, read when its page is first shown.
     pub debloat: debloat::State,
+    /// Defrag's drives and what was read of them.
+    pub defrag: defrag::State,
 }
 
 impl Default for PageState {
@@ -101,6 +104,7 @@ impl Default for PageState {
             kept: crate::prefs::Kept::Yes,
             sysinfo: sysinfo::State::default(),
             debloat: debloat::State::default(),
+            defrag: defrag::State::default(),
         }
     }
 }
@@ -111,6 +115,7 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
         Section::Health => health::health(ui, r),
         Section::Custom => custom::custom(ui, r, st),
         Section::Registry => registry::registry(ui, r, st),
+        Section::Defrag => defrag::defrag(ui, r, &mut st.defrag),
         Section::SysInfo => return sysinfo::sysinfo(ui, r, page, st),
         Section::Debloat => return debloat::debloat(ui, r, page, &mut st.debloat),
         Section::Tools | Section::Options => {

@@ -1,0 +1,12 @@
+[package]
+name = "mcl-defrag"
+description = "Mister Cleaner's Defrag section: where a drive's files lie, the figures, the map and the plan"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

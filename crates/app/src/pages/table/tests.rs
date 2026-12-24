@@ -476,3 +476,84 @@ fn an_empty_table_says_why() {
             .contains(&"Nothing starts with Windows.".to_string())
     );
 }
+
+/// A cell's bar takes room of its own: the column is that much wider and the text starts after it;
+/// an empty one, a full one and one out of range stay inside their place.
+#[test]
+fn a_bar_stands_before_its_text() {
+    struct Barred(Made, Option<f32>);
+    impl Rows for Barred {
+        fn cell(&self, id: usize, col: usize) -> String {
+            self.0.cell(id, col)
+        }
+        fn key(&self, id: usize, col: usize) -> SortKey {
+            self.0.key(id, col)
+        }
+        fn name(&self, id: usize) -> String {
+            self.0.name(id)
+        }
+        fn bar(&self, _: usize, col: usize) -> Option<(f32, Color32)> {
+            self.1.filter(|_| col == 1).map(|full| (full, Color32::RED))
+        }
+    }
+    let run = |full: Option<f32>| {
+        let made = Made {
+            cells: vec![vec!["a".into(), "a longer text here".into()]],
+            ..Made::default()
+        };
+        let rows = Barred(made, full);
+        let (ctx, mut st) = (Context::default(), State::default());
+        text::take_drawn();
+        let mut out = ctx.run_ui(RawInput::default(), |ui| {
+            let t = Table {
+                id: id(),
+                label: "Made up",
+                area: AREA,
+                head_h: 34.0,
+                row_h: 20.0,
+                cols: &[Col::new("A", 60.0), Col::new("B", 120.0)],
+                ids: &[0],
+                levels: &[],
+                message: None,
+                menu: &[],
+                take_keys: false,
+                dev: "test",
+            };
+            show(ui, &t, &rows, &mut st);
+        });
+        out.textures_delta.clear();
+        let red: f32 = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Mesh(m) if m.vertices.iter().any(|v| v.color == Color32::RED) => {
+                    Some(m.calc_bounds().width())
+                }
+                _ => None,
+            })
+            .sum();
+        let drawn = text::take_drawn();
+        let x = drawn
+            .iter()
+            .find(|s| s.text == "a longer text here")
+            .unwrap()
+            .pos
+            .x;
+        (x, st.widths.unwrap().1[1], red)
+    };
+    let (x, width, red) = run(None);
+    assert_eq!(red, 0.0);
+    for (full, long) in [
+        (0.0, 0.0),
+        (0.001, 1.0),
+        (0.5, 28.0),
+        (1.0, 56.0),
+        (7.0, 56.0),
+    ] {
+        assert_eq!(
+            run(Some(full)),
+            (x + SHARE_ROOM, width + SHARE_ROOM, long),
+            "{full}"
+        );
+    }
+}

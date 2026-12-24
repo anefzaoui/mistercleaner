@@ -247,7 +247,10 @@ Phase G, the rest of the suite, once the cleaner is stable (each section a modul
 - 📋 Every section a module: the shell knows no section, each section its own crate ([#58](https://github.com/anefzaoui/mistercleaner/issues/58))
   - ✅ The project's rules say where the sections are today and that each is to become a module
 - 📋 The sidebar scrolls, before the second of Defrag and Recover ships ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
-- 📋 Defrag: analyze and defragment drives, retrim SSDs ([#59](https://github.com/anefzaoui/mistercleaner/issues/59))
+- 🔄 Defrag: analyze and defragment drives, retrim SSDs ([#59](https://github.com/anefzaoui/mistercleaner/issues/59))
+  - ✅ The analysis, the map, the plan and the page, on made-up drives, hidden behind a build switch; nothing is moved
+  - 📋 Real drives, read with administrator rights
+  - 📋 Moving files, and Windows' retrim: designed in [docs/defrag.md](docs/defrag.md)
 - 📋 Recover: find and restore deleted files, always to another drive ([#60](https://github.com/anefzaoui/mistercleaner/issues/60))
 
 Across the app:
