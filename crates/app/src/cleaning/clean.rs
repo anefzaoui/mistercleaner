@@ -27,7 +27,8 @@ pub trait Cleaner {
     /// Looks at what cleaning `items` would do: nothing is changed, and no program is touched.
     /// Which programs run is asked once: what the plan leaves for one and what [`Looked::of`] is
     /// given are the same list, or files would go that neither the number nor "You lose" has.
-    /// Again with the same items, it looks anew.
+    /// Again with the same items, it looks anew. An item that nothing can be done of yet has no part
+    /// in the plan; of one that is partly built the plan says what isn't ([`Planned::missing`]).
     fn look(&mut self, order: u64, items: Vec<Selected>);
     /// Cleans what the look under this number told ([`Looked`]), the one the person said yes to,
     /// and nothing else. When it isn't there any more, nothing is cleaned: [`News::Failed`].
@@ -64,15 +65,18 @@ pub enum How {
     /// Kept: the clean can be undone.
     #[default]
     Keep,
-    /// Deleted for good at the end, the backup of the registry entries too. Stopped before that, it
-    /// deletes nothing, and is told as [`How::Keep`]. The clean keeps them
-    /// while it runs, so one that is cut off can still be told, and undone.
+    /// Kept first, as with [`How::Keep`], and when all of it is kept, deleted for good, the backup of
+    /// the registry entries too. Stopped while it keeps, it deletes nothing, and is told as
+    /// [`How::Keep`]. Stopped while it deletes, what it didn't come to is still kept and can be undone
+    /// ([`Cleaned::kept`]). So one that is cut off can be told as well.
     DeleteNow,
 }
 
 /// Whose files are asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Of {
+    /// All that would go by the look under this number, and nothing of what stays.
+    Look(u64),
     /// An item of the last clean, by its place in [`Cleaned::items`].
     Item(usize),
     /// An earlier clean, by its number.
@@ -137,6 +141,11 @@ pub struct Cleaned {
     pub seconds: f32,
     /// Files that didn't fit any more.
     pub rest: u64,
+    /// With [`How::DeleteNow`], stopped or ended while it deleted: so much of `all` is still kept,
+    /// and can be undone.
+    pub kept: Held,
+    /// [`Looked::databases`], of the look it cleaned.
+    pub databases: (u64, u64),
 }
 
 /// How a clean ended.
@@ -161,6 +170,8 @@ pub struct ItemCleaned {
     pub counts: Counts,
     /// Its program ran: nothing of it was tried. With the files that stayed for it.
     pub open: Option<OpenProgram>,
+    /// What isn't done of it yet, so it is still there ([`Planned::missing`]).
+    pub missing: Vec<&'static str>,
 }
 
 /// Why an order wasn't started, or not finished: [`News`] says which.
@@ -170,8 +181,19 @@ pub struct ItemCleaned {
 )]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failed {
-    /// No room to note what is moved, on this drive.
+    /// No room to note what is moved: this drive is full.
     NoRoom(String),
+    /// Other cleans took the places for kept files since the look, on a drive that has room: a new
+    /// look counts them.
+    TooMany,
+    /// The record of what is moved can't be written, on a drive that has room.
+    Unwritten,
+    /// That record is damaged.
+    Damaged,
+    /// A newer Mister Cleaner wrote it.
+    NewerRecord,
+    /// The engine doesn't know any more what it wrote last: only a new start reads that again.
+    Restart,
     /// Other accounts can write to the folder where the files are kept.
     Insecure(String),
     /// Another program has something in that folder open.
@@ -414,6 +436,8 @@ pub enum Fate {
     /// Its deletion failed: it can't be undone, only deleted.
     Stuck,
     Back,
+    /// A clean would take it.
+    Goes,
     Stayed(Why),
 }
 
@@ -421,6 +445,8 @@ pub enum Fate {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Looked {
     pub all: Counts,
+    /// Every item something goes of, also those that cost the person nothing.
+    pub goes: Vec<Goes>,
     /// What the person loses in this clean, by its name: "Firefox cookies".
     pub loses: Vec<String>,
     /// Programs of the ticked items that run now. A hint, told by their file names: which files
@@ -429,7 +455,11 @@ pub struct Looked {
     /// Files that don't fit in this clean, as only so many are kept at once, all cleans
     /// together: they are for the next one, and aren't in `all`.
     pub rest: u64,
-    /// How many files earlier cleans keep now.
+    /// Files that stay because they belong to databases, and their size. They are in no count, not in
+    /// [`Counts::left`] either: this version leaves every database whole.
+    pub databases: (u64, u64),
+    /// How many files the record tells of now, all cleans together. One that was put back counts too,
+    /// until all of its clean is undone or deleted: then the engine takes the clean out.
     pub held: u64,
     /// Items that nothing goes from, and not because their program runs.
     pub empty: usize,
@@ -440,14 +470,28 @@ pub struct Looked {
     pub added: u64,
 }
 
+/// An item of which something goes, as the question names it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Goes {
+    pub label: String,
+    pub what: Held,
+    /// [`Planned::missing`].
+    pub missing: Vec<&'static str>,
+}
+
 /// One item's part in a clean.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Planned {
+    /// Its name in the list, with its group's: "Google Chrome - Cookies".
+    pub label: String,
     /// What the person loses with it, by its name: "Firefox cookies". None for a cache.
     pub loses: Option<String>,
     /// The program it belongs to, named as in [`OpenProgram`].
     pub program: Option<String>,
     pub counts: Counts,
+    /// What Mister Cleaner can't do of it yet, so it is still there after the clean: "the list of
+    /// pages you visited". Then only a part of what it loses goes.
+    pub missing: Vec<&'static str>,
     /// Of its files, those that no item listed ([`Looked::added`]).
     pub added: u64,
 }
@@ -470,12 +514,22 @@ impl Looked {
                 continue;
             }
             let c = item.counts;
-            looked.empty += usize::from(c.files + c.registry == 0);
-            if let Some(what) = item.loses
-                && c.files + c.registry > 0
-                && !looked.loses.contains(&what)
-            {
-                looked.loses.push(what);
+            // One that isn't built as a whole isn't said to have nothing.
+            looked.empty += usize::from(!c.any() && item.missing.is_empty());
+            if c.any() {
+                let part = !item.missing.is_empty();
+                let what = item.loses.map(|what| match part {
+                    true => format!("part of {what}"),
+                    false => what,
+                });
+                if let Some(what) = what.filter(|w| !looked.loses.contains(w)) {
+                    looked.loses.push(what);
+                }
+                looked.goes.push(Goes {
+                    label: item.label,
+                    what: c.held(),
+                    missing: item.missing,
+                });
             }
             looked.all.add(c);
             looked.added += item.added;
@@ -490,13 +544,15 @@ impl Looked {
     }
 }
 
-/// Files and registry entries, together.
+/// Files, emptied folders and registry entries, together.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
     pub files: u64,
     pub bytes: u64,
     /// Registry keys and values.
     pub registry: u64,
+    /// Folders that are removed, as nothing is in them any more.
+    pub folders: u64,
     /// What stays, and why.
     pub left: Vec<(Why, u64)>,
 }
@@ -511,7 +567,23 @@ impl Counts {
         all
     }
 
+    /// Something goes, of whatever kind.
+    pub fn any(&self) -> bool {
+        self.held().any()
+    }
+
+    /// What goes, without what stays.
+    pub fn held(&self) -> Held {
+        Held {
+            files: self.files,
+            bytes: self.bytes,
+            registry: self.registry,
+            folders: self.folders,
+        }
+    }
+
     fn add(&mut self, c: Counts) {
+        self.folders += c.folders;
         self.files += c.files;
         self.bytes += c.bytes;
         self.registry += c.registry;
@@ -585,7 +657,7 @@ pub enum Why {
     Cloud,
     OtherDrive,
     Excluded,
-    /// A folder that isn't empty.
+    /// The folder itself stays, as something is still in it: it counts folders, and no files.
     NotEmpty,
     /// Not a place Mister Cleaner takes files from.
     Refused,
@@ -603,13 +675,15 @@ mod tests {
 
     fn item(what: &str, program: &str, files: u64, left: Vec<(Why, u64)>) -> Planned {
         Planned {
+            label: format!("Item {files}"),
+            missing: Vec::new(),
             loses: (!what.is_empty()).then(|| what.into()),
             program: (!program.is_empty()).then(|| program.into()),
             counts: Counts {
                 files,
                 bytes: files * 10,
-                registry: 0,
                 left,
+                ..Counts::default()
             },
             added: files / 10,
         }
@@ -639,5 +713,43 @@ mod tests {
         let l = Looked::of(items(), vec![]);
         assert_eq!(l.loses, ["Firefox cookies", "Chrome history"]);
         assert_eq!(l.all.files, 132);
+    }
+
+    /// Everything that goes is named, also what costs nothing; what stays isn't.
+    #[test]
+    fn every_item_that_goes_is_named() {
+        let items = vec![
+            item("Firefox cookies", "Firefox", 5, vec![]),
+            item("", "", 20, vec![]),
+            item("", "", 0, vec![(Why::Rights, 3)]),
+            Planned {
+                label: "Folders".into(),
+                counts: Counts {
+                    folders: 2,
+                    ..Counts::default()
+                },
+                ..Planned::default()
+            },
+        ];
+        let l = Looked::of(items, vec![OpenProgram::new("Firefox", false)]);
+        let names: Vec<&str> = l.goes.iter().map(|g| g.label.as_str()).collect();
+        assert_eq!(names, ["Item 20", "Folders"]);
+        assert_eq!((l.all.folders, l.empty), (2, 1));
+    }
+
+    /// Of an item that isn't built as a whole only a part is lost, and it says what stays; one of
+    /// which nothing can be done isn't there at all.
+    #[test]
+    fn a_partly_built_item_loses_only_a_part() {
+        let partly = |files| Planned {
+            missing: vec!["the list of pages you visited"],
+            ..item("Chrome history", "", files, vec![])
+        };
+        let l = Looked::of(vec![partly(4)], vec![]);
+        assert_eq!(l.loses, ["part of Chrome history"]);
+        assert_eq!(l.goes[0].missing, ["the list of pages you visited"]);
+        let l = Looked::of(vec![partly(0)], vec![]);
+        assert!(l.loses.is_empty() && l.goes.is_empty());
+        assert_eq!(l.empty, 0, "it isn't said to have nothing");
     }
 }
