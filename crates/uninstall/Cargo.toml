@@ -1,0 +1,25 @@
+[package]
+name = "mcl-uninstall"
+description = "Mister Cleaner's Uninstall: what a program left behind, several uninstalls in a row, and an entry's Rename and Delete"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[features]
+# The made-up PC, for other crates' tests.
+fake = []
+
+[dependencies]
+# Keys, values and trees as the change engine has them: what is found becomes a change as it is.
+mcl-changes.workspace = true
+
+[dev-dependencies]
+# The changes are made and undone on the engine's own made-up PC.
+mcl-changes = { workspace = true, features = ["fake"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
