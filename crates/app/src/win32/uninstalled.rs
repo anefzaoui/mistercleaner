@@ -251,6 +251,10 @@ impl Pc for ThisPcsPrograms {
         Ok(out)
     }
 
+    fn sees_all_tasks(&self) -> bool {
+        super::is_elevated() == Some(true)
+    }
+
     fn services(&self) -> Result<Vec<Service>, Unread> {
         let top = RegKey::new(RegRoot::LocalMachine, r"SYSTEM\CurrentControlSet\Services");
         let mut out = Vec::new();
@@ -478,5 +482,6 @@ mod tests {
             println!("LEFT\t{}\t{kind}\t{place}\t{}", l.level().word(), l.why());
         }
         println!("STAYS\t{:?}\nUNREAD\t{:?}", found.left, found.unread);
+        println!("LIMITS\t{:?}", found.limits());
     }
 }

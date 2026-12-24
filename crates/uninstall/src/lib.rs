@@ -130,6 +130,9 @@ pub trait Pc {
     /// What a shortcut starts, as written in it; none when it names no file.
     fn shortcut(&self, file: &str) -> Result<Option<String>, Unread>;
     fn tasks(&self) -> Result<Vec<Task>, Unread>;
+    /// Whether [`Pc::tasks`] gives every task. Windows leaves out the ones an account may not read, and
+    /// doesn't say so.
+    fn sees_all_tasks(&self) -> bool;
     fn services(&self) -> Result<Vec<Service>, Unread>;
 }
 

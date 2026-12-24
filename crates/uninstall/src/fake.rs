@@ -25,6 +25,7 @@ pub struct FakePc {
     pub personal: Result<Vec<String>, Unread>,
     pub places: Vec<(Place, String)>,
     pub one_view: bool,
+    pub hides_tasks: bool,
 }
 
 impl Default for FakePc {
@@ -67,6 +68,7 @@ impl FakePc {
             personal: Ok(vec![format!(r"{PROFILE}\Documents")]),
             places: places.clone(),
             one_view: false,
+            hides_tasks: false,
         };
         for (_, path) in &places {
             pc.folder(path);
@@ -294,6 +296,10 @@ impl Pc for FakePc {
 
     fn tasks(&self) -> Result<Vec<Task>, Unread> {
         self.tasks.clone()
+    }
+
+    fn sees_all_tasks(&self) -> bool {
+        !self.hides_tasks
     }
 
     fn services(&self) -> Result<Vec<Service>, Unread> {
