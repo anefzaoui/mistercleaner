@@ -14,6 +14,12 @@ pub const POLICY: &str = r"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate";
 pub const POLICY_AU: &str = r"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU";
 pub const SERVICE: &str = r"SYSTEM\CurrentControlSet\Services\wuauserv";
 
+/// Where Windows keeps what a device management service (Intune and its like) set for updates. Beside
+/// each value it set stands one of the same name with `_ProviderSet`.
+pub const POLICY_MDM: &str = r"SOFTWARE\Microsoft\PolicyManager\current\device\Update";
+/// Whether this is a Windows Server.
+pub const PRODUCT: &str = r"SYSTEM\CurrentControlSet\Control\ProductOptions";
+
 /// `SERVICE_DISABLED`.
 const DISABLED: u32 = 4;
 
@@ -25,6 +31,12 @@ pub type Read<'a> = &'a dyn Fn(&str) -> Result<Vec<(String, Value)>, String>;
 pub struct Standing {
     /// The update server a policy names, its host alone, when a policy says to use it.
     pub server: Option<String>,
+    /// A device management service set policies for updates.
+    pub by_service: bool,
+    /// A policy puts updates off, by days or by a pause.
+    pub puts_off: bool,
+    /// A policy keeps the PC on a chosen version of Windows.
+    pub holds_version: bool,
     /// A policy takes Windows Update away from the person.
     pub access_off: bool,
     /// A policy keeps the PC from Microsoft's own update service.
@@ -41,6 +53,8 @@ pub struct Standing {
     pub windows: (u32, u32),
     /// 11 and later.
     pub is_11: bool,
+    /// Windows Server, whose support has other dates.
+    pub is_server: bool,
 }
 
 /// The host of a server's address: "wsus.example.com" of "http://wsus.example.com:8530".
@@ -67,7 +81,7 @@ impl Standing {
                 Vec::new()
             })
         };
-        let (policy, au) = (key(POLICY), key(POLICY_AU));
+        let (policy, au, mdm) = (key(POLICY), key(POLICY_AU), key(POLICY_MDM));
         let find = |values: &[(String, Value)], name: &str| {
             let of = values.iter().find(|(n, _)| n.eq_ignore_ascii_case(name));
             of.map(|(_, v)| v.clone())
@@ -78,6 +92,39 @@ impl Standing {
             Some(Value::Text(s)) if on(&au, "UseWUServer") => host(&s),
             _ => None,
         };
+        // Only what the service set itself: the key holds Windows' defaults too.
+        let set = |name: &str| {
+            on(&mdm, &format!("{name}_ProviderSet"))
+                .then(|| find(&mdm, name))
+                .flatten()
+        };
+        let by_service = mdm.iter().any(|(name, v)| {
+            name.to_ascii_lowercase().ends_with("_providerset") && *v == Value::Number(1)
+        });
+        let server = server.or_else(|| match set("UpdateServiceUrl") {
+            Some(Value::Text(s)) if s.contains("://") => host(&s),
+            _ => None,
+        });
+        let either = |name: &str| on(&policy, name) || set(name) == Some(Value::Number(1));
+        let days = |name: &str| matches!(set(name), Some(Value::Number(n)) if n > 0);
+        let puts_off = ["DeferQualityUpdates", "DeferFeatureUpdates"]
+            .iter()
+            .any(|n| on(&policy, n))
+            || ["PauseQualityUpdates", "PauseFeatureUpdates"]
+                .iter()
+                .any(|n| either(n))
+            || [
+                "DeferQualityUpdatesPeriodInDays",
+                "DeferFeatureUpdatesPeriodInDays",
+            ]
+            .iter()
+            .any(|n| days(n));
+        let holds_version = on(&policy, "TargetReleaseVersion")
+            || matches!(set("TargetReleaseVersion"), Some(Value::Text(s)) if !s.trim().is_empty());
+        let is_server = read(PRODUCT).is_ok_and(|values| {
+            matches!(find(&values, "ProductType"),
+                Some(Value::Text(kind)) if !kind.eq_ignore_ascii_case("WinNT"))
+        });
         let service_off = match read(SERVICE) {
             Ok(values) => match find(&values, "Start") {
                 Some(Value::Number(n)) => Some(n == DISABLED),
@@ -87,15 +134,18 @@ impl Standing {
         };
         Standing {
             server,
-            access_off: on(&policy, "DisableWindowsUpdateAccess")
-                || on(&policy, "SetDisableUXWUAccess"),
+            by_service,
+            puts_off,
+            holds_version,
+            access_off: on(&policy, "DisableWindowsUpdateAccess") || either("SetDisableUXWUAccess"),
             no_internet: on(&policy, "DoNotConnectToWindowsUpdateInternetLocations"),
-            no_drivers: on(&policy, "ExcludeWUDriversInQualityUpdate"),
+            no_drivers: either("ExcludeWUDriversInQualityUpdate"),
             no_automatic: on(&au, "NoAutoUpdate"),
             service_off,
             unread,
             windows,
             is_11,
+            is_server,
         }
     }
 
@@ -107,6 +157,12 @@ impl Standing {
                 "This PC is managed: an organisation decides on its updates. It asks the update \
                  server {server}, not Microsoft."
             ));
+        } else if self.by_service {
+            out.push(
+                "This PC is managed: a device management service, such as Microsoft Intune, \
+                 decides on its updates."
+                    .into(),
+            );
         }
         if self.service_off == Some(true) {
             out.push(
@@ -126,6 +182,12 @@ impl Standing {
         if self.no_drivers {
             policies.push("leaves drivers out of the updates");
         }
+        if self.puts_off {
+            policies.push("puts updates off");
+        }
+        if self.holds_version {
+            policies.push("keeps this PC on a chosen version of Windows");
+        }
         if self.no_automatic {
             policies.push("turns automatic updates off");
         }
@@ -134,9 +196,9 @@ impl Standing {
                 [] => (*last).to_owned(),
                 _ => format!("{} and {last}", first.join(", ")),
             };
-            let who = match self.server {
-                Some(_) => "",
-                None => " An organisation may have set it, or a program that changes Windows.",
+            let who = match self.server.is_some() || self.by_service {
+                true => "",
+                false => " An organisation may have set it, or a program that changes Windows.",
             };
             out.push(format!("A policy {list}.{who}"));
         }
@@ -150,6 +212,7 @@ impl Standing {
     /// What Microsoft's support of this Windows means for its updates.
     fn support(&self) -> Option<&'static str> {
         match self.windows {
+            _ if self.is_server => None,
             (6, 1) => Some(
                 "Microsoft ended its support for Windows 7 in January 2020. This page shows what \
                  its update service still answers; no answer, or none newer than that, is usual.",

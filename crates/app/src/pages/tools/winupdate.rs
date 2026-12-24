@@ -588,7 +588,7 @@ impl State {
         };
         if let Asked::Have(a) = answer {
             let managed = a.service.as_ref().is_some_and(|s| s.managed);
-            if managed && self.standing.server.is_none() {
+            if managed && self.standing.server.is_none() && !self.standing.by_service {
                 out.insert(
                     0,
                     "This PC is managed: its updates come from an organisation's own server."
