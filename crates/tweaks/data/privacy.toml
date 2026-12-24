@@ -2042,3 +2042,33 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-motion"
+name = "Apps can't use motion data"
+does = "No app from the Store can read how this PC, or a device with it, moves. Other programs are not affected."
+loses = "Step counters and similar apps have no data."
+page = "privacy"
+group = "What apps may use"
+words = ["sensors"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-motion"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessmotion" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessmotion", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessMotion"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
