@@ -1408,3 +1408,35 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "find-my-device"
+name = "Turn off Find my device"
+does = "This PC no longer reports its location to your Microsoft account."
+loses = "You can't find or lock this PC from afar when it is lost or stolen."
+warning = "If this PC is lost or stolen, you can no longer find or lock it with your Microsoft account. Turn it off?"
+page = "privacy"
+group = "Location"
+words = ["lost", "stolen", "tracking"]
+kind = "confirm"
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:findmydevice"
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowfindmydevice" },
+    { from = 15063, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowfindmydevice", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\FindMyDevice'
+name = "AllowFindMyDevice"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
