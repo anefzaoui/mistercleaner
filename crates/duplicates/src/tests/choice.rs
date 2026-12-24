@@ -29,7 +29,7 @@ fn the_last_file_of_a_group_cant_be_ticked() {
     let one = |done, last| Ticked {
         done,
         last,
-        possible: 0,
+        ..Ticked::default()
     };
     assert_eq!(c.tick(&found.groups, &[(0, 0)]), one(1, 0));
     assert_eq!(c.tick(&found.groups, &[(0, 2)]), one(1, 0));
@@ -134,5 +134,24 @@ fn the_list_is_saved_with_every_group_in_lines() {
         "Ticked\tName\tFolder\tSize\tBytes\tDate changed\r\n\r\n2 equal files\r\n\
          No\ta\u{fffd}1\tD:\\\t3 bytes\t3\t17/12/2026\r\n\
          Yes\tb\u{fffd}2\tD:\\\t3 bytes\t3\t17/12/2026\r\n"
+    );
+}
+
+/// On FAT and exFAT the change engine takes no file: none can be ticked there.
+#[test]
+fn files_without_a_lasting_identity_cant_be_ticked() {
+    let disk = FakeDisk::new()
+        .file(r"E:\a", "12345")
+        .file(r"E:\b", "12345")
+        .without_ids("E:");
+    let found = find(&disk, &by_content(&[r"E:\"]));
+    assert!(found.groups[0].compared() && !found.groups[0].removable());
+    let mut c = Choice::default();
+    assert_eq!(c.tick(&found.groups, &[(0, 0)]).fixed, 1);
+    assert!(c.is_empty());
+    let forced = Choice::forced(&[(0, 0)]);
+    assert_eq!(
+        forced.plan(&found.groups).err(),
+        Some(Refused::NotRemovable)
     );
 }

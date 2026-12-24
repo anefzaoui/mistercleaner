@@ -56,6 +56,8 @@ struct State {
     without_ids: Vec<String>,
     /// Folders that can't be opened, or can't be told apart.
     closed: Vec<(String, Fail)>,
+    /// Folders with the number of another one.
+    same_ids: Vec<(String, Identity)>,
 }
 
 /// The disk. Clones are the same one.
@@ -177,6 +179,22 @@ impl FakeDisk {
         self
     }
 
+    /// Folder `other` has the number of `folder`, drive and all: as on a copy of a drive.
+    pub fn same_ids(self, folder: &str, other: &str) -> FakeDisk {
+        let place = self.folder_id(folder).expect("a folder with a number");
+        let other = normal(Path::new(other));
+        self.state().same_ids.push((other, place));
+        self
+    }
+
+    fn folder_id(&self, path: &str) -> Option<Identity> {
+        let st = self.state();
+        match st.nodes.get(&normal(Path::new(path)))?.what {
+            What::Folder(id) => FakeDisk::identity(&st, Path::new(path), id),
+            _ => None,
+        }
+    }
+
     /// The file or folder can't be opened.
     pub fn closed(self, path: &str, fail: Fail) -> FakeDisk {
         match self.body_of(path) {
@@ -226,6 +244,9 @@ impl FakeDisk {
 
     fn identity(st: &State, path: &Path, id: u128) -> Option<Identity> {
         let key = normal(path);
+        if let Some((_, same)) = st.same_ids.iter().find(|(p, _)| *p == key) {
+            return Some(*same);
+        }
         let drive = key.get(..2)?;
         let volume = u64::from(drive.as_bytes()[0]);
         (!st.without_ids.iter().any(|d| d == drive)).then_some(Identity { volume, id })

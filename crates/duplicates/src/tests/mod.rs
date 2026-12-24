@@ -516,3 +516,51 @@ fn an_identity_is_the_drive_and_the_file() {
     let a = Identity { volume: 1, id: 7 };
     assert_ne!(a, Identity { volume: 2, id: 7 });
 }
+
+/// Files that were never compared may all differ: nothing is said to be free without them.
+#[test]
+fn files_never_compared_free_nothing() {
+    let disk = FakeDisk::new()
+        .file(r"D:\A\x", "123")
+        .file(r"D:\B\x", "456");
+    let mut settings = by_content(&[r"D:\"]);
+    settings.by.content = false;
+    settings.by.name = true;
+    let found = find(&disk, &settings);
+    assert_eq!(found.groups.len(), 1);
+    assert_eq!(found.groups[0].extra(), 0);
+}
+
+/// Another drive with the same numbers, as a copy of a drive has: its folders are counted.
+#[test]
+fn a_folder_with_the_number_of_another_is_counted() {
+    let disk = FakeDisk::new()
+        .file(r"D:\Docs\a", "12345")
+        .file(r"E:\Docs\a", "12345")
+        .same_ids(r"D:\Docs", r"E:\Docs");
+    let found = find(&disk, &by_content(&[r"D:\Docs", r"E:\Docs"]));
+    assert_eq!((found.groups.len(), found.left_out.twice), (0, 1));
+    assert!(!found.whole());
+    // The same folder asked for twice is no miss.
+    let found = find(&disk, &by_content(&[r"D:\Docs", r"D:\Docs"]));
+    assert!(found.whole());
+}
+
+#[test]
+fn a_cloud_folder_that_cant_be_judged_is_counted() {
+    let disk = FakeDisk::new()
+        .file(r"D:\Docs\a", "12345")
+        .file(r"D:\Docs\Cloud\a", "12345")
+        .closed(r"D:\Docs\Cloud", Fail::Cloud);
+    let found = find(&disk, &by_content(&[r"D:\Docs"]));
+    assert_eq!((found.groups.len(), found.left_out.cloud), (0, 1));
+    assert!(!found.whole());
+}
+
+#[test]
+fn a_folder_to_leave_out_that_isnt_there_is_counted() {
+    let disk = FakeDisk::new().file(r"D:\Docs\a", "12345");
+    let mut settings = by_content(&[r"D:\Docs"]);
+    settings.exclude = vec![PathBuf::from(r"D:\Docs\Gone")];
+    assert_eq!(find(&disk, &settings).left_out.not_there, 1);
+}
