@@ -1470,3 +1470,33 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "speech-models"
+name = "Don't download new speech models"
+does = "Windows no longer looks for updates of the data it uses to understand and speak."
+loses = "Speech recognition and voices don't get better with time."
+page = "privacy"
+group = "Speech and typing"
+words = ["voice", "downloads"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-speech"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-speech#allowspeechmodelupdate" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-speech#allowspeechmodelupdate", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Speech'
+name = "AllowSpeechModelUpdate"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
