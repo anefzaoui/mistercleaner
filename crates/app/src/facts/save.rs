@@ -35,8 +35,10 @@ struct Offer {
     /// "Save the Summary page as text".
     title: String,
     file: File,
-    /// Why the last try failed.
+    /// What the last try came to, when it didn't save.
     failed: Option<String>,
+    /// The page's switch for copies as it was before the box: put back when nothing is saved.
+    before: Option<bool>,
     scroll: f32,
 }
 
@@ -66,6 +68,7 @@ impl Saving {
                 title,
                 file,
                 failed: None,
+                before: None,
                 scroll: 0.0,
             });
         }
@@ -77,21 +80,23 @@ impl Saving {
     }
 
     /// Draws the box while it is open, and takes the answer of Windows' one. True once a file was
-    /// saved. `hide` is the page's own switch for copies: the box shows and changes the same one.
+    /// saved. `hide` is the page's own switch for copies: the box shows and changes the same one,
+    /// and puts it back when nothing is saved after all.
     pub fn show(&mut self, ui: &Ui, hide: &mut bool) -> bool {
         let mut saved = false;
         if let Some((mut offer, answer)) = self.waiting.take() {
             match answer.try_recv() {
                 Err(TryRecvError::Empty) => self.waiting = Some((offer, answer)),
                 Ok(Outcome::Saved) => saved = true,
-                Ok(Outcome::Cancelled) => {}
+                Ok(Outcome::Cancelled) => *hide = offer.before.unwrap_or(*hide),
                 Ok(Outcome::Failed(why)) => {
-                    offer.failed = Some(why);
+                    offer.failed = Some(format!("Nothing was saved: {why}"));
                     self.open = Some(offer);
                 }
-                // Its thread ended without a word: the log says why.
+                // Its thread ended without a word: the log says why, and nobody knows how far it
+                // came.
                 Err(TryRecvError::Disconnected) => {
-                    offer.failed = Some("an error in Mister Cleaner (the log says more).".into());
+                    offer.failed = Some(UNKNOWN.into());
                     self.open = Some(offer);
                 }
             }
@@ -99,6 +104,7 @@ impl Saving {
         let Some(offer) = &mut self.open else {
             return saved;
         };
+        let before = *offer.before.get_or_insert(*hide);
         let id = Id::unique("facts-save");
         let said = said(offer);
         let title = offer.title.clone();
@@ -124,18 +130,24 @@ impl Saving {
                 self.waiting = Some((offer, answer));
                 ui.ctx().request_repaint();
             }
-            Some(Pressed::Cancel) => self.open = None,
+            Some(Pressed::Cancel) => {
+                self.open = None;
+                *hide = before;
+            }
             None => {}
         }
         saved
     }
 }
 
+/// What the box says when the thread that saves stopped on an error of its own.
+const UNKNOWN: &str = "Mister Cleaner had an error while saving (the log says more). The file may be there or not: look in its folder.";
+
 /// What the box says above its check box.
 fn said(offer: &Offer) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(why) = &offer.failed {
-        out.push(format!("Nothing was saved: {why}"));
+        out.push(why.clone());
         out.push("You can try again with another place or name.".into());
     }
     out.push("A plain text file with the values as they were when this box opened.".into());
