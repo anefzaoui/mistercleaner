@@ -70,29 +70,43 @@ pub fn list(reg: &dyn Registry, texts: &dyn Texts, packages: &Packages) -> Liste
         blocked: blocked.as_deref(),
     };
     // `Software\Classes` is the same in both views; only the classes behind the handlers differ.
-    for (root, whose) in [(Root::Account, "account"), (Root::Machine, "computer")] {
-        for (key, starts) in PLACES {
-            for (sub, handlers) in [("shell", false), (r"shellex\ContextMenuHandlers", true)] {
-                let key = format!(r"Software\Classes\{key}\{sub}");
-                let Ok(names) = reg.keys(root, &key) else {
-                    out.unread.push(format!("{starts} ({whose})"));
+    // Windows shows the account's keys and the computer's as one, so an entry in both is one here.
+    for (key, starts) in PLACES {
+        for (sub, handlers) in [("shell", false), (r"shellex\ContextMenuHandlers", true)] {
+            let key = format!(r"Software\Classes\{key}\{sub}");
+            let mut names: Vec<(String, Whose)> = Vec::new();
+            for (root, whose, word) in [
+                (Root::Account, Whose::Account, "account"),
+                (Root::Machine, Whose::Computer, "computer"),
+            ] {
+                let Ok(found) = reg.keys(root, &key) else {
+                    let place = format!("{starts} ({word})");
+                    if !out.unread.contains(&place) {
+                        out.unread.push(place);
+                    }
                     continue;
                 };
-                out.cut |= names.len() > MOST_ENTRIES;
-                for name in names.iter().take(MOST_ENTRIES) {
-                    let place = Place {
-                        root,
-                        whose,
-                        key: format!(r"{key}\{name}"),
-                        starts,
-                    };
-                    let row = if handlers {
-                        Some(list.handler(&place, name))
-                    } else {
-                        list.command(&place, name)
-                    };
-                    out.rows.extend(row);
+                out.cut |= found.len() > MOST_ENTRIES;
+                for name in found.into_iter().take(MOST_ENTRIES) {
+                    let low = name.to_lowercase();
+                    match names.iter_mut().find(|(n, _)| n.to_lowercase() == low) {
+                        Some((_, of)) => *of = Whose::Both,
+                        None => names.push((name, whose)),
+                    }
                 }
+            }
+            for (name, whose) in &names {
+                let place = Place {
+                    whose: *whose,
+                    key: format!(r"{key}\{name}"),
+                    starts,
+                };
+                let row = if handlers {
+                    Some(list.handler(&place, name))
+                } else {
+                    list.command(&place, name)
+                };
+                out.rows.extend(row);
             }
         }
     }
@@ -109,28 +123,41 @@ pub fn list(reg: &dyn Registry, texts: &dyn Texts, packages: &Packages) -> Liste
     out.finish()
 }
 
-struct Place<'a> {
-    root: Root,
-    whose: &'a str,
+/// In whose registry an entry stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Whose {
+    Account,
+    Computer,
+    Both,
+}
+
+struct Place {
+    whose: Whose,
     /// The entry's own key.
     key: String,
     starts: &'static str,
 }
 
-impl Place<'_> {
+impl Place {
     fn row(&self, name: String) -> Row {
-        let id = format!("{}\n{}", self.whose, self.key.to_lowercase());
-        let mut row = Row::new(id, name, Rule::Menu);
+        let mut row = Row::new(self.key.to_lowercase(), name, Rule::Menu);
         row.starts = self.starts.into();
-        row.notes.push(match self.root {
-            Root::Account => "Only for this account.".into(),
-            _ => "For everyone on this PC.".into(),
-        });
+        row.notes.push(
+            match self.whose {
+                Whose::Account => "Only for this account.",
+                Whose::Computer => "For everyone on this PC.",
+                Whose::Both => {
+                    "This account and the computer both have it. Windows makes one entry of them."
+                }
+            }
+            .into(),
+        );
         row
     }
 
+    /// The entry's values as Windows shows them, the account's and the computer's as one.
     fn values(&self, reg: &dyn Registry, sub: &str) -> Result<Values, Unread> {
-        Values::of(reg, self.root, &format!("{}{sub}", self.key))
+        Values::merged(reg, &format!("{}{sub}", self.key))
     }
 }
 
