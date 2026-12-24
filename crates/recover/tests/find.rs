@@ -69,7 +69,13 @@ fn deleted_files_come_back_with_name_folder_size_and_date() {
             let f = file(&scan, name);
             assert_eq!((&*f.folder, f.folder_known), (*folder, true), "{fs:?} {name}");
             assert_eq!(f.size, wanted.len() as u64, "{fs:?} {name}");
-            assert_eq!(f.state, State::Excellent, "{fs:?} {name}: {:?}", f.why);
+            // Only a PNG proves itself, by its checksums.
+            let proven = if name.ends_with(".png") {
+                (State::Excellent, Why::Proven)
+            } else {
+                (State::Fair, Why::Unproven)
+            };
+            assert_eq!((f.state, f.why), proven, "{fs:?} {name}");
             assert_eq!(f.origin, Origin::Deleted);
             assert_eq!(&content(&mut disk, f), wanted, "{fs:?} {name}");
             // FAT32 counts in steps of two seconds, by the clock on the wall.
@@ -102,7 +108,7 @@ fn what_was_used_again_is_poor_or_lost() {
     for fs in ALL {
         let (_, scan) = search(&m, fs);
         for (name, wanted) in [
-            ("Free.jpg", (State::Excellent, Why::Free)),
+            ("Free.jpg", (State::Fair, Why::Unproven)),
             ("Part.jpg", (State::Poor, Why::SomeUsed(2, 4))),
             ("All.jpg", (State::Lost, Why::AllUsed)),
             ("Start.jpg", (State::Poor, Why::SomeUsed(1, 4))),
@@ -135,42 +141,62 @@ fn a_file_in_parts() {
         if fs == Fs::Fat32 {
             assert_eq!((f.state, f.why, same), (State::Poor, Why::Assumed, false));
         } else {
-            assert_eq!((f.state, same), (State::Excellent, true), "{fs:?}: {:?}", f.why);
+            assert_eq!((f.state, same), (State::Fair, true), "{fs:?}: {:?}", f.why);
         }
         // Nothing in a text proves the order that exFAT's table still has.
         let sure = fs == Fs::Ntfs;
-        assert_eq!(text.state == State::Excellent, sure, "{fs:?}: {:?}", text.why);
+        assert_eq!(text.state == State::Fair, sure, "{fs:?}: {:?}", text.why);
     }
 }
 
-/// Whatever is called excellent and has a content that could be compared is the file as it was.
+/// Untouched files come back byte for byte, whatever they are called; only a proven one is called
+/// excellent. The same files with another's bytes in their middle, their place free again, never are.
 #[test]
-fn excellent_and_compared_means_whole() {
+fn excellent_means_proven() {
     let mut m = Made::default();
     let folder = m.folder(ROOT, "Mixed", false);
     let mut were = Vec::new();
-    for round in 0..2 {
-        for (n, (name, content)) in files::all().into_iter().enumerate() {
-            let name = format!("{round}{n}{}", &name[1..]);
-            let i = m.file(folder, &name, content.clone(), true);
-            if round == 1 {
-                let last = *m.items[i].clusters.last().unwrap();
-                m.used.push(last);
-            }
-            were.push((name, content));
-        }
+    for (n, (name, mut content)) in files::all().into_iter().enumerate() {
+        let name = format!("{n}{}", &name[1..]);
+        m.file(folder, &name, content.clone(), true);
+        were.push((name.clone(), content.clone()));
+        let len = content.len();
+        content[len / 3..len / 2].fill(b'x');
+        m.file(folder, &format!("over {name}"), content, true);
     }
     for fs in ALL {
         let (mut disk, scan) = search(&m, fs);
-        assert_eq!(scan.files.len(), were.len());
-        for (name, content_then) in &were {
+        assert_eq!(scan.files.len(), 2 * were.len());
+        for (name, then) in &were {
             let f = file(&scan, name);
             let excellent = f.state == State::Excellent;
-            assert_eq!(excellent, name.starts_with('0'), "{fs:?} {name}: {:?}", f.why);
-            if excellent {
-                assert_eq!(&content(&mut disk, f), content_then, "{fs:?} {name}");
-            }
+            assert_eq!(excellent, name.ends_with(".png"), "{fs:?} {name}: {:?}", f.why);
+            assert_eq!(&content(&mut disk, f), then, "{fs:?} {name}");
+            let over = file(&scan, &format!("over {name}"));
+            assert_ne!(over.state, State::Excellent, "{fs:?} {name}: {:?}", over.why);
         }
+    }
+}
+
+/// A drive erases in parts: a start that is right says nothing of the rest.
+#[test]
+fn zeros_after_the_start_are_seen() {
+    let mut m = Made::default();
+    for name in ["Film.avi", "Boat.jpg", "Notes.dat"] {
+        let mut content = match name {
+            "Boat.jpg" => files::jpeg(5 * CLUSTER),
+            "Film.avi" => files::all().swap_remove(11).1.repeat(3),
+            _ => files::noise(5 * CLUSTER),
+        };
+        content[2 * CLUSTER..].fill(0);
+        m.file(ROOT, name, content, true);
+    }
+    for fs in [Fs::Ntfs, Fs::ExFat] {
+        let (_, scan) = search(&m, fs);
+        for f in &scan.files {
+            assert_eq!(f.state, State::Poor, "{fs:?} {}: {:?}", f.name, f.why);
+        }
+        assert_eq!(file(&scan, "Notes.dat").why, Why::PartZeros);
     }
 }
 
@@ -189,7 +215,7 @@ fn files_of_the_recycle_bin_have_their_old_names() {
         let (mut disk, scan) = search(&m, fs);
         assert_eq!(scan.files.len(), 3, "{fs:?}");
         for (name, origin, why) in [
-            ("Emptied boat.png", Origin::Deleted, Why::Free),
+            ("Emptied boat.png", Origin::Deleted, Why::Proven),
             ("Kept boat.png", Origin::Bin, Why::InBin),
         ] {
             let f = file(&scan, name);
@@ -256,29 +282,55 @@ fn ntfs_keeps_small_files_in_the_record_and_long_ones_in_several() {
     assert_eq!((f.state, f.why), (State::Excellent, Why::InRecord));
     assert_eq!(content(&mut disk, f), b"Water the plants.");
     let f = file(&scan, "Spread.jpg");
-    assert_eq!((f.state, f.why), (State::Excellent, Why::Free));
+    assert_eq!((f.state, f.why), (State::Fair, Why::Unproven));
     assert_eq!(content(&mut disk, f), photo);
 }
 
-/// Two deleted files at one place: one of them is gone, and nothing says which.
+/// The list that says where a long file is was erased: the file can't be read, which isn't "empty".
+#[test]
+fn a_file_whose_list_is_gone_isnt_empty() {
+    let mut m = Made::default();
+    let i = m.file(ROOT, "Film.mp4", files::mp4(5 * CLUSTER), true);
+    m.items[i].spread = true;
+    let mut image = m.ntfs();
+    let word = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    // Its record's attributes: the list's content becomes zeros, the data after it another kind.
+    let record = 4 * CLUSTER + (24 + i) * 1024;
+    let mut at = record + 56;
+    while word(&image, at) != 0x20 {
+        at += word(&image, at + 4) as usize;
+    }
+    image[at + 24..at + 24 + 64].fill(0);
+    at += word(&image, at + 4) as usize;
+    assert_eq!(word(&image, at), 0x80);
+    image[at..at + 4].copy_from_slice(&0x100u32.to_le_bytes());
+    let mut disk = Disk::new(Cursor::new(image)).unwrap();
+    let scan = quick(&mut disk, &mut |_, _, _| true).unwrap();
+    let f = file(&scan, "Film.mp4");
+    assert_eq!((f.state, f.why), (State::Lost, Why::NoPlace));
+}
+
+/// Two deleted files at one place, in part or exactly: one of them is gone, and nothing says which.
+/// That the content there is proven doesn't say whose it is.
 #[test]
 fn files_at_the_same_place_are_both_poor() {
     let mut m = Made::default();
     let new = m.file(ROOT, "New.jpg", files::jpeg(2 * CLUSTER), true);
     let old = m.file(ROOT, "Old.jpg", files::jpeg(2 * CLUSTER), true);
     m.items[old].clusters = m.items[new].clusters.iter().map(|c| c + 1).collect();
-    m.file(ROOT, "Alone.jpg", files::jpeg(100), true);
-    // One file under two names: moved, then deleted.
-    let one = m.file(ROOT, "Before.jpg", files::jpeg(100), true);
-    let two = m.file(ROOT, "After.jpg", files::jpeg(100), true);
-    m.items[two].clusters = m.items[one].clusters.clone();
+    m.file(ROOT, "Alone.png", files::png(20, 20), true);
+    let before = m.file(ROOT, "Before.png", files::png(20, 20), true);
+    let after = m.file(ROOT, "After.png", files::png(20, 20), true);
+    m.items[after].clusters = m.items[before].clusters.clone();
     // Their content is written in this order: "Old" lies over "New".
-    let (_, scan) = search(&m, Fs::Ntfs);
-    for name in ["Alone.jpg", "Before.jpg", "After.jpg"] {
-        assert_eq!(file(&scan, name).state, State::Excellent, "{name}");
+    for fs in ALL {
+        let (_, scan) = search(&m, fs);
+        assert_eq!(file(&scan, "Alone.png").state, State::Excellent, "{fs:?}");
+        for name in ["New.jpg", "Old.jpg", "Before.png", "After.png"] {
+            let f = file(&scan, name);
+            assert_eq!((f.state, f.why), (State::Poor, Why::SamePlace), "{fs:?} {name}");
+        }
     }
-    assert_eq!(file(&scan, "New.jpg").why, Why::SamePlace);
-    assert_ne!(file(&scan, "Old.jpg").state, State::Excellent);
 }
 
 /// FAT32's short names lose their first letter; a long name has it still.
@@ -331,7 +383,8 @@ fn the_deep_scan_finds_files_by_their_content() {
         for (f, (name, wanted)) in found.iter().zip(&all) {
             assert_eq!(f.origin, Origin::Content);
             assert_eq!(f.name.split_once('.').unwrap().1, &name[2..]);
-            assert_eq!(f.state, State::Excellent);
+            let excellent = f.state == State::Excellent;
+            assert_eq!(excellent, name.ends_with(".png"), "{fs:?} {name}: {:?}", f.why);
             assert_eq!(&content(&mut disk, f), wanted, "{fs:?} {name}");
         }
     }
@@ -356,14 +409,15 @@ fn the_deep_scan_needs_no_file_system() {
 #[test]
 fn a_search_stops_when_told_to_and_keeps_what_it_has() {
     let mut m = Made::default();
-    m.file(ROOT, "Boat.jpg", files::jpeg(500), true);
+    m.file(ROOT, "Boat.png", files::png(20, 20), true);
     for fs in ALL {
         let mut disk = image(&m, fs);
         // Its records are read, their content isn't compared any more.
         let mut go = |step: Step, _: u64, _: u64| step == Step::Records;
         let scan = quick(&mut disk, &mut go).unwrap();
         assert!(scan.stopped, "{fs:?}");
-        assert_eq!(file(&scan, "Boat.jpg").content, Content::NotCompared);
+        let f = file(&scan, "Boat.png");
+        assert_eq!((f.content, f.state), (Content::NotCompared, State::Fair));
         let mut scan = quick(&mut disk, &mut |_, _, _| true).unwrap();
         deep(&mut disk, &mut scan, &mut |_, _, _| false);
         assert!(scan.stopped && scan.files.len() == 1, "{fs:?}");
