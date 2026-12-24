@@ -1098,7 +1098,9 @@ is off.
   registry entry had changed, partly gone, not known, or not begun as the clean ended before it. An error in
   the middle comes with what was done until then, and is told with it. Only an order that failed before its
   first change says that nothing was changed; after a panic nobody knows, and the page says that.
-- **An undo** takes the newest clean first, and never writes over something newer. **Deleting for good** is
+- **An undo** takes the newest clean first, and never writes over something newer. The engine doesn't ask
+  which programs run before it puts back, so this side does: a clean that took files of a program that runs
+  now stays as it is, whole, and the page names the program to close. **Deleting for good** is
   an act of its own behind the door (`Act::DeleteCleans`), with its own switch: it makes and undoes nothing,
   and sees only batches that were made as a clean. What it deleted is read from the journal after it, not
   from its report, which counts what it only wrote off too.
