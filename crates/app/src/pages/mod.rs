@@ -11,13 +11,6 @@ use crate::theme;
 
 mod custom;
 mod debloat;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Startup's switch (#22) and Run Cleaner (#19) ask with it"
-    )
-)]
 pub mod dialog;
 mod health;
 pub(crate) mod options;
@@ -68,6 +61,8 @@ pub struct PageState {
     pub tools_lists: std::collections::HashMap<&'static str, ListState>,
     /// Tools > Startup: its list and how its reading stands.
     pub startup: tools::startup::State,
+    /// Tools > Windows Update: what was asked for and what Windows answered.
+    pub winupdate: tools::winupdate::State,
     /// The issues list's select-all box.
     pub registry_all: bool,
     /// The theme in use; the one just picked in Options > Settings, for prefs.rs to keep (the one
@@ -95,6 +90,7 @@ impl Default for PageState {
             registry_issues: ListState::default(),
             tools_lists: std::collections::HashMap::new(),
             startup: tools::startup::State::default(),
+            winupdate: tools::winupdate::State::default(),
             registry_all: true,
             theme: theme::Choice::default(),
             picked: None,
@@ -119,6 +115,8 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
             let pg = pages[picked.unwrap_or(page)];
             if s == Section::Tools && pg.id == "startup" {
                 tools::startup::startup(ui, r, &mut st.startup);
+            } else if s == Section::Tools && pg.id == "winupdate" {
+                tools::winupdate::winupdate(ui, body, &mut st.winupdate);
             } else if s == Section::Tools {
                 let list = st.tools_lists.entry(pg.id).or_default();
                 tools::tools_page(ui, body, pg, list);

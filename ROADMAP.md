@@ -242,6 +242,11 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
 - 📋 Security: hardening; protections shown and turned back on, never off ([#36](https://github.com/anefzaoui/mistercleaner/issues/36))
 - 📋 Taskbar and Start, File Explorer, Desktop and input ([#37](https://github.com/anefzaoui/mistercleaner/issues/37))
 - 📋 Tools > Repair, a new page: Windows' files, Windows Update and the network ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
+- 🚧 Tools > Windows Update, a new page: the updates and drivers Windows itself offers ([#80](https://github.com/anefzaoui/mistercleaner/issues/80))
+  - ✅ What Windows offers after a click on "Check for updates", what is hidden, what is installed, and the history with its error codes in words; a PC whose updates an organisation manages says so
+  - ✅ Installing, hiding, showing again, removing and a driver's roll back, written with their question and a result for each update, switched off
+  - 📋 The page looked at on a screen, and its lists compared with Windows' own on Windows 7, 8.1, 10 and 11
+  - 📋 Each act tried in test machines, then switched on
 
 Phase G, the rest of the suite, once the cleaner is stable (each section a module, its design learned from open-source projects first):
 - 📋 Every section a module: the shell knows no section, each section its own crate ([#58](https://github.com/anefzaoui/mistercleaner/issues/58))

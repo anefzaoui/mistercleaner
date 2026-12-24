@@ -35,6 +35,8 @@ mcl-changes.workspace = true
 mcl-debloat.workspace = true
 # The Registry section's rules (#20): the page's scan takes them next.
 mcl-registry.workspace = true
+# Tools > Windows Update's rules and words (#80).
+mcl-winupdate.workspace = true
 mcl-ipc.workspace = true
 # The settings, kept between runs (prefs.rs, #16).
 mcl-settings.workspace = true
@@ -54,6 +56,8 @@ windows-sys.workspace = true
 raw-window-handle.workspace = true
 # The desktop's shell over COM, to open links and folders unelevated (win32.rs).
 windows.workspace = true
+# The object Windows Update calls back (win32/winupdate.rs).
+windows-core.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 # Embeds the program's icon and version info (build.rs).

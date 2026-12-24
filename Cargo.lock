@@ -2296,6 +2296,7 @@ dependencies = [
  "mcl-sysinfo",
  "mcl-update",
  "mcl-version",
+ "mcl-winupdate",
  "raw-window-handle",
  "serde_json",
  "tempfile",
@@ -2303,6 +2304,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "windows",
+ "windows-core",
  "windows-sys 0.61.2",
  "winit",
 ]
@@ -2416,6 +2418,10 @@ dependencies = [
  "serde_json",
  "winresource",
 ]
+
+[[package]]
+name = "mcl-winupdate"
+version = "0.1.0-pre.1"
 
 [[package]]
 name = "memchr"

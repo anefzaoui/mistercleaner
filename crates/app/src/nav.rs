@@ -112,6 +112,7 @@ const fn p(id: &'static str, label: &'static str) -> Page {
 pub const TOOLS: &[Page] = &[
     p("uninstall", "Uninstall"),
     p("updater", "Software Updater"),
+    p("winupdate", "Windows Update"),
     p("startup", "Startup"),
     p("plugins", "Browser Plugins"),
     p("analyzer", "Disk Analyzer"),

@@ -31,6 +31,8 @@ mcl-changes = { path = "crates/changes" }
 mcl-debloat = { path = "crates/debloat" }
 # The Registry section: what counts as left behind, and why (#20).
 mcl-registry = { path = "crates/registry" }
+# Tools > Windows Update: groups, result codes in words, the acts' questions (#80).
+mcl-winupdate = { path = "crates/winupdate" }
 
 # Atomic file writes (ipc.json, later the settings), the same storytold craft-libs commit as
 # Mister Download Manager uses.
@@ -141,6 +143,9 @@ windows = { version = "0.62.2", default-features = false, features = [
     "Management_Deployment",
     "Win32_System_WinRT",
 ] }
+# What windows-rs is built on, named for its `implement` macro (win32/winupdate.rs, #80): Windows
+# Update tells a long search's end to an object of ours. The version `windows` brings.
+windows-core = "0.62.2"
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

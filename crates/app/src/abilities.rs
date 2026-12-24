@@ -1,5 +1,5 @@
-//! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
-//! `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as Browser
+//! Nine acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All
+//! are `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as Browser
 //! Plugins and System Restore; their acts aren't here yet.)
 //!
 //! A page whose button for an act does nothing yet checks at build time that the act's constant is
@@ -23,6 +23,15 @@ pub const UNINSTALL: bool = false;
 /// Removing Store apps (Debloat > Apps). No page has a button for it.
 pub const REMOVE_APPS: bool = false;
 const _: () = assert!(!REMOVE_APPS, "nothing in the app starts it yet");
+
+/// Tools > Windows Update: downloading and installing updates and drivers Windows offers.
+pub const INSTALL_UPDATES: bool = false;
+
+/// Tools > Windows Update: hiding an update, and offering it again.
+pub const HIDE_UPDATES: bool = false;
+
+/// Tools > Windows Update: removing an update, and giving a device its earlier driver back.
+pub const REMOVE_UPDATES: bool = false;
 
 /// Deleting something for good, with no way back: Tools > Drive Wiper's "Wipe".
 pub const DELETE_FOR_GOOD: bool = false;
