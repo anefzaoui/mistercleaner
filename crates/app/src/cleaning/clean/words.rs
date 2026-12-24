@@ -170,6 +170,9 @@ pub fn why(w: Why) -> &'static str {
         Why::Recent => "too recent",
         Why::Rights => "needs administrator rights",
         Why::Unread => "not checked yet",
+        Why::Restart => "waiting for a restart",
+        Why::ToEmpty => "still to be emptied",
+        Why::Set => "belonging with one that stays",
     }
 }
 
@@ -262,6 +265,12 @@ fn line(w: Why, n: u64) -> String {
         Why::Recent => format!("{was} made or changed in the last 24 hours."),
         Why::Rights => format!("{needs} administrator rights. That isn't possible yet."),
         Why::Unread => format!("{is} from entries nobody has checked yet."),
+        Why::Restart => "may be needed when Windows restarts.".into(),
+        Why::ToEmpty => format!("{is} only to be emptied. That isn't possible yet."),
+        Why::Set => match one {
+            true => "belongs with a file that stays, so it stays too.".into(),
+            false => "belong with files that stay, so they stay too.".into(),
+        },
     };
     format!("{} {rest}", files(n))
 }
@@ -873,6 +882,7 @@ pub fn put_back(b: &PutBack) -> Vec<String> {
     out.extend(left.into_iter().map(|(why, n, registry)| {
         let what = if registry { entries(n) } else { files(n) };
         let why = match why {
+            Kept::Open => "a program of this clean is running",
             Kept::Newer if registry => "changed since",
             Kept::Newer => "a newer file is in its place",
             Kept::Later if registry => "a later clean took the same entry: undo that one first",
@@ -901,12 +911,20 @@ pub fn put_back(b: &PutBack) -> Vec<String> {
         let what = empty_folders(*n);
         format!("{what} not made again: {}.", not_made_as(*why, its))
     }));
+    out.extend(b.open.iter().map(|p| match p.background {
+        false => format!("{} is open. Close it, then undo again.", p.name),
+        true => format!(
+            "{} is still running in the background. Undo again once it has ended.",
+            p.name
+        ),
+    }));
     out
 }
 
 /// Why emptied folders couldn't be made again. `its`: or "their".
 fn not_made_as(why: Kept, its: &str) -> String {
     match why {
+        Kept::Open => "a program of this clean is running".into(),
         Kept::Newer => format!("something else has {its} name now"),
         Kept::Later => format!("a later clean took {its} place: undo that one first"),
         Kept::Missing => format!("{its} place is gone"),
@@ -1088,6 +1106,10 @@ pub fn fate(f: Fate) -> &'static str {
         Fate::Kept => "Kept",
         Fate::Deleted => "Deleted",
         Fate::Stuck => "Not deleted yet, can't be undone",
+        Fate::Lost => "Its kept copy is gone",
+        Fate::Half => "Partly gone, its backup is kept",
+        Fate::Unknown => "Not known whether it went",
+        Fate::NotBegun => "Stayed: the clean ended before it",
         Fate::Back => "Back where it was",
         Fate::Goes => "Goes",
         Fate::Stayed(w) => match w {
@@ -1104,6 +1126,9 @@ pub fn fate(f: Fate) -> &'static str {
             Why::Recent => "Stayed: made or changed in the last 24 hours",
             Why::Rights => "Stayed: needs administrator rights",
             Why::Unread => "Stayed: nobody has checked this entry yet",
+            Why::Restart => "Stayed: Windows may need it when it restarts",
+            Why::ToEmpty => "Stayed: emptying it isn't possible yet",
+            Why::Set => "Stayed: a file it belongs with stays",
         },
     }
 }
@@ -1905,6 +1930,7 @@ mod tests {
         let kept = [
             Kept::Newer,
             Kept::Later,
+            Kept::Open,
             Kept::Missing,
             Kept::Denied,
             Kept::Unsafe,
