@@ -143,8 +143,8 @@ fn render(s: &str, st: Style, fg: [u8; 3], bg: [u8; 3], ppp: f32) -> crate::win3
 
 /// Keeps the first `most` pixels of each row of a drawn string. The graphics card takes no wider
 /// image, and egui stops the program at one: a path or a registry key of many hundred letters gets
-/// there at a high scale. What goes is beyond the edge of any screen; the string keeps its width in
-/// the layout.
+/// there at a high scale. The end of the string goes. That is mostly beyond the window's edge, but
+/// can be missed where text is set from the right or the middle. The layout keeps the whole width.
 #[cfg(windows)]
 fn cut(g: &mut crate::win32::GdiText, most: usize) {
     if g.w > most {
