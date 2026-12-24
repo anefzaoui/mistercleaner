@@ -303,9 +303,12 @@ fn a_product_is_uninstalled_by_its_code() {
     assert_eq!(product(CODE, &change).as_deref(), Ok(want.as_str()));
     // What the entry says isn't used, whatever it is.
     assert_eq!(product(CODE, r"C:\gone.exe").as_deref(), Ok(want.as_str()));
-    // A key that is no code goes by its command, like any other.
+    // An entry of the installer whose key is no code is no product it knows: it isn't listed, so
+    // nothing of it is started.
     for key in ["Example", "{0A1B2C3D-1111-2222-3333-44445555666G}"] {
-        assert_eq!(product(key, WHOLE).as_deref(), Ok(WHOLE), "{key}");
+        let pc = known(entry(pc(), Hive::Machine, key, WHOLE), COMPUTER, "Example");
+        let pc = number(pc, key, "WindowsInstaller", 1);
+        assert!(programs(&pc).programs.is_empty(), "{key}");
     }
 }
 
