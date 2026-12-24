@@ -11,6 +11,8 @@
 Windows Temporary Files = safe after a day: Files of the last day stay; older ones go, also those opened from a mail or an archive.
 Windows Font Cache = safe
 Windows Logs = loses: Besides logs, downloads Windows and programs are making in the background are lost.
+  without FileKey19=%WinDir%\AppCompat\Backup|*.json
+  without FileKey35=%WinDir%\System32\CatRoot_bak|*|REMOVESELF
   without FileKey36=%WinDir%\System32\catroot2|*.chk;*.jrs;*.log;*.txt
   without FileKey37=%WinDir%\System32\config\systemprofile\AppData\Local\DataSharing\Storage|*.log
 Windows Error Reporting = loses: Reports of past crashes go, and so do settings made for keeping crash dumps.
@@ -714,7 +716,8 @@ Google Quick Share = loses: You may be signed out of the web pages inside this p
 LINE Messenger = loses: Stickers you downloaded go until LINE downloads them again.
 MEGAsync = loses: MEGAsync's backups of its settings go, and so do its logs.
 Nextcloud = loses: Nextcloud's backups of its settings go, and so do its logs.
-Pidgin = loses: Pidgin's spare copies of its settings and contacts go, and so do recently used files.
+Pidgin = loses: Files opened last in Pidgin and programs like it are forgotten. The copies of your contacts stay.
+  without FileKey1=%AppData%\.purple|*.xml~
 Signal Messenger = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
 Syncthing = loses: Syncthing's backups of its settings go, and so do its logs.
 TeamViewer = loses: The record of who connected to this PC goes, and of the PCs you connected to.
@@ -1121,8 +1124,8 @@ Logitech G HUB = loses: You may be signed out of G HUB, and text files of its pl
 Logitech G HUB - Window Size/Location = loses: G HUB forgets the size and the place of its window.
 Logitech Logi Bolt = loses: Logi Bolt's spare copy of its settings goes.
 Logitech Streamlabs Desktop = loses: Streamlabs Desktop's backups of its settings go, and so do its logs.
-NVIDIA App = loses: Performance logs you recorded go, and the history of the web pages inside the NVIDIA app.
-NVIDIA Geforce Experience = loses: Drivers it downloaded go until it downloads them again.
+NVIDIA App = loses: Performance logs you recorded go, with its web pages' history and spare copies of its own files.
+NVIDIA Geforce Experience = loses: Drivers it downloaded go until it needs them again, and spare copies of its files.
 
 # Chat, VPNs, file sync, developer and system tools.
 [winapp2]
@@ -1344,7 +1347,7 @@ YouTube-DL = safe
 
 # Media, drawing and office programs: recent files, lists and what a person made.
 [winapp2]
-4K Video Downloader = loses: The list of what you downloaded goes, and you may be signed out in its built-in browser.
+4K Video Downloader = loses: The list of what you downloaded and its spare copies go; its browser may be signed out.
 4K YouTube to MP3 = loses: The list of what you downloaded goes, and the program forgets your download folder.
 Adobe Photoshop Elements = loses: Photoshop Elements forgets the pictures and folders you opened last.
 Adobe Premiere Elements = loses: Premiere Elements forgets the projects you opened last.
@@ -1483,14 +1486,16 @@ O&O Defrag = loses: The reports of past defragmentations go.
 Patch My PC = loses: Patch My PC's settings go.
 QTTabBar = loses: The tabs it would open again go, and so do recently used files and closed tabs.
 RadeonPro = loses: RadeonPro's spare copies of its settings go.
-Scooter Software Beyond Compare = loses: Beyond Compare's spare copies of its settings go, and it forgets recent files.
+Scooter Software Beyond Compare = loses: Beyond Compare forgets recent files. The backup copies of your sessions stay.
+  without FileKey1=%AppData%\Scooter Software\Beyond Compare*|*.bak
 Seagate SeaTools for Windows = loses: The results of the drive tests you ran go.
 SmartFTP = loses: The logs of your transfers go.
 SoftEther VPN = loses: The program's backups of your VPN connections go, with its logs.
 Soulseek = loses: Soulseek forgets what you searched for.
 SpeedFan = loses: The temperature logs you recorded go.
 SpyHunter = loses: The logs of its scans go.
-Sylpheed = loses: Sylpheed's spare copies of its settings and lists go.
+# Its address book and mail filters are saved with a `.bak` beside them, as its settings are.
+Sylpheed = not offered: the backup copies of the person's address book and mail filters.
 SyncBackFree = loses: The logs of your syncs go.
 Syncovery = loses: The logs of your syncs go.
 TeraCopy = loses: The history of the files you copied goes.

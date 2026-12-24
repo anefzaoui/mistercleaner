@@ -1694,7 +1694,7 @@ b5e805973db1ac81 winapp2/Pale Moon Web Browsing Cookies
 1066689d0239a8b6 winapp2/PerfectDisk
 52d89d6f56390ee5 winapp2/PhraseExpress
 6c9861dd3c105140 winapp2/PicView
-6aa2a117dc76b5d9 winapp2/Pidgin
+a7f388a3da50819a winapp2/Pidgin
 bdc6e99c381fb7df winapp2/Pinnacle Studio
 b6a0f75ff484be05 winapp2/Pioneer Rekordbox
 6ec42552606aec0a winapp2/Plague Inc: Evolved
@@ -1840,7 +1840,7 @@ a4d9b7ecf4c30e98 winapp2/Samsung Studio
 3bac23d0a4eb2ebc winapp2/Samsung Studio Plus
 7192f97f890dfbc0 winapp2/Samsung Update
 52e78830510540a6 winapp2/Sanctum
-aaa8fbcc4d58bdb3 winapp2/Scooter Software Beyond Compare
+e7f2400817754477 winapp2/Scooter Software Beyond Compare
 6b97e191c7329c84 winapp2/Screenpresso
 aa9e700d807613e5 winapp2/Scrivener
 41793a6ff43fdbc8 winapp2/ScummVM
@@ -2170,7 +2170,7 @@ a4c58c75a4748481 winapp2/Windows Grep
 79e9c22ce49b2ba1 winapp2/Windows Image Acquisition
 a559621ccc6d7bc1 winapp2/Windows Installer
 d7b9dcf1fca723ac winapp2/Windows Lock Screen
-987342b833219516 winapp2/Windows Logs
+3b95853faa2e0d06 winapp2/Windows Logs
 aa205d38aaccd111 winapp2/Windows Mail
 b366e484046a844e winapp2/Windows Mail and Calendar
 074238c0deff7dc9 winapp2/Windows Media Extensions

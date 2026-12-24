@@ -109,8 +109,8 @@ fn says_what_stays(s: &str) -> bool {
     (s.ends_with(" stay.") || s.ends_with(" stays.")) && !s.trim_end_matches('.').contains(". ")
 }
 
-/// Entries that leave out only a part of a database, which isn't cleaned until the whole can be:
-/// nothing a person would look for in the sentence.
+/// Entries that leave out only a part of a database, which isn't cleaned until the whole can be, or
+/// Windows' own spare copies: nothing a person would look for in the sentence.
 const HALF_A_DATABASE: &[&str] = &[
     "winapp2/Windows Logs",
     "winapp2/Microsoft Edge Caches",
@@ -270,6 +270,8 @@ fn ways_back_are_not_offered() {
         "winapp2/GoodSync",
         "winapp2/TEdit",
         "winapp2/XWidget",
+        // Copies of its address book and its mail filters.
+        "winapp2/Sylpheed",
     ] {
         assert!(defs.get(id).is_none(), "{id} can be asked for by its id");
         assert!(defs.not_offered.iter().any(|i| i.id == id), "{id}");
