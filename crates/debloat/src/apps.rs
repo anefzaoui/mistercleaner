@@ -351,6 +351,24 @@ const WORK: [(&str, &str, Kept); 37] = [
     ("MicrosoftWindows.Client.WebExperience", "", Kept::Nothing),
 ];
 
+/// Apps that came from the Microsoft Store and aren't there any more, by Microsoft's own pages (read
+/// 2026-12-25). One that is removed can't be installed again.
+const LEFT_THE_STORE: [&str; 7] = [
+    // https://learn.microsoft.com/windows/whats-new/deprecated-features and .../removed-features:
+    // "removed from the Microsoft Store" in July 2024 (3D Builder), on 4 November 2024 (Paint 3D) and
+    // on 1 July 2026 (3D Viewer); Print 3D is no longer available there; Maps was to go by July 2025.
+    "Microsoft.3DBuilder",
+    "Microsoft.Microsoft3DViewer",
+    "Microsoft.MSPaint",
+    "Microsoft.Print3D",
+    "Microsoft.WindowsMaps",
+    // https://learn.microsoft.com/previous-versions/remote-desktop-client/overview
+    "Microsoft.RemoteDesktop",
+    // Mail and Calendar, "by the end of 2024": the Outlook blog of techcommunity.microsoft.com,
+    // "Keeping our Outlook Personal Email Users Safe".
+    "Microsoft.WindowsCommunicationsApps",
+];
+
 /// Microsoft Edge's packages: only its entry in Windows, the browser itself is installed elsewhere.
 const EDGE: [&str; 2] = ["Microsoft.MicrosoftEdge", "Microsoft.MicrosoftEdge.Stable"];
 
@@ -501,6 +519,15 @@ impl App {
     /// The name people see, else the package's.
     pub fn name(&self) -> &str {
         shown(&self.package.display_name).unwrap_or(&self.package.name)
+    }
+
+    /// Whether the Microsoft Store may have it again: it came from there, and Microsoft doesn't say
+    /// that it left.
+    pub fn in_store(&self) -> bool {
+        let p = &self.package;
+        let left = LEFT_THE_STORE.iter();
+        let left = left.filter(|n| p.name.eq_ignore_ascii_case(n)).count() > 0;
+        p.from_store && !(left && from_microsoft(p))
     }
 
     /// What the person may have made in it; none when nobody has looked it up.
@@ -827,6 +854,26 @@ mod tests {
         let weather = "Microsoft.BingWeather";
         assert_eq!(with(weather, STORE, Linux::Unread), Ok(()));
         assert_eq!(with(weather, STORE, Linux::Yes), Err(Keep::Linux));
+    }
+
+    #[test]
+    fn an_app_microsoft_took_out_of_the_store_isnt_there() {
+        let there = |name: &str, id: &str, from_store: bool| {
+            let mut package = whole(name, id);
+            package.from_store = from_store;
+            let group = group(&package).expect("an app");
+            App { package, group }.in_store()
+        };
+        for name in LEFT_THE_STORE {
+            assert!(!there(name, STORE, true), "{name}");
+            assert!(!there(&name.to_uppercase(), STORE, true), "{name}");
+            // Somebody else's app that only has the name.
+            assert!(there(name, "abc", true), "{name}");
+            let named = rules().iter().any(|r| r.fits(&name.to_lowercase(), STORE));
+            assert!(named, "{name} isn't in the table");
+        }
+        assert!(there("Microsoft.Paint", STORE, true));
+        assert!(!there("Microsoft.Paint", STORE, false));
     }
 
     #[test]
