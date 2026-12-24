@@ -151,6 +151,7 @@ fn with_drawn<R>(
     f: impl FnOnce(&Drawn, f32) -> R,
 ) -> R {
     let ppp = ctx.pixels_per_point();
+    let s = &*mcl_language::for_classic(s);
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if c.ppp != ppp.to_bits() {

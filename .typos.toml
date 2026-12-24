@@ -13,6 +13,9 @@ extend-exclude = [
   "crates/cleaners/tests/winapp2-unread.txt",
   # The sorted items' names, copied from the vendored files, with a fingerprint each.
   "crates/cleaners/tests/kinds-read.txt",
+  # Translations: not English (the English file beside them is checked).
+  "crates/language/languages/ar.tsv",
+  "crates/language/languages/fr.tsv",
 ]
 
 [default]
@@ -66,3 +69,5 @@ LinkedInforWindows = "LinkedInforWindows"
 # A Windows licence channel: a Multiple Activation Key, as Windows' licensing names it
 # ("VOLUME_MAK", crates/sysinfo, the Operating System page).
 "MAK" = "MAK"
+# The Bengali script's four-letter code in Unicode (crates/language/src/fonts.rs).
+"Beng" = "Beng"

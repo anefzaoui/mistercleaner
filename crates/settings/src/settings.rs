@@ -23,8 +23,8 @@ pub struct Settings {
     /// The file's format ([`Document::VERSION`] for a file this version wrote; a newer Mister
     /// Cleaner's number is kept). Set by the store as the file is read.
     pub version: u32,
-    /// The interface language: a translation's code (`de`, `pt-br`…); `None` follows Windows'
-    /// display language, the default (Mister Download Manager's choice too).
+    /// The interface language: a translation's code (`de`, `pt-br`…); `None`, the default, and
+    /// `system`, picked in Options, follow Windows' display language.
     pub language: Option<String>,
     /// Look for a newer release when Mister Cleaner starts (Options → Updates). On by default,
     /// as in Mister Download Manager. Nothing reads it yet, and no page shows it: the check at

@@ -1,0 +1,37 @@
+# Mister Cleaner in Arabic (docs/translations.md says how to translate).
+# Written by a machine (Claude, an AI).
+# Not reviewed by a speaker
+@id	language.name	العربية
+	Check for updates	البحث عن تحديثات
+	Checking for updates...	جارٍ البحث عن تحديثات...
+	Couldn't check for updates. Try again later.	تعذّر البحث عن تحديثات. حاول لاحقًا.
+	Dark	داكن
+	Follow Windows	حسب Windows
+	Follow Windows uses the app mode set in Windows' Personalization settings.	يستخدم خيار «حسب Windows» وضع التطبيقات المحدد في إعدادات التخصيص في Windows.
+	Follow Windows uses the first of Windows' display languages that is here.	يستخدم خيار «حسب Windows» أول لغة عرض في Windows متوفرة هنا.
+	Language	اللغة
+	Language: {name}	اللغة: {name}
+	Light	فاتح
+	No newer version found	لا يوجد إصدار أحدث
+	Not saved yet: Mister Cleaner tries again when it closes.	لم يُحفظ بعد: سيحاول Mister Cleaner مجددًا عند إغلاقه.
+	Not saved: this choice is lost when Mister Cleaner closes.	لم يُحفظ: سيُفقد هذا الاختيار عند إغلاق Mister Cleaner.
+	Placeholder: these settings come with the features they change.	صفحة مؤقتة: ستصل هذه الإعدادات مع الميزات التي تغيّرها.
+	Theme	المظهر
+	Theme: {name}	المظهر: {name}
+	Version {version} is available	الإصدار {version} متوفر
+@plural	{n} byte|{n} bytes	{n} بايت|{n} بايت|{n} بايت|{n} بايتات|{n} بايت|{n} بايت
+options	About	حول
+options	Advanced	متقدم
+options	Cookies	ملفات الارتباط
+options	Exclude	استثناء
+options	Include	تضمين
+options	Privacy	الخصوصية
+options	Scheduling	الجدولة
+options	Settings	الإعدادات
+options	Smart Cleaning	التنظيف الذكي
+options	Updates	التحديثات
+options	Users	المستخدمون
+unit	{n} GB	{n} ج.ب
+unit	{n} KB	{n} ك.ب
+unit	{n} MB	{n} م.ب
+unit	{n} TB	{n} ت.ب

@@ -7,14 +7,15 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 use egui::{Event, Id, Key, Rect, Sense, Ui, WidgetInfo, accesskit, pos2};
+use mcl_language::{fill, mark, t};
 use mcl_update::{Found, Install, Net, Sources};
 
 use crate::metrics as m;
 use crate::text::{self, LINK, UI};
 use crate::theme::Theme;
 
-/// The link's text and its name for screen readers.
-const LINK_TEXT: &str = "Check for updates";
+/// The link's text and its name for screen readers, in English.
+const LINK_TEXT: &str = mark("Check for updates");
 
 /// How long a check may take in all. Each connection and read has its own limit (mcl-update's),
 /// but a server that sends a little now and then would stay under those for good.
@@ -86,12 +87,15 @@ impl UpdateCheck {
     /// The line beside the version; none before the first check.
     fn note(&self) -> Option<String> {
         if self.running.is_some() {
-            return Some("Checking for updates...".to_owned());
+            return Some(t("Checking for updates...").to_owned());
         }
         Some(match self.last.as_ref()? {
-            Outcome::NoNewer => "No newer version found".to_owned(),
-            Outcome::Newer(version) => format!("Version {version} is available"),
-            Outcome::Failed => "Couldn't check for updates. Try again later.".to_owned(),
+            Outcome::NoNewer => t("No newer version found").to_owned(),
+            // For translators: {version} is a number like 1.2.0
+            Outcome::Newer(version) => {
+                fill(t("Version {version} is available"), &[("version", version)])
+            }
+            Outcome::Failed => t("Couldn't check for updates. Try again later.").to_owned(),
         })
     }
 }
@@ -250,11 +254,12 @@ fn link_box(left: f32, right: f32, top: f32, ppp: f32) -> Rect {
 
 /// Draws the bar at `r` in the theme `t`, and runs the link and its check.
 pub fn show(ui: &mut Ui, r: Rect, t: &Theme, version: &str, check: &mut UpdateCheck) {
+    let link_text = mcl_language::t(LINK_TEXT);
     ui.painter().rect_filled(r, 0.0, t.header_bg);
     let right = r.max.x - m::LINK_RIGHT_MARGIN;
     let top = r.min.y + m::LINK_TOP;
     // The version, dim and not part of the link, ends where the link's pen starts.
-    let link_left = right - text::width(ui, LINK_TEXT, LINK);
+    let link_left = right - text::width(ui, link_text, LINK);
     let around = link_box(link_left, right, top, ui.ctx().pixels_per_point());
 
     check.poll();
@@ -299,7 +304,7 @@ pub fn show(ui: &mut Ui, r: Rect, t: &Theme, version: &str, check: &mut UpdateCh
         _ => {}
     }
     let busy = check.running.is_some();
-    link.widget_info(|| WidgetInfo::labeled(accesskit::Role::Link, true, LINK_TEXT));
+    link.widget_info(|| WidgetInfo::labeled(accesskit::Role::Link, true, link_text));
     if busy {
         ui.ctx()
             .accesskit_node_builder(link.id, |node| node.set_busy());
@@ -330,7 +335,7 @@ pub fn show(ui: &mut Ui, r: Rect, t: &Theme, version: &str, check: &mut UpdateCh
     if bg != t.header_bg {
         crate::widgets::fill_px(ui, around, bg);
     }
-    text::draw_right(ui, right, top, LINK_TEXT, LINK, fg, bg);
+    text::draw_right(ui, right, top, link_text, LINK, fg, bg);
     // Not while another window has the keys (a screenshot's copy never has them).
     let focused = link.has_focus() || demo == Some(Demo::Focus);
     if focused && crate::list::keyboard_in_use(ui.ctx()) {

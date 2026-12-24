@@ -13,6 +13,8 @@ use crate::pages::options::{NOT_KEPT, NOT_YET, theme_id};
 use crate::prefs::Prefs;
 use crate::theme::Choice;
 
+mod language;
+
 /// A window on the data folder `dir`, as `lib.rs` makes it: `asked` is what the command line
 /// says.
 struct Window {

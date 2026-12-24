@@ -1,0 +1,30 @@
+[package]
+name = "mcl-language"
+description = "Mister Cleaner's texts in the person's language: the translation files, plurals, numbers, sizes and dates, each script's fonts, and the checks that keep the files in step with the code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[features]
+# A release build for tests: the made-up language can be picked in it, as in a debug build.
+dev = []
+# For tests and the `texts` tool only, never the program: the made-up language, a language for one
+# thread, and the reader of the source code (scan.rs).
+tools = []
+
+[dependencies]
+# Reads the translation files, and CLDR's plurals, numbers and dates.
+craft-i18n.workspace = true
+# Windows' list of display languages, as craft-i18n reads it.
+sys-locale.workspace = true
+
+[[example]]
+name = "texts"
+path = "examples/texts.rs"
+required-features = ["tools"]
+
+[lints]
+workspace = true

@@ -15,7 +15,7 @@ path = "src/main.rs"
 [features]
 # A release build that still reads the test switches (MCL_DATA_DIR, MCL_NO_FOREGROUND), for a
 # release-built test copy; debug builds always read them.
-dev = ["mcl-ipc/dev"]
+dev = ["mcl-ipc/dev", "mcl-language/dev"]
 # Crash reports of a build from source name its functions from its own debug info (its .pdb): for
 # `cargo run -p mcl-app --features native-symbols`. Never in a release (a symbol reader of several
 # MB): its reports are named with its .sym files.
@@ -36,6 +36,8 @@ mcl-debloat.workspace = true
 # The Registry section's rules (#20): the page's scan takes them next.
 mcl-registry.workspace = true
 mcl-ipc.workspace = true
+# The texts in the person's language (#45).
+mcl-language.workspace = true
 # The settings, kept between runs (prefs.rs, #16).
 mcl-settings.workspace = true
 mcl-version.workspace = true
@@ -60,6 +62,9 @@ windows.workspace = true
 mcl-version = { workspace = true, features = ["winres"] }
 
 [dev-dependencies]
+# The texts' checks, and a language for one test (languages.rs, #45).
+mcl-language = { workspace = true, features = ["tools"] }
+skrifa.workspace = true
 # The crash tests speak to the real monitor as the app does.
 serde_json.workspace = true
 tempfile.workspace = true
