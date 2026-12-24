@@ -98,6 +98,16 @@ fn is_up_to_date(state: i64) -> bool {
     (state >> 4) & 0xF == 0
 }
 
+/// Defender is on by its own word, while Security Center's list has none that is: both are told.
+fn defenders_word(list: &str) -> Protection {
+    Protection::new(
+        Kind::Antivirus,
+        Standing::On,
+        format!("Microsoft Defender: on, as it says itself. {list}"),
+    )
+    .by(Some(security_program("windowsdefender:")))
+}
+
 /// The antivirus: Security Center's `products`, and Defender's own word on itself.
 pub fn antivirus(
     products: &Result<Vec<Antivirus>, WmiError>,
@@ -127,10 +137,27 @@ pub fn antivirus(
         }
     };
     if products.is_empty() {
-        return new(
-            Standing::Attention,
-            "Windows knows of no antivirus on this PC".into(),
-        );
+        let (standing, says) = match (defender, realtime) {
+            (_, Some(true)) => {
+                return defenders_word("Windows' list of antivirus programs is empty");
+            }
+            (_, Some(false)) => (
+                Standing::Attention,
+                "Microsoft Defender: real-time protection is off. Windows knows of no other \
+                 antivirus on this PC",
+            ),
+            (Ok(None) | Err(WmiError::Missing), None) => (
+                Standing::Attention,
+                "Windows knows of no antivirus on this PC",
+            ),
+            // It is there, or may be, and doesn't say.
+            _ => (
+                Standing::Unknown,
+                "Windows' list of antivirus programs is empty, and Microsoft Defender doesn't say \
+                 whether it is on",
+            ),
+        };
+        return new(standing, says.into());
     }
     let said = |p: &Antivirus| match p.state {
         Some(state) => format!("{}: {}", p.name, antivirus_text(state)),
@@ -161,6 +188,9 @@ pub fn antivirus(
     }
     if let Some(p) = on.first() {
         return of(p, Standing::Attention);
+    }
+    if realtime == Some(true) {
+        return defenders_word(&format!("In Windows' list, {}", said(&products[0])));
     }
     // None is surely on: one whose state Windows doesn't tell may be.
     match products.iter().find(|p| p.state.and_then(is_on).is_none()) {
