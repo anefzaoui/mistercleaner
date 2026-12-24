@@ -269,6 +269,8 @@ impl Clean {
                         | S::Deleted
                         | S::DeletedPartly
                         | S::DeleteNowStopped
+                        | S::AllSkipped
+                        | S::Unsettled
                         | S::Files
                         | S::BackgroundResult
                 ) && let Some(look) = self.question.as_ref().map(|q| q.look)

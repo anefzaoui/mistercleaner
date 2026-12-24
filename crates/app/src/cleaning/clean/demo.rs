@@ -94,6 +94,10 @@ pub enum State {
     QuestionFiles,
     /// "Delete them now", stopped while it deleted.
     DeleteNowStopped,
+    /// A clean that went to its end and skipped everything.
+    AllSkipped,
+    /// A clean that doesn't know of all it did.
+    Unsettled,
     /// Edge runs without a window, and nothing else is ticked.
     OnlyBackground,
     /// An undo that meets each thing that stands in its way for longer: a kept copy that is gone, one
@@ -104,7 +108,7 @@ pub enum State {
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 41] = [
+    pub const ALL: [(&'static str, State); 43] = [
         ("question", State::Question),
         ("delete-now", State::DeleteNow),
         ("one", State::One),
@@ -146,6 +150,8 @@ impl State {
         ("delete-unsure", State::DeleteUnsure),
         ("question-files", State::QuestionFiles),
         ("delete-now-stopped", State::DeleteNowStopped),
+        ("all-skipped", State::AllSkipped),
+        ("clean-unsettled", State::Unsettled),
     ];
 
     fn named(name: &str) -> Option<State> {
@@ -347,6 +353,19 @@ impl Demo {
         {
             i.counts.folders = 4;
         }
+        let mut skipped = 0;
+        if self.state == State::AllSkipped {
+            for i in &mut items {
+                skipped += i.counts.registry;
+                let left = vec![(Why::Changed, i.counts.files)];
+                i.counts = Counts {
+                    left,
+                    ..Counts::default()
+                };
+                i.open = None;
+            }
+        }
+        let unsettled = self.state == State::Unsettled;
         let all = Counts::of(&items);
         // It deletes file by file, and the registry's backup last.
         let kept = match (self.state, how) {
@@ -356,8 +375,12 @@ impl Demo {
             }),
             _ => Held::default(),
         };
-        let listed = how == How::Keep || self.state == State::DeletedPartly || kept.any();
+        let listed =
+            all.any() && (how == How::Keep || self.state == State::DeletedPartly || kept.any());
         Cleaned {
+            skipped,
+            half: u64::from(unsettled),
+            unknown: files(2 * u64::from(unsettled), 0),
             databases: match self.state {
                 State::Result | State::Deleted => DATABASES,
                 _ => (0, 0),
@@ -376,9 +399,9 @@ impl Demo {
     /// Tells how a clean ended, and puts it into the list.
     fn end_clean(&mut self, order: u64, how: How, end: End) {
         let done = self.cleaned(how, end);
-        self.past.insert(
-            0,
-            Past {
+        // What was skipped isn't in the list: the engine takes such a batch out of its record.
+        if done.all.any() {
+            let newest = Past {
                 clean: NEW,
                 at: Moment {
                     year: 2026,
@@ -388,12 +411,12 @@ impl Demo {
                     today: true,
                     this_year: true,
                 },
-                files: done.all.files,
+                files: done.all.files + done.unknown.files,
                 bytes: done.all.bytes,
-                registry: done.all.registry,
+                registry: done.all.registry + done.half,
                 folders: done.all.folders,
                 gone: Held::default(),
-                unsure: Held::default(),
+                unsure: done.unknown,
                 state: match how {
                     How::Keep => PastState::Kept,
                     How::DeleteNow if done.kept.any() => PastState::PartlyDeleted {
@@ -408,8 +431,9 @@ impl Demo {
                     }
                     How::DeleteNow => PastState::Deleted,
                 },
-            },
-        );
+            };
+            self.past.insert(0, newest);
+        }
         let news = match self.state {
             // What it had kept until then is in the list all the same.
             State::CleanUnfinished => News::Unfinished(Failed::Inside),
