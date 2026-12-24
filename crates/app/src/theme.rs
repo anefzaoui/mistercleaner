@@ -142,6 +142,8 @@ pub struct Theme {
     pub item_on: Color32,
     pub item_off: Color32,
     pub box_border: Color32,
+    /// A choice's circle or check box on the page's own background, not in the list.
+    pub choice_border: Color32,
     pub box_fill: Color32,
     pub tick: Color32,
     /// A list's selected item, and its text.
@@ -251,6 +253,7 @@ pub static LIGHT: Theme = Theme {
     item_on: rgb(0x000000),
     item_off: rgb(0x6D6D6D),
     box_border: rgb(0xE1DFDF),
+    choice_border: rgb(0x767676),
     box_fill: rgb(0xFFFFFF),
     tick: rgb(0x000000),
     select: rgb(0x0078D7),
@@ -347,6 +350,7 @@ pub static DARK: Theme = Theme {
     item_on: rgb(0xE8E8E8),
     item_off: rgb(0x9A9A9A),
     box_border: rgb(0x7A7A7A),
+    choice_border: rgb(0x7A7A7A),
     box_fill: rgb(0x1E1E1E),
     tick: rgb(0xE8E8E8),
     select: rgb(0x006CC1),
@@ -552,6 +556,17 @@ mod tests {
         // The scroll bar's thumb on its track: 2:1 (the reference's light one has 1.3:1).
         let r = contrast(t.thumb, t.track);
         assert!(r >= 2.0, "scroll bar thumb: {r:.2}:1");
+    }
+
+    /// The outline of a choice that isn't chosen is all there is of it: 3:1 in both themes.
+    #[test]
+    fn a_choice_not_chosen_can_be_seen() {
+        for (name, t) in [("light", &LIGHT), ("dark", &DARK)] {
+            for (what, bg) in [("page", t.content_bg), ("inside", t.box_fill)] {
+                let r = contrast(t.choice_border, bg);
+                assert!(r >= 3.0, "{name}, {what}: {r:.2}:1");
+            }
+        }
     }
 
     /// The lists' states (#112, #111), in both themes, with our own colours: text reads at 4.5:1

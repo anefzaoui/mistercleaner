@@ -15,6 +15,7 @@ mod clean;
     allow(dead_code, reason = "no release build has a cleaner yet (#19)")
 )]
 mod past;
+mod question;
 
 use std::sync::Arc;
 
@@ -231,7 +232,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         egui::StrokeKind::Inside,
     );
     st.clean.hear();
-    let cleaning = st.clean.panel(ui, p);
+    let cleaning = st.clean.panel(ui, p, &st.custom);
     match &st.custom.run {
         _ if cleaning => {}
         Run::Idle => empty_state(ui, p),
@@ -281,39 +282,26 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         }
         Run::Done(report) => {
             progress_bar(ui, p, 1.0);
-            results(ui, p, report, &mut st.custom_results);
+            results(ui, p, report, &mut st.custom_results, st.clean.can_clean());
         }
     }
 
     let busy = matches!(st.custom.run, Run::Running(_) | Run::Finding);
-    // The buttons keep their distance from the bottom; Run Cleaner and its note, from the right.
     let analyze = if busy { "Cancel" } else { "Analyze" };
-    if st.clean.buttons(ui, p, analyze, busy) {
-        if !busy {
-            // A new Analyze: new rows, the same sort.
-            st.custom_results = st.custom_results.renewed();
+    // The buttons keep their distance from the bottom; Run Cleaner and its note, from the right.
+    match st.clean.buttons(ui, p, analyze, busy) {
+        Some(clean::Button::Analyze) => {
+            if !busy {
+                // A new Analyze: new rows, the same sort.
+                st.custom_results = st.custom_results.renewed();
+            }
+            st.custom.analyze(&wake);
         }
-        st.custom.analyze(&wake);
+        Some(clean::Button::Clean) => st.clean.start_look(),
+        None => {}
     }
-    // Cleaning needs the change engine, which isn't wired to the system yet: Analyze only looks.
-    button_off(
-        ui,
-        Rect::from_min_max(
-            pos2(p.right(877.0), p.bottom(582.0)),
-            pos2(p.right(998.0), p.bottom(614.0)),
-        ),
-        "Run Cleaner",
-    );
-    text::draw_right(
-        ui,
-        p.right(867.0),
-        p.bottom(591.0),
-        "Run Cleaner isn't available yet.",
-        UI,
-        t.panel_dim,
-        t.content_bg,
-    );
-    st.clean.ask(ui);
+    st.clean.find_first(&mut st.custom, &wake);
+    st.clean.ask(ui, || st.custom.selected());
 }
 
 /// The list of a tab (0: Windows, 1: Applications): its keyboard focus is kept by this id.
@@ -619,7 +607,9 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
             _ => None,
         };
     }
-    if let Some((items, on)) = set {
+    // While it cleans, or while the question's files are read, what is ticked stays as it was asked
+    // about.
+    if let Some((items, on)) = set.filter(|_| !st.clean.holds_ticks()) {
         st.custom.set(tab, &items, on);
     }
 }
@@ -883,7 +873,13 @@ fn left_out_text(folders: &[&str]) -> String {
 /// What Analyze found: a summary, then each ticked item's files, size and registry entries, in
 /// the shared list ([`crate::list`]): rows are selected with the mouse and the keys, Ctrl+C or
 /// the context menu copies them, and a scroll bar shows when they don't all fit.
-fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListState) {
+fn results(
+    ui: &mut Ui,
+    p: Place,
+    report: &Report,
+    st: &mut crate::list::ListState,
+    can_clean: bool,
+) {
     use crate::list::{self, BarShow, Command, Geometry, List};
     let t = theme::get();
     let o = p.origin();
@@ -904,7 +900,12 @@ fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListSta
         Some(_) => STOPPED_EARLY.to_string(),
     };
     panel_line(ui, o, 0, &summary, true);
-    panel_line(ui, o, 1, NOTHING_DELETED, false);
+    let note = if can_clean {
+        "Nothing was deleted: Analyze only looks."
+    } else {
+        NOTHING_DELETED
+    };
+    panel_line(ui, o, 1, note, false);
     // Why it stopped early and the folders left out, if so; the table starts below them.
     let width = right - 12.0 - (o.x + PANEL_TEXT_X);
     let note: Vec<String> = [
@@ -1134,11 +1135,14 @@ pub(super) fn button(ui: &mut Ui, r: Rect, label: &str) -> bool {
     resp.clicked()
 }
 
-// Run Cleaner is drawn off, and starts nothing.
+// No build has an engine behind Run Cleaner yet: the button is off, and only the stand-in of tests and
+// debug builds has it on. The order itself asks the constant again ([`clean::Clean`]).
 const _: () = assert!(!crate::abilities::CLEAN, "Run Cleaner starts nothing yet");
 
-/// A button that can't be pressed yet: grey, with dark text.
+/// A button that can't be pressed now: grey, with dark text. A screen reader finds it, as off.
 pub(super) fn button_off(ui: &Ui, r: Rect, label: &str) {
+    ui.interact(r, ui.scope_id().with(("cbtn", label)), Sense::hover())
+        .widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, false, label));
     let t = theme::get();
     let bg = t.action_off_bg;
     px(ui, r.min.x, r.min.y, r.width(), r.height(), bg);

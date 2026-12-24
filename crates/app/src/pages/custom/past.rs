@@ -6,7 +6,7 @@ use egui::{Id, Rect, Ui, pos2, vec2};
 
 use super::clean::{self, Act, Shown, number, say};
 use super::lines;
-use crate::cleaning::clean::{CutFile, Failed, Held, Past, PastState, words};
+use crate::cleaning::clean::{CutFile, Failed, Held, Of, Past, PastState, words};
 use crate::list::{Command, SortKey};
 use crate::metrics::Place;
 use crate::pages::dialog::{self, Dialog, LINE, Plain, Pressed, UNDER, paragraph};
@@ -243,6 +243,9 @@ impl Rows for PastRows<'_> {
     }
 }
 
+/// While the list is asked for.
+pub(super) const READING: &str = "Reading the list of cleans...";
+
 /// What these have together of what `of` tells of each.
 fn sum<'a>(past: impl Iterator<Item = &'a Past>, of: fn(&Past) -> Held) -> Held {
     past.map(of).fold(Held::default(), Held::and)
@@ -296,7 +299,7 @@ pub(super) fn list(
     let note = if let Listed::Unread(why) = listed {
         words::list_unread(why)
     } else if !fresh {
-        "Reading the list of cleans...".into()
+        READING.into()
     } else if all.any() && deletes {
         let mut note = words::deleting_frees(all);
         if stuck.any() {
@@ -349,7 +352,7 @@ pub(super) fn list(
     };
     let rows = PastRows(past);
     let out = clean::table(ui, p, &shown, &rows, st);
-    let files = |id: usize| Act::Files(id as u64, rows.cell(id, 0));
+    let files = |id: usize| Act::Files(Of::Clean(id as u64), rows.cell(id, 0));
     let asked = match out.command {
         Some((Command::ShowFiles, ids)) => ids.first().map(|id| files(*id)),
         Some((Command::Undo, ids)) => Some(held(&ids)).filter(|h| !h.is_empty()).map(Act::Undo),
