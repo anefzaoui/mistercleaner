@@ -1192,6 +1192,9 @@ windows = [
 source = [
     { url = "https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/configuring-additional-lsa-protection", licence = "facts" },
 ]
+decided-by = [
+    { key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System', name = "RunAsPPL" },
+]
 
 # 2 is without a copy in the firmware (UEFI), which couldn't be taken back from Windows.
 [[tweak.registry]]
