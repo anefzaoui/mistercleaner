@@ -1,6 +1,7 @@
 //! The deep scan: files found by their content, where no record is left. Only the start of a cluster
 //! in free space is looked at, because that is where file systems start a file, and only a file whose
-//! own structure leads to its end is listed: its size is then known, and that it lies in one stretch.
+//! own structure leads to its end is listed: its size is then known. How sure the rest is depends on
+//! the kind ([`kinds::followed`]).
 
 use std::collections::HashSet;
 use std::io::{Read, Seek};
@@ -8,7 +9,7 @@ use std::io::{Read, Seek};
 use crate::disk::{Disk, Piece, Place, Stream};
 use crate::finish::View;
 use crate::judge::{Content, Facts, State, rate};
-use crate::kinds::{self, Kind};
+use crate::kinds::{self, Kind, Proof};
 use crate::map::{Account, Space};
 use crate::{Found, MAX_FILES, Origin, Scan, Step, Watch};
 
@@ -82,6 +83,7 @@ fn look<R: Read + Seek>(disk: &mut Disk<R>, space: &mut Space, scan: &mut Scan, 
             stream: Stream::new(&whole, len),
             len,
             left,
+            short: false,
         };
         let end = kinds::end(kind, &mut view);
         spent += left - view.left;
@@ -94,12 +96,18 @@ fn look<R: Read + Seek>(disk: &mut Disk<R>, space: &mut Space, scan: &mut Scan, 
         let ending = kinds::ending(kind, &mut view);
         let count = space.clusters(size);
         let Some(piece) = space.piece(c, count) else { return };
+        let content = match kinds::followed(kind) {
+            Proof::Checksums => Content::Proven,
+            Proof::Fits => Content::Fits,
+            Proof::Start | Proof::Broken => Content::Start,
+        };
         let (state, why) = rate(&Facts {
             size,
             placed: true,
-            sure: true,
+            // That its clusters follow each other is an assumption.
+            sure: false,
             clusters: count,
-            content: Content::Whole,
+            content,
             ..Facts::default()
         });
         number += 1;
@@ -118,7 +126,7 @@ fn look<R: Read + Seek>(disk: &mut Disk<R>, space: &mut Space, scan: &mut Scan, 
             },
             packed: None,
             origin: Origin::Content,
-            content: Content::Whole,
+            content,
             state,
             why,
         });
