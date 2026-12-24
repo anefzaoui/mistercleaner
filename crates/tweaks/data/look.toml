@@ -206,7 +206,7 @@ after = "explorer"
 admin = false
 settings = "ms-settings:taskbar"
 windows = [
-    { from = 9600, to = 19044, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+    { from = 9600, to = 19044, proof = "to check: no page says this Windows has the value" },
     { from = 19045, to = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
     { from = 22000, to = 22000, proof = "to check: the choice came back with 22621.2506, so 22000 seems to have none" },
     { from = 22621, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
