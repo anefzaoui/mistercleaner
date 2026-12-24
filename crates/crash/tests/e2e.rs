@@ -460,13 +460,14 @@ fn an_exit_without_the_clean_mark_is_reported() {
 }
 
 /// A crash in the app's first moments, before its monitor listens, has no one to write its dump. It
-/// still leaves a report: the monitor's own, with the log's last lines (#176).
+/// still leaves a report: the monitor's own, with the log's last lines (#176). The monitor listens only
+/// once crashy's process has ended, so no clock decides which comes first.
 #[test]
 fn a_crash_before_the_monitor_listens_is_reported() {
     let r = run(
         "early-crash",
         How {
-            late: Some(Duration::from_millis(3000)),
+            env: &[("CRASHY_MONITOR_AFTER_APP", "1".into())],
             ..Default::default()
         },
     );

@@ -82,7 +82,8 @@ mod windows {
             ..Default::default()
         });
         let handler = Arc::new(attach(reporter.clone()));
-        // Its first moments: no one is connected yet when its monitor is late.
+        // Its first moments: no one is connected yet, as its monitor waits for it to be gone
+        // (MONITOR_AFTER_APP).
         if mode == "early-crash" {
             assert!(!reporter.connected(), "the monitor was there already");
             tracing::info!(target: APP, "crashy crashes before its monitor is there");
@@ -296,6 +297,33 @@ mod windows {
     /// start does (a cold disk, a virus scan of a new program, a busy CI runner).
     const MONITOR_LATE: &str = "CRASHY_MONITOR_LATE_MS";
 
+    /// Set: the monitor listens only once the app's process has ended, however long that takes.
+    const MONITOR_AFTER_APP: &str = "CRASHY_MONITOR_AFTER_APP";
+
+    /// Waits until the process `pid` has ended. No safe call waits for another program's process.
+    #[allow(unsafe_code)]
+    fn wait_until_ended(pid: u32) {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+        use windows_sys::Win32::System::Threading::{
+            INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+        };
+        // SAFETY: opens a process by its id; the handle is owned right after and open while waited on.
+        unsafe {
+            let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            // It has ended already.
+            if h.is_null() {
+                return;
+            }
+            let app = OwnedHandle::from_raw_handle(h);
+            let ended = WaitForSingleObject(app.as_raw_handle(), INFINITE);
+            assert_eq!(
+                ended, WAIT_OBJECT_0,
+                "the app's process can't be waited for"
+            );
+        }
+    }
+
     /// The monitor, as `--crash-monitor` will run it in Mister Cleaner: its own log, the crate's
     /// watch, and the report made from a dump (the app's report window does that, behind it).
     fn run_monitor(m: mcl_crash::MonitorArgs) {
@@ -304,6 +332,9 @@ mod windows {
             .and_then(|v| v.parse().ok())
         {
             std::thread::sleep(Duration::from_millis(ms));
+        }
+        if std::env::var_os(MONITOR_AFTER_APP).is_some() {
+            wait_until_ended(m.parent);
         }
         logs::init_monitor(&m.data);
         // What the app says of itself, for one that ended before it could.
