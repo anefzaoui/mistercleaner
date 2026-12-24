@@ -67,7 +67,7 @@ impl Harness {
     fn that(state: State, deletes: bool) -> Harness {
         let ctx = Context::default();
         ctx.enable_accesskit();
-        let demo = Rc::new(RefCell::new(Demo::new(state, deletes)));
+        let demo = Rc::new(RefCell::new(Demo::new(state)));
         let mut st = PageState {
             custom_started: true,
             ..PageState::default()
@@ -270,7 +270,7 @@ fn every_state_keeps_inside_the_window() {
 fn an_undo_shows_how_far_it_is() {
     let h = Harness::at(State::PuttingBack);
     h.says("Putting files back...");
-    h.says("127 of 212 files.");
+    h.says("127 of 212 done.");
     let bar = h.nodes.iter().find(|n| n.role() == Role::ProgressIndicator);
     assert_eq!(bar.expect("a bar").numeric_value(), Some(59.0));
     assert!(h.button("Analyze").is_none() && h.button("Past cleans").is_none());
@@ -312,8 +312,8 @@ fn only_cleans_that_keep_files_can_be_undone() {
     let note = "Select a clean to undo it or to delete its files for good.";
     let told = |h: &Harness| h.nodes.iter().any(|n| n.value() == Some(note));
     assert!(told(&h), "a reader has it too");
-    h.click_text(&words::state(PastState::Deleted));
-    assert!(off(&h) && told(&h), "its files are gone");
+    h.click_text("undone; 1 file can't come back: its kept copy is gone");
+    assert!(off(&h) && told(&h), "nothing of it is left");
     h.click_text("212");
     assert!(h.button("Delete for good now").is_some());
     h.click("Undo");
@@ -405,7 +405,7 @@ fn files(files: u64, bytes: u64) -> Held {
     Held {
         files,
         bytes,
-        registry: 0,
+        ..Held::default()
     }
 }
 
@@ -461,7 +461,14 @@ fn a_failed_deletion_can_only_be_tried_again() {
     h.says("Deleted: 210 files");
     h.says("2 couldn't be deleted yet, and can't be undone any more: a program has it open.");
     h.says("partly deleted: 2 files couldn't be deleted yet");
-    assert!(!h.said().contains("still kept"), "{}", h.said());
+    // Of this one: another clean in the list still keeps 12 files, and says so.
+    let row = |h: &Harness| {
+        let names = h.nodes.iter().filter_map(|n| n.label());
+        let mut rows = names.filter(|l| l.contains("212 files"));
+        rows.next().map(str::to_owned)
+    };
+    let failed = row(&h).expect("the clean");
+    assert!(failed.contains("couldn't be deleted yet") && !failed.contains("still kept"));
     h.click_text("212");
     let flat = h.said().replace('\n', " ");
     let only = words::only_deletable(files(2, 0));
@@ -474,7 +481,68 @@ fn a_failed_deletion_can_only_be_tried_again() {
     h.says("Delete 2 kept files for good?");
     h.click("Delete 2 files");
     h.says("Deleted: 2 files, about 1.0 MB freed.");
-    h.says("deleted, can't be undone");
+    assert_eq!(row(&h), None, "nothing is left of it, for the engine too");
+}
+
+/// What the engine can't put back for longer is said with its own reason, and is told in the list
+/// from then on: what is gone or not known never counts as kept.
+#[test]
+fn what_an_undo_cannot_put_back_stays_told() {
+    let h = Harness::at(State::UndoRefused);
+    h.says("202 of 212 files are back. 7 stay kept:");
+    for reason in [
+        "3 files: Windows doesn't allow it.",
+        "4 files: it belongs to another account.",
+        "1 file can't come back: the kept copy is gone.",
+    ] {
+        h.says(reason);
+    }
+    let said = h.said().replace('\n', " ");
+    assert!(said.contains("2 files: what became of it when"), "{said}");
+    h.says("partly undone: 7 files are still kept; 1 file can't come back");
+    let past = &h.st.clean.past[0];
+    assert_eq!((past.gone.files, past.unsure.files), (1, 2));
+}
+
+/// A file nobody knows about is neither deleted nor undone, and the page promises neither.
+#[test]
+fn what_is_not_known_can_neither_be_undone_nor_deleted() {
+    let mut h = Harness::at(State::DeleteUnsure);
+    h.says("Deleted: 211 files and the backup of 7 registry entries");
+    let said = h.said().replace('\n', " ");
+    for part in [
+        "1 isn't deleted, and an undo doesn't put it back either",
+        "What the deleted registry entries held is still in Mister Cleaner's own record.",
+        "what became of 1 file isn't known",
+    ] {
+        assert!(said.contains(part), "{part:?} not in {said}");
+    }
+    h.click_text("212");
+    assert!(h.off("Undo") && h.off("Delete for good now"));
+}
+
+/// Several cleans have one bar, which goes on where the last one ended.
+#[test]
+fn an_undo_of_several_cleans_has_one_bar() {
+    let mut h = Harness::fresh(State::PuttingBack);
+    h.click("Past cleans");
+    h.st.clean.act(Act::Undo(vec![5, 3]));
+    h.settle();
+    h.says("252 of 304 done.");
+}
+
+/// Undo gives back, and deleting takes away for ever: the two don't stand side by side, and don't
+/// look the same.
+#[test]
+fn undoing_and_deleting_stand_apart() {
+    let h = Harness::at(State::Selected);
+    let place = |name: &str| h.button(name).unwrap().bounds().unwrap();
+    let (back, undo, delete) = (place("Back"), place("Undo"), place(DELETE));
+    let gap = delete.x0 - undo.x1;
+    assert!(gap >= 4.0 * (undo.x0 - back.x1), "{gap}");
+    let color = |name: &str| h.drawn.iter().find(|d| d.text == name).unwrap().fg;
+    assert_eq!(color(DELETE), theme::get().delete);
+    assert_ne!(color("Undo"), color(DELETE));
 }
 
 /// Of a clean with both, an undo puts back what is still kept, and leaves the rest to a deletion.
@@ -661,7 +729,7 @@ fn several_cleans_go_together() {
     h.press(Key::Escape);
     h.click("Undo");
     assert!(h.orders().contains(&Order::Undo(vec![5, 3])));
-    h.says("Undone: 300 files are back");
+    h.says("Undone: 300 files and 4 empty folders are back");
 }
 
 /// With the keys alone: down the list, then Shift+Tab back to Undo.
