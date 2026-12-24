@@ -35,6 +35,10 @@ mcl-changes.workspace = true
 mcl-debloat.workspace = true
 # The Registry section's rules (#20): the page's scan takes them next.
 mcl-registry.workspace = true
+# Tools > Browser Plugins: the browsers, their profiles and extensions (#23).
+mcl-plugins.workspace = true
+# The icons in a packed browser extension (appicons.rs).
+zip.workspace = true
 mcl-ipc.workspace = true
 # The settings, kept between runs (prefs.rs, #16).
 mcl-settings.workspace = true
