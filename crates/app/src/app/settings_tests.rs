@@ -903,7 +903,7 @@ fn health_checks_start_is_off() {
 
 /// Registry's two buttons start nothing yet: both are drawn off.
 #[test]
-fn registrys_buttons_are_off() {
+fn the_registry_buttons_are_off() {
     let dir = tempfile::tempdir().unwrap();
     let mut w = Window::open(dir.path(), (Some("registry"), None));
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(m::CLIENT_W, m::CLIENT_H));
