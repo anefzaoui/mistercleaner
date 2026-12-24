@@ -101,3 +101,52 @@ fn a_set_is_asked_about_right_before_its_first_move_and_held_to_its_last() {
         ]
     );
 }
+
+/// All of it stays, with the caller's reason, and everything else goes on.
+#[test]
+fn a_set_the_caller_refuses_stays_whole() {
+    for at_once in [false, true] {
+        let (env, changes) = files(5);
+        let mut engine = env.open();
+        let mut preview = engine.preview("Test", changes).together(2, 3);
+        preview = preview.together(4, 4);
+        if at_once {
+            preview = preview.deleting_at_once();
+        }
+        let mut caller = Caller::new(&env, &[2]);
+        let report = engine.run(&preview, &mut caller).expect("batch runs");
+        assert_eq!(report.outcome, Outcome::Complete);
+        assert_eq!(report.done, [1, 4, 5]);
+        assert_eq!(report.left, [(2, Left::InUse), (3, Left::InUse)]);
+        assert!(
+            report
+                .skipped
+                .iter()
+                .all(|(_, why)| why == "its program runs")
+        );
+        assert!([2, 3].iter().all(|n| exists(&env, &file(*n))));
+        // It was asked once, not for each file, and nothing is held for it.
+        assert_eq!(caller.log.borrow()[0], "[2, 3] asked after 1");
+        assert_eq!(caller.log.borrow()[1], "[4] asked after 1");
+
+        // The journal has it too: nothing is open, and an undo has nothing of it to do.
+        let left = |r: &Record| {
+            matches!(
+                r,
+                Record::Skipped {
+                    seq: 2 | 3,
+                    left: Some(Left::InUse),
+                    ..
+                }
+            )
+        };
+        assert_eq!(env.journal().iter().filter(|r| left(r)).count(), 2);
+        drop(engine);
+        let mut engine = env.open();
+        if !at_once {
+            let undo = engine.undo_batch(1, UndoOptions::default());
+            assert_eq!(undo.undone, [(1, 5), (1, 4), (1, 1)]);
+            assert!((1..=5).all(|n| exists(&env, &file(n))));
+        }
+    }
+}
