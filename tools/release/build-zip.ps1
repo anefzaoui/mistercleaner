@@ -70,8 +70,7 @@ try {
     # Kept first, by its commit too: two copies of one number don't share it.
     if (-not (Test-Path -LiteralPath "$built\mistercleaner.pdb")) { throw "the $a build left no mistercleaner.pdb" }
     $kept = "$Out\symbols\mistercleaner-$version-$a-$($commit.Substring(0, 12)).pdb"
-    Copy-Item -LiteralPath "$built\mistercleaner.pdb" -Destination $kept
-    if (-not (Test-Path -LiteralPath $kept)) { throw "$kept wasn't kept" }
+    [IO.File]::Copy("$built\mistercleaner.pdb", $kept)
     # Starts on Windows 7: no import that system lacks.
     & python -I tools\ci\win7_imports.py check "$built\mistercleaner.exe"
     Assert-Done "the Windows 7 import check of $a"
@@ -86,7 +85,8 @@ try {
   & python -I tools\release\pack.py --sums --out $made
   Assert-Done "the checksums"
   # Only now: a zip that lies there is one of a whole run.
-  Move-Item -LiteralPath $made -Destination "$Out\zips"
+  # (.NET's own move and copy: PowerShell's read [ ] in a folder's name, or fail on its short name.)
+  [IO.Directory]::Move($made, "$Out\zips")
   if ($Draft) { Write-Warning "a draft: not for people" }
   if ($older) { Write-Warning $older }
 } finally {

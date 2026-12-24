@@ -61,8 +61,8 @@ else:
         self.write("tools/win7/cargo.ps1", """
 $to = "$env:CARGO_TARGET_DIR\\x86_64-win7-windows-msvc\\release"
 New-Item -ItemType Directory -Force $to | Out-Null
-"exe" | Set-Content "$to\\mistercleaner.exe"
-"pdb" | Set-Content "$to\\mistercleaner.pdb"
+[IO.File]::WriteAllText("$to\\mistercleaner.exe", "exe")
+[IO.File]::WriteAllText("$to\\mistercleaner.pdb", "pdb")
 """ + meanwhile + "\n$global:LASTEXITCODE = 0\n")
         self.git("add", ".")
         self.git("commit", "-q", "-m", "a build")
