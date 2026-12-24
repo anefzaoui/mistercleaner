@@ -88,7 +88,7 @@ impl Harness {
         ctx.enable_accesskit();
         let looks = std::rc::Rc::default();
         let cleaner = Counting {
-            demo: Demo::new(state, deletes),
+            demo: Demo::new(state),
             looks: std::rc::Rc::clone(&looks),
         };
         let mut st = PageState {
@@ -303,7 +303,10 @@ fn an_open_program_is_never_under_you_lose() {
     let mut h = Harness::new(State::Question);
     h.click_on("Look again");
     let said = h.said();
-    assert!(said.contains("Firefox cookies, Firefox history"), "{said}");
+    assert!(
+        said.contains("Firefox saved passwords, Firefox session"),
+        "{said}"
+    );
 }
 
 /// Enter does nothing until the keys are on a button: the box has them, or the safe answer.
@@ -339,14 +342,18 @@ fn tab_stays_in_the_box() {
     let mut h = Harness::new(State::DeleteNow);
     assert_eq!(h.keys_on(), KEEP);
     let mut round = Vec::new();
-    for _ in 0..5 {
+    for _ in 0..6 {
         h.press(Key::Tab);
         round.push(h.keys_on());
     }
     let want = ["Look again", "Clean 412 files", "Cancel"];
     assert_eq!(round[..3], want);
-    let inside =
-        |s: &str| want.contains(&s) || s == KEEP || s.starts_with("Clean 412 files, about");
+    let inside = |s: &str| {
+        want.contains(&s)
+            || s == KEEP
+            || s == "Show the files"
+            || s.starts_with("Clean 412 files, about")
+    };
     assert!(round.iter().all(|s| inside(s)), "{round:?}");
     assert!(round[3..].contains(&KEEP.to_string()), "{round:?}");
 }
@@ -410,6 +417,30 @@ fn every_loss_has_its_name() {
     }
 }
 
+/// Everything that goes is named with its number and size, also what costs the person nothing, and
+/// the numbers add up to the title's.
+#[test]
+fn everything_that_goes_is_named() {
+    for state in [State::Question, State::DeleteNow, State::Long] {
+        let h = Harness::new(state);
+        let q = h.st.clean.question.as_ref().expect("the question");
+        let said = h.said().replace('\n', " ");
+        for g in &q.looked.goes {
+            assert!(said.contains(&g.label), "{state:?}: {}", g.label);
+        }
+        let all: u64 = q.looked.goes.iter().map(|g| g.what.files).sum();
+        assert_eq!(all, q.looked.all.files, "{state:?}");
+    }
+    let h = Harness::new(State::Question);
+    let nodes: Vec<&str> = h.nodes.iter().filter_map(|(_, n)| n.value()).collect();
+    for line in [
+        "Goes System - Temporary Files: 356 files and 4 empty folders, 2.0 GB.",
+        "Goes Google Chrome - Session: 4 files, 20 MB.",
+    ] {
+        assert!(nodes.contains(&line), "{line:?} not in {nodes:#?}");
+    }
+}
+
 /// Each answer's words have a node of their own: a description alone reaches no reader on
 /// Windows 7 and 8.1.
 #[test]
@@ -466,11 +497,24 @@ fn looking_again_chooses_keeping_again() {
 /// Files that no item listed are in the number: the question says how many, and why.
 #[test]
 fn side_files_of_a_database_are_told() {
-    let h = Harness::new(State::Question);
+    let mut h = Harness::new(State::Question);
+    h.st.clean.question.as_mut().unwrap().looked.added = 1;
+    h.frame(vec![]);
     let said = h.said().replace('\n', " ");
     assert!(said.contains(&words::added(1)), "{said}");
     let h = Harness::new(State::One);
     assert!(!h.said().contains("database"));
+}
+
+/// This version leaves databases whole: the question and the result say once how much stays for that,
+/// and none of it is in the number.
+#[test]
+fn files_of_databases_stay_and_are_told() {
+    let h = Harness::new(State::Question);
+    let line = words::databases((24, 90 << 20)).unwrap();
+    assert!(h.said().replace('\n', " ").contains(&line), "{}", h.said());
+    assert!(h.said().contains("Clean 412 files, about 2.1 GB?"));
+    assert!(h.dialog().unwrap().description().unwrap().contains(&line));
 }
 
 /// Look again only looks: one order more, the box stays, and its numbers are the new ones.
@@ -516,7 +560,9 @@ fn a_reader_has_the_whole_question() {
     let all = d.description().expect("a description");
     for part in [
         "The space is freed only when they are deleted for good.",
-        "You lose: Chrome history, Chrome cookies, Edge history, Edge cookies, Recent documents, Run dialog history",
+        "You lose: Chrome session, Sample Editor recent files, Edge session, Sample Player history, \
+         Recent documents, Run dialog history",
+        "Goes: 7 items, listed below.",
         "Stays: Firefox is open: its files will be left (23 files, 90 MB). Close it to clean them too.",
         "Also: 18 registry entries.",
         "Mister Cleaner can't undo this.",
@@ -611,6 +657,6 @@ fn files_that_do_not_fit_are_told_before() {
     let h = Harness::new(State::Full);
     assert!(!h.open());
     let said = h.said().replace('\n', " ");
-    let want = "50,000 files from earlier cleans are still kept, and no more fit.";
+    let want = "no more files fit. Earlier cleans take up 50,000 places.";
     assert!(said.contains(want), "{said}");
 }

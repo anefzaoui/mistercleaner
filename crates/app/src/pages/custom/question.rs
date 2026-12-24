@@ -21,6 +21,8 @@ pub enum Answer {
     Cancel,
     /// Look anew at the same items: the numbers may have changed.
     LookAgain,
+    /// Every file that would go; the question waits.
+    Files,
 }
 
 pub struct Question {
@@ -46,6 +48,7 @@ const ANSWER: f32 = 20.0;
 enum Does {
     Reasons,
     LookAgain,
+    Files,
 }
 
 /// A paragraph of the question.
@@ -109,7 +112,12 @@ impl Question {
     /// What the box says, from top to bottom.
     fn parts(&self) -> Vec<Part> {
         let l = &self.looked;
-        let mut out = Vec::new();
+        let mut out = vec![Part {
+            label: "Goes",
+            text: words::listed(l.goes.len()),
+            button: Some(("Show the files".into(), Does::Files)),
+            ..Part::default()
+        }];
         let files = l.all.files > 0;
         let one = l.all.files == 1;
         let them = if one { "It stays" } else { "They stay" };
@@ -162,6 +170,13 @@ impl Question {
                 ..Part::default()
             });
         }
+        if files && l.all.folders > 0 {
+            out.push(Part {
+                label: "Also",
+                text: words::folders_too(l.all.folders, self.how == How::Keep),
+                ..Part::default()
+            });
+        }
         if l.partial {
             out.push(Part {
                 label: "Later",
@@ -173,6 +188,13 @@ impl Question {
             out.push(Part {
                 label: "You lose",
                 text: l.loses.join(", "),
+                ..Part::default()
+            });
+        }
+        if let Some(text) = words::databases(l.databases) {
+            out.push(Part {
+                label: "Stays",
+                text,
                 ..Part::default()
             });
         }
@@ -220,6 +242,12 @@ impl Question {
                 ..Part::default()
             });
         }
+        // All of it by name, with number and size: also what costs the person nothing.
+        out.extend(l.goes.iter().map(|g| Part {
+            label: "Goes",
+            text: words::goes(g),
+            ..Part::default()
+        }));
         out
     }
 
@@ -237,7 +265,11 @@ impl Question {
             };
             format!("{label}{head}{}{more}", p.text)
         };
-        let all: Vec<String> = self.parts().iter().map(said).collect();
+        let goes = self.looked.goes.len();
+        let mut parts = self.parts();
+        // Not read out one by one: each has a line of its own in the box.
+        parts.truncate(parts.len() - goes);
+        let all: Vec<String> = parts.iter().map(said).collect();
         all.join("\n")
     }
 
@@ -249,6 +281,7 @@ impl Question {
                 return Some(Answer::LookAgain);
             }
             Does::LookAgain => {}
+            Does::Files => return Some(Answer::Files),
         }
         None
     }
