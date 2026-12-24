@@ -1885,3 +1885,119 @@ kind = "dword"
 on = 1
 off = "not there"
 also-off = [0]
+
+# File Explorer: right-click menu, file types.
+
+[[tweak]]
+id = "menu-classic"
+name = "The full right-click menu at once"
+does = "Right-clicking opens the full menu of Windows 10, without Show more options."
+loses = "The new menu of Windows 11 and what only it offers."
+page = "explorer"
+group = "Right-click menu"
+words = ["context menu", "show more options"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 22000, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32'
+name = ""
+kind = "text"
+on = ""
+off = "key not there"
+
+[[tweak]]
+id = "menu-many-files"
+name = "Open and Print for up to 100 files"
+does = "Open, Print and Edit stay in the menu when more than 15 files are selected."
+loses = "A wrong click can open 100 files at once."
+page = "explorer"
+group = "Right-click menu"
+words = ["multiple", "selection", "context menu"]
+level = "careful"
+after = "explorer"
+admin = false
+windows = [
+    { from = 10240, to = 19045, proof = "https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/context-menus-shortened-select-over-15-files" },
+    { from = 22000, proof = "to check: Microsoft's page names Windows 10 only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/context-menus-shortened-select-over-15-files", licence = "facts" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer'
+name = "MultipleInvokePromptMinimum"
+kind = "dword"
+on = 100
+off = "not there"
+also-off = [15]
+
+[[tweak]]
+id = "files-no-store-search"
+name = "No Store offer for unknown files"
+does = "Opening a file no program knows no longer offers to look in the Store."
+loses = "You find a program for it yourself."
+page = "explorer"
+group = "Default apps and file types"
+words = ["open with", "Microsoft Store"]
+level = "safe"
+after = "explorer"
+admin = true
+windows = [
+    { from = 9600, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-icm#shellnousestoreopenwith_1" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-icm#shellnousestoreopenwith_1", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "NoUseStoreOpenWith"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "files-no-new-app-notice"
+name = "No notice that a new app can open files"
+does = "Windows no longer says that a new app can open a type of file."
+loses = "You choose the app under Default apps yourself."
+page = "explorer"
+group = "Default apps and file types"
+words = ["associations", "open with"]
+level = "safe"
+after = "sign-out"
+admin = true
+settings = "ms-settings:defaultapps"
+windows = [
+    { from = 9600, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer#nonewappalert" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer#nonewappalert", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer'
+name = "NoNewAppAlert"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
