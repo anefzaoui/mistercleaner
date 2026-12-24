@@ -88,8 +88,7 @@ impl ThisCopy {
 
 const SWITCHED_OFF: &str =
     "Installing updates isn't switched on in this version yet. You can get it from its page.";
-const NO_KEY: &str =
-    "This copy has no key to check an update with, so it doesn't download one. You can get it from \
+const NO_KEY: &str = "This copy has no key to check an update with, so it doesn't download one. You can get it from \
      its page.";
 
 /// Whether an update may be downloaded and put in place at all; else why not. Asked where the
@@ -305,6 +304,13 @@ fn said_at_start(
                  next start."
                     .to_owned(),
             ),
+            false,
+        ),
+        (Settled::NeverBegan, None) => (
+            Some(format!(
+                "An update that was ready wasn't put in place, and this is version {version} as before. \
+                 \"Check for updates\" gets it again."
+            )),
             false,
         ),
         (Settled::Nothing, None) => (None, false),

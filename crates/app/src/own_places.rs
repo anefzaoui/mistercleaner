@@ -17,7 +17,7 @@ use mcl_cleaners::{Copies, NotProtected, OwnFolders};
 
 /// A portable copy in any other folder: its marker, its `data` folder, and the names the zip has.
 /// (The zip of the test version has no marker: unpacked, it is no portable copy.)
-const COPIES: Copies = Copies {
+pub const COPIES: Copies = Copies {
     marker: mcl_ipc::PORTABLE_MARKER,
     others: &[
         "mistercleaner.exe",

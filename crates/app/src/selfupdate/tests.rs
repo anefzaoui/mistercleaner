@@ -20,6 +20,18 @@ fn a_build_that_may_not_install_starts_nothing() {
     assert_eq!(at_start(true, &args), (None, false));
 }
 
+/// What an update may replace is what the app knows as a copy's own files.
+#[test]
+fn an_update_replaces_only_what_a_copy_has() {
+    let copies = crate::own_places::COPIES;
+    let mut known = vec![copies.marker];
+    known.extend(copies.others.iter().filter(|name| **name != "data"));
+    known.sort_unstable();
+    let mut ours = mcl_update::exchange::OURS;
+    ours.sort_unstable();
+    assert_eq!(known, ours);
+}
+
 #[test]
 fn both_the_switch_and_the_key_are_needed() {
     assert_eq!(may(false, false), Err(SWITCHED_OFF));
@@ -68,6 +80,7 @@ fn the_start_says_how_an_update_ended() {
         (Settled::Nothing, Some(Why::Full), "disk was full"),
         (Settled::Nothing, Some(Why::DidNotStart), "didn't start"),
         (Settled::Undone, None, "cut short"),
+        (Settled::NeverBegan, None, "wasn't put in place"),
         (Settled::Later, None, "still in use"),
     ] {
         let (text, confirm) = says(settled, told);
