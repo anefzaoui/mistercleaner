@@ -1,0 +1,33 @@
+# The tweaks of the area "privacy" (the pages privacy and ai). How an entry is written: README.md
+# beside this file.
+area = "privacy"
+
+[[tweak]]
+id = "privacy-advertising-id"
+name = "Turn off the advertising ID"
+does = "Apps can no longer use an ID of your account to show you ads that follow you from app to app."
+loses = "You see as many ads as before, only less about what you did in other apps."
+page = "privacy"
+group = "Ads and tips"
+words = ["tracking"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AdvertisingInfo'
+name = "DisabledByGroupPolicy"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true

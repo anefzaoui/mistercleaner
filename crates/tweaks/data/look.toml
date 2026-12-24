@@ -1,0 +1,30 @@
+# The tweaks of the area "look" (the pages taskbar, explorer and desktop). How an entry is written:
+# README.md beside this file.
+area = "look"
+
+[[tweak]]
+id = "start-recommendations"
+name = "Hide tips and new apps in Start"
+does = "Start no longer recommends tips, shortcuts and new apps."
+loses = "You no longer see suggestions for apps and tips there."
+page = "taskbar"
+group = "Start menu"
+words = ["suggestions", "ads", "Iris"]
+level = "safe"
+after = "nothing"
+admin = false
+settings = "ms-settings:personalization-start"
+windows = [
+    { from = 22621, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_IrisRecommendations"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
