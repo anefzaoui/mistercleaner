@@ -45,6 +45,8 @@ use mcl_changes::{
 mod cancel;
 mod start;
 mod take;
+/// For Duplicate Finder (`win32/duplicates.rs`), which must not read what is online only either.
+pub(super) use take::{Exposed, in_sync_root};
 
 /// Windows' error `code` (a Win32 error) as the engine's error; `what` says, for the person,
 /// what was being done.

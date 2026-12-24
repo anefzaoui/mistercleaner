@@ -25,7 +25,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FileAttributeTagInfo, GetFileInformationByHandleEx,
 };
 
-use super::changes::{by_handle, identity};
+use super::changes::{Exposed, by_handle, identity, in_sync_root};
 use crate::appicons::{Live, System};
 use crate::tools::{Hive, Pc};
 
@@ -37,8 +37,53 @@ const AWAY: u32 =
 /// junctions, symbolic links, mounted disks. Others are files stored in another way.
 const STANDS_FOR_ANOTHER: u32 = 0x2000_0000;
 
-/// This PC's drives.
-pub struct ThisPc;
+/// This PC's drives, for the thread that made it: while it is there, that thread sees files kept
+/// online only as what they are. Windows may else show them to a program as plain files, and
+/// reading one downloads it.
+pub struct ThisPc {
+    exposed: Exposed,
+    /// Whether a folder is in a cloud folder. Asked only when the switch failed: then none is
+    /// gone through.
+    in_cloud: fn(&OwnedHandle) -> bool,
+    /// The switch is the thread's own: it can't be taken to another.
+    _here: std::marker::PhantomData<*const ()>,
+}
+
+impl ThisPc {
+    pub fn here() -> ThisPc {
+        ThisPc {
+            exposed: Exposed::now(),
+            // An answer that isn't known counts as one.
+            in_cloud: |h| in_sync_root(h).unwrap_or(true),
+            _here: std::marker::PhantomData,
+        }
+    }
+
+    fn place(&self, path: &Path, follow: bool) -> Result<Place, Fail> {
+        let h = super::open_path(path, FILE_READ_ATTRIBUTES, super::SHARE_ALL, follow)
+            .map_err(|e| fail(&e))?;
+        let (is, tag) = attributes(&h)?;
+        if is & FILE_ATTRIBUTE_DIRECTORY == 0 || is & AWAY != 0 || is_link(is, tag) {
+            return Err(Fail::Other);
+        }
+        if !self.exposed.is_on() && (self.in_cloud)(&h) {
+            return Err(Fail::Cloud);
+        }
+        let real = super::final_path(&h).map_err(|e| fail(&e))?;
+        // A link may have led to another computer.
+        if !is_here(&real) {
+            return Err(Fail::Other);
+        }
+        let id = identity(&h).map_err(|_| Fail::Unread)?;
+        Ok(Place {
+            identity: id.map(|i| Identity {
+                volume: i.volume,
+                id: i.id,
+            }),
+            real,
+        })
+    }
+}
 
 fn fail(e: &io::Error) -> Fail {
     match e.raw_os_error().and_then(|e| u32::try_from(e).ok()) {
@@ -110,27 +155,6 @@ fn facts(h: &OwnedHandle) -> Result<Facts, Fail> {
     })
 }
 
-fn place(path: &Path, follow: bool) -> Result<Place, Fail> {
-    let h = super::open_path(path, FILE_READ_ATTRIBUTES, super::SHARE_ALL, follow)
-        .map_err(|e| fail(&e))?;
-    let (is, tag) = attributes(&h)?;
-    if is & FILE_ATTRIBUTE_DIRECTORY == 0 || is & AWAY != 0 || is_link(is, tag) {
-        return Err(Fail::Other);
-    }
-    let real = super::final_path(&h).map_err(|e| fail(&e))?;
-    // A link may have led to another computer.
-    if !is_here(&real) {
-        return Err(Fail::Other);
-    }
-    Ok(Place {
-        identity: identity(&h).map_err(|_| Fail::Unread)?.map(|i| Identity {
-            volume: i.volume,
-            id: i.id,
-        }),
-        real,
-    })
-}
-
 /// A plain file open for its content.
 struct Open {
     handle: OwnedHandle,
@@ -186,11 +210,11 @@ impl Disk for ThisPc {
         if !is_here(path) {
             return Err(Fail::Gone);
         }
-        place(path, true)
+        self.place(path, true)
     }
 
     fn folder(&self, path: &Path) -> Result<Place, Fail> {
-        place(&exact(path), false)
+        self.place(&exact(path), false)
     }
 
     fn list(&self, path: &Path, each: &mut dyn FnMut(Entry) -> bool) -> Result<(), Fail> {
@@ -328,17 +352,50 @@ mod tests {
         }
     }
 
-    /// The temporary folder is in AppData as a rule, which a search stays out of: the disk's own
-    /// answers are looked at one by one.
+    /// The temporary folder is in AppData as a rule, which a search stays out of; elsewhere the two
+    /// files are found.
     #[test]
     fn a_search_stays_out_of_appdata_on_this_pc_too() {
         let tmp = tempfile::tempdir().unwrap();
         fs::write(tmp.path().join("a"), "12345").unwrap();
         fs::write(tmp.path().join("b"), "12345").unwrap();
-        let found = search(&ThisPc, &settings(tmp.path()), &[], &mut |_| true).unwrap();
-        let real = ThisPc.resolve(tmp.path()).unwrap().real;
-        let own = mcl_duplicates::rules::is_programs(&real);
-        assert_eq!(found.groups.len(), usize::from(!own));
+        let found = search(&ThisPc::here(), &settings(tmp.path()), &[], &mut |_| true).unwrap();
+        let real = ThisPc::here().resolve(tmp.path()).unwrap().real;
+        let own = real.components().any(|c| c.as_os_str() == "AppData");
+        assert_eq!(found.groups.len(), usize::from(!own), "{own}");
+        assert_eq!(found.left_out.own, u64::from(own));
+    }
+
+    /// While the disk is there, its thread sees placeholders as what they are; after, as before.
+    /// (Windows before 10 1803 has no such switch.)
+    #[test]
+    fn online_only_files_are_seen_as_what_they_are() {
+        const EXPOSED: i8 = 2;
+        let first = Exposed::now().before();
+        let pc = ThisPc::here();
+        let meanwhile = Exposed::now().before();
+        drop(pc);
+        let after = Exposed::now().before();
+        assert_eq!(after, first);
+        assert_eq!(meanwhile, first.map(|_| EXPOSED));
+    }
+
+    /// Without the switch a cloud folder isn't listed and none of its files is opened; the search
+    /// counts it. Other folders are searched.
+    #[test]
+    fn without_the_switch_cloud_folders_are_left_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("a"), "12345").unwrap();
+        let mut pc = ThisPc::here();
+        pc.exposed = Exposed::off();
+        pc.in_cloud = |_| true;
+        assert_eq!(pc.resolve(tmp.path()), Err(Fail::Cloud));
+        assert_eq!(pc.folder(tmp.path()), Err(Fail::Cloud));
+        let found = search(&pc, &settings(tmp.path()), &[], &mut |_| true).unwrap();
+        assert_eq!((found.files, found.left_out.cloud), (0, 1));
+        assert!(!found.whole());
+        pc.in_cloud = |_| false;
+        assert!(pc.folder(tmp.path()).is_ok());
     }
 
     #[test]
@@ -351,7 +408,7 @@ mod tests {
         fs::write(&dotted, "123").unwrap();
         fs::create_dir(tmp.path().join("folder")).unwrap();
         let mut seen = Vec::new();
-        let list = ThisPc.list(tmp.path(), &mut |e| {
+        let list = ThisPc::here().list(tmp.path(), &mut |e| {
             seen.push((e.name.to_string_lossy().into_owned(), e.kind, e.size));
             true
         });
@@ -377,12 +434,12 @@ mod tests {
         assert_eq!(facts("plain.txt").links, 2);
         assert_ne!(facts("dot.").identity, facts("plain.txt").identity);
         let mut text = String::new();
-        let mut open = ThisPc.open(&tmp.path().join("dot.")).unwrap();
+        let mut open = ThisPc::here().open(&tmp.path().join("dot.")).unwrap();
         open.read_to_string(&mut text).unwrap();
         assert_eq!(text, "123");
-        let gone = ThisPc.open(&tmp.path().join("gone")).err();
+        let gone = ThisPc::here().open(&tmp.path().join("gone")).err();
         assert_eq!(gone, Some(Fail::Gone));
-        let folder = ThisPc.open(&tmp.path().join("folder")).err();
+        let folder = ThisPc::here().open(&tmp.path().join("folder")).err();
         assert_eq!(folder, Some(Fail::Other));
     }
 
@@ -392,7 +449,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("kept");
         fs::write(&path, "12345").unwrap();
-        let held = ThisPc.hold(&path).unwrap();
+        let held = ThisPc::here().hold(&path).unwrap();
         assert!(fs::write(&path, "other").is_err());
         assert!(fs::remove_file(&path).is_err());
         assert!(fs::rename(&path, tmp.path().join("moved")).is_err());
@@ -408,8 +465,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("busy");
         let busy = fs::File::create(&path).unwrap();
-        assert_eq!(ThisPc.hold(&path).err(), Some(Fail::InUse));
-        assert!(ThisPc.open(&path).is_ok(), "looking at it is fine");
+        assert_eq!(ThisPc::here().hold(&path).err(), Some(Fail::InUse));
+        assert!(ThisPc::here().open(&path).is_ok(), "looking at it is fine");
         drop(busy);
     }
 
@@ -421,7 +478,7 @@ mod tests {
             "Docs",
             r"C:Docs",
         ] {
-            assert_eq!(ThisPc.resolve(Path::new(p)), Err(Fail::Gone), "{p}");
+            assert_eq!(ThisPc::here().resolve(Path::new(p)), Err(Fail::Gone), "{p}");
         }
     }
 }
