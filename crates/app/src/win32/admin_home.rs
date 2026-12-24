@@ -22,13 +22,15 @@
 //!   all the programs of an administrator's account.
 //! - A folder found again is checked for who can change it, not for who can read it: one that an
 //!   administrator opened to others for reading is used as it is.
-//! - Nothing removes the folders or the key yet (there is no uninstaller). A start cut off between
+//! - No page removes the folders or the key: the uninstaller does, through [`remove`]
+//!   (win32/removal.rs). A start cut off between
 //!   making a folder and writing it down leaves an empty one that no record names. And only names are
 //!   written down: when Windows' `%ProgramData%` is moved, a folder in the old place isn't known any
 //!   more.
 
 use super::changes::{
-    NotSecure, Rules, Win32System, flush_key, make_new, program_data, secure_folder, secure_top,
+    NotSecure, Rules, Win32System, flush_key, make_new, may_delete, program_data, secure_folder,
+    secure_top,
 };
 use mcl_changes::{ErrorKind, RegKey, RegRoot, RegValue, System};
 use std::os::windows::io::OwnedHandle;
@@ -185,6 +187,78 @@ fn take_in(
     })
 }
 
+/// Whether anything of the administrators' folders is on this PC: one of the folders written down, or
+/// only the key. What can't be looked at counts as there.
+pub fn any() -> bool {
+    match above() {
+        Ok(top) => any_in(&top, &Record::real()),
+        Err(_) => true,
+    }
+}
+
+fn any_in(top: &Path, record: &Record) -> bool {
+    let sys = Win32System::new();
+    let folder = |dir: &PathBuf| !matches!(sys.file_id(dir), Ok(None));
+    !matches!(sys.reg_key(&record.0), Ok(None))
+        || find_in(top, record).map_or(true, |found| found.all().any(folder))
+}
+
+/// What a removal left where it was, each with why.
+pub type Left = Vec<(PathBuf, String)>;
+
+/// Removes the administrators' folders written down with all they hold (for good: the change engine's
+/// undo data too), then the key; an elevated copy only. A folder that fails the check of [`take`] is
+/// left untouched, and stays written down. While one is in use none is removed: a copy runs.
+pub fn remove() -> Result<Left, String> {
+    if super::is_elevated() != Some(true) {
+        return Err("only a copy started as administrator can remove them".into());
+    }
+    // No copy makes one, or writes one down, meanwhile.
+    let _turn = Turn::wait(r"Global\MisterCleaner.AdminFolder", &[], TURN)
+        .map_err(|why| format!("nothing was removed: {why}"))?;
+    remove_in(&Rules::default(), &Record::real())
+}
+
+fn remove_in(rules: &Rules, record: &Record) -> Result<Left, String> {
+    let top = rules.top().map_err(|e| e.to_string())?;
+    let names = record.read()?;
+    let mut sys = Win32System::new();
+    let (mut going, mut left) = (Vec::new(), Left::new());
+    let mut names: Vec<String> = names.now.into_iter().chain(names.before).collect();
+    // One name written down twice (a write cut off between its two values) is one folder.
+    names.sort();
+    names.dedup();
+    for name in &names {
+        let dir = top.join(name);
+        // Looked for first: the check below makes a folder that is missing.
+        let id = match sys.file_id(&dir) {
+            Ok(None) => continue,
+            Ok(Some(id)) => id,
+            Err(e) => {
+                left.push((dir, e.to_string()));
+                continue;
+            }
+        };
+        // Judged, and let go of again: held, it couldn't be deleted. Only administrators can change it
+        // from here on, and what is deleted must still be the folder with this identity.
+        if let Err(why) = secure_folder(&dir, rules) {
+            left.push((dir, why.to_string()));
+            continue;
+        }
+        if let Err(e) = may_delete(&dir) {
+            return Err(format!("nothing was removed: {}: {e}", dir.display()));
+        }
+        going.push((dir, id));
+    }
+    for (dir, id) in going {
+        if let Err(e) = sys.delete_tree(&dir, id) {
+            left.push((dir, e.to_string()));
+        }
+    }
+    record.keep_only(&left)?;
+    Ok(left)
+}
+
 /// A new folder in the folder open as `top`: its name. A name that is taken is passed for another,
 /// whatever has it.
 fn make(
@@ -267,6 +341,23 @@ impl Record {
         // On the disk before anything is put in the folder: a journal whose folder's name a power cut
         // took back would be lost.
         flush_key(&self.0).map_err(|e| format!("{}: {e}", self.0))
+    }
+
+    /// Only the folders `left` stay written down, as earlier ones: a name whose folder is gone could be
+    /// taken by any program. With none left the key goes, with all in it.
+    fn keep_only(&self, left: &Left) -> Result<(), String> {
+        let mut sys = Win32System::new();
+        let gone = |r: mcl_changes::SysResult<()>| match r {
+            Err(e) if e.kind != ErrorKind::NotFound => Err(format!("{}: {e}", self.0)),
+            _ => Ok(()),
+        };
+        if left.is_empty() {
+            return gone(sys.reg_delete_key(&self.0));
+        }
+        let name = |dir: &PathBuf| Some(dir.file_name()?.to_string_lossy().into_owned());
+        let before = left.iter().filter_map(|(dir, _)| name(dir)).collect();
+        self.write(&Names { now: None, before })?;
+        gone(sys.reg_delete_value(&self.0, NOW))
     }
 }
 

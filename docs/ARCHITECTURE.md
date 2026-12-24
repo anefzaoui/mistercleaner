@@ -171,6 +171,45 @@ under, and what came before it is taken: a command is either taken by the window
 stays open for it, or answered `gone` and taken by the next copy, never answered `ok` and lost.
 The copy lets go of the lock only after the log's last line.
 
+## Installed, updated, removed
+
+The installer (`tools/installer/mister-cleaner.iss`, Inno Setup 6; `build.py` compiles it from the
+checked zips) puts in the program and its licence texts, a Start menu entry, the uninstaller, and a
+desktop shortcut for who ticks it. The crash monitor and the restore point helper are runs of the same
+program. It installs for one account without administrator rights, or for everyone.
+
+It replaces or removes the program only when nothing runs from its file, which it finds out by opening
+the file for writing: Windows refuses that while the window, the crash monitor or a restore point helper
+of any account runs from it. The person is asked to close Mister Cleaner; `/exit` does it for them when
+the installer has no administrator rights (with them it would reach only a copy started as administrator,
+and make that copy's folder where there is none). Nothing is ended by force; a silent run gives up.
+When Windows refuses the file for another reason, that reason is said.
+
+**Where it goes** is judged on the folder's page and again before anything is copied (`FolderProblem`), as
+an update skips the page. A folder with other files in it is refused, unless this installation is the one
+in it: `LICENSE.txt` and its like would be replaced now and deleted at the removal. Installed for everyone,
+the folder has to be right inside Program Files, where only administrators may change things: a program
+swapped elsewhere could later be run as administrator. An empty folder there whose rights an administrator
+had loosened isn't noticed. An older setup stops at its start, before a newer version is touched.
+
+**The program's own update** starts the setup with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /relaunch=1`
+and closes. The setup waits up to a minute for that, updates the installed copy only (with none it stops)
+and starts the new version with the rights the program had. When it stops, it starts the version that is
+there with `/update-undone=in-use` or `/update-undone=other`.
+
+**What Mister Cleaner saved** is removed by the program itself, `mistercleaner --remove-kept
+look|account|computer` (`win32/removal.rs`), as it knows its places and deletes by handle, following no
+link: `account` the account's folders (`own_places.rs` `account_places`) and its own logs in the
+temporary folder, `computer`, as administrator, the administrators' folders and their key
+(`admin_home.rs` `remove`). Each of those folders passes the check of a start first; one that doesn't is
+left, and stays written down. While a copy uses one of the places, none of them is touched. The exit code
+says what is there afterwards. It is off until its constant `REMOVE_KEPT` (`abilities.rs`) is true:
+`look` still answers, the other two remove nothing, and the uninstaller says where things are.
+
+The uninstaller asks first, with No as the answer already chosen, since the undo data goes too and with
+it the way back. Removed silently, all of it stays, unless `/removekept=1` is on the uninstaller's command
+line. It stays in other accounts in any case.
+
 ## The log
 
 The log never names what Mister Cleaner cleans: it says counts, sizes and categories. Every line
@@ -677,7 +716,7 @@ The app's own files:
 | `crashui.rs` | the crash report window: the report to offer, the pre-filled issue's address, the window itself |
 | `app.rs` | the main window: header, sidebar, the selected section, bottom bar; picks the theme each frame (the user's choice or Windows' app mode) |
 | `nav.rs` | the sections and their sub-pages, with their ids and labels |
-| `abilities.rs` | six acts that change a PC (cleaning, fixing the registry, switching startup entries, uninstalling, removing Store apps, deleting for good), a constant for each: whether the app does it for people, all `false` today; the pages check them at build time |
+| `abilities.rs` | seven acts that change a PC (cleaning, fixing the registry, switching startup entries, uninstalling, removing Store apps, deleting for good, removing what Mister Cleaner itself saved), a constant for each: whether the app does it for people, all `false` today; the pages check them at build time |
 | `metrics.rs` | every measured size and position of the window's frame |
 | `prefs.rs` | the settings kept between runs: opens mcl-settings' store, only in the copy that holds the single instance's lock; hands over what the person changed at each frame (never what the command line asked for); says what is wrong with the file or a save in the notice bar; saves at the end, before the lock goes, and when Windows ends the session (a second at most at its question, three at the end itself). A start doesn't reopen a section whose pages ask devices (`Section::asks_devices` in `nav.rs`: System Info), nor any after a crash or a freeze |
 | `notice.rs` | the bar above the page for what the person has to know about Mister Cleaner's own data ([docs/spec/notice-bar.md](spec/notice-bar.md)); debug and `dev` builds read `MCL_SETTINGS_BAR` for screenshots |
@@ -698,6 +737,7 @@ The app's own files:
 | `win32/own.rs` | part of `win32.rs`'s module, in a file of its own: the one way the app starts its own helpers (#124), and its tests |
 | `own_places.rs` | this copy's own places and the fixed ones every copy shares, one list for Analyze and the change engine (#19) |
 | `win32/admin_home.rs` | part of `win32.rs`'s module, in a file of its own: the administrators' folder (#177), and its tests |
+| `win32/removal.rs` | part of `win32.rs`'s module, in a file of its own: what Mister Cleaner saved on this PC, looked at and removed for the uninstaller (`--remove-kept`, #249), and its tests |
 
 Outside `win32.rs` (with the files in `win32/`, parts of its module) the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
 is a test program that has to crash or attach on purpose, such as `crates/crash/examples/crashy.rs`

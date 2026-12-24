@@ -504,3 +504,96 @@ fn the_change_engine_refuses_a_file_in_each_own_place() {
         }
     }
 }
+
+/// All the folders written down go with what they hold, the earlier ones too, then the key; what is
+/// beside them stays.
+#[test]
+fn a_removal_takes_the_folders_and_the_key() {
+    let (tmp, key) = (scratch(), TestKey::new());
+    let (rules, record) = (rules(tmp.path()), Record(key.0.clone()));
+    assert!(!any_in(tmp.path(), &record));
+    let home = take_in(&rules, &record, None, &mut in_turn()).unwrap();
+    std::fs::create_dir_all(home.changes().join("held")).unwrap();
+    std::fs::write(home.changes().join("journal.jsonl"), b"x").unwrap();
+    drop(home);
+    // An earlier one, and one that is gone already: it isn't made again to be judged.
+    let gone = "Mister Cleaner-00000000000000aa";
+    let above = secure_top(&rules).unwrap();
+    make_new(above.last().unwrap(), TWO, &rules).unwrap();
+    drop(above);
+    let now = Some(ONE.to_owned());
+    let before = vec![TWO.to_owned(), gone.to_owned()];
+    record.write(&Names { now, before }).unwrap();
+    let beside = tmp.path().join("Mister Cleaner-1111111111111111");
+    std::fs::create_dir(&beside).unwrap();
+    assert!(any_in(tmp.path(), &record));
+
+    assert_eq!(remove_in(&rules, &record), Ok(Left::new()));
+    let names: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().flatten().collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert!(beside.is_dir(), "no record names it");
+    assert_eq!(Win32System::new().reg_key(&key.0).unwrap(), None);
+    assert!(!any_in(tmp.path(), &record));
+    // Again: nothing to do, and nothing made.
+    assert_eq!(remove_in(&rules, &record), Ok(Left::new()));
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+}
+
+/// A folder others can change is left with all it holds, and stays written down, as an earlier one.
+#[test]
+fn a_removal_leaves_a_folder_that_fails_the_check() {
+    let (tmp, key) = (scratch(), TestKey::new());
+    let (rules, record) = (rules(tmp.path()), Record(key.0.clone()));
+    let mut name = in_turn();
+    let old = take_in(&rules, &record, None, &mut name).unwrap();
+    let old = old.dir().to_owned();
+    std::fs::write(old.join("x"), b"kept").unwrap();
+    loosen(&old);
+    drop(take_in(&rules, &record, None, &mut name).unwrap());
+    let left = remove_in(&rules, &record).unwrap();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0].0, old);
+    assert!(left[0].1.contains("change it"), "{left:?}");
+    assert_eq!(std::fs::read(old.join("x")).unwrap(), b"kept");
+    assert!(!tmp.path().join(TWO).exists());
+    let found = find_in(tmp.path(), &record).unwrap();
+    assert_eq!((found.now, found.before), (None, vec![old]));
+    assert!(any_in(tmp.path(), &record));
+}
+
+/// A link under the name of one: neither it nor where it leads is touched.
+#[test]
+fn a_removal_follows_no_link() {
+    let (tmp, key) = (scratch(), TestKey::new());
+    let (rules, record) = (rules(tmp.path()), Record(key.0.clone()));
+    let theirs = tmp.path().join("theirs");
+    std::fs::create_dir(&theirs).unwrap();
+    std::fs::write(theirs.join("x"), b"kept").unwrap();
+    super::super::tests::junction(&tmp.path().join(ONE), &theirs);
+    let (now, before) = (Some(ONE.to_owned()), Vec::new());
+    record.write(&Names { now, before }).unwrap();
+    let left = remove_in(&rules, &record).unwrap();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].1.contains("a link"), "{left:?}");
+    assert_eq!(std::fs::read(theirs.join("x")).unwrap(), b"kept");
+}
+
+/// A running copy holds its folder: nothing goes then, an earlier folder neither.
+#[test]
+fn a_removal_waits_for_a_running_copy() {
+    let (tmp, key) = (scratch(), TestKey::new());
+    let (rules, record) = (rules(tmp.path()), Record(key.0.clone()));
+    let home = take_in(&rules, &record, None, &mut in_turn()).unwrap();
+    let above = secure_top(&rules).unwrap();
+    make_new(above.last().unwrap(), TWO, &rules).unwrap();
+    drop(above);
+    let (now, before) = (Some(ONE.to_owned()), vec![TWO.to_owned()]);
+    record.write(&Names { now, before }).unwrap();
+    let why = remove_in(&rules, &record).unwrap_err();
+    assert!(why.starts_with("nothing was removed: "), "{why}");
+    assert_eq!(find_in(tmp.path(), &record).unwrap().all().count(), 2);
+    assert!(home.dir().is_dir() && tmp.path().join(TWO).is_dir());
+    drop(home);
+    assert_eq!(remove_in(&rules, &record), Ok(Left::new()));
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+}
