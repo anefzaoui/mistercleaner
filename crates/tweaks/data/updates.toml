@@ -428,3 +428,43 @@ on = "not there"
 off = 1
 also-on = [0]
 policy = true
+
+[[tweak]]
+id = "update-page-open"
+name = "The Windows Update page can be used"
+does = "You can look for and install updates in Settings. A policy that locks the page is taken away."
+loses = "Nothing: this is how Windows comes."
+page = "updates"
+group = "Automatic installation"
+words = ["updates blocked", "managed by your organization"]
+kind = "protection"
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:windowsupdate"
+windows = [
+    { from = 17763, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#setdisableuxwuaccess" },
+    { from = 17763, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#setdisableuxwuaccess", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-icm#removewindowsupdate_icm", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "SetDisableUXWUAccess"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+name = "DisableWindowsUpdateAccess"
+kind = "dword"
+on = "not there"
+off = 1
+also-on = [0]
+policy = true
