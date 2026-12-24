@@ -107,10 +107,14 @@ pub enum State {
     UndoRefused,
     /// A deletion of files and registry entries, with a file nobody knows about.
     DeleteUnsure,
+    /// Programs of which nobody can see whether they run, before a clean.
+    Unseen,
+    /// The same, before an undo.
+    UndoUnseen,
 }
 
 impl State {
-    pub const ALL: [(&'static str, State); 44] = [
+    pub const ALL: [(&'static str, State); 46] = [
         ("question", State::Question),
         ("delete-now", State::DeleteNow),
         ("one", State::One),
@@ -155,6 +159,8 @@ impl State {
         ("delete-now-stopped", State::DeleteNowStopped),
         ("all-skipped", State::AllSkipped),
         ("clean-unsettled", State::Unsettled),
+        ("unseen", State::Unseen),
+        ("undo-unseen", State::UndoUnseen),
     ];
 
     fn named(name: &str) -> Option<State> {
@@ -255,6 +261,9 @@ impl Demo {
         ];
         if matches!(state, State::PastRegistry | State::DeleteUnsure) {
             past[0].registry = 7;
+        }
+        if state == State::UndoUnseen {
+            past[0].unseen = UNSEEN.map(String::from).to_vec();
         }
         // With the others, 12,000 of the 50,000 places are taken, or all.
         match state {
@@ -357,13 +366,13 @@ impl Demo {
         {
             i.counts.folders = 4;
         }
-        let mut skipped = 0;
         if self.state == State::AllSkipped {
             for i in &mut items {
-                skipped += i.counts.registry;
                 let left = vec![(Why::Changed, i.counts.files)];
+                let left_registry = vec![(Why::Changed, i.counts.registry)];
                 i.counts = Counts {
                     left,
+                    left_registry,
                     ..Counts::default()
                 };
                 i.open = None;
@@ -382,7 +391,8 @@ impl Demo {
         let listed =
             all.any() && (how == How::Keep || self.state == State::DeletedPartly || kept.any());
         Cleaned {
-            skipped,
+            started: Vec::new(),
+            still_told: false,
             half: u64::from(unsettled),
             unknown: files(2 * u64::from(unsettled), 0),
             databases: match self.state {
@@ -425,6 +435,7 @@ impl Demo {
                 folders: done.all.folders,
                 gone: Held::default(),
                 unsure: done.unknown,
+                unseen: Vec::new(),
                 state: match how {
                     How::Keep => PastState::Kept,
                     How::DeleteNow if done.kept.any() => PastState::PartlyDeleted {
@@ -832,6 +843,7 @@ fn item(label: &str, program: &str, loses: &str, files: u64, bytes: u64) -> Plan
         label: label.into(),
         missing: Vec::new(),
         program: named(program),
+        unseen: None,
         loses: named(loses),
         counts: Counts {
             files,
@@ -852,6 +864,8 @@ fn entries(label: &str, loses: &str, registry: u64) -> Planned {
 
 /// Browsers' databases, which stay whole.
 const DATABASES: (u64, u64) = (24, 90 << 20);
+/// Made-up programs that nobody can see.
+const UNSEEN: [&str; 3] = ["Sample Notes", "Sample Player", "Sample Browser"];
 const TEMP: &str = "System - Temporary Files";
 const RUN: &str = "Windows Explorer - Run (in Start Menu)";
 /// The engine's own limit, all cleans together.
@@ -894,6 +908,14 @@ fn looked(state: State, closed: bool, told: u64) -> Looked {
             ],
             vec![],
         ),
+        State::Unseen => {
+            let mut items = vec![temp];
+            items.extend(UNSEEN.map(|name| Planned {
+                unseen: Some(name.into()),
+                ..item(&format!("Applications - {name}"), "", "", 31, 12 << 20)
+            }));
+            of(items, vec![])
+        }
         State::Nothing => of(
             vec![stay(vec![(Why::Recent, 6), (Why::ReadOnly, 3)])],
             vec![],

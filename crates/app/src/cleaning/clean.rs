@@ -149,9 +149,12 @@ pub struct Cleaned {
     pub stuck: Held,
     /// [`Looked::databases`], of the look it cleaned.
     pub databases: (u64, u64),
-    /// Registry entries that weren't tried, as they had changed since the look. The engine has no
-    /// reason in one word for them, so they aren't in [`Counts::left`].
-    pub skipped: u64,
+    /// The programs that were started since the look, with what stayed for each. Those files are in
+    /// [`Counts::left`] too, as in use; one with an item that nothing went of is in
+    /// [`ItemCleaned::open`] instead.
+    pub started: Vec<OpenProgram>,
+    /// [`Deleted::still_told`], of a clean with [`How::DeleteNow`].
+    pub still_told: bool,
     /// Registry keys that were begun and not finished: a part of them is gone, and their backup is
     /// kept. In no other count.
     pub half: u64,
@@ -217,6 +220,8 @@ pub enum Failed {
     Busy,
     /// Another page is.
     OtherPage,
+    /// This Mister Cleaner is closing, or Windows is.
+    Ending,
     /// Started as administrator.
     Raised,
     /// A folder of the person's can't be found.
@@ -243,6 +248,8 @@ pub struct Past {
     /// What a crash left with nobody knowing what became of it. That stays so after a new start:
     /// neither an undo nor a deletion touches it.
     pub unsure: Held,
+    /// The programs whose files are in what is kept, of which nobody can see whether they run.
+    pub unseen: Vec<String>,
 }
 
 /// Files and registry entries of a clean, together.
@@ -486,6 +493,9 @@ pub struct Looked {
     /// How many files the record tells of now, all cleans together. One that was put back counts too,
     /// until all of its clean is undone or deleted: then the engine takes the clean out.
     pub held: u64,
+    /// The programs of what goes that nobody can see running or not, each once: the person is asked to
+    /// close them.
+    pub unseen: Vec<String>,
     /// Items that nothing goes from, and not because their program runs.
     pub empty: usize,
     /// The look ended before it had seen everything: there may be more than this.
@@ -513,8 +523,10 @@ pub struct Planned {
     pub label: String,
     /// What the person loses with it, by its name: "Firefox cookies". None for a cache.
     pub loses: Option<String>,
-    /// The program it belongs to, named as in [`OpenProgram`].
+    /// The program that runs and keeps it out, named as in [`OpenProgram`].
     pub program: Option<String>,
+    /// The program it belongs to, when nobody can see whether that one runs.
+    pub unseen: Option<String>,
     pub counts: Counts,
     /// What Mister Cleaner can't do of it yet, so it is still there after the clean: "the list of
     /// pages you visited". Then only a part of what it loses goes.
@@ -542,6 +554,7 @@ impl Looked {
             if let Some(o) = open.find(|o| item.program.as_ref() == Some(&o.name)) {
                 o.files += item.counts.files;
                 o.bytes += item.counts.bytes;
+                o.registry += item.counts.registry;
                 continue;
             }
             let c = item.counts;
@@ -549,6 +562,9 @@ impl Looked {
             let goes = c.any() || item.shared > 0;
             looked.empty += usize::from(!goes && item.missing.is_empty());
             if goes {
+                if let Some(name) = item.unseen.filter(|n| !looked.unseen.contains(n)) {
+                    looked.unseen.push(name);
+                }
                 let part = !item.missing.is_empty();
                 let what = item.loses.map(|what| match part {
                     true => format!("part of {what}"),
@@ -586,8 +602,10 @@ pub struct Counts {
     pub registry: u64,
     /// Folders that are removed, as nothing is in them any more.
     pub folders: u64,
-    /// What stays, and why.
+    /// The files and folders that stay, and why.
     pub left: Vec<(Why, u64)>,
+    /// The registry entries that do.
+    pub left_registry: Vec<(Why, u64)>,
 }
 
 impl Counts {
@@ -620,10 +638,12 @@ impl Counts {
         self.files += c.files;
         self.bytes += c.bytes;
         self.registry += c.registry;
-        for (why, n) in c.left {
-            match self.left.iter_mut().find(|(w, _)| *w == why) {
-                Some((_, all)) => *all += n,
-                None => self.left.push((why, n)),
+        for (all, more) in [
+            (&mut self.left, c.left),
+            (&mut self.left_registry, c.left_registry),
+        ] {
+            for (why, n) in more {
+                Why::add(all, why, n);
             }
         }
     }
@@ -639,6 +659,7 @@ pub struct OpenProgram {
     /// What stays because of it.
     pub files: u64,
     pub bytes: u64,
+    pub registry: u64,
 }
 
 impl OpenProgram {
@@ -652,17 +673,23 @@ impl OpenProgram {
 
     /// Those of a clean's items, each once with all that stayed for it.
     pub fn of(items: &[ItemCleaned]) -> Vec<OpenProgram> {
-        let mut all: Vec<OpenProgram> = Vec::new();
+        let mut all = Vec::new();
         for p in items.iter().filter_map(|i| i.open.as_ref()) {
-            match all.iter_mut().find(|o| o.name == p.name) {
-                Some(o) => {
-                    o.files += p.files;
-                    o.bytes += p.bytes;
-                }
-                None => all.push(p.clone()),
-            }
+            p.add_to(&mut all);
         }
         all
+    }
+
+    /// Counts what stayed for it with the same program's in `all`.
+    pub fn add_to(&self, all: &mut Vec<OpenProgram>) {
+        match all.iter_mut().find(|o| o.name == self.name) {
+            Some(o) => {
+                o.files += self.files;
+                o.bytes += self.bytes;
+                o.registry += self.registry;
+            }
+            None => all.push(self.clone()),
+        }
     }
 }
 
@@ -702,6 +729,18 @@ pub enum Why {
     ToEmpty,
     /// Files that belong together go together, and one of them stays.
     Set,
+    /// It couldn't be told whether its program runs, or whether it is still the same file.
+    Untold,
+}
+
+impl Why {
+    /// Counts `n` more that stay for `why`.
+    pub fn add(left: &mut Vec<(Why, u64)>, why: Why, n: u64) {
+        match left.iter_mut().find(|(w, _)| *w == why) {
+            Some((_, all)) => *all += n,
+            None => left.push((why, n)),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -714,6 +753,7 @@ mod tests {
             missing: Vec::new(),
             loses: (!what.is_empty()).then(|| what.into()),
             program: (!program.is_empty()).then(|| program.into()),
+            unseen: None,
             counts: Counts {
                 files,
                 bytes: files * 10,
@@ -749,6 +789,17 @@ mod tests {
         let l = Looked::of(items(), vec![]);
         assert_eq!(l.loses, ["Firefox cookies", "Chrome history"]);
         assert_eq!(l.all.files, 132);
+    }
+
+    /// A program that nobody can see running is named once, and only when something of it goes.
+    #[test]
+    fn programs_nobody_can_see_are_named_for_what_goes() {
+        let of = |unseen: &str, files| Planned {
+            unseen: Some(unseen.into()),
+            ..item("", "", files, vec![])
+        };
+        let l = Looked::of(vec![of("B", 2), of("A", 1), of("B", 3), of("C", 0)], vec![]);
+        assert_eq!(l.unseen, ["B", "A"]);
     }
 
     /// Everything that goes is named, also what costs nothing; what stays isn't.
