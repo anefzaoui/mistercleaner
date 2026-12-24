@@ -70,7 +70,10 @@ fn demo() -> Vec<String> {
         return Vec::new();
     }
     let all = std::env::var("MCL_DEFRAG_DEMO").unwrap_or_default();
-    all.split(',').filter(|p| !p.is_empty()).map(str::to_owned).collect()
+    all.split(',')
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 impl State {
@@ -88,8 +91,10 @@ impl State {
                 }
             }
         }
-        let n = self.table.list.sel.focus();
-        if let Some(n) = n.filter(|n| *n != self.chosen && *n < self.drives.list.len()) {
+        // A row's id is its place.
+        let ids: Vec<usize> = (0..self.drives.list.len()).collect();
+        let focus = self.table.list.sel.focus_in(&ids);
+        if let Some(n) = focus.filter(|n| *n != self.chosen) {
             self.chosen = n;
             self.block = None;
             // Another drive's files have the same numbers: its table starts anew.
@@ -100,7 +105,12 @@ impl State {
     /// Something was read: the rows' values changed.
     fn news(&mut self) {
         self.table.changed();
-        self.icons = self.drives.list.iter().map(|d| drive_icon(d.kind)).collect();
+        self.icons = self
+            .drives
+            .list
+            .iter()
+            .map(|d| drive_icon(d.kind))
+            .collect();
         // Every step of a reading comes here; a drive read again has other blocks and files.
         if !matches!(self.look(), Look::Done(_)) {
             self.blocks = None;
@@ -110,7 +120,11 @@ impl State {
     }
 
     fn look(&self) -> Look {
-        self.drives.looks.get(self.chosen).cloned().unwrap_or_default()
+        self.drives
+            .looks
+            .get(self.chosen)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// One word of [`demo`].
@@ -130,7 +144,9 @@ impl State {
                 of: 100,
             })),
             "stopped" => Some(Look::Stopped),
-            "failed" => Some(Look::Failed(drives::Why::Stop(mcl_defrag::Stop::Windows(5)))),
+            "failed" => Some(Look::Failed(drives::Why::Stop(mcl_defrag::Stop::Windows(
+                5,
+            )))),
             _ => {
                 let named = |d: &mcl_defrag::Drive| d.name.trim_end_matches(':') == word;
                 if let Some(i) = self.drives.list.iter().position(named) {
@@ -260,9 +276,10 @@ impl Rows for State {
                 // Too little is free for a whole defragmentation.
                 Some((used, if used > 0.85 { m.fragmented } else { m.whole }))
             }
-            (5, Look::Done(done)) => {
-                Some((done.analysis.figures.fragmentation().fraction(), m.fragmented))
-            }
+            (5, Look::Done(done)) => Some((
+                done.analysis.figures.fragmentation().fraction(),
+                m.fragmented,
+            )),
             _ => None,
         }
     }
@@ -315,7 +332,9 @@ impl Rows for Files<'_> {
     fn name(&self, id: usize) -> String {
         let c: [String; 5] = std::array::from_fn(|col| self.cell(id, col));
         let [name, folder, size, pieces, fate] = c;
-        format!("{name}, {pieces} pieces, size: {size}, folder: {folder}, a defragmentation: {fate}")
+        format!(
+            "{name}, {pieces} pieces, size: {size}, folder: {folder}, a defragmentation: {fate}"
+        )
     }
 
     fn icon(&self, id: usize) -> Option<&Known> {
@@ -407,7 +426,8 @@ pub fn defrag(ui: &mut Ui, r: Rect, st: &mut State) {
         Look::Failed(why) => line(ui, body, &words::failed(why), t.text),
         Look::Reading(p) => {
             line(ui, body, &words::progress(&drive, p), t.text);
-            let bar = Rect::from_min_size(body + vec2(0.0, 24.0), vec2(r.width() - 2.0 * SIDE, 8.0));
+            let bar =
+                Rect::from_min_size(body + vec2(0.0, 24.0), vec2(r.width() - 2.0 * SIDE, 8.0));
             w::fill_px(ui, bar, t.map.free);
             let part = if p.of == 0 {
                 0.0
@@ -510,7 +530,9 @@ fn analysed(ui: &mut Ui, r: Rect, st: &mut State, name: &str, done: &Done) {
         cols: &FILE_COLS,
         ids: &ids,
         levels: &[],
-        message: ids.is_empty().then_some("No file in pieces lies in this block."),
+        message: ids
+            .is_empty()
+            .then_some("No file in pieces lies in this block."),
         menu: &[Command::Copy],
         take_keys: false,
         dev: "defrag-files",
@@ -526,7 +548,12 @@ fn line(ui: &Ui, at: Pos2, words: &str, ink: egui::Color32) {
 
 fn lines<const N: usize>(ui: &Ui, at: Pos2, all: [String; N]) {
     for (i, words) in all.iter().enumerate() {
-        line(ui, at + vec2(0.0, 20.0 * i as f32), words, theme::get().text);
+        line(
+            ui,
+            at + vec2(0.0, 20.0 * i as f32),
+            words,
+            theme::get().text,
+        );
     }
 }
 
