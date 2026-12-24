@@ -2,7 +2,8 @@
 //! onto the definition items that do its job.
 //!
 //! An item with no definition (`&[]`) needs Mister Cleaner's own code: the Recycle Bin's API, the
-//! clipboard, the DNS cache, edits inside a browser's database, and the others. Those are built
+//! clipboard, the DNS cache, edits inside a browser's database, and the others. Some of them
+//! can be read already ([`crate::steps`]). Those are built
 //! with the change engine, never guessed from a definition that does something else.
 
 use crate::kinds::{self, ItemKind, Sorted};
@@ -86,22 +87,22 @@ pub const PAGE_ITEMS: &[PageItem] = &[
     item("mcl/system/empty-recycle-bin", W, "System", "Empty Recycle Bin", false, &[]),
     item("mcl/system/temporary-files", W, "System", "Temporary Files", true, &["winapp2/Windows Temporary Files"]),
     item("mcl/system/clipboard", W, "System", "Clipboard", false, &[]),
-    item("mcl/system/memory-dumps", W, "System", "Memory Dumps", false, &[]),
-    item("mcl/system/chkdsk-file-fragments", W, "System", "Chkdsk File Fragments", false, &[]),
+    item("mcl/system/memory-dumps", W, "System", "Memory Dumps", false, &["own/windows/memory_dumps"]),
+    item("mcl/system/chkdsk-file-fragments", W, "System", "Chkdsk File Fragments", false, &["own/windows/chkdsk_fragments"]),
     item("mcl/system/windows-log-files", W, "System", "Windows Log Files", false, &["winapp2/Windows Logs"]),
     item("mcl/system/windows-error-reporting", W, "System", "Windows Error Reporting", false, &["winapp2/Windows Error Reporting"]),
     item("mcl/system/dns-cache", W, "System", "DNS Cache", true, &[]),
     item("mcl/system/font-cache", W, "System", "Font Cache", false, &["winapp2/Windows Font Cache"]),
-    item("mcl/system/start-menu-shortcuts", W, "System", "Start Menu Shortcuts", false, &[]),
-    item("mcl/system/desktop-shortcuts", W, "System", "Desktop Shortcuts", false, &[]),
+    item("mcl/system/start-menu-shortcuts", W, "System", "Start Menu Shortcuts", false, &["own/windows/start_menu_shortcuts"]),
+    item("mcl/system/desktop-shortcuts", W, "System", "Desktop Shortcuts", false, &["own/windows/desktop_shortcuts"]),
     item("mcl/advanced/windows-event-logs", W, "Advanced", "Windows Event Logs", false, &["winapp2/Windows Event Logs"]),
-    item("mcl/advanced/old-prefetch-data", W, "Advanced", "Old Prefetch data", false, &[]),
-    item("mcl/advanced/menu-order-cache", W, "Advanced", "Menu Order Cache", false, &[]),
+    item("mcl/advanced/old-prefetch-data", W, "Advanced", "Old Prefetch data", false, &["own/windows/old_prefetch"]),
+    item("mcl/advanced/menu-order-cache", W, "Advanced", "Menu Order Cache", false, &["own/windows/menu_order"]),
     item("mcl/advanced/tray-notifications-cache", W, "Advanced", "Tray Notifications Cache", false, &[]),
-    item("mcl/advanced/window-size-location-cache", W, "Advanced", "Window Size/Location Cache", false, &[]),
+    item("mcl/advanced/window-size-location-cache", W, "Advanced", "Window Size/Location Cache", false, &["own/windows/folder_windows"]),
     item("mcl/advanced/environment-path", W, "Advanced", "Environment Path", false, &[]),
-    item("mcl/advanced/user-assist-history", W, "Advanced", "User Assist History", false, &[]),
-    item("mcl/advanced/iis-log-files", W, "Advanced", "IIS Log Files", false, &[]),
+    item("mcl/advanced/user-assist-history", W, "Advanced", "User Assist History", false, &["own/windows/user_assist"]),
+    item("mcl/advanced/iis-log-files", W, "Advanced", "IIS Log Files", false, &["own/windows/iis_logs"]),
     item("mcl/advanced/old-windows-installation", W, "Advanced", "Old Windows Installation", false, &[]),
     item("mcl/advanced/custom-files-and-folders", W, "Advanced", "Custom Files and Folders", false, &[]),
     item("mcl/advanced/wipe-free-space", W, "Advanced", "Wipe Free Space", false, &[]),
