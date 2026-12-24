@@ -4,8 +4,8 @@
 use super::*;
 use crate::fake::Op;
 use crate::system::ErrorKind;
-use crate::{HOLDING, Left, RegValue, StartType, Status, UndoError, UndoOptions};
-use std::time::SystemTime;
+use crate::{BatchKind, HOLDING, Left, RegValue, StartType, Status, UndoError, UndoOptions};
+use std::time::{Duration, SystemTime};
 
 fn place(n: u32) -> RegKey {
     hkcu(&format!(r"Software\Again{n}"))
@@ -219,37 +219,57 @@ fn a_half_removed_key_written_into_during_the_undo_is_asked_about() {
         undo.failed
     );
     assert_eq!(env.fake.value(&place(2), "v"), Some(RegValue::dword(NINE)));
+    assert_kept_and_whole_with_force(&env, engine);
+}
+
+/// Half a key is there: its saved copy outlives a deletion for good, a plain undo asks, and the person's
+/// word brings all of it back.
+fn assert_kept_and_whole_with_force(env: &Env, engine: Engine<FakeSystem>) {
     drop(engine);
     let mut engine = env.open();
+    env.fake.advance(Duration::from_secs(90 * 24 * 3600));
+    let purged = engine
+        .purge(BatchKind::Other, env.fake.now())
+        .expect("purge");
+    assert!(purged.kept.contains(&(1, 1)), "{purged:?}");
     let again = engine.undo_change(1, 1, UndoOptions::default());
     assert!(matches!(again, Err(UndoError::Drifted(_))), "{again:?}");
     engine
         .undo_change(1, 1, UndoOptions { force: true })
         .expect("undone");
     assert_eq!(env.fake.value(&place(2), "v"), Some(RegValue::dword(2)));
-    assert!(env.fake.key_exists(&place(2).child("A")));
+    for sub in ["A", "B"] {
+        let sub = place(2).child(sub);
+        assert_eq!(env.fake.value(&sub, "x"), Some(RegValue::dword(1)));
+    }
 }
 
-/// Even as it is put back: only what is missing is written, and only where nothing is.
+/// Even as it is put back, whatever its program does by then: nothing newer is written over, and what
+/// isn't whole after it isn't called undone.
 #[test]
-fn what_is_left_of_a_half_removed_key_is_never_written_over() {
-    let (env, mut engine) = half_a_key();
-    env.fake.before_op(Op::ImportKey, 0, nine);
-    engine
-        .undo_change(1, 1, UndoOptions::default())
-        .expect("undone");
-    assert_eq!(env.fake.value(&place(2), "v"), Some(RegValue::dword(NINE)));
-    let missing = place(2).child("A");
-    assert_eq!(env.fake.value(&missing, "x"), Some(RegValue::dword(1)));
-
-    let (env, mut engine) = half_a_key();
-    let theirs = missing.clone();
-    env.fake.before_op(Op::ImportKey, 0, move |f| {
-        f.put_value(&theirs, "x", RegValue::dword(NINE))
-    });
-    let undo = engine.undo_change(1, 1, UndoOptions::default());
-    assert!(undo.is_err());
-    assert_eq!(env.fake.value(&missing, "x"), Some(RegValue::dword(NINE)));
+fn a_half_removed_key_changed_as_it_is_put_back_isnt_called_undone() {
+    type Scene = fn(&FakeSystem);
+    let scenes: [(&str, Scene); 4] = [
+        ("a value written", nine),
+        ("the missing part made", |f| {
+            f.put_value(&place(2).child("A"), "x", RegValue::dword(NINE))
+        }),
+        ("the key gone", |f| f.take_key(&place(2))),
+        ("the other part gone", |f| f.take_key(&place(2).child("B"))),
+    ];
+    for (what, scene) in scenes {
+        let (env, mut engine) = half_a_key();
+        env.fake.before_op(Op::ImportKey, 0, scene);
+        let undo = engine.undo_change(1, 1, UndoOptions::default());
+        assert!(undo.is_err(), "{what}");
+        let theirs = match what {
+            "a value written" => env.fake.value(&place(2), "v"),
+            "the missing part made" => env.fake.value(&place(2).child("A"), "x"),
+            _ => Some(RegValue::dword(NINE)),
+        };
+        assert_eq!(theirs, Some(RegValue::dword(NINE)), "{what}");
+        assert_kept_and_whole_with_force(&env, engine);
+    }
 }
 
 /// The removal of a value failed because the value had just gone. What its program makes of it later is
