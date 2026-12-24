@@ -744,3 +744,30 @@ off = "enabled"
 path = '\Microsoft\Windows\Feedback\Siuf\DmClientOnScenarioDownload'
 on = "disabled"
 off = "enabled"
+
+[[tweak]]
+id = "spotlight-notices"
+name = "No Spotlight ads in the notification centre"
+does = "Windows Spotlight no longer puts suggestions among your notifications."
+loses = "You no longer see these tips."
+page = "privacy"
+group = "Ads and tips"
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:notifications"
+windows = [
+    { from = 15063, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowsspotlightonactioncenter" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowsspotlightonactioncenter", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableWindowsSpotlightOnActionCenter"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
