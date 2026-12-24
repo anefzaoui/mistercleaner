@@ -1,0 +1,27 @@
+# The tweaks of the area "services". How an entry is written: README.md beside this file.
+area = "services"
+
+[[tweak]]
+id = "services-offline-maps"
+name = "Turn off the offline maps service"
+does = "The service that keeps downloaded maps up to date no longer starts."
+loses = "The Maps app and others that use downloaded maps may stop working or show them wrongly."
+page = "services"
+group = "Services"
+words = ["Downloaded Maps Manager"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 18363, to = 19045, proof = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/rds-vdi-recommendations-2004" },
+    { from = 22000, proof = "to check: whether every Windows 11 still has the service, and how it starts there" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/rds-vdi-recommendations-2004", licence = "facts" },
+    { url = "https://support.microsoft.com/en-au/windows/how-to-fix-issues-with-the-downloaded-maps-manager-in-windows-10-ed81860e-952d-04b5-c99c-8d5bca145036", licence = "facts" },
+]
+
+[[tweak.service]]
+name = "MapsBroker"
+on = "disabled"
+off = "automatic-delayed"

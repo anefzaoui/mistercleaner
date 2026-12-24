@@ -31,6 +31,8 @@ mcl-changes = { path = "crates/changes" }
 mcl-debloat = { path = "crates/debloat" }
 # The Registry section: what counts as left behind, and why (#20).
 mcl-registry = { path = "crates/registry" }
+# The Debloat section's Windows tweaks: data files, states and plans (#31 to #37, #143).
+mcl-tweaks = { path = "crates/tweaks" }
 
 # Atomic file writes (ipc.json, later the settings), the same storytold craft-libs commit as
 # Mister Download Manager uses.
@@ -93,6 +95,8 @@ windows-sys = { version = "0.61.2", features = [
     "Wdk_Graphics_Direct3D",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
+    # Whether the PC is joined to a domain, whose policies come from there (win32/tweaks.rs, #31).
+    "Win32_NetworkManagement_NetManagement",
     # System Info's Network page (#77): socket addresses, Wi-Fi's structures (its functions are
     # looked up at run time, win32/network.rs) and the proxies as they are set.
     "Win32_NetworkManagement_WiFi",
@@ -140,6 +144,9 @@ windows = { version = "0.62.2", default-features = false, features = [
     "ApplicationModel",
     "Management_Deployment",
     "Win32_System_WinRT",
+    # Whether a scheduled task a tweak names is on (win32/tweaks.rs, #32): the Task Scheduler's COM
+    # object, as on Windows 7.
+    "Win32_System_TaskScheduler",
 ] }
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
 tracing = "0.1.44"
@@ -149,6 +156,8 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 # Custom Clean's definitions (crates/cleaners): BleachBit's CleanerML files are XML, and some of
 # their actions filter names with regular expressions.
 roxmltree = "0.21.3"
+# The tweaks' data files (crates/tweaks/data): the version the build already brings (winresource).
+toml = { version = "1.2.3", default-features = false, features = ["std", "parse", "serde", "display"] }
 regex = { version = "1.12", default-features = false, features = ["std", "perf", "unicode"] }
 # Tests: the vendored definitions' SHA-256 against their manifest (crates/cleaners/data).
 sha2 = "0.11.3"

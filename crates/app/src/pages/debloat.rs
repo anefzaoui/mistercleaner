@@ -1,6 +1,6 @@
-//! Debloat (#143, docs/debloat.md): 13 pages. Apps lists this account's Store apps (#30) and
-//! only shows them: nothing here removes or changes anything yet. The other pages say what they
-//! will hold until each is built.
+//! Debloat (#143, docs/debloat.md): 13 pages. Apps lists this account's Store apps (#30); a page
+//! that has tweaks shows them (`tweaks.rs`, #31 to #37). Both only show: nothing here removes or
+//! changes anything yet. The other pages say what they will hold until each is built.
 //!
 //! The section follows Mister Cleaner's own design, as System Info does: no reference has it.
 
@@ -22,6 +22,7 @@ use crate::widgets as w;
 
 mod demo;
 mod read;
+mod tweaks;
 
 use read::{Facts, Now};
 
@@ -34,6 +35,7 @@ pub struct State {
     search: String,
     view: View,
     table: table::State,
+    tweaks: tweaks::State,
 }
 
 impl Default for State {
@@ -53,6 +55,7 @@ impl State {
             search: demo::search(),
             view: View::default(),
             table: table::State::default(),
+            tweaks: tweaks::State::default(),
         }
     }
 
@@ -386,6 +389,7 @@ pub fn debloat(ui: &mut Ui, r: Rect, page: usize, st: &mut State) -> Option<usiz
     let pg = DEBLOAT[picked.unwrap_or(page)];
     match soon(pg.id) {
         None => apps_page(ui, body, st),
+        Some(_) if st.tweaks.has(pg.id) => tweaks::page(ui, body, pg, &mut st.tweaks),
         Some(lines) => {
             let t = theme::get();
             heading(ui, body, pg.label, "");
@@ -484,7 +488,7 @@ fn apps_page(ui: &mut Ui, r: Rect, st: &mut State) {
     let listed =
         matches!(&now, Now::Apps(l) if l.as_ref().as_ref().is_ok_and(|a| !a.apps.is_empty()));
     if listed {
-        search_box(ui, search, &mut st.search);
+        search_box(ui, search, HINT, &mut st.search);
     }
     if let Now::Apps(list) = &now {
         st.look(list);
@@ -527,8 +531,9 @@ fn apps_page(ui: &mut Ui, r: Rect, st: &mut State) {
     }
 }
 
-/// The search box: finds apps by name, publisher or package name.
-fn search_box(ui: &mut Ui, r: Rect, words: &mut String) {
+/// A page's search box, with `hint` in it while it is empty (Apps finds apps by name, publisher or
+/// package name).
+fn search_box(ui: &mut Ui, r: Rect, hint: &str, words: &mut String) {
     let t = theme::get();
     let id = egui::Id::unique("debloat-search");
     ui.painter().rect_filled(r, 0.0, t.box_fill);
@@ -545,11 +550,11 @@ fn search_box(ui: &mut Ui, r: Rect, words: &mut String) {
     let got = inner.add(edit);
     // Its name for screen readers, beside the text in it, which egui gives.
     ui.ctx()
-        .accesskit_node_builder(got.id, |n| n.set_label(HINT));
+        .accesskit_node_builder(got.id, |n| n.set_label(hint));
     if empty {
         // Drawn here: egui's own hint is faded for its light look, unreadable in the dark theme.
         let at = r.min + vec2(8.0, 5.0);
-        text::draw(ui, at, HINT, UI, t.text_dim, t.box_fill);
+        text::draw(ui, at, hint, UI, t.text_dim, t.box_fill);
     }
     let edge = if got.has_focus() {
         t.accent
@@ -995,7 +1000,10 @@ mod tests {
         }));
         let ctx = Context::default();
         let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0));
-        for (i, pg) in DEBLOAT.iter().enumerate().filter(|(_, p)| p.id != "apps") {
+        // A page with tweaks shows them (its own tests are in tweaks/tests.rs).
+        let with = tweaks::State::default();
+        let empty = |id: &str| id != "apps" && !with.has(id);
+        for (i, pg) in DEBLOAT.iter().enumerate().filter(|(_, p)| empty(p.id)) {
             let mut out = ctx.run_ui(RawInput::default(), |ui| {
                 debloat(ui, area, i, &mut st);
             });

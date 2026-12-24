@@ -1,7 +1,9 @@
 # Debloat: where everything goes
 
-**Being built.** Apps lists the Store apps and removes none yet ([below](#the-apps-page-today)); the
-other pages only say what they will hold. This is the layout agreed on
+**Being built.** Apps lists the Store apps and removes none yet ([below](#the-apps-page-today)); a
+page that has tweaks lists them with their state and switches none yet
+([how one is written](../crates/tweaks/data/README.md)); the other pages only say what they will hold.
+This is the layout agreed on
 [#143](https://github.com/anefzaoui/mistercleaner/issues/143). Whoever builds a page follows it; a
 change to it is agreed there first. Building starts once the change engine is in use
 ([#18](https://github.com/anefzaoui/mistercleaner/issues/18),

@@ -1,0 +1,25 @@
+[package]
+name = "mcl-tweaks"
+description = "Mister Cleaner's Windows tweaks: their data files, the reader that checks them, each one's state and the plan of a change"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+# A plan is made of the change engine's changes, and the types of a key, a value and a start type
+# are the engine's.
+mcl-changes.workspace = true
+serde.workspace = true
+# The data files (data/*.toml).
+toml.workspace = true
+
+[dev-dependencies]
+# The engine on an in-memory Windows: a plan is made and undone there.
+mcl-changes = { workspace = true, features = ["fake"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
