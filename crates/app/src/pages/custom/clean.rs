@@ -120,6 +120,8 @@ pub struct Clean {
     /// When Stop or Cancel was last where Analyze is.
     stop_shown: Option<f64>,
     pub(super) question: Option<question::Question>,
+    /// What the last look was about: "Look again" in the question looks at the same.
+    looked_at: Vec<Selected>,
     pub(super) view: View,
     /// What the last clean did, while it can be gone back to.
     last: Option<Cleaned>,
@@ -373,6 +375,7 @@ impl Clean {
         }
         self.files = None;
         self.view = View::Checking;
+        self.looked_at.clone_from(&items);
         self.look_asked = self.order(|c, n| c.look(n, items));
     }
 
@@ -621,8 +624,8 @@ impl Clean {
         self.work = self.order(|c, n| c.delete_for_good(n, cleans));
     }
 
-    /// Asks the question, if there is one, over the whole window. `items`: what it is about.
-    pub(super) fn ask(&mut self, ui: &Ui, items: impl FnOnce() -> Vec<Selected>) {
+    /// Asks the question, if there is one, over the whole window.
+    pub(super) fn ask(&mut self, ui: &Ui) {
         if let Some(c) = &mut self.confirm {
             let Some(yes) = past::confirm(ui, c) else {
                 return;
@@ -650,7 +653,7 @@ impl Clean {
         };
         match question::show(ui, q) {
             Some(question::Answer::LookAgain) => {
-                let items = items();
+                let items = self.looked_at.clone();
                 self.look_asked = self.order(|c, n| c.look(n, items));
             }
             Some(question::Answer::Files) => {

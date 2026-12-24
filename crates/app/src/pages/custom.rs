@@ -301,7 +301,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         None => {}
     }
     st.clean.find_first(&mut st.custom, &wake);
-    st.clean.ask(ui, || st.custom.selected());
+    st.clean.ask(ui);
 }
 
 /// The list of a tab (0: Windows, 1: Applications): its keyboard focus is kept by this id.
