@@ -8,8 +8,10 @@ use egui::{Event, Key, Modifiers, PointerButton};
 use mcl_settings::{Store, Timing};
 
 use super::*;
+use crate::nav::Section;
 use crate::notice::{Act, button_id};
 use crate::pages::options::{NOT_KEPT, NOT_YET, theme_id};
+use crate::pages::soon::NOT_BUILT;
 use crate::prefs::Prefs;
 use crate::theme::Choice;
 
@@ -857,5 +859,87 @@ fn ticks_that_are_no_list_cost_only_the_ticks() {
             ticked(&Window::open(dir.path(), CUSTOM)).contains(&EDGE_SESSION),
             "{ticks}"
         );
+    }
+}
+
+/// Every page that isn't built yet says so, for a person who meets the app for the first time; the
+/// first page a new copy shows is one of them.
+#[test]
+fn a_page_that_isnt_built_yet_says_so() {
+    let built = ["startup", "apps", "settings", "about"];
+    let dir = tempfile::tempdir().unwrap();
+    let mut pages = vec!["health".to_owned(), "registry".to_owned()];
+    for s in [Section::Tools, Section::Debloat, Section::Options] {
+        let unbuilt = s.pages().iter().filter(|p| !built.contains(&p.id));
+        pages.extend(unbuilt.map(|p| format!("{}/{}", s.id(), p.id)));
+    }
+    assert_eq!(pages.len(), 2 + 7 + 12 + 9);
+    for page in pages {
+        let drawn = Window::open(dir.path(), (Some(&page), None)).drawn();
+        assert!(drawn.contains(NOT_BUILT), "{page}: {drawn}");
+        assert!(drawn.contains("Here you will "), "{page}: {drawn}");
+    }
+}
+
+/// Health Check's Start does nothing yet: it is off, also for the Tab key and screen readers.
+#[test]
+fn health_checks_start_is_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(dir.path(), (Some("health"), None));
+    w.ctx.enable_accesskit();
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(m::CLIENT_W, m::CLIENT_H));
+    let input = egui::RawInput {
+        screen_rect: Some(screen),
+        ..Default::default()
+    };
+    let out = w.ctx.run_ui(input, |ui| w.app.window(ui));
+    let nodes = out
+        .platform_output
+        .accesskit_update
+        .expect("asked for")
+        .nodes;
+    let start: Vec<_> = nodes
+        .iter()
+        .filter(|(_, n)| n.label() == Some("Start"))
+        .collect();
+    let [(_, start)] = start[..] else {
+        panic!("one Start: {start:?}");
+    };
+    assert!(start.is_disabled());
+}
+
+/// Registry's two buttons start nothing yet: both are drawn off.
+#[test]
+fn the_registry_buttons_are_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(dir.path(), (Some("registry"), None));
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(m::CLIENT_W, m::CLIENT_H));
+    let input = egui::RawInput {
+        screen_rect: Some(screen),
+        ..Default::default()
+    };
+    text::take_drawn();
+    w.ctx
+        .run_ui(input, |ui| w.app.window(ui))
+        .textures_delta
+        .clear();
+    let drawn = text::take_drawn();
+    for label in ["Scan for Issues", "Fix selected Issues..."] {
+        let button = drawn.iter().find(|d| d.text == label).expect(label);
+        assert_eq!(button.fg, crate::theme::get().action_off_text, "{label}");
+    }
+}
+
+/// About says which version this is, and where its source is.
+#[test]
+fn about_names_the_version_the_licence_and_the_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let drawn = Window::open(dir.path(), (Some("options/about"), None)).drawn();
+    for part in [
+        format!("Mister Cleaner {}", version_line()),
+        "GNU General Public License, version 3 or later".to_owned(),
+        "https://github.com/anefzaoui/mistercleaner".to_owned(),
+    ] {
+        assert!(drawn.contains(&part), "{part}: {drawn}");
     }
 }

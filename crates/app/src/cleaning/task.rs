@@ -168,6 +168,9 @@ pub struct Finding {
     pub databases_stay: bool,
     /// Analyze stopped before it was through with this row: there may be more.
     pub cut_short: bool,
+    /// The row above whose numbers hold this one's too, as it cleans the same things: they are
+    /// counted once, there.
+    pub counted_in: Option<String>,
 }
 
 /// Analyze's results, one finding per selected row, in their order.
@@ -339,6 +342,15 @@ fn run(
             }
         })
         .collect();
+    // A row whose definitions all count for rows above it says where; its zeros would read as
+    // "nothing to clean".
+    for (row, s) in selected.iter().enumerate() {
+        if !owners.contains(&row) {
+            findings[row].counted_in = (items.iter().zip(&owners))
+                .find(|(item, _)| s.defs.contains(&item.id))
+                .map(|(_, owner)| selected[*owner].label.clone());
+        }
+    }
     for (report, row) in analysis.items.iter().zip(&owners) {
         let f = &mut findings[*row];
         f.files += report.files;
@@ -538,6 +550,9 @@ mod tests {
         assert_eq!((f[0].files, f[0].bytes, f[0].registry), (2, 120, 0));
         assert_eq!((f[1].files, f[1].bytes, f[1].registry), (2, 7, 1));
         assert_eq!((f[2].files, f[2].bytes), (0, 0));
+        // It says which row has its numbers; no other row does.
+        let counted: Vec<_> = f.iter().map(|f| f.counted_in.as_deref()).collect();
+        assert_eq!(counted, [None, None, Some("Utilities - Alpha Logs"), None]);
         assert!(f[3].not_yet && !f[0].not_yet);
         assert_eq!((report.files(), report.bytes()), (4, 127));
         // Nothing changed on the disk.

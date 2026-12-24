@@ -245,11 +245,11 @@ cargo run -p mcl-app
 ```
 
 `cargo build --release` makes `target\release\mistercleaner.exe`. Nothing in it changes your
-system yet: every page shows placeholders or only reads.
+system yet: a page only reads, or says that it isn't built yet.
 
 | Command | What it does |
 | --- | --- |
-| `cargo run -p mcl-app -- --section <id>` | Opens straight on a section: `health`, `custom`, `registry`, `tools`, `sysinfo`, `options`; a sub-page as `tools/startup` |
+| `cargo run -p mcl-app -- --section <id>` | Opens straight on a section: `health`, `custom`, `registry`, `tools`, `debloat`, `sysinfo`, `options`; a sub-page as `tools/startup` |
 | `cargo test --workspace --locked` | The tests |
 | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets --locked -- -D warnings` | The lint CI runs |
 | `MCL_DATA_DIR=<empty folder>` | Gives a test copy its own data folder (debug builds only; a release ignores it) |
