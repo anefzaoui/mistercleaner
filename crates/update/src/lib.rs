@@ -6,20 +6,31 @@
 //! - [`fetch`]: the release's `SHA256SUMS.txt`, accepted only with a valid signature by the
 //!   release key built into the program ([`RELEASE_KEY`], checked by [`openpgp`]), then one file
 //!   downloaded into `<name>.download` with its SHA-256 computed as it arrives, renamed to its
-//!   name when it matches the list and deleted when it doesn't.
+//!   name when it matches the list and deleted when it doesn't;
+//! - [`exchange`]: the files of a zip copy exchanged for the new ones, and back;
+//! - [`job`]: the way from "Update now" to an update that is ready, on a thread of its own;
+//! - [`notes`] and [`say`]: what is new, and what went wrong, in words for the window;
+//! - [`when`]: when to look for a new version without being asked.
 //!
-//! Nothing here contacts a server on its own: the app calls [`check`] when the user asks, or at
-//! start only when the user's setting says so. The update window, putting the update in place and
-//! restarting are the app's, after wiring.
+//! Nothing here contacts a server on its own: the app calls [`check`] when the user asks, or when
+//! [`when::due`] says so and the user's setting allows it, and starts a [`job`] only when the user
+//! presses "Update now". The window, the helper and the restart are the app's
+//! (`crates/app/src/selfupdate.rs`).
 //!
 //! A cleaner must never clean its own update: the app downloads into [`UPDATES_FOLDER`] of its
 //! data folder, and the cleaners leave that folder (and any `*`[`PART_SUFFIX`] file in it) alone.
 
 pub mod check;
+pub mod exchange;
 pub mod fetch;
 pub mod github;
+pub mod job;
+pub mod notes;
 pub mod openpgp;
 pub mod release;
+pub mod say;
+mod unpack;
+pub mod when;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
@@ -27,7 +38,7 @@ use std::time::Duration;
 use reqwest::redirect::Policy;
 
 pub use check::{Found, Release, Sources, check};
-pub use fetch::{Progress, fetch, sum_for};
+pub use fetch::{Checked, Progress, fetch, sum_for};
 pub use release::{Arch, Install};
 
 /// The repository on GitHub (`owner/name`): its releases, its pages, its files.
@@ -54,8 +65,8 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 /// **PLACEHOLDER: the maintainer's release key goes here.** Only the maintainer creates it (never
 /// a contributor or an agent, and never in this repository's history as a private key); its
 /// public half replaces this empty text, with its fingerprint in this comment. Until then no
-/// signature verifies against it, so every update offers the release's page instead of
-/// installing itself ([`has_release_key`]).
+/// signature verifies against it, nothing is downloaded ([`Error::NoKey`]), and every update offers
+/// the release's page instead of installing itself ([`has_release_key`]).
 pub const RELEASE_KEY: &str = "";
 
 /// Whether [`RELEASE_KEY`] holds a key yet; without one, no update can be checked, so none is
@@ -86,6 +97,11 @@ pub enum Error {
     /// the API's refusal.
     #[error("GitHub refused too many requests from this network for now: {0}")]
     RateLimited(reqwest::Error),
+    #[error("this program has no release key to check an update with")]
+    NoKey,
+    /// The release offered, and the running version.
+    #[error("version {0} is not a release newer than {1}")]
+    NotNewer(String, String),
     #[error("the release's checksum list is not signed by Mister Cleaner's release key")]
     BadSignature,
     #[error("the downloaded file doesn't match its signed checksum")]
@@ -97,6 +113,14 @@ pub enum Error {
     /// A server sent more than such a file can be (`fetch::MAX_TEXT`, `fetch::MAX_FILE`).
     #[error("{0} is larger than it can be")]
     TooLarge(String),
+}
+
+impl Error {
+    /// Whether a disk had no room (or an account's share of it).
+    pub fn disk_full(&self) -> bool {
+        use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+        matches!(self, Error::Io(e) if matches!(e.kind(), StorageFull | QuotaExceeded))
+    }
 }
 
 /// The connections updates are checked and downloaded with: through the system's proxy, except to
