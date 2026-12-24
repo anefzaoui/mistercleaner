@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Align2, Color32, Id, Key, Rect, Sense, Stroke, Ui, WidgetInfo, accesskit, pos2, vec2};
-use mcl_health::cards::{self, Card, Topic};
+use mcl_health::cards::{self as words, Card, Topic};
 use mcl_health::protection::{self as judge, Kind, Protection, Standing};
 
 use super::PageState;
@@ -361,9 +361,9 @@ fn checking_page(ui: &mut Ui, r: Rect, progress: &Progress) -> Option<Asked> {
 
 fn card_of(found: &Found, topic: Topic) -> Card {
     match topic {
-        Topic::Privacy | Topic::Space => cards::files(topic, &found.of(topic), size_text),
-        Topic::Speed => cards::speed(&found.startup),
-        Topic::Security => cards::security(&found.protections),
+        Topic::Privacy | Topic::Space => words::files(topic, &found.of(topic), size_text),
+        Topic::Speed => words::speed(&found.startup),
+        Topic::Security => words::security(&found.protections),
     }
 }
 
@@ -373,6 +373,17 @@ fn lines(ui: &Ui, s: &str, px: f32, ink: Color32, width: f32, rows: usize) -> Ar
     job.wrap.max_width = width;
     job.wrap.max_rows = rows.max(1);
     ui.painter().layout_job(job)
+}
+
+/// The four cards, two by two, as large as the window lets them.
+fn cards(p: Place) -> [Rect; 4] {
+    let all = Rect::from_min_max(p.at(122.0, 124.0), pos2(p.right(992.0), p.bottom(570.0)));
+    let gap = 14.0;
+    let size = ((all.size() - vec2(gap, gap)) / 2.0).floor();
+    [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(col, row)| {
+        let at = all.min + vec2((size.x + gap) * col, (size.y + gap) * row);
+        Rect::from_min_size(at, size)
+    })
 }
 
 const SUMMARY: &str = "The check is done. Nothing was cleaned or changed.";
@@ -385,15 +396,9 @@ fn summary_page(ui: &mut Ui, r: Rect, st: &PageState) -> Option<Asked> {
     super::heading(ui, r, "Health Check", SUMMARY);
     let under = Rect::from_min_size(r.min + vec2(16.0, 14.0), vec2(500.0, 40.0));
     said(ui, Id::unique("health-summary"), under, SUMMARY);
-    // Two by two, as large as the window lets them.
-    let all = Rect::from_min_max(p.at(122.0, 124.0), pos2(p.right(992.0), p.bottom(570.0)));
-    let gap = 14.0;
-    let size = ((all.size() - vec2(gap, gap)) / 2.0).floor();
     let mut asked = None;
-    for (i, topic) in Topic::ALL.into_iter().enumerate() {
-        let (col, row) = ((i % 2) as f32, (i / 2) as f32);
-        let at = all.min + vec2((size.x + gap) * col, (size.y + gap) * row);
-        if card(ui, Rect::from_min_size(at, size), &card_of(found, topic)) {
+    for (topic, at) in Topic::ALL.into_iter().zip(cards(p)) {
+        if card(ui, at, &card_of(found, topic)) {
             asked = Some(Asked::Open(topic));
         }
     }
@@ -555,10 +560,9 @@ fn behind_page(ui: &mut Ui, r: Rect, st: &mut PageState, topic: Topic) -> Option
         Topic::Privacy | Topic::Space => {
             let rows = Files::of(&found.items, topic);
             let ids = rows.largest_first();
-            let message = match (&found.files, topic) {
-                (Err(why), _) => Some(why.as_str()),
-                (Ok(_), Topic::Privacy) => Some("No browser with safe items was found."),
-                (Ok(_), _) => Some("No safe items to look at were found."),
+            let message = match &found.files {
+                Err(why) => Some(why.as_str()),
+                Ok(_) => Some(c.looked.as_str()),
             };
             let label = ["Browser files", "Leftover files"][topic as usize];
             show(
@@ -567,10 +571,18 @@ fn behind_page(ui: &mut Ui, r: Rect, st: &mut PageState, topic: Topic) -> Option
         }
         Topic::Speed => {
             st.startup.look(ui.ctx());
-            st.startup.show_table(ui, table_id(topic), area, true, own);
+            // Startup's own words offer F5, which this page doesn't have.
+            let none = "No program was found that starts with Windows.";
+            let instead = match &found.startup {
+                Err(why) => Some(why.as_str()),
+                Ok(s) if s.on + s.off + s.unknown == 0 => Some(none),
+                Ok(_) => None,
+            };
+            let at = (table_id(topic), area);
+            st.startup.show_table(ui, at, true, instead, own);
         }
         Topic::Security => {
-            let rows = Protections(&found.protections);
+            let rows = Protections::of(&found.protections);
             let ids: Vec<usize> = (0..=found.protections.len()).collect();
             show(
                 ui,
@@ -719,7 +731,7 @@ impl<'a> Files<'a> {
 fn missing(i: &Item) -> String {
     let places = match i.finding.skipped {
         0 => String::new(),
-        n => cards::count(n, "place", "places"),
+        n => words::count(n, "place", "places"),
     };
     match (places.is_empty(), i.finding.cut_short) {
         (_, false) => places,
@@ -766,12 +778,12 @@ impl Rows for Files<'_> {
             f.label,
             i.program,
             size_text(f.bytes),
-            cards::count(f.files, "file", "files")
+            words::count(f.files, "file", "files")
         );
         if f.registry > 0 {
             s += &format!(
                 ", {}",
-                cards::count(f.registry, "registry entry", "registry entries")
+                words::count(f.registry, "registry entry", "registry entries")
             );
         }
         let missing = missing(i);
@@ -804,31 +816,41 @@ const PROTECTION_COLS: [Col; 3] = [
 ];
 
 /// The protections, and after them the row for programs with updates.
-struct Protections<'a>(&'a [Protection]);
+struct Protections<'a> {
+    all: &'a [Protection],
+    /// Each row's program, for its icon.
+    icons: Vec<Known>,
+}
 
 /// Where Software Updater's list goes once it is there (#24).
 const PROGRAMS: &str = "Programs with updates";
 
-impl Protections<'_> {
-    /// Windows' own program for the row, or the antivirus or firewall itself, for its icon.
-    fn known(&self, id: usize) -> &'static Known {
-        use std::sync::OnceLock;
-        static OWN: OnceLock<[Known; 5]> = OnceLock::new();
-        let own = OWN.get_or_init(|| {
-            [
-                ("wscui.cpl", Stock::Shield),
-                ("FirewallControlPanel.dll", Stock::Shield),
-                ("wusa.exe", Stock::Shield),
-                ("UserAccountControlSettings.exe", Stock::Shield),
-                ("", Stock::Application),
-            ]
-            .map(|(file, stock)| Known {
-                exe: (!file.is_empty()).then(|| format!(r"%SystemRoot%\System32\{file}")),
-                stock: Some(stock),
-                ..Known::default()
+impl<'a> Protections<'a> {
+    fn of(all: &'a [Protection]) -> Protections<'a> {
+        let icon = |exe: Option<String>, stock| Known {
+            exe,
+            stock: Some(stock),
+            ..Known::default()
+        };
+        let mut icons: Vec<Known> = all
+            .iter()
+            .map(|p| {
+                // The antivirus' or firewall's own program, else Windows' for the job.
+                let windows = match p.kind {
+                    Kind::Antivirus => "wscui.cpl",
+                    Kind::Firewall => "FirewallControlPanel.dll",
+                    Kind::Updates => "wusa.exe",
+                    Kind::Uac => "UserAccountControlSettings.exe",
+                };
+                let own = p.program.clone();
+                icon(
+                    own.or_else(|| Some(format!(r"%SystemRoot%\System32\{windows}"))),
+                    Stock::Shield,
+                )
             })
-        });
-        &own[id.min(4)]
+            .collect();
+        icons.push(icon(None, Stock::Application));
+        Protections { all, icons }
     }
 }
 
@@ -842,7 +864,7 @@ fn state_word(s: Standing) -> &'static str {
 
 impl Rows for Protections<'_> {
     fn cell(&self, id: usize, col: usize) -> String {
-        match (self.0.get(id), col) {
+        match (self.all.get(id), col) {
             (Some(p), 0) => p.kind.label().into(),
             (Some(p), 1) => state_word(p.standing).into(),
             (Some(p), _) => p.says.clone(),
@@ -861,15 +883,15 @@ impl Rows for Protections<'_> {
     }
 
     fn icon(&self, id: usize) -> Option<&Known> {
-        Some(self.known(id))
+        self.icons.get(id)
     }
 
     fn dim(&self, id: usize) -> bool {
-        self.0.get(id).is_none()
+        self.all.get(id).is_none()
     }
 
     fn note(&self, id: usize) -> Option<String> {
-        self.0.get(id).map(|p| p.kind.means().into())
+        self.all.get(id).map(|p| p.kind.means().into())
     }
 }
 

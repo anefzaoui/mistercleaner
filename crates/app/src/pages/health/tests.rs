@@ -122,6 +122,40 @@ fn each_state_says_what_it_is() {
     }
 }
 
+/// Every safe item unticked: the card, and the page behind it, say that nothing was looked at.
+#[test]
+fn unticked_items_are_never_shown_as_clean() {
+    let (found, _) = demo::found("unticked").unwrap();
+    for topic in [Topic::Privacy, Topic::Space] {
+        let c = card_of(&found, topic);
+        assert_eq!((&*c.number, &*c.counts), ("?", "not looked at"));
+    }
+    let (ctx, mut st) = shown("unticked-privacy");
+    let all = frame(&ctx, &mut st, SIZE, vec![]);
+    assert!(has(&all, "unticked on Custom Clean"), "{all:?}");
+    assert!(!has(&all, "was found"), "{all:?}");
+}
+
+/// Without a list, the page behind Speed gives the check's reason, and no key it doesn't have.
+#[test]
+fn speed_without_a_list_gives_the_reason() {
+    let (ctx, mut st) = shown("failed");
+    st.health.open = Some(Topic::Speed);
+    let all = frame(&ctx, &mut st, SIZE, vec![]);
+    assert!(has(&all, "didn't answer in time"), "{all:?}");
+    assert!(!has(&all, "F5") && !has(&all, "Example Chat"), "{all:?}");
+}
+
+/// The antivirus and the firewall have their own program's icon where Windows names one.
+#[test]
+fn a_protection_has_its_own_programs_icon() {
+    let mut all = demo::protections();
+    all[0].program = Some(r"C:\Program Files\Example Shield\av.exe".into());
+    let rows = Protections::of(&all);
+    assert_eq!(rows.icon(0).unwrap().exe, all[0].program);
+    assert!((0..=all.len()).all(|id| rows.icon(id).is_some()));
+}
+
 /// A check that gave nothing: no card, and no row, reads as fine.
 #[test]
 fn nothing_known_is_never_shown_as_fine() {
@@ -129,7 +163,7 @@ fn nothing_known_is_never_shown_as_fine() {
     for topic in Topic::ALL {
         assert_eq!(card_of(&found, topic).number, "?", "{topic:?}");
     }
-    let rows = Protections(&found.protections);
+    let rows = Protections::of(&found.protections);
     for id in 0..=found.protections.len() {
         assert_ne!(rows.cell(id, 1), "On");
     }
@@ -214,21 +248,70 @@ fn a_page_of_windows_that_didnt_open_is_said() {
     assert!(has(&all, "Windows didn't open its page."), "{all:?}");
 }
 
-/// The words stay inside their card, in the smallest window and a larger one.
-#[test]
-fn the_cards_words_fit() {
-    for size in [SIZE, (1400.0, 900.0)] {
-        for which in ["summary", "gaps", "failed", "clean"] {
-            let (ctx, mut st) = shown(which);
-            let all = frame(&ctx, &mut st, size, vec![]);
-            // The number of a card is always there with what it counts.
-            let (found, _) = demo::found(which).unwrap();
-            for topic in Topic::ALL {
-                let c = card_of(&found, topic);
-                assert!(has(&all, &c.number) && has(&all, &c.counts), "{which}");
+/// What is wrong with the cards' words as drawn: cut short, outside every card, or over another.
+fn faults(ctx: &Context, st: &mut PageState, size: (f32, f32)) -> Vec<String> {
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(size.0, size.1))),
+        ..Default::default()
+    };
+    let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(size.0, size.1 - 42.0));
+    let mut out = ctx.run_ui(input, |ui| health(ui, area, st));
+    out.textures_delta.clear();
+    let mut words = Vec::new();
+    for s in &out.shapes {
+        placed(&s.shape, &mut words);
+    }
+    // The cards: the page's heading is above them, the buttons at the bottom are GDI's.
+    let cards = cards(Place::new(area));
+    words.retain(|(_, r, _)| r.bottom() > cards[0].top());
+    assert!(words.len() >= 4 * 5, "{} texts", words.len());
+    let mut wrong = Vec::new();
+    for (i, (s, r, cut)) in words.iter().enumerate() {
+        if *cut {
+            wrong.push(format!("cut: {s}"));
+        }
+        if !cards.iter().any(|c| c.contains_rect(*r)) {
+            wrong.push(format!("outside: {s}"));
+        }
+        for (other, o, _) in &words[i + 1..] {
+            // Two lines' rectangles may share an edge.
+            if r.shrink(1.0).intersects(o.shrink(1.0)) {
+                wrong.push(format!("over each other: {s} / {other}"));
             }
         }
     }
+    wrong
+}
+
+fn placed(shape: &egui::Shape, all: &mut Vec<(String, Rect, bool)>) {
+    match shape {
+        egui::Shape::Text(t) => {
+            let at = t.galley.rect.translate(t.pos.to_vec2());
+            all.push((t.galley.text().to_string(), at, t.galley.elided));
+        }
+        egui::Shape::Vec(v) => v.iter().for_each(|s| placed(s, all)),
+        _ => {}
+    }
+}
+
+/// Every word of every card shows whole, in the default window and a larger one.
+#[test]
+fn the_cards_words_fit() {
+    for size in [SIZE, (1400.0, 900.0)] {
+        for which in ["summary", "gaps", "failed", "clean", "unticked"] {
+            let (ctx, mut st) = shown(which);
+            frame(&ctx, &mut st, size, vec![]);
+            let wrong = faults(&ctx, &mut st, size);
+            assert!(wrong.is_empty(), "{which} {size:?}: {wrong:?}");
+        }
+    }
+    // The check itself sees a text that doesn't fit.
+    let (ctx, mut st) = shown("failed");
+    if let Stage::Done(found) = &mut st.health.stage {
+        found.startup = Err("A reason far too long for its card. ".repeat(40));
+    }
+    let wrong = faults(&ctx, &mut st, SIZE);
+    assert!(wrong.iter().any(|w| w.starts_with("cut: ")), "{wrong:?}");
 }
 
 /// A whole check of a made-up PC in a temporary folder: the files are counted, nothing is

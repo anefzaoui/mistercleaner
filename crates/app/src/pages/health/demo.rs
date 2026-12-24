@@ -4,6 +4,7 @@
 //! - `checking`, `cancelled`: those states;
 //! - `summary`: the four cards; `privacy`, `space`, `speed`, `security`: the page behind each;
 //! - `clean`: everything was looked at and nothing is to do;
+//! - `unticked`: every safe item is unticked on Custom Clean; `unticked-privacy`: the page behind;
 //! - `gaps`: some of it couldn't be looked at; `gaps-space`, `gaps-security`: the pages behind;
 //! - `failed`: nothing could be.
 //!
@@ -82,11 +83,11 @@ pub fn progress() -> Progress {
 /// The made-up results `which` asks for, and the card whose page is open.
 pub fn found(which: &str) -> Option<(Found, Option<Topic>)> {
     let open = match which {
-        "privacy" => Some(Topic::Privacy),
+        "privacy" | "unticked-privacy" => Some(Topic::Privacy),
         "space" | "gaps-space" => Some(Topic::Space),
         "speed" => Some(Topic::Speed),
         "security" | "gaps-security" => Some(Topic::Security),
-        "summary" | "clean" | "gaps" | "failed" => None,
+        "summary" | "clean" | "unticked" | "gaps" | "failed" => None,
         _ => return None,
     };
     let mut items = items();
@@ -94,9 +95,10 @@ pub fn found(which: &str) -> Option<(Found, Option<Topic>)> {
     let mut startup = Ok(Startup {
         on: 10,
         off: 2,
+        account: Some("someone".into()),
         ..Startup::default()
     });
-    let mut unticked = 1;
+    let mut unticked = [0, 1];
     match which {
         "clean" => {
             for i in &mut items {
@@ -111,7 +113,7 @@ pub fn found(which: &str) -> Option<(Found, Option<Topic>)> {
                 "Windows' firewall: on for every kind of network",
             );
             startup = Ok(Startup::default());
-            unticked = 0;
+            unticked = [0, 0];
         }
         "gaps" | "gaps-space" | "gaps-security" => {
             items[4].finding.skipped = 14;
@@ -122,6 +124,10 @@ pub fn found(which: &str) -> Option<(Found, Option<Topic>)> {
                 unread: vec!["HKLM:Run".into()],
                 ..Startup::default()
             });
+        }
+        "unticked" | "unticked-privacy" => {
+            items.clear();
+            unticked = [3, 5];
         }
         "failed" => {
             items.clear();
@@ -148,7 +154,10 @@ pub fn found(which: &str) -> Option<(Found, Option<Topic>)> {
     let files = if which == "failed" {
         Err("Something went wrong inside Mister Cleaner; the log has the details.".into())
     } else {
-        Ok([sum(Topic::Privacy, 0), sum(Topic::Space, unticked)])
+        Ok([
+            sum(Topic::Privacy, unticked[0]),
+            sum(Topic::Space, unticked[1]),
+        ])
     };
     let found = Found {
         items,
