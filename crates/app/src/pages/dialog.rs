@@ -195,11 +195,12 @@ pub fn show(ui: &Ui, d: &Dialog, scroll: &mut f32, words: &mut dyn Words) -> Opt
 
 /// Whether nobody can have read yet what the box asks: it, its button or whether that can be pressed is
 /// new. It lasts until a mouse button that was held meanwhile is up: that press was meant for what
-/// was there before.
+/// was there before. One that goes down only now is meant for what is there.
 fn unread(ctx: &egui::Context, d: &Dialog, opening: bool) -> bool {
     let (now, held) = ctx.input(|i| {
         let p = &i.pointer;
-        (i.time, p.any_down() || p.any_released())
+        let before = p.any_down() && !p.any_pressed();
+        (i.time, before || p.any_released())
     });
     let id = d.id.with("read");
     let asks = Id::unique((d.title, d.button, d.on));

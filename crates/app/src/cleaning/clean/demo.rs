@@ -235,7 +235,7 @@ pub enum Order {
 
 #[derive(Clone, Debug)]
 enum Running {
-    Clean(How),
+    Clean,
     Undo(Vec<u64>),
     Delete(Vec<u64>),
 }
@@ -574,7 +574,7 @@ impl Cleaner for Demo {
                     of: 2_000,
                     item: Some("Google Chrome - Internet Cache".into()),
                 });
-                self.running = Some(Running::Clean(how));
+                self.running = Some(Running::Clean);
                 return;
             }
             State::Stopped => End::Stopped(files(796, 0)),
@@ -596,7 +596,7 @@ impl Cleaner for Demo {
         self.progress = None;
         match self.running.take() {
             // Stopped before it deletes, it deletes nothing.
-            Some(Running::Clean(_)) => {
+            Some(Running::Clean) => {
                 self.end_clean(order, How::Keep, End::Stopped(files(796, 0)));
             }
             Some(Running::Undo(cleans)) => {

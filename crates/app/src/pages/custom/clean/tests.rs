@@ -258,9 +258,10 @@ fn a_clean_shows_how_far_it_is_and_stops_once() {
     assert!(h.button("Stop").is_none(), "it can't be pressed twice");
     let stops = h.orders().iter().filter(|o| **o == Order::Stop).count();
     assert_eq!(stops, 1);
-    h.demo.borrow_mut().answer(0);
-    h.settle();
+    h.answer(0);
     h.says("796 files weren't looked at any more.");
+    assert!(h.off("Undo"), "the list is read first");
+    h.answer(0);
     h.says("Kept, so you can undo.");
     h.click("Undo");
     assert!(h.orders().contains(&Order::Undo(vec![9])));
@@ -500,7 +501,7 @@ fn every_file_that_would_be_replaced_is_named() {
     let mut h = Harness::at(State::CutMany);
     let name = |n: u64| format!("state-{n}.db");
     for n in 1..=7 {
-        let named = |node: &Node| node.label().is_some_and(|l| l.contains(&name(n)));
+        let named = |node: &Node| node.value().is_some_and(|v| v.contains(&name(n)));
         assert!(h.nodes.iter().any(named), "{n} has no node");
     }
     let dialog = h.nodes.iter().find(|n| n.role() == Role::Dialog);
@@ -1098,6 +1099,7 @@ fn an_answer_closes_the_box_at_once() {
                 h.click("Put back anyway");
             }
             assert!(boxed(&h), "{state:?}");
+            h.read();
             let yes = match state {
                 State::Question => "Clean 412 files".into(),
                 State::Cut => PUT_BACK_ONE.into(),

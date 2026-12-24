@@ -1372,15 +1372,17 @@ mod tests {
         }
     }
 
-    /// "Delete them now" that left something says neither that all is deleted nor what was freed.
+    /// "Delete them now" that left something says neither that all is deleted nor what was freed, and
+    /// promises no undo: what is left, and whether it can be undone, is in the list.
     #[test]
-    fn a_deletion_that_left_something_can_be_undone() {
+    fn a_deletion_that_left_something_promises_nothing() {
         let mut c = done(403, vec![]);
         c.how = How::DeleteNow;
         c.clean = Some(9);
         assert!(cleaned(&c).starts_with("Cleaned: 403 files"));
         let then = cleaned_then(&c).concat();
-        assert!(then.contains("still kept, and can be undone") && !then.contains("freed"));
+        assert!(then.contains("Not all of it could be deleted"), "{then}");
+        assert!(!then.contains("freed") && !then.contains("undo"), "{then}");
     }
 
     /// Kept files free nothing: "freed" is only said of deleted ones.
