@@ -304,7 +304,7 @@ fn what_isnt_on_the_disk_isnt_called_done() {
 #[test]
 fn an_undo_that_isnt_on_the_disk_isnt_called_undone() {
     for change in kinds() {
-        for cut in [true, false] {
+        for deletion_first in [true, false] {
             let env = with_key();
             let before = env.fake.snapshot();
             let mut engine = made(&env, &change);
@@ -312,18 +312,21 @@ fn an_undo_that_isnt_on_the_disk_isnt_called_undone() {
             let undo = engine.undo_change(1, 1, UndoOptions::default());
             assert!(matches!(undo, Err(UndoError::NotOnDisk(_))), "{undo:?}");
             assert_eq!(status(&engine), Status::Undoing);
-            if cut {
-                drop(engine);
-                env.fake.power_cut();
-                engine = env.open();
-                engine
-                    .undo_change(1, 1, UndoOptions::default())
-                    .expect("undone");
+            if deletion_first {
+                deleted_for_good(&env, &mut engine);
             }
+            drop(engine);
+            // The change is back, and so is what its undo needs.
+            env.fake.power_cut();
+            let (mut engine, recovery) = env.reopen();
+            assert_eq!(recovery.found, vec![(1, 1, Found::NotUndone)]);
+            engine
+                .undo_change(1, 1, UndoOptions::default())
+                .expect("undone");
             deleted_for_good(&env, &mut engine);
             drop(engine);
             env.fake.power_cut();
-            assert_eq!(env.fake.snapshot(), before, "{change:?}, {cut}");
+            assert_eq!(env.fake.snapshot(), before, "{change:?}, {deletion_first}");
         }
     }
 }
@@ -470,7 +473,12 @@ fn an_open_change_is_settled_before_another_on_the_same_place() {
             assert_eq!(env.fake.value(&app(), "top"), Some(RegValue::dword(7)));
         }
         drop(engine);
-        let mut engine = env.open();
+        let (mut engine, recovery) = env.reopen();
+        let found = match settles {
+            true => vec![],
+            false => vec![(1, 1, Found::Applied)],
+        };
+        assert_eq!(recovery.found, found);
         for batch in [2, 1] {
             let undo = engine.undo_batch(batch, UndoOptions::default());
             assert!(undo.failed.is_empty(), "{undo:?}");

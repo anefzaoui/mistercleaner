@@ -263,7 +263,8 @@ fn a_journal_that_fails_between_two_chunks_doesnt_lose_the_report() {
     assert_eq!(report.done.len(), CHUNK);
     assert!(exists(&env, &file(CHUNK + 1)));
     drop(engine);
-    let mut engine = env.open();
+    let (mut engine, recovery) = env.reopen();
+    assert_eq!((recovery.found, recovery.interrupted), (vec![], vec![1]));
     let undo = engine.undo_batch(1, UndoOptions::default());
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
     assert_eq!(undo.undone.len(), CHUNK);
