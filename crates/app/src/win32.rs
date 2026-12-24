@@ -34,6 +34,8 @@ pub mod network;
 pub mod programs;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
+/// Windows Update for Tools > Windows Update (#80), in files of its own too.
+pub mod winupdate;
 
 use crate::prefs::PersonsFile;
 
