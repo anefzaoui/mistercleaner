@@ -211,7 +211,11 @@ Phase E, the classic cleaner's features done properly:
 - 📋 System Restore ([#25](https://github.com/anefzaoui/mistercleaner/issues/25))
 - 📋 Disk Analyzer ([#26](https://github.com/anefzaoui/mistercleaner/issues/26))
 - 📋 Duplicate Finder ([#27](https://github.com/anefzaoui/mistercleaner/issues/27))
-- 📋 Drive Wiper ([#28](https://github.com/anefzaoui/mistercleaner/issues/28))
+- 🔄 Drive Wiper ([#28](https://github.com/anefzaoui/mistercleaner/issues/28))
+  - ✅ The page: what to wipe, how often, the drives with their kind, free space, size and how full they are, and what a wipe can't do
+  - 🔄 Wiping free space: written and tried on a made-up drive that is full, fails, is pulled out or is cut anywhere; room for Windows always stays, and its files go at the end, on a stop and at the next start after a cut. Switched off
+  - 📋 Tried on test machines with Windows 7, 10 and 11, on NTFS, FAT32 and exFAT, with a real power cut; then switched on
+  - 📋 Wiping a whole drive (designed on the issue, not written): never the drive Windows runs or the PC starts from, nor one with a page file, Mister Cleaner, its data or the person's profile
 - 📋 Health Check, with repairs for disabled protections ([#29](https://github.com/anefzaoui/mistercleaner/issues/29))
 
 Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout](docs/debloat.md); each tweak its own switch with an exact undo, each removal saying whether it can come back; from the feature catalog, #9):
