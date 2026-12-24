@@ -242,9 +242,15 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
 - 📋 Edge and other programs ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
 - 📋 Services and tasks ([#32](https://github.com/anefzaoui/mistercleaner/issues/32))
 - 📋 Performance ([#33](https://github.com/anefzaoui/mistercleaner/issues/33))
-- 📋 Update settings ([#34](https://github.com/anefzaoui/mistercleaner/issues/34))
+- 🔄 Update settings ([#34](https://github.com/anefzaoui/mistercleaner/issues/34))
+  - 🔄 Restarts, notices, new versions, previews, drivers, test versions and the repair of stopped updates, as entries with Microsoft's pages; security updates are never put off (the page only shows them)
+  - 📋 Windows' own pause, which needs dates; installing updates by hand, with its reminder
+  - 📋 Tried on Home, and on Windows 7 and 8.1
 - 📋 Network ([#35](https://github.com/anefzaoui/mistercleaner/issues/35))
-- 📋 Security: hardening; protections shown and turned back on, never off ([#36](https://github.com/anefzaoui/mistercleaner/issues/36))
+- 🔄 Security: hardening; protections shown and turned back on, never off ([#36](https://github.com/anefzaoui/mistercleaner/issues/36))
+  - 🔄 Hardening of Windows, the network, remote access and drives, and 15 protections, as entries with Microsoft's pages and what may stop working (the page only shows them)
+  - 🔄 A test that refuses any value that would weaken a protection, in every area's file
+  - 📋 Tried on Home, and on Windows 7 and 8.1
 - 📋 Taskbar and Start, File Explorer, Desktop and input ([#37](https://github.com/anefzaoui/mistercleaner/issues/37))
 - 📋 Tools > Repair, a new page: Windows' files, Windows Update and the network ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
 
