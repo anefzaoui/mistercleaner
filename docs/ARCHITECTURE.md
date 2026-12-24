@@ -415,10 +415,11 @@ nothing is left to do for, so it grows with what can still be undone, not with h
 
 **After a crash**, opening replays the journal and looks at the system for each change with an
 intent and no outcome: as after → applied; as before → not applied; a key partly removed → partial
-(its undo imports what is missing); anything else → unknown (undo needs `force`). A key is only partly
+(its undo makes only the subkeys that are missing, each where nothing is); anything else → unknown (undo needs `force`). A key is only partly
 removed when all that is left of it is in its saved copy, unchanged; one that its program wrote into, or
 made again, since the crash is unknown, since what is there is newer than the copy. The undo asks the same
-again. An undo or purge
+again, also right before it writes. A value, a service or a task whose change failed is never half made: when it is
+neither as before nor as changed, a plain undo asks. An undo or purge
 cut short is settled the same way. A file or folder that was moved is known by its id in the
 holding area, whatever is at its old place by then (a program makes its cache file again at once).
 Windows 7 has only the low half of a drive's number, so after an upgrade that half is compared.
