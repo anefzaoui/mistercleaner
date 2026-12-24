@@ -733,6 +733,79 @@ fn a_double_click_deletes_nothing() {
     assert!(deleted(&h));
 }
 
+/// The order itself asks whether cleaning is there, not only the button: without the stand-in's leave
+/// nobody orders a look or a clean, whatever called for it.
+#[test]
+fn without_its_switch_no_clean_is_ordered() {
+    const { assert!(!crate::abilities::CLEAN) };
+    let mut h = Harness::fresh(State::Question);
+    h.st.clean = Clean::with(Box::new(Shared(Rc::clone(&h.demo))));
+    h.settle();
+    let before = h.orders();
+    h.st.clean.start_look();
+    h.st.clean.look(Vec::new());
+    h.st.clean.clean(1, How::Keep);
+    h.st.clean.delete(vec![5]);
+    h.settle();
+    assert_eq!(h.orders(), before);
+    assert_eq!(h.st.clean.view, View::Analyze);
+    h.says("Run Cleaner isn't available yet.");
+}
+
+/// Every file can be read before the yes: the question waits meanwhile, nothing else can be ordered,
+/// and Back leads to it again.
+#[test]
+fn the_files_can_be_read_before_the_yes() {
+    let boxed = |h: &Harness| h.nodes.iter().any(|n| n.role() == Role::Dialog);
+    let mut h = Harness::at(State::Question);
+    let look = h.st.clean.question.as_ref().expect("a question").look;
+    h.read();
+    h.click("Show the files");
+    assert!(!boxed(&h));
+    assert!(h.orders().contains(&Order::Files(Of::Look(look))));
+    h.says("setup-7f31.tmp");
+    h.says("Goes");
+    h.says("Go back to answer the question.");
+    for name in ["Analyze", "Past cleans", "Run Cleaner"] {
+        assert!(h.button(name).is_none(), "{name}");
+    }
+    assert!(h.st.clean.holds_ticks());
+    h.press(Key::Backspace);
+    assert!(boxed(&h), "the question is asked again");
+    assert_eq!(h.st.clean.question.as_ref().unwrap().look, look);
+    assert!(!h.orders().iter().any(|o| matches!(o, Order::Clean(..))));
+}
+
+/// "Delete them now", stopped while it deletes: what it didn't come to is kept, and can be undone.
+#[test]
+fn a_deletion_stopped_in_the_middle_can_be_undone_in_part() {
+    let mut h = Harness::at(State::DeleteNowStopped);
+    let said = h.said().replace('\n', " ");
+    for part in [
+        "Stopped. Deleted for good: 200 files",
+        "203 files and 18 registry entries are still kept, and they can be undone.",
+    ] {
+        assert!(said.contains(part), "{part:?} not in {said}");
+    }
+    assert!(!said.contains("Mister Cleaner can't undo"), "{said}");
+    h.click("Undo");
+    assert!(h.orders().contains(&Order::Undo(vec![9])));
+    h.says("Undone: 203 files and 18 registry entries are back");
+}
+
+/// Room comes back only with a whole clean, all its files at once: also those put back before.
+#[test]
+fn a_whole_undo_makes_room() {
+    let mut h = Harness::at(State::Full);
+    h.click("Past cleans");
+    // 12 files of it are still kept.
+    h.click_text("1,120");
+    h.click("Undo");
+    h.says("Undone: 12 files are back");
+    h.click("Run Cleaner");
+    h.says("Clean 1,120 files");
+}
+
 /// Builds take what they offer from the two switches, which are off until the engine's side of each is
 /// through its tests: neither has a button, whatever an undo left.
 #[test]
@@ -1135,7 +1208,7 @@ fn the_files_of_a_clean_lead_back_to_the_list() {
 #[test]
 fn no_more_fit_leads_to_the_earlier_cleans() {
     let mut h = Harness::at(State::Full);
-    h.says("no more fit");
+    h.says("no more files fit");
     h.click("Past cleans");
     assert!(matches!(h.st.clean.view, View::Past { .. }));
 }
@@ -1166,7 +1239,7 @@ fn a_program_without_a_window_says_what_stays() {
         "{}",
         h.said()
     );
-    assert!(!flat(&h).contains("Edge is open") && !flat(&h).contains("Edge history"));
+    assert!(!flat(&h).contains("Edge is open") && !flat(&h).contains("Edge session"));
 
     h = Harness::at(State::BackgroundResult);
     let was = "Microsoft Edge was still running in the background: its files were left";

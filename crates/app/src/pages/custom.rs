@@ -607,8 +607,9 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
             _ => None,
         };
     }
-    // While it cleans, what is ticked stays as it was asked about.
-    if let Some((items, on)) = set.filter(|_| !st.clean.at_work()) {
+    // While it cleans, or while the question's files are read, what is ticked stays as it was asked
+    // about.
+    if let Some((items, on)) = set.filter(|_| !st.clean.holds_ticks()) {
         st.custom.set(tab, &items, on);
     }
 }

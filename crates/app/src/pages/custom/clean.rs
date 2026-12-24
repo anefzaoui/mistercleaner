@@ -114,6 +114,9 @@ pub struct Clean {
     deletes: bool,
     /// It can put back over what is in a file's place.
     over: bool,
+    /// The stand-in or a test cleans, and nothing real: only then is a clean ordered while
+    /// [`crate::abilities::CLEAN`] says that none is.
+    pretend: bool,
     /// When Stop or Cancel was last where Analyze is.
     stop_shown: Option<f64>,
     pub(super) question: Option<question::Question>,
@@ -153,7 +156,7 @@ impl Clean {
     /// tests and the stand-in only.
     #[cfg(any(test, debug_assertions))]
     pub(super) fn offering(mut self, deletes: bool) -> Clean {
-        (self.deletes, self.over) = (deletes, true);
+        (self.deletes, self.over, self.pretend) = (deletes, true, true);
         self
     }
 
@@ -241,9 +244,16 @@ impl Clean {
                 self.look(Vec::new());
                 self.hear();
                 let how = match state {
-                    S::Deleted | S::DeletedPartly if self.deletes => How::DeleteNow,
+                    S::Deleted | S::DeletedPartly | S::DeleteNowStopped if self.deletes => {
+                        How::DeleteNow
+                    }
                     _ => How::Keep,
                 };
+                if state == S::QuestionFiles
+                    && let Some(look) = self.question.as_ref().map(|q| q.look)
+                {
+                    self.act(Act::Files(Of::Look(look), "All that goes".into()));
+                }
                 if state == S::DeleteNow
                     && let Some(q) = &mut self.question
                 {
@@ -258,6 +268,7 @@ impl Clean {
                         | S::Result
                         | S::Deleted
                         | S::DeletedPartly
+                        | S::DeleteNowStopped
                         | S::Files
                         | S::BackgroundResult
                 ) && let Some(look) = self.question.as_ref().map(|q| q.look)
@@ -278,8 +289,19 @@ impl Clean {
         }
     }
 
+    /// It may start a clean. Asked again by the order itself, not only by the button.
     pub(super) fn can_clean(&self) -> bool {
-        self.cleaner.is_some()
+        self.cleaner.is_some() && (crate::abilities::CLEAN || self.pretend)
+    }
+
+    /// The files are read that the open question is about: the question waits meanwhile.
+    fn reading(&self) -> bool {
+        self.question.is_some() && self.files.is_some()
+    }
+
+    /// What is ticked stays as it is: an order is under way, or a question about it is open.
+    pub(super) fn holds_ticks(&self) -> bool {
+        self.at_work() || self.reading()
     }
 
     /// Nothing is under way and nothing is asked: an order can be given.
@@ -294,6 +316,7 @@ impl Clean {
             View::Cleaning { .. } => "Off while it cleans.",
             View::PuttingBack { .. } => "Off while files are put back.",
             View::Deleting { .. } => "Off while files are deleted.",
+            _ if self.reading() => "Go back to answer the question.",
             _ if busy => "Off while Analyze runs.",
             _ => return None,
         })
@@ -314,7 +337,7 @@ impl Clean {
     /// Run Cleaner: looks at what is ticked on both tabs, once the applications are found
     /// ([`Clean::find_first`]).
     pub(super) fn start_look(&mut self) {
-        if self.cleaner.is_some() && self.idle() {
+        if self.can_clean() && self.idle() {
             self.files = None;
             self.view = View::Finding { asked: false };
         }
@@ -343,7 +366,7 @@ impl Clean {
 
     /// Looks at what cleaning `items` would do; the question comes when that is known.
     pub(super) fn look(&mut self, items: Vec<Selected>) {
-        if self.cleaner.is_none() || !self.idle() {
+        if !self.can_clean() || !self.idle() {
             return;
         }
         self.files = None;
@@ -379,6 +402,10 @@ impl Clean {
     /// Cleans what `look` told: the one the person said yes to.
     fn clean(&mut self, look: u64, how: How) {
         self.question = None;
+        self.files = None;
+        if !self.can_clean() || (how == How::DeleteNow && !self.deletes) {
+            return;
+        }
         self.view = View::Cleaning { stopping: false };
         self.work = self.order(|c, n| c.clean(n, look, how));
     }
@@ -452,9 +479,9 @@ impl Clean {
                 }
                 News::Failed(why) | News::Unfinished(why) if listed => {
                     if let Some(f) = &mut self.files
-                        && matches!(f.of, Of::Item(_))
+                        && !matches!(f.of, Of::Clean(_))
                     {
-                        // The result is under it, and stays true.
+                        // The result or the question is under it, and stays true.
                         f.unread = Some(why);
                         continue;
                     }
@@ -477,7 +504,7 @@ impl Clean {
     /// What the look `look` told: the question about it, or why there is none.
     pub(super) fn looked(&mut self, look: u64, l: Looked) {
         let (full, all) = (l.full(), &l.all);
-        if full || all.files + all.registry == 0 {
+        if full || !all.any() {
             self.question = None;
             let said = if full {
                 words::full(l.held, self.deletes)
@@ -488,6 +515,7 @@ impl Clean {
             };
             let mut said = vec![said];
             said.extend(l.open.iter().map(words::open));
+            said.extend(words::databases(l.databases));
             if !full && !l.partial && !l.open.is_empty() && l.empty > 0 {
                 said.push(words::others_empty(l.empty));
             }
@@ -583,6 +611,9 @@ impl Clean {
 
     /// The person said yes to it.
     fn delete(&mut self, cleans: Vec<u64>) {
+        if !self.deletes {
+            return;
+        }
         self.view = View::Deleting { stopping: false };
         self.work = self.order(|c, n| c.delete_for_good(n, cleans));
     }
@@ -608,6 +639,9 @@ impl Clean {
             ui.ctx().request_repaint();
             return;
         }
+        if self.reading() {
+            return;
+        }
         let Some(q) = &mut self.question else {
             return;
         };
@@ -615,6 +649,10 @@ impl Clean {
             Some(question::Answer::LookAgain) => {
                 let items = items();
                 self.look_asked = self.order(|c, n| c.look(n, items));
+            }
+            Some(question::Answer::Files) => {
+                let look = q.look;
+                self.act(Act::Files(Of::Look(look), "All that goes".into()));
             }
             Some(question::Answer::Cancel) => {
                 if q.looking() {
@@ -639,7 +677,7 @@ impl Clean {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
         // Back, with the keys too, wherever its button is; not from under a question.
-        let asked = self.question.is_some() || self.confirm.is_some();
+        let asked = (self.question.is_some() && !self.reading()) || self.confirm.is_some();
         let goes_back = self.files.is_some() || matches!(self.view, View::Past { .. });
         let back = goes_back
             && !asked
@@ -751,6 +789,7 @@ impl Clean {
                     self.stop_work();
                 }
             }
+            _ if self.reading() => button_off(ui, first, analyze),
             _ => {
                 // Where Stop was a moment ago: a press that was meant for it starts nothing.
                 let since = self.stop_shown.map_or(f64::MAX, |at| now - at);
@@ -779,9 +818,10 @@ impl Clean {
             pos2(p.right(998.0), p.bottom(614.0)),
         );
         // Cleaning needs the change engine, which isn't wired to the system yet.
-        let off = match self.cleaner {
-            None => Some("Run Cleaner isn't available yet."),
-            Some(_) => off,
+        let off = if self.can_clean() {
+            off
+        } else {
+            Some("Run Cleaner isn't available yet.")
         };
         if let Some(why) = off {
             button_off(ui, run, "Run Cleaner");
@@ -1062,9 +1102,8 @@ fn result(
         let mut all = vec![("Undo", undo)];
         let stuck = past.map(words::stuck).unwrap_or_default();
         let held = past.map(words::deletable).unwrap_or(Held {
-            files: c.all.files,
-            bytes: c.all.bytes,
-            registry: c.all.registry,
+            folders: 0,
+            ..c.all.held()
         });
         // Registry entries alone take no room: nothing to delete.
         let delete = deletes && held.files > 0;
