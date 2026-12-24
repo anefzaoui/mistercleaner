@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use egui::{Color32, Pos2, Rect, Ui, pos2, vec2};
+use egui::{Rect, Ui, pos2, vec2};
 use mcl_debloat::apps::{App, Apps, Group, NoList, Size, Total, totals};
 
 use super::custom::{count_text, size_text};
