@@ -469,3 +469,32 @@ kind = "dword"
 on = 1
 off = "not there"
 also-off = [0]
+
+[[tweak]]
+id = "activation-data"
+name = "Send no activation data of a company licence"
+does = "A PC activated by a company's own server no longer tells Microsoft about its activation."
+loses = "Nothing you would notice. Most home PCs have no such licence and send nothing of the kind."
+page = "privacy"
+group = "Diagnostic data"
+words = ["KMS", "telemetry"]
+level = "expert"
+after = "nothing"
+admin = true
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-licensing#disallowkmsclientonlineavsvalidation" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-licensing#disallowkmsclientonlineavsvalidation", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\CurrentVersion\Software Protection Platform'
+name = "NoGenTicket"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
