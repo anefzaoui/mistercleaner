@@ -273,6 +273,9 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
     } = startup::begin(instance.alone());
     let mut prefs = startup::options(&instance);
     prefs.demo();
+    // Before the settings: their save may take what is left of the time.
+    #[cfg(windows)]
+    own_changes::finish_at_session_end();
     prefs.save_at_session_end();
     // `--theme light|dark|system`, else MCL_THEME (shots take both), else the theme picked in
     // Options: the theme this run starts with.

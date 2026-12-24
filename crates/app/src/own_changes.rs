@@ -34,6 +34,26 @@ use crate::tools::startup::switch::{Now, wants};
 pub use door::{Act, Closed, Failure, Refused, closed, finish};
 use door::{One, Own, Place};
 
+/// How long a change at work may take to stop when Windows ends the session: with the time the
+/// settings get after it (prefs.rs), within the five seconds Windows gives a window.
+#[cfg(windows)]
+const AT_THE_END: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Windows ends the process without closing the window first when the session ends: what is at work is
+/// stopped cleanly then, as [`finish`] does when the window closes.
+#[cfg(windows)]
+pub fn finish_at_session_end() {
+    crate::win32::on_session_end(|said| session_ends(said, finish));
+}
+
+/// Not when Windows only asks: another program may still refuse, and the session goes on.
+#[cfg(windows)]
+fn session_ends(said: crate::win32::SessionEnd, finish: impl FnOnce(std::time::Duration) -> bool) {
+    if said == crate::win32::SessionEnd::Now {
+        finish(AT_THE_END);
+    }
+}
+
 /// What a session tells, in order.
 #[derive(Debug)]
 pub enum News {
