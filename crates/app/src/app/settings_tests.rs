@@ -550,6 +550,40 @@ fn the_sessions_end_waits_for_a_slow_disk() {
     until_saved(dir.path(), "dark");
 }
 
+/// The disk holds the write for longer than the closing window waits: the click isn't in the file, and
+/// the next start says so, once. (The writer is let go only at the end, so this doesn't depend on how
+/// fast anything is.)
+#[test]
+fn a_click_the_disk_was_too_slow_for_is_said_at_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let (began, has_begun) = std::sync::mpsc::channel();
+    let (go, may_go) = std::sync::mpsc::channel::<()>();
+    let may_go = std::sync::Mutex::new(may_go);
+    let at_once = Timing {
+        settle: Duration::ZERO,
+        longest: Duration::ZERO,
+    };
+    let store = Store::open_held(dir.path(), at_once, move || {
+        let _ = began.send(());
+        // Once `go` is dropped, a write isn't held any more.
+        let _ = may_go.lock().unwrap().recv();
+    });
+    let mut w = Window::with(store, CUSTOM, false, None);
+    w.click(tick_box(2, false));
+    assert!(ticked(&w).contains(&2));
+    let hang = Duration::from_secs(60);
+    has_begun.recv_timeout(hang).expect("a write");
+    w.app.prefs.finish_within(Duration::from_millis(100));
+    for start in ["first", "second"] {
+        let w = Window::open(dir.path(), CUSTOM);
+        assert!(!ticked(&w).contains(&2), "{start} start: it was saved");
+        let told = said(&w).contains("before your last change to the settings was saved");
+        assert_eq!(told, start == "first", "{start} start: {}", said(&w));
+        w.close();
+    }
+    drop(go);
+}
+
 /// A window with nothing to draw is woken when a save ends, to say that it failed.
 #[test]
 fn the_window_is_woken_when_a_save_ends() {

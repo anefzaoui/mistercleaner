@@ -661,6 +661,43 @@ fn a_write_that_fails_midway_keeps_the_last_good_file() {
     assert_eq!(settings_at(dir.path()).get().last_section, n(1));
 }
 
+/// A save that never worked is said at the next start, and only then; one that worked leaves nothing.
+#[test]
+fn a_change_that_was_never_saved_is_said_at_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join(Settings::FILE);
+    save_n(dir.path(), 1);
+    let faulty = Faulty {
+        fail_sync: true,
+        ..Faulty::default()
+    };
+    let mut s: Store<Settings> = Store::open_on(dir.path(), PATIENT, Box::new(faulty));
+    s.edit(|s| s.last_section = n(2)).unwrap();
+    assert!(!s.close(Duration::from_secs(60)), "it can't be saved");
+    let said = settings_at(dir.path()).report().notice(&p);
+    let said = said.expect("nothing said");
+    assert!(said.contains("before your last change"), "{said}");
+    assert_eq!(settings_at(dir.path()).report().notice(&p), None, "again");
+    save_n(dir.path(), 3);
+    assert_eq!(settings_at(dir.path()).report().notice(&p), None);
+    let names = names_in(dir.path());
+    assert!(!names.iter().any(|n| n.ends_with(".unsaved")), "{names:?}");
+}
+
+/// The last save failed and nobody has looked at how it went: closing tries it once more.
+#[test]
+fn a_save_that_failed_is_tried_again_as_the_store_closes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("data");
+    std::fs::write(&dir, b"in the way").unwrap();
+    let mut s = settings_at(&dir);
+    s.edit(|s| s.last_section = n(1)).unwrap();
+    assert!(s.flush(None));
+    std::fs::remove_file(&dir).unwrap();
+    assert!(s.close(Duration::from_secs(60)));
+    assert_eq!(section_in(&dir.join(Settings::FILE)), n(1));
+}
+
 #[test]
 fn a_process_killed_mid_write_leaves_the_last_good_file() {
     let dir = tempfile::tempdir().unwrap();
