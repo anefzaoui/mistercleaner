@@ -59,6 +59,8 @@ pub struct Place {
 /// Why something couldn't be opened or read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fail {
+    /// A folder in a cloud folder whose online-only files couldn't be told from the others.
+    Cloud,
     /// Surely nothing is there.
     Gone,
     /// It is there, but not what was asked for: a link, a folder, a file kept online only.

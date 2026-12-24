@@ -243,6 +243,8 @@ impl Known {
 pub struct Fences {
     own: Known,
     excluded: Known,
+    /// The person's folders to leave out that aren't there.
+    pub(crate) not_there: u64,
 }
 
 /// What a folder is to a search.
@@ -267,7 +269,13 @@ impl Fences {
         for path in excluded {
             match disk.resolve(path) {
                 Ok(place) => fences.excluded.add(path, Some(&place)),
-                Err(Fail::Gone) => fences.excluded.add(path, None),
+                // Perhaps mistyped: the result says so.
+                Err(Fail::Gone) => {
+                    fences.excluded.add(path, None);
+                    fences.not_there += 1;
+                }
+                // Left out by itself.
+                Err(Fail::Cloud) => fences.excluded.add(path, None),
                 Err(_) => return Err(path.clone()),
             }
         }

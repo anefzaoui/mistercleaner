@@ -19,7 +19,11 @@ const CHUNK: usize = 1024 * 1024;
 
 /// The most files a search keeps in mind. Past it, the folders left aren't gone through, and the
 /// result says so: a 32-bit Windows has little memory.
-pub const MOST_FILES: usize = 2_000_000;
+pub const MOST_FILES: usize = if cfg!(target_pointer_width = "32") {
+    500_000
+} else {
+    2_000_000
+};
 
 /// What the search is doing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -84,9 +88,18 @@ impl Group {
         self.compared
     }
 
+    /// Whether every file has an identity that lasts. Without one (FAT, exFAT) the change engine
+    /// takes no file, so none can be ticked.
+    pub fn removable(&self) -> bool {
+        self.files.iter().all(|t| t.facts.identity.is_some())
+    }
+
     /// The room that would be free with one of them left. A file with another name elsewhere
-    /// frees nothing.
+    /// frees nothing, and neither do files that were never compared: they may all differ.
     pub fn extra(&self) -> u64 {
+        if !self.compared {
+            return 0;
+        }
         let frees = |t: &&Twin| t.facts.links <= 1;
         let mut sizes: Vec<u64> = self
             .files
@@ -95,8 +108,7 @@ impl Group {
             .map(|t| t.facts.size)
             .collect();
         if sizes.len() == self.files.len() {
-            // The largest stays: only without content or size can they differ.
-            sizes.sort_unstable();
+            // One stays; they are all of one size.
             sizes.pop();
         }
         sizes.iter().sum()
@@ -113,8 +125,16 @@ pub struct LeftOut {
     pub own: u64,
     /// Files and folders that couldn't be opened, or not told apart.
     pub unread: u64,
-    /// Files that changed while they were looked at.
+    /// Files that changed while they were looked at, or that aren't as their folder's listing says:
+    /// Windows may list an old size.
     pub changed: u64,
+    /// Cloud folders, when the files that are online only can't be told from the others.
+    pub cloud: u64,
+    /// Folders that Windows gives the number of another one that was searched: the same folder by
+    /// another path, or one on a copy of a drive.
+    pub twice: u64,
+    /// Folders to leave out that aren't there.
+    pub not_there: u64,
     /// Further names of a file that was found already.
     pub names: u64,
 }
@@ -130,6 +150,18 @@ pub struct Found {
     /// There were more files than [`MOST_FILES`].
     pub cut: bool,
 }
+
+impl Found {
+    /// Whether all that was asked for was looked at: only then "no duplicates" is true.
+    pub fn whole(&self) -> bool {
+        let l = &self.left_out;
+        let missed = l.unread + l.changed + l.cloud + l.twice;
+        !self.cancelled && !self.cut && missed == 0
+    }
+}
+
+/// What the listing says of a file, as far as files have to share it: size, name, second.
+type Key = (Option<u64>, Option<String>, Option<u64>);
 
 /// A file on the list to compare.
 struct Listed {
@@ -187,7 +219,10 @@ pub(crate) fn search_within(
         settings,
         tell,
         now: Progress::default(),
-        left_out: LeftOut::default(),
+        left_out: LeftOut {
+            not_there: fences.not_there,
+            ..LeftOut::default()
+        },
         folders: Vec::new(),
         files: Vec::new(),
         most,
@@ -230,8 +265,8 @@ impl Search<'_> {
         for root in &self.settings.include {
             let start = match self.disk.resolve(root) {
                 Ok(place) => place.real,
-                Err(_) => {
-                    self.left_out.unread += 1;
+                Err(why) => {
+                    self.closed(why);
                     continue;
                 }
             };
@@ -251,8 +286,8 @@ impl Search<'_> {
                 let place = match self.disk.folder(&path) {
                     Ok(place) => place,
                     Err(Fail::Gone) => continue,
-                    Err(_) => {
-                        self.left_out.unread += 1;
+                    Err(why) => {
+                        self.closed(why);
                         continue;
                     }
                 };
@@ -274,7 +309,11 @@ impl Search<'_> {
                 // Folders asked for twice, or one inside another.
                 let by_path = seen_paths.insert(real);
                 let by_id = place.identity.is_none_or(|i| seen_ids.insert(i));
-                if !(by_path && by_id) {
+                if !by_path {
+                    continue;
+                }
+                if !by_id {
+                    self.left_out.twice += 1;
                     continue;
                 }
                 self.list(path, &root, &mut todo)?;
@@ -284,6 +323,14 @@ impl Search<'_> {
             }
         }
         Ok(())
+    }
+
+    /// A folder that can't be gone through.
+    fn closed(&mut self, why: Fail) {
+        match why {
+            Fail::Cloud => self.left_out.cloud += 1,
+            _ => self.left_out.unread += 1,
+        }
     }
 
     fn list(
@@ -333,39 +380,51 @@ impl Search<'_> {
         if stopped { Err(Cancelled) } else { Ok(()) }
     }
 
-    /// Puts together the files that could be the same by what the listing says, then opens those.
-    fn compare(&mut self, out: &mut Vec<Group>) -> Result<(), Cancelled> {
+    fn key(&self, i: u32) -> Key {
         let by = self.settings.by;
-        let sized = by.size || by.content;
-        let mut same: HashMap<(Option<u64>, Option<String>, Option<u64>), Vec<usize>> =
-            HashMap::new();
-        for (i, f) in self.files.iter().enumerate() {
-            let key = (
-                sized.then_some(f.size),
-                by.name.then(|| f.name.to_string_lossy().to_lowercase()),
-                by.date.then_some(f.modified / 10_000_000),
-            );
-            same.entry(key).or_default().push(i);
-        }
-        let room = |files: &[usize]| -> u64 { files.iter().map(|i| self.files[*i].size).sum() };
-        let mut maybe: Vec<(u64, Vec<usize>)> = same
-            .into_values()
-            .filter(|files| files.len() > 1)
-            .map(|files| (room(&files), files))
+        let f = &self.files[i as usize];
+        (
+            (by.size || by.content).then_some(f.size),
+            by.name.then(|| f.name.to_string_lossy().to_lowercase()),
+            by.date.then_some(f.modified / 10_000_000),
+        )
+    }
+
+    /// Puts together the files that could be the same by what the listing says, then opens those.
+    /// With millions of files a table of their names would take too much memory: they are sorted
+    /// by a hash of 8 bytes, and the names are looked at where hashes are the same.
+    fn compare(&mut self, out: &mut Vec<Group>) -> Result<(), Cancelled> {
+        let count = u32::try_from(self.files.len()).unwrap_or(u32::MAX);
+        let mut hashed: Vec<(u64, u32)> = (0..count)
+            .map(|i| (self.hashes.hash_one(self.key(i)), i))
             .collect();
-        // What takes the most room first: a search stopped early has the most useful part.
-        maybe.sort_by(|a, b| b.cmp(a));
+        hashed.sort_unstable();
         // Each file is read twice at most: for its hash, then byte for byte. One more for each, so
         // that empty files count too.
-        let work = |(bytes, files): &(u64, Vec<usize>)| bytes * 2 + files.len() as u64;
+        let mut maybe: Vec<(u64, &[(u64, u32)])> = hashed
+            .chunk_by(|a, b| a.0 == b.0)
+            .filter(|run| run.len() > 1)
+            .map(|run| {
+                let bytes: u64 = run.iter().map(|(_, i)| self.files[*i as usize].size).sum();
+                (bytes * 2 + run.len() as u64, run)
+            })
+            .collect();
+        // What takes the most room first: a search stopped early has the most useful part.
+        maybe.sort_unstable_by_key(|(work, _)| std::cmp::Reverse(*work));
         self.now.step = Step::Comparing;
-        self.now.total = maybe.iter().map(work).sum();
+        self.now.total = maybe.iter().map(|(work, _)| work).sum();
         let mut before = 0;
-        for one in maybe {
-            let until = before + work(&one);
+        for (work, run) in maybe {
+            let until = before + work;
             self.now.done = before;
             self.say()?;
-            self.group(one.1, until, out)?;
+            let mut same: HashMap<Key, Vec<usize>> = HashMap::new();
+            for (_, i) in run {
+                same.entry(self.key(*i)).or_default().push(*i as usize);
+            }
+            for files in same.into_values().filter(|f| f.len() > 1) {
+                self.group(files, until, out)?;
+            }
             before = until;
         }
         self.now.done = before;
@@ -471,6 +530,7 @@ impl Search<'_> {
             // What was a file a moment ago is gone, or something else now.
             Fail::Gone | Fail::Other => self.left_out.changed += 1,
             Fail::InUse | Fail::Unread => self.left_out.unread += 1,
+            Fail::Cloud => self.left_out.cloud += 1,
         }
     }
 
