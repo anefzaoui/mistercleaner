@@ -1657,7 +1657,7 @@ fn a_results_rows_have_their_icons() {
 #[test]
 fn a_clean_that_could_not_delete_all_offers_the_rest() {
     let mut h = Harness::at(State::DeletedPartly);
-    h.says("Cleaned: 403 files and 18 registry entries");
+    h.says("Cleaned: 403 files, 4 empty folders and 18 registry entries");
     h.says("Not all of it could be deleted for good.");
     h.says("Deleting the 2 kept files frees about 1.0 MB.");
     let flat = h.said().replace('\n', " ");

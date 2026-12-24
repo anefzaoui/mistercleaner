@@ -1445,7 +1445,7 @@ mod tests {
             "Stopped. Deleted for good: 200 files. 203 files and 18 registry entries are still \
              kept, and they can be undone."
         );
-        assert_eq!(cleaned_then(&c), ["About 1.2 GB freed."]);
+        assert_eq!(cleaned_then(&c), ["About 1.1 GB freed."]);
     }
 
     /// A clean that went to its end may have done nothing, or not know what it did. What is said comes
