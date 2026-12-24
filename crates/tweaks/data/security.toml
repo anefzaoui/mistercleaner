@@ -691,3 +691,43 @@ on = 1
 off = "not there"
 also-off = [2]
 policy = true
+
+[[tweak]]
+id = "no-autoplay"
+name = "Turn off AutoPlay for all drives and devices"
+does = "Nothing opens or asks by itself any more when a disc, a USB stick, a camera or a phone is connected."
+loses = "You open a drive yourself in Explorer, and import photos by starting the Photos app."
+page = "security"
+group = "Drives and devices"
+words = ["autoplay", "USB stick", "camera", "phone"]
+level = "careful"
+after = "sign-out"
+admin = true
+settings = "ms-settings:autoplay"
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-autoplay#turnoffautoplay" },
+    { from = 15063, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-autoplay#turnoffautoplay", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-autoplay#disallowautoplayfornonvolumedevices", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/win32/shell/autoplay-reg", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "NoDriveTypeAutoRun"
+kind = "dword"
+on = 255
+off = "not there"
+also-off = [145]
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer'
+name = "NoAutoplayfornonVolume"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
