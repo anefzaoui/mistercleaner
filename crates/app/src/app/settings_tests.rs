@@ -551,7 +551,7 @@ fn the_sessions_end_waits_for_a_slow_disk() {
 }
 
 /// The disk holds the write for longer than the closing window waits: the click isn't in the file, and
-/// the next start says so, once. (The writer is let go only at the end, so this doesn't depend on how
+/// each start says so until the person closes it. (The writer is let go only at the end, so this doesn't depend on how
 /// fast anything is.)
 #[test]
 fn a_click_the_disk_was_too_slow_for_is_said_at_the_next_start() {
@@ -573,12 +573,20 @@ fn a_click_the_disk_was_too_slow_for_is_said_at_the_next_start() {
     assert!(ticked(&w).contains(&2));
     let hang = Duration::from_secs(60);
     has_begun.recv_timeout(hang).expect("a write");
+    let end = Instant::now() + hang;
+    while !dir.path().join("settings.json.unsaved").exists() {
+        assert!(Instant::now() < end, "never marked");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     w.app.prefs.finish_within(Duration::from_millis(100));
-    for start in ["first", "second"] {
-        let w = Window::open(dir.path(), CUSTOM);
+    for start in ["first", "second", "third"] {
+        let mut w = Window::open(dir.path(), CUSTOM);
         assert!(!ticked(&w).contains(&2), "{start} start: it was saved");
         let told = said(&w).contains("before your last change to the settings was saved");
-        assert_eq!(told, start == "first", "{start} start: {}", said(&w));
+        assert_eq!(told, start != "third", "{start} start: {}", said(&w));
+        if start == "second" {
+            close_bar(&mut w);
+        }
         w.close();
     }
     drop(go);

@@ -37,6 +37,7 @@
 
 pub mod carry;
 mod file;
+mod mark;
 mod saver;
 mod settings;
 #[cfg(test)]
@@ -64,6 +65,8 @@ pub trait Document:
     /// The format this version writes. A file that says less is brought up to date by
     /// [`Document::migrate`]; one that says more (a newer Mister Cleaner's) keeps its number.
     const VERSION: u32;
+    /// Keys that nobody sets on purpose: when only these are lost, no start says so.
+    const UNSAID: &'static [&'static str] = &[];
 
     /// Bring the object of a file written in format `from` (lower than [`Document::VERSION`]; 0
     /// when the file says none) up to date, before it is read into the type: fill a new key
@@ -187,7 +190,8 @@ pub struct LoadReport {
     /// The file is missing, and this is what a new start ([`Store::start_fresh`]) renamed it to:
     /// that start was cut short, or couldn't be undone.
     pub renamed: Option<PathBuf>,
-    /// The last run ended before its last change was saved, or couldn't save it. Said at one start.
+    /// The last run ended before its last change was saved, or couldn't save it: said at each start
+    /// until it was seen ([`Store::loss_seen`]) or something is saved.
     pub unsaved: bool,
 }
 
@@ -313,7 +317,12 @@ impl<T: Document> Store<T> {
         let (value, loaded) = file::load::<T>(&path);
         let mut disk = file::Disk::new::<T>(loaded.remembered, loaded.report.read_only, fs);
         disk.hold = hold;
-        let saver = saver::Saver::start(path.clone(), disk, timing);
+        let begin = saver::Begin {
+            saved: mark::of(&value),
+            mark: loaded.mark,
+            lost: loaded.report.unsaved,
+        };
+        let saver = saver::Saver::start(path.clone(), disk, timing, begin);
         Store {
             path,
             handed: value.clone(),
@@ -368,7 +377,7 @@ impl<T: Document> Store<T> {
             return Err(read_only());
         }
         let bytes = file::encode::<T>(&self.value)?;
-        self.saver.queue(bytes);
+        self.saver.queue(bytes, mark::of(&self.value));
         self.handed = self.value.clone();
         Ok(())
     }
@@ -379,7 +388,8 @@ impl<T: Document> Store<T> {
         if self.report.read_only {
             return Err(read_only());
         }
-        self.saver.queue(file::encode::<T>(&self.value)?);
+        let bytes = file::encode::<T>(&self.value)?;
+        self.saver.queue(bytes, mark::of(&self.value));
         self.handed = self.value.clone();
         Ok(())
     }
@@ -394,7 +404,8 @@ impl<T: Document> Store<T> {
             return Ok(());
         }
         let fresh = known_only(&self.value);
-        self.saver.start_fresh(file::encode::<T>(&fresh)?);
+        self.saver
+            .start_fresh(file::encode::<T>(&fresh)?, mark::of(&fresh));
         self.fresh = Some(fresh);
         Ok(())
     }
@@ -417,6 +428,13 @@ impl<T: Document> Store<T> {
     /// look at [`Store::outcome`] and [`Store::fresh_outcome`].
     pub fn on_outcome(&self, wake: impl Fn() + Send + Sync + 'static) {
         self.saver.on_outcome(std::sync::Arc::new(wake));
+    }
+
+    /// The person has seen that the last run's last change was lost ([`LoadReport::unsaved`]): the
+    /// next start doesn't say it again.
+    pub fn loss_seen(&mut self) {
+        self.report.unsaved = false;
+        self.saver.loss_seen();
     }
 
     /// How the file was found at start (`read_only` is false again after a new start).
@@ -469,11 +487,11 @@ impl<T: Document> Store<T> {
 }
 
 impl<T: Document> Drop for Store<T> {
-    /// What is waiting is written before the store goes (for up to 5 seconds), unless
-    /// [`Store::close`] has seen to it.
+    /// What is waiting is written before the store goes (for up to 5 seconds; in this crate's tests
+    /// only a hang reaches the limit), unless [`Store::close`] has seen to it.
     fn drop(&mut self) {
         if !self.closed {
-            self.end(Duration::from_secs(5));
+            self.end(Duration::from_secs(if cfg!(test) { 600 } else { 5 }));
         }
     }
 }

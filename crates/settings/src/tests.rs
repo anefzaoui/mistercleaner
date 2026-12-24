@@ -662,27 +662,55 @@ fn a_write_that_fails_midway_keeps_the_last_good_file() {
     assert_eq!(settings_at(dir.path()).get().last_section, n(1));
 }
 
-/// A save that never worked is said at the next start, and only then; one that worked leaves nothing.
+/// A save that never worked is said at each start until the person has seen it, or something is
+/// saved; one that worked leaves nothing.
 #[test]
-fn a_change_that_was_never_saved_is_said_at_the_next_start() {
+fn a_change_that_was_never_saved_is_said_until_it_is_seen() {
+    for seen in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join(Settings::FILE);
+        save_n(dir.path(), 1);
+        let faulty = Faulty {
+            fail_sync: true,
+            ..Faulty::default()
+        };
+        let mut s: Store<Settings> = Store::open_on(dir.path(), PATIENT, Box::new(faulty));
+        s.edit(|s| s.language = Some("de".into())).unwrap();
+        assert!(!s.close(Duration::from_secs(60)), "it can't be saved");
+        for _ in 0..2 {
+            let said = settings_at(dir.path()).report().notice(&p);
+            let said = said.expect("nothing said");
+            assert!(said.contains("before your last change"), "{said}");
+        }
+        if seen {
+            let mut s = settings_at(dir.path());
+            s.loss_seen();
+            assert!(s.close(Duration::from_secs(60)));
+        } else {
+            save_n(dir.path(), 3);
+        }
+        assert_eq!(settings_at(dir.path()).report().notice(&p), None);
+        let names = names_in(dir.path());
+        assert!(!names.iter().any(|n| n.ends_with(".unsaved")), "{names:?}");
+    }
+}
+
+/// A mark cut off as it was written tells of a loss all the same; one that says what the file holds
+/// doesn't, and goes.
+#[test]
+fn a_mark_is_read_as_what_it_says() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join(Settings::FILE);
     save_n(dir.path(), 1);
-    let faulty = Faulty {
-        fail_sync: true,
-        ..Faulty::default()
-    };
-    let mut s: Store<Settings> = Store::open_on(dir.path(), PATIENT, Box::new(faulty));
-    s.edit(|s| s.last_section = n(2)).unwrap();
-    assert!(!s.close(Duration::from_secs(60)), "it can't be saved");
-    let said = settings_at(dir.path()).report().notice(&p);
-    let said = said.expect("nothing said");
-    assert!(said.contains("before your last change"), "{said}");
-    assert_eq!(settings_at(dir.path()).report().notice(&p), None, "again");
-    save_n(dir.path(), 3);
-    assert_eq!(settings_at(dir.path()).report().notice(&p), None);
-    let names = names_in(dir.path());
-    assert!(!names.iter().any(|n| n.ends_with(".unsaved")), "{names:?}");
+    let mark = dir.path().join("settings.json.unsaved");
+    let holds = format!("{:016x}", mark::of(settings_at(dir.path()).get()));
+    for (says, lost) in [("", true), ("12", true), (holds.as_str(), false)] {
+        std::fs::write(&mark, says).unwrap();
+        let s = settings_at(dir.path());
+        assert_eq!(s.report().notice(&p).is_some(), lost, "{says:?}");
+        assert!(s.close(Duration::from_secs(60)));
+        assert_eq!(mark.exists(), lost, "{says:?}");
+    }
 }
 
 /// What a start says if the program ends right now, its folder `dir` as it is.
@@ -755,8 +783,15 @@ fn a_change_that_is_in_the_file_is_never_said_to_be_missing() {
     s.edit(|s| s.language = Some("de".into())).unwrap();
     assert!(!s.last_call().save(Duration::ZERO), "no time to wait");
     is_in_place.recv_timeout(Duration::from_secs(60)).unwrap();
-    assert_eq!(said_after_an_end_now(dir.path()), None);
+    // The mark has a thread of its own: once it is whole.
+    let end = Instant::now() + Duration::from_secs(60);
+    let mark = dir.path().join("settings.json.unsaved");
+    while std::fs::metadata(&mark).map_or(0, |m| m.len()) != 16 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let said = said_after_an_end_now(dir.path());
     drop(go);
+    assert_eq!(said, None);
 }
 
 /// The section last gone to is saved too, but nobody set it: it goes without a word.

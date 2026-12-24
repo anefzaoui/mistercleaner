@@ -9,6 +9,7 @@ use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::mark::{self, Found};
 use crate::{Document, LoadReport, Object, Source, Unfit};
 
 /// How often an older backup (`.1.bak`, then `.2.bak`) is kept.
@@ -70,10 +71,12 @@ pub(crate) struct Loaded {
     pub(crate) report: LoadReport,
     /// The file's bytes, when the values came from the file itself.
     pub(crate) remembered: Option<Vec<u8>>,
+    /// The mark of a change that wasn't saved.
+    pub(crate) mark: Found,
 }
 
 /// `p` with `suffix` added to its name (`settings.json` → `settings.json.bak`).
-fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
     let mut name: OsString = p.file_name().map(|n| n.to_owned()).unwrap_or_default();
     name.push(suffix);
     p.with_file_name(name)
@@ -92,41 +95,6 @@ pub(crate) fn generation_path(p: &Path, n: u32) -> PathBuf {
 /// The backups, newest first.
 fn generations(p: &Path) -> [PathBuf; 3] {
     [backup_path(p), generation_path(p, 1), generation_path(p, 2)]
-}
-
-/// Empty, and beside `p` from before a save begins until the file is whole: a start that finds it
-/// knows that the last change was never saved, whether the disk was too slow for the end of the
-/// program, refused the save, or the program was ended in the middle of it.
-fn unsaved_path(p: &Path) -> PathBuf {
-    with_suffix(p, ".unsaved")
-}
-
-/// Puts [`unsaved_path`] there. A save goes on without it.
-fn mark_unsaved(p: &Path) {
-    // Never through a link, nor over anything: only a new file.
-    let made = std::fs::File::options()
-        .write(true)
-        .create_new(true)
-        .open(unsaved_path(p));
-    match made {
-        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
-            tracing::warn!("settings: a save begins without its mark ({e})");
-        }
-        _ => {}
-    }
-}
-
-/// Takes [`unsaved_path`] away; whether it was there.
-fn unmark(p: &Path) -> bool {
-    let mark = unsaved_path(p);
-    match craft_atomic::retry_rename(READ_RETRY, || std::fs::remove_file(&mark)) {
-        Ok(()) => true,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
-        Err(e) => {
-            tracing::warn!("settings: the mark of a save stays ({e})");
-            true
-        }
-    }
 }
 
 /// Where a copy of `p` that doesn't read is set aside: `<its name>.corrupt-<rest>`, with `-1`,
@@ -310,7 +278,7 @@ pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
         marked_read_only: false,
         renamed,
         first_start,
-        unsaved: unmark(p),
+        unsaved: false,
     };
     let mut remembered = None;
     let stamp = now_stamp();
@@ -356,10 +324,17 @@ pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
     if matches!(report.source, Source::Partly { .. }) {
         report.read_only = true;
     }
+    let mark = mark::found(p);
+    report.unsaved = !matches!(mark, Found::None) && mark != Found::Change(mark::of(&value));
     if let Some(words) = report.notice(p) {
         tracing::warn!("settings: {words}");
     }
-    (value, Loaded { report, remembered })
+    let loaded = Loaded {
+        report,
+        remembered,
+        mark,
+    };
+    (value, loaded)
 }
 
 /// The values of the file at `p`, or of its newest backup that isn't damaged; what can be read of
@@ -518,30 +493,25 @@ fn keep_generations(p: &Path, disk: &mut Disk) {
 
 /// Write `bytes` as the file at `p`: the earlier file kept as a backup, the new one atomically
 /// (written beside it, flushed, renamed over it). Nothing is written when the file already holds
-/// `bytes`. `Ok(true)` when the file was written. Until it is, and after a save that failed, a mark
-/// says so to the next start ([`unsaved_path`]).
+/// `bytes`. `Ok(true)` when the file was written.
 pub(crate) fn write(p: &Path, bytes: &[u8], disk: &mut Disk) -> io::Result<bool> {
     if disk.read_only {
         return Err(crate::read_only());
     }
     if disk.last.as_deref() == Some(bytes) {
-        // Also when a change that couldn't be saved was taken back.
-        unmark(p);
         return Ok(false);
+    }
+    if let Some(hold) = &disk.hold {
+        hold();
     }
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir)?;
-    }
-    mark_unsaved(p);
-    if let Some(hold) = &disk.hold {
-        hold();
     }
     keep_generations(p, disk);
     craft_atomic::WriteOptions::default()
         .with_new_file_permissions(craft_atomic::NewFilePermissions::Private)
         .atomic_write_custom(&*disk.fs, craft_atomic::RenameRetry::platform(), p, bytes)?;
     disk.last = Some(bytes.to_vec());
-    unmark(p);
     Ok(true)
 }
 
@@ -581,8 +551,6 @@ pub(crate) fn start_fresh(p: &Path, bytes: &[u8], disk: &mut Disk) -> io::Result
     }
     if let Err(e) = done {
         disk.read_only = true;
-        // The window says that nothing is saved in this run; the next one has nothing to add.
-        unmark(p);
         let mut stuck = Vec::new();
         for (from, to) in moved.iter().rev() {
             if let Err(e) = craft_atomic::retry_rename(READ_RETRY, || std::fs::rename(to, from)) {

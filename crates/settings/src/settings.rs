@@ -70,6 +70,8 @@ impl Document for Settings {
     /// key filled from an old one) raises it and adds its step to [`Document::migrate`]. Never a
     /// key's type or meaning changed in place (see [`Settings`]).
     const VERSION: u32 = 1;
+    /// The person only went there.
+    const UNSAID: &'static [&'static str] = &["last_section"];
 }
 
 /// Why [`Settings::custom_ticks`] can't be used.

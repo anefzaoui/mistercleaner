@@ -450,6 +450,11 @@ impl Prefs {
                 let closed = self.bar.close(about);
                 match (about, closed) {
                     (About::DataFolder, _) => crate::startup::note_shown(),
+                    (About::Found, Some(_)) => {
+                        if let Some(store) = &mut self.store {
+                            store.loss_seen();
+                        }
+                    }
                     #[cfg(windows)]
                     (About::CrashReports, Some(text)) => crate::startup::crash_note_shown(text),
                     _ => {}
