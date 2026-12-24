@@ -230,6 +230,9 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
     - 📋 Tried on Windows 10 and 11, and measured there: where an app keeps what the person made, and whether it goes with the app; the page can't remove anything before this round
     - 🔄 The page's tick boxes, question, result and "Put back": built, and tried with made-up apps; the button works only in a build for trying, in a virtual machine, until the round above is done
     - ✅ Edge is never offered there: its package is only its entry in Windows
+    - ✅ Nor is any other package that is only a program's entry in Windows: the program would stay, and be said to be removed
+    - ✅ The page says by itself when an earlier removal was cut in the middle, and a cut "Put back" is told from a cut removal
+    - ✅ Before a codec goes, its question says that some photos, videos or sounds may no longer open
     - ✅ Windows Subsystem for Android stays, and so does any part of Windows nobody has looked up yet
     - ✅ The apps are read once for a whole question, and each again right before it goes; an app Windows never answered for is settled after ten minutes, never unknown for good
     - ✅ Before an app goes, its question names what may be lost with it (notes, worlds, video projects, alarms, unsaved text, connections, settings, playlists, places, messages, game progress). For one that keeps it in an account too: what isn't there yet is lost. For one that saves files: where they usually are, and that they stay

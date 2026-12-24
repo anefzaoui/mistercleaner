@@ -58,11 +58,13 @@ app (`closed` in `crates/app/src/pages/debloat/work.rs`).
 - An app that has to stay has no box, and its row says why: what Windows or other apps need, Linux
   systems and the Android one, apps other packages add to, and whatever couldn't be read. A name
   nobody has looked up yet stays when its publisher is the one of Windows' own parts. Microsoft Edge too: its package
-  is only its entry in Windows.
+  is only its entry in Windows. So is every other package whose program is installed elsewhere (its
+  manifest says so, or none of the programs it starts is in its folder), and one of which that can't be
+  read: the program would stay, and be said to be removed.
 - One question before every removal. What is lost stands first, then each app by its name: what the
   person may lose with it, and whether it can come back. An app has its own box there, not ticked,
   when it may hold work that is nowhere else (a game's progress too), when nobody has looked up what
-  it holds, or when no way back is known: without that box the app stays.
+  it holds, when files may no longer open without it (codecs), or when no way back is known: without that box the app stays.
 - What apps hold is a table (`WORK` in `crates/debloat/src/apps.rs`): only in the app, in an account
   the app needs, in files that stay, or settings only. Where sources differ, it counts as only in the
   app. Of an app that isn't in it the question says that it isn't known.
