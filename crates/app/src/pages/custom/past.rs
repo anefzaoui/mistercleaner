@@ -59,7 +59,7 @@ impl Confirm {
             .filter(|p| cleans.contains(&p.clean) && p.state.deletable())
             .collect();
         let all = sum(held.iter().copied(), words::deletable);
-        all.any().then(|| {
+        all.takes_room().then(|| {
             Confirm::new(
                 Doing::DeleteForGood(held.iter().map(|p| p.clean).collect()),
                 words::delete_question(all, held.len()),
@@ -198,7 +198,7 @@ impl Rows for PastRows<'_> {
             1 => super::count_text(p.files),
             2 => super::size_text(p.bytes),
             3 => super::count_text(p.registry),
-            _ => words::state(p.state),
+            _ => words::state_of(p),
         }
     }
 
@@ -216,7 +216,7 @@ impl Rows for PastRows<'_> {
             1 => SortKey::Num(p.files as f64),
             2 => SortKey::Num(p.bytes as f64),
             3 => SortKey::Num(p.registry as f64),
-            _ => SortKey::text(&words::state(p.state)),
+            _ => SortKey::text(&words::state_of(p)),
         }
     }
 
@@ -225,7 +225,12 @@ impl Rows for PastRows<'_> {
             return String::new();
         };
         let c = |col| self.cell(id, col);
-        let all = words::amount(p.files, p.registry);
+        let all = words::all_of(Held {
+            files: p.files,
+            registry: p.registry,
+            folders: p.folders,
+            ..Held::default()
+        });
         if p.files == 0 {
             return format!("{}, {all}, {}", c(0), c(4));
         }
@@ -322,13 +327,14 @@ pub(super) fn list(
             (!picked.is_empty()).then(|| Act::Undo(picked.clone())),
         ),
     ];
-    if deletes {
-        let act = (!doomed.is_empty()).then(|| Act::AskDelete(doomed.clone()));
-        buttons.push(("Delete for good now", act));
-    }
     if !cut.is_empty() {
         let act = Act::AskAnyway(cut.to_vec());
         buttons.push(("Put back anyway", fresh.then_some(act)));
+    }
+    // The last, and away from those that give something back.
+    if deletes {
+        let act = (!doomed.is_empty()).then(|| Act::AskDelete(doomed.clone()));
+        buttons.push((clean::DELETE, act));
     }
     let act = clean::under(ui, p, n, &buttons);
     let mut menu = vec![Command::ShowFiles, Command::Undo];
@@ -341,7 +347,7 @@ pub(super) fn list(
         label: "Past cleans",
         cols: &COLS,
         ids: &ids,
-        message: (fresh && ids.is_empty()).then_some("No cleans yet."),
+        message: (fresh && ids.is_empty()).then_some("Nothing is kept of an earlier clean."),
         menu: &menu,
     };
     let rows = PastRows(past);

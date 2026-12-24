@@ -20,6 +20,12 @@ use crate::tools::demo;
 use crate::tools::reading::{News, Reading, Stands, THREADS};
 use crate::tools::startup::{Details, Entry, Listed};
 
+// Enable, Disable and Delete are drawn off, and start nothing.
+const _: () = assert!(
+    !crate::abilities::SWITCH_STARTUP,
+    "no button switches an entry yet"
+);
+
 const COLS: [Col; 5] = [
     Col::new("Enabled", 60.0),
     Col::new("Key", 120.0),

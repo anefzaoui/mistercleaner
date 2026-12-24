@@ -10,6 +10,12 @@ use crate::metrics::Place;
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
 
+// The button for it is drawn off, and starts nothing.
+const _: () = assert!(
+    !crate::abilities::FIX_REGISTRY,
+    "no button fixes the registry yet"
+);
+
 pub const REGISTRY: &[&str] = &[
     "Missing Shared DLLs",
     "Unused File Extensions",
