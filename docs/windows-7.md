@@ -12,8 +12,9 @@ makes its Windows 7 build. That build runs on every Windows from 7 SP1 to 11, 64
 - **A graphics driver with OpenGL 2.0 or later.** Mister Cleaner draws its window with OpenGL
   (Windows 7 has no Direct3D 12). Windows' own OpenGL 1.1, which a PC without its graphics
   driver or a virtual machine without 3D support gets, can't draw it: Mister Cleaner then says so
-  in a plain Windows message, with what to do, and ends (drawing without the driver comes later:
-  [#99](https://github.com/anefzaoui/mistercleaner/issues/99)).
+  in a plain Windows message, with what to do, and ends. Drawing without the driver comes later
+  ([#99](https://github.com/anefzaoui/mistercleaner/issues/99)); the ways to do it are compared in
+  [Drawing without a graphics driver](drawing-without-a-graphics-driver.md).
 
 ## Crash and freeze reports on Windows 7
 
