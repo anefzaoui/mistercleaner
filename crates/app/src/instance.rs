@@ -112,10 +112,12 @@ pub fn claim() -> Claim {
 /// What only the launch can tell the person of the copy that runs: that copy's window doesn't.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unsaid {
-    /// It is in another Windows session of this account: its window isn't on this desktop.
+    /// It is in another Windows session: its window isn't on this desktop.
     OtherSession,
     /// It is older than the notice of its window ([`other_version`]).
     Older,
+    /// The same, and Windows doesn't say in which session it is.
+    OlderSomewhere,
 }
 
 impl Unsaid {
@@ -132,25 +134,32 @@ impl Unsaid {
         }
         let theirs = taken.pid.and_then(session_of);
         Some(match (ours, theirs) {
-            (Some(ours), Some(theirs)) if ours != theirs => Unsaid::OtherSession,
-            _ => Unsaid::Older,
+            (Some(ours), Some(theirs)) if ours == theirs => Unsaid::Older,
+            (Some(_), Some(_)) => Unsaid::OtherSession,
+            _ => Unsaid::OlderSomewhere,
         })
     }
 
     fn words(self) -> String {
+        let this = shown(&mcl_ipc::Program::this()).unwrap_or_default();
         match self {
             Unsaid::OtherSession => {
-                "Mister Cleaner is already open in another session of this Windows account: the \
-                 account is signed in twice, for example at the PC and over Remote Desktop.\n\n\
+                "Mister Cleaner is already open in another Windows session on this PC, for example \
+                 over Remote Desktop, or where someone else is signed in.\n\n\
                  Only one can be open at a time, as both would keep the same options. Close it \
                  there, then start it again here."
                     .to_owned()
             }
             Unsaid::Older => format!(
                 "An older version of Mister Cleaner is already open, and only one can be open at a \
-                 time. The window you see is the older one's, not this version's ({}).\n\n\
-                 Close it, then start this version again.",
-                shown(&mcl_ipc::Program::this()).unwrap_or_default()
+                 time. The window you see is the older one's, not this version's ({this}).\n\n\
+                 Close it, then start this version again."
+            ),
+            Unsaid::OlderSomewhere => format!(
+                "An older version of Mister Cleaner is already open, perhaps in another Windows \
+                 session on this PC, and only one can be open at a time. A window you see now is not \
+                 this version's ({this}).\n\n\
+                 Close the older one, then start this version again."
             ),
         }
     }
@@ -325,10 +334,10 @@ impl Inbox {
 
     /// The next command handed over, waited for up to `wait` (all of it when there is no channel
     /// to hear from): for the message shown when there is no window (nowindow.rs).
-    pub fn wait(&self, wait: Duration) -> Option<mcl_ipc::Command> {
+    pub fn wait(&self, wait: Duration) -> Option<mcl_ipc::Incoming> {
         use std::sync::mpsc::RecvTimeoutError;
         match self.rx.recv_timeout(wait) {
-            Ok(inc) => Some(inc.cmd),
+            Ok(inc) => Some(inc),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => {
                 std::thread::sleep(wait);
@@ -736,12 +745,104 @@ mod tests {
         let after = |ours, theirs| Unsaid::after(&taken(None), ours, |_| theirs);
         assert_eq!(after(Some(1), Some(1)), Some(Unsaid::Older));
         assert_eq!(after(Some(1), Some(2)), Some(Unsaid::OtherSession));
-        assert_eq!(after(Some(1), None), Some(Unsaid::Older));
-        assert_eq!(after(None, Some(2)), Some(Unsaid::Older));
+        assert_eq!(after(Some(1), None), Some(Unsaid::OlderSomewhere));
+        assert_eq!(after(None, Some(2)), Some(Unsaid::OlderSomewhere));
         let told = taken(Some(program("9.8.7", 64)));
         assert_eq!(Unsaid::after(&told, Some(1), |_| Some(2)), None);
-        assert!(Unsaid::Older.words().contains(mcl_version::VERSION));
+        for older in [Unsaid::Older, Unsaid::OlderSomewhere] {
+            assert!(older.words().contains(mcl_version::VERSION));
+        }
         assert!(Unsaid::OtherSession.words().contains("another session"));
+    }
+
+    /// The window's side, from the channel to the bar: another version is said, the same isn't, nor
+    /// is an `/exit`.
+    #[test]
+    fn the_window_says_which_version_was_started() {
+        let (tx, inbox) = Inbox::fake();
+        let app = crate::app::App::new(None, crate::theme::Choice::Light);
+        let mut shell = Shell::new(app, inbox);
+        let ctx = egui::Context::default();
+        let mut send = |exit, from| {
+            let cmd = mcl_ipc::Command {
+                exit,
+                ..Default::default()
+            };
+            tx.send(mcl_ipc::Incoming { cmd, from }).unwrap();
+            shell.take_all(&ctx);
+            shell.app.said()
+        };
+        let other = program("9.8.7", 64);
+        assert!(send(false, Some(mcl_ipc::Program::this())).is_empty());
+        assert!(send(true, Some(other.clone())).is_empty());
+        assert_eq!(
+            send(false, Some(other.clone())),
+            [other_version(Some(&other)).unwrap()]
+        );
+        assert_eq!(send(false, None), [other_version(None).unwrap()]);
+    }
+
+    /// The launch's side, for real: a process of its own finds the lock held and a copy that
+    /// listens (this test), and says what that copy's answer means.
+    #[test]
+    fn a_launch_says_what_the_window_cant() {
+        use std::io::{BufRead, BufReader, Write};
+        let older = serde_json::json!(null);
+        let newer = serde_json::json!({ "version": "9.8.7", "bits": 64 });
+        for (program, answer, says) in [
+            (&older, "ok", Some(Unsaid::Older)),
+            (&newer, "ok", None),
+            (&newer, "other-session", Some(Unsaid::OtherSession)),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let lock = std::fs::File::create(tmp.path().join("instance.lock")).unwrap();
+            lock.lock().unwrap();
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let ipc = serde_json::json!({
+                "port": listener.local_addr().unwrap().port(),
+                "token": "t",
+                "pid": std::process::id(),
+                "program": program,
+            });
+            std::fs::write(tmp.path().join("ipc.json"), ipc.to_string()).unwrap();
+            // Ends with the test's process; the launch may ask more than once on a slow machine.
+            std::thread::spawn(move || {
+                for conn in listener.incoming().flatten() {
+                    let _ = BufReader::new(&conn).read_line(&mut String::new());
+                    let _ = (&conn).write_all(format!("{answer}\n").as_bytes());
+                }
+            });
+            let mut launch = std::process::Command::new(std::env::current_exe().unwrap());
+            launch
+                .args(["--exact", "instance::tests::a_launch", "--ignored"])
+                .arg("--nocapture")
+                .env("MCL_DATA_DIR", tmp.path())
+                .env("MCL_NO_FOREGROUND", "1");
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                launch.creation_flags(CREATE_NO_WINDOW);
+            }
+            let out = launch.output().unwrap();
+            let out = String::from_utf8_lossy(&out.stdout).into_owned();
+            assert!(out.contains("@@ENDS"), "{answer}: {out}");
+            match says {
+                Some(says) => {
+                    let line = format!("@@SAYS:{:?}", says.words());
+                    assert!(out.contains(&line), "{answer}: {out}");
+                }
+                None => assert!(!out.contains("@@SAYS"), "{answer}: {out}"),
+            }
+        }
+    }
+
+    /// [`a_launch_says_what_the_window_cant`]'s other process.
+    #[test]
+    #[ignore = "the test above runs it as a process of its own"]
+    fn a_launch() {
+        assert!(matches!(claim(), Claim::Ends), "it became the running copy");
+        println!("@@ENDS");
     }
 
     /// A copy that holds the lock and never answers: this launch gives up after the wait, and

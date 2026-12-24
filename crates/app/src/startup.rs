@@ -536,6 +536,12 @@ mod tests {
     #[ignore = "the start's tests run it as a process of their own"]
     fn a_start() {
         harden();
+        #[cfg(windows)]
+        assert_eq!(
+            mcl_ipc::session(),
+            crate::win32::session::own(),
+            "told at the start"
+        );
         let Begun { data, log, sweep } = begin(None);
         if let Some(sweep) = sweep {
             sweep.join().unwrap();

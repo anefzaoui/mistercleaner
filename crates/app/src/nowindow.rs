@@ -169,7 +169,8 @@ pub fn say<M: Message>(text: &str, show: impl Fn(&str, &str) -> Option<M>) {
 /// Say why there is no window, in one message `show` opens (its title and text), and wait until
 /// it is closed; `log` is the log's file. Commands from second launches (`inbox`) are taken
 /// meanwhile: `/exit` closes the message (or keeps it from opening, when it came before), any
-/// other brings it forward. One told its command was taken as the message was closing gets the
+/// other brings it forward; one from another version has the message opened again, saying so (#270).
+/// One told its command was taken as the message was closing gets the
 /// message again, as nothing else would show. Without a message (`show` answers None) nothing is
 /// waited for.
 ///
@@ -186,25 +187,37 @@ pub fn tell<M: Message>(
     #[cfg(windows)]
     crate::win32::message::destroy_left_windows();
     let mut exit = false;
-    while let Some(cmd) = inbox.wait(Duration::ZERO) {
-        exit |= cmd.exit;
+    // The other version last started, as the message says it.
+    let mut other = None;
+    while let Some(inc) = inbox.wait(Duration::ZERO) {
+        exit |= inc.cmd.exit;
+        another(&inc, &mut other);
     }
     if exit {
         tracing::info!("a second launch asked to exit: no message");
         return;
     }
-    let text = words(no.cause, log);
     loop {
+        let mut text = words(no.cause, log);
+        if let Some(other) = &other {
+            text = format!("{other}\n\n{text}");
+        }
         let Some(message) = show(TITLE, &text) else {
             return;
         };
         let mut wanted = false;
+        // The message closes to open again with other words.
+        let mut again = false;
         let mut forward_until: Option<Instant> = None;
         while message.is_open() {
             #[cfg(windows)]
             crate::win32::message::answer_messages();
-            if let Some(cmd) = inbox.wait(TICK) {
-                if cmd.exit {
+            if let Some(inc) = inbox.wait(TICK) {
+                if another(&inc, &mut other) {
+                    tracing::info!("another version was started: the message says so");
+                    again = true;
+                }
+                if inc.cmd.exit {
                     tracing::info!("a second launch asked to exit: the message closes");
                     exit = true;
                 } else if message.is_open() {
@@ -214,7 +227,7 @@ pub fn tell<M: Message>(
                     wanted = true;
                 }
             }
-            if exit {
+            if exit || again {
                 message.close();
             } else if forward_until.is_some_and(|until| Instant::now() < until) {
                 message.come_forward();
@@ -222,16 +235,30 @@ pub fn tell<M: Message>(
         }
         // No command is taken from now on; those taken as the message closed are all here.
         inbox.close();
-        while let Some(cmd) = inbox.wait(Duration::ZERO) {
-            exit |= cmd.exit;
-            wanted |= !cmd.exit;
+        while let Some(inc) = inbox.wait(Duration::ZERO) {
+            exit |= inc.cmd.exit;
+            wanted |= !inc.cmd.exit;
+            another(&inc, &mut other);
         }
-        if exit || !wanted {
+        if exit || !(wanted || again) {
             return;
         }
-        tracing::info!("a second launch came as the message was closing: it opens again");
+        tracing::info!("a second launch wants the message: it opens again");
         inbox.open();
     }
+}
+
+/// Whether `inc` was sent by another version than `said` already tells of; `said` then tells of it.
+fn another(inc: &mcl_ipc::Incoming, said: &mut Option<String>) -> bool {
+    if inc.cmd.exit {
+        return false;
+    }
+    let now = crate::instance::other_version(inc.from.as_ref());
+    let new = now.is_some() && now != *said;
+    if new {
+        *said = now;
+    }
+    new
 }
 
 #[cfg(test)]

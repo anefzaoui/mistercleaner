@@ -348,7 +348,9 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
         mcl_crash::logs::flush(startup::LOG_AT_THE_END);
         // A window that was up closed its inbox as it went.
         let inbox = inbox.take().unwrap_or_else(|| instance.serve());
-        nowindow::tell(no, log.as_deref(), &inbox, show_message);
+        nowindow::tell(no, log.as_deref(), &inbox, |title, text| {
+            show_message(title, text, win32::message::Icon::Error)
+        });
     }
     (result, Some(instance))
 }
@@ -374,7 +376,11 @@ fn elevated() -> bool {
 /// (`MCL_NO_FOREGROUND`) only logs its text: it opens nothing in front of the person at the
 /// computer.
 #[cfg(windows)]
-fn show_message(title: &str, text: &str) -> Option<win32::message::MessageBox> {
+fn show_message(
+    title: &str,
+    text: &str,
+    icon: win32::message::Icon,
+) -> Option<win32::message::MessageBox> {
     if !instance::foreground_allowed() {
         tracing::info!("a message left out (MCL_NO_FOREGROUND, a test copy): {text:?}");
         return None;
@@ -384,7 +390,7 @@ fn show_message(title: &str, text: &str) -> Option<win32::message::MessageBox> {
         return None;
     }
     tracing::info!("a message says why there is no window");
-    win32::message::open(title, text)
+    win32::message::open(title, text, icon)
         .inspect_err(|e| tracing::error!("the message can't be shown ({e})"))
         .ok()
 }
@@ -392,8 +398,13 @@ fn show_message(title: &str, text: &str) -> Option<win32::message::MessageBox> {
 /// Say `text` in a message, for a launch that ends without a window (instance.rs), and wait until
 /// it is closed.
 fn say(text: &str) {
+    // For the tests, which see no box.
+    #[cfg(test)]
+    println!("@@SAYS:{text:?}");
     #[cfg(windows)]
-    nowindow::say(text, show_message);
+    nowindow::say(text, |title, text| {
+        show_message(title, text, win32::message::Icon::Information)
+    });
     #[cfg(not(windows))]
     eprintln!("{text}");
 }

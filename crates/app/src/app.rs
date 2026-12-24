@@ -103,6 +103,13 @@ impl App {
         });
     }
 
+    /// What the bar above the page has to say, the first one first.
+    #[cfg(test)]
+    pub fn said(&self) -> Vec<String> {
+        let waiting = self.prefs.bar.waiting();
+        waiting.into_iter().map(|n| n.text.clone()).collect()
+    }
+
     /// Show section `s`, on its sub-page `page` when it has one of that id (`--section`, a second
     /// launch's `/show`).
     pub fn select(&mut self, s: Section, page: Option<&str>) {
