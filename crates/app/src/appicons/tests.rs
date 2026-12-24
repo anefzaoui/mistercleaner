@@ -1240,3 +1240,41 @@ fn a_packed_extensions_icon_is_read_from_its_file() {
     std::fs::write(&file, b"no zip").unwrap();
     assert_eq!(red(&all, 16), None);
 }
+
+/// A file whose list of entries is huge, or says it is, isn't opened for its icon: our drawing.
+#[cfg(windows)]
+#[test]
+fn a_packed_extension_with_a_huge_list_is_left_alone() {
+    use std::io::Write;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([9, 0, 0, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let png = png.into_inner();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(tmp.path()).unwrap();
+    let dir = PathBuf::from(dir.to_string_lossy().trim_start_matches(r"\\?\"));
+    let file = dir.join("big@example.org.xpi");
+    // `more` entries with names of 60,000 characters, and a comment.
+    let read = |more: usize, comment: &str| {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
+        let how = zip::write::SimpleFileOptions::default();
+        zip.start_file("i.png", how).unwrap();
+        zip.write_all(&png).unwrap();
+        for n in 0..more {
+            let name = format!("{n:03}{}", "x".repeat(60_000));
+            zip.start_file(name, how).unwrap();
+        }
+        zip.set_comment(comment).unwrap();
+        zip.finish().unwrap();
+        let icons = vec![(16, "i.png".to_string())];
+        let source = Source::Packed {
+            file: file.clone(),
+            icons,
+        };
+        load(&source, 16).is_some()
+    };
+    assert!(read(2, "made for a test"));
+    assert!(!read(150, ""), "9 MB of names");
+    assert!(!read(0, "PK\x06\x07"), "a count in 64 bits");
+}
