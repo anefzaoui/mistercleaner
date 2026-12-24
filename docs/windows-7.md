@@ -27,7 +27,8 @@ They are made as on newer Windows, but can say less:
 64-bit Windows 7 drops a crash inside a 32-bit program's window procedure and lets the program go
 on, unless the program asks it not to
 ([Microsoft's page on `WNDPROC`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nc-winuser-wndproc)
-has the table). Mister Cleaner asks when it starts its crash handler (`crashes_leave_callbacks` in
+has the table; its note that Service Pack 1 passes such a crash on is not what we saw there with a
+32-bit program). Mister Cleaner asks when it starts its crash handler (`crashes_leave_callbacks` in
 `win32.rs`), with `SetProcessUserModeExceptionPolicy`, which came with Microsoft's hotfix KB976038 and
 is looked up at run time.
 
