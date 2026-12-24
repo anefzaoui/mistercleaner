@@ -188,7 +188,8 @@ pub const BACKUP: &[&str] = &["backup", "bkp", ".bak", "_bak"];
 
 /// The backup copies `item` deletes, by name: `folder|name` for each name with a mark of
 /// [`BACKUP`], and for every name in a folder with one (`folder|*` when the rule names none). Only names are looked at: a rule that empties
-/// a folder without a mark can take copies too, which only reading it shows. Registry values
+/// a folder without a mark, or chooses by a regular expression, can take copies too, which only
+/// reading it shows. Registry values
 /// aren't files, and a rule left out isn't the item's any more.
 pub fn backup_copies(item: &Item) -> Vec<String> {
     let marked = |text: &str| {
