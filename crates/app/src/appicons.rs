@@ -925,14 +925,67 @@ pub fn extension_icon(root: &Root, px: u32) -> Option<PathBuf> {
 /// The largest packed extension opened for its icon: real ones are a few MB.
 const MAX_PACKED: u64 = 256 << 20;
 
+/// The most read of a packed extension to know what is in it: real lists are some hundred KB.
+const MAX_PACKED_LIST: u64 = 8 << 20;
+
+/// Reads at most `left` bytes, then fails.
+struct Metered<'a, R> {
+    inner: R,
+    left: &'a std::cell::Cell<u64>,
+}
+
+impl<R: std::io::Read> std::io::Read for Metered<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let most = usize::try_from(self.left.get())
+            .unwrap_or(usize::MAX)
+            .min(buf.len());
+        if most == 0 && !buf.is_empty() {
+            return Err(std::io::Error::other("more than is read of it"));
+        }
+        let n = self.inner.read(&mut buf[..most])?;
+        self.left.set(self.left.get() - n as u64);
+        Ok(n)
+    }
+}
+
+impl<R: std::io::Seek> std::io::Seek for Metered<'_, R> {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(to)
+    }
+}
+
+/// Whether a zip's end may give its number of entries in 64 bits: room is made for as many as it
+/// says, and no extension has more than the 65,535 of an ordinary one. The mark stands right
+/// before the end's own record, which a comment of 64 KB at most follows.
+fn counts_in_64_bits(file: &mut std::fs::File) -> Option<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    let end = file.metadata().ok()?.len();
+    let from = end.saturating_sub((1 << 16) + 64);
+    let mut tail = Vec::new();
+    file.seek(SeekFrom::Start(from)).ok()?;
+    file.by_ref().take(end - from).read_to_end(&mut tail).ok()?;
+    file.seek(SeekFrom::Start(0)).ok()?;
+    Some(tail.windows(4).any(|w| w == b"PK\x06\x07"))
+}
+
 /// A packed extension's icon for `px` pixels: of `icons` the smallest at least that size that can be
 /// read, else the largest that can. The file is opened as every other here ([`Root`]), and only
 /// the picture is unpacked, no more of it than [`MAX_IMAGE_FILE`].
 fn packed_icon(file: &Path, icons: &[(u32, String)], px: u32) -> Option<Pixels> {
     use std::io::Read;
     let root = Root::new(file.parent()?)?;
-    let opened = root.open(file, MAX_PACKED)?;
-    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(opened)).ok()?;
+    let mut opened = root.open(file, MAX_PACKED)?;
+    if counts_in_64_bits(&mut opened)? {
+        return None;
+    }
+    // The list of what is in it is read whole, and each entry kept: so only so much of it.
+    let left = std::cell::Cell::new(MAX_PACKED_LIST);
+    let metered = Metered {
+        inner: opened,
+        left: &left,
+    };
+    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(metered)).ok()?;
+    left.set(u64::MAX);
     let (mut large, mut small): (Vec<_>, Vec<_>) = icons.iter().partition(|(s, _)| *s >= px);
     large.sort();
     small.sort();
