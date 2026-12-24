@@ -2,8 +2,9 @@
 //! "Custom Files and Folders" does: that item is unticked until the person ticks it, and it loses
 //! something, so a clean asks first.
 //!
-//! Every entry is judged by [`Places`] when it is added and again at each analysis, and becomes an
-//! ordinary item for Analyze, which goes down from the folder and through no link, leaves the
+//! Every entry is judged by [`Places`] when it is added and again at each analysis, and has the number
+//! of the drive it was added on: a letter alone can be another stick tomorrow. It becomes an ordinary
+//! item for Analyze, which goes down from the folder and through no link, leaves the
 //! exclusions alone, and has its limits.
 
 use mcl_cleaners::model::EntryKind;
@@ -13,13 +14,21 @@ use mcl_cleaners::{FileRule, FolderPolicy, Item, ItemKind, Rule, Source, Windows
 use serde_json::{Value, json};
 
 use crate::exclude::{only, read_kinds, text};
-use crate::paths::{self, Wrong, is_every, split};
-use crate::places::{Look, Places, Refused};
+use crate::paths::{self, Lies, Wrong, is_every, lies, split};
+use crate::places::{Is, Look, Places, Refused};
 use crate::{Kept, Vars};
 
 /// One entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Inclusion {
+pub struct Inclusion {
+    pub goes: Goes,
+    /// The volume it was added on ([`Look::drive`]). Without one it is refused.
+    pub drive: Option<u32>,
+}
+
+/// What an entry names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Goes {
     File(String),
     Folder(Folder),
 }
@@ -38,7 +47,7 @@ pub struct Folder {
 
 impl Inclusion {
     pub fn file(path: &str) -> Result<Inclusion, Wrong> {
-        paths::path(path).map(Inclusion::File)
+        paths::path(path).map(|p| Goes::File(p).into())
     }
 
     /// `kinds` may be empty: every file. The folder itself goes only when everything in it does: with
@@ -54,36 +63,54 @@ impl Inclusion {
             "" => Vec::new(),
             some => paths::kinds(some)?,
         };
-        Ok(Inclusion::Folder(
-            Folder {
-                path,
-                kinds,
-                subfolders,
-                itself,
-            }
-            .plain(),
-        ))
+        let folder = Folder {
+            path,
+            kinds,
+            subfolders,
+            itself,
+        };
+        Ok(Goes::Folder(folder.plain()).into())
     }
 
     pub fn path(&self) -> &str {
-        match self {
-            Inclusion::File(p) => p,
-            Inclusion::Folder(f) => &f.path,
+        match &self.goes {
+            Goes::File(p) => p,
+            Goes::Folder(f) => &f.path,
         }
     }
 
-    /// The same entry with its path spelled as the disk has it (`real`), long names and all.
-    pub fn at(mut self, real: String) -> Inclusion {
-        match &mut self {
-            Inclusion::File(p) => *p = real,
-            Inclusion::Folder(f) => f.path = real,
+    /// A new entry as it goes on the list: its path spelled as the disk has it, long names and all,
+    /// and the drive it is on. Or why it doesn't.
+    pub fn found(mut self, places: &Places, look: &dyn Look) -> Result<Inclusion, Refused> {
+        places.look(self.path(), self.is(), look)?;
+        let real = look.real(self.path()).ok_or(Refused::Elsewhere)?;
+        self.drive = Some(look.drive(&real).ok_or(Refused::Unreadable)?);
+        match &mut self.goes {
+            Goes::File(p) => *p = real,
+            Goes::Folder(f) => f.path = real,
         }
-        self
+        Ok(self)
+    }
+
+    /// Whether both name the same place, on the same drive.
+    pub fn same_place(&self, other: &Inclusion) -> bool {
+        let file = |i: &Inclusion| matches!(i.goes, Goes::File(_));
+        self.drive == other.drive
+            && file(self) == file(other)
+            && lies(self.path(), other.path()) == Lies::Same
+    }
+
+    fn is(&self) -> Is {
+        match &self.goes {
+            Goes::File(_) => Is::File,
+            Goes::Folder(f) if f.subfolders => Is::Tree,
+            Goes::Folder(_) => Is::Folder,
+        }
     }
 
     /// What of it goes, in a few words.
     pub fn what(&self) -> String {
-        let Inclusion::Folder(f) = self else {
+        let Goes::Folder(f) = &self.goes else {
             return "This file".to_owned();
         };
         let files = match f.kinds.is_empty() {
@@ -99,13 +126,17 @@ impl Inclusion {
 
     /// Why this isn't cleaned, if it isn't ([`Places::look`]).
     pub fn judge(&self, places: &Places, look: &dyn Look) -> Result<(), Refused> {
-        places.look(self.path(), matches!(self, Inclusion::Folder(_)), look)
+        places.look(self.path(), self.is(), look)?;
+        match self.drive {
+            Some(n) if look.drive(self.path()) == Some(n) => Ok(()),
+            _ => Err(Refused::OtherDrive),
+        }
     }
 
     /// Entry `n` of the list as an item for Analyze.
     pub(crate) fn item(&self, n: usize, vars: &mut Vars) -> Item {
-        let rule = match self {
-            Inclusion::File(path) => {
+        let rule = match &self.goes {
+            Goes::File(path) => {
                 // A drive's root is refused before this.
                 let (folder, name) = split(path).unwrap_or((path, ""));
                 FileRule {
@@ -119,7 +150,7 @@ impl Inclusion {
                     dialect: Dialect::Winapp2,
                 }
             }
-            Inclusion::Folder(f) => FileRule {
+            Goes::Folder(f) => FileRule {
                 folder: vars.of(&f.path),
                 names: f.kinds.clone(),
                 recurse: f.subfolders,
@@ -157,6 +188,13 @@ impl Inclusion {
     }
 }
 
+impl From<Goes> for Inclusion {
+    /// Not on the list yet: [`Inclusion::found`] looks which drive it is on.
+    fn from(goes: Goes) -> Inclusion {
+        Inclusion { goes, drive: None }
+    }
+}
+
 impl Folder {
     /// Without what contradicts itself: the less that is deleted counts.
     fn plain(mut self) -> Folder {
@@ -172,9 +210,18 @@ impl Kept for Inclusion {
     fn read(value: &Value) -> Option<Inclusion> {
         let o = value.as_object()?;
         let path = paths::path(text(o, "path")?).ok()?;
-        match text(o, "type")? {
-            "file" if only(o, &["type", "path"]) => Some(Inclusion::File(path)),
-            "folder" if only(o, &["type", "path", "kinds", "subfolders", "itself"]) => {
+        let drive = match o.get("drive") {
+            Some(n) => Some(u32::try_from(n.as_u64()?).ok()?),
+            None => None,
+        };
+        let goes = match text(o, "type")? {
+            "file" if only(o, &["type", "path", "drive"]) => Goes::File(path),
+            "folder"
+                if only(
+                    o,
+                    &["type", "path", "kinds", "subfolders", "itself", "drive"],
+                ) =>
+            {
                 let yes = |key: &str| o.get(key)?.as_bool();
                 let folder = Folder {
                     path,
@@ -182,22 +229,27 @@ impl Kept for Inclusion {
                     subfolders: yes("subfolders")?,
                     itself: yes("itself")?,
                 };
-                Some(Inclusion::Folder(folder.plain()))
+                Goes::Folder(folder.plain())
             }
-            _ => None,
-        }
+            _ => return None,
+        };
+        Some(Inclusion { goes, drive })
     }
 
     fn write(&self) -> Value {
-        match self {
-            Inclusion::File(p) => json!({ "type": "file", "path": p }),
-            Inclusion::Folder(f) => json!({
+        let mut value = match &self.goes {
+            Goes::File(p) => json!({ "type": "file", "path": p }),
+            Goes::Folder(f) => json!({
                 "type": "folder",
                 "path": f.path,
                 "kinds": f.kinds,
                 "subfolders": f.subfolders,
                 "itself": f.itself,
             }),
+        };
+        if let Some(n) = self.drive {
+            value["drive"] = json!(n);
         }
+        value
     }
 }
