@@ -13,8 +13,8 @@
 use std::path::{Path, PathBuf};
 
 use mcl_changes::{
-    Change, Config, Engine, EngineError, PackageId, PackageKind, Recovery, Side, State, SysError,
-    System, UndoOptions,
+    Change, Config, Engine, EngineError, PackageId, PackageKind, Recovery, Side, State, Status,
+    SysError, System, UndoOptions,
 };
 
 use super::super::Win32System;
@@ -189,8 +189,8 @@ fn vm_a_kill_in_the_middle() {
     }
     child.kill().unwrap();
     child.wait().unwrap();
-    // Right after, and once Windows has had the time to end what it was asked.
-    for (n, wait) in [0, 30].into_iter().enumerate() {
+    // Right after, once Windows has had the time to end what it was asked, and when it is settled.
+    for (n, wait) in [0, 30, 11 * 60].into_iter().enumerate() {
         std::thread::sleep(Duration::from_secs(wait));
         let (engine, recovery) = open(&folder).unwrap_or_else(|e| panic!("{e}"));
         println!("START {n}\t{recovery:?}");
@@ -200,12 +200,15 @@ fn vm_a_kill_in_the_middle() {
             println!("STEP {n}\t{}\t{:?}\tlooked {}", s.seq, s.status, s.looked);
         }
         assert_eq!(steps.len(), 1, "only the app Windows was asked about");
+        let open = matches!(steps[0].status, Status::Unknown(_));
+        assert!(n < 2 || !open, "it stays unknown for good");
         for (i, change) in changes.iter().enumerate() {
             let Change::RemovePackage { package } = change else {
                 unreachable!("only apps");
             };
             let there = engine.system().package(package).map(|p| p.is_some());
-            println!("THERE {n}\t{}\t{there:?}", i + 1);
+            let at_work = engine.system().app_at_work(package);
+            println!("THERE {n}\t{}\t{there:?}\tat work {at_work:?}", i + 1);
             assert!(i == 0 || there == Ok(true), "nobody asked for it to go");
         }
     }
