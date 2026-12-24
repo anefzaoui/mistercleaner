@@ -1,12 +1,13 @@
 //! Whether text can be read on what it is drawn on (#39): every pair of colours the app draws
 //! text with, in each table and in each known contrast theme, then whole pages as they are drawn.
 
-use egui::{Color32, Context, Pos2, RawInput, Rect, pos2, vec2};
+use egui::epaint::ClippedShape;
+use egui::{Color32, Context, Pos2, RawInput, Rect, Shape, TextureId, pos2, vec2};
 
 use super::{DARK, LIGHT, Theme, contrast, with};
 use crate::nav::Section;
 use crate::pages::{PageState, show};
-use crate::text::{Seen, take_drawn};
+use crate::text::take_drawn;
 
 /// Every text colour on every background it is drawn on. A page that draws a new pair adds it.
 fn pairs(t: &Theme) -> Vec<(&'static str, Color32, Color32)> {
@@ -30,7 +31,7 @@ fn pairs(t: &Theme) -> Vec<(&'static str, Color32, Color32)> {
         ("hint in a text box", t.text_dim, t.box_fill),
         ("button", t.text, t.button_bg),
         ("button, hovered", t.text, t.button_hover_bg),
-        ("button, off", t.text_dim, t.button_off_bg),
+        ("button, off", t.button_off_text, t.button_off_bg),
         ("accent button", t.action_text, t.accent),
         ("accent button, hovered", t.action_text, t.accent_hover),
         ("action button", t.action_text, t.action),
@@ -102,8 +103,40 @@ fn text_reads_at_four_and_a_half_to_one() {
     }
 }
 
-/// One frame of page `page` of section `s`, drawn with no window: what it wrote.
-fn page(s: Section, page: usize) -> Vec<Seen> {
+/// What egui itself wrote in a frame (text.rs's words are images, and noted there): each text, its
+/// colour, and the last plain fill under its middle, or the page's own background.
+fn written_by_egui(shapes: Vec<ClippedShape>) -> Vec<(String, Color32, Color32)> {
+    let mut fills: Vec<(Rect, Color32)> = Vec::new();
+    let mut found = Vec::new();
+    let mut next: Vec<Shape> = shapes.into_iter().rev().map(|s| s.shape).collect();
+    while let Some(shape) = next.pop() {
+        match shape {
+            Shape::Vec(inner) => next.extend(inner.into_iter().rev()),
+            Shape::Rect(r) if r.fill.a() == 255 => fills.push((r.rect, r.fill)),
+            Shape::Mesh(m) if m.texture_id == TextureId::default() => {
+                if let Some(v) = m.vertices.first().filter(|v| v.color.a() == 255) {
+                    fills.push((m.calc_bounds(), v.color));
+                }
+            }
+            Shape::Text(t) => {
+                let at = t.visual_bounding_rect().center();
+                let under = fills.iter().rev().find(|(r, _)| r.contains(at));
+                let bg = under.map_or(super::get().content_bg, |(_, c)| *c);
+                for section in &t.galley.job.sections {
+                    let own = Some(section.format.color).filter(|c| *c != Color32::PLACEHOLDER);
+                    let fg = t.override_text_color.or(own).unwrap_or(t.fallback_color);
+                    found.push((t.galley.text().to_owned(), fg, bg));
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// One frame of page `page` of section `s`, drawn with no window: what it wrote, its colour and the
+/// one under it.
+fn page(s: Section, page: usize) -> Vec<(String, Color32, Color32)> {
     let (ctx, mut st) = (Context::default(), PageState::default());
     let input = || RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1008.0, 751.0))),
@@ -114,7 +147,33 @@ fn page(s: Section, page: usize) -> Vec<Seen> {
         show(ui, area, s, page, &mut st);
     });
     out.textures_delta.clear();
-    take_drawn()
+    let mut all = written_by_egui(std::mem::take(&mut out.shapes));
+    all.extend(take_drawn().into_iter().map(|d| (d.text, d.fg, d.bg)));
+    all
+}
+
+/// A plain button that is off looks unlike one that is on, in every theme: the button itself, drawn.
+#[test]
+fn a_button_that_is_off_looks_off() {
+    let known = super::contrast::KNOWN.map(|(name, c)| (name, super::contrast::table(c)));
+    for (name, t) in [("light", &LIGHT), ("dark", &DARK)]
+        .into_iter()
+        .chain(known)
+    {
+        let look = |enabled: bool| {
+            with(t, || {
+                let r = Rect::from_min_size(pos2(10.0, 10.0), vec2(100.0, 26.0));
+                let mut out = Context::default().run_ui(RawInput::default(), |ui| {
+                    crate::widgets::button(ui, r, "Search", false, enabled);
+                });
+                out.textures_delta.clear();
+                written_by_egui(std::mem::take(&mut out.shapes))
+            })
+        };
+        let (on, off) = (look(true), look(false));
+        assert_eq!((on.len(), off.len()), (1, 1), "{name}");
+        assert_ne!(on[0].1, off[0].1, "{name}: the words' colour");
+    }
 }
 
 /// The pages whose content needs nothing of this PC, as they are drawn in the dark theme and in a
@@ -126,16 +185,21 @@ fn whole_pages_read_in_the_dark() {
     let mut read = 0;
     for (name, t) in [("dark", &DARK), ("black", black)] {
         with(t, || {
-            for s in [Section::Registry, Section::Tools, Section::Options] {
+            for s in [
+                Section::Health,
+                Section::Registry,
+                Section::Tools,
+                Section::Options,
+            ] {
                 for i in 0..s.pages().len().max(1) {
                     let id = s.pages().get(i).map_or("", |p| p.id);
                     if s == Section::Tools && id == "startup" {
                         continue;
                     }
-                    for d in page(s, i) {
-                        let r = contrast(d.fg, d.bg);
+                    for (words, fg, bg) in page(s, i) {
+                        let r = contrast(fg, bg);
                         read += 1;
-                        assert!(r >= 4.5, "{name}: {s:?} {id}: {:?}: {r:.2}:1", d.text);
+                        assert!(r >= 4.5, "{name}: {s:?} {id}: {words:?}: {r:.2}:1");
                     }
                 }
             }
