@@ -7783,9 +7783,17 @@ pub(crate) mod tests {
     /// writes them, however the file was shared.
     pub(crate) fn lock_bytes(file: &std::fs::File, from: u32, len: u32) {
         use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::LockFile;
-        // SAFETY: an open file's handle, and numbers.
-        let locked = unsafe { LockFile(file.as_raw_handle(), from, 0, len, 0) };
+        use windows_sys::Win32::Storage::FileSystem::{
+            LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+        };
+        // Alone, and never waiting: a lock that is there already fails the test.
+        let how = LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY;
+        // SAFETY: OVERLAPPED is numbers and a handle, for which zero is a value: no event.
+        let mut at: windows_sys::Win32::System::IO::OVERLAPPED = unsafe { std::mem::zeroed() };
+        at.Anonymous.Anonymous.Offset = from;
+        // SAFETY: an open file's handle, without FILE_FLAG_OVERLAPPED: it is done, and `at` no
+        // longer used, when the call returns.
+        let locked = unsafe { LockFileEx(file.as_raw_handle(), how, 0, len, 0, &raw mut at) };
         assert_ne!(locked, 0, "{}", std::io::Error::last_os_error());
     }
 
