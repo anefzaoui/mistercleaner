@@ -240,6 +240,13 @@ pub struct Coming<'a> {
     pub lock: Option<&'a str>,
 }
 
+/// A file of a set that lies at its place already ([`System::put_back_set`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Staying<'a> {
+    pub path: &'a Path,
+    pub id: FileId,
+}
+
 /// Why a set didn't move.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetError {
@@ -584,18 +591,25 @@ pub trait System {
     /// Moves the held files of one set back to their places, all or none: the other way round of
     /// [`System::take_set`], in the order given.
     ///
-    /// 1. Each is opened alone where it is held and compared with its id, as [`System::move_path`]
-    ///    says, and all stay open until the call ends.
+    /// 1. The files in `own`, those of the set that never went, are opened alone first and compared with
+    ///    their ids: while a program has one open, nothing is put beside it ([`ErrorKind::InUse`]). Then
+    ///    each held one, as [`System::move_path`] says. All stay open until the call ends.
     /// 2. All places must be free: [`ErrorKind::AlreadyExists`], nothing moved. `names` are looked for,
-    ///    but for the places of the set and `own`, its files that never went.
+    ///    but for the places of the set and `own`.
     /// 3. Each gets its rights and moves, never onto another file. When one can't, those that moved are
     ///    taken again, by the same handles; one that can't be is in [`SetError::apart`].
     fn put_back_set(
         &mut self,
         set: &[Coming<'_>],
         names: &[Names],
-        own: &[PathBuf],
+        own: &[Staying<'_>],
     ) -> Result<(), SetError>;
+
+    /// Whether the program with these lock files is closed: each is opened alone, no link followed and
+    /// nothing made or written, and what comes back keeps them so until it is dropped. One that isn't
+    /// there counts as free. [`ErrorKind::InUse`] when one is open in a program, and any other error when
+    /// it can't be told: both mean that the program may be running.
+    fn closed(&self, locks: &[PathBuf]) -> SysResult<Box<dyn std::any::Any>>;
 
     /// What is in this folder, and with `below` in the folders in it too (no link followed), each with
     /// its path as `folder` is spelled. Nothing in it is opened. A folder that isn't there has nothing

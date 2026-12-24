@@ -117,9 +117,9 @@ mod system;
 mod tests;
 
 pub use engine::{
-    Action, Ask, BatchReport, CHUNK, Config, Engine, EngineError, HOLDING, Left, MOST_FILES,
-    Outcome, Preview, PreviewItem, PurgeReport, Recovery, Refusal, Side, UndoError, UndoOptions,
-    UndoReport,
+    Action, Ask, BatchReport, CHUNK, Config, Engine, EngineError, HOLDING, HalfSet, Left,
+    MOST_FILES, Outcome, Preview, PreviewItem, PurgeReport, Recovery, Refusal, Side, UndoError,
+    UndoOptions, UndoReport,
 };
 pub use journal::{
     BatchView, Damage, End, Found, JournalError, RestorePointRecord, Status, Step, StepView,
@@ -133,5 +133,5 @@ pub use names::{Entry, Named, Names, in_the_way};
 pub use progress::{CancelledPoint, NoRestorePoint, RestorePointResult, RunProgress, RunStage};
 pub use system::{
     Coming, EntryKind, ErrorKind, FileId, Going, HELD_SECURITY, KeyInfo, OnDisk, RestorePoint,
-    SetError, SysError, SysResult, System, Taken,
+    SetError, Staying, SysError, SysResult, System, Taken,
 };

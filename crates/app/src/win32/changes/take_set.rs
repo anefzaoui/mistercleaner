@@ -5,7 +5,9 @@
 
 use super::take::{exposed, open_checked, open_held};
 use super::*;
+use crate::cleaning::contents::hold_lock;
 use mcl_changes::in_the_way;
+use mcl_cleaners::sets::Lock;
 
 /// A file of the set, open alone.
 struct Open {
@@ -191,9 +193,22 @@ pub(super) fn put_back_set(
     sys: &Win32System,
     set: &[Coming<'_>],
     names: &[Names],
-    own: &[PathBuf],
+    own: &[Staying<'_>],
 ) -> Result<(), SetError> {
     let _exposed = exposed();
+    // Those at their places already, before anything is put beside them.
+    let mut _staying = Vec::with_capacity(own.len());
+    for s in own {
+        let one = || -> SysResult<_> {
+            let at = Parts::of(s.path)?;
+            let last = at.names.len().checked_sub(1);
+            let home = through(&at, last.ok_or_else(|| invalid("a drive's own folder"))?)?;
+            let held = open_held(&home, at.name().unwrap_or_default(), false)?;
+            verify(&held.0, &at, s.id, false)?;
+            Ok(held)
+        };
+        _staying.push(one().map_err(|e| SetError::at(0, e))?);
+    }
     let mut open = Vec::with_capacity(set.len());
     for (at, c) in set.iter().enumerate() {
         let one = || -> SysResult<Open> {
@@ -221,7 +236,7 @@ pub(super) fn put_back_set(
     }
     let own: Vec<&Path> = own
         .iter()
-        .map(PathBuf::as_path)
+        .map(|s| s.path)
         .chain(set.iter().map(|c| c.to))
         .collect();
     nothing_else(sys, names, &own)?;
@@ -262,6 +277,33 @@ pub(super) fn put_back_set(
         folders.undo();
     }
     done
+}
+
+/// [`System::closed`].
+pub(super) fn closed(locks: &[PathBuf]) -> SysResult<Box<dyn std::any::Any>> {
+    let mut held = Vec::with_capacity(locks.len());
+    for lock in locks {
+        let failed = |kind, why: &str| Err(SysError::new(kind, why.to_owned()));
+        match hold_lock(lock) {
+            Ok(file) => held.push(file),
+            Err(Lock::Free | Lock::NotThere) => {}
+            Err(Lock::Held) => return failed(ErrorKind::InUse, "its program is open"),
+            Err(Lock::Unknown) => {
+                // Its folder went with the program's files: nobody can have it open.
+                let gone = lock.parent().is_some_and(|dir| {
+                    std::fs::symlink_metadata(dir)
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                });
+                if !gone {
+                    return failed(
+                        ErrorKind::Other,
+                        "whether its program is open can't be told",
+                    );
+                }
+            }
+        }
+    }
+    Ok(Box::new(held))
 }
 
 /// [`System::entries`].

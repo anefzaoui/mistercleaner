@@ -24,6 +24,10 @@ use crate::system::{
 
 mod sets;
 
+pub use sets::HalfSet;
+#[cfg(test)]
+pub(crate) use sets::LOOKED;
+
 /// The holding area's folder in the engine's folder.
 pub const HOLDING: &str = "holding";
 
@@ -165,6 +169,9 @@ pub enum Refusal {
     NoRoom,
     /// Another file of its set stays (its change, and why): all of the set does.
     OfSet(u32, Left),
+    /// It is in two sets, or in one that shares a file with another ([`Preview::together`]): which files
+    /// belong together isn't known then.
+    TwoSets,
     /// Its path couldn't be checked (the system's answer).
     Unchecked(String),
     /// A Store app Windows or other apps rely on, or that may be one.
@@ -279,6 +286,7 @@ impl fmt::Display for Refusal {
             Refusal::Recent => f.write_str("it was made or changed too short a time ago"),
             Refusal::NoRoom => f.write_str("there is no room for all of its files: the next clean"),
             Refusal::OfSet(seq, _) => write!(f, "change {seq}, which belongs to it, stays"),
+            Refusal::TwoSets => f.write_str("two sets of files that belong together share a file"),
             Refusal::OtherVolume => {
                 f.write_str("it is on another drive than Mister Cleaner's holding area")
             }
@@ -808,6 +816,9 @@ pub enum UndoError {
     /// them, or beside them with a name that belongs to them (a database its program made since).
     /// Nothing was done, `force` or not.
     InTheWay(String),
+    /// Of the files of its set, some went back and some couldn't, for this reason, nor could the first be
+    /// taken again: the next start makes the set whole.
+    Apart(String),
     /// Its undo is in progress or its outcome unknown until the engine opens again.
     Pending,
     /// It was made for another account, which has to undo it itself.
@@ -844,6 +855,11 @@ impl fmt::Display for UndoError {
                 f,
                 "not put back: files that belong together go back only all at once, and this is in \
                  the way: {what}"
+            ),
+            UndoError::Apart(why) => write!(
+                f,
+                "a part of the files that belong together went back and the rest didn't ({why}): Mister \
+                 Cleaner puts it right at its next start"
             ),
             UndoError::Pending => f.write_str("its outcome is known only after a restart"),
             UndoError::OtherAccount => f.write_str("it belongs to another account"),
@@ -911,6 +927,9 @@ pub struct Recovery {
     /// What [`Engine::open_damaged`] had to leave out, now or at an earlier start: told at every
     /// start until the person has seen it ([`Engine::damage_seen`]).
     pub damage: Vec<Damage>,
+    /// The sets of files that lie there in two halves ([`HalfSet`]): told at every start until each is
+    /// whole again or taken out.
+    pub halves: Vec<HalfSet>,
 }
 
 /// Where the system stands for a change, compared with its step.
@@ -1072,6 +1091,10 @@ impl<S: System> Engine<S> {
             engine.remove_unused_copies();
         }
         recovery.damage = damage;
+        recovery.halves = engine.half_sets();
+        if !recovery.halves.is_empty() {
+            tracing::warn!(sets = recovery.halves.len(), "sets in two halves");
+        }
         Ok((engine, recovery))
     }
 
@@ -2203,6 +2226,7 @@ impl<S: System> Engine<S> {
             set,
             members: None,
             belongs: Vec::new(),
+            locks: Vec::new(),
         };
         match &item.change {
             Change::SetValue { key, .. } => {
@@ -3208,13 +3232,15 @@ impl<S: System> Engine<S> {
                         // All of it goes back with the first, and the others are told.
                         let end = match (ended.get(&(batch, set)), ways.remove(&(batch, set))) {
                             (None, Some(Ok(way))) => {
-                                let end = match self.bring_back(batch, &way, &guards[&batch]) {
+                                let end = match self.undo_set((batch, set), &way, &guards[&batch]) {
                                     Ok(()) => Ok(()),
                                     Err(sets::NotBack::Held(e, locks)) => {
                                         after.extend(locks);
                                         Err((e, false))
                                     }
-                                    Err(sets::NotBack::Apart(e)) => Err((e, true)),
+                                    Err(sets::NotBack::Apart(e)) => {
+                                        Err((UndoError::Apart(e.to_string()), true))
+                                    }
                                 };
                                 ended.insert((batch, set), end.clone());
                                 end
@@ -3719,7 +3745,8 @@ impl<S: System> Engine<S> {
     /// saved copies of its keys, and the old data of its registry values, which only the journal has:
     /// it is rewritten without them ([`PurgeReport::still_told`]). The kept copies of a damaged journal
     /// aren't touched. A purged change can't be undone. One that a crash cut, of unknown outcome, or of
-    /// a batch that hasn't ended is kept: an undo may still need it. A set goes whole or not at all.
+    /// a batch that hasn't ended is kept: an undo may still need it. A set goes whole or not at all, and
+    /// one in two halves is kept until it is whole again or taken out ([`Engine::take_out`]).
     /// Of a batch the journal doesn't know, nothing is purged.
     pub fn purge_batch(&mut self, batch: u64) -> Result<PurgeReport, EngineError> {
         self.purge_batch_counted(batch, &RunProgress::default())
@@ -3758,6 +3785,8 @@ impl<S: System> Engine<S> {
         let mut kept_sets: HashSet<(u64, u32)> = HashSet::new();
         for batch in &batch_ids {
             let b = &self.batches[batch];
+            // Of each set of the batch, whether it is in two halves.
+            let mut halves: HashMap<u32, bool> = HashMap::new();
             for s in b.steps.values() {
                 let held = s.step.holding.is_some();
                 let over = matches!(
@@ -3775,8 +3804,18 @@ impl<S: System> Engine<S> {
                     kept_sets.extend(s.step.set.map(|set| (b.id, set)));
                     continue;
                 }
+                // Asked of the disk, whatever the lines say: what is held of it may be all there is.
+                if let Some(set) = self.in_set(b.id, s.seq)
+                    && *halves.entry(set).or_insert_with(|| self.is_half(b.id, set))
+                {
+                    unsettled.push(b.id);
+                    if !over {
+                        report.kept.push((b.id, s.seq));
+                    }
+                    continue;
+                }
                 // Of unknown outcome, and nothing of it is held: no undo can need it, and it would
-                // keep its batch, and the rest of its set, for ever.
+                // keep its batch for ever.
                 let nothing_held = matches!(s.status, Status::Unknown(_))
                     && s.step.change.path().is_some()
                     && matches!(self.held_there((b.id, s.seq), &s.step), Ok(false));

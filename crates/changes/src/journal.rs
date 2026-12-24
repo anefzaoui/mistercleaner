@@ -129,6 +129,9 @@ pub struct Step {
     /// On the first of the set: what else belongs to it ([`crate::Preview::belongs`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub belongs: Vec<crate::names::Names>,
+    /// On the first of the set too: the lock files of its program ([`crate::Preview::locked_by`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locks: Vec<std::path::PathBuf>,
 }
 
 /// What became of a batch's restore point.

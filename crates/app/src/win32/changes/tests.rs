@@ -1849,7 +1849,7 @@ impl System for Probe {
         &mut self,
         set: &[Coming<'_>],
         names: &[Names],
-        own: &[PathBuf],
+        own: &[mcl_changes::Staying<'_>],
     ) -> Result<(), SetError> {
         self.before("put_back_set", set[0].to);
         let mut set = set.to_vec();
@@ -1861,6 +1861,9 @@ impl System for Probe {
             }
         }
         self.sys.put_back_set(&set, names, own)
+    }
+    fn closed(&self, locks: &[PathBuf]) -> SysResult<Box<dyn std::any::Any>> {
+        self.sys.closed(locks)
     }
     fn entries(&self, folder: &Path, below: bool) -> SysResult<Vec<mcl_changes::Entry>> {
         self.sys.entries(folder, below)

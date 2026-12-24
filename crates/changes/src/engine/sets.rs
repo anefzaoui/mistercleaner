@@ -6,12 +6,9 @@
 //! Where a set stands is always asked of the disk, by the id of each file, never told from the journal's
 //! last word: a file is held, or at its place as it was, or neither.
 
-use std::any::Any;
-use std::sync::Arc;
-
 use super::*;
 use crate::names::{Names, in_the_way};
-use crate::system::{Coming, Going, SetError};
+use crate::system::{Coming, Going, SetError, Staying};
 
 /// A set of a preview.
 #[derive(Clone, Debug)]
@@ -19,19 +16,26 @@ pub(super) struct SetOf {
     pub(super) first: u32,
     pub(super) last: u32,
     names: Vec<Names>,
-    hold: Option<Hold>,
+    /// The lock files of its program ([`Preview::locked_by`]).
+    locks: Vec<PathBuf>,
 }
 
-/// What a set's caller looks at and holds while its files move ([`Preview::held_by`]).
-#[derive(Clone)]
-struct Hold(Arc<Look>);
-
-type Look = dyn Fn() -> Result<Box<dyn Any>, Left> + Send + Sync;
-
-impl fmt::Debug for Hold {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Hold")
-    }
+/// A set of which a part is held and the rest isn't, which neither a start nor an undo makes whole: its
+/// program made a new database, or deleted a file of the old one, before Mister Cleaner started again.
+/// Nothing of it is deleted by a purge. It can be undone once nothing is in the way, or its held
+/// files taken out ([`Engine::take_out`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HalfSet {
+    pub batch: u64,
+    /// The first change of the set: what [`Engine::take_out`] asks for.
+    pub set: u32,
+    /// The files that are held, by the places they came from.
+    pub held: Vec<PathBuf>,
+    /// Those that aren't: at their places still, or gone.
+    pub not_held: Vec<PathBuf>,
+    /// Not settled yet, since its program is open or a file couldn't be looked at: the next start tries
+    /// again.
+    pub waiting: bool,
 }
 
 /// A change of a chunk about to be made: its number, its step, and what the preview saw.
@@ -43,9 +47,27 @@ impl Preview {
     /// held. Only for files to clean ([`Change::Clean`]). When the preview refuses one, or one is
     /// gone, all stay; when one of them didn't fit, all wait for the next clean.
     ///
-    /// What else belongs to it is told by [`Preview::belongs`], and what keeps its program away while
-    /// it goes by [`Preview::held_by`].
+    /// What else belongs to it is told by [`Preview::belongs`], and what shows that its program is open by
+    /// [`Preview::locked_by`]. A file is in one set: one that shares a file with an earlier one is
+    /// none, and all of both stays ([`Refusal::TwoSets`]).
     pub fn together(mut self, first: u32, last: u32) -> Preview {
+        // Those there are share no file, so the last ones say all.
+        let shared = self.sets.range(..=last).rev();
+        let shared: Vec<(u32, u32)> = shared
+            .map(|(_, s)| (s.first, s.last))
+            .take_while(|(_, end)| *end >= first)
+            .collect();
+        if !shared.is_empty() {
+            for (first, last) in shared.into_iter().chain([(first, last)]) {
+                let of_set = self.items_of(first, last);
+                for item in &mut self.items[of_set] {
+                    if item.action == Action::Apply {
+                        item.action = Action::Refused(Refusal::TwoSets);
+                    }
+                }
+            }
+            return self;
+        }
         let of_set = self.items_of(first, last);
         if self.rest > 0 && of_set.len() < (last - first + 1) as usize {
             for item in &mut self.items[of_set.clone()] {
@@ -67,7 +89,7 @@ impl Preview {
             first,
             last,
             names: Vec::new(),
-            hold: None,
+            locks: Vec::new(),
         };
         self.sets.insert(first, set);
         self
@@ -89,6 +111,8 @@ impl Preview {
 
     fn keep_whole(&mut self, first: u32, last: u32) {
         let of_set = self.items_of(first, last);
+        #[cfg(test)]
+        LOOKED.set(LOOKED.get() + of_set.len());
         let items = &mut self.items[of_set];
         let stays = items.iter().find_map(|i| {
             let left = i.left().or(match &i.action {
@@ -117,17 +141,14 @@ impl Preview {
         self
     }
 
-    /// The same preview, `hold` asked right before the files of the set that starts with change `first`
-    /// are opened: whether its program is closed. What it gives is kept until the last of them has moved (a
-    /// browser's lock file, held open). It must not keep a file of the set open. An error: all of
-    /// the set stays, with this reason.
-    pub fn held_by(
-        mut self,
-        first: u32,
-        hold: impl Fn() -> Result<Box<dyn Any>, Left> + Send + Sync + 'static,
-    ) -> Preview {
+    /// The same preview, with the lock files of the program whose set starts with change `first`: it has
+    /// one of them open as long as it runs. They are opened alone before anything of the set is, and kept
+    /// until the last of it has moved; while one can't be, the set stays. Kept in the journal: an undo and
+    /// the start after a crash ask them too ([`System::closed`]). None of them may be a file of the
+    /// set.
+    pub fn locked_by(mut self, first: u32, locks: Vec<PathBuf>) -> Preview {
         if let Some(set) = self.sets.get_mut(&first) {
-            set.hold = Some(Hold(Arc::new(hold)));
+            set.locks = locks;
         }
         self
     }
@@ -142,8 +163,13 @@ impl Preview {
         self.set_at(seq).map(|s| s.first)
     }
 
-    /// Why a file known as a database stays: nothing would notice what came beside it since.
+    /// Why a file stays about which not enough was told: of a database without names nothing would notice
+    /// what came beside it since, and a lock file the journal can't name couldn't be asked again.
     pub(super) fn not_told(&self, seq: u32) -> Option<String> {
+        let written = |p: &PathBuf| path_text(p).is_some() && protect::absolute(p);
+        if !self.set_at(seq).is_none_or(|s| s.locks.iter().all(written)) {
+            return Some("its program's lock file has no full path: left as it is".to_owned());
+        }
         let names = self.set_at(seq).map_or(&[][..], |s| &s.names);
         let told = !names.is_empty()
             && names
@@ -164,6 +190,7 @@ impl Preview {
             .collect();
         if members.first() == Some(&seq) {
             step.belongs.clone_from(&set.names);
+            step.locks.clone_from(&set.locks);
         }
         step.members = Some(members.len() as u32);
     }
@@ -172,9 +199,8 @@ impl Preview {
     pub(super) fn sets_in(&self, steps: &[Made3]) -> BTreeMap<u32, Vec<Made3>> {
         let mut sets: BTreeMap<u32, Vec<Made3>> = BTreeMap::new();
         for one in steps {
-            let hold = self.set_at(one.0).is_some_and(|s| s.hold.is_some());
             if let Some(set) = one.1.set
-                && (hold || !by_itself(&one.1))
+                && !by_itself(&one.1)
             {
                 sets.entry(set).or_default().push(one.clone());
             }
@@ -186,7 +212,14 @@ impl Preview {
 /// Whether a step needs nothing of what is done for a set: a set of one file, beside which nothing
 /// matters.
 fn by_itself(step: &Step) -> bool {
-    step.set.is_none() || (step.members == Some(1) && step.belongs.is_empty())
+    let alone = step.members == Some(1) && step.belongs.is_empty() && step.locks.is_empty();
+    step.set.is_none() || alone
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many items were gone through for their sets.
+    pub(crate) static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Where a file of a set is.
@@ -329,16 +362,12 @@ impl<S: System> Engine<S> {
         let first = set[0].0;
         let of = preview.set_at(first);
         // Before anything of the set is opened, and until all of it has moved.
-        let _held = match of.and_then(|s| s.hold.as_ref()).map(|h| (h.0)()) {
-            Some(Ok(held)) => Some(held),
-            Some(Err(why)) => {
-                let reason = "its program may be using it: left as it is".to_owned();
-                return (
-                    self.leave_set(batch, set, (first, why, reason), report),
-                    None,
-                );
+        let _closed = match self.sys.closed(of.map_or(&[][..], |s| &s.locks)) {
+            Ok(closed) => closed,
+            Err(e) => {
+                let cause = (first, Left::InUse, format!("{e}: left as it is"));
+                return (self.leave_set(batch, set, cause, report), None);
             }
-            None => None,
         };
         let names = of.map_or(&[][..], |s| &s.names);
         let into = match self.way_out(batch, set, guard) {
@@ -610,13 +639,28 @@ impl<S: System> Engine<S> {
         }
     }
 
-    /// Puts a set back; its files that never went stay as they are.
-    pub(super) fn bring_back(
+    /// What shows whether the program of a set is open.
+    fn locks_of(&self, batch: u64, set: u32) -> Vec<PathBuf> {
+        let locks = self.steps_of(batch, set).flat_map(|s| &s.step.locks);
+        locks.cloned().collect()
+    }
+
+    /// The undo of a set: its program has to be closed, and stays so until the last file is back.
+    pub(super) fn undo_set(
         &mut self,
-        batch: u64,
+        (batch, set): (u64, u32),
         way: &WayBack,
         guard: &Guard,
     ) -> Result<(), NotBack> {
+        let _closed = match self.sys.closed(&self.locks_of(batch, set)) {
+            Ok(closed) => closed,
+            Err(e) => return Err(NotBack::Held(UndoError::System(e), Vec::new())),
+        };
+        self.bring_back(batch, way, guard)
+    }
+
+    /// Puts a set back; its files that never went stay as they are.
+    fn bring_back(&mut self, batch: u64, way: &WayBack, guard: &Guard) -> Result<(), NotBack> {
         // Right before it, as for a single file: a folder swapped for a link since.
         let mut parts = Vec::new();
         for m in way.members.iter().rev().filter(|m| m.at == Where::Held) {
@@ -643,12 +687,19 @@ impl<S: System> Engine<S> {
                 lock: locked.then_some(HELD_SECURITY),
             })
             .collect();
-        let own: Vec<PathBuf> = way
+        let own: SysResult<Vec<Staying<'_>>> = way
             .members
             .iter()
             .filter(|m| m.at == Where::Here)
-            .map(|m| m.place().to_owned())
+            .map(|m| {
+                let id = expect_id(m.step.id)?;
+                Ok(Staying {
+                    path: m.place(),
+                    id,
+                })
+            })
             .collect();
+        let own = own.map_err(|e| NotBack::Held(UndoError::System(e), Vec::new()))?;
         if coming.is_empty() {
             return Ok(());
         }
@@ -693,7 +744,218 @@ impl<S: System> Engine<S> {
 
     // ---- After a crash ----
 
-    /// Makes whole each set that a crash cut, one way or the other, and writes down which. Back is tried
+    /// The sets of the journal that need more than what is done for a single file, and are the account's.
+    fn sets_told(&self) -> Vec<(u64, u32)> {
+        let mut all: Vec<(u64, u32)> = Vec::new();
+        for b in self.batches.values() {
+            for s in b.steps.values() {
+                let own = || b.account.is_none() || !self.foreign(b, &s.step, false);
+                if let Some(set) = self.in_set(b.id, s.seq)
+                    && all.last() != Some(&(b.id, set))
+                    && own()
+                {
+                    all.push((b.id, set));
+                }
+            }
+        }
+        all
+    }
+
+    /// Whether the disk says something else of a set than its last lines: they reached it and the moves they
+    /// tell of didn't, as a power cut can leave it. One look at each file, two at one that isn't held.
+    fn contradicted(&self, batch: u64, set: u32) -> bool {
+        let going = |s: &StepView| matches!(s.status, Status::Purging | Status::Purged);
+        !self.steps_of(batch, set).any(going)
+            && self.steps_of(batch, set).any(|s| {
+                let held = || self.moved((batch, s.seq), &s.step).is_some();
+                match s.status {
+                    Status::Undone | Status::Failed { partial: false } => held(),
+                    Status::Done => !held() && self.lies_here(&s.step).unwrap_or(false),
+                    _ => false,
+                }
+            })
+    }
+
+    /// Whether the very file lies at its place, with the size and the write time it had.
+    fn lies_here(&self, step: &Step) -> SysResult<bool> {
+        let Some((path, _)) = step.change.path() else {
+            return Ok(false);
+        };
+        let now = self.sys.path_info(path)?;
+        Ok(now.is_some()
+            && State::Path(now) == step.old
+            && step
+                .id
+                .zip(self.sys.file_id(path)?)
+                .is_some_and(|(want, found)| want.same(&found)))
+    }
+
+    /// Whether a part of a set is held and the rest isn't. None is while it is being deleted.
+    pub(super) fn is_half(&self, batch: u64, set: u32) -> bool {
+        let going = |s: &StepView| matches!(s.status, Status::Purging | Status::Purged);
+        if !self.all_told(batch, set) || self.steps_of(batch, set).any(going) {
+            return false;
+        }
+        let held = |s: &StepView| self.moved((batch, s.seq), &s.step).is_some();
+        let count = self.steps_of(batch, set).filter(|s| held(s)).count();
+        0 < count && count < self.steps_of(batch, set).count()
+    }
+
+    /// The sets of which a part is held and the rest isn't, as they are now.
+    pub fn half_sets(&self) -> Vec<HalfSet> {
+        let halves = self.sets_told().into_iter();
+        halves
+            .filter(|(batch, set)| self.is_half(*batch, *set))
+            .map(|(batch, set)| {
+                let (mut held, mut not_held) = (Vec::new(), Vec::new());
+                for s in self.steps_of(batch, set) {
+                    let place = s.step.change.path().map(|(path, _)| path.to_owned());
+                    match self.moved((batch, s.seq), &s.step) {
+                        Some(_) => held.extend(place),
+                        None => not_held.extend(place),
+                    }
+                }
+                let open = |s: &StepView| matches!(s.status, Status::Pending | Status::Undoing);
+                HalfSet {
+                    batch,
+                    set,
+                    held,
+                    not_held,
+                    waiting: self.steps_of(batch, set).any(open),
+                }
+            })
+            .collect()
+    }
+
+    /// Takes what is held of a set out of the holding area, for a set that can't come back where it was:
+    /// copies of it are made in `folder`, which has to be empty or not there yet, so that no old file
+    /// ever lies over or beside a new one. Only when all copies are on the disk are the held files deleted
+    /// for good, and with them the set's undo. The files keep their names, and the folders they were in
+    /// below the one they shared. An error: no copy is left, and all is held as before. (Cut by a crash
+    /// while it copies, some copies are left, and all is held.)
+    pub fn take_out(
+        &mut self,
+        batch: u64,
+        set: u32,
+        folder: &Path,
+    ) -> Result<Vec<PathBuf>, UndoError> {
+        let first = self.step(batch, set).ok_or(UndoError::NoSuchChange)?;
+        if self.in_set(batch, set) != Some(set) {
+            return Err(UndoError::NoSuchChange);
+        }
+        if self.foreign(&self.batches[&batch], &first.step, false) {
+            return Err(UndoError::OtherAccount);
+        }
+        let is = |f: fn(&Status) -> bool| self.steps_of(batch, set).any(|s| f(&s.status));
+        if is(|s| matches!(s, Status::Purging | Status::Purged)) {
+            return Err(UndoError::Purged);
+        }
+        if is(|s| matches!(s, Status::Pending | Status::Undoing)) {
+            return Err(UndoError::Pending);
+        }
+        self.free_folder(folder)?;
+        let members = self.members(batch, set).map_err(UndoError::System)?;
+        let shared = shared_folder(&members);
+        let mut copies = Vec::new();
+        for m in members.iter().filter(|m| m.at == Where::Held) {
+            let name = m.place().strip_prefix(&shared).unwrap_or(m.place());
+            let from = self.held_or_err((batch, m.seq), &m.step);
+            let id = expect_id(m.step.id);
+            let to = folder.join(name);
+            let copied = from.and_then(|from| self.sys.copy_file(&from, &to, id?));
+            if let Err(e) = copied {
+                for copy in &copies {
+                    if let Err(e) = delete_copy(&mut self.sys, copy) {
+                        tracing::warn!(batch, set, error = %e.log_form(), "a copy taken out is left");
+                    }
+                }
+                return Err(UndoError::System(e));
+            }
+            copies.push(to);
+        }
+        if copies.is_empty() {
+            let why = "nothing of it is held";
+            return Err(UndoError::HoldingMissing(why.to_owned()));
+        }
+        let time = self.now();
+        let over = |s: &Status| matches!(s, Status::Undone | Status::Failed { partial: false });
+        let going: Vec<u32> = self
+            .steps_of(batch, set)
+            .filter(|s| !over(&s.status))
+            .map(|s| s.seq)
+            .collect();
+        let intents = going
+            .iter()
+            .map(|seq| Record::PurgeIntent {
+                batch,
+                seq: *seq,
+                time,
+            })
+            .collect();
+        if let Err(e) = self.append_intents(intents, true) {
+            for copy in &copies {
+                let _ = delete_copy(&mut self.sys, copy);
+            }
+            return Err(UndoError::Journal(e.to_string()));
+        }
+        // The person has all of it: what can't be deleted now, or be written, the next start goes on with.
+        let mut after = Vec::new();
+        for m in members.iter().filter(|m| going.contains(&m.seq)) {
+            match self.delete_holding((batch, m.seq), &m.step) {
+                Ok(_) => after.push(Record::Purged {
+                    batch,
+                    seq: m.seq,
+                    time,
+                }),
+                Err(e) => {
+                    tracing::warn!(batch, seq = m.seq, error = %e.log_form(), "taken out, still held");
+                }
+            }
+        }
+        if let Err(e) = self.append_all(after) {
+            tracing::warn!(batch, set, error = %e, "taken out, not written down");
+        }
+        tracing::info!(batch, set, files = copies.len(), "set taken out");
+        Ok(copies)
+    }
+
+    /// Whether a set can be taken out into this folder.
+    fn free_folder(&self, folder: &Path) -> Result<(), UndoError> {
+        let refused = |r| Err(UndoError::Refused(r));
+        if path_text(folder).is_none() {
+            return refused(Refusal::NotUnicode);
+        }
+        if !protect::absolute(folder) {
+            return refused(Refusal::NotAbsolute);
+        }
+        if protect::has_dot_part(folder) {
+            return refused(Refusal::DotPart);
+        }
+        if protect::names_stream(folder) {
+            return refused(Refusal::Stream);
+        }
+        let real = self.sys.canonical_path(folder).ok();
+        let forms = real.iter().map(PathBuf::as_path).chain([folder]);
+        if forms
+            .into_iter()
+            .any(|p| self.protected.path(&protect::normal(p)))
+        {
+            return refused(Refusal::OwnFiles);
+        }
+        match self.sys.link_on_path(folder) {
+            Ok(None) => {}
+            Ok(Some(_)) => return refused(Refusal::Link),
+            Err(e) => return Err(UndoError::System(e)),
+        }
+        let there = self.sys.entries(folder, false);
+        match there.map_err(UndoError::System)?.first() {
+            Some(found) => Err(UndoError::InTheWay(found.path.display().to_string())),
+            None => Ok(()),
+        }
+    }
+
+    /// Makes whole each set that a crash cut, one way or the other, and writes down which; also one whose
+    /// last lines say what the disk doesn't. Nothing of it moves while its program is open. Back is tried
     /// first: every place must be free. If one isn't, the files still at their places go too, when they
     /// are as they were: an old log must not lie beside a new database. Where neither can be done,
     /// each file is written down as what it is, held or never gone; the person's undo looks at all of
@@ -703,22 +965,18 @@ impl<S: System> Engine<S> {
         &mut self,
         recovery: &mut Recovery,
     ) -> Result<HashSet<(u64, u32)>, EngineError> {
-        let cut: HashSet<(u64, u32)> = self
-            .batches
-            .values()
-            .flat_map(|b| b.steps.values().map(move |s| (b, s)))
-            .filter(|(b, s)| {
-                matches!(s.status, Status::Pending | Status::Undoing)
-                    && (b.account.is_none() || !self.foreign(b, &s.step, false))
-            })
-            .filter_map(|(b, s)| Some((b.id, self.in_set(b.id, s.seq)?)))
+        let open = |s: &StepView| matches!(s.status, Status::Pending | Status::Undoing);
+        let cut: Vec<(u64, u32)> = self
+            .sets_told()
+            .into_iter()
             // Of a set with lines lost, each file is settled by itself, and none of them moves.
             .filter(|(batch, set)| self.all_told(*batch, *set))
+            .filter(|(batch, set)| {
+                self.steps_of(*batch, *set).any(open) || self.contradicted(*batch, *set)
+            })
             .collect();
         let mut open = HashSet::new();
-        let mut sorted: Vec<_> = cut.into_iter().collect();
-        sorted.sort_unstable();
-        for at in sorted {
+        for at in cut {
             if !self.settle_set(at, recovery)? {
                 tracing::warn!(batch = at.0, set = at.1, "set can't be settled now");
                 open.insert(at);
@@ -774,7 +1032,9 @@ impl<S: System> Engine<S> {
             let known = match &found {
                 Found::Applied | Found::NotUndone => status == Status::Done,
                 Found::Undone => status == Status::Undone,
-                Found::NotApplied => status == Status::Failed { partial: false },
+                Found::NotApplied => {
+                    matches!(status, Status::Undone | Status::Failed { partial: false })
+                }
                 _ => false,
             };
             if known {
@@ -802,6 +1062,9 @@ impl<S: System> Engine<S> {
     /// do it.
     fn make_whole(&mut self, batch: u64, set: u32, guard: &Guard) -> Result<(), Option<String>> {
         let later = |e: &SysError| matches!(e.kind, ErrorKind::InUse | ErrorKind::Other);
+        let Ok(_closed) = self.sys.closed(&self.locks_of(batch, set)) else {
+            return Err(None);
+        };
         let why = match self.free_way(batch, set, guard) {
             Ok(way) => match self.bring_back(batch, &way, guard) {
                 Ok(()) => return Ok(()),
@@ -840,4 +1103,15 @@ impl<S: System> Engine<S> {
             Err(_) => Err(why),
         }
     }
+}
+
+/// The folder all files of a set were in, themselves or in folders below it.
+fn shared_folder(members: &[Member]) -> PathBuf {
+    let mut places = members.iter().map(Member::place);
+    let first = places.next().and_then(Path::parent);
+    let mut shared = first.unwrap_or(Path::new("")).to_owned();
+    for place in places {
+        while !place.starts_with(&shared) && shared.pop() {}
+    }
+    shared
 }

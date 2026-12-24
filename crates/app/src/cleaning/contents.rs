@@ -51,18 +51,24 @@ impl<F: Fn() -> bool + Send + Sync> Contents for RealFiles<F> {
         if (self.stop)() {
             return Lock::Unknown;
         }
-        let mut options = OpenOptions::new();
-        options.read(true).share_mode(0).custom_flags(OPEN_AS_IT_IS);
-        match options.open(path) {
-            Ok(file) if is_link(&file) => Lock::Unknown,
-            Ok(_) => Lock::Free,
-            Err(e) => match e.raw_os_error() {
-                // Not "path not found": the folder of a lock file was there a moment ago.
-                Some(ERROR_FILE_NOT_FOUND) => Lock::NotThere,
-                Some(ERROR_SHARING_VIOLATION) => Lock::Held,
-                _ => Lock::Unknown,
-            },
-        }
+        hold_lock(path).map_or_else(|why| why, |_| Lock::Free)
+    }
+}
+
+/// A browser's lock file opened alone, which keeps the browser from starting until it is dropped; else
+/// what it is instead of free.
+pub fn hold_lock(path: &Path) -> Result<File, Lock> {
+    let mut options = OpenOptions::new();
+    options.read(true).share_mode(0).custom_flags(OPEN_AS_IT_IS);
+    match options.open(path) {
+        Ok(file) if is_link(&file) => Err(Lock::Unknown),
+        Ok(file) => Ok(file),
+        Err(e) => Err(match e.raw_os_error() {
+            // Not "path not found": the folder of a lock file was there a moment ago.
+            Some(ERROR_FILE_NOT_FOUND) => Lock::NotThere,
+            Some(ERROR_SHARING_VIOLATION) => Lock::Held,
+            _ => Lock::Unknown,
+        }),
     }
 }
 

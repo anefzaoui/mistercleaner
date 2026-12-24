@@ -18,8 +18,8 @@ use crate::names::{Entry, Names, in_the_way};
 use crate::progress::{CancelledPoint, NoRestorePoint, RestorePointResult, RunProgress, RunStage};
 use crate::protect::{absolute, normal, within};
 use crate::system::{
-    Coming, EntryKind, ErrorKind, FileId, Going, KeyInfo, OnDisk, RestorePoint, SetError, SysError,
-    SysResult, System, Taken,
+    Coming, EntryKind, ErrorKind, FileId, Going, KeyInfo, OnDisk, RestorePoint, SetError, Staying,
+    SysError, SysResult, System, Taken,
 };
 
 /// The SID of the fake's current account: `HKCU` is `HKU\` this.
@@ -38,6 +38,8 @@ pub enum Op {
     /// The files of a set are about to be opened ([`System::take_set`], [`System::put_back_set`]): not
     /// a change, and not in the log. From here to the end of the call no program can open one of them.
     OpenSet,
+    /// [`System::closed`]; as `OpenSet`, not in the log.
+    Closed,
     DeleteTree,
     DeleteFolder,
     SetService,
@@ -163,6 +165,8 @@ struct FakeState {
     raised: bool,
     /// 32-bit Windows: the registry has one view ([`FakeSystem::one_registry_view`]).
     one_view: bool,
+    /// How many programs are kept closed now.
+    closed: usize,
     failures: Vec<Failure>,
     /// Panic after this many more mutating calls have taken effect.
     crash_after: Option<usize>,
@@ -198,6 +202,15 @@ impl<T> Shared<T> {
 pub struct FakeSystem {
     state: Shared<FakeState>,
     hooks: Arc<Mutex<Vec<Hook>>>,
+}
+
+/// What [`System::closed`] gives.
+struct Closed(FakeSystem);
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        self.0.state.borrow_mut().closed -= 1;
+    }
 }
 
 /// Another program's step, run at a set point of the engine's work.
@@ -625,6 +638,14 @@ impl FakeSystem {
         }
     }
 
+    /// It closes it again.
+    pub fn close_elsewhere(&self, path: &Path) {
+        let key = self.key(path);
+        if let Some(e) = self.state.borrow_mut().files.get_mut(&key) {
+            e.marks.open = false;
+        }
+    }
+
     fn mark(&self, path: &Path, f: impl Fn(&mut Marks)) {
         let key = self.key(path);
         let mut st = self.state.borrow_mut();
@@ -806,6 +827,11 @@ impl FakeSystem {
     /// What is at and under `folder` has no stable file id ([`System::file_id`] says none).
     pub fn without_ids(&self, folder: &Path) {
         self.state.borrow_mut().no_ids.push(normal(folder));
+    }
+
+    /// Whether some program is kept closed now, by its lock files.
+    pub fn keeps_closed(&self) -> bool {
+        self.state.borrow().closed > 0
     }
 
     /// Moves the clock.
@@ -1775,14 +1801,37 @@ impl System for FakeSystem {
         Ok(())
     }
 
+    fn closed(&self, locks: &[PathBuf]) -> SysResult<Box<dyn std::any::Any>> {
+        self.hook(Op::Closed, When::Before);
+        for lock in locks {
+            if self.is_open(lock) {
+                let why = "its program is open";
+                return Err(SysError::new(ErrorKind::InUse, why).with_code(32));
+            }
+        }
+        if locks.is_empty() {
+            return Ok(Box::new(()));
+        }
+        self.state.borrow_mut().closed += 1;
+        Ok(Box::new(Closed(self.clone())))
+    }
+
     fn put_back_set(
         &mut self,
         set: &[Coming<'_>],
         names: &[Names],
-        own: &[PathBuf],
+        own: &[Staying<'_>],
     ) -> Result<(), SetError> {
         self.check(Op::OpenSet)
             .map_err(|f| SetError::at(0, f.error))?;
+        for s in own {
+            let failed = |e| SetError::at(0, e);
+            verify(self, s.path, s.id, false).map_err(failed)?;
+            if self.is_open(s.path) {
+                let why = "open in another program";
+                return Err(failed(SysError::new(ErrorKind::InUse, why).with_code(32)));
+            }
+        }
         for (at, c) in set.iter().enumerate() {
             let failed = |e| SetError::at(at, e);
             verify(self, c.from, c.id, false).map_err(failed)?;
@@ -1802,7 +1851,7 @@ impl System for FakeSystem {
         }
         let own: Vec<&Path> = own
             .iter()
-            .map(PathBuf::as_path)
+            .map(|s| s.path)
             .chain(set.iter().map(|c| c.to))
             .collect();
         self.nothing_else(names, &own)?;

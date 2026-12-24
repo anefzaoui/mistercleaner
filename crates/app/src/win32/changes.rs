@@ -37,7 +37,7 @@ use super::own::Program;
 use mcl_changes::{
     CancelledPoint, NoRestorePoint, OnDisk, RestorePointResult, RunProgress, RunStage, Taken,
 };
-use mcl_changes::{Coming, Entry, Going, Names, SetError};
+use mcl_changes::{Coming, Entry, Going, Names, SetError, Staying};
 use mcl_changes::{
     ErrorKind, FileId, KeyInfo, NamedValue, PackageId, PackageInfo, PackageKind, PathInfo, RegKey,
     RegRoot, RegTree, RegValue, RegView, RestorePoint, StartType, SysError, SysResult, System,
@@ -3541,9 +3541,13 @@ impl System for Win32System {
         &mut self,
         set: &[Coming<'_>],
         names: &[Names],
-        own: &[PathBuf],
+        own: &[Staying<'_>],
     ) -> Result<(), SetError> {
         take_set::put_back_set(self, set, names, own)
+    }
+
+    fn closed(&self, locks: &[PathBuf]) -> SysResult<Box<dyn std::any::Any>> {
+        take_set::closed(locks)
     }
 
     fn entries(&self, folder: &Path, below: bool) -> SysResult<Vec<Entry>> {
