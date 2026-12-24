@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use egui::{Id, Key, Pos2, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
@@ -25,7 +26,7 @@ use crate::pages::{bottom_bar, heading};
 use crate::text::{self, UI};
 use crate::theme;
 use crate::tools::demo::asked_for;
-use crate::tools::duplicates::{self as tool, Ended, Running};
+use crate::tools::duplicates::{self as tool, Ended, Running, Saving};
 use crate::widgets as w;
 
 // "Delete Selected..." is drawn off, and what the question's button does is only to say so.
@@ -95,7 +96,12 @@ pub struct State {
     /// Progress shown without a search, for pictures.
     pretend: Option<Progress>,
     ended: Option<Result<(), String>>,
-    found: Found,
+    found: Arc<Found>,
+    /// The room all groups together would free, worked out once.
+    free: u64,
+    /// The room the ticked files take.
+    ticked: u64,
+    saving: Option<Saving>,
     rows: Vec<Row>,
     icons: HashMap<At, Known>,
     choice: Choice,
@@ -123,7 +129,10 @@ impl Default for State {
             running: None,
             pretend: None,
             ended: None,
-            found: Found::default(),
+            found: Arc::default(),
+            free: 0,
+            ticked: 0,
+            saving: None,
             rows: Vec::new(),
             icons: HashMap::new(),
             choice: Choice::default(),
@@ -191,11 +200,15 @@ fn title(group: &Group) -> String {
         0 => String::from("no room to free"),
         b => format!("{} to free", size_text(b)),
     };
-    format!(
+    let mut s = format!(
         "{} equal files, {} each, {free}",
         count_text(n),
         size_text(size)
-    )
+    );
+    if !group.removable() {
+        s += " (on a FAT or exFAT drive: can't be removed here)";
+    }
+    s
 }
 
 impl State {
@@ -317,7 +330,8 @@ impl State {
     }
 
     fn clear(&mut self) {
-        self.found = Found::default();
+        self.found = Arc::default();
+        (self.free, self.ticked) = (0, 0);
         self.choice = Choice::default();
         self.rows.clear();
         self.icons.clear();
@@ -330,7 +344,8 @@ impl State {
         self.clear();
         self.ended = Some(match ended {
             Ended::Found(found) => {
-                self.found = found;
+                self.free = found.groups.iter().map(Group::extra).sum();
+                self.found = Arc::new(found);
                 Ok(())
             }
             Ended::Stop(stop) => Err(stopped(&stop)),
@@ -351,6 +366,10 @@ impl State {
 
     fn update(&mut self, ui: &Ui) {
         self.begin();
+        if let Some(saved) = self.saving.as_ref().and_then(Saving::ended) {
+            self.saving = None;
+            self.saved(saved);
+        }
         if let Some(running) = &self.running {
             if let Some(ended) = running.ended() {
                 self.running = None;
@@ -376,11 +395,19 @@ impl State {
     }
 
     fn tick(&mut self, files: &[At]) {
-        let Ticked { last, possible, .. } = self.choice.tick(&self.found.groups, files);
+        let Ticked {
+            last,
+            possible,
+            fixed,
+            ..
+        } = self.choice.tick(&self.found.groups, files);
+        self.ticked = self.choice.bytes(&self.found.groups);
         self.note = if last > 0 {
             Some("One file of each group has to stay: untick another one first.".into())
         } else if possible > 0 {
             Some("Only files whose content was compared can be ticked.".into())
+        } else if fixed > 0 {
+            Some("Files on a FAT or exFAT drive can't be removed here.".into())
         } else {
             None
         };
@@ -388,6 +415,7 @@ impl State {
 
     fn untick(&mut self, files: &[At]) {
         self.choice.untick(files);
+        self.ticked = self.choice.bytes(&self.found.groups);
         self.note = None;
     }
 
@@ -414,23 +442,24 @@ impl State {
         self.note = None;
     }
 
-    fn save(&mut self) {
-        let text = mcl_duplicates::list::text(
-            &self.found.groups,
-            &self.choice,
-            &title,
-            &size_text,
-            &tool::date,
-        );
-        let saved = tool::save_folder()
-            .ok_or_else(|| std::io::Error::other("no Documents folder"))
-            .and_then(|folder| tool::save(&folder, &text));
+    fn save(&mut self, ctx: &egui::Context) {
+        let (found, choice, ctx) = (self.found.clone(), self.choice.clone(), ctx.clone());
+        let text = move || {
+            mcl_duplicates::list::text(&found.groups, &choice, &title, &size_text, &tool::date)
+        };
+        self.saving = tool::save_folder()
+            .and_then(|folder| Saving::start(folder, text, move || ctx.request_repaint()));
+        if self.saving.is_some() {
+            self.note = Some("Saving the list…".into());
+        } else {
+            self.saved(None);
+        }
+    }
+
+    fn saved(&mut self, saved: Option<PathBuf>) {
         self.note = Some(match saved {
-            Ok(path) => format!("Saved: {}", path.display()),
-            Err(e) => {
-                tracing::warn!("Duplicate Finder: the list wasn't saved: {e}");
-                "The list couldn't be saved to your Documents folder.".into()
-            }
+            Some(path) => format!("Saved: {}", path.display()),
+            None => "The list couldn't be saved to your Documents folder.".into(),
         });
     }
 
@@ -475,9 +504,17 @@ impl State {
         if f.cut {
             s += "There are more files than one search takes: choose fewer folders. ";
         }
-        let free: u64 = f.groups.iter().map(Group::extra).sum();
+        let l = f.left_out;
+        if l.not_there > 0 {
+            let folders = plural(l.not_there, "folder", "folders");
+            s += &format!("{folders} to leave out not found: check the path. ");
+        }
+        if l.cloud > 0 {
+            s +=
+                "Cloud folders weren't searched: Windows didn't tell which files are online only. ";
+        }
         let groups = plural(f.groups.len() as u64, "group", "groups");
-        s += &format!("{groups}, {} to free", size_text(free));
+        s += &format!("{groups}, {} to free", size_text(self.free));
         s += &format!(", in {}.", plural(f.files, "file", "files"));
         let shown = self.rows.iter().filter(|r| matches!(r, Row::Heading(_)));
         let shown = shown.count();
@@ -489,17 +526,20 @@ impl State {
         }
         if !self.choice.is_empty() {
             let ticked = plural(self.choice.len() as u64, "file", "files");
-            let size = size_text(self.choice.bytes(&f.groups));
+            let size = size_text(self.ticked);
             s += &format!(" Ticked: {ticked}, {size}.");
         }
-        let l = f.left_out;
         let out: Vec<String> = [
             (l.links, "links"),
             (l.online, "kept online"),
             (l.names, "other names of one file"),
             (l.own, "folders of Windows and programs"),
             (l.unread, "not readable"),
-            (l.changed, "changed meanwhile"),
+            (l.changed, "changed, or not as listed"),
+            (
+                l.twice,
+                "folders seen before by another path or on a copy of a drive",
+            ),
         ]
         .into_iter()
         .filter(|(n, _)| *n > 0)
@@ -522,7 +562,11 @@ impl State {
         Some(match &self.ended {
             None => "Nothing searched yet.",
             Some(Err(why)) => why,
-            Some(Ok(())) => "No duplicates found.",
+            Some(Ok(())) if self.found.whole() => "No duplicates found.",
+            Some(Ok(())) if self.found.cancelled => {
+                "Stopped before the end. No duplicates found up to there."
+            }
+            Some(Ok(())) => "No duplicates found, but not everything could be searched.",
         })
     }
 }
@@ -638,8 +682,10 @@ impl Rows for Results<'_> {
     }
 
     fn has_box(&self, id: usize) -> bool {
-        self.at(id)
-            .is_some_and(|((g, _), _)| self.0.found.groups.get(g).is_some_and(Group::compared))
+        self.at(id).is_some_and(|((g, _), _)| {
+            let group = self.0.found.groups.get(g);
+            group.is_some_and(|g| g.compared() && g.removable())
+        })
     }
 
     fn ticked(&self, id: usize) -> bool {
@@ -957,7 +1003,7 @@ fn buttons(ui: &mut Ui, r: Rect, st: &mut State) {
             vec2(wide, 30.0),
         )
     };
-    let there = !st.found.groups.is_empty();
+    let there = !st.found.groups.is_empty() && st.saving.is_none();
     if w::button(
         ui,
         place(452.0, 150.0),
@@ -967,7 +1013,7 @@ fn buttons(ui: &mut Ui, r: Rect, st: &mut State) {
     )
     .clicked()
     {
-        st.save();
+        st.save(&ui.ctx().clone());
     }
     let on = DELETE_DUPLICATES && !st.choice.is_empty();
     let delete = w::button(ui, place(294.0, 150.0), "Delete Selected...", false, on);

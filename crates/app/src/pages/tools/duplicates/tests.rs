@@ -71,6 +71,29 @@ fn every_state_is_drawn_and_says_what_it_is() {
     }
 }
 
+/// "No duplicates found." only when everything was looked at.
+#[test]
+fn a_search_that_missed_something_doesnt_say_there_are_none() {
+    let none = "No duplicates found.";
+    let said = |change: &dyn Fn(&mut Found)| {
+        let mut found = Found::default();
+        change(&mut found);
+        let mut st = made_up("none");
+        st.take(Ended::Found(found));
+        (st.message().unwrap().to_string(), st.summary())
+    };
+    assert_eq!(said(&|_| {}).0, none);
+    assert_ne!(said(&|f| f.cancelled = true).0, none);
+    assert_ne!(said(&|f| f.cut = true).0, none);
+    assert_ne!(said(&|f| f.left_out.unread = 1).0, none);
+    assert_ne!(said(&|f| f.left_out.changed = 1).0, none);
+    assert_ne!(said(&|f| f.left_out.twice = 1).0, none);
+    let (message, summary) = said(&|f| f.left_out.cloud = 1);
+    assert_ne!(message, none);
+    assert!(summary.contains("Cloud folders weren't searched"));
+    assert!(said(&|f| f.left_out.not_there = 1).1.contains("not found"));
+}
+
 #[test]
 fn a_row_shows_name_folder_size_date_and_icon() {
     let st = made_up("1");
@@ -123,6 +146,7 @@ fn files_that_werent_compared_have_no_box() {
     assert!(rows.cell(0, 0).contains("possible"));
     st.tick(&[(0, 0)]);
     assert!(st.choice.is_empty());
+    assert!(st.summary().contains("0 bytes to free"), "{}", st.summary());
 }
 
 #[test]
