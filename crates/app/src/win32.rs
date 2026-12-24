@@ -5200,6 +5200,27 @@ pub fn mark_running() {
     }
 }
 
+/// Whether Mister Cleaner's setup is at work, in any account's session (its `SetupMutex`).
+pub fn setup_runs() -> bool {
+    mutex_is_there(r"Global\MisterCleaner.Setup")
+}
+
+fn mutex_is_there(name: &str) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError};
+    use windows_sys::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    let name = wide(name);
+    // SAFETY: a NUL-terminated name; the handle, if there is one, is closed at once.
+    unsafe {
+        let mutex = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr());
+        if mutex.is_null() {
+            // There, and an administrator's.
+            return GetLastError() == ERROR_ACCESS_DENIED;
+        }
+        CloseHandle(mutex);
+    }
+    true
+}
+
 /// Let the process `pid` (the running copy, from a second launch) come to the front: this
 /// launch's right to the foreground, if it has one (the user just started it), passed on.
 pub fn allow_foreground(pid: u32) {
