@@ -851,6 +851,27 @@ fn an_emptied_log_its_program_has_open_comes_back_later() {
     }
 }
 
+/// A log's copy is on the disk before the log is emptied, and its content before the copy goes.
+#[test]
+fn a_logs_copy_is_put_on_the_disk() {
+    let count = || super::super::TO_DISK.get();
+    let w = world(&["app.log"]);
+    let log = w.work().join("app.log");
+    let mut engine = open(&w);
+    let change = Change::Truncate {
+        path: log,
+        root: Some(w.work()),
+    };
+    let preview = engine.preview("Test", vec![change]);
+    let before = count();
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1], "{report:?}");
+    assert_eq!(count(), before + 1);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{undo:?}");
+    assert_eq!(count(), before + 2);
+}
+
 /// In a folder that Windows packs, the journal's spare room takes its place all the same.
 #[test]
 fn the_spare_room_takes_its_place_in_a_packed_folder() {

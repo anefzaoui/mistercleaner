@@ -1776,8 +1776,21 @@ fn copy_content(from: &OwnedHandle, to: &OwnedHandle) -> SysResult<u64> {
     target.set_len(n).map_err(fail)?;
     // On the disk before anything counts on it: the original is emptied next, and a power cut can
     // leave a file of the right size that holds only zeros.
-    target.sync_all().map_err(fail)?;
+    to_disk(&target).map_err(fail)?;
     Ok(n)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread put a copied content on the disk: a flush taken out is a count that is missing.
+    static TO_DISK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn to_disk(file: &std::fs::File) -> std::io::Result<()> {
+    file.sync_all()?;
+    #[cfg(test)]
+    TO_DISK.set(TO_DISK.get() + 1);
+    Ok(())
 }
 
 /// The folders a move or a copy made on its way to its destination, removed again if it fails:
