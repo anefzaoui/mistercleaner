@@ -30,14 +30,20 @@ ROOT = Path(__file__).resolve().parents[2]
 MACHINE = {"x64": 0x8664, "x86": 0x014C}
 BITS = {"x64": "64", "x86": "32"}
 
-# The lists built into the program (a folder each), with their licence and its name in the zip.
-DATA = "crates/cleaners/data"
+# The lists of others that are built into the program: every file and folder that lies right in a crate's
+# `data`, with its licences (beside it, or in it) and their names in the zip.
+DATA = "crates/*/data"
 LISTS = {
-    "bleachbit": ("COPYING", "licences/BleachBit-COPYING.txt"),
-    "cleanerml": ("COPYING", "licences/CleanerML-COPYING.txt"),
-    "winapp2": ("License.md", "licences/Winapp2-License.txt"),
+    "crates/cleaners/data/bleachbit": {"bleachbit/COPYING": "licences/BleachBit-COPYING.txt"},
+    "crates/cleaners/data/cleanerml": {"cleanerml/COPYING": "licences/CleanerML-COPYING.txt"},
+    "crates/cleaners/data/winapp2": {"winapp2/License.md": "licences/Winapp2-License.txt"},
+    "crates/debloat/data/store-apps.tsv": {
+        "Win11Debloat-LICENSE": "licences/Win11Debloat-LICENSE.txt",
+        "WSL-LICENSE": "licences/WSL-LICENSE.txt",
+    },
 }
-
+# No list: the sums that hold the lists to what was fetched.
+NO_LIST = {"crates/cleaners/data/SHA256SUMS"}
 
 # What the app can do to a PC: a constant for each act, which its pages obey. The read-me has the
 # sentence of each that is false, and no other of these sentences.
@@ -229,12 +235,14 @@ def texts(root: Path, lists: Path) -> dict[str, Path]:
         "THIRD-PARTY.txt": lists / "THIRD-PARTY.txt",
         "licences/RUST-STANDARD-LIBRARY.html": lists / "RUST-STANDARD-LIBRARY.html",
     }
-    for folder in sorted(p.name for p in (root / DATA).iterdir() if p.is_dir()):
-        if folder not in LISTS:
-            raise Stop(f"{DATA}/{folder} is built in, and pack.py knows no licence of it")
-    for folder, (file, name) in LISTS.items():
-        files[name] = root / DATA / folder / file
-    return files
+    licences = {
+        f"{listed.rsplit('/', 1)[0]}/{file}": name
+        for listed, own in LISTS.items() for file, name in own.items()
+    }
+    there = {p.relative_to(root).as_posix() for p in root.glob(f"{DATA}/*")}
+    if unknown := sorted(there - LISTS.keys() - licences.keys() - NO_LIST):
+        raise Stop(f"{', '.join(unknown)}: built in, and pack.py knows no licence of it")
+    return files | {name: root / file for file, name in licences.items()}
 
 
 def pack(
@@ -268,11 +276,16 @@ def pack(
             check_acts(text, (root / ABILITIES).read_text("utf-8"))
             check_pages(text, (root / NAV).read_text("utf-8"))
             known = {"version": version, "commit": commit, "bits": BITS[arch]}
-            text = fill(text, known, None if draft else this_copy(root, version))
+            copy = None if draft else this_copy(root, version)
+            # Written here for one copy, by a person: the only text that could name them.
+            words = {"the account's name": private_paths.account_names()}
+            if copy and private_paths.found("\n".join(copy.values()).encode(), {}, words=words):
+                raise Stop(f"{THIS_COPY} holds the account's name")
+            text = fill(text, known, copy)
             if draft:
                 text = "A DRAFT, NOT FOR USE\n\n" + text
         contents[name] = for_notepad(text)
-    known = private_paths.known_in(root / DATA)
+    known = private_paths.known_in(root)
     for name, content in contents.items():
         if SYMBOLS in content[:64]:
             raise Stop(f"{name} holds a program's symbols")
