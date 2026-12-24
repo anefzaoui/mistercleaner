@@ -20,12 +20,13 @@ It uses what the other sections know, and it only looks. Nothing is cleaned or c
 **Only the safe items of Custom Clean are looked at:** ticked as they start, losing nothing, and read by
 somebody. An item that loses something (cookies, history, the Recycle Bin) is never among them, also
 when it is ticked on Custom Clean. One the person unticked there is left alone, and the card counts it.
+With every one unticked, or none there, the card's number is "?": not looked at is never "0".
 
 **The protections**, as Windows itself reports them:
 
 | Protection | Asked |
 |---|---|
-| Antivirus | the Security Center's products, and Microsoft Defender's own state |
+| Antivirus | the Security Center's products, and Microsoft Defender's own state. Where the list has none that is on and Defender says it is, Defender's word counts, and both are told |
 | Firewall | the setting of each kind of network, whether the service runs, and another maker's firewall in the Security Center |
 | Windows updates | the policies and settings that switch them off or pause them, and when Windows last looked |
 | User Account Control | its three settings |
