@@ -152,15 +152,6 @@ Added as misses show up, each under the paths or kinds of change that trigger it
         too (a folder, a registry key, also a shared parent "once it is empty") may be in use just
         then. (#181.)
 
-### Rights on Mister Cleaner's own folders
-
-- **Triggered by:** a change to the access rule, the owner or the checks of a folder Mister Cleaner
-  makes or trusts (`ADMIN_FOLDER`, `private_rule`, `HELD_SECURITY`, `secure_dir` and what they call).
-  - [ ] Every test that spells such a rule out was found by searching for the rule's text and its
-        entries, the tests marked `#[ignore]` for test machines included, and says what the rule is now.
-  - [ ] Those test-machine tests ran elevated in one, on this commit, and `Verified:` names them. CI
-        never runs them: what CI doesn't run it can't show as broken. (Missed in #208.)
-
 ### Paths compared as text
 
 - **Triggered by:** code that decides whether a Windows path is inside, outside, equal to or under
@@ -184,7 +175,8 @@ Added as misses show up, each under the paths or kinds of change that trigger it
   - [ ] It previews before acting, can be undone (backup or restore point), touches only what the
         preview listed, and was run in a VM only, never on the maintainer's PC. The one exception, to
         the undo only: Tools > Uninstall starting a program's own uninstaller, after a question before
-        every start that names the program and says it can't be undone (#21).
+        every start that names the program and says it can't be undone, a question that is never
+        remembered or switched off (#21).
 - **Triggered by:** an entry of Custom Clean sorted as safe or as losing something
   (`crates/cleaners/kinds/`; what each entry deletes is in the vendored files in
   `crates/cleaners/data/`, how entries are sorted in `crates/cleaners/src/kinds.rs`).
