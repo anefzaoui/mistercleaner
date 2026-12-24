@@ -479,7 +479,22 @@ fn driver(u: &IUpdate) -> Driver {
 
 /// The day a COM date without a time zone names.
 fn written_day(date: f64) -> Option<String> {
-    let days = mcl_sysinfo::os_more::ole_date(date)?.div_euclid(86_400);
+    Some(day_of(mcl_sysinfo::os_more::ole_date(date)?))
+}
+
+/// The day of a device property that is a date, as the driver's own file has it.
+fn filetime_day(kind: u32, b: &[u8]) -> Option<String> {
+    use windows_sys::Win32::Devices::Properties::DEVPROP_TYPE_FILETIME;
+    /// Seconds from 1601 to 1970.
+    const TO_1970: i64 = 11_644_473_600;
+    let ticks = u64::from_le_bytes(b.get(..8)?.try_into().ok()?);
+    (kind == DEVPROP_TYPE_FILETIME && ticks > 0)
+        .then(|| day_of((ticks / 10_000_000) as i64 - TO_1970))
+}
+
+/// The day of a moment in seconds since 1970, in the time it is given in: "2026-03-14".
+fn day_of(unix: i64) -> String {
+    let days = unix.div_euclid(86_400);
     // Days since 0000-03-01, in eras of 400 years (the proleptic Gregorian calendar).
     let z = days + 719_468;
     let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
@@ -489,7 +504,7 @@ fn written_day(date: f64) -> Option<String> {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    Some(format!("{y:04}-{m:02}-{d:02}"))
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// A present device, by what a driver is matched with.
@@ -505,8 +520,9 @@ fn devices() -> Vec<Present> {
         SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW,
     };
     use windows_sys::Win32::Devices::Properties::{
-        DEVPKEY_Device_CompatibleIds, DEVPKEY_Device_DeviceDesc, DEVPKEY_Device_DriverVersion,
-        DEVPKEY_Device_FriendlyName, DEVPKEY_Device_HardwareIds,
+        DEVPKEY_Device_CompatibleIds, DEVPKEY_Device_DeviceDesc, DEVPKEY_Device_DriverDate,
+        DEVPKEY_Device_DriverProvider, DEVPKEY_Device_DriverVersion, DEVPKEY_Device_FriendlyName,
+        DEVPKEY_Device_HardwareIds, DEVPKEY_Device_MatchingDeviceId,
     };
     use windows_sys::Win32::Foundation::DEVPROPKEY;
     // SAFETY: every class's present devices, no window.
@@ -561,6 +577,10 @@ fn devices() -> Vec<Present> {
                 instance: icon::until_nul(&buf),
                 name: plain(&name.unwrap_or_else(|| "a device without a name".into())),
                 version: text(&DEVPKEY_Device_DriverVersion),
+                matched: text(&DEVPKEY_Device_MatchingDeviceId),
+                // On one line, as the update's own is.
+                provider: text(&DEVPKEY_Device_DriverProvider).map(|s| plain(&s)),
+                date: prop(&DEVPKEY_Device_DriverDate).and_then(|(t, b)| filetime_day(t, &b)),
             },
         });
     }

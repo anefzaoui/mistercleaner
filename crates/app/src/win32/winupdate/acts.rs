@@ -11,7 +11,7 @@ use std::process::Command;
 use mcl_changes::{NoRestorePoint, RunProgress, System};
 use mcl_winupdate::acts::{Act, Became, NoPoint, Plan, Report, Updater, run};
 use mcl_winupdate::history::Ended;
-use mcl_winupdate::update::{Update, kb_number};
+use mcl_winupdate::update::{Device, Update, kb_number};
 use windows::Win32::Foundation::{E_FAIL, VARIANT_BOOL};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::UpdateAgent::{
@@ -362,10 +362,15 @@ fn by_exit_code(code: i32) -> Became {
 /// Gives each device of the driver the one it had before (`DiRollbackDriver`, newdev.dll, Windows
 /// Vista and later; looked up at run time).
 fn roll_back(update: &Update) -> Became {
-    let devices = match &update.driver {
-        Some(d) if !d.devices.is_empty() => &d.devices,
-        _ => return Became::NotTried("No device of this PC uses it now."),
-    };
+    // Read again, right before: only a device that was shown and still runs this very driver.
+    let now = super::devices();
+    let shown = update.running_on();
+    let is_shown = |d: &Device| shown.iter().any(|s| s.instance == d.instance);
+    let all = now.iter().map(|p| &p.device);
+    let devices: Vec<&Device> = all.filter(|d| is_shown(d) && update.runs_on(d)).collect();
+    if devices.is_empty() {
+        return Became::NotTried("No device of this PC uses it now.");
+    }
     let (mut restart, mut failed, mut done) = (false, None, 0);
     for device in devices {
         match roll_back_one(&device.instance) {

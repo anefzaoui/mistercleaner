@@ -69,6 +69,17 @@ fn a_drivers_day_is_the_day_written_on_it() {
 }
 
 #[test]
+fn a_devices_driver_date_is_read_as_the_same_day() {
+    use windows_sys::Win32::Devices::Properties::{DEVPROP_TYPE_FILETIME, DEVPROP_TYPE_STRING};
+    // 2026-03-14, 00:00: 134,179,200,000,000,000 ticks of 100 ns since 1601.
+    let ticks = 134_179_200_000_000_000_u64.to_le_bytes();
+    let day = filetime_day(DEVPROP_TYPE_FILETIME, &ticks);
+    assert_eq!(day.as_deref(), Some("2026-03-14"));
+    assert_eq!(filetime_day(DEVPROP_TYPE_STRING, &ticks), None);
+    assert_eq!(filetime_day(DEVPROP_TYPE_FILETIME, &ticks[..4]), None);
+}
+
+#[test]
 fn a_driver_is_matched_by_the_devices_ids_in_any_case() {
     let present = |ids: &[&str], name: &str| Present {
         ids: ids.iter().map(|s| (*s).to_owned()).collect(),

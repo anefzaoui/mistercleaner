@@ -74,6 +74,10 @@ pub struct Device {
     pub name: String,
     /// The version of the driver it has now.
     pub version: Option<String>,
+    /// The id that driver was matched by, who publishes it, and its own date ("2026-03-14").
+    pub matched: Option<String>,
+    pub provider: Option<String>,
+    pub date: Option<String>,
 }
 
 /// What a driver update says beyond the others.
@@ -99,8 +103,22 @@ impl Driver {
         self.provider.as_deref().or(self.manufacturer.as_deref())
     }
 
-    /// The version the devices have now; none when they don't say, or not the same one.
+    /// An extension or a software component: it goes beside a device's driver, with a version of
+    /// its own, and is no driver to roll back.
+    pub fn is_addition(&self) -> bool {
+        let class = self.class.as_deref().unwrap_or_default();
+        let class: String = class.split_whitespace().collect();
+        ["Extension", "SoftwareComponent"]
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case(&class))
+    }
+
+    /// The version the devices have now; none when they don't say, or not the same one, or when it
+    /// is another driver's ([`Driver::is_addition`]).
     pub fn installed_version(&self) -> Option<&str> {
+        if self.is_addition() {
+            return None;
+        }
         let mut all = self.devices.iter().map(|d| d.version.as_deref());
         let first = all.next()??;
         all.all(|v| v == Some(first)).then_some(first)
@@ -267,6 +285,30 @@ impl Update {
         let number =
             |p: &&str| !p.is_empty() && p.len() <= 10 && p.bytes().all(|b| b.is_ascii_digit());
         ((3..=4).contains(&parts.len()) && parts.iter().all(number)).then_some(last)
+    }
+
+    /// Whether `device` runs this very driver now: the publisher and the date agree, and the version
+    /// or, when the title has none, the id Windows matched it by. What isn't known doesn't agree.
+    pub fn runs_on(&self, device: &Device) -> bool {
+        let Some(driver) = self.driver.as_ref().filter(|d| !d.is_addition()) else {
+            return false;
+        };
+        let same = |a: Option<&str>, b: Option<&str>| match (a, b) {
+            (Some(a), Some(b)) => a.trim().eq_ignore_ascii_case(b.trim()),
+            _ => false,
+        };
+        same(driver.provider.as_deref(), device.provider.as_deref())
+            && same(driver.date.as_deref(), device.date.as_deref())
+            && match self.driver_version() {
+                Some(v) => same(Some(v), device.version.as_deref()),
+                None => same(driver.hardware_id.as_deref(), device.matched.as_deref()),
+            }
+    }
+
+    /// The devices of this PC that run it.
+    pub fn running_on(&self) -> Vec<&Device> {
+        let all = self.driver.iter().flat_map(|d| &d.devices);
+        all.filter(|d| self.runs_on(d)).collect()
     }
 
     /// "KB5031234", or several with commas.

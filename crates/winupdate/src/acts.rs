@@ -61,9 +61,10 @@ impl Act {
                 Some("It has no KB number, and Windows has no way to remove it alone.")
             }
             Act::RollBack if driver.is_none() => Some("It isn't a driver."),
-            Act::RollBack if driver.is_some_and(|d| d.devices.is_empty()) => {
-                Some("No device of this PC uses it now.")
+            Act::RollBack if driver.is_some_and(|d| d.is_addition()) => {
+                Some("It adds to a driver, and can't be rolled back by itself.")
             }
+            Act::RollBack if u.running_on().is_empty() => Some("No device of this PC uses it now."),
             _ => None,
         }
     }
@@ -222,10 +223,8 @@ impl Plan {
                 }
             }
             Act::RollBack => {
-                if let Some(d) = &u.driver {
-                    let names: Vec<&str> = d.devices.iter().map(|d| d.name.as_str()).collect();
-                    s += &format!(", for {}", names.join(", "));
-                }
+                let names: Vec<&str> = u.running_on().iter().map(|d| d.name.as_str()).collect();
+                s += &format!(", for {}", names.join(", "));
             }
             _ => {}
         }

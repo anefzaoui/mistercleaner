@@ -174,6 +174,7 @@ pub fn offered() -> Answer {
                     instance: String::new(),
                     name: device.into(),
                     version: Some(v.into()),
+                    ..Device::default()
                 })
                 .into_iter()
                 .collect(),

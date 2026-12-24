@@ -897,12 +897,13 @@ fn update_note(u: &Update) -> String {
         if let Some(date) = &d.date {
             out.push(format!("The driver's own date: {date}"));
         }
+        let adds = d.is_addition();
         let devices: Vec<String> = d
             .devices
             .iter()
             .map(|d| match &d.version {
-                Some(v) => format!("{} (has version {v} now)", d.name),
-                None => d.name.clone(),
+                Some(v) if !adds => format!("{} (has version {v} now)", d.name),
+                _ => d.name.clone(),
             })
             .collect();
         match (devices.is_empty(), &d.model) {
