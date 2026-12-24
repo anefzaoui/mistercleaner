@@ -166,6 +166,9 @@ others are loaded at their first use, by their full path (`build.rs`, `LATE`). T
 table of a library's first uses only when all its import libraries spell its name alike, so
 Microsoft's are copied with ours (`one_spelling` there); `tests/late/mod.rs` and
 `tools/release/start_libraries.py` check each first use of a finished program, 32-bit and 64-bit.
+That copying accepts only a library built up as it knows them, so that one spelling is sure: with a
+Windows SDK it doesn't know, the build stops and says which library, what it expected and found and
+the SDK's version. That is this check, not a mistake in your setup: please report the message.
 `tests/start.rs` has the list of the few and fails when a dependency adds one, or when the Windows it
 runs on passes a function on to a library outside it. A library loaded by a full path of its own, as a graphics driver or another program's part in
 ours is, comes from where that path says. The window draws with Windows' own OpenGL
