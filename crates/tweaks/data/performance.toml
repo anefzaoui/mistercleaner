@@ -276,3 +276,32 @@ kind = "dword"
 on = 0
 off = "not there"
 also-off = [1]
+
+[[tweak]]
+id = "performance-background-apps-off"
+name = "Stop Store apps in the background"
+does = "Apps from the Store run only while they are open. Desktop programs are not affected."
+loses = "Mail, messages, calls and alarms from such apps may not arrive while the app is closed."
+page = "performance"
+group = "Background work"
+words = ["UWP", "battery", "LetAppsRunInBackground"]
+level = "careful"
+after = "restart"
+admin = true
+settings = "ms-settings:privacy-backgroundapps"
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy" },
+    { from = 15063, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsRunInBackground"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
