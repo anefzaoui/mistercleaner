@@ -47,7 +47,6 @@ A search covers all 13 pages, and a filter shows what applies to this PC. There 
   and the filter for this PC, come with the pages whose items have a range of Windows versions.
 - Windows 7 has no Store apps: the page says so.
 
-
 ## Edge, OneDrive and others today
 
 The Apps page's second tab lists ordinary programs that many people want to remove: Microsoft Edge
@@ -57,11 +56,15 @@ removed on this PC, what is lost, what stays and how it is installed again:
 
 | Program | Can be removed | The way back |
 |---|---|---|
-| Microsoft Edge | Windows 7 and 8.1; Windows 10 22H2 and Windows 11 23H2 or later in the European Economic Area, by the region chosen when the PC was set up, unless the organisation's policy keeps it. Mister Cleaner never fakes a region and never forces the uninstaller | Install it again |
+| Microsoft Edge | Windows 7 and 8.1; Windows 10 22H2 and Windows 11 23H2 or later in the European Economic Area, by the region chosen when the PC was set up, unless the organisation's policy keeps it. Mister Cleaner never fakes a region and never forces the uninstaller | Install it again; on Windows 7 and 8.1 no version after 109 |
 | WebView2 Runtime | Never: other programs draw their windows with it | |
-| OneDrive | Windows 7, 10 and 11. It is a part of Windows 8.1 | Install it again and sign in. Files that exist only in the cloud stay there |
+| OneDrive | Windows 7, 10 and 11. It is a part of Windows 8.1 | Install it again and sign in. On Windows 7 personal accounts don't sync any more (Microsoft ended it on 1 March 2022). Files that exist only in the cloud stay there |
 | Classic Teams | Yes | None: Microsoft ended it, and the new Teams replaces it |
 | Office (Click-to-Run) | Yes | Install it again with the account it belongs to |
+
+To settle before Office's removal is built: each language of an Office product has its own uninstall
+entry, and the page shows them as one row. The removal has to go through all of them, or name the
+language it removes.
 
 What couldn't be read is "Not known", never "Not found". The region is read from the place in the
 registry that Windows is known to keep it in; Microsoft documents the rule, not that place.
@@ -69,11 +72,12 @@ registry that Windows is known to keep it in; Microsoft documents the rule, not 
 ## The AI features page today
 
 It lists Copilot, Recall, Click to Do, the AI parts of Windows and the AI in Paint and Notepad, each
-with its state (installed, available, off, off by policy, not installed, needs a Copilot+ PC, not in
+with its state (installed, available, depends on the PC, off, off by policy, not installed, needs a Copilot+ PC, not in
 this Windows, not known) and where that is known from. Their switches come later and join the rows.
 "Available" means that nothing the page reads turns it off: a feature's own switch isn't read yet.
 Windows has no documented mark for a Copilot+ PC, so the page says whether there is a neural
-processor and doesn't guess its speed.
+processor and doesn't guess its speed: what needs one then "depends on the PC". Copilot is looked
+for as a Store app and where Edge's updater installs it.
 
 ## What lives elsewhere
 
