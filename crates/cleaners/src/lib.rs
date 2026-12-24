@@ -37,7 +37,7 @@ use std::sync::OnceLock;
 
 pub use analyze::{
     Analysis, Excludes, ItemReport, Limits, Options, OwnFiles, Plan, Progress, Skipped, Stopped,
-    Target, analyze, detect_all, detected_paths, fold_path, real_path,
+    Target, analyze, detect_all, detected_paths, fold_path, real_path, touched_after,
 };
 pub use env::Env;
 pub use kinds::ItemKind;

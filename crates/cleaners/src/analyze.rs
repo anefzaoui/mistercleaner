@@ -289,11 +289,21 @@ impl Item {
     /// Whether the item leaves the file at `path` alone because it was made or changed too short a
     /// time before `now` ([`Item::min_age`]); one whose dates can't be read counts as recent.
     pub fn is_too_recent(&self, path: &Path, now: SystemTime) -> bool {
-        self.min_age.is_some_and(|age| {
-            let settled = now.checked_sub(age).unwrap_or(SystemTime::UNIX_EPOCH);
-            Disk::default().touched(path).is_none_or(|at| at > settled)
-        })
+        self.settled(now)
+            .is_some_and(|settled| touched_after(path, settled))
     }
+
+    /// The age limit as a moment: what was made or changed after it is too recent.
+    pub fn settled(&self, now: SystemTime) -> Option<SystemTime> {
+        let age = self.min_age?;
+        Some(now.checked_sub(age).unwrap_or(SystemTime::UNIX_EPOCH))
+    }
+}
+
+/// Whether the file or folder at `path` was made or changed after `settled`; one whose dates can't be
+/// read counts as that.
+pub fn touched_after(path: &Path, settled: SystemTime) -> bool {
+    Disk::default().touched(path).is_none_or(|at| at > settled)
 }
 
 /// Whether a registry value (its name, or the text it holds) names a place in Mister Cleaner's
