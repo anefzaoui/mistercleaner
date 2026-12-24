@@ -3,6 +3,7 @@
 use egui::{Rect, Ui, pos2, vec2};
 
 pub mod startup;
+pub mod winupdate;
 
 use super::{bottom_bar, heading};
 use crate::list::{self, BarShow, Geometry, List, ListState};
