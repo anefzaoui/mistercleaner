@@ -331,10 +331,19 @@ impl Asking {
                 self.at = At::Said(Cant::Silent.why().into());
                 return;
             }
+            "cant-raised" => {
+                self.at = At::Said(Cant::RaisedArgument.why().into());
+                return;
+            }
             "open" => News::Open,
             "gone" => closed(Some(false), 0),
             "still" => closed(Some(true), 0),
             "unknown" => closed(None, 0),
+            "unseen" => News::Closed {
+                listed: Some(true),
+                code: None,
+            },
+            "second" => News::Open,
             "refused" => News::Not(Not::Refused),
             _ => return,
         };
@@ -348,6 +357,15 @@ impl Asking {
             news: Some(news),
             last: Some(last),
         }];
+        if which == "second" {
+            let first = Going {
+                name: "Example Writer".into(),
+                installer: false,
+                news: None,
+                last: Some(closed(Some(true), 0)),
+            };
+            self.going.insert(0, first);
+        }
     }
 }
 
