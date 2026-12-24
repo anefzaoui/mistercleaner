@@ -51,6 +51,22 @@ class Found(unittest.TestCase):
             self.assertIn("a user's folder", kinds(text.encode(), {}), text)
             self.assertIn("a user's folder", kinds(text.encode("utf-16-le"), {}), text)
 
+    def test_a_folder_of_a_user_on_another_computer(self):
+        box = "\\\\box"
+        for text in (box + r"\Users\someone\x", box + r"\C$\Users\someone\x",
+                     (box + r"\Users\someone").replace("\\", "\\\\")):
+            self.assertIn("a user's folder", kinds(text.encode(), {}), text)
+            self.assertIn("a user's folder", kinds(text.encode("utf-16-le"), {}), text)
+        for text in ("https://example.com/users/someone", box + r"\Users\Public\x", box + r"\tools\x"):
+            self.assertEqual(kinds(text.encode(), {}), [], text)
+
+    def test_the_account_s_name_is_a_word(self):
+        for name in pp.account_names():
+            self.assertTrue(name)
+        words = {"the account's name": ["Someone"]}
+        self.assertEqual(pp.found(b"by someone, here", {}, words=words), [("the account's name", 3)])
+        self.assertEqual(pp.found(b"someones", {}, words=words), [])
+
     def test_a_user_with_a_name_in_any_letters(self):
         text = "C:\\Users" + "\\\u00c9lodie\\x"
         for data in (text.encode(), text.encode("cp1252"), text.encode("utf-16-le")):
@@ -108,11 +124,12 @@ class TheRun(unittest.TestCase):
         self.assertEqual(self.run_on()[0], 1)
 
     def test_a_build_folder_elsewhere_is_known_too(self):
-        there = {"CARGO_TARGET_DIR": r"E:\builds\x", "CARGO_HOME": r"E:\cargo"}
+        there = {"CARGO_TARGET_DIR": r"E:\builds\x", "CARGO_HOME": r"E:\cargo", "RUSTUP_HOME": r"E:\rustup"}
         with unittest.mock.patch.dict("os.environ", there):
             ours = pp.of_this_computer()
         self.assertEqual(kinds(rb"E:\builds\x\release\out\a.rs", ours), ["a build folder"])
         self.assertEqual(kinds(rb"E:\cargo\registry\a.rs", ours), ["a build folder"])
+        self.assertEqual(kinds(rb"E:\rustup\toolchains\a.rs", ours), ["a build folder"])
 
     def test_this_computer_is_known(self):
         ours = pp.of_this_computer()

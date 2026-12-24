@@ -24,7 +24,7 @@ SHARED = ("public", "default", "default user", "all users")
 
 # Lists built into the program unchanged. A comment of theirs may name a folder of its author's PC,
 # public already: that whole path, in one-byte text, is let through.
-LISTS = ROOT / "crates/cleaners/data"
+LISTS = "crates/*/data/**/*"
 
 
 def pattern(text: str, wide: bool, word: bool = False) -> re.Pattern[bytes]:
@@ -50,8 +50,9 @@ def pattern(text: str, wide: bool, word: bool = False) -> re.Pattern[bytes]:
 
 
 def anyones(wide: bool) -> re.Pattern[bytes]:
-    """A folder of some user: `Users`, below a drive (or a root, as Git Bash writes it), and a name
-    after it that is one (not `%s`, `<name>`, `*`)."""
+    """A folder of some user: `Users`, below a drive (or a root, as Git Bash writes it) or on another
+    computer (`\\\\box\\Users`, `\\\\box\\C$\\Users`), and a name after it that is one (not `%s`,
+    `<name>`, `*`)."""
     after = b"\\x00" if wide else b""
     sep = b"(?:(?:" + rb"\\" + after + b"){1,2}|/" + after + b")"
     users = b"".join(bytes([c]) + after for c in b"users")
@@ -63,6 +64,11 @@ def anyones(wide: bool) -> re.Pattern[bytes]:
     if wide:
         name = b"(?:" + name + b"|[\x00-\xff][\x01-\xff])"
     drive = b"(?:[A-Za-z]" + after + b":" + after + b"|/" + after + b"[A-Za-z]" + after + b")"
+    # With backslashes only: with slashes it would be the address of a web page.
+    back = rb"\\" + after
+    host = b"(?:" + rb"[^\x00-\x1f\\/:*?\"<>| ]" + after + b"){1,63}"
+    share = b"(?:(?:" + back + b"){1,2}[A-Za-z]" + after + rb"\$" + after + b")?"
+    drive = b"(?:" + drive + b"|(?:" + back + b"){2,4}" + host + share + b")"
     end = b"(?!" + name + b")"
     return re.compile(
         drive + sep + users + sep + b"(?!(?:" + shared + b")" + end + b")" + name, re.IGNORECASE
@@ -79,18 +85,23 @@ def named_in(shipped: bytes) -> list[bytes]:
     return [rest(shipped, m.start()) for m in anyones(False).finditer(shipped)]
 
 
-def known_in(lists: Path) -> list[bytes]:
-    files = sorted(p for p in lists.rglob("*") if p.is_file())
+def known_in(root: Path) -> list[bytes]:
+    """The same of every list built into the program from the repository `root`."""
+    files = sorted(p for p in root.glob(LISTS) if p.is_file())
     return [path for p in files for path in named_in(p.read_bytes())]
 
 
 def found(
-    data: bytes, ours: dict[str, list[str]], known: list[bytes] = ()
+    data: bytes, ours: dict[str, list[str]], known: list[bytes] = (),
+    words: dict[str, list[str]] | None = None,
 ) -> list[tuple[str, int]]:
-    """What `data` holds of `ours` (kind to texts), or of any user's folder that isn't one of the
-    `known` ones: the kind and where."""
+    """What `data` holds of `ours` (kind to texts), of `words` (the same, each only on its own), or of
+    any user's folder that isn't one of the `known` ones: the kind and where."""
     hits = []
     for wide in (False, True):
+        for kind, texts in (words or {}).items():
+            for text in texts:
+                hits += [(kind, m.start()) for m in pattern(text, wide, True).finditer(data)]
         for kind, texts in ours.items():
             for text in texts:
                 # A program's texts stand side by side, so a name counts anywhere; a short one, which
@@ -105,6 +116,13 @@ def found(
     return sorted(set(hits), key=lambda hit: (hit[1], hit[0]))
 
 
+def account_names() -> list[str]:
+    """What the account is called here. Often a common word: looked for only in texts people write, as
+    a program's own words may hold it."""
+    names = {Path.home().name, os.environ.get("USERNAME", "")}
+    return sorted(name for name in names if name)
+
+
 def of_this_computer() -> dict[str, list[str]]:
     home = str(Path.home())
     homes = {home, os.environ.get("USERPROFILE", home)}
@@ -114,8 +132,8 @@ def of_this_computer() -> dict[str, list[str]]:
         "the computer's name": [computer],
         "the checkout": [str(ROOT)],
     }
-    # Cargo's folders where they were moved: anywhere on the computer.
-    moved = [os.environ.get(name) for name in ("CARGO_TARGET_DIR", "CARGO_HOME")]
+    # Cargo's and rustup's folders where they were moved: anywhere on the computer.
+    moved = [os.environ.get(name) for name in ("CARGO_TARGET_DIR", "CARGO_HOME", "RUSTUP_HOME")]
     if folders := [str(Path(folder)) for folder in moved if folder]:
         ours["a build folder"] = folders
     return ours
@@ -129,7 +147,7 @@ def check(paths: list[Path], ours: dict[str, list[str]]) -> int:
         print("private_paths: no file to read")
         return 1
     wrong = 0
-    known = known_in(LISTS)
+    known = known_in(ROOT)
     for file in files:
         hits = found(file.read_bytes(), ours, known)
         kinds = Counter(kind for kind, _ in hits)
