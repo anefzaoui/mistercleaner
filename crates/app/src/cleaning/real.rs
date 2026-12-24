@@ -19,7 +19,7 @@ mod tests;
 
 use std::collections::HashSet;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -71,7 +71,7 @@ pub struct Places {
 /// own sorting leaves them out too (`crates/cleaners/kinds`); this holds when one of those is wrong.
 /// From: learn.microsoft.com/answers/questions/3873612 (Notepad), /answers/a/7607107 (Sticky Notes),
 /// /troubleshoot/microsoft-365-apps/word/recover-lost-unsaved-corrupted-document (Office).
-const NEVER_SAVED: [(&str, &str); 7] = [
+const NEVER_SAVED: [(&str, &str); 9] = [
     (
         "LocalAppData",
         r"Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe\LocalState\TabState",
@@ -88,10 +88,69 @@ const NEVER_SAVED: [(&str, &str); 7] = [
         "LocalAppData",
         r"Packages\Microsoft.WindowsSoundRecorder_8wekyb3d8bbwe\LocalState",
     ),
+    // Snips and recordings of the screen, until they are saved.
+    (
+        "LocalAppData",
+        r"Packages\Microsoft.ScreenSketch_8wekyb3d8bbwe\TempState",
+    ),
+    (
+        "LocalAppData",
+        r"Packages\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\TempState",
+    ),
     ("LocalAppData", r"Comms\UnistoreDB"),
     ("LocalAppData", r"Microsoft\Office\UnsavedFiles"),
     ("AppData", r"Microsoft\Sticky Notes"),
 ];
+
+/// The same where the place has a changing name, as it is on the disk now: what PowerShell's script editor
+/// saves by itself, in each version's folder (its `user.config` beside it isn't held), and the texts Word
+/// recovers, each file by itself and not Word's folder.
+fn never_saved_now(account: &Account) -> io::Result<Vec<PathBuf>> {
+    let of = |name: &str, below: &str| {
+        let folders = account.env.get(name).into_iter().flatten();
+        let all: Vec<PathBuf> = folders.map(|f| PathBuf::from(f).join(below)).collect();
+        all
+    };
+    let mut out = Vec::new();
+    for company in of("LocalAppData", "Microsoft_Corporation") {
+        for program in inside(&company)? {
+            let name = program.file_name().unwrap_or_default().to_string_lossy();
+            if name.to_lowercase().starts_with("powershell_ise.exe_") {
+                for version in inside(&program)? {
+                    out.extend(["AutoSaveFiles", "AutoSaveInformation"].map(|f| version.join(f)));
+                }
+            }
+        }
+    }
+    let texts = |path: &PathBuf| {
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("asd"))
+    };
+    for word in of("AppData", r"Microsoft\Word") {
+        for path in inside(&word)? {
+            // Newer ones have a folder for each document.
+            out.extend(inside(&path)?.into_iter().filter(texts));
+            out.extend(Some(path).filter(texts));
+        }
+    }
+    Ok(out)
+}
+
+/// What a folder has; nothing if it is none, or isn't there.
+fn inside(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    match std::fs::read_dir(folder) {
+        Ok(all) => all.map(|e| e.map(|e| e.path())).collect(),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(Vec::new())
+        }
+        Err(e) => Err(e),
+    }
+}
 
 impl Places {
     /// The account's. An error names the folder that Windows doesn't tell: it couldn't be left alone.
@@ -112,6 +171,10 @@ impl Places {
             let folders = account.env.get(name).into_iter().flatten();
             all.extend(folders.map(|folder| PathBuf::from(folder).join(below)));
         }
+        all.extend(never_saved_now(account).map_err(|e| {
+            tracing::warn!("cleaning: where apps keep texts never saved can't be read: {e}");
+            Failed::Inside
+        })?);
         Ok(Places {
             places: places::persons(&account.env),
             personal: all,

@@ -1175,7 +1175,14 @@ FileKey2=%SystemDrive%\Mister Cleaner|*.log|RECURSE
 fn what_was_never_saved_stays_whatever_a_definition_says() {
     let ini = "[All *]\nLangSecRef=3021\nFileKey1=%LocalAppData%|*|RECURSE\nFileKey2=%AppData%|*|RECURSE\n";
     let mut w = world_of(ini, |_| {});
-    let goes = w.local(r"Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe\AC\made");
+    let ise = r"Microsoft_Corporation\PowerShell_ISE.exe_StrongName_x\3.0.0.0";
+    // Beside them, and cleaned: the places aren't wider than they have to be.
+    let goes = [
+        w.local(r"Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe\AC\made"),
+        w.local(&format!(r"{ise}\user.config")),
+        w.roaming(r"Microsoft\Word\made.tmp"),
+        w.roaming(r"Microsoft\Word\B123\made.tmp"),
+    ];
     let notes = w
         .local(r"Packages\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe\LocalState\plum.sqlite-wal");
     let mine = [
@@ -1185,15 +1192,23 @@ fn what_was_never_saved_stays_whatever_a_definition_says() {
         w.local(r"Microsoft\Office\UnsavedFiles\Letter.asd"),
         w.local(r"Comms\UnistoreDB\store.vol"),
         w.roaming(r"Microsoft\Sticky Notes\StickyNotes.snt"),
+        w.local(r"Packages\Microsoft.ScreenSketch_8wekyb3d8bbwe\TempState\Snips\a.png"),
+        w.local(r"Packages\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\TempState\ScreenClip\a.png"),
+        w.local(&format!(r"{ise}\AutoSaveFiles\Untitled1.ps1")),
+        w.local(&format!(r"{ise}\AutoSaveInformation\1.xml")),
+        w.roaming(r"Microsoft\Word\AutoRecovery save of A.asd"),
+        w.roaming(r"Microsoft\Word\B123\AutoRecovery save of B.ASD"),
         notes,
     ];
-    for path in mine.iter().chain([&goes]) {
+    for path in mine.iter().chain(&goes) {
         write(path, b"text");
     }
     let (look, _) = w.look();
     let cleaned = w.clean(look, How::DeleteNow);
-    assert_eq!(cleaned.all.files, 1, "{cleaned:?}");
-    assert!(!goes.exists());
+    assert_eq!(cleaned.all.files, goes.len() as u64, "{cleaned:?}");
+    for path in &goes {
+        assert!(!path.exists(), "{}", path.display());
+    }
     for path in &mine {
         assert!(path.exists(), "{}", path.display());
     }
