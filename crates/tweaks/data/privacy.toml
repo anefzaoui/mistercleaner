@@ -1833,3 +1833,33 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-calendar"
+name = "Apps can't read my calendar"
+does = "No app from the Store can read your calendar. Other programs are not affected."
+loses = "Calendar apps from the Store, and apps that remind you of appointments, stay empty."
+page = "privacy"
+group = "What apps may use"
+words = ["appointments"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-calendar"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesscalendar" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccesscalendar", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessCalendar"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
