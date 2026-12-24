@@ -43,6 +43,7 @@ when Windows starts.
 - What stayed adds up: the first line of a result has the files left for running programs and those
   its rows name, together.
 - A row of which nothing went says why over its whole width, without counts: they would be zeros.
+  A screen reader hears the same. Files that went and are counted for another item are such a why, too.
 - Mister Cleaner never closes or touches a program. One with a window is called open, and the
   person is asked to close it. One without a window (Edge for a while after its last one closed) is
   "still running in the background", never open.
@@ -115,7 +116,7 @@ Tables start under them and are the shared one (`pages/table.rs`), rows 18 px hi
 
 | State | `MCL_CLEAN_DEMO` | What it shows |
 |---|---|---|
-| Asking | `question`, `delete-now`, `one`, `registry`, `too-many`, `long`, `background` | the question |
+| Asking | `question`, `delete-now`, `one`, `registry`, `too-many`, `long`, `waits`, `background` | the question |
 | Nothing to clean | `nothing`, `only-background`, `full` | why; "Look again" for a running program, "Past cleans" when no more files can be kept. Beside a running program it says that the other ticked items have nothing |
 | Finding the applications | `finding` | that they are looked for |
 | Looking | `checking` | the bar, the item, how many are done of all: files and registry entries together, as the engine counts them, so neither is named |
