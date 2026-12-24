@@ -463,3 +463,57 @@ kind = "dword"
 on = 5
 off = "not there"
 also-off = [3]
+
+# Not for Windows 7: TLS 1.2 is off by default there, so nothing newer would be left.
+[[tweak]]
+id = "no-old-tls"
+name = "Turn off the old encryption TLS 1.0 and 1.1"
+does = "Programs that use Windows' own encryption no longer connect with TLS 1.0 and 1.1, which are no longer safe."
+loses = "Old programs, mail servers and the web pages of old routers and printers may no longer connect."
+page = "security"
+group = "Network"
+words = ["TLS", "SSL", "Schannel", "encryption"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 10240, to = 26100, proof = "https://learn.microsoft.com/en-us/windows/win32/secauthn/protocols-in-tls-ssl--schannel-ssp-" },
+    { from = 26200, proof = "to check: whether it is off by itself there" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/security/tls/tls-registry-settings", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/win32/secauthn/protocols-in-tls-ssl--schannel-ssp-", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/win32/secauthn/tls-10-11-deprecation-in-windows", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.0\Client'
+name = "Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.0\Server'
+name = "Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.1\Client'
+name = "Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.1\Server'
+name = "Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
