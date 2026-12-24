@@ -2891,3 +2891,31 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "edge-ai-themes"
+name = "No AI themes in Edge"
+does = "Edge no longer offers to make a theme with AI."
+loses = "You can't make a theme from a description."
+page = "ai"
+group = "AI inside apps"
+words = ["Microsoft Edge", "browser", "Copilot"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/AIGenThemesEnabled" },
+    { from = 16299, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-policies/AIGenThemesEnabled", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Edge'
+name = "AIGenThemesEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
