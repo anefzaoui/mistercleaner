@@ -323,7 +323,8 @@ fn only_the_point_the_person_saw_is_removed() {
     other.number = 40;
     assert_eq!(remove(&mut windows, &other), Removed::Kept(Keep::Gone));
     assert!(windows.removed.is_empty());
-    assert_eq!(remove(&mut windows, &seen), Removed::Done { others: 0 });
+    let others = Gone::default();
+    assert_eq!(remove(&mut windows, &seen), Removed::Done { others });
     assert_eq!(windows.removed, [41]);
     // Again: it is gone, and Windows isn't asked a second time.
     assert_eq!(remove(&mut windows, &seen), Removed::Kept(Keep::Gone));
@@ -379,9 +380,30 @@ fn a_removal_says_what_the_list_says_afterwards() {
         })),
         ..FakeRestore::default()
     };
-    let ended = run(another);
-    assert_eq!(ended, Removed::Done { others: 1 });
-    assert!(ended.says().contains("1 older restore point went"));
+    assert_eq!(
+        run(another).says(),
+        "The restore point is removed. Meanwhile 1 other restore point went too."
+    );
+    // The one that was the newest: said by that name, never as just another one.
+    let newest = |also: bool| FakeRestore {
+        meanwhile: Some(Box::new(move |pc| {
+            let points = pc.points.as_mut().unwrap();
+            points.pop();
+            if also {
+                points.remove(0);
+            }
+        })),
+        ..FakeRestore::default()
+    };
+    assert_eq!(
+        run(newest(false)).says(),
+        "The restore point is removed. Meanwhile the restore point that was the newest went too."
+    );
+    assert_eq!(
+        run(newest(true)).says(),
+        "The restore point is removed. Meanwhile 2 other restore points went, with the one that \
+         was the newest, too."
+    );
     let unread = FakeRestore {
         pc: FakePc::without_rights(),
         ..FakeRestore::default()
@@ -410,6 +432,17 @@ fn the_question_names_the_point_and_says_that_there_is_no_way_back() {
     let mut nameless = points.all[1].clone();
     nameless.description.clear();
     assert!(ask_remove(&nameless, "x").words[0].starts_with("number 45, made"));
+    // One made before a change of Mister Cleaner's own is the way back from it: that is said. One a
+    // person made with it isn't.
+    let says = |name: &str| {
+        let mut ours = points.all[1].clone();
+        ours.description = name.into();
+        let words = ask_remove(&ours, "x").words.join(" ");
+        words.contains("before one of its own changes")
+    };
+    assert!(says("Mister Cleaner: Registry"));
+    assert!(!says(NAME));
+    assert!(!says("Example Office"));
     let make = ask_make().words.join(" ");
     assert!(make.contains("removes the oldest one"), "{make}");
 }
@@ -419,7 +452,7 @@ fn making_a_point_tells_of_older_ones_that_went_for_it() {
     let progress = RunProgress::default();
     let mut windows = FakeRestore::default();
     let made = make(&mut windows, &progress);
-    assert_eq!(made.older_gone, Some(0));
+    assert_eq!(made.gone, Some(Gone::default()));
     assert_eq!(made.says(), "The restore point is made.");
     assert_eq!(listed(&windows.pc).newest().unwrap().description, NAME);
 
@@ -427,10 +460,10 @@ fn making_a_point_tells_of_older_ones_that_went_for_it() {
         pc.points.as_mut().unwrap().drain(..2);
     }));
     let made = make(&mut windows, &progress);
-    assert_eq!(made.older_gone, Some(2));
+    assert_eq!(made.gone.unwrap().all, 2);
     assert_eq!(
         made.says(),
-        "The restore point is made. 2 older restore points went to make room."
+        "The restore point is made. For it, 2 older restore points went to make room."
     );
 
     windows.makes_none = Some(failed("System Restore is off"));
@@ -439,7 +472,7 @@ fn making_a_point_tells_of_older_ones_that_went_for_it() {
         "No restore point was made: System Restore is off."
     );
     windows.pc.points = Err(WmiError::TimedOut);
-    assert_eq!(make(&mut windows, &progress).older_gone, None);
+    assert_eq!(make(&mut windows, &progress).gone, None);
 }
 
 #[test]

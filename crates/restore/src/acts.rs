@@ -12,6 +12,10 @@ use crate::read::{Point, Points, Why};
 /// The name a point made here gets.
 pub const NAME: &str = "Mister Cleaner: made by hand";
 
+/// How the names of the points begin that Mister Cleaner makes; the change engine's own, made before
+/// its changes, too.
+const OURS: &str = "Mister Cleaner: ";
+
 /// The words before an act, for the app's shared box.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question {
@@ -73,15 +77,23 @@ pub fn ask_remove(point: &Point, made: &str) -> Question {
         "" => format!("number {}", point.number),
         name => format!("\u{201c}{name}\u{201d}, number {}", point.number),
     };
+    let mut words = vec![format!("{name}, made {made}.")];
+    if point.description.starts_with(OURS) && point.description != NAME {
+        words.push(
+            "By its name, Mister Cleaner made this point before one of its own changes: it is the \
+             way back if that change did harm."
+                .into(),
+        );
+    }
+    words.push(
+        "This can't be undone. Windows can't be taken back to that day any more, and nothing \
+         brings the point back."
+            .into(),
+    );
+    words.push("The newer restore points and your own files stay as they are.".into());
     Question {
         title: "Remove this restore point for good?".into(),
-        words: vec![
-            format!("{name}, made {made}."),
-            "This can't be undone. Windows can't be taken back to that day any more, and nothing \
-             brings the point back."
-                .into(),
-            "The newer restore points and your own files stay as they are.".into(),
-        ],
+        words,
         button: "Remove for good",
     }
 }
@@ -96,8 +108,8 @@ pub trait Remover {
 /// How a removal ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Removed {
-    /// It is gone; `others`: how many other points went meanwhile.
-    Done { others: usize },
+    /// It is gone; `others`: the other points that went meanwhile.
+    Done { others: Gone },
     /// Windows wasn't asked.
     Kept(Keep),
     /// Windows refused, with its status, and the point is still there.
@@ -128,7 +140,7 @@ pub fn remove(windows: &mut dyn Remover, point: &Point) -> Removed {
     };
     match (after.by_number(point.number), status) {
         (None, _) => Removed::Done {
-            others: gone(&before, &after).saturating_sub(1),
+            others: gone(&before, &after, Some(point.number)),
         },
         (Some(_), 0) => Removed::StillThere,
         (Some(_), status) => Removed::Refused(status),
@@ -138,12 +150,12 @@ pub fn remove(windows: &mut dyn Remover, point: &Point) -> Removed {
 impl Removed {
     pub fn says(self) -> String {
         match self {
-            Removed::Done { others: 0 } => "The restore point is removed.".into(),
             Removed::Done { others } => {
-                format!(
-                    "The restore point is removed. Meanwhile {} too.",
-                    went(others)
-                )
+                let mut text = "The restore point is removed.".to_string();
+                if others.all > 0 {
+                    text += &format!(" Meanwhile {} too.", others.says("other"));
+                }
+                text
             }
             Removed::Kept(keep) => format!("Nothing was removed. {}", keep.says()),
             Removed::Refused(status) => {
@@ -161,16 +173,37 @@ impl Removed {
     }
 }
 
-/// How many points of `before` aren't in `after`.
-fn gone(before: &Points, after: &Points) -> usize {
-    let missing = |p: &&Point| after.by_number(p.number).is_none();
-    before.all.iter().filter(missing).count()
+/// Points that aren't in the list any more.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Gone {
+    pub all: usize,
+    /// The one that was the newest is among them.
+    pub newest: bool,
 }
 
-fn went(n: usize) -> String {
-    match n {
-        1 => "1 older restore point went".into(),
-        n => format!("{n} older restore points went"),
+/// The points of `before` that aren't in `after`, without the one numbered `but`.
+fn gone(before: &Points, after: &Points, but: Option<u32>) -> Gone {
+    let missing = |p: &&Point| Some(p.number) != but && after.by_number(p.number).is_none();
+    Gone {
+        all: before.all.iter().filter(missing).count(),
+        newest: before.newest().filter(missing).is_some(),
+    }
+}
+
+impl Gone {
+    /// "2 older restore points went", with `which` they are.
+    fn says(self, which: &str) -> String {
+        match self {
+            Gone {
+                all: 1,
+                newest: true,
+            } => "the restore point that was the newest went".into(),
+            Gone { all: 1, .. } => format!("1 {which} restore point went"),
+            Gone { all, newest: true } => {
+                format!("{all} {which} restore points went, with the one that was the newest,")
+            }
+            Gone { all, .. } => format!("{all} {which} restore points went"),
+        }
     }
 }
 
@@ -205,20 +238,20 @@ pub trait Maker {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Made {
     pub result: RestorePointResult,
-    /// How many older points are gone since; none when that couldn't be told.
-    pub older_gone: Option<usize>,
+    /// The points that are gone since; none when that couldn't be told.
+    pub gone: Option<Gone>,
 }
 
-/// Makes a restore point, and counts the older ones that Windows removed for it.
+/// Makes a restore point, and counts the ones that went for it.
 pub fn make(windows: &mut dyn Maker, progress: &RunProgress) -> Made {
     let before = windows.points();
     let result = windows.make(NAME, progress);
     let after = windows.points();
-    let older_gone = match (before, after) {
-        (Ok(b), Ok(a)) if b.unread == 0 && a.unread == 0 => Some(gone(&b, &a)),
+    let gone = match (before, after) {
+        (Ok(b), Ok(a)) if b.unread == 0 && a.unread == 0 => Some(gone(&b, &a, None)),
         _ => None,
     };
-    Made { result, older_gone }
+    Made { result, gone }
 }
 
 impl Made {
@@ -231,10 +264,15 @@ impl Made {
             }
             Err(NoRestorePoint::Cancelled(point)) => format!("Cancelled: {point}."),
         };
-        match self.older_gone {
-            Some(0) => {}
-            Some(n) => text += &format!(" {} to make room.", went(n)),
-            None => text += " Whether an older one went to make room isn't known.",
+        match self.gone {
+            Some(Gone { all: 0, .. }) => {}
+            Some(gone) if self.result.is_ok() => {
+                text += &format!(" For it, {} to make room.", gone.says("older"));
+            }
+            Some(gone) => {
+                text += &format!(" Meanwhile {}.", gone.says("other").trim_end_matches(','))
+            }
+            None => text += " Whether another one went isn't known.",
         }
         text
     }
