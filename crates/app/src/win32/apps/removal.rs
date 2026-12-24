@@ -3,6 +3,8 @@
 //!
 //! No test on a person's own PC calls [`remove`] or [`register`]: they run in a test machine.
 
+use std::cell::OnceCell;
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use mcl_changes::{Back, ErrorKind, PackageInfo, SysError, SysResult};
@@ -53,6 +55,8 @@ fn error(code: HRESULT) -> SysError {
         0x8007_0005 => (AccessDenied, "Windows refused"),
         // ERROR_INSTALL_POLICY_FAILURE, ERROR_DEPLOYMENT_BLOCKED_BY_POLICY
         0x8007_3CFF | 0x8007_3D01 => (AccessDenied, "a rule of this PC's owner forbids it"),
+        // ERROR_INSTALL_FAILED: what putting one back says when its files are gone.
+        0x8007_3CF9 => (Other, "Windows couldn't install it"),
         // ERROR_REMOVE_FAILED: also what an app that belongs to Windows answers.
         0x8007_3CFA => (Other, "Windows couldn't remove it"),
         // E_NOINTERFACE
@@ -87,40 +91,60 @@ fn info(p: Package, kept: bool, from_store: bool) -> PackageInfo {
     }
 }
 
-/// Whether Windows says it keeps `family`'s files for new accounts. It tells only administrators,
-/// and only from Windows 10 2004: no answer is a no, so nothing is promised on a guess.
-fn kept_here(m: &PackageManager, family: &HSTRING) -> bool {
+/// The families Windows says it keeps the files of for new accounts. It tells only administrators,
+/// and only from Windows 10 2004: no answer is none, so nothing is promised on a guess.
+fn kept_here(m: &PackageManager) -> HashSet<String> {
+    let mut out = HashSet::new();
     let Ok(all) = m.FindProvisionedPackages() else {
-        return false;
+        return out;
     };
-    let count = all.Size().unwrap_or(0);
-    (0..count).any(|n| {
-        let own = all.GetAt(n).and_then(|p| p.Id()?.FamilyName());
-        own.is_ok_and(|f| f == *family)
-    })
+    for n in 0..all.Size().unwrap_or(0) {
+        let family = all.GetAt(n).and_then(|p| p.Id()?.FamilyName());
+        out.extend(family.map(|f| f.to_string()));
+    }
+    out
 }
 
 /// The app with this full name, if this account has it.
 pub fn installed(full_name: &str) -> SysResult<Option<PackageInfo>> {
-    use windows::ApplicationModel::PackageSignatureKind;
+    let mut one = installed_all(&[full_name]);
+    one.pop().expect("one answer for one name")
+}
+
+/// [`installed`] of each of these, in their order. What the other packages say of an app takes a
+/// second or two to read: once for all of them, and not at all when none of them is there.
+pub fn installed_all(full_names: &[&str]) -> Vec<SysResult<Option<PackageInfo>>> {
     let windows = system_dir().and_then(|d| std::fs::canonicalize(d).ok());
-    let mut found = None;
-    ask(|m| {
-        let name = HSTRING::from(full_name);
-        // An empty security id means the current account.
-        let package = match m.FindPackageByUserSecurityIdPackageFullName(h!(""), &name) {
-            Ok(p) => p,
-            // Nothing, without a failure: it isn't installed.
-            Err(e) if e.code().is_ok() => return Ok(()),
-            Err(e) => return Err(e),
+    let mut out = Vec::new();
+    let asked = ask(|m| {
+        let around = OnceCell::new();
+        let one = |name: &str| -> Result<Option<PackageInfo>> {
+            // An empty security id means the current account.
+            let name = HSTRING::from(name);
+            let package = match m.FindPackageByUserSecurityIdPackageFullName(h!(""), &name) {
+                Ok(p) => p,
+                // Nothing, without a failure: it isn't installed.
+                Err(e) if e.code().is_ok() => return Ok(None),
+                Err(e) => return Err(e),
+            };
+            let (around, kept) = around.get_or_init(|| (Around::read(m), kept_here(m)));
+            let kept = kept.contains(&package.Id()?.FamilyName()?.to_string());
+            let package = read(&package, windows.as_deref(), around)?;
+            let from_store = package.from_store;
+            Ok(Some(info(package, kept, from_store)))
         };
-        let from_store = package.SignatureKind() == Ok(PackageSignatureKind::Store);
-        let kept = kept_here(m, &package.Id()?.FamilyName()?);
-        let package = read(&package, windows.as_deref(), &Around::read(m))?;
-        found = Some(info(package, kept, from_store));
+        out.extend(
+            full_names
+                .iter()
+                .map(|n| one(n).map_err(|e| error(e.code()))),
+        );
         Ok(())
-    })?;
-    Ok(found)
+    });
+    match asked {
+        Ok(()) => out,
+        // Nothing could be asked at all.
+        Err(e) => full_names.iter().map(|_| Err(e.clone())).collect(),
+    }
 }
 
 /// Whether this account has any version of the app.
@@ -137,6 +161,22 @@ pub fn has(family: &str) -> SysResult<bool> {
         Ok(())
     })?;
     Ok(any)
+}
+
+/// Whether Windows says that it is at work on the app with this full name (from Windows 10); not on
+/// one that isn't there.
+pub fn at_work(full_name: &str) -> SysResult<bool> {
+    let mut says = false;
+    ask(|m| {
+        let name = HSTRING::from(full_name);
+        says = match m.FindPackageByUserSecurityIdPackageFullName(h!(""), &name) {
+            Ok(p) => p.Status()?.DeploymentInProgress()?,
+            Err(e) if e.code().is_ok() => false,
+            Err(e) => return Err(e),
+        };
+        Ok(())
+    })?;
+    Ok(says)
 }
 
 /// What came of work Windows was asked to do: its `status` (an `AsyncStatus`) until it has ended or
@@ -268,6 +308,8 @@ mod tests {
         assert!(with(|p| p.additions = Additions::Unread));
         assert!(with(|p| p.linux = Linux::Yes));
         assert!(with(|p| p.linux = Linux::Unread));
+        // A new part of Windows, which only its publisher tells.
+        assert!(with(|p| p.publisher_id = "cw5n1h2txyewy".into()));
     }
 
     #[test]
@@ -277,6 +319,7 @@ mod tests {
             (0x8007_3D02, ErrorKind::InUse),
             (0x8007_0005, ErrorKind::AccessDenied),
             (0x8007_3CFA, ErrorKind::Other),
+            (0x8007_3CF9, ErrorKind::Other),
             (0x8000_4002, ErrorKind::Unsupported),
             (0x8000_4005, ErrorKind::Other),
         ] {
@@ -421,6 +464,24 @@ mod tests {
             names.len().min(20),
             began.elapsed().as_millis()
         );
+        let first: Vec<&str> = names.iter().take(20).map(String::as_str).collect();
+        let began = Instant::now();
+        let read = installed_all(&first);
+        let failed = read.iter().filter(|r| r.is_err()).count();
+        println!(
+            "AT ONCE\t{} in {} ms\tfailed {failed}",
+            read.len(),
+            began.elapsed().as_millis()
+        );
+        // Why the made-up host stays: that others need it, not that nobody signed it.
+        for p in super::super::packages()
+            .map(|f| f.packages)
+            .unwrap_or_default()
+        {
+            if p.additions != Additions::None {
+                println!("ADDITIONS\t{}\t{:?}", p.full_name, p.additions);
+            }
+        }
     }
 
     /// Reads only, of names nothing has.
@@ -434,5 +495,7 @@ mod tests {
         assert_eq!(has("No.Such.Package_0000000000000"), Ok(false));
         let full = "No.Such.Package_1.0.0.0_x64__0000000000000";
         assert_eq!(installed(full), Ok(None));
+        assert_eq!(installed_all(&[full, full]), [Ok(None), Ok(None)]);
+        assert_eq!(at_work(full), Ok(false));
     }
 }
