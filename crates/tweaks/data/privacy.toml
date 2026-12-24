@@ -2013,3 +2013,32 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-notifications"
+name = "Apps can't read my notifications"
+does = "No app from the Store can read the notifications of others. Other programs are not affected."
+loses = "Watches and phones that show your PC's notifications through an app no longer get them."
+page = "privacy"
+group = "What apps may use"
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-notifications"
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessnotifications" },
+    { from = 15063, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessnotifications", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessNotifications"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
