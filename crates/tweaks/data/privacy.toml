@@ -120,3 +120,33 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "diagnostic-onesettings"
+name = "Stop downloading settings from OneSettings"
+does = "Windows no longer connects to the OneSettings service to fetch settings while it runs."
+loses = "Changes Microsoft makes to features from afar no longer reach this PC."
+warning = "Microsoft says that apps which use this service may stop working."
+page = "privacy"
+group = "Diagnostic data"
+words = ["cloud configuration", "telemetry"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#disableonesettingsdownloads" },
+    { from = 22000, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system#disableonesettingsdownloads", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'
+name = "DisableOneSettingsDownloads"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
