@@ -334,8 +334,7 @@ impl State {
 
     /// Waits for the made-up PC's scan, then shows the state `which`.
     fn show_state(&mut self, which: &str) {
-        let limit = Instant::now() + Duration::from_secs(5);
-        while self.scan.stand == Stand::Scanning && Instant::now() < limit {
+        while self.scan.stand == Stand::Scanning {
             self.scan.look(Instant::now());
             std::thread::sleep(Duration::from_millis(1));
         }
