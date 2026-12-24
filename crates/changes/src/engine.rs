@@ -4213,6 +4213,8 @@ impl<S: System> Engine<S> {
     /// Whether a change stands (or may): an undo of an earlier one on its target waits for it.
     fn stands(&self, batch: u64, seq: u32) -> bool {
         self.step(batch, seq).is_some_and(|s| match s.status {
+            // Another folder is at its place: what was in the old one can go into that.
+            _ if self.there_again(&s.step.change) => false,
             // Nothing of it is held any more (a virus scanner took it, or nobody knows): no undo of
             // it can come first, so none is waited for. (What is at its place now is never written
             // over.)
