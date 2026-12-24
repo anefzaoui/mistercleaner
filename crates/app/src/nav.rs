@@ -10,18 +10,37 @@ pub enum Section {
     Debloat,
     SysInfo,
     Options,
+    Recover,
 }
 
+/// Whether the window has the Recover section (#60): only in a build that asks for it
+/// (`--features recover`), until a step of it is released.
+pub const RECOVER: bool = cfg!(feature = "recover");
+
 impl Section {
-    pub const ALL: [Section; 7] = [
-        Section::Health,
-        Section::Custom,
-        Section::Registry,
-        Section::Tools,
-        Section::Debloat,
-        Section::SysInfo,
-        Section::Options,
-    ];
+    /// The sections of this build, in the window's order.
+    pub const ALL: [Section; 7 + RECOVER as usize] = {
+        const EVERY: [Section; 8] = [
+            Section::Health,
+            Section::Custom,
+            Section::Registry,
+            Section::Tools,
+            Section::Debloat,
+            Section::SysInfo,
+            Section::Recover,
+            Section::Options,
+        ];
+        let mut all = [Section::Health; 7 + RECOVER as usize];
+        let (mut i, mut n) = (0, 0);
+        while i < EVERY.len() {
+            if RECOVER || !matches!(EVERY[i], Section::Recover) {
+                all[n] = EVERY[i];
+                n += 1;
+            }
+            i += 1;
+        }
+        all
+    };
 
     pub fn id(self) -> &'static str {
         match self {
@@ -32,6 +51,7 @@ impl Section {
             Section::Debloat => "debloat",
             Section::SysInfo => "sysinfo",
             Section::Options => "options",
+            Section::Recover => "recover",
         }
     }
 
@@ -44,6 +64,7 @@ impl Section {
             Section::Debloat => "Debloat",
             Section::SysInfo => "System Info",
             Section::Options => "Options",
+            Section::Recover => "Recover",
         }
     }
 
@@ -53,13 +74,14 @@ impl Section {
 
     /// Whether a page of the section asks this PC's devices something when it is shown: System
     /// Info's Summary and Storage pages ask the drives while they show, and Debloat's Apps page
-    /// reads every Store app's folder, on whichever drive it is, for its size. A start never opens
+    /// reads every Store app's folder, on whichever drive it is, for its size; Recover searches
+    /// drives. A start never opens
     /// such a section by itself ([`reopened`]): a drive that is failing or asleep is asked only
     /// when the person goes there. No `_` arm: a new section has to answer, and so has a section
     /// whose pages come to ask.
     pub fn asks_devices(self) -> bool {
         match self {
-            Section::SysInfo | Section::Debloat => true,
+            Section::SysInfo | Section::Debloat | Section::Recover => true,
             Section::Health
             | Section::Custom
             | Section::Registry
@@ -182,6 +204,14 @@ mod tests {
         }
         assert_eq!(reopened("sysinfo/storage"), None);
         assert_eq!(reopened("sysinfo/nothing"), None);
+    }
+
+    /// Hidden means not reachable by its name either.
+    #[test]
+    fn recover_is_there_only_in_a_build_that_asks_for_it() {
+        assert_eq!(Section::ALL.contains(&Section::Recover), RECOVER);
+        assert_eq!(target("recover").is_some(), RECOVER);
+        assert_eq!(Section::ALL.last(), Some(&Section::Options));
     }
 
     #[test]
