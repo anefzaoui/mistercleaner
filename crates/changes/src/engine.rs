@@ -3538,7 +3538,11 @@ impl<S: System> Engine<S> {
             .and_then(|b| b.steps.get(&seq))
             .ok_or(UndoError::NoSuchChange)?;
         let mut half = false;
+        // Whatever a cut left unknown of it: the old folder is held, and another is at its place.
+        let again = matches!(view.status, Status::Done | Status::Unknown(_))
+            && self.made_again((batch, seq), &view.step);
         match &view.status {
+            _ if again => {}
             Status::Done => {}
             // What is left of a half removed key is as it was, or its program wrote there since. Of
             // the other kinds none is half made: what is neither as before nor as changed isn't ours.
@@ -3585,6 +3589,14 @@ impl<S: System> Engine<S> {
             self.foreign(b, step, false) && !said
         }) {
             return Err(UndoError::OtherAccount);
+        }
+        // Before what a later change took in the new folder: that isn't in the old one's way.
+        if again
+            && self
+                .check(&step.change, guard, &mut IdCache::default())
+                .is_ok()
+        {
+            return Ok(UndoPlan::Revert(Box::new(step.clone()), None, over));
         }
         // A later change that still stands on the same target comes first.
         if let Some((b, s)) = standing.find(&step.change.target(&self.hives), (batch, seq)) {
@@ -3710,6 +3722,9 @@ impl<S: System> Engine<S> {
                         match self.check(&step.change, guard, &mut IdCache::default()) {
                             Err(r) => Err(UndoError::Refused(r)),
                             // Up to a whole chunk was undone since its place was looked at.
+                            Ok(_) if self.made_again((batch, seq), &step) => {
+                                self.leave_the_new_folder((batch, seq), &step)
+                            }
                             Ok(checked) => {
                                 self.free_to_undo((batch, seq), &step, over).and_then(|()| {
                                     let at = (batch, seq);
@@ -3847,6 +3862,40 @@ impl<S: System> Engine<S> {
             }
             _ => false,
         }
+    }
+
+    /// Whether a plain folder is at the place of a folder that was removed: not a link, nor one kept in the
+    /// cloud. Its program made it anew.
+    fn there_again(&self, change: &Change) -> bool {
+        let Change::RemoveEmptyFolder { path, .. } = change else {
+            return false;
+        };
+        matches!(self.sys.path_info(path), Ok(Some(p)) if p.dir)
+            && matches!(self.sys.look(path), Ok(Some(f)) if f.kind == EntryKind::Folder && !f.cloud)
+    }
+
+    /// [`Engine::there_again`], and the old one is still held, with nothing in it.
+    fn made_again(&self, at: Pos, step: &Step) -> bool {
+        self.there_again(&step.change)
+            && self.moved(at, step).is_some_and(|id| {
+                let held = self.held(at, step);
+                held.is_some_and(|h| matches!(self.sys.folder_is_empty(&h, id), Ok(true)))
+            })
+    }
+
+    /// The undo of an emptied folder that is there again: the new one stays as it is, with its own rights
+    /// and dates, and the empty one that was held goes. The deletion itself says whether it is empty.
+    fn leave_the_new_folder(&mut self, at: Pos, step: &Step) -> Result<(), UndoError> {
+        let held = self.held_or_err(at, step).map_err(UndoError::System)?;
+        let id = expect_id(step.id).map_err(UndoError::System)?;
+        self.sys
+            .delete_empty_folder(&held, id)
+            .map_err(|e| match e.kind {
+                ErrorKind::AlreadyExists => UndoError::Drifted(
+                    "another folder is there, and something is in the held one".to_owned(),
+                ),
+                _ => UndoError::System(e),
+            })
     }
 
     /// Looks at a change's place again right before its undo writes there: what another program made
