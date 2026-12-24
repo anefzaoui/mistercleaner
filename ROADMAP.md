@@ -238,7 +238,10 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
   - 📋 Stopping apps from coming back
   - 📋 Edge, OneDrive and old Teams where they aren't Store apps
 - 📋 Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
-- 📋 Privacy; AI features, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
+- 🔄 Privacy; AI features, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
+  - 🔄 The entries: diagnostic data, activity history, search, location, speech and typing, what apps may use, account and sync; Copilot, Recall, Click to Do, and the AI in Paint, Notepad, Edge and Chrome
+  - 📋 Tried on a Home edition: whether it follows the policies
+  - 📋 The values Microsoft doesn't document tried on Windows 10 and 11, then shown
 - 📋 Edge and other programs ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
 - 📋 Services and tasks ([#32](https://github.com/anefzaoui/mistercleaner/issues/32))
 - 📋 Performance ([#33](https://github.com/anefzaoui/mistercleaner/issues/33))
