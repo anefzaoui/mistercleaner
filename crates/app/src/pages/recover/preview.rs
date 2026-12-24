@@ -6,7 +6,7 @@ use std::io::Cursor;
 use std::sync::{Arc, Mutex};
 
 use egui::ColorImage;
-use mcl_recover::{Found, Place, State};
+use mcl_recover::{Found, Place, State, Why};
 
 use super::search::{Got, lock};
 
@@ -105,6 +105,9 @@ fn hidden(f: &Found) -> Option<&'static str> {
     } else if f.state == State::Lost || f.place == Place::Unknown {
         // What is there now belongs to other files.
         Some("Nothing of it is left to show.")
+    } else if f.why == Why::Guess {
+        // Another file's content may be there, one still in use too.
+        Some("Where it was is only a guess, so nothing is shown.")
     } else if f.packed.is_some() {
         Some("Windows had packed it: it can't be shown.")
     } else {

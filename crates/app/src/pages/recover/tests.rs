@@ -200,7 +200,7 @@ fn the_chosen_file_is_shown_with_what_is_left() {
     page.choose("Red boat.png");
     assert!(page.says("The picture found"));
     assert!(page.says("220 x 160 pixels"));
-    assert!(page.says("Excellent. No other file has used its place since."));
+    assert!(page.says("Excellent. Its content passes its own checksums from start to end."));
     page.choose("Before we leave.txt");
     assert!(page.says("- fill the water tank"));
     // What is at a lost file's place is someone else's: it isn't shown.
