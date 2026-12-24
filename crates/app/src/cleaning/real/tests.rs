@@ -58,6 +58,8 @@ struct Tried {
     own: bool,
     no_documents: bool,
     databases: bool,
+    /// More sets than the plan made, by their first and last change.
+    more_sets: Vec<(u32, u32)>,
 }
 
 impl Tried {
@@ -128,10 +130,16 @@ impl Way for Tried {
     }
 
     fn plan(&self, ask: &plan::Ask) -> Result<CleanPlan, NotPlanned> {
-        match self.databases {
+        let mut made = match self.databases {
             true => plan::plan_with_databases(ask),
             false => plan::plan(ask),
+        }?;
+        for &(first, last) in &self.more_sets {
+            let set = made.sets[0].clone();
+            assert_eq!((set.first, set.last), (1, 3), "the plan's own");
+            made.sets.push(plan::Together { first, last, ..set });
         }
+        Ok(made)
     }
 }
 
@@ -198,6 +206,7 @@ fn world_with(
         own: true,
         no_documents: false,
         databases: false,
+        more_sets: Vec::new(),
     };
     change(&mut way);
     let real = Real::start(way, move || defs, || {});
@@ -930,6 +939,56 @@ fn a_database_goes_whole_or_stays_whole() {
             let left: u64 = cleaned.all.left.iter().map(|(_, n)| n).sum();
             assert_eq!((left, cleaned.clean), (3, None), "{case}: {cleaned:?}");
         }
+    }
+}
+
+/// A set inside another, or across its end, is a fault of ours that the engine doesn't refuse: nothing is
+/// cleaned then, and the look can't be confirmed.
+#[test]
+fn sets_that_overlap_start_no_clean() {
+    // Item by item: the database's three files are 1 to 3, the others 4 and 5.
+    let ini = "[Cache *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\Cache|data.db\n\
+               [Logs *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\Cache|*.log\n";
+    let mut head = b"SQLite format 3\0".to_vec();
+    head.resize(512, 0);
+    let (good, bad) = (true, false);
+    for (more, fine) in [
+        (vec![(4, 5)], good),
+        (vec![(4, 4), (5, 5)], good),
+        (vec![(2, 2)], bad),
+        (vec![(1, 5)], bad),
+        (vec![(3, 4)], bad),
+        (vec![(1, 3)], bad),
+        (vec![(4, 5), (5, 5)], bad),
+        (vec![(5, 6)], bad),
+        (vec![(5, 4)], bad),
+        (vec![(0, 0)], bad),
+    ] {
+        let mut w = world_of(ini, |t| {
+            t.databases = true;
+            t.more_sets = more.clone();
+        });
+        let names = ["data.db", "data.db-wal", "data.db-shm", "a.log", "b.log"];
+        let all = names.map(|n| w.local(&format!(r"Cache\{n}")));
+        write(&all[0], &head);
+        for path in &all[1..] {
+            write(path, b"more");
+        }
+        let rows = w.rows.clone();
+        let mut number = 0;
+        let told = w.ask(|real, n| {
+            number = n;
+            real.look(n, rows);
+        });
+        match told {
+            News::Looked(looked) if fine => assert_eq!(looked.all.files, 5, "{more:?}"),
+            News::Failed(Failed::Inside) if !fine => {
+                let again = w.failed(|real, n| real.clean(n, number, How::Keep));
+                assert_eq!(again, Failed::Inside, "{more:?}");
+            }
+            other => panic!("{more:?}: {other:?}"),
+        }
+        assert!(all.iter().all(|p| p.exists()), "{more:?}");
     }
 }
 
