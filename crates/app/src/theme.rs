@@ -191,6 +191,8 @@ pub struct Theme {
     pub action_text: Color32,
     pub action_off_bg: Color32,
     pub action_off_text: Color32,
+    /// The button that deletes for good: its words and its border, on a button's own background.
+    pub delete: Color32,
     /// Analyze's progress bar: what is done, and the rest.
     pub progress: Color32,
     pub progress_track: Color32,
@@ -289,6 +291,7 @@ pub static LIGHT: Theme = Theme {
     action_text: rgb(0xFFFFFF),
     action_off_bg: rgb(0xD2D2D2),
     action_off_text: rgb(0x363636),
+    delete: rgb(0xA51414),
     // The reference's progress bar while it analyzes.
     progress: rgb(0x6FCC9F),
     progress_track: rgb(0xF7F3F7),
@@ -381,6 +384,7 @@ pub static DARK: Theme = Theme {
     action_text: rgb(0xFFFFFF),
     action_off_bg: rgb(0x3A3A3A),
     action_off_text: rgb(0x9A9A9A),
+    delete: rgb(0xFF9C94),
     progress: rgb(0x4CAF84),
     progress_track: rgb(0x2E2E2E),
     health_ring: rgb(0x2C3B52),
@@ -592,6 +596,8 @@ mod tests {
                 ("thumb, hovered", t.thumb_hot, t.track, 2.0),
                 ("thumb, held", t.thumb_press, t.track, 2.0),
                 // #111: the column headers' titles and the sort chevron on each state.
+                ("delete for good", t.delete, t.button_bg, 4.5),
+                ("delete for good, hovered", t.delete, t.button_hover_bg, 4.5),
                 ("header title, hovered", t.panel_text, t.header_hot, 4.5),
                 ("header title, held", t.panel_text, t.header_press, 4.5),
                 ("header title, sorted", t.panel_text, t.header_sorted, 4.5),
