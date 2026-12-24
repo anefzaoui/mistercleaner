@@ -158,7 +158,7 @@ impl Stops {
 
     /// The part of the halted key that its import makes first: its values, rule and class, and some of
     /// its subkeys, as Windows makes them one after the other.
-    pub(super) fn half_import(&self) -> Box<dyn Fn(&RegKey, &RegTree) -> Option<RegTree>> {
+    pub(super) fn half_import(&self) -> super::super::super::Half {
         let half = self.half.path.clone();
         Box::new(move |key, tree| {
             let mut part = is_at(&key.path, &half).then(|| tree.clone())?;

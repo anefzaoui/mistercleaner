@@ -64,8 +64,8 @@ fn vm_on_a_full_drive_nothing_is_lost_and_held_files_come_back() {
     std::fs::create_dir(&data).unwrap();
     let file = |part: usize, i: usize| work.join(format!("p{part}-{i}.tmp"));
     let content = |part: usize, i: usize| format!("{part} {i}\n").repeat(200).into_bytes();
-    for part in 0..3 {
-        for i in 0..FILES[part] {
+    for (part, count) in FILES.into_iter().enumerate() {
+        for i in 0..count {
             std::fs::write(file(part, i), content(part, i)).unwrap();
         }
     }
@@ -94,12 +94,12 @@ fn vm_on_a_full_drive_nothing_is_lost_and_held_files_come_back() {
     };
     let mut engine = open().0;
     let mut batches = Vec::new();
-    for part in 0..2 {
+    for (part, count) in FILES.into_iter().enumerate().take(2) {
         let preview = engine.preview("Test", clean(part));
         let report = engine
             .run(&preview, &mut |_: &SysError| true)
             .expect("batch runs");
-        assert_eq!(report.done.len(), FILES[part], "{:?}", report.outcome);
+        assert_eq!(report.done.len(), count, "{:?}", report.outcome);
         batches.push(report.batch.expect("a batch"));
     }
     // A registry value beside them, whose old data only the journal has.

@@ -208,7 +208,8 @@ fn make_key(i: usize, top: &RegKey) {
         name: format!("k{i}"),
         values,
         subkeys: (0..10).map(sub).collect(),
-        security: (i % 10 == 0)
+        security: i
+            .is_multiple_of(10)
             .then(|| format!("O:{sid}G:{sid}D:P(A;CI;KA;;;{sid})(A;CI;KA;;;SY)(A;CI;KR;;;BU)")),
         class: (i % 10 == 1).then(|| "LoopKey".to_owned()),
         volatile: false,
@@ -220,7 +221,7 @@ fn make_key(i: usize, top: &RegKey) {
     assert_eq!(made.class, tree.class);
     assert_eq!(made.values.len(), 8);
     let rule = made.security.expect("its security");
-    assert_eq!(rule.contains("D:P"), i % 10 == 0, "{rule}");
+    assert_eq!(rule.contains("D:P"), i.is_multiple_of(10), "{rule}");
 }
 
 /// What the loop does with them: every key goes, half of the values are set, half are removed.
