@@ -6,12 +6,17 @@ use std::path::{Path, PathBuf};
 
 use mcl_cleaners::Env;
 
-use crate::{File, Hive, Pc};
+use crate::{Dir, File, Hive, Names, Pc, Refused};
 
 #[derive(Default)]
 pub struct FakePc {
     files: BTreeMap<String, File>,
     elsewhere: Vec<String>,
+    shut: Vec<String>,
+    /// Each link's path as written, and where it leads.
+    links: Vec<(String, String)>,
+    denied: Vec<String>,
+    refused: Vec<(Hive, String)>,
     keys: BTreeSet<(Hive, String)>,
     texts: BTreeMap<(Hive, String, String), String>,
     numbers: BTreeMap<(Hive, String, String), u32>,
@@ -59,6 +64,46 @@ impl FakePc {
         self
     }
 
+    /// A folder that is there and whose names can't be read.
+    pub fn shut(mut self, path: &str) -> FakePc {
+        self.shut.push(path.to_lowercase());
+        self
+    }
+
+    /// A link to a folder.
+    pub fn link(mut self, path: &str, to: &str) -> FakePc {
+        self.links.push((path.into(), to.into()));
+        self
+    }
+
+    /// Something in a folder that can't be looked at.
+    pub fn denied(mut self, path: &str) -> FakePc {
+        self.denied.push(path.into());
+        self
+    }
+
+    /// A key that is there and can't be read.
+    pub fn refuse(mut self, hive: Hive, key: &str) -> FakePc {
+        self.refused.push((hive, key.to_lowercase()));
+        self
+    }
+
+    fn open(&self, hive: Hive, key: &str) -> Result<(), Refused> {
+        let at = (hive, key.to_lowercase());
+        if self.refused.contains(&at) {
+            return Err(Refused);
+        }
+        Ok(())
+    }
+
+    /// `at` with a link on its way followed; none when there is none.
+    fn followed(&self, at: &str) -> Option<String> {
+        self.links.iter().find_map(|(from, to)| {
+            let rest = at.strip_prefix(&from.to_lowercase())?;
+            (rest.is_empty() || rest.starts_with('\\')).then(|| format!("{to}{rest}"))
+        })
+    }
+
     pub fn key(mut self, hive: Hive, key: &str) -> FakePc {
         self.keys.insert((hive, key.to_string()));
         self
@@ -91,27 +136,60 @@ impl FakePc {
 }
 
 impl Pc for FakePc {
-    fn folder(&self, path: &Path) -> Option<PathBuf> {
-        let at = low(path);
-        let away = self.elsewhere.iter().any(|e| at.starts_with(e.as_str()));
-        let there = !FakePc::below(self.files.keys().map(String::as_str), &at).is_empty();
-        (there && !away).then(|| path.to_path_buf())
+    fn folder(&self, path: &Path) -> Dir {
+        let (mut path, mut at) = (path.to_path_buf(), low(path));
+        if let Some(to) = self.followed(&at) {
+            at = to.to_lowercase();
+            path = PathBuf::from(to);
+        }
+        let in_it = |p: &String| at == *p || at.starts_with(&format!("{p}\\"));
+        if self.elsewhere.iter().any(in_it) {
+            return Dir::Closed;
+        }
+        if self.denied.iter().any(|p| p.to_lowercase() == at) {
+            return Dir::Closed;
+        }
+        let files = self.files.keys().map(String::as_str);
+        let links = self.links.iter().map(|(from, _)| from.as_str());
+        let there = !FakePc::below(files.chain(links), &at).is_empty();
+        if there || self.shut.contains(&at) {
+            Dir::At(path)
+        } else {
+            Dir::Nothing
+        }
     }
 
-    fn folders(&self, dir: &Path) -> Option<Vec<String>> {
-        let mut out: Vec<String> = Vec::new();
-        for rest in FakePc::below(self.files.keys().map(String::as_str), &low(dir)) {
+    fn folders(&self, dir: &Path) -> Option<Names> {
+        let at = low(dir);
+        if self.shut.contains(&at) {
+            return None;
+        }
+        let mut folders: Vec<String> = Vec::new();
+        for rest in FakePc::below(self.files.keys().map(String::as_str), &at) {
             if let Some((name, _)) = rest.split_once('\\')
-                && !out.iter().any(|o| o.eq_ignore_ascii_case(name))
+                && !folders.iter().any(|o| o.eq_ignore_ascii_case(name))
             {
-                out.push(name.to_string());
+                folders.push(name.to_string());
             }
         }
-        Some(out)
+        let direct = |all: Vec<&str>| {
+            let own = FakePc::below(all.into_iter(), &at).into_iter();
+            own.filter(|n| !n.contains('\\'))
+                .map(str::to_string)
+                .collect()
+        };
+        Some(Names {
+            folders,
+            links: direct(self.links.iter().map(|(from, _)| from.as_str()).collect()),
+            closed: direct(self.denied.iter().map(String::as_str).collect()),
+        })
     }
 
     fn read(&self, path: &Path, most: u64) -> File {
         let at = low(path);
+        if self.followed(&at).is_some() {
+            return File::Closed;
+        }
         let file = self.files.iter().find(|(p, _)| p.to_lowercase() == at);
         match file {
             None => File::Nothing,
@@ -120,33 +198,37 @@ impl Pc for FakePc {
         }
     }
 
-    fn keys(&self, hive: Hive, key: &str) -> Vec<String> {
+    fn keys(&self, hive: Hive, key: &str) -> Result<Vec<String>, Refused> {
+        self.open(hive, key)?;
         let of_hive = self.keys.iter().filter(|(h, _)| *h == hive);
         let mut out: Vec<String> = FakePc::below(of_hive.map(|(_, k)| k.as_str()), key)
             .into_iter()
             .map(|rest| rest.split('\\').next().unwrap_or_default().to_string())
             .collect();
         out.dedup();
-        out
+        Ok(out)
     }
 
-    fn values(&self, hive: Hive, key: &str) -> Vec<String> {
+    fn values(&self, hive: Hive, key: &str) -> Result<Vec<String>, Refused> {
+        self.open(hive, key)?;
         let key = key.to_lowercase();
         let texts = self
             .texts
             .keys()
             .filter(|(h, k, _)| *h == hive && *k == key);
-        texts.map(|(_, _, v)| v.clone()).collect()
+        Ok(texts.map(|(_, _, v)| v.clone()).collect())
     }
 
-    fn text(&self, hive: Hive, key: &str, value: &str) -> Option<String> {
+    fn text(&self, hive: Hive, key: &str, value: &str) -> Result<Option<String>, Refused> {
+        self.open(hive, key)?;
         let at = (hive, key.to_lowercase(), value.to_string());
-        self.texts.get(&at).cloned()
+        Ok(self.texts.get(&at).cloned())
     }
 
-    fn number(&self, hive: Hive, key: &str, value: &str) -> Option<u32> {
+    fn number(&self, hive: Hive, key: &str, value: &str) -> Result<Option<u32>, Refused> {
+        self.open(hive, key)?;
         let at = (hive, key.to_lowercase(), value.to_string());
-        self.numbers.get(&at).copied()
+        Ok(self.numbers.get(&at).copied())
     }
 
     fn expand(&self, s: &str) -> String {
