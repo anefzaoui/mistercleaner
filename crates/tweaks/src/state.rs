@@ -9,11 +9,13 @@ use crate::model::*;
 /// The Windows the answers come from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Windows {
+    /// 0: it couldn't be read.
     pub build: u32,
-    /// None: a server, or an edition not known.
+    /// None: it couldn't be read.
     pub edition: Option<Edition>,
-    /// Joined to a domain, or managed by an organisation (MDM): a policy there is its.
-    pub managed: bool,
+    /// Joined to a domain, or managed by an organisation (MDM): a policy there is its. None: it
+    /// couldn't be read.
+    pub managed: Option<bool>,
 }
 
 /// One thing to read. Nothing else is read for a tweak.
@@ -22,6 +24,8 @@ pub enum Ask {
     Value(Place),
     Service(String),
     Task(String),
+    /// How much is in a key: before a switch takes the whole key away.
+    Contents(RegKey),
 }
 
 impl Ask {
@@ -31,6 +35,7 @@ impl Ask {
             Ask::Value(p) => format!("v|{}|{}", p.key.id(), p.name.to_lowercase()),
             Ask::Service(s) => format!("s|{}", s.to_lowercase()),
             Ask::Task(t) => format!("t|{}", t.to_lowercase()),
+            Ask::Contents(k) => format!("k|{}", k.id()),
         }
     }
 }
@@ -44,6 +49,11 @@ pub enum Fact {
     NoKey,
     Start(StartType),
     Enabled(bool),
+    /// The key's values and the keys right under it, counted.
+    Holds {
+        values: usize,
+        keys: usize,
+    },
     /// No such service or task on this PC.
     Missing,
     /// It couldn't be read, and why, for the person.
@@ -136,14 +146,34 @@ pub fn asks<'a>(tweaks: impl IntoIterator<Item = &'a Tweak>, windows: &Windows) 
         t.steps
             .iter()
             .filter(|s| s.is_for(windows.build))
-            .for_each(|s| add(s.what.ask()));
+            .for_each(|s| {
+                add(s.what.ask());
+                if let What::Value {
+                    place,
+                    off: Set::NoKey,
+                    ..
+                } = &s.what
+                {
+                    add(Ask::Contents(place.key.clone()));
+                }
+            });
     }
     out
 }
 
+/// Why a tweak can't be told to be for this Windows.
+pub(crate) enum Unfit {
+    No(String),
+    /// Which Windows this is couldn't be read: that is no "not for this PC".
+    Unread(&'static str),
+}
+
 /// Why a tweak isn't for this Windows; none when it is.
-pub(crate) fn unfit(t: &Tweak, windows: &Windows) -> Option<String> {
+fn unfit(t: &Tweak, windows: &Windows) -> Option<Unfit> {
     let build = windows.build;
+    if build == 0 {
+        return Some(Unfit::Unread("which Windows this is couldn't be told"));
+    }
     let here = |r: &Range| build >= r.from && r.to.is_none_or(|to| build <= to);
     let known = |r: &&Range| !matches!(r.proof, Proof::ToCheck(_));
     let edition = |r: &Range| {
@@ -156,9 +186,14 @@ pub(crate) fn unfit(t: &Tweak, windows: &Windows) -> Option<String> {
     {
         // A step for other builds only leaves nothing to do here.
         return (!t.steps.iter().any(|s| s.is_for(build)))
-            .then(|| "There is nothing to change on this Windows.".to_owned());
+            .then(|| Unfit::No("There is nothing to change on this Windows.".to_owned()));
     }
-    // Right build, wrong edition.
+    // Right build, wrong edition: every range that is left names its editions.
+    if windows.edition.is_none() && t.windows.iter().filter(known).any(|r| here(r)) {
+        return Some(Unfit::Unread(
+            "which edition of Windows this is couldn't be told",
+        ));
+    }
     let mut names: Vec<&str> = Vec::new();
     for r in t.windows.iter().filter(known).filter(|r| here(r)) {
         for e in &r.editions {
@@ -168,18 +203,20 @@ pub(crate) fn unfit(t: &Tweak, windows: &Windows) -> Option<String> {
         }
     }
     if !names.is_empty() {
-        return Some(format!("Only for these editions: {}.", names.join(", ")));
+        let names = names.join(", ");
+        return Some(Unfit::No(format!("Only for these editions: {names}.")));
     }
     if t.windows.iter().any(|r| here(r) && !known(&r)) {
-        return Some("Not known yet whether it works on this Windows.".to_owned());
+        let why = "Not known yet whether it works on this Windows.";
+        return Some(Unfit::No(why.to_owned()));
     }
     let later = t.windows.iter().filter(known).map(|r| r.from).min();
     let last = t.windows.iter().filter(known).filter_map(|r| r.to).max();
-    Some(match (later, last) {
+    Some(Unfit::No(match (later, last) {
         (Some(from), _) if build < from => format!("From {} on.", windows_name(from)),
         (_, Some(to)) if build > to => format!("Up to {}.", windows_name(to)),
         _ => "Not for this version of Windows.".to_owned(),
-    })
+    }))
 }
 
 /// What people call the Windows of a build: "Windows 11 22H2". A build between two is named with
@@ -282,8 +319,10 @@ pub(crate) fn stand(what: &What, fact: &Fact) -> Stand {
 
 /// A tweak's state from the answers.
 pub fn state(t: &Tweak, facts: &Facts) -> State {
-    if let Some(why) = unfit(t, &facts.windows) {
-        return State::NotForThis(why);
+    match unfit(t, &facts.windows) {
+        Some(Unfit::No(why)) => return State::NotForThis(why),
+        Some(Unfit::Unread(why)) => return State::Unread(why.to_owned()),
+        None => {}
     }
     for p in &t.decided_by {
         match facts.get(&Ask::Value(p.clone())) {
@@ -298,10 +337,15 @@ pub fn state(t: &Tweak, facts: &Facts) -> State {
         if let Fact::Unread(why) = fact {
             return State::Unread(why);
         }
-        if let (What::Value { policy: true, .. }, Fact::Value(_), true) =
-            (&step.what, &fact, facts.windows.managed)
-        {
-            return State::Organisation;
+        if let (What::Value { policy: true, .. }, Fact::Value(_)) = (&step.what, &fact) {
+            match facts.windows.managed {
+                Some(true) => return State::Organisation,
+                Some(false) => {}
+                None => {
+                    let why = "whether an organisation set it couldn't be told";
+                    return State::Unread(why.to_owned());
+                }
+            }
         }
         match stand(&step.what, &fact) {
             Stand::Unread => return State::Unread("Windows gave an answer of another kind".into()),
@@ -335,12 +379,13 @@ pub struct Detail {
     pub off: String,
 }
 
-/// Each thing the tweak sets on this Windows: as it is now, with the tweak on, and with it off.
+/// Each thing the tweak sets on this Windows: as it is now, with the tweak on, and with it off. All
+/// it sets on any Windows, when which one this is couldn't be read.
 pub fn details(t: &Tweak, facts: &Facts) -> Vec<Detail> {
     let enabled = |on: bool| if on { "enabled" } else { "disabled" }.to_owned();
     t.steps
         .iter()
-        .filter(|s| s.is_for(facts.windows.build))
+        .filter(|s| facts.windows.build == 0 || s.is_for(facts.windows.build))
         .map(|s| {
             let (policy, on, off) = match &s.what {
                 What::Value {
@@ -355,6 +400,7 @@ pub fn details(t: &Tweak, facts: &Facts) -> Vec<Detail> {
                 Fact::Start(s) => s.to_string(),
                 Fact::Enabled(on) => enabled(on),
                 Fact::Missing => "not on this PC".to_owned(),
+                Fact::Holds { .. } => "not a value".to_owned(),
                 Fact::Unread(why) => format!("couldn't be read ({why})"),
             };
             Detail {

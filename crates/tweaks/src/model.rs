@@ -34,7 +34,8 @@ pub struct Tweak {
     pub sources: Vec<Source>,
     /// Windows' own page for the same thing (`ms-settings:privacy`).
     pub settings: Option<String>,
-    /// Policy values that decide instead of this tweak while they are there: only read.
+    /// Policy values that decide instead of this tweak while they are there: only read, and never
+    /// one of its own.
     pub decided_by: Vec<Place>,
     pub steps: Vec<Step>,
 }
@@ -107,26 +108,25 @@ pub enum Edition {
     /// Enterprise, also LTSC and IoT; Windows 7 Ultimate.
     Enterprise,
     Education,
+    /// A server, or an edition not known here: only what is for every edition fits it.
+    Other,
 }
 
 impl Edition {
-    /// From Windows' `EditionID` (`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`). None for a
-    /// server or an edition not known here: only what is for every edition fits it.
-    pub fn from_id(id: &str) -> Option<Edition> {
+    /// From Windows' `EditionID` (`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`).
+    pub fn from_id(id: &str) -> Edition {
         let id = id.to_ascii_lowercase();
         let starts = |p: &str| id.starts_with(p);
-        if starts("server") {
-            None
-        } else if starts("core") || starts("home") || starts("starter") {
-            Some(Edition::Home)
+        if starts("core") || starts("home") || starts("starter") {
+            Edition::Home
         } else if starts("professional") {
-            Some(Edition::Pro)
+            Edition::Pro
         } else if starts("enterprise") || starts("iotenterprise") || starts("ultimate") {
-            Some(Edition::Enterprise)
+            Edition::Enterprise
         } else if starts("education") {
-            Some(Edition::Education)
+            Edition::Education
         } else {
-            None
+            Edition::Other
         }
     }
 
@@ -136,6 +136,7 @@ impl Edition {
             Edition::Pro => "Pro",
             Edition::Enterprise => "Enterprise",
             Edition::Education => "Education",
+            Edition::Other => "another edition",
         }
     }
 }

@@ -3,9 +3,12 @@
 
 use std::fmt;
 
-use mcl_changes::{Action, Ask, BatchKind, Engine, Outcome, System, UndoOptions};
+use mcl_changes::{Action, Ask, BatchKind, Engine, Outcome, Status, System, UndoOptions};
 
-use crate::plan::Plan;
+use crate::model::{Kind, Tweak, What};
+use crate::plan::{Plan, Want, plan};
+use crate::read::takes_admin;
+use crate::state::Facts;
 
 /// The engines a plan needs, one for each side; `admin` says which: with an administrator's rights,
 /// or the person's own.
@@ -123,4 +126,52 @@ pub fn take_back<E: Engines>(made: &Made, engines: &mut E) -> Result<(), Vec<Str
         }
     }
     if left.is_empty() { Ok(()) } else { Err(left) }
+}
+
+/// The batches of this tweak's last switch that still stand, from the engines' journals, so also
+/// after a restart: on each side the newest one of its name.
+pub fn made_before<E: Engines>(t: &Tweak, engines: &mut E) -> Result<Made, String> {
+    let admin = |what: &What| match what {
+        What::Value { place, .. } => takes_admin(&place.key),
+        _ => true,
+    };
+    let mut made = Made::default();
+    for side in [true, false] {
+        if !t.steps.iter().any(|s| admin(&s.what) == side) {
+            continue;
+        }
+        let last = (engines.engine(side)?.batches())
+            .filter(|b| b.kind == BatchKind::Tweak && b.title == t.name)
+            .filter(|b| b.steps.values().any(|s| s.status == Status::Done))
+            .last();
+        if let Some(batch) = last {
+            made.batches.push((side, batch.id));
+        }
+    }
+    Ok(made)
+}
+
+/// Switches a tweak off. One that Mister Cleaner switched on is undone: every value is again what it
+/// was before, not what Windows has by default. One that something else turned on goes to Windows'
+/// default. What an undo left ([`Stopped::Failed`]) was changed by something else since: with the
+/// facts read again, a plan to Windows' default can still be made.
+pub fn turn_off<E: Engines>(
+    t: &Tweak,
+    facts: &Facts,
+    engines: &mut E,
+    ask: &mut dyn Ask,
+) -> Result<(), Stopped> {
+    let refused = |why: String| Stopped::Refused(vec![why]);
+    if t.kind == Kind::Protection {
+        return Err(refused(crate::plan::NoPlan::Protection.to_string()));
+    }
+    let made = made_before(t, engines).map_err(refused)?;
+    if made.batches.is_empty() {
+        let plan = plan(t, facts, Want::Off).map_err(|why| refused(why.to_string()))?;
+        return make(&plan, engines, ask).map(|_| ());
+    }
+    take_back(&made, engines).map_err(|left| Stopped::Failed {
+        why: "something else changed it since".to_owned(),
+        left,
+    })
 }
