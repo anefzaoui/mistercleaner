@@ -271,18 +271,23 @@ fn a_key_left_as_it_is_leaves_no_saved_copy() {
 #[test]
 fn each_hive_a_batch_wrote_in_is_put_on_the_disk_once() {
     let env = with_key();
-    let machine = hklm(r"SOFTWARE\Cut");
-    env.fake.put_value(&machine, "v", RegValue::dword(1));
+    // Two hives of the computer's, beside the account's own.
+    let machine = [hklm(r"SOFTWARE\Cut"), hklm(r"SYSTEM\Cut")];
+    for key in &machine {
+        env.fake.put_value(key, "v", RegValue::dword(1));
+    }
     env.fake.registry_written();
     let mut engine = env.open();
     let mut changes = kinds();
     changes.retain(|c| !matches!(c, Change::DeleteKey { .. }));
-    for n in [2, 3] {
-        changes.push(Change::SetValue {
-            key: machine.clone(),
-            name: format!("v{n}"),
-            value: RegValue::dword(n),
-        });
+    for key in &machine {
+        for n in [2, 3] {
+            changes.push(Change::SetValue {
+                key: key.clone(),
+                name: format!("v{n}"),
+                value: RegValue::dword(n),
+            });
+        }
     }
     // Two changes to one value aren't for one batch.
     changes.remove(1);
@@ -295,7 +300,7 @@ fn each_hive_a_batch_wrote_in_is_put_on_the_disk_once() {
         .iter()
         .filter(|o| **o == Op::FlushKey)
         .count();
-    assert_eq!(flushes, 2);
+    assert_eq!(flushes, 3);
     let made = env.fake.snapshot();
     drop(engine);
     env.fake.power_cut();
