@@ -411,6 +411,14 @@ impl Pc for ThisPc {
         look_at(Path::new(&whole))
     }
 
+    fn long_name(&self, path: &Path) -> PathBuf {
+        // Asked for by another name (32-bit on 64-bit Windows), the answer would have that one.
+        if asked_as(path) != path {
+            return path.to_path_buf();
+        }
+        super::changes::long_form(path)
+    }
+
     fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
         use std::io::Read;
         let mut out = Vec::new();
@@ -552,6 +560,32 @@ mod tests {
         KEY_WRITE, REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_QWORD, REG_SZ, RegCreateKeyExW,
         RegDeleteTreeW, RegSetValueExW,
     };
+
+    /// A short name the drive keeps is told by its long one, folders too; a drive that keeps none has
+    /// only the long one, and what isn't there stays as it is.
+    #[test]
+    fn a_short_name_is_told_by_its_long_one() {
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+        let scratch = scratch();
+        let folder = scratch.path().join("A folder with a long name");
+        std::fs::create_dir(&folder).unwrap();
+        let file = folder.join("an uninstaller with a long name.exe");
+        std::fs::write(&file, "made up").unwrap();
+        // As Windows itself says it: the temporary folder may be given in short names.
+        let long = ThisPc.long_name(&file);
+        assert_eq!(long.file_name(), file.file_name());
+        assert_eq!(ThisPc.long_name(&long), long);
+        let asked = wide(&long.to_string_lossy());
+        let mut buf = [0u16; 512];
+        // SAFETY: a NUL-terminated path; `buf` holds as many characters as it says.
+        let n = unsafe { GetShortPathNameW(asked.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+        let short = PathBuf::from(String::from_utf16_lossy(&buf[..n as usize]));
+        println!("the drive keeps short names: {}", short != long);
+        assert!(short.is_file());
+        assert_eq!(ThisPc.long_name(&short), long);
+        let gone = long.with_file_name("GONE~1.EXE");
+        assert_eq!(ThisPc.long_name(&gone), gone);
+    }
 
     /// A key of this test's own under the account's, gone at its end.
     struct TestKey(String);

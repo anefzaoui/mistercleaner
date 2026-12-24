@@ -430,7 +430,7 @@ fn identity(h: &OwnedHandle) -> SysResult<Option<FileId>> {
 
 /// `path` with its short (8.3) names made long (`GetLongPathNameW`), or as it is when Windows
 /// can't (a part missing).
-fn long_form(path: &Path) -> PathBuf {
+pub(super) fn long_form(path: &Path) -> PathBuf {
     use windows_sys::Win32::Storage::FileSystem::GetLongPathNameW;
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut buf = vec![0u16; 512];
