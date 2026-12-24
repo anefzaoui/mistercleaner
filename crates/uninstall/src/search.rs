@@ -94,6 +94,14 @@ impl Folders {
         })
     }
 
+    /// Whether `folder` says nothing of where a program is: Windows', an installer's own, one of many
+    /// programs or a person's.
+    fn says_nothing(&self, folder: &str) -> bool {
+        self.wide(folder)
+            || self.closed.iter().any(|c| within(folder, c))
+            || folder.contains(r"\installshield installation information")
+    }
+
     /// Whether `folder` holds a whole place of many programs.
     fn wide(&self, folder: &str) -> bool {
         self.tops.iter().any(|t| within(&t.low, folder))
@@ -172,6 +180,13 @@ impl Before {
     fn has_publisher(&self, key: &str) -> bool {
         name::says_whose(key) && self.publisher.as_deref() == Some(key)
     }
+
+    /// Whether a name could be its publisher's as well.
+    fn is_near_publisher(&self, key: &str) -> bool {
+        self.publisher
+            .as_deref()
+            .is_some_and(|p| name::near(p, key))
+    }
 }
 
 /// What is left of a program.
@@ -183,6 +198,19 @@ pub struct Found {
     pub left: Vec<(String, Left)>,
     /// Places that couldn't be read.
     pub unread: Vec<String>,
+    /// Windows doesn't show this account every scheduled task.
+    pub tasks_hidden: bool,
+}
+
+impl Found {
+    /// What the search didn't see, to be said with the list.
+    pub fn limits(&self) -> Vec<&'static str> {
+        let mut out = vec!["Programs and files of other accounts of this PC weren't looked at."];
+        out.extend(self.tasks_hidden.then_some(
+            "Without administrator rights Windows leaves out some scheduled tasks and doesn't say which.",
+        ));
+        out
+    }
 }
 
 /// Notes what the program with this entry has. To be asked right before its uninstaller starts.
@@ -237,6 +265,7 @@ pub fn after(pc: &dyn Pc, before: &Before, go_on: &dyn Fn() -> bool) -> Result<F
         leftovers,
         left,
         unread,
+        tasks_hidden: !pc.sees_all_tasks(),
     })
 }
 
@@ -293,7 +322,8 @@ struct Look<'a> {
 impl<'a> Look<'a> {
     fn new(pc: &'a dyn Pc, own: &RegKey, go_on: &'a dyn Fn() -> bool) -> Result<Look<'a>, Why> {
         let folders = Folders::of(pc).ok_or(Why::FoldersUnread)?;
-        let others = Others::read(pc, own).map_err(|_| Why::OthersUnread)?;
+        let others =
+            Others::read(pc, own, &|f| folders.says_nothing(f)).map_err(|_| Why::OthersUnread)?;
         let (starts, closed) = starts(pc, go_on)?;
         Ok(Look {
             pc,
@@ -338,7 +368,7 @@ impl<'a> Look<'a> {
             name::key(last(&path)),
             name::fits(last(&path), &program.name),
         );
-        let publishers = program.publisher.as_deref() == Some(key.as_str());
+        let publishers = program.is_near_publisher(&key);
         // The publisher's folder is every program's of theirs, also of ones to come.
         if publishers && !fits {
             return None;
@@ -360,7 +390,7 @@ impl<'a> Look<'a> {
             program.shared = program.home.take().map(|h| h.path);
         }
         let publisher = program.publisher.as_deref();
-        let silent = publisher.is_some_and(|p| self.others.silent(p));
+        let silent = self.others.silent(&program.name, publisher);
         if let Some(home) = &mut program.home
             && silent
         {
@@ -432,6 +462,8 @@ impl<'a> Look<'a> {
             doubts.extend(self.in_use(&own).then_some(Doubt::InUse));
             doubts.extend(holds.programs.then_some(Doubt::HoldsPrograms));
             doubts.extend(holds.links.then_some(Doubt::HoldsLink));
+            doubts.extend(holds.unknown.then_some(Doubt::UnknownFiles));
+            doubts.extend((!self.pc.sees_all_tasks()).then_some(Doubt::TasksHidden));
             doubts.extend((everyones && program.for_one_account()).then_some(Doubt::OtherAccounts));
             out.push(Cand {
                 item: Leftover {
@@ -470,7 +502,7 @@ impl<'a> Look<'a> {
                 out.push(ByName {
                     path,
                     proof: Proof::NameOnly,
-                    publishers,
+                    publishers: program.is_near_publisher(&key),
                 });
             } else if publishers {
                 for inner in list(&path)? {
@@ -517,7 +549,10 @@ impl<'a> Look<'a> {
                 let everyones = root.root == RegRoot::LocalMachine;
                 let mut doubts = leads.map(|h| h.doubts.clone()).unwrap_or_default();
                 doubts.extend(n.publishers.then_some(Doubt::PublishersName));
-                doubts.extend((!everyones).then_some(Doubt::Settings));
+                // Everyone's too: it may hold a licence.
+                doubts.push(Doubt::Settings);
+                let used = leads.is_some_and(|h| self.in_use(&h.low()));
+                doubts.extend(used.then_some(Doubt::InUse));
                 let all = everyones && program.for_one_account();
                 doubts.extend(all.then_some(Doubt::OtherAccounts));
                 out.push(Cand {
