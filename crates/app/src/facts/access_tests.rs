@@ -960,11 +960,17 @@ fn speed_of_a_page_with_many_facts() {
 /// title and the longest age (and this font, wider than the app's) it stays clear of the check box; "Copied..." takes its place for a moment.
 #[test]
 fn the_age_of_old_values_is_beside_the_title() {
-    for seconds in [0, 59 * 60, 23 * 3600] {
+    let long = "Operating System, longer";
+    for (title, seconds) in [
+        ("Operating System", 0),
+        ("Operating System", 59 * 60),
+        ("Operating System", 23 * 3600),
+        (long, 0),
+    ] {
         let mut p = page(vec![
             Section::new("Memory").row(Row::new("In use", "12 GB")),
         ]);
-        p.title = "Operating System".into();
+        p.title = title.into();
         let p = p.from_before(std::time::Duration::from_secs(seconds));
         let note = p.note.clone().expect("a note");
         let mut h = Harness::with(p, true);
