@@ -758,6 +758,7 @@ fn the_generic_icons_uses_only_shrink() {
             "System Info's network connections Windows lists no device for",
             "System Info's antivirus without a program file",
             "a startup entry with no icon to read",
+            "a browser extension or browser with no picture to read",
             "Debloat's apps without a picture in their package",
         ],
         "the generic icon uses changed: {GENERIC_USES:#?}"
@@ -1191,4 +1192,51 @@ fn the_shell_is_asked_only_for_files_that_hold_their_icon() {
 fn the_disk_drive_class_loads() {
     let p = load(&Source::DeviceClass(DISK_DRIVES), 32).expect("the disk drives' icon");
     looks_like_an_icon(&p, 32);
+}
+
+/// A packed extension's icon: the size that fits, a broken one passed over, never a file that is no
+/// zip.
+#[cfg(windows)]
+#[test]
+fn a_packed_extensions_icon_is_read_from_its_file() {
+    use std::io::Write;
+    let png = |side: u32, red: u8| {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(side, side, image::Rgba([red, 0, 0, 255]))
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    // The temporary folder may be named through a link or a short name.
+    let dir = std::fs::canonicalize(tmp.path()).unwrap();
+    let dir = PathBuf::from(dir.to_string_lossy().trim_start_matches(r"\\?\"));
+    let file = dir.join("notes@example.org.xpi");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
+    let how = zip::write::SimpleFileOptions::default();
+    for (name, bytes) in [
+        ("i/16.png", png(16, 10)),
+        ("i/32.png", png(32, 20)),
+        ("i/48.svg", b"<svg/>".to_vec()),
+    ] {
+        zip.start_file(name, how).unwrap();
+        zip.write_all(&bytes).unwrap();
+    }
+    zip.finish().unwrap();
+    let icons = |all: &[(u32, &str)]| all.iter().map(|(s, n)| (*s, n.to_string())).collect();
+    let red = |all: &[(u32, &str)], px| {
+        let source = Source::Packed {
+            file: file.clone(),
+            icons: icons(all),
+        };
+        load(&source, px).map(|p| (p.w, p.rgba[0]))
+    };
+    let all = [(16, "i/16.png"), (32, "/i/32.png"), (48, "i/48.svg")];
+    assert_eq!(red(&all, 16), Some((16, 10)));
+    assert_eq!(red(&all, 20), Some((20, 20)));
+    // The drawing can't be read: the largest picture that can.
+    assert_eq!(red(&all, 48), Some((48, 20)));
+    assert_eq!(red(&[(16, "../i/16.png"), (16, "none.png")], 16), None);
+    std::fs::write(&file, b"no zip").unwrap();
+    assert_eq!(red(&all, 16), None);
 }
