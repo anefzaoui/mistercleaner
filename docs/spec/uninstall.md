@@ -39,17 +39,41 @@ after its name: `(for everyone)`, `(for everyone, 32-bit)`, `(for this account)`
 
 ## What an uninstall starts
 
-Not on the page yet: the rules (`crates/app/src/tools/uninstall/start.rs`) come first.
+Uninstall starts the selected program's own uninstaller: one at a time, never silently, and what it
+leaves behind isn't touched. The rules are in `crates/app/src/tools/uninstall/start.rs`.
+
+**Still closed.** Only a debug or `dev` build inside a Hyper-V test machine starts one. Everywhere else
+the button stays grey, and the start itself refuses too (`crates/app/src/win32/uninstaller.rs`).
+
+- **A question comes before every start.** The whole command stands first and stays in sight while the rest
+  scrolls; in a window too low for it the button can't be pressed. Then the program, its publisher, its
+  version and whom it is installed for. What a program wrote about itself stands after a label, cut to one
+  line: it can't push the command away or pass for Mister Cleaner's own words. The question says that the
+  uninstaller decides what goes, that Mister Cleaner can't undo it, and who gives administrator rights. It
+  can't be switched off and its answer isn't kept.
 
 - **The entry is read again** for the question, and once more after the yes. When it isn't what was shown,
   nothing starts.
 - **A product of Windows' installer** (`WindowsInstaller` is 1 and the key is a product code) is
   uninstalled by Windows' own `msiexec.exe` with `/X` and the code. What the entry says isn't used: it
-  often opens "change".
+  often opens "change". A command that names `msiexec` is started as it stands, and only when it is `/X` or `/I` with a
+  product code and nothing more.
+- **Windows' installer has to know that product by the name in the list.** An entry can hold any product's
+  code. The name comes from the installer's own records, which only administrators write; the question
+  shows it. When it is another one, or there is none, nothing starts.
+- **A command that is silent by itself isn't started** (`/S`, `/quiet`, `/qn`, `/VERYSILENT` and the like), and
+  never changed to make it ask. The page points to Windows' Settings. Windows' separate command for silent
+  uninstalls (`QuietUninstallString`) is never used.
 - **Every other** by its `UninstallString`: the program by its full path, and the arguments as they stand.
 - **Nothing is started**, and the page says why, when the uninstaller is gone, can't be looked at, isn't on
   this PC's drives, is kept online only or is no program; when the command has no quotes and fits more than
-  one program, or is too long; when `NoRemove` is 1.
+  one program; when `NoRemove` is 1.
+- **No scripts:** not a `.bat` or `.cmd`, nor one of Windows' programs that run what they are told (`cmd`,
+  `powershell`, `wscript`, `mshta`, `explorer` and the like). `rundll32` is started only with a library
+  that is on this PC and none of Windows' own, which start whatever they are told; the exception is
+  `dfshim.dll`, which uninstalls ClickOnce programs.
+- **The question shows all of it, or nothing is started:** a command over 1,000 characters, or with
+  characters that can't be seen, look like a blank or turn the text around, is refused.
 - **A folder written with a dot or a space at its end** (`Example Inc.`) goes by the name it has: Windows
   drops them when it makes the folder. The question shows that path, and that path is started. When
   something has the name to the letter as well, or that can't be told, nothing starts. A program whose own
@@ -58,7 +82,23 @@ Not on the page yet: the rules (`crates/app/src/tools/uninstall/start.rs`) come 
   question from Windows. So it starts none of the account's entries, and one of the computer only when
   its command holds no variable, names the program by its full path, and only administrators can change
   that program. One of Windows' own programs with something else to run isn't started either, except
-  Windows' installer.
+  Windows' installer. Mister Cleaner never raises itself for an uninstall: an uninstaller that needs
+  administrator rights asks for them through Windows.
+
+### What the page says
+
+| When | Beside the list |
+|---|---|
+| Windows' question was answered with No | It wasn't started, and why |
+| It didn't start | Windows' error number |
+| It is open | Its window is to be followed; no second one can be started |
+| It has closed | The entry is read again, every 2 seconds for 10 minutes: many uninstallers go on in a copy of themselves |
+| The entry is gone | The program is no longer in the list, and the list is read again |
+| The entry is there | It is still in the list: cancelled, or still at work |
+| The entry can't be read | Whether it is still installed isn't known |
+
+The uninstaller's own exit code is believed only from Windows' installer (cancelled, busy, a restart is
+needed): others use the numbers as they like.
 
 ## Deliberate differences
 
