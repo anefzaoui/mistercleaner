@@ -49,11 +49,11 @@ pub fn ticked(apps: usize, bytes: u64, all_measured: bool, hidden: usize) -> Str
 /// Said when several were ticked at once and some of them weren't.
 pub fn not_ticked(n: usize) -> String {
     match n {
-        1 => "1 app wasn't ticked: it isn't from the Microsoft Store, so it may not come back. \
+        1 => "1 app wasn't ticked: it isn't in the Microsoft Store, so it may not come back. \
               Tick it by itself if you want it gone."
             .to_owned(),
         n => format!(
-            "{n} apps weren't ticked: they aren't from the Microsoft Store, so they may not come \
+            "{n} apps weren't ticked: they aren't in the Microsoft Store, so they may not come \
              back. Tick each by itself if you want it gone."
         ),
     }
@@ -96,12 +96,12 @@ pub fn lost(apps: usize) -> [String; 3] {
         "An app that is open is closed, and what you haven't saved in it is lost."
     };
     let others = if one {
-        "It goes for your account only: other accounts of this PC keep it. Installing it again from \
-         the Microsoft Store needs the internet. Windows may bring it back by itself, for example \
+        "It goes for your account only: other accounts of this PC keep it. If the Microsoft Store \
+         has it, installing it again needs the internet. Windows may bring it back by itself, for example \
          with a new version of Windows."
     } else {
-        "They go for your account only: other accounts of this PC keep them. Installing one again \
-         from the Microsoft Store needs the internet. Windows may bring some back by itself, for \
+        "They go for your account only: other accounts of this PC keep them. If the Microsoft \
+         Store has one, installing it again needs the internet. Windows may bring some back by itself, for \
          example with a new version of Windows."
     };
     [deleted, open, others].map(str::to_owned)
@@ -136,7 +136,7 @@ pub fn comes_back(back: Back) -> &'static str {
     match back {
         Back::Here => {
             "Windows keeps its files, so Mister Cleaner can try to put it back, without your data. \
-             Windows may refuse: then look for it in the Microsoft Store."
+             Windows may refuse: then look for it in the Microsoft Store, if the Store still offers it."
         }
         Back::Store => {
             "Count on installing it again from the Microsoft Store, if the Store still offers it. \
@@ -144,8 +144,8 @@ pub fn comes_back(back: Back) -> &'static str {
              kept no files of it."
         }
         Back::Nowhere => {
-            "Mister Cleaner knows no way to get it back: it isn't from the Microsoft Store. You \
-             would need its installer."
+            "Mister Cleaner knows no way to get it back: it isn't from the Microsoft Store, or the \
+             Store no longer has it. You would need its installer."
         }
     }
 }

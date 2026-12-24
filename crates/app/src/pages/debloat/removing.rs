@@ -243,11 +243,11 @@ impl Removing {
     }
 
     /// Ticks or unticks `rows`; without `on`, all that can be ticked unless they are already. An
-    /// app that isn't from the Store, or may not be, is ticked only by itself.
+    /// app that isn't from the Store, or may not be, or left it, is ticked only by itself.
     fn tick(&mut self, rows: &[&Row], on: Option<bool>) {
         let can: Vec<&&Row> = rows.iter().filter(|r| r.app.removable().is_ok()).collect();
         let alone = can.len() == 1 && rows.len() == 1;
-        let takes = |r: &Row| alone || r.app.package.from_store;
+        let takes = |r: &Row| alone || r.app.in_store();
         let name = |r: &Row| r.app.package.full_name.clone();
         let on = on.unwrap_or_else(|| {
             let mut all = can.iter().filter(|r| takes(r));
