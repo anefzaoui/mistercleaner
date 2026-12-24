@@ -28,3 +28,3330 @@ kind = "dword"
 on = 0
 off = "not there"
 also-off = [1]
+
+# Taskbar.
+
+# The page writes this one as text in a key of its own; Windows' own is a number, as winget-dsc
+# (Microsoft's) and the projects set it.
+[[tweak]]
+id = "taskbar-left"
+name = "Taskbar buttons on the left"
+does = "Start and the taskbar buttons sit on the left, as in Windows 10."
+loses = "They no longer sit in the middle."
+page = "taskbar"
+group = "Taskbar"
+words = ["align", "centre", "center", "Start button"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 22000, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "TaskbarAl"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+# The page writes this one as text in a key of its own; Windows' own is a number, as winget-dsc
+# (Microsoft's) and the projects set it.
+[[tweak]]
+id = "taskbar-task-view"
+name = "Hide the Task view button"
+does = "The Task view button leaves the taskbar."
+loses = "You open Task view with the Windows key and Tab instead."
+page = "taskbar"
+group = "Taskbar"
+words = ["virtual desktops", "timeline"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 10240, to = 19045, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+    { from = 22000, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+]
+decided-by = [
+    { key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer', name = "HideTaskViewButton" },
+    { key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer', name = "HideTaskViewButton" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowTaskViewButton"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-search"
+name = "Hide search on the taskbar"
+does = "The search box or icon leaves the taskbar."
+loses = "You search by opening Start and typing instead."
+page = "taskbar"
+group = "Taskbar"
+words = ["magnifier", "search box", "Cortana"]
+level = "safe"
+after = "sign-out"
+admin = true
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 10240, to = 22631, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+    { from = 26100, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#configuresearchontaskbarmode" },
+    { from = 26100, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search#configuresearchontaskbarmode", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Search'
+name = "SearchboxTaskbarMode"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1, 2, 3]
+to = 22631
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search'
+name = "SearchOnTaskbarMode"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+from = 26100
+
+[[tweak]]
+id = "taskbar-search-hover"
+name = "Search does not open on hover"
+does = "Pointing at search on the taskbar no longer opens recent searches."
+loses = "You click it to see them."
+page = "taskbar"
+group = "Taskbar"
+words = ["magnifier", "flyout"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 22621, proof = "to check: only Microsoft's page has it, with another place and type than its neighbours" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Feeds\DSB'
+name = "OpenOnHover"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+# The page writes this one as text in a key of its own; Windows' own is a number, as winget-dsc
+# (Microsoft's) and the projects set it.
+[[tweak]]
+id = "taskbar-never-combine"
+name = "Never combine taskbar buttons"
+does = "Every window has its own taskbar button with its title."
+loses = "The taskbar fills up sooner."
+page = "taskbar"
+group = "Taskbar"
+words = ["group", "labels", "titles"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 7601, to = 19045, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+    { from = 22000, to = 22000, proof = "to check: the choice came back with 22621.2506, so 22000 seems to have none" },
+    { from = 22621, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+    { url = "https://support.microsoft.com/en-us/servicing/os/windows-11/2023/10/october-31-2023-kb5031455-os-builds-22621-2506-and-22631-2506-preview", licence = "facts" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "TaskbarGlomLevel"
+kind = "dword"
+on = 2
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-never-combine-other"
+name = "Never combine buttons on the other screens"
+does = "On the other screens too, every window has its own taskbar button with its title."
+loses = "Those taskbars fill up sooner."
+page = "taskbar"
+group = "Taskbar"
+words = ["group", "labels", "second monitor"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 9600, proof = "to check: Microsoft's page gives the value another place and type than tweak projects do" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "MMTaskbarGlomLevel"
+kind = "dword"
+on = 2
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-main-screen-only"
+name = "Taskbar on the main screen only"
+does = "The other screens show no taskbar."
+loses = "You reach the taskbar on your main screen only."
+page = "taskbar"
+group = "Taskbar"
+words = ["second monitor", "displays"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 9600, proof = "to check: only Microsoft's page has it, with another place and type than its neighbours" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "MMTaskbarEnabled"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-buttons-own-screen"
+name = "Each taskbar shows its own screen's windows"
+does = "A window has its button only on the taskbar of the screen it is on."
+loses = "The main taskbar no longer lists every window."
+page = "taskbar"
+group = "Taskbar"
+words = ["second monitor", "displays"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 9600, proof = "to check: Microsoft's page gives the value another place and type than tweak projects do" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "MMTaskbarMode"
+kind = "dword"
+on = 2
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-badges"
+name = "Hide badges on taskbar buttons"
+does = "Taskbar buttons no longer show a count of unread messages."
+loses = "You see new messages only in the app or its notifications."
+page = "taskbar"
+group = "Taskbar"
+words = ["unread", "counter"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 14393, proof = "to check: only Microsoft's page has it, with another place and type than its neighbours" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "TaskbarBadges"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-flashing"
+name = "Taskbar buttons do not flash"
+does = "An app that wants your attention no longer flashes on the taskbar."
+loses = "You may notice later that an app waits for you."
+page = "taskbar"
+group = "Taskbar"
+words = ["blink", "attention"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 22000, proof = "to check: only Microsoft's page has it, with another place and type than its neighbours" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "TaskbarFlashing"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-share-window"
+name = "No window sharing from the taskbar"
+does = "The taskbar no longer offers to share a window in a call."
+loses = "You share windows from the calling app instead."
+page = "taskbar"
+group = "Taskbar"
+words = ["Teams", "meeting", "present"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 22000, proof = "to check: only Microsoft's page has it, with another place and type than its neighbours" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "TaskbarSn"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "taskbar-end-task"
+name = "End task in the taskbar menu"
+does = "Right-clicking a taskbar button offers End task, which stops an app that hangs."
+loses = "Work not saved in an app you end this way is lost."
+page = "taskbar"
+group = "Taskbar"
+words = ["kill", "close", "hang"]
+level = "careful"
+after = "explorer"
+admin = false
+settings = "ms-settings:developers"
+windows = [
+    { from = 22621, proof = "to check: Microsoft names the feature (22621.2506) but not its value" },
+]
+source = [
+    { url = "https://support.microsoft.com/en-us/servicing/os/windows-11/2023/10/october-31-2023-kb5031455-os-builds-22621-2506-and-22631-2506-preview", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings'
+name = "TaskbarEndTask"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "taskbar-widgets"
+name = "Turn off widgets"
+does = "Widgets, their button and their news are off."
+loses = "No weather, news or widgets for anyone who uses this PC."
+page = "taskbar"
+group = "Taskbar"
+words = ["news", "weather", "board"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-newsandinterests#allownewsandinterests" },
+    { from = 22000, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-newsandinterests#allownewsandinterests", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Dsh'
+name = "AllowNewsAndInterests"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+# The page has the policy's numbers; its place is as Windows' policy file and the projects have it.
+[[tweak]]
+id = "taskbar-news"
+name = "Turn off News and interests"
+does = "The weather and news on the Windows 10 taskbar are off."
+loses = "No weather or news on the taskbar for anyone who uses this PC."
+page = "taskbar"
+group = "Taskbar"
+words = ["feeds", "weather"]
+level = "safe"
+after = "explorer"
+admin = true
+windows = [
+    { from = 19041, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-feeds" },
+    { from = 19041, to = 19045, editions = ["home"], proof = "to check: Microsoft's page says Home doesn't have the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-feeds", licence = "facts" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Feeds'
+name = "EnableFeeds"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "taskbar-chat"
+name = "Remove Chat from the taskbar"
+does = "The Chat button of Teams leaves the taskbar."
+loses = "You open Teams from Start instead."
+page = "taskbar"
+group = "Taskbar"
+words = ["Teams", "Meet"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 22000, to = 22621, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#configurechaticon" },
+    { from = 22000, to = 22621, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#configurechaticon", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Chat'
+name = "ChatIcon"
+kind = "dword"
+on = 3
+off = "not there"
+policy = true
+
+[[tweak]]
+id = "taskbar-meet-now"
+name = "Remove Meet Now from the taskbar"
+does = "The Meet Now button leaves the corner beside the clock."
+loses = "You start a call from Skype or Teams instead."
+page = "taskbar"
+group = "Taskbar"
+words = ["Skype", "call"]
+level = "safe"
+after = "explorer"
+admin = true
+windows = [
+    { from = 19041, to = 19045, proof = "to check: Windows' policy file has it, no page of Microsoft's does" },
+]
+source = [
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "HideSCAMeetNow"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+[[tweak]]
+id = "taskbar-people"
+name = "Remove People from the taskbar"
+does = "The People button leaves the taskbar and no contact can be pinned there."
+loses = "You find contacts in the People and Mail apps instead."
+page = "taskbar"
+group = "Taskbar"
+words = ["contacts", "My People"]
+level = "safe"
+after = "explorer"
+admin = true
+windows = [
+    { from = 16299, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hidepeoplebar" },
+    { from = 16299, to = 19045, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hidepeoplebar", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "HidePeopleBar"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+[[tweak]]
+id = "taskbar-ink"
+name = "Turn off Windows Ink Workspace"
+does = "The pen menu and its taskbar button are off."
+loses = "A pen still writes, but its menu with notes and sketches no longer opens."
+page = "taskbar"
+group = "Taskbar"
+words = ["pen", "stylus", "sketch"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsinkworkspace#allowwindowsinkworkspace" },
+    { from = 14393, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsinkworkspace#allowwindowsinkworkspace", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\WindowsInkWorkspace'
+name = "AllowWindowsInkWorkspace"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1, 2]
+policy = true
+
+[[tweak]]
+id = "tray-clock-seconds"
+name = "Show seconds in the clock"
+does = "The clock in the taskbar shows seconds."
+loses = "It uses a little more power, because the clock changes every second."
+page = "taskbar"
+group = "Clock and tray"
+words = ["time"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:taskbar"
+windows = [
+    { from = 14393, to = 19045, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+    { from = 22621, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowSecondsInSystemClock"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "tray-all-icons"
+name = "Show every icon beside the clock"
+does = "No icon hides behind the arrow beside the clock."
+loses = "The corner of the taskbar gets longer."
+page = "taskbar"
+group = "Clock and tray"
+words = ["notification area", "system tray", "overflow"]
+level = "safe"
+after = "explorer"
+admin = true
+windows = [
+    { from = 7601, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-startmenu#noautotraynotify" },
+    { from = 19041, to = 19045, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+    { from = 22000, proof = "to check: the page names Windows 11; not known whether its new taskbar obeys" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-startmenu#noautotraynotify", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "NoAutoTrayNotify"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+# Start.
+
+[[tweak]]
+id = "start-more-pins"
+name = "More pins in Start"
+does = "Start has more room for pinned apps and less for recommendations."
+loses = "Fewer recommended files and apps show."
+page = "taskbar"
+group = "Start menu"
+words = ["layout"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:personalization-start"
+windows = [
+    { from = 22000, to = 22631, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+    { from = 26100, proof = "to check: the newer Start (from 26100.7019) replaces this choice" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_Layout"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "start-all-pins"
+name = "Show all pins in Start"
+does = "Start opens with every pinned app shown, not only the first rows."
+loses = "What is below the pins moves further down."
+page = "taskbar"
+group = "Start menu"
+words = ["pinned"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:personalization-start"
+windows = [
+    { from = 26100, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Start'
+name = "ShowAllPinsList"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+# The page calls its type REG_BOOL; the projects set a number.
+[[tweak]]
+id = "start-recent-apps"
+name = "Hide recently added apps in Start"
+does = "Start no longer lists the apps you installed last."
+loses = "You find a new app in the list of all apps."
+page = "taskbar"
+group = "Start menu"
+words = ["new apps"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:personalization-start"
+windows = [
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+decided-by = [
+    { key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer', name = "HideRecentlyAddedApps" },
+    { key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer', name = "HideRecentlyAddedApps" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Start'
+name = "ShowRecentList"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "start-most-used"
+name = "Hide the most used apps in Start"
+does = "Start no longer lists the apps you open most."
+loses = "You pin the apps you want there yourself."
+page = "taskbar"
+group = "Start menu"
+words = ["frequent"]
+level = "safe"
+after = "sign-out"
+admin = true
+settings = "ms-settings:personalization-start"
+windows = [
+    { from = 7601, to = 14393, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 15063, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hidefrequentlyusedapps" },
+    { from = 15063, to = 19045, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+    { from = 22000, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#showorhidemostusedapps" },
+    { from = 22000, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hidefrequentlyusedapps", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#showorhidemostusedapps", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "NoStartMenuMFUprogramsList"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+to = 19045
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "ShowOrHideMostUsedApps"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+from = 22000
+
+[[tweak]]
+id = "start-recommended-section"
+name = "Remove the Recommended part of Start"
+does = "Start shows only your pinned apps, not recommended files and apps."
+loses = "Recent files no longer show in Start."
+page = "taskbar"
+group = "Start menu"
+words = ["recommendations", "recent files"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 22621, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hiderecommendedsection" },
+    { from = 22621, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hiderecommendedsection", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "HideRecommendedSection"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "start-recommended-sites"
+name = "No websites in Recommended"
+does = "Start no longer recommends websites from your browsing."
+loses = "You open those sites from the browser instead."
+page = "taskbar"
+group = "Start menu"
+words = ["recommendations", "browsing history"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 22621, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hiderecommendedpersonalizedsites" },
+    { from = 22621, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-start#hiderecommendedpersonalizedsites", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "HideRecommendedPersonalizedSites"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "start-phone"
+name = "Hide the phone beside Start"
+does = "Start no longer shows the panel of your phone."
+loses = "You open Phone Link itself to see your phone."
+page = "taskbar"
+group = "Start menu"
+words = ["Phone Link", "companion"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:personalization-start"
+windows = [
+    { from = 22631, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Start\Companions\Microsoft.YourPhone_8wekyb3d8bbwe'
+name = "IsEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "start-account-notices"
+name = "No account notices in Start"
+does = "Your picture in Start no longer carries notices about backup, storage and subscriptions."
+loses = "A notice that your account needs you no longer shows there either."
+page = "taskbar"
+group = "Start menu"
+words = ["Microsoft account", "OneDrive", "ads"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 22621, to = 22631, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+    { from = 26100, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-notifications#disableaccountnotifications" },
+    { from = 26100, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-notifications#disableaccountnotifications", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_AccountNotifications"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+to = 22631
+
+[[tweak.registry]]
+key = 'HKCU\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\AccountNotifications'
+name = "DisableAccountNotifications"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+from = 26100
+
+[[tweak]]
+id = "start-run-as-other"
+name = "Run as different user in Start"
+does = "Right-clicking an app in Start offers to run it as another account."
+loses = "Nothing you would notice."
+page = "taskbar"
+group = "Start menu"
+words = ["account", "right-click"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 9600, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-startmenu#showrunasdifferentuserinstart" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-startmenu#showrunasdifferentuserinstart", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "ShowRunAsDifferentUserInStart"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "start-seven-run"
+name = "Show Run in the Windows 7 Start menu"
+does = "The Start menu of Windows 7 has the Run command."
+loses = "Nothing you would notice."
+page = "taskbar"
+group = "Start menu"
+words = ["command"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, to = 7601, proof = "to check: Microsoft's page names the value, but not its numbers or its default" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/1d9120b4-aa9d-4ea8-89b7-cb64f79b83d5", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_ShowRun"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "start-seven-games"
+name = "Hide Games in the Windows 7 Start menu"
+does = "The Start menu of Windows 7 no longer lists Games."
+loses = "You find the games under All Programs."
+page = "taskbar"
+group = "Start menu"
+words = ["games"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, to = 7601, proof = "to check: Microsoft's page names the value, but not its numbers or its default" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/1d9120b4-aa9d-4ea8-89b7-cb64f79b83d5", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Start_ShowMyGames"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+# Notifications.
+
+[[tweak]]
+id = "notifications-center"
+name = "Remove the notification centre"
+does = "The list of past notifications is gone from the taskbar."
+loses = "You can no longer read a notification you missed."
+page = "taskbar"
+group = "Notifications"
+words = ["action center", "bell"]
+level = "careful"
+after = "sign-out"
+admin = true
+settings = "ms-settings:notifications"
+windows = [
+    { from = 10240, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-taskbar#disablenotificationcenter" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-taskbar#disablenotificationcenter", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "DisableNotificationCenter"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "notifications-all-apps"
+name = "Turn off notifications from all apps"
+does = "No app can show a notification any more."
+loses = "You miss messages, calendar reminders and calls that only a notification tells you about."
+warning = "Security programs also use notifications to tell you about a threat. You would no longer see those of apps. To silence a few apps only, use the Notifications page of Windows."
+page = "taskbar"
+group = "Notifications"
+words = ["toast", "pop-up", "banner"]
+kind = "confirm"
+level = "expert"
+after = "sign-out"
+admin = true
+settings = "ms-settings:notifications"
+windows = [
+    { from = 9600, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-wpn#notoastnotification" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-wpn#notoastnotification", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications'
+name = "NoToastApplicationNotification"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "notifications-tiles"
+name = "No live tiles in Start"
+does = "Tiles in the Windows 10 Start menu no longer change by themselves."
+loses = "Tiles no longer show weather, mail or news."
+page = "taskbar"
+group = "Notifications"
+words = ["live tile", "badge"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 9600, to = 16299, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 17134, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-notifications#disallowtilenotification" },
+    { from = 17134, to = 19045, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-notifications#disallowtilenotification", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications'
+name = "NoTileApplicationNotification"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "notifications-weak-charger"
+name = "No notice about a slow charger"
+does = "Windows no longer says that the PC charges slowly."
+loses = "You may not notice that a charger is too weak."
+page = "taskbar"
+group = "Notifications"
+words = ["USB", "battery"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:usb"
+windows = [
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Shell\USB'
+name = "NotifyOnWeakCharger"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "notifications-feature-ads"
+name = "No balloons that advertise features"
+does = "Windows no longer shows balloons that advertise its features."
+loses = "Nothing you would notice."
+page = "taskbar"
+group = "Notifications"
+words = ["ads", "tips"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 7601, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-taskbar#noballoonfeatureadvertisements" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-taskbar#noballoonfeatureadvertisements", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "NoBalloonFeatureAdvertisements"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+# File Explorer: files and folders.
+
+# The page says 1 displays the endings. It is the other way round, as the value's name says:
+# winget-dsc (Microsoft's) and the projects show them with 0.
+[[tweak]]
+id = "explorer-file-endings"
+name = "Show file name endings"
+does = "File names show their ending, such as .pdf or .exe."
+loses = "Changing an ending by mistake while renaming can stop a file from opening."
+page = "explorer"
+group = "Files and folders"
+words = ["extensions", "file types"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "HideFileExt"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+# The page says HIDE and SHOW without their numbers; 1 shows and 2 hides in winget-dsc
+# (Microsoft's) and the projects.
+[[tweak]]
+id = "explorer-hidden-files"
+name = "Show hidden files"
+does = "Hidden files and folders show, a little paler than the others."
+loses = "You see files that programs keep out of sight."
+page = "explorer"
+group = "Files and folders"
+words = ["AppData", "invisible"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "Hidden"
+kind = "dword"
+on = 1
+off = 2
+also-off = ["not there"]
+
+# It shows nothing while explorer-hidden-files is off.
+[[tweak]]
+id = "explorer-system-files"
+name = "Show protected system files"
+does = 'Files that Windows protects show too. It needs "Show hidden files" on as well.'
+loses = "You see files that are easy to break."
+warning = "Deleting or moving one of these files can stop Windows from starting."
+page = "explorer"
+group = "Files and folders"
+words = ["operating system files", "desktop.ini"]
+kind = "confirm"
+level = "expert"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowSuperHidden"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-full-path"
+name = "Full path in the title"
+does = "The title of a folder window shows its whole path."
+loses = "A long path can be cut off."
+page = "explorer"
+group = "Files and folders"
+words = ["address", "title bar"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\CabinetState'
+name = "FullPath"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-no-thumbnails"
+name = "Icons instead of thumbnails"
+does = "Pictures and videos show an icon, not a small picture of what is in them."
+loses = "You can no longer tell pictures apart without opening them."
+page = "explorer"
+group = "Files and folders"
+words = ["preview", "slow folders"]
+level = "careful"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "IconsOnly"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-thumbnail-icon"
+name = "No program icon on thumbnails"
+does = "Thumbnails no longer carry the small icon of the program that opens them."
+loses = "Nothing you would notice."
+page = "explorer"
+group = "Files and folders"
+words = ["overlay"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowTypeOverlay"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-folder-size-tip"
+name = "No folder size when pointing"
+does = "Pointing at a folder no longer counts its size."
+loses = "You see a folder's size in its Properties instead."
+page = "explorer"
+group = "Files and folders"
+words = ["tooltip", "hover"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "FolderContentsInfoTip"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-info-tips"
+name = "No descriptions when pointing"
+does = "Pointing at a file or folder no longer opens a description."
+loses = "You see its details in its Properties instead."
+page = "explorer"
+group = "Files and folders"
+words = ["tooltip", "hover"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowInfoTip"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-compressed-colour"
+name = "Colour compressed and encrypted files"
+does = "Names of compressed files show in blue, of encrypted ones in green."
+loses = "Nothing you would notice."
+page = "explorer"
+group = "Files and folders"
+words = ["NTFS", "color"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 10240, proof = "to check: the web page names ShowCompColor, two projects set ShowEncryptCompressedColor" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowEncryptCompressedColor"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "explorer-separate-process"
+name = "Folder windows in their own process"
+does = "A folder window that hangs no longer takes the taskbar with it."
+loses = "Each window uses a little more memory."
+page = "explorer"
+group = "Files and folders"
+words = ["crash", "hang"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "SeparateProcess"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-reopen-folders"
+name = "Reopen folders at sign-in"
+does = "Folder windows open when you signed out open again when you sign in."
+loses = "Signing in takes a little longer."
+page = "explorer"
+group = "Files and folders"
+words = ["restore", "session"]
+level = "safe"
+after = "sign-out"
+admin = false
+windows = [
+    { from = 7601, proof = "to check: Microsoft's page describes the value otherwise than the projects do" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "PersistBrowsers"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "explorer-drive-letters-first"
+name = "Drive letters before the names"
+does = "A drive shows as (C:) Windows, not as Windows (C:)."
+loses = "Nothing you would notice."
+page = "explorer"
+group = "Files and folders"
+words = ["disk"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "to check: Microsoft's page and the projects give different numbers" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer'
+name = "ShowDriveLettersFirst"
+kind = "dword"
+on = 4
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "explorer-sharing-wizard"
+name = "Turn off the Sharing Wizard"
+does = "Sharing a folder opens its full settings, not the simple assistant."
+loses = "You set accounts and permissions yourself."
+page = "explorer"
+group = "Files and folders"
+words = ["permissions", "network"]
+level = "careful"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "SharingWizardOn"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-tick-boxes"
+name = "Tick boxes to select files"
+does = "Files and folders have a tick box when you point at them."
+loses = "Nothing you would notice."
+page = "explorer"
+group = "Files and folders"
+words = ["check boxes", "selection"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "to check: Microsoft's page spells the value otherwise than the projects do" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gppref/a6ca3a17-1971-4b22-bf3b-e1a5d5c50fca", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "AutoCheckSelect"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-merge-warning"
+name = "Ask before folders merge"
+does = "Windows asks when a folder you copy already exists at the place it goes to."
+loses = "One more question while copying."
+page = "explorer"
+group = "Files and folders"
+words = ["copy", "conflict"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 9600, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "HideMergeConflicts"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-empty-drives"
+name = "Show empty drives"
+does = "Card readers and disc drives show also when nothing is in them."
+loses = "More drives in the list."
+page = "explorer"
+group = "Files and folders"
+words = ["card reader", "DVD"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "HideDrivesWithNoMedia"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-compact"
+name = "Compact rows in File Explorer"
+does = "Files are listed with less space between them, as in Windows 10."
+loses = "They are harder to hit with a finger."
+page = "explorer"
+group = "Files and folders"
+words = ["spacing", "density"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 22000, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "UseCompactMode"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "explorer-copy-details"
+name = "Details while copying"
+does = "The copy window opens with its speed graph and details."
+loses = "Nothing you would notice."
+page = "explorer"
+group = "Files and folders"
+words = ["transfer", "progress"]
+level = "safe"
+after = "nothing"
+admin = false
+windows = [
+    { from = 9600, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\OperationStatusManager'
+name = "EnthusiastMode"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "explorer-ribbon-small"
+name = "Folders open with the ribbon closed"
+does = "The bar with buttons at the top of a folder window starts closed."
+loses = "One more click to reach its buttons."
+page = "explorer"
+group = "Files and folders"
+words = ["toolbar", "minimized"]
+level = "safe"
+after = "explorer"
+admin = true
+windows = [
+    { from = 9600, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, to = 19045, proof = "to check: Microsoft's page has the policy, but not its numbers" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer#explorerribbonstartsminimized", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "ExplorerRibbonStartsMinimized"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+[[tweak]]
+id = "explorer-long-paths"
+name = "Allow paths over 260 characters"
+does = "Programs made for it can open files whose path is longer than 260 characters."
+loses = "File Explorer and older programs still can't open such files."
+page = "explorer"
+group = "Files and folders"
+words = ["MAX_PATH", "long names"]
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 14393, proof = "https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\FileSystem'
+name = "LongPathsEnabled"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "explorer-thumbs-db"
+name = "No Thumbs.db on network folders"
+does = "Windows no longer leaves hidden Thumbs.db files in network folders."
+loses = "Thumbnails there take longer to appear."
+page = "explorer"
+group = "Files and folders"
+words = ["NAS", "share"]
+level = "safe"
+after = "explorer"
+admin = true
+windows = [
+    { from = 7601, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-thumbnails#disablethumbsdbonnetworkfolders" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-thumbnails#disablethumbsdbonnetworkfolders", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "DisableThumbsDBOnNetworkFolders"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "explorer-confirm-delete"
+name = "Ask before deleting a file"
+does = "Windows asks before a file goes to the Recycle Bin."
+loses = "One more question each time."
+page = "explorer"
+group = "Files and folders"
+words = ["recycle bin", "confirmation"]
+level = "safe"
+after = "explorer"
+admin = true
+windows = [
+    { from = 7601, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer#confirmfiledelete" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer#confirmfiledelete", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "ConfirmFileDelete"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+# File Explorer: navigation pane.
+
+[[tweak]]
+id = "explorer-open-this-pc"
+name = "File Explorer opens on This PC"
+does = "File Explorer opens on your drives, not on Home or Quick access."
+loses = "Recent and favourite files are one click further."
+page = "explorer"
+group = "Navigation pane"
+words = ["Home", "Quick access", "start page"]
+level = "safe"
+after = "nothing"
+admin = false
+windows = [
+    { from = 10240, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "LaunchTo"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [2]
+
+[[tweak]]
+id = "explorer-pane-follow"
+name = "The side pane follows the open folder"
+does = "The side pane opens up to the folder you are in."
+loses = "The pane moves while you browse."
+page = "explorer"
+group = "Navigation pane"
+words = ["tree", "expand"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "NavPaneExpandToCurrentFolder"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "explorer-pane-all-folders"
+name = "Show all folders in the side pane"
+does = "The side pane also lists your own folder, Control Panel and the Recycle Bin."
+loses = "The pane gets longer."
+page = "explorer"
+group = "Navigation pane"
+words = ["tree"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "NavPaneShowAllFolders"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "explorer-pane-gallery"
+name = "Hide Gallery in the side pane"
+does = "Gallery leaves the side pane of File Explorer."
+loses = "You open your pictures from their folder or the Photos app."
+page = "explorer"
+group = "Navigation pane"
+words = ["photos"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 22621, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}'
+name = "System.IsPinnedToNameSpaceTree"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "explorer-pane-home"
+name = "Hide Home in the side pane"
+does = "Home leaves the side pane of File Explorer."
+loses = "Recent and favourite files are harder to reach."
+page = "explorer"
+group = "Navigation pane"
+words = ["Quick access"]
+level = "careful"
+after = "explorer"
+admin = false
+windows = [
+    { from = 22621, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}'
+name = "System.IsPinnedToNameSpaceTree"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "explorer-pane-libraries"
+name = "Show Libraries in the side pane"
+does = "The side pane lists your libraries."
+loses = "The pane gets longer."
+page = "explorer"
+group = "Navigation pane"
+words = ["documents", "music"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 9600, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Classes\CLSID\{031E4825-7B94-4dc3-B131-E946B44C8DD5}'
+name = "System.IsPinnedToNameSpaceTree"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+# File Explorer: right-click menu, file types.
+
+[[tweak]]
+id = "menu-classic"
+name = "The full right-click menu at once"
+does = "Right-clicking opens the full menu of Windows 10, without Show more options."
+loses = "The new menu of Windows 11 and what only it offers."
+page = "explorer"
+group = "Right-click menu"
+words = ["context menu", "show more options"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 22000, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32'
+name = ""
+kind = "text"
+on = ""
+off = "key not there"
+
+[[tweak]]
+id = "menu-many-files"
+name = "Open and Print for up to 100 files"
+does = "Open, Print and Edit stay in the menu when more than 15 files are selected."
+loses = "A wrong click can open 100 files at once."
+page = "explorer"
+group = "Right-click menu"
+words = ["multiple", "selection", "context menu"]
+level = "careful"
+after = "explorer"
+admin = false
+windows = [
+    { from = 10240, to = 19045, proof = "https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/context-menus-shortened-select-over-15-files" },
+    { from = 22000, proof = "to check: Microsoft's page names Windows 10 only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/context-menus-shortened-select-over-15-files", licence = "facts" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer'
+name = "MultipleInvokePromptMinimum"
+kind = "dword"
+on = 100
+off = "not there"
+also-off = [15]
+
+[[tweak]]
+id = "files-no-store-search"
+name = "No Store offer for unknown files"
+does = "Opening a file no program knows no longer offers to look in the Store."
+loses = "You find a program for it yourself."
+page = "explorer"
+group = "Default apps and file types"
+words = ["open with", "Microsoft Store"]
+level = "safe"
+after = "explorer"
+admin = true
+windows = [
+    { from = 9600, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-icm#shellnousestoreopenwith_1" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-icm#shellnousestoreopenwith_1", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "NoUseStoreOpenWith"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "files-no-new-app-notice"
+name = "No notice that a new app can open files"
+does = "Windows no longer says that a new app can open a type of file."
+loses = "You choose the app under Default apps yourself."
+page = "explorer"
+group = "Default apps and file types"
+words = ["associations", "open with"]
+level = "safe"
+after = "sign-out"
+admin = true
+settings = "ms-settings:defaultapps"
+windows = [
+    { from = 9600, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer#nonewappalert" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer#nonewappalert", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer'
+name = "NoNewAppAlert"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+# Desktop: icons, wallpaper and colours.
+
+[[tweak]]
+id = "colours-apps-dark"
+name = "Dark apps"
+does = "Apps that know a dark look use it."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["dark mode", "night", "theme"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:colors"
+windows = [
+    { from = 14393, to = 19044, proof = "to check: no page says this Windows has the value" },
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+name = "AppsUseLightTheme"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "colours-windows-dark"
+name = "Dark taskbar and Start"
+does = "The taskbar, Start and the notification centre are dark."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["dark mode", "night", "theme"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:colors"
+windows = [
+    { from = 18362, to = 19045, proof = "to check: what a fresh Windows 10 starts with depends on its edition" },
+    { from = 22000, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+name = "SystemUsesLightTheme"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+# The page spells it ColorPrevalance; winget-dsc (Microsoft's) and the projects set ColorPrevalence.
+[[tweak]]
+id = "colours-accent-taskbar"
+name = "Your colour on Start and the taskbar"
+does = "Start and the taskbar take your accent colour."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["accent color"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:colors"
+windows = [
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+name = "ColorPrevalence"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "colours-accent-titles"
+name = "Your colour on title bars"
+does = "Title bars and window borders take your accent colour."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["accent color", "window borders"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:colors"
+windows = [
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\DWM'
+name = "ColorPrevalence"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "colours-from-wallpaper"
+name = "Accent colour from the wallpaper"
+does = "Windows picks the accent colour from your wallpaper."
+loses = "A colour you chose yourself is replaced."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["accent color", "background"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:colors"
+windows = [
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Control Panel\Desktop'
+name = "AutoColorization"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "desktop-icon-this-pc"
+name = "Show This PC on the desktop"
+does = "The desktop has an icon for This PC."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["Computer", "My Computer"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:themes"
+windows = [
+    { from = 7601, to = 7601, proof = "https://techcommunity.microsoft.com/blog/askds/controlling-usmt-desktop-shell-icon-behavior-from-xp-and-how-to-create-registry-/398572" },
+    { from = 9600, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://techcommunity.microsoft.com/blog/askds/controlling-usmt-desktop-shell-icon-behavior-from-xp-and-how-to-create-registry-/398572", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel'
+name = "{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "desktop-icon-user-folder"
+name = "Show your user folder on the desktop"
+does = "The desktop has an icon for your user folder."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["profile", "home"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:themes"
+windows = [
+    { from = 7601, to = 7601, proof = "https://techcommunity.microsoft.com/blog/askds/controlling-usmt-desktop-shell-icon-behavior-from-xp-and-how-to-create-registry-/398572" },
+    { from = 9600, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://techcommunity.microsoft.com/blog/askds/controlling-usmt-desktop-shell-icon-behavior-from-xp-and-how-to-create-registry-/398572", licence = "facts" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel'
+name = "{59031a47-3f72-44a7-89c5-5595fe6b30ee}"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "desktop-icon-network"
+name = "Show Network on the desktop"
+does = "The desktop has an icon for Network."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["neighbourhood"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:themes"
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel'
+name = "{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "desktop-icon-control-panel"
+name = "Show Control Panel on the desktop"
+does = "The desktop has an icon for Control Panel."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["settings"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:themes"
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel'
+name = "{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "desktop-no-recycle-bin"
+name = "No Recycle Bin on the desktop"
+does = "The Recycle Bin leaves the desktop and most of File Explorer. It keeps working."
+loses = "Getting a deleted file back takes longer, because its icon is gone."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["trash"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 7601, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-desktop#norecyclebinicon" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-desktop#norecyclebinicon", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\NonEnum'
+name = "{645FF040-5081-101B-9F08-00AA002F954E}"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "desktop-shortcut-name"
+name = 'New shortcuts without "- Shortcut"'
+does = "A new shortcut has the name of what it opens and nothing more."
+loses = "A shortcut is told from its file only by its arrow."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["link", "suffix"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\NamingTemplates'
+name = "ShortcutNameTemplate"
+kind = "text"
+on = "%s.lnk"
+off = "not there"
+also-on = ['"%s.lnk"']
+
+[[tweak]]
+id = "desktop-wallpaper-quality"
+name = "Wallpaper in full quality"
+does = "Windows no longer compresses a JPEG picture used as wallpaper."
+loses = "The copy Windows keeps of it is larger."
+page = "desktop"
+group = "Icons and wallpaper"
+words = ["JPEG", "background", "blurry"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:personalization-background"
+windows = [
+    { from = 10240, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Control Panel\Desktop'
+name = "JPEGImportQuality"
+kind = "dword"
+on = 100
+off = "not there"
+also-off = [85]
+
+# Desktop: windows, mouse, keyboard.
+
+[[tweak]]
+id = "windows-no-shake"
+name = "Shaking a window does nothing"
+does = "Shaking a window by its title no longer minimizes all the others."
+loses = "You minimize them with the Windows key and Home instead."
+page = "desktop"
+group = "Window snapping"
+words = ["Aero Shake", "minimize"]
+level = "safe"
+after = "sign-out"
+admin = true
+settings = "ms-settings:multitasking"
+windows = [
+    { from = 7601, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-desktop#nowindowminimizingshortcuts" },
+    { from = 19041, to = 19045, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+    { from = 22000, proof = "to check: shaking seems to be off by default in Windows 11" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-desktop#nowindowminimizingshortcuts", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "NoWindowMinimizingShortcuts"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "windows-alt-tab"
+name = "Alt+Tab shows windows only"
+does = "Alt+Tab no longer lists the tabs of Edge as if they were windows."
+loses = "You reach a tab inside the browser."
+page = "desktop"
+group = "Window snapping"
+words = ["browser tabs", "switcher"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:multitasking"
+windows = [
+    { from = 19042, proof = "to check: undocumented; the policy for it is for tests only, says its page" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-multitasking#browseralttabblowout", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+decided-by = [
+    { key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer', name = "MultiTaskingAltTabFilter" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "MultiTaskingAltTabFilter"
+kind = "dword"
+on = 3
+off = "not there"
+also-off = [0, 1, 2]
+
+[[tweak]]
+id = "windows-no-snap-flyout"
+name = "No layouts on the maximize button"
+does = "Pointing at the maximize button no longer opens the window layouts."
+loses = "You open the layouts with the Windows key and Z."
+page = "desktop"
+group = "Window snapping"
+words = ["snap layouts", "flyout"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:multitasking"
+windows = [
+    { from = 22000, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "EnableSnapAssistFlyout"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "windows-no-snap-bar"
+name = "No layouts at the top of the screen"
+does = "Dragging a window to the top no longer shows the bar of layouts."
+loses = "You open the layouts with the Windows key and Z."
+page = "desktop"
+group = "Window snapping"
+words = ["snap bar", "drag"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:multitasking"
+windows = [
+    { from = 22621, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "EnableSnapBar"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "windows-no-snap-assist"
+name = "No suggestions beside a snapped window"
+does = "Snapping a window no longer offers the others for the free half."
+loses = "You place the second window yourself."
+page = "desktop"
+group = "Window snapping"
+words = ["snap assist"]
+level = "safe"
+after = "explorer"
+admin = false
+settings = "ms-settings:multitasking"
+windows = [
+    { from = 10240, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "SnapAssist"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "windows-no-snapping"
+name = "Windows do not snap"
+does = "A window dragged to an edge stays the size it is."
+loses = "Also the layouts and the Windows key with the arrows."
+page = "desktop"
+group = "Window snapping"
+words = ["arrange", "dock"]
+level = "careful"
+after = "sign-out"
+admin = false
+settings = "ms-settings:multitasking"
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Control Panel\Desktop'
+name = "WindowArrangementActive"
+kind = "text"
+on = "0"
+off = "1"
+also-off = ["not there"]
+
+[[tweak]]
+id = "mouse-no-acceleration"
+name = "Pointer moves exactly as the mouse"
+does = "The pointer goes as far as the mouse does, however fast you move it."
+loses = "It takes some days to get used to."
+page = "desktop"
+group = "Mouse"
+words = ["enhance pointer precision", "acceleration", "games"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:mousetouchpad"
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Control Panel\Mouse'
+name = "MouseSpeed"
+kind = "text"
+on = "0"
+off = "1"
+
+[[tweak.registry]]
+key = 'HKCU\Control Panel\Mouse'
+name = "MouseThreshold1"
+kind = "text"
+on = "0"
+off = "6"
+
+[[tweak.registry]]
+key = 'HKCU\Control Panel\Mouse'
+name = "MouseThreshold2"
+kind = "text"
+on = "0"
+off = "10"
+
+[[tweak]]
+id = "mouse-scroll-bars"
+name = "Scroll bars always show"
+does = "Scroll bars stay wide instead of shrinking to a line."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Mouse"
+words = ["scrollbar", "accessibility"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:easeofaccess-visualeffects"
+windows = [
+    { from = 17134, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+    { url = "https://github.com/microsoft/winget-dsc", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Control Panel\Accessibility'
+name = "DynamicScrollbars"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "keyboard-no-f1-help"
+name = "F1 opens no help page"
+does = "Pressing F1 on the desktop or in a folder no longer opens a web page."
+loses = "You find Windows' help in the browser."
+page = "desktop"
+group = "Keyboard and touch"
+words = ["help", "Edge", "Bing"]
+level = "safe"
+after = "sign-out"
+admin = false
+windows = [
+    { from = 10240, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Classes\TypeLib\{8cec5860-07a1-11d9-b15e-000d56bfe6ee}\1.0\0\win32'
+name = ""
+kind = "text"
+on = ""
+off = "key not there"
+
+[[tweak.registry]]
+key = 'HKCU\Software\Classes\TypeLib\{8cec5860-07a1-11d9-b15e-000d56bfe6ee}\1.0\0\win64'
+name = ""
+kind = "text"
+on = ""
+off = "key not there"
+
+[[tweak]]
+id = "keyboard-no-caps-lock"
+name = "Caps Lock does nothing"
+does = "The Caps Lock key is off for everyone who uses this PC."
+loses = "You hold Shift for capital letters."
+page = "desktop"
+group = "Keyboard and touch"
+words = ["capital letters", "key"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/previous-versions/windows/hardware/hid/keyboard-and-mouse-class-drivers" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows/hardware/hid/keyboard-and-mouse-class-drivers", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layout'
+name = "Scancode Map"
+kind = "binary"
+on = "00 00 00 00 00 00 00 00 02 00 00 00 00 00 3A 00 00 00 00 00"
+off = "not there"
+
+[[tweak]]
+id = "keyboard-no-dynamic-lighting"
+name = "Windows leaves keyboard lights alone"
+does = "Windows no longer controls the lights of your keyboard, mouse and other devices."
+loses = "You set the lights in the maker's program."
+page = "desktop"
+group = "Keyboard and touch"
+words = ["RGB", "dynamic lighting"]
+level = "safe"
+after = "nothing"
+admin = false
+settings = "ms-settings:personalization-lighting"
+windows = [
+    { from = 22621, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Lighting'
+name = "AmbientLightingEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+# Desktop: lock screen, sounds, messages.
+
+[[tweak]]
+id = "lock-no-lock-screen"
+name = "Straight to the sign-in screen"
+does = "The picture before the sign-in screen is gone. You still sign in as before."
+loses = "No time, weather or notifications before you sign in."
+page = "desktop"
+group = "Lock and sign-in screen"
+words = ["lock screen", "swipe"]
+level = "careful"
+after = "sign-out"
+admin = true
+settings = "ms-settings:lockscreen"
+windows = [
+    { from = 9600, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-controlpaneldisplay#cpl_personalization_nolockscreen" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-controlpaneldisplay#cpl_personalization_nolockscreen", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\Personalization'
+name = "NoLockScreen"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "lock-clear-background"
+name = "Clear picture on the sign-in screen"
+does = "The picture behind the sign-in box is no longer blurred."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Lock and sign-in screen"
+words = ["acrylic", "blur"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 18362, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-logon#disableacrylicbackgroundonlogon" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-logon#disableacrylicbackgroundonlogon", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
+name = "DisableAcrylicBackgroundOnLogon"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "lock-no-notifications"
+name = "No app notifications on the lock screen"
+does = "Messages no longer show on the lock screen, where others could read them."
+loses = "You unlock the PC to see what arrived."
+page = "desktop"
+group = "Lock and sign-in screen"
+words = ["privacy", "messages"]
+level = "safe"
+after = "sign-out"
+admin = true
+settings = "ms-settings:lockscreen"
+windows = [
+    { from = 9600, to = 14393, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowslogon#disablelockscreenappnotifications" },
+    { from = 15063, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowslogon#disablelockscreenappnotifications", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
+name = "DisableLockScreenAppNotifications"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "lock-no-first-animation"
+name = "No welcome animation for a new account"
+does = "The first sign-in of a new account shows no animation."
+loses = "A new Microsoft account isn't offered its first services there."
+warning = "The value is in the same key as the settings of User Account Control. Only the animation is changed."
+page = "desktop"
+group = "Lock and sign-in screen"
+words = ["Hi", "first sign-in"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 9600, to = 17763, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 18362, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowslogon#enablefirstlogonanimation" },
+    { from = 18362, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowslogon#enablefirstlogonanimation", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+name = "EnableFirstLogonAnimation"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "sounds-calls"
+name = "Sounds stay loud during a call"
+does = "Windows no longer turns other sounds down while you are in a call."
+loses = "Music or a video can drown out the call."
+page = "desktop"
+group = "Sounds"
+words = ["ducking", "volume", "Teams"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:sound"
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Multimedia\Audio'
+name = "UserDuckingPreference"
+kind = "dword"
+on = 3
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "sounds-no-startup"
+name = "No sound when Windows starts"
+does = "Windows starts without its sound."
+loses = "Nothing you would notice."
+page = "desktop"
+group = "Sounds"
+words = ["startup", "boot"]
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 22000, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI\BootAnimation'
+name = "DisableStartupSound"
+kind = "dword"
+on = 1
+off = 0
+also-off = ["not there"]
+
+[[tweak]]
+id = "messages-detailed-status"
+name = "Say what Windows does at start and end"
+does = "While starting, signing in and shutting down, Windows says which step it is at."
+loses = "Nothing you would notice."
+warning = "The value is in the same key as the settings of User Account Control. Only the messages are changed."
+page = "desktop"
+group = "Messages"
+words = ["verbose", "status"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, to = 18363, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-logon#verbosestatus" },
+    { from = 19041, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-logon#verbosestatus", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+name = "VerboseStatus"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "settings-no-home-page"
+name = "Hide the Home page of Settings"
+does = "Settings opens on System, without the page that advertises Microsoft's services."
+loses = "You no longer see its shortcuts to settings you use often."
+page = "desktop"
+group = "Messages"
+words = ["Microsoft 365", "settings home"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 22621, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-settings#pagevisibilitylist" },
+    { from = 22621, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-settings#pagevisibilitylist", licence = "facts" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "SettingsPageVisibility"
+kind = "text"
+on = "hide:home"
+off = "not there"
+policy = true
+
+# Ads and suggestions in Windows' own places.
+
+[[tweak]]
+id = "ads-settings-suggestions"
+name = "No suggestions in Settings"
+does = "The Settings app no longer suggests content."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Ads and tips"
+words = ["suggested content", "ads"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:privacy-general"
+windows = [
+    { from = 17134, to = 19044, proof = "to check: the page names Windows 10 and 11, but no build this old" },
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-338393Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-353694Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-353696Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "ads-start-suggestions"
+name = "No suggested apps in Start"
+does = "The Start menu of Windows 10 no longer suggests apps from the Store."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Ads and tips"
+words = ["Store", "ads"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:personalization-start"
+windows = [
+    { from = 14393, to = 19044, proof = "to check: the page names Windows 10 and 11, but no build this old" },
+    { from = 19045, to = 19045, proof = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration", licence = "facts" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-338388Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SystemPaneSuggestionsEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "ads-tips"
+name = "No tips while you use Windows"
+does = "Windows no longer shows tips and suggestions as notifications."
+loses = "You no longer hear of new features this way."
+page = "privacy"
+group = "Ads and tips"
+words = ["tricks", "suggestions"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:notifications"
+windows = [
+    { from = 14393, to = 19044, proof = "to check: the page names Windows 10 and 11, but no build this old" },
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remote-desktop-services-vdi-optimize-configuration", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-338389Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "ads-welcome-after-update"
+name = "No welcome page after updates"
+does = "Windows no longer opens a page about what is new after an update."
+loses = "You read about changes on Microsoft's site."
+page = "privacy"
+group = "Ads and tips"
+words = ["what's new", "welcome experience"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:notifications"
+windows = [
+    { from = 15063, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-310093Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "ads-finish-setup"
+name = "No reminder to finish setting up"
+does = "Windows no longer asks to finish setting up the PC with Microsoft's services."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Ads and tips"
+words = ["Microsoft 365", "OneDrive", "get even more"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:notifications"
+windows = [
+    { from = 18362, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement'
+name = "ScoobeSystemSettingEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "ads-explorer-banners"
+name = "No ads in File Explorer"
+does = "File Explorer no longer shows notices of OneDrive and other storage services."
+loses = "A notice that your storage is full no longer shows there either."
+page = "privacy"
+group = "Ads and tips"
+words = ["OneDrive", "sync provider"]
+level = "careful"
+after = "explorer"
+admin = false
+windows = [
+    { from = 14393, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "ShowSyncProviderNotifications"
+kind = "dword"
+on = 0
+off = 1
+also-off = ["not there"]
+
+[[tweak]]
+id = "ads-lock-screen-tips"
+name = "No facts and tips on the lock screen"
+does = "The lock screen no longer shows facts, tips and links over its picture."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Ads and tips"
+words = ["spotlight", "fun facts"]
+level = "safe"
+after = "sign-out"
+admin = false
+settings = "ms-settings:lockscreen"
+windows = [
+    { from = 10240, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Atlas-OS/Atlas", licence = "GPL-3.0-only" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "SubscribedContent-338387Enabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+name = "RotatingLockScreenOverlayEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "ads-third-party"
+name = "No suggestions from other companies"
+does = "The lock screen, Start and tips no longer suggest apps of other companies."
+loses = "Microsoft's own suggestions can still show."
+page = "privacy"
+group = "Ads and tips"
+words = ["spotlight", "third-party"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowthirdpartysuggestionsinwindowsspotlight" },
+    { from = 14393, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowthirdpartysuggestionsinwindowsspotlight", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableThirdPartySuggestions"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "ads-settings-online-tips"
+name = "No online tips in Settings"
+does = "The Settings app no longer fetches tips and help from Microsoft."
+loses = "No help links and videos beside the settings."
+page = "privacy"
+group = "Ads and tips"
+words = ["help", "video"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-settings#allowonlinetips" },
+    { from = 16299, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-settings#allowonlinetips", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "AllowOnlineTips"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "ads-pen-apps"
+name = "No suggested apps in the pen menu"
+does = "Windows Ink Workspace no longer suggests apps."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Ads and tips"
+words = ["ink", "stylus"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 14393, to = 19045, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsinkworkspace#allowsuggestedappsinwindowsinkworkspace" },
+    { from = 14393, to = 19045, editions = ["home"], proof = "to check: Microsoft's page names Pro, Enterprise and Education, not Home" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsinkworkspace#allowsuggestedappsinwindowsinkworkspace", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\WindowsInkWorkspace'
+name = "AllowSuggestedAppsInWindowsInkWorkspace"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "ads-tips-policy"
+name = "Turn off Windows tips for everyone"
+does = "No one who uses this PC sees the tips of Windows. Only Enterprise and Education obey this."
+loses = "No one hears of new features this way."
+page = "privacy"
+group = "Ads and tips"
+words = ["soft landing", "organisation"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 14393, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowstips" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowstips", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent'
+name = "DisableSoftLanding"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "ads-spotlight-all"
+name = "Turn off everything of Windows spotlight"
+does = "Spotlight pictures, tips and suggested apps are off. Only Enterprise and Education obey this."
+loses = "The lock screen no longer changes its picture every day."
+page = "privacy"
+group = "Ads and tips"
+words = ["lock screen", "daily picture"]
+level = "careful"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 14393, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowsspotlight" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowwindowsspotlight", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableWindowsSpotlightFeatures"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "ads-spotlight-desktop"
+name = "No Windows spotlight on the desktop"
+does = "Daily spotlight pictures can't be the wallpaper. Only Enterprise and Education obey this."
+loses = "You choose the wallpaper yourself."
+page = "privacy"
+group = "Ads and tips"
+words = ["wallpaper", "daily picture"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 22000, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowspotlightcollection" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#allowspotlightcollection", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\CloudContent'
+name = "DisableSpotlightCollectionOnDesktop"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "ads-cloud-content"
+name = "No content from Microsoft's cloud"
+does = "Windows shows its built-in content, not what Microsoft sends. Only Enterprise and Education obey this."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Ads and tips"
+words = ["cloud optimized content", "taskbar pins"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 18363, to = 19045, proof = "to check: the policy file names this Windows, Microsoft's page doesn't" },
+    { from = 22000, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#disablecloudoptimizedcontent" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#disablecloudoptimizedcontent", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent'
+name = "DisableCloudOptimizedContent"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
