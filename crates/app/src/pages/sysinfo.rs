@@ -2176,7 +2176,7 @@ mod tests {
             assert!(
                 crate::appicons::GENERIC_USES
                     .iter()
-                    .any(|(place, _)| *place == "System Info's drive letters")
+                    .any(|(place, _)| *place == "drive letters (System Info, System Restore)")
             );
         }
         let d = item_known(&icon::device(r"PCI\VEN_10EC&DEV_8125\01")).unwrap();
