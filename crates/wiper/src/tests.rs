@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::drives::{Drive, GIB, Kind, MIB, Never, NotNow, Uses};
+use crate::drives::{Drive, GIB, Kind, MIB, Medium, Never, NotNow, Uses};
 use crate::fake::{FakeDisk, FakeNotes, note, only_ours};
 use crate::fill::{End, Filler, Go, Report, Sizes, Step, Work, wipe};
 use crate::notes::{NoteFolder, Notes, is_volume};
@@ -10,7 +10,7 @@ use crate::{Disk, Fault, FolderName, file_name, file_number, fresh};
 
 const UNIT: u64 = 1024;
 
-/// Three places stay free; files of four places.
+/// Three places stay free; files of four places, on the drive itself after every two.
 fn work(times: u32) -> Work {
     Work {
         reserve: 3 * UNIT,
@@ -19,6 +19,7 @@ fn work(times: u32) -> Work {
         sizes: Sizes {
             block: UNIT,
             file: 4 * UNIT,
+            flush: 2 * UNIT,
         },
     }
 }
@@ -32,6 +33,11 @@ fn run(disk: &FakeDisk, notes: &mut FakeNotes, times: u32) -> Report {
     wipe(&mut disk.clone(), notes, &note(1), work(times), &mut |_| {
         Go::On
     })
+}
+
+/// The bytes that really were written over on the drive itself, which is all a report may claim.
+fn really(disk: &FakeDisk) -> u64 {
+    (20 - disk.wiped(0)) as u64 * UNIT
 }
 
 /// Nothing of ours on the drive, nothing of the person's gone.
@@ -77,6 +83,7 @@ fn after_a_cut_anywhere_the_next_start_removes_everything() {
             matches!(r.end, End::Failed(Fault::Gone)) || r.left.is_some(),
             "call {at}: {r:?}"
         );
+        assert_eq!(r.reached, really(&disk), "call {at}");
         if disk.has_folder() {
             there += 1;
             assert_eq!(
@@ -126,6 +133,7 @@ fn a_failure_anywhere_leaves_nothing_unknown() {
             disk.0.borrow_mut().fails_at = Some((at, fault));
             let r = run(&disk, &mut notes, 2);
             assert_eq!(disk.has_folder(), r.left.is_some(), "{fault:?} at {at}");
+            assert_eq!(r.reached, really(&disk), "{fault:?} at {at}");
             assert!(
                 !disk.has_folder() || notes.notes.len() == 1,
                 "{fault:?} at {at}"
@@ -154,7 +162,9 @@ fn a_stop_is_heard_before_the_next_block_and_removes_everything() {
             },
         );
         assert_eq!((r.end, asked), (End::Stopped, after + 1));
-        assert_eq!(r.reached, after.min(11) * UNIT);
+        // What was only in Windows' memory isn't claimed.
+        let there = if after < 11 { after / 2 * 2 } else { 11 };
+        assert_eq!((r.reached, really(&disk)), (there * UNIT, there * UNIT));
         assert_eq!((r.finished, r.left), (0, None));
         as_before(&disk);
         assert!(notes.notes.is_empty());
@@ -434,6 +444,7 @@ fn data_drive() -> Drive {
         total: 1000 * GIB,
         free: 400 * GIB,
         kind: Kind::HardDisk,
+        medium: Medium::Own,
         uses: Uses::NOTHING,
         ..Drive::default()
     }
@@ -510,6 +521,9 @@ fn a_drive_says_why_it_cant_be_wiped_now() {
         with(|d| d.file_system = "ReFS".into()),
         Err(NotNow::FileSystem)
     );
+    // A wipe could fill the drive that holds it: also refused when nobody knows.
+    assert_eq!(with(|d| d.medium = Medium::Virtual), Err(NotNow::Virtual));
+    assert_eq!(with(|d| d.medium = Medium::Unsure), Err(NotNow::Medium));
     assert_eq!(with(|d| d.free = 2 * GIB + MIB), Err(NotNow::NoRoom));
     assert_eq!(with(|d| d.free = 0), Err(NotNow::NoRoom));
 }
@@ -540,6 +554,36 @@ fn a_plan_has_each_ticked_drive_once_with_its_own_times() {
     assert_eq!(times, [7, 1]);
     assert_eq!(p.writes(), 8 * 398 * GIB);
     assert_eq!(p.left_out, [(full, NotNow::NoRoom)]);
+}
+
+/// Only what is known to be a hard disk is written over more than once.
+#[test]
+fn every_other_kind_is_written_over_once_and_says_why() {
+    for (kind, times) in [
+        (Kind::HardDisk, 7),
+        (Kind::Ssd, 1),
+        (Kind::Stick, 1),
+        (Kind::Usb, 1),
+        (Kind::Unknown, 1),
+    ] {
+        let d = Drive {
+            kind,
+            ..data_drive()
+        };
+        let p = plan(What::FreeSpace, Times::Seven, &[&d]).unwrap();
+        assert_eq!(p.parts[0].times, times, "{kind:?}");
+        assert_eq!(p.parts[0].once.is_some(), times == 1, "{kind:?}");
+        // Asked for once, there is nothing to explain.
+        let p = plan(What::FreeSpace, Times::One, &[&d]).unwrap();
+        assert_eq!((p.parts[0].times, p.parts[0].once), (1, None));
+    }
+}
+
+#[test]
+fn a_virtual_drive_is_never_offered_whole() {
+    let mut d = data_drive();
+    d.medium = Medium::Virtual;
+    assert_eq!(d.never(), Some(Never::Virtual));
 }
 
 #[test]
