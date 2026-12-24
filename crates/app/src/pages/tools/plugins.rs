@@ -21,7 +21,7 @@ use crate::pages::custom::px;
 use crate::pages::table::{self, Col, Rows, Table, measure, px_rect, wrap};
 use crate::text::{self, Style, UI, UI_BOLD};
 use crate::theme;
-use crate::tools::plugins::{Row, Tab, demo};
+use crate::tools::plugins::{Listed, Row, Tab, demo};
 use crate::tools::reading::{News, Reading, Stands, THREADS};
 
 // Internet Explorer's Enable, Disable and Delete are drawn off, and start nothing.
@@ -57,7 +57,7 @@ const STRIP: Style = Style { px: 12, ..UI };
 /// All that a reading has found so far.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Found {
-    tabs: Vec<Tab>,
+    listed: Listed,
     /// Whose browsers these are.
     account: Option<String>,
 }
@@ -86,10 +86,12 @@ enum Said {
 #[derive(Default)]
 pub struct State {
     shown: Vec<Shown>,
-    /// The tab in front, by its browser's name.
+    /// The tab in front, by its key: two browsers may have one name.
     front: String,
+    /// Places where a browser may be that couldn't be looked at.
+    unread: Vec<String>,
     account: Option<String>,
-    /// Each row's number, by its browser and its own id: it keeps it from one reading to the next.
+    /// Each row's number, by its browser's key and its own id: it keeps it from one reading to the next.
     numbers: HashMap<(String, String), usize>,
     reading: Option<Reading<Found, ()>>,
     /// The running reading's news, held back while an earlier list is shown.
@@ -102,7 +104,7 @@ pub struct State {
     /// What starts a browser; none in tests and made-up states, where nothing is started.
     start: Option<Start>,
     starting: Option<Receiver<bool>>,
-    /// The browser it is about, and what came of it.
+    /// The key of the browser it is about, and what came of it.
     said: Option<(String, Said)>,
 }
 
@@ -115,14 +117,14 @@ impl Shown {
 impl State {
     /// Takes in what a reading found: a tab keeps its list's selection, sort and place.
     fn take(&mut self, found: Found) {
-        let old = self.shown.drain(..).map(|s| (s.tab.name.clone(), s));
+        let old = self.shown.drain(..).map(|s| (s.tab.key.clone(), s));
         let mut old: HashMap<String, Shown> = old.collect();
-        for tab in found.tabs {
+        for tab in found.listed.tabs {
             let mut ids = Vec::with_capacity(tab.rows.len());
             let mut places = HashMap::new();
             for (place, row) in tab.rows.iter().enumerate() {
                 let next = self.numbers.len();
-                let key = (tab.name.clone(), row.id.clone());
+                let key = (tab.key.clone(), row.id.clone());
                 let id = *self.numbers.entry(key).or_insert(next);
                 // The same extension twice in one file: once in the list.
                 if let std::collections::hash_map::Entry::Vacant(e) = places.entry(id) {
@@ -130,7 +132,7 @@ impl State {
                     ids.push(id);
                 }
             }
-            let mut table = old.remove(&tab.name).map(|o| o.table).unwrap_or_default();
+            let mut table = old.remove(&tab.key).map(|o| o.table).unwrap_or_default();
             table.changed();
             self.shown.push(Shown {
                 tab,
@@ -139,12 +141,13 @@ impl State {
                 table,
             });
         }
+        self.unread = found.listed.unread;
         self.account = found.account;
     }
 
     /// Which tab is in front: the one picked, else the first.
     fn at(&self) -> usize {
-        let picked = self.shown.iter().position(|s| s.tab.name == self.front);
+        let picked = self.shown.iter().position(|s| s.tab.key == self.front);
         picked.unwrap_or(0)
     }
 
@@ -218,7 +221,10 @@ impl State {
     /// The state `MCL_TOOLS_DEMO` asks for.
     fn made_up(&mut self, which: &str) {
         self.take(Found {
-            tabs: demo::tabs(which),
+            listed: Listed {
+                tabs: demo::tabs(which),
+                unread: demo::unread(which),
+            },
             account: Some("someone".into()),
         });
         self.stands = Some(match which {
@@ -239,6 +245,7 @@ impl State {
             (None | Some(Stands::Reading), _) => "Reading the browsers' extensions…",
             (Some(Stands::Late), _) => "The files didn't answer in time. Press F5 to try again.",
             (Some(Stands::Failed), _) => "The list couldn't be read. Press F5 to try again.",
+            (_, None) if !self.unread.is_empty() => "The browsers' folders couldn't be read.",
             (_, None) => "No browser was found for this account.",
             (_, Some(s)) if !s.tab.unread.is_empty() => {
                 "The extensions of this browser couldn't be read."
@@ -292,6 +299,9 @@ impl State {
                 s += &format!(". {u}");
             }
         }
+        for u in &self.unread {
+            s += &format!(". {u}");
+        }
         s
     }
 
@@ -313,7 +323,7 @@ impl State {
             ctx.copy_text(tab.address.to_string());
             ""
         };
-        let name = tab.name.clone();
+        let key = tab.key.clone();
         let (tell, told) = mpsc::channel();
         let ctx = ctx.clone();
         let thread = std::thread::Builder::new()
@@ -332,7 +342,7 @@ impl State {
         } else {
             Said::Failed
         };
-        self.said = Some((name, said));
+        self.said = Some((key, said));
     }
 
     /// Takes in what came of a start.
@@ -363,9 +373,9 @@ fn read(tell: &dyn Fn(News<Found, ()>) -> bool) {
     };
     #[cfg(not(windows))]
     let account = None;
-    crate::tools::plugins::read(&|tabs| {
+    crate::tools::plugins::read(&|listed| {
         tell(News::Rows(Found {
-            tabs,
+            listed,
             account: account.clone(),
         }))
     });
@@ -502,7 +512,7 @@ pub fn plugins(ui: &mut Ui, r: Rect, st: &mut State) {
         .unwrap_or_default();
     let shown = st.shown.get(front).unwrap_or(&nothing);
     let table = Table {
-        id: id.with(&shown.tab.name),
+        id: id.with(&shown.tab.key),
         label: "Browser extensions",
         area,
         head_h: 34.0,
@@ -561,14 +571,16 @@ fn beside(ui: &mut Ui, p: Place, st: &mut State) {
                 });
                 on(ui, button(y), label).clicked()
             } else {
-                lines.push(format!(
-                    "The browser's program wasn't found. Its page is {}.",
-                    t.address
-                ));
-                off(ui, button(y), label, "The browser's program wasn't found.");
+                let why = if t.program_known {
+                    "The browser's program wasn't found."
+                } else {
+                    "Mister Cleaner doesn't know this browser's program, so it can't open it."
+                };
+                lines.push(format!("{why} Its page is {}.", t.address));
+                off(ui, button(y), label, why);
                 false
             };
-            let said = st.said.as_ref().filter(|(name, _)| *name == t.name);
+            let said = st.said.as_ref().filter(|(key, _)| *key == t.key);
             match said.map(|s| s.1) {
                 None => {}
                 Some(Said::Starting) => lines.push("Opening the browser…".into()),
@@ -658,10 +670,14 @@ fn tabs(ui: &mut Ui, frame: Rect, st: &mut State) -> (bool, f32) {
     let mut rings = Vec::new();
     for (i, name) in names.iter().enumerate() {
         let r = rects[i].translate(frame.min.to_vec2());
-        let resp = ui.interact(r, Id::unique(("plugins-tab", name)), Sense::click());
+        let resp = ui.interact(
+            r,
+            Id::unique(("plugins-tab", &st.shown[i].tab.key)),
+            Sense::click(),
+        );
         if resp.clicked() {
             at = i;
-            st.front.clone_from(name);
+            st.front = st.shown[i].tab.key.clone();
         }
         resp.widget_info(|| WidgetInfo::selected(accesskit::Role::Tab, true, at == i, name));
         rings.push(resp.has_focus());
