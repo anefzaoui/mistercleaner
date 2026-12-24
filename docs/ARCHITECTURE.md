@@ -495,7 +495,12 @@ writes the old state over it), when the holding item was purged, or when the tar
 fails the checks below, made right before each undo with the batch's own exclusions (kept in its
 journal record): an undo never puts a file back through a junction made since. An undo that
 fails partway is recorded as partly undone: its holding item is kept, and the next undo needs
-`force`.
+`force`. An emptied folder that is there again, as a cache's is once its program has run, counts as already
+as before when a plain folder is at its place (no link, nothing kept in the cloud) and the held one is
+still empty: the new folder stays, with its own rights and dates, the held one is deleted (Windows
+refuses that when something is in it), and the change is undone. Its files then go back into the new
+folder; one whose name is taken there stays held, by itself. A held folder that something was put into
+stays held too, for a person to look at, and isn't in its files' way.
 
 **The holding area** (`<dir>\holding\b<batch>\<n>`, and `<n>.key.json` exports) is emptied only by
 `Engine::purge(kind, before)`, for batches of one kind (`BatchKind`: what frees the space of a
