@@ -311,3 +311,32 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "steps-recorder"
+name = "Turn off Steps Recorder"
+does = "Nobody can record your clicks, keys and screens with the Steps Recorder that comes with Windows."
+loses = "You can't use Steps Recorder to show somebody a problem."
+page = "privacy"
+group = "Diagnostic data"
+words = ["psr", "screenshots"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-appcompat#appcompatturnoffuseractionrecord" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-appcompat#appcompatturnoffuseractionrecord", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'
+name = "DisableUAR"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
