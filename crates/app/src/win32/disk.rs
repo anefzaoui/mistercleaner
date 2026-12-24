@@ -16,7 +16,7 @@ use std::ptr::null_mut;
 
 use mcl_disk::{Entry, Source, What};
 use mcl_sysinfo::os::OsSystem;
-use windows_sys::Win32::Foundation::ERROR_NO_MORE_FILES;
+use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
     FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
@@ -126,32 +126,54 @@ impl Source for Below {
         };
         // The place itself may be where a volume is mounted; what is below it is never followed.
         let folder = open(real, dir == self.root).map_err(|e| e.to_string())?;
+        // Else Windows may show this program a file kept online only as an ordinary one.
+        let _exposed = super::changes::Exposed::now();
         BUFFER.with_borrow_mut(|buf| {
             buf.resize(ROOM / 8, 0);
-            loop {
-                // SAFETY: an open handle; `buf` is 8-byte aligned and `ROOM` bytes long.
+            let mut next = |buf: &mut [u64]| {
+                // SAFETY: an open handle; `buf` is 8-byte aligned and as long as said.
                 let ok = unsafe {
                     GetFileInformationByHandleEx(
                         folder.as_raw_handle(),
                         FileIdBothDirectoryInfo,
                         buf.as_mut_ptr().cast(),
-                        ROOM as u32,
+                        size_of_val(buf) as u32,
                     )
                 };
-                if ok == 0 {
-                    let e = std::io::Error::last_os_error();
-                    if e.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
-                        return Ok(());
-                    }
-                    return Err(e.to_string());
+                match ok {
+                    0 => Err(std::io::Error::last_os_error()),
+                    _ => Ok(()),
                 }
-                // SAFETY: the same memory as bytes, every one of them written before.
-                let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast(), ROOM) };
-                if !entries(bytes, self.numbers, each).ok_or("an answer that can't be read")? {
-                    return Ok(());
-                }
-            }
+            };
+            answers(&mut next, buf, self.numbers, each)
         })
+    }
+}
+
+/// Reads a folder's list, one answer of `next` after the other, until there are no more or `each`
+/// wants none.
+fn answers(
+    next: &mut dyn FnMut(&mut [u64]) -> std::io::Result<()>,
+    buf: &mut [u64],
+    numbers: bool,
+    each: &mut dyn FnMut(Entry) -> bool,
+) -> Result<(), String> {
+    loop {
+        if let Err(e) = next(buf) {
+            // FAT and exFAT say of an empty drive, which has not even "." in it, that no file was
+            // found.
+            let end = [ERROR_NO_MORE_FILES, ERROR_FILE_NOT_FOUND].map(|c| Some(c as i32));
+            return if end.contains(&e.raw_os_error()) {
+                Ok(())
+            } else {
+                Err(e.to_string())
+            };
+        }
+        // SAFETY: the same memory as bytes, every one of them written before.
+        let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast(), size_of_val(buf)) };
+        if !entries(bytes, numbers, each).ok_or("an answer that can't be read")? {
+            return Ok(());
+        }
     }
 }
 
