@@ -45,6 +45,7 @@ use mcl_changes::{
 mod cancel;
 mod start;
 mod take;
+pub(super) use take::Exposed;
 
 /// Windows' error `code` (a Win32 error) as the engine's error; `what` says, for the person,
 /// what was being done.
