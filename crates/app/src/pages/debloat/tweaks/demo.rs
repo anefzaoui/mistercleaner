@@ -22,7 +22,7 @@ fn var(name: &str) -> Option<String> {
 
 pub fn source() -> Option<(Catalog, Read)> {
     let read: Read = match var("MCL_TWEAKS_DEMO")?.as_str() {
-        "shipped" => return Some((Catalog::shipped().unwrap_or_default(), as_new)),
+        "shipped" => return Some((Catalog::shipped().unwrap_or_default(), as_new as Read)),
         "reading" => |_| {
             std::thread::sleep(Duration::from_secs(3600));
             Facts::default()

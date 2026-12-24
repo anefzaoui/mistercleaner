@@ -710,7 +710,7 @@ fn service_step(raw: RawService, wrong: &mut Vec<String>) -> Step {
             raw.name
         ));
     }
-    let (on, off) = (raw.on.into(), raw.off.into());
+    let (on, off) = (StartType::from(raw.on), StartType::from(raw.off));
     let also = |v: Vec<RawStart>| v.into_iter().map(StartType::from).collect::<Vec<_>>();
     let (also_on, also_off) = (also(raw.also_on), also(raw.also_off));
     differ(&raw.name, &on, &off, &also_on, &also_off, wrong);

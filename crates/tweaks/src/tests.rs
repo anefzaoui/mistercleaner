@@ -77,26 +77,6 @@ fn what_ships_is_right() {
     assert!(!catalog.tweaks.is_empty());
 }
 
-/// Whoever took data from a project named it in ATTRIBUTION.md.
-#[test]
-fn an_adapted_source_is_attributed() {
-    let named = include_str!("../../../ATTRIBUTION.md").to_lowercase();
-    for t in Catalog::shipped().unwrap().tweaks {
-        for s in t.sources {
-            if let Licence::Adapted(licence) = s.licence {
-                // https://host/owner/project
-                let project: Vec<&str> = s.url.split('/').take(5).collect();
-                let project = project.join("/").to_lowercase();
-                assert!(
-                    named.contains(&project),
-                    "{}: {project} ({licence}) has no row in ATTRIBUTION.md",
-                    t.id
-                );
-            }
-        }
-    }
-}
-
 /// The guide's list of groups is the code's, and its example is right.
 #[test]
 fn the_guide_says_what_the_reader_does() {

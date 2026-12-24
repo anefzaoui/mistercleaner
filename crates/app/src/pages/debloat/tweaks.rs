@@ -212,7 +212,8 @@ impl View {
 
     /// The tweak the part below is about: the focused row, when the list shows it.
     fn chosen(&self) -> Option<usize> {
-        let id = self.table.list.sel.focus_in(&self.ids)?;
+        let at = self.table.list.sel.focus_in(&self.ids)?;
+        let id = self.ids[at];
         (id >= FIRST_TWEAK).then_some(id)
     }
 
@@ -278,10 +279,10 @@ fn state_text(now: Option<&Now>) -> &'static str {
     }
 }
 
-/// More on a state that needs it.
+/// More on a state that needs it, where the reason beside the switch doesn't say it ([`why_not`]).
 fn state_note(now: &Now) -> Option<String> {
     Some(match now {
-        Now::On | Now::Off => return None,
+        Now::On | Now::Off | Now::NotForThis(_) | Now::Unread(_) => return None,
         Now::Partly => "Some of what it changes is set, some isn't.".to_owned(),
         Now::Changed => {
             "Something else set this to a value that is neither the tweak's nor Windows' own."
@@ -290,8 +291,6 @@ fn state_note(now: &Now) -> Option<String> {
         Now::Organisation => {
             "A policy decides this, set by an organisation or by another program.".to_owned()
         }
-        Now::NotForThis(why) => format!("Not for this PC. {why}"),
-        Now::Unread(why) => format!("It couldn't be read: {}.", why.trim_end_matches('.')),
     })
 }
 
@@ -551,7 +550,10 @@ fn chosen(ui: &mut Ui, r: Rect, v: &mut View, facts: Option<&Facts>, number: usi
         );
         return;
     };
-    let Some((t, now)) = v.tweak(id) else { return };
+    let Some((t, now)) = v.tweak(id).map(|(t, now)| (t.clone(), now.cloned())) else {
+        return;
+    };
+    let (t, now) = (&t, now.as_ref());
     let mut y = r.min.y;
     let name = text::draw(ui, pos2(r.min.x, y), &t.name, UI_BOLD, c.text, c.content_bg);
     say(ui, name, &t.name);
@@ -617,7 +619,10 @@ fn chosen(ui: &mut Ui, r: Rect, v: &mut View, facts: Option<&Facts>, number: usi
         cols: &DETAIL_COLS,
         ids: &ids,
         levels: &[],
-        message: ids.is_empty().then_some("Nothing on this Windows."),
+        message: ids.is_empty().then_some(match facts {
+            Some(_) => "Nothing on this Windows.",
+            None => "Reading...",
+        }),
         menu: &[Command::Copy],
         take_keys: false,
         dev: "tweak-details",

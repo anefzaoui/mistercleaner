@@ -2,7 +2,7 @@
 //!
 //! Each tweak is an entry of a data file, `data/<area>.toml`; `data/README.md` says how one is
 //! written. This crate reads and checks them ([`read()`]), says what there is to ask Windows
-//! ([`Catalog::asks`]), works out each one's state from the answers ([`state()`]) and what a switch
+//! ([`asks()`]), works out each one's state from the answers ([`state()`]) and what a switch
 //! would change ([`plan()`]), as changes of the change engine, which makes and undoes them
 //! ([`act`]). It has no Windows call of its own.
 

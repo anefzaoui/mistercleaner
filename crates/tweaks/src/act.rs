@@ -77,7 +77,7 @@ pub fn make<E: Engines>(plan: &Plan, engines: &mut E, ask: &mut dyn Ask) -> Resu
         return Err(Stopped::Refused(refused));
     }
     let mut made = Made::default();
-    for (admin, preview) in previews {
+    for (i, (admin, preview)) in previews.into_iter().enumerate() {
         let ran = match engines.engine(admin) {
             Ok(engine) => engine.run(&preview, ask).map_err(|e| e.to_string()),
             Err(e) => Err(e),
@@ -91,7 +91,8 @@ pub fn make<E: Engines>(plan: &Plan, engines: &mut E, ask: &mut dyn Ask) -> Resu
                     Outcome::Complete | Outcome::NothingToDo if report.skipped.is_empty() => {
                         continue;
                     }
-                    Outcome::Cancelled if made.batches.len() <= 1 && report.done.is_empty() => {
+                    // Before the first change: there is nothing to take back.
+                    Outcome::Cancelled if i == 0 => {
                         return Err(Stopped::Cancelled);
                     }
                     Outcome::Halted { error, .. } => error,
