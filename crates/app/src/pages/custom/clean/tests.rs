@@ -146,13 +146,17 @@ impl Harness {
     }
 
     fn press(&mut self, key: Key) {
+        self.press_with(key, Modifiers::NONE);
+    }
+
+    fn press_with(&mut self, key: Key, modifiers: Modifiers) {
         for pressed in [true, false] {
             self.frame(vec![Event::Key {
                 key,
                 physical_key: None,
                 pressed,
                 repeat: false,
-                modifiers: Modifiers::NONE,
+                modifiers,
             }]);
         }
         self.settle();
@@ -1895,6 +1899,32 @@ fn a_reader_changes_nothing_under_the_question() {
         h.frame(h.asks(&[name]));
         h.settle();
         assert_ne!(was(&h).2, view, "the page takes presses again");
+    }
+}
+
+/// The keys of a page's list are its own only while nothing is asked over it: Ctrl+A, which it takes before
+/// it was clicked, and those it moves by.
+#[test]
+fn the_keys_change_no_list_under_a_question() {
+    for state in [State::Question, State::DeleteKept] {
+        let mut h = Harness::at(state);
+        h.read();
+        let was = |h: &Harness| {
+            let list = h.st.custom_lists.each_ref().map(|l| format!("{:?}", l.sel));
+            (list, format!("{:?}", h.st.clean.past_table.list.sel))
+        };
+        let before = was(&h);
+        let all = (Key::A, Modifiers::COMMAND);
+        let moves = [Key::ArrowDown, Key::ArrowUp, Key::End, Key::Home];
+        let moves = moves.map(|k| [(k, Modifiers::NONE), (k, Modifiers::SHIFT)]);
+        for (key, held) in [all].into_iter().chain(moves.into_iter().flatten()) {
+            h.press_with(key, held);
+            assert_eq!(was(&h), before, "{state:?}: {held:?} {key:?}");
+        }
+        h.click("Cancel");
+        assert_eq!(was(&h), before);
+        h.press_with(all.0, all.1);
+        assert_ne!(was(&h), before, "{state:?}: the page has its keys again");
     }
 }
 
