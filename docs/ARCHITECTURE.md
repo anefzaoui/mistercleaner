@@ -902,8 +902,11 @@ of them in that rule's folder. A rule that takes the whole folder is left as it 
 them (`<running>`). Winapp2 names none. For its most common entries, and for the browsers under a
 heading of their own, a small list of ours has them (`programs.rs`): a name is in it only when the
 program's own source or a page of its maker has it, or BleachBit does, and the page is noted beside it.
-Winapp2's file itself isn't changed. Of all other entries nobody can tell whether their program runs
-(`Item::program_unknown`), and Run Cleaner says so by name. A name proves nothing about a file: whether
+A program of which only some names are known (`Part`) is left alone when one of them runs, and named otherwise. Other sources' items of
+a listed program get its names too. Winapp2's file itself isn't changed. Of all other entries nobody can
+tell whether their program runs (`Item::program_unknown`), and Run Cleaner says so by name; also of the
+apps that come with Windows. Only the entries of Windows itself that have no program to close, each read
+(`NO_PROGRAM`), are passed over. A name proves nothing about a file: whether
 a database is in use is found out by opening it, as below.
 
 Three things the items can't say, which Run Cleaner (#19) has to look at itself: which files are
@@ -1135,7 +1138,7 @@ is off.
   what couldn't be told is never said to be a place that isn't cleaned (`Why::Untold`).
 - **Programs nobody can see.** A program is known by its files' names, and of most of Winapp2's entries
   nobody knows them. When something of such an item goes, the question names it and asks the person to
-  close it first; so does a question before an undo of such files, found again by the items' own folders
+  close what uses it first, also when the same row has a program that is known; so does a question before an undo of such files, found again by the items' own folders
   and keys. Several programs can have the same file name (Chrome, Chromium and Helium are all
   `chrome.exe`): then all of them that are on this PC are named.
 - **An undo** takes the newest clean first, and never writes over something newer. The engine doesn't ask
@@ -1147,6 +1150,8 @@ is off.
 - Nothing is looked at when Windows doesn't say where one of the person's own folders is (Documents,
   Desktop, Downloads, Music, Pictures, Videos, Favorites, Contacts, Saved Games, Startup), which programs run, or where Mister Cleaner's own
   folders are.
+- Notes and texts that were never saved are left alone like those folders (`NEVER_SAVED`: Notepad's open tabs,
+  Sticky Notes, Voice Recorder, the mail store, Office's unsaved files), whatever a definition says.
 - When the window closes, or Windows ends the session, `own_changes::finish` stops what is at work after
   the change it is at and waits, 5 seconds and 2; at Windows' question before the session ends nothing is
   stopped, as another program may refuse. No order opens the engine after that. What is cut all the same
