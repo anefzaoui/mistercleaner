@@ -147,9 +147,17 @@ never opens a section by itself and never asks over the window.
 |---|---|---|
 | A clean was cut off: how many files and registry entries had been cleaned, and that they are still kept | `start-clean` | Undo, if there were any |
 | An undo was cut off: how many files and registry entries are back | `start-undo` | Go on |
-| A deletion for good was cut off, and is finished now | `start-deletion` | none |
+| A deletion for good was cut off, and is finished for this clean now | `start-deletion` | none |
+| The same, but the start couldn't finish it either, as a program has a file open: so many couldn't be deleted yet, and can't be undone any more | `start-deletion-stuck` | Past cleans |
+| A clean was cut off in the middle of a registry key: it was left half done, and its backup is kept | `start-half` | Undo, which leaves that key |
 | A deletion for good was cut off with more to do: a start finishes only the part that was under way. How much is gone, and how much is still kept | `start-deletion-cut` | Past cleans |
 | The list of the kept files is damaged | `start-damage` | Past cleans |
+| A newer Mister Cleaner wrote that list | `start-newer` | none |
+
+The start says only what the engine's record proves. That has steps and no orders: an undo or a deletion
+that was cut off between two steps, or between two cleans, isn't told (`start-untold`). The list of
+earlier cleans has the true numbers of each, what is done and what is still kept, and goes on from
+there.
 
 Files that aren't as Mister Cleaner left them are counted in a last sentence; they weren't touched.
 A button leads to Custom Clean. While something is under way there, or a question is open, also one
@@ -160,8 +168,10 @@ out; one that never started doesn't.
 
 The window can be closed at any time. A clean, an undo or a deletion is stopped first, the page says
 "Stopping, then Mister Cleaner closes...", and the window closes when it has ended. Closed again after
-ten seconds of that, it closes at once. What was cut off all the same, there or by signing out of
-Windows, is told as cut off "as Mister Cleaner was closed", never as a crash.
+ten seconds of that, it closes at once. After ten seconds the page says so. It waits in the same
+way for what the start itself still settles. Which of a crash, a power cut or a forced end cut something
+off isn't recorded, so the notice names all three. Signing out of Windows stops the order too, and
+when Windows calls the shutdown off, it has ended as a stopped one.
 
 A clean with "Delete them now" keeps everything until it is through and deletes only then. Cut off
 before that, it is told as any clean, and can be undone; cut off after, as a deletion.
