@@ -622,7 +622,7 @@ fn the_keys_copy_all_that_the_mouse_can() {
     }
 }
 
-/// The page is one stop for Tab: the switch, Copy page, the page.
+/// The page is one stop for Tab: the switch, Copy page, Save, the page.
 #[test]
 fn tab_stops_once_at_the_page() {
     let mut h = Harness::with(mixed(), false);
@@ -633,7 +633,7 @@ fn tab_stops_once_at_the_page() {
         stops.push(h.ctx.memory(|m| m.focused()));
     }
     let different: HashSet<_> = stops.iter().flatten().collect();
-    assert_eq!(different.len(), 3, "{stops:?}");
+    assert_eq!(different.len(), 4, "{stops:?}");
 }
 
 #[test]
@@ -781,7 +781,7 @@ fn the_menu_opens_and_works_with_the_keys() {
         h.press(Key::ArrowUp);
         assert_eq!(h.said(), "Select all");
         h.press(Key::ArrowUp);
-        assert_eq!(h.said(), "Copy page");
+        assert_eq!(h.said(), "Save page...");
         h.press(Key::Escape);
         assert!(h.role(Role::Menu).is_empty());
         // Tab leaves the page, and its menu goes too.
@@ -960,11 +960,17 @@ fn speed_of_a_page_with_many_facts() {
 /// title and the longest age (and this font, wider than the app's) it stays clear of the check box; "Copied..." takes its place for a moment.
 #[test]
 fn the_age_of_old_values_is_beside_the_title() {
-    for seconds in [0, 59 * 60, 23 * 3600] {
+    let long = "Operating System, longer";
+    for (title, seconds) in [
+        ("Operating System", 0),
+        ("Operating System", 59 * 60),
+        ("Operating System", 23 * 3600),
+        (long, 0),
+    ] {
         let mut p = page(vec![
             Section::new("Memory").row(Row::new("In use", "12 GB")),
         ]);
-        p.title = "Operating System".into();
+        p.title = title.into();
         let p = p.from_before(std::time::Duration::from_secs(seconds));
         let note = p.note.clone().expect("a note");
         let mut h = Harness::with(p, true);

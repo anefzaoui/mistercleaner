@@ -52,6 +52,7 @@ changelog says.
   - 🔄 Network with everything `ipconfig /all` shows and more: the PC's names and proxies, a card for each connected adapter (its rates with a graph of the last minute, addresses, DHCP lease counting down, DNS, Wi-Fi, driver), the other adapters folded under a count, routes and neighbours (shown for review)
     - ✅ Its reader in `mcl-sysinfo`, read each second only while the page is on screen, off the window's thread; no network request, no Wi-Fi scan, no Wi-Fi password; every identifying value hidden with the identifying details
     - ✅ Wi-Fi's signal, channel, standard and rate without the PC's location on Windows 11 24H2 and later
+    - ✅ A page or one section saved as a text file, with the identifying details counted and hidden unless the person says otherwise ([#77](https://github.com/anefzaoui/mistercleaner/issues/77))
     - ✅ System Info's sections can start folded, stay as the user left them when others come and go, and carry their item's own icon and small graphs
 - 🔄 Foundations from Mister Download Manager: crash watcher and reports, settings, translations, signed updates ([#5](https://github.com/anefzaoui/mistercleaner/issues/5))
   - ✅ Version source, data folder, single instance and /show, /exit ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))

@@ -125,6 +125,8 @@ windows = { version = "0.62.2", default-features = false, features = [
     "Win32_System_Ole",
     "Win32_System_Variant",
     "Win32_UI_Shell",
+    # The kinds of file its "Save as" box offers (win32/save_as.rs, #77).
+    "Win32_UI_Shell_Common",
     # WMI: System Restore's list of restore points (its SystemRestore class), to tell whether a
     # new one was made (win32/changes.rs, #18); the Operating System page's licence, BitLocker,
     # Device Guard, TPM and updates (win32.rs `wmi`, #77): ole32 and oleaut32, which the line

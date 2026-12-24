@@ -5,7 +5,8 @@
 //! menu (copy the value, the row, the section, the page; select all); hover explanations of
 //! technical terms; and a switch that hides identifying details from copies. A table sorts by a
 //! click on a column's header (#111, facts/sorting.rs); the page is then laid out, selected and
-//! copied in the order shown.
+//! copied in the order shown. The page, or one section, is also saved as a text file
+//! (facts/save.rs).
 //!
 //! Text is egui's (the app's Segoe UI at 12 px, as its buttons and headings), so it can be
 //! measured to the character for selection, and it stays sharp at every display scale. The
@@ -33,6 +34,7 @@ use crate::widgets::{self as w, bold, font};
 
 mod access;
 mod keys;
+mod save;
 mod sorting;
 mod stops;
 
@@ -61,7 +63,7 @@ const BAR_ROOM: f32 = BAR_W + 16.0;
 const TREND_H: f32 = 16.0;
 const TREND_N: usize = 60;
 /// What the switch for copies does.
-const TOGGLE_HINT: &str = "Copies show [hidden] in place of serial numbers, addresses and other details that identify this PC. The page itself still shows them.";
+const TOGGLE_HINT: &str = "Copies and saved files show [hidden] in place of serial numbers, addresses and other details that identify this PC. The page itself still shows them.";
 /// What a table cell without a fact shows.
 const DASH: &str = "\u{2014}";
 
@@ -91,6 +93,8 @@ pub struct View {
     flash: Option<(String, f64)>,
     /// Copies mask identifying details (serial numbers, addresses).
     pub hide_private: bool,
+    /// The page, or a section, on its way into a text file.
+    saving: save::Saving,
     thumb_grab: Option<f32>,
     demo: Demo,
 }
@@ -113,6 +117,7 @@ impl Default for View {
             repeats: 0,
             flash: None,
             hide_private: true,
+            saving: save::Saving::default(),
             thumb_grab: None,
             demo: Demo::from_env(),
         }
@@ -127,6 +132,20 @@ impl View {
             self.folded.insert(key);
         }
     }
+
+    /// Opens the box that saves `page`, as shown, as a text file.
+    fn offer_page(&mut self, page: &Page) {
+        let title = format!("Save the page {} as text", page.title);
+        self.saving
+            .offer(title, mcl_sysinfo::save::File::page(page));
+    }
+
+    /// The same for section `s` alone.
+    fn offer_section(&mut self, page: &Page, s: usize) {
+        let title = format!("Save {} as text", page.sections[s].title);
+        self.saving
+            .offer(title, mcl_sysinfo::save::File::section(page, s));
+    }
 }
 
 #[cfg(test)]
@@ -137,10 +156,10 @@ impl View {
     }
 }
 
-/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied,mask,gap,open,old,keys` and
+/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied,mask,gap,open,old,keys,save` and
 /// `MCL_FACTS_SCROLL=<points>` in debug builds or with the `dev` feature): a test copy is never
 /// given real mouse or keyboard input, so these show what a click, a drag, a hover or the wheel
-/// would (`keys`: the page has the keys, on its first fact). `mask` draws every identifying value
+/// would (`keys`: the page has the keys, on its first fact; `save`: the box that saves it is open). `mask` draws every identifying value
 /// as a copy with the switch on has it, for shots that are published; `old` shows the page as after
 /// three minutes away, its values not read again yet; `storage` gives the Storage
 /// page a made-up PC's drives, `bitlocker` one with a volume for each thing its BitLocker row can say
@@ -157,6 +176,7 @@ struct Demo {
     /// The values are three minutes old, with new ones on the way.
     old: bool,
     keys: bool,
+    save: bool,
     /// Every section open, those that start folded too.
     open: bool,
     /// A table row's first cell without a fact, hovered: its reason shows.
@@ -183,6 +203,7 @@ impl Demo {
             mask: has("mask"),
             old: has("old"),
             keys: has("keys"),
+            save: has("save"),
             open: has("open"),
             gap: has("gap"),
             applied: HashSet::new(),
@@ -902,8 +923,9 @@ pub fn show(
         bold(TITLE_PX),
         t.text,
     );
-    let copy_page =
-        Rect::from_min_size(pos2(r.max.x - PAD - 90.0, r.min.y + 12.0), vec2(90.0, 24.0));
+    let save_page =
+        Rect::from_min_size(pos2(r.max.x - PAD - 62.0, r.min.y + 12.0), vec2(62.0, 24.0));
+    let copy_page = Rect::from_min_size(save_page.min - vec2(96.0, 0.0), vec2(90.0, 24.0));
     // Focus marks show only for someone using the keys.
     let keys_used = list::keyboard_in_use(&ctx);
     let button = w::button(ui, copy_page, "Copy page", false, true);
@@ -914,6 +936,15 @@ pub fn show(
         let text = copy::page_text(page, v.hide_private);
         copy_to(text, "the page", v);
     }
+    let button = w::button(ui, save_page, "Save...", false, true);
+    if button.has_focus() && keys_used {
+        list::focus_mark(ui, save_page.shrink(3.0), t.text);
+    }
+    let save_key = v.menu.is_none() && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
+    let save_shown = v.demo.save && v.demo.applied.insert(format!("save:{}", page.id));
+    if button.clicked() || save_key || save_shown {
+        v.offer_page(page);
+    }
     let toggle_text = "Hide identifying details in copies";
     let tg = ui
         .painter()
@@ -922,17 +953,27 @@ pub fn show(
     // "Copied..." has the place for its moment.
     if let Some(note) = page.note.as_ref().filter(|_| v.flash.is_none()) {
         let left = title.max.x + NOTE_GAP;
-        let room = tx - 18.0 - NOTE_GAP - left;
+        // The switch starts 20 before its words.
+        let room = tx - 20.0 - NOTE_GAP - 6.0 - left;
         let whole = |s: &str| {
             ui.painter()
                 .layout_no_wrap(s.to_string(), font(TEXT_PX), t.panel_dim)
         };
-        // Without room for all of it, the age alone.
+        // Without room for all of it, the age alone, then only how long ago, and in the end as
+        // much of that as fits: never into the switch.
+        let age = note.split_once(". ").map_or(note.as_str(), |(age, _)| age);
+        let ago = age.strip_prefix("Values from ").unwrap_or(age);
         let mut g = whole(note);
-        if g.size().x > room
-            && let Some((age, _)) = note.split_once(". ")
-        {
-            g = whole(age);
+        for shorter in [age, ago] {
+            if g.size().x > room {
+                g = whole(shorter);
+            }
+        }
+        if g.size().x > room {
+            let mut job =
+                egui::text::LayoutJob::simple_singleline(ago.into(), font(TEXT_PX), t.panel_dim);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(0.0));
+            g = ui.painter().layout_job(job);
         }
         let y = (r.min.y + 24.0 - g.size().y / 2.0).round();
         let at = Rect::from_min_size(pos2(left, y), g.size());
@@ -1025,7 +1066,8 @@ pub fn show(
     v.scroll = v.scroll.clamp(0.0, max_scroll);
     let origin = |v: &View| pos2(view.min.x, view.min.y - v.scroll.round());
     let pointer = ui.input(|i| i.pointer.hover_pos());
-    let over_view = pointer.is_some_and(|p| view.contains(p)) && v.menu.is_none();
+    let over_view =
+        pointer.is_some_and(|p| view.contains(p)) && v.menu.is_none() && !v.saving.busy();
 
     // Wheel.
     if over_view {
@@ -1224,10 +1266,13 @@ pub fn show(
 
     // Keys: Ctrl+A selects the page, Ctrl+C copies the selection, Escape lets go.
     let texts: Vec<&str> = pieces.iter().map(|(_, s)| s.as_str()).collect();
-    if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
+    // Not while the box that saves is open: they are its own then.
+    let behind = v.saving.busy();
+    if !behind && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
         v.sel = Some(Picked::new(Selection::all(&texts), &orders));
     }
-    if ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Copy)))
+    if !behind
+        && ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Copy)))
         && let Some(picked) = &v.sel
         && !picked.sel.is_empty()
     {
@@ -1286,7 +1331,7 @@ pub fn show(
     if ui.input(|i| i.key_pressed(Key::Tab)) {
         v.menu = None;
     }
-    if ui.input(|i| i.key_pressed(Key::Escape)) {
+    if !behind && ui.input(|i| i.key_pressed(Key::Escape)) {
         if v.menu.is_some() {
             v.menu = None;
         } else {
@@ -1394,6 +1439,14 @@ pub fn show(
                     if br.clicked() {
                         let text = copy::section_text(page, h.s, v.hide_private);
                         copy_to(text, "the section", v);
+                    }
+                }
+                let b = b.translate(vec2(-66.0, 0.0));
+                if view.contains_rect(b) {
+                    let br = ui.interact(b, id.with("save"), mouse);
+                    save::button(ui, b, br.hovered());
+                    if br.clicked() {
+                        v.offer_section(page, h.s);
                     }
                 }
             }
@@ -1744,6 +1797,10 @@ pub fn show(
             copy_to(text, what, v);
         }
     }
+    // The box that saves, over the whole window.
+    if v.saving.show(ui, &mut v.hide_private) {
+        v.flash = Some(("Saved".into(), now));
+    }
     asked
 }
 
@@ -1818,6 +1875,8 @@ fn context_menu(
         Row(usize, usize, Option<usize>),
         Section(usize),
         Page,
+        SaveSection(usize),
+        SavePage,
         SelectAll,
     }
     let mut items: Vec<(&str, Option<Do>)> = Vec::new();
@@ -1842,6 +1901,9 @@ fn context_menu(
     items.push(("Copy row", row.map(|(s, i, r)| Do::Row(s, i, r))));
     items.push(("Copy section", section.map(Do::Section)));
     items.push(("Copy page", Some(Do::Page)));
+    items.push(("", None));
+    items.push(("Save section...", section.map(Do::SaveSection)));
+    items.push(("Save page...", Some(Do::SavePage)));
     items.push(("", None));
     items.push(("Select all", Some(Do::SelectAll)));
 
@@ -1963,6 +2025,14 @@ fn context_menu(
                         }
                         Do::Section(s) => Some((copy::section_text(page, *s, hide), "the section")),
                         Do::Page => Some((copy::page_text(page, hide), "the page")),
+                        Do::SaveSection(s) => {
+                            v.offer_section(page, *s);
+                            None
+                        }
+                        Do::SavePage => {
+                            v.offer_page(page);
+                            None
+                        }
                         Do::SelectAll => {
                             v.sel = Some(Picked::new(Selection::all(texts), orders));
                             None
@@ -2103,6 +2173,9 @@ fn tooltip(ui: &Ui, at: Pos2, text: &str) {
 mod access_pages;
 #[cfg(test)]
 mod access_tests;
+// The box is drawn by Windows (text.rs).
+#[cfg(all(test, windows))]
+mod save_tests;
 #[cfg(test)]
 mod size_tests;
 #[cfg(test)]
