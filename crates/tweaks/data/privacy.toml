@@ -664,3 +664,28 @@ off = "enabled"
 path = '\Microsoft\Windows\Customer Experience Improvement Program\UsbCeip'
 on = "disabled"
 off = "enabled"
+
+[[tweak]]
+id = "autochk-proxy"
+name = "Turn off the disk check's telemetry task"
+does = "The task that sends data about disk checks at start-up no longer runs. The disk checks themselves stay."
+loses = "Nothing you would notice."
+page = "privacy"
+group = "Diagnostic data"
+words = ["autochk", "telemetry"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 7601, proof = "to check: undocumented; on which Windows the task is there and on" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+    { url = "https://github.com/hellzerg/optimizer", licence = "GPL-3.0-only" },
+]
+
+[[tweak.task]]
+path = '\Microsoft\Windows\Autochk\Proxy'
+on = "disabled"
+off = "enabled"
