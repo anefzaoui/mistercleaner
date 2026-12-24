@@ -156,6 +156,73 @@ impl Bar {
     }
 }
 
+fn newer(version: &str) -> Outcome {
+    Outcome::Newer(Box::new(Release {
+        version: version.to_owned(),
+        ..example()
+    }))
+}
+
+/// A newer version the person's own check found opens its window; one found without being asked is
+/// only said, and its line opens the window when it is clicked.
+#[test]
+fn a_newer_version_opens_its_window_when_the_person_asked() {
+    let mut bar = Bar::new();
+    bar.click(bar.on(LINK_TEXT));
+    bar.answer(newer("10.0.0"));
+    assert_eq!(bar.check.to_open().unwrap().version, "10.0.0");
+    assert_eq!(bar.check.to_open(), None, "once");
+    bar.click(bar.on("Version 10.0.0"));
+    assert_eq!(bar.check.to_open().unwrap().version, "10.0.0");
+    assert_eq!(bar.asked(), 0, "its line asks for no check");
+
+    let mut bar = Bar::new();
+    bar.check.may_look = true;
+    bar.check.by_itself(&bar.ctx.clone(), true);
+    assert_eq!(bar.asked(), 1);
+    bar.answer(newer("10.0.0"));
+    bar.seen("Version 10.0.0 is available");
+    assert_eq!(bar.check.to_open(), None, "nobody asked");
+    bar.click(bar.on("Version 10.0.0"));
+    assert!(bar.check.to_open().is_some());
+}
+
+/// Without being asked it looks once as the app starts, says nothing while it does and nothing when
+/// there is no news, and never looks when the person switched it off or in a build that may not.
+#[test]
+fn looking_by_itself_is_quiet_once_a_day_and_can_be_switched_off() {
+    let mut bar = Bar::new();
+    let ctx = bar.ctx.clone();
+    bar.check.by_itself(&ctx, true);
+    assert_eq!(bar.asked(), 0, "a build that may not");
+    bar.check.may_look = true;
+    bar.check.by_itself(&ctx, false);
+    assert_eq!(bar.asked(), 0, "switched off");
+    bar.check.by_itself(&ctx, true);
+    bar.check.by_itself(&ctx, true);
+    assert_eq!(bar.asked(), 1);
+    bar.frame(vec![]);
+    assert_eq!(bar.drawn.len(), 2, "quiet: {:?}", bar.drawn);
+    assert!(!bar.link().1.is_busy());
+    for quiet in [Outcome::Failed, Outcome::NoNewer] {
+        bar.check.looked = None;
+        bar.check.by_itself(&ctx, true);
+        bar.answer(quiet);
+        assert_eq!(bar.drawn.len(), 2, "quiet: {:?}", bar.drawn);
+    }
+    bar.check.by_itself(&ctx, true);
+    assert_eq!(bar.asked(), 0, "it has looked today");
+
+    // The person asks while it looks: it is their check now, not a second one.
+    bar.check.looked = None;
+    bar.check.by_itself(&ctx, true);
+    bar.click(bar.on(LINK_TEXT));
+    assert_eq!(bar.asked(), 1);
+    bar.seen("Checking for updates");
+    bar.answer(Outcome::Failed);
+    bar.seen("Couldn't check for updates");
+}
+
 #[test]
 fn a_click_on_the_link_asks_for_one_check() {
     let mut bar = Bar::new();
@@ -226,7 +293,7 @@ fn the_bar_says_how_the_check_goes_and_only_what_it_answered() {
     for (outcome, says) in [
         (Outcome::NoNewer, "No newer version found"),
         (
-            Outcome::Newer("10.0.0".into()),
+            newer("10.0.0"),
             "Version 10.0.0 is available",
         ),
         (Outcome::Failed, "Couldn't check for updates"),
@@ -237,9 +304,12 @@ fn the_bar_says_how_the_check_goes_and_only_what_it_answered() {
         assert!(note.pos.x < bar.seen(VERSION).pos.x, "left of the version");
         assert_eq!((note.style, note.fg), (UI, LIGHT.bar_note));
         assert_eq!(bar.drawn.len(), 3, "{:?}", bar.drawn);
+        let link = matches!(outcome, Outcome::Newer(_));
         bar.answer(outcome);
         assert!(bar.seen(says).pos.x < bar.seen(VERSION).pos.x);
-        assert_eq!(bar.drawn.len(), 3, "{:?}", bar.drawn);
+        // A newer version's line is a link, and the dot after it isn't part of that.
+        assert_eq!(bar.drawn.len(), 3 + usize::from(link), "{:?}", bar.drawn);
+        assert_eq!(bar.seen(says).style, if link { LINK } else { UI });
         assert_eq!(bar.seen(LINK_TEXT).pos, rest, "the link stays in place");
     }
 }
@@ -354,8 +424,11 @@ fn serve(status: &'static str, body: &'static str) -> String {
 
 #[test]
 fn the_real_check_answers_from_a_release_feed() {
-    let newer = serve("200 OK", r#"{"tag_name":"v9999.0.0"}"#);
-    assert_eq!(checked(newer), Outcome::Newer("9999.0.0".into()));
+    let feed = serve("200 OK", r#"{"tag_name":"v9999.0.0"}"#);
+    let Outcome::Newer(release) = checked(feed) else {
+        panic!("not found");
+    };
+    assert_eq!(release.version, "9999.0.0");
     let older = serve("200 OK", r#"{"tag_name":"v0.0.1"}"#);
     assert_eq!(checked(older), Outcome::NoNewer);
     // No release published yet.
@@ -395,7 +468,7 @@ fn the_link_has_one_id_so_its_focus_stays() {
     let focused = bar.ctx.memory(|m| m.focused());
     assert_eq!(focused, Some(link_id()));
     bar.key(Key::Enter, false);
-    bar.answer(Outcome::Newer("10.0.0".into()));
+    bar.answer(newer("10.0.0"));
     assert_eq!(bar.ctx.memory(|m| m.focused()), focused);
 }
 
