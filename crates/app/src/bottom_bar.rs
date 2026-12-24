@@ -1,7 +1,8 @@
 //! The bottom bar: the running version and "Check for updates", a link that starts the update
 //! check (mcl-update's) on a thread of its own and says in the bar how it goes, on one line left
-//! of the version (docs/spec/bottom-bar.md). It also looks by itself as the app starts and once a day
-//! ([`UpdateCheck::by_itself`]), and then only says something when there is a newer version. The
+//! of the version (docs/spec/bottom-bar.md). Looking by itself as the app starts and once a day
+//! ([`UpdateCheck::by_itself`]) is written and switched off ([`crate::abilities::LOOK_FOR_UPDATES`]);
+//! it says something only when there is a newer version. The
 //! window that shows one is selfupdate.rs's: nothing here downloads an update.
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -158,11 +159,20 @@ impl UpdateCheck {
     }
 }
 
-/// Whether this build looks for a newer version by itself: every build people get does. A debug or
+/// Whether this build looks for a newer version by itself: none does until that is switched on
+/// ([`crate::abilities::LOOK_FOR_UPDATES`]), then every build people get does. A debug or
 /// `dev` build doesn't, except at a made-up release on this computer ([`all_loopback`]), so that no
 /// test copy asks GitHub at each start.
 fn looks_by_itself() -> bool {
-    !cfg!(any(debug_assertions, feature = "dev")) || all_loopback(&sources())
+    may_look(
+        crate::abilities::LOOK_FOR_UPDATES,
+        cfg!(any(debug_assertions, feature = "dev")),
+        &sources(),
+    )
+}
+
+fn may_look(switched_on: bool, test_build: bool, sources: &Sources) -> bool {
+    switched_on && (!test_build || all_loopback(sources))
 }
 
 /// Where the check reads: GitHub. The variables that point it elsewhere (mcl-update's
@@ -282,10 +292,11 @@ pub fn example() -> Release {
     Release {
         version: "9.9.9".to_owned(),
         date: "2027-03-04".to_owned(),
-        notes: "### Added\n\n- **Dark mode** follows Windows, and can be picked by hand in Options > \
+        notes:
+            "### Added\n\n- **Dark mode** follows Windows, and can be picked by hand in Options > \
                 Settings.\n- System Info shows the temperature of each drive that gives one.\n\n\
                 ### Fixed\n\n- The list of programs keeps its place when it is read again.\n"
-            .to_owned(),
+                .to_owned(),
         page: String::new(),
         assets: Vec::new(),
     }

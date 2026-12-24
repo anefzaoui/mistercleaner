@@ -187,6 +187,27 @@ fn a_newer_version_opens_its_window_when_the_person_asked() {
     assert!(bar.check.to_open().is_some());
 }
 
+/// Switched off, no build looks by itself, wherever it would; the app's own check follows that.
+#[test]
+fn nothing_looks_by_itself_until_it_is_switched_on() {
+    let here = || "http://127.0.0.1:8123".to_owned();
+    let local = Sources {
+        feed: here(),
+        web: here(),
+        raw: here(),
+    };
+    for test_build in [true, false] {
+        assert!(!may_look(false, test_build, &local));
+        assert!(!may_look(false, test_build, &Sources::github()));
+        assert!(may_look(true, test_build, &local));
+    }
+    assert!(may_look(true, false, &Sources::github()));
+    assert!(!may_look(true, true, &Sources::github()));
+    if !crate::abilities::LOOK_FOR_UPDATES {
+        assert!(!UpdateCheck::default().may_look);
+    }
+}
+
 /// Without being asked it looks once as the app starts, says nothing while it does and nothing when
 /// there is no news, and never looks when the person switched it off or in a build that may not.
 #[test]
@@ -292,10 +313,7 @@ fn the_bar_says_how_the_check_goes_and_only_what_it_answered() {
     let rest = bar.seen(LINK_TEXT).pos;
     for (outcome, says) in [
         (Outcome::NoNewer, "No newer version found"),
-        (
-            newer("10.0.0"),
-            "Version 10.0.0 is available",
-        ),
+        (newer("10.0.0"), "Version 10.0.0 is available"),
         (Outcome::Failed, "Couldn't check for updates"),
     ] {
         bar.click(bar.on(LINK_TEXT));

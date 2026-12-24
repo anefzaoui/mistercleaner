@@ -33,6 +33,11 @@ pub const DELETE_FOR_GOOD: bool = false;
 /// next, with the maintainer's key and setup.
 pub const INSTALL_UPDATE: bool = false;
 
+/// Not an act that changes a PC, but one that goes online by itself: looking for a new version as the app
+/// starts and once a day. It stays off until the maintainer has said yes to it; "Check for updates"
+/// asks GitHub only when the person clicks it.
+pub const LOOK_FOR_UPDATES: bool = false;
+
 #[cfg(all(test, windows))]
 mod tests {
     use egui::{Context, RawInput, Rect, Sense, pos2, vec2};
