@@ -1,6 +1,6 @@
-//! Six acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All are
-//! `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as Browser
-//! Plugins and System Restore; their acts aren't here yet.)
+//! Seven acts that change a PC, a constant for each: whether Mister Cleaner does it for people. All
+//! are `false`: nothing in the app starts any of them. (Other pages will change a PC too, such as
+//! System Restore; their acts aren't here yet.)
 //!
 //! A page whose button for an act does nothing yet checks at build time that the act's constant is
 //! `false`. So a constant can't be set alone, in front of a button that does nothing: the change
@@ -19,6 +19,10 @@ pub const SWITCH_STARTUP: bool = false;
 
 /// Tools > Uninstall: starting a program's own uninstaller.
 pub const UNINSTALL: bool = false;
+
+/// Tools > Browser Plugins: Enable, Disable and Delete for Internet Explorer's add-ons. The other
+/// browsers' extensions are switched in the browser itself: nothing outside can do it safely.
+pub const SWITCH_PLUGINS: bool = false;
 
 /// Removing Store apps (Debloat > Apps). No page has a button for it.
 pub const REMOVE_APPS: bool = false;

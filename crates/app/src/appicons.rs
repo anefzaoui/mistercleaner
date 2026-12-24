@@ -52,6 +52,12 @@ pub enum Source {
     /// A browser extension's icon, from its `manifest.json`: the browser profile's folder it
     /// is in, and its id (its folder is `<profile>\\Extensions\\<id>`).
     Extension { profile: PathBuf, id: String },
+    /// A browser extension's icon inside its packed file (Firefox's `.xpi`, a zip): the file, and
+    /// its icons there with their sizes, smallest first.
+    Packed {
+        file: PathBuf,
+        icons: Vec<(u32, String)>,
+    },
     /// Our own icon for a kind of program, where the system has none of the program's own.
     Bundled(Kind),
 }
@@ -225,6 +231,12 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
          Windows' own, without an icon) or is too long to be a command",
     ),
     (
+        "a browser extension or browser with no picture to read",
+        "our drawing for a program or a browser: the extension names no icon, its files are gone \
+         or lie outside its profile, or its icon is a drawing (SVG), which isn't read yet; the \
+         browser's data is there without its program",
+    ),
+    (
         "Debloat's apps without a picture in their package",
         "Bundled(kind): some hidden parts of Windows (dialogs, first-run pages) name a logo that \
          isn't in their folder, or is an empty picture, so there is none to read",
@@ -259,6 +271,8 @@ pub struct Known {
     pub package: Option<String>,
     /// A browser extension: its browser profile's folder and its id.
     pub extension: Option<(PathBuf, String)>,
+    /// A browser extension kept as one packed file: the file, and its icons in it with their sizes.
+    pub packed: Option<(PathBuf, Vec<(u32, String)>)>,
     /// A Windows item's stock icon.
     pub stock: Option<Stock>,
     /// A device's instance id.
@@ -534,6 +548,16 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
         out.push(Source::Extension {
             profile: profile.clone(),
             id: id.clone(),
+        });
+    }
+    if let Some((file, icons)) = &k.packed
+        && !icons.is_empty()
+        && is_local(file, sys)
+        && sys.is_file(file)
+    {
+        out.push(Source::Packed {
+            file: file.clone(),
+            icons: icons.clone(),
         });
     }
     for (p, i) in &k.files {
@@ -898,6 +922,88 @@ pub fn extension_icon(root: &Root, px: u32) -> Option<PathBuf> {
     root.open(&file, MAX_IMAGE_FILE).map(|_| file)
 }
 
+/// The largest packed extension opened for its icon: real ones are a few MB.
+const MAX_PACKED: u64 = 256 << 20;
+
+/// The most read of a packed extension to know what is in it: real lists are some hundred KB.
+const MAX_PACKED_LIST: u64 = 8 << 20;
+
+/// Reads at most `left` bytes, then fails.
+struct Metered<'a, R> {
+    inner: R,
+    left: &'a std::cell::Cell<u64>,
+}
+
+impl<R: std::io::Read> std::io::Read for Metered<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let most = usize::try_from(self.left.get())
+            .unwrap_or(usize::MAX)
+            .min(buf.len());
+        if most == 0 && !buf.is_empty() {
+            return Err(std::io::Error::other("more than is read of it"));
+        }
+        let n = self.inner.read(&mut buf[..most])?;
+        self.left.set(self.left.get() - n as u64);
+        Ok(n)
+    }
+}
+
+impl<R: std::io::Seek> std::io::Seek for Metered<'_, R> {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(to)
+    }
+}
+
+/// Whether a zip's end may give its number of entries in 64 bits: room is made for as many as it
+/// says, and no extension has more than the 65,535 of an ordinary one. The mark stands right
+/// before the end's own record, which a comment of 64 KB at most follows.
+fn counts_in_64_bits(file: &mut std::fs::File) -> Option<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    let end = file.metadata().ok()?.len();
+    let from = end.saturating_sub((1 << 16) + 64);
+    let mut tail = Vec::new();
+    file.seek(SeekFrom::Start(from)).ok()?;
+    file.by_ref().take(end - from).read_to_end(&mut tail).ok()?;
+    file.seek(SeekFrom::Start(0)).ok()?;
+    Some(tail.windows(4).any(|w| w == b"PK\x06\x07"))
+}
+
+/// A packed extension's icon for `px` pixels: of `icons` the smallest at least that size that can be
+/// read, else the largest that can. The file is opened as every other here ([`Root`]), and only
+/// the picture is unpacked, no more of it than [`MAX_IMAGE_FILE`].
+fn packed_icon(file: &Path, icons: &[(u32, String)], px: u32) -> Option<Pixels> {
+    use std::io::Read;
+    let root = Root::new(file.parent()?)?;
+    let mut opened = root.open(file, MAX_PACKED)?;
+    if counts_in_64_bits(&mut opened)? {
+        return None;
+    }
+    // The list of what is in it is read whole, and each entry kept: so only so much of it.
+    let left = std::cell::Cell::new(MAX_PACKED_LIST);
+    let metered = Metered {
+        inner: opened,
+        left: &left,
+    };
+    let mut zip = zip::ZipArchive::new(std::io::BufReader::new(metered)).ok()?;
+    left.set(u64::MAX);
+    let (mut large, mut small): (Vec<_>, Vec<_>) = icons.iter().partition(|(s, _)| *s >= px);
+    large.sort();
+    small.sort();
+    small.reverse();
+    large.into_iter().chain(small).find_map(|(_, name)| {
+        // As a path from the package's own top, `/` between its parts.
+        let name = name.trim_start_matches("./").trim_start_matches('/');
+        let mut bytes = Vec::new();
+        zip.by_name(name)
+            .ok()?
+            .take(MAX_IMAGE_FILE + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        (bytes.len() as u64 <= MAX_IMAGE_FILE).then_some(())?;
+        png(&bytes)
+    })
+}
+
 // ---- Pixels: decoded, fitted to the size asked. ----
 
 fn image_reader(bytes: &[u8]) -> Option<image::ImageReader<std::io::Cursor<&[u8]>>> {
@@ -917,9 +1023,13 @@ fn small_enough(bytes: &[u8]) -> Option<(u32, u32)> {
 /// and [`MAX_SIDE`] pixels a side, its size read from its header before anything is decoded, and
 /// the decoder held to that size too.
 fn png_file(root: &Root, path: &Path) -> Option<Pixels> {
-    let bytes = root.read(path, MAX_IMAGE_FILE)?;
-    small_enough(&bytes)?;
-    let mut r = image_reader(&bytes)?;
+    png(&root.read(path, MAX_IMAGE_FILE)?)
+}
+
+/// [`png_file`]'s picture, from the file's bytes.
+fn png(bytes: &[u8]) -> Option<Pixels> {
+    small_enough(bytes)?;
+    let mut r = image_reader(bytes)?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
@@ -987,6 +1097,8 @@ pub fn load(source: &Source, px: u32) -> Option<Pixels> {
         Source::Extension { profile, id } => {
             extension_root(profile, id).and_then(|r| png_file(&r, &extension_icon(&r, px)?))
         }
+        Source::Packed { file, icons } if local(file) => packed_icon(file, icons, px),
+        Source::Packed { .. } => None,
         Source::File { path, .. } if !local(path) => None,
         Source::Shell(path) if !local(path) || !has_type(path, &SHELL_FILES) => None,
         _ => system_icon(source, px),
@@ -1038,7 +1150,10 @@ fn system_icon(source: &Source, px: u32) -> Option<Pixels> {
             let (own, class) = w::device_icon(id, px);
             own.or_else(|| class.and_then(|c| class_icon(c, px)))
         }
-        Source::Package(_) | Source::Extension { .. } | Source::Bundled(_) => None,
+        Source::Package(_)
+        | Source::Extension { .. }
+        | Source::Packed { .. }
+        | Source::Bundled(_) => None,
     }
 }
 
@@ -1568,6 +1683,7 @@ fn kind_of(s: &Source) -> String {
         Source::Device(_) => "device".into(),
         Source::Package(_) => "package logo".into(),
         Source::Extension { .. } => "extension icon".into(),
+        Source::Packed { .. } => "packed extension icon".into(),
         Source::Bundled(k) => format!("bundled {k:?}"),
     }
 }

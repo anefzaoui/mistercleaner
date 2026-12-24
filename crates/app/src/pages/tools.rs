@@ -2,6 +2,7 @@
 
 use egui::{Rect, Ui, pos2, vec2};
 
+pub mod plugins;
 pub mod startup;
 
 use super::{bottom_bar, heading};
@@ -28,12 +29,6 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
             ("Installed Version", 130.0),
             ("Latest Version", 130.0),
             ("Publisher", 150.0),
-        ],
-        "plugins" => &[
-            ("Enabled", 70.0),
-            ("File", 260.0),
-            ("Name", 200.0),
-            ("Publisher", 200.0),
         ],
         "restore" => &[("Description", 420.0), ("Date", 200.0)],
         _ => &[],
@@ -97,7 +92,6 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
     let label = match pg.id {
         "uninstall" => "Uninstall",
         "updater" => "Update",
-        "plugins" => "Disable",
         "analyzer" | "duplicates" => "Search",
         "restore" => "Remove",
         "wiper" => "Wipe",

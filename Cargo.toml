@@ -31,6 +31,8 @@ mcl-changes = { path = "crates/changes" }
 mcl-debloat = { path = "crates/debloat" }
 # The Registry section: what counts as left behind, and why (#20).
 mcl-registry = { path = "crates/registry" }
+# Tools > Browser Plugins: the browsers, their profiles and extensions (#23).
+mcl-plugins = { path = "crates/plugins" }
 
 # Atomic file writes (ipc.json, later the settings), the same storytold craft-libs commit as
 # Mister Download Manager uses.

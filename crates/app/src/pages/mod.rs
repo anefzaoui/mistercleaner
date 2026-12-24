@@ -68,6 +68,8 @@ pub struct PageState {
     pub tools_lists: std::collections::HashMap<&'static str, ListState>,
     /// Tools > Startup: its list and how its reading stands.
     pub startup: tools::startup::State,
+    /// Tools > Browser Plugins: its tabs, their lists and how its reading stands.
+    pub plugins: tools::plugins::State,
     /// The issues list's select-all box.
     pub registry_all: bool,
     /// The theme in use; the one just picked in Options > Settings, for prefs.rs to keep (the one
@@ -95,6 +97,7 @@ impl Default for PageState {
             registry_issues: ListState::default(),
             tools_lists: std::collections::HashMap::new(),
             startup: tools::startup::State::default(),
+            plugins: tools::plugins::State::default(),
             registry_all: true,
             theme: theme::Choice::default(),
             picked: None,
@@ -119,6 +122,8 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
             let pg = pages[picked.unwrap_or(page)];
             if s == Section::Tools && pg.id == "startup" {
                 tools::startup::startup(ui, r, &mut st.startup);
+            } else if s == Section::Tools && pg.id == "plugins" {
+                tools::plugins::plugins(ui, r, &mut st.plugins);
             } else if s == Section::Tools {
                 let list = st.tools_lists.entry(pg.id).or_default();
                 tools::tools_page(ui, body, pg, list);
