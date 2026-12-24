@@ -1288,9 +1288,13 @@ What goes and what stays, with the sources it was read in, is in `edits.rs`:
 Files of saved passwords and their keys (`rows::NEVER`) are never opened, not even to compact them.
 
 **Versions.** An edit goes by what the file has, not by the browser's number. A table or column it
-needs that is missing, a trigger, or (Chromium) a `last_compatible_version` above the one that was read
-for this means that the file stays. A table it doesn't know that would lose rows along with the known
-ones fails the check.
+needs that is missing, a trigger, or a version above the one that was read for this (Chromium's
+`last_compatible_version`, the `user_version` of Firefox's `places.sqlite`) means that the file stays. A
+table it doesn't know that would lose rows along with the known ones fails the check.
+
+**What stays though the browser's own removal clears it.** What Chromium's newer form filling keeps in
+the `autofill_ai_*` tables; and in Firefox the address of a removed download in `favicons.sqlite`, if
+its page had an icon.
 
 **Synced form entries stay.** The browser would fetch them again from the account, or keep notes about
 entries that are gone. The person deletes them in the browser, which deletes them everywhere.
