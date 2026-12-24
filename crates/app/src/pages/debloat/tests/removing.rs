@@ -184,6 +184,21 @@ impl Page {
         self.said.iter().any(|s| s.contains(words))
     }
 
+    /// A key with others held.
+    fn keys(&mut self, key: Key, modifiers: Modifiers) {
+        self.frame(vec![
+            Event::ModifiersChanged(modifiers),
+            Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            },
+        ]);
+        self.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+    }
+
     fn key(&mut self, key: Key) {
         self.frame(vec![Event::Key {
             key,
@@ -272,17 +287,7 @@ fn ticking_is_apart_from_selecting() {
 fn an_app_not_from_the_store_is_ticked_only_by_itself() {
     let (mut p, _) = page(None, whole);
     p.click(p.at("Calculator"));
-    p.frame(vec![
-        Event::ModifiersChanged(Modifiers::COMMAND),
-        Event::Key {
-            key: Key::A,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::COMMAND,
-        },
-    ]);
-    p.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+    p.keys(Key::A, Modifiers::COMMAND);
     p.key(Key::Space);
     assert_eq!(p.ticked(), ["Calculator", "Notes", "Paint", "Weather"]);
     assert!(p.says("2 apps weren't ticked"));
@@ -291,6 +296,24 @@ fn an_app_not_from_the_store_is_ticked_only_by_itself() {
     p.click(p.at("Lamp"));
     p.key(Key::Space);
     assert_eq!(p.ticked(), ["Lamp"]);
+}
+
+/// Nor is one that came from the Store and has left it.
+#[test]
+fn an_app_that_left_the_store_is_ticked_only_by_itself() {
+    let (mut p, _) = page(None, || {
+        let mut all = packages();
+        all.push(package("Microsoft.MSPaint", "Easel"));
+        Ok(all.into())
+    });
+    p.click(p.at("Calculator"));
+    p.keys(Key::A, Modifiers::COMMAND);
+    p.key(Key::Space);
+    assert_eq!(p.ticked(), ["Calculator", "Notes", "Paint", "Weather"]);
+    assert!(p.says("3 apps weren't ticked"));
+    p.click(p.at("Easel"));
+    p.key(Key::Space);
+    assert!(p.ticked().contains(&"Easel".to_owned()));
 }
 
 #[test]
