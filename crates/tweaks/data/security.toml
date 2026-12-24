@@ -1,2 +1,9 @@
 # The tweaks of the area "security". How an entry is written: README.md beside this file.
+#
+# Only what makes a PC safer, each with what may stop working. The entries of the group "Protections"
+# show whether one of Windows' own protections was turned off, and turn it back on.
+# tests/never_weaker.rs refuses any value that would weaken one, in every file here.
+#
+# Values and builds come from Microsoft's own pages, named in each entry. Those pages name Pro,
+# Enterprise and Education only for most policies, so Home is "to check" there.
 area = "security"
