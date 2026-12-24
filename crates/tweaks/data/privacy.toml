@@ -2723,3 +2723,31 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "paint-image-creator"
+name = "Turn off Image Creator in Paint"
+does = "Paint no longer makes pictures from a description."
+loses = "You can't use Image Creator in Paint."
+page = "ai"
+group = "AI inside apps"
+words = ["Copilot", "DALL-E", "image generation"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 22621, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disableimagecreator" },
+    { from = 22621, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-windowsai#disableimagecreator", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint'
+name = "DisableImageCreator"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
