@@ -291,14 +291,28 @@ mod tests {
             (|d| d.open_at = vec![1], Left::BrowserOpen),
             // Started between the first look and the second.
             (|d| d.open_at = vec![2], Left::BrowserOpen),
-            (|d| drop(d.files.insert(DB.into(), "other")), Left::Changed),
-            (|d| drop(d.files.remove(Path::new(WAL))), Left::Changed),
             (
-                |d| drop(d.files.insert(r"C:\p\History-journal".into(), "x")),
+                |d| {
+                    let _ = d.files.insert(DB.into(), "other");
+                },
                 Left::Changed,
             ),
             (
-                |d| drop(d.files.insert(COPY.into(), "x")),
+                |d| {
+                    let _ = d.files.remove(Path::new(WAL));
+                },
+                Left::Changed,
+            ),
+            (
+                |d| {
+                    let _ = d.files.insert(r"C:\p\History-journal".into(), "x");
+                },
+                Left::Changed,
+            ),
+            (
+                |d| {
+                    let _ = d.files.insert(COPY.into(), "x");
+                },
                 Left::CopyChanged,
             ),
         ];
@@ -324,8 +338,18 @@ mod tests {
     fn no_undo_over_what_the_browser_wrote_since() {
         type Since = fn(&mut Drive);
         let cases: [(Since, Left); 3] = [
-            (|d| drop(d.files.insert(DB.into(), "used")), Left::Changed),
-            (|d| drop(d.files.insert(WAL.into(), "used")), Left::Changed),
+            (
+                |d| {
+                    let _ = d.files.insert(DB.into(), "used");
+                },
+                Left::Changed,
+            ),
+            (
+                |d| {
+                    let _ = d.files.insert(WAL.into(), "used");
+                },
+                Left::Changed,
+            ),
             (|d| d.open_at = vec![3], Left::BrowserOpen),
         ];
         for (n, (since, left)) in cases.into_iter().enumerate() {
