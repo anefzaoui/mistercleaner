@@ -167,6 +167,18 @@ pub fn published(version: &str) -> Vec<String> {
     names
 }
 
+/// The version in the name of a file that updates some kind of copy, for some processor; none for
+/// any other name.
+pub fn version_in(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix(PRODUCT)?.strip_prefix('-')?;
+    [Arch::X64, Arch::X86, Arch::Arm64]
+        .into_iter()
+        .flat_map(|arch| Install::ALL.map(|install| install.assets_of(Some(arch), "")))
+        .flatten()
+        .filter_map(|tail| rest.strip_suffix(tail.strip_prefix(PRODUCT)?.strip_prefix('-')?))
+        .find(|version| mcl_version::Version::parse(version).is_ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +255,29 @@ mod tests {
         // A debug build (as tests usually are) is built here: never updated.
         if cfg!(debug_assertions) {
             assert_eq!(Install::detect(), Install::Source);
+        }
+    }
+
+    #[test]
+    fn a_files_version_is_read_from_its_name_and_no_others() {
+        for version in ["1.2.3", "0.2.0-pre.1"] {
+            for arch in [Arch::X64, Arch::X86, Arch::Arm64] {
+                for install in Install::ALL {
+                    for name in install.assets_of(Some(arch), version) {
+                        assert_eq!(version_in(&name), Some(version), "{name}");
+                    }
+                }
+            }
+        }
+        for other in [
+            "MisterCleaner-1.2.3-notes.zip",
+            "MisterCleaner--x64.zip",
+            "MisterCleaner-1.2-x64.zip",
+            "Holiday-1.2.3-x64.zip",
+            "SHA256SUMS.txt",
+            "",
+        ] {
+            assert_eq!(version_in(other), None, "{other}");
         }
     }
 }
