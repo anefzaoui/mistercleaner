@@ -57,16 +57,18 @@ impl File {
     }
 }
 
-/// How many identifying details section `s` shows. One that couldn't be read is none.
+/// How many identifying details of section `s` a copy without them hides. One without a fact
+/// ("not found") is hidden like the others, so it counts too: the box says how many will read
+/// [`copy::HIDDEN`].
 fn details(s: &Section) -> usize {
     s.items
         .iter()
         .map(|item| match item {
-            Item::Row(r) => usize::from(r.private && !r.missing),
+            Item::Row(r) => usize::from(r.private),
             Item::Chips(c) => c.chips.iter().filter(|c| c.private).count(),
             Item::Table(t) => (0..t.rows.len())
                 .flat_map(|r| (0..t.columns.len()).map(move |c| (r, c)))
-                .filter(|&(r, c)| t.is_private(r, c) && t.missing(r, c).is_none())
+                .filter(|&(r, c)| t.is_private(r, c))
                 .count(),
         })
         .sum()
