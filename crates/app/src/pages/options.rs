@@ -78,7 +78,11 @@ fn theme_picker(ui: &mut Ui, r: Rect, mut choice: Choice, kept: Kept) -> Option<
     text::draw(
         ui,
         pos2(r.min.x + 16.0, r.min.y + 128.0),
-        "Follow Windows uses the app mode set in Windows' Personalization settings.",
+        if t.contrast {
+            IN_CONTRAST
+        } else {
+            "Follow Windows uses the app mode set in Windows' Personalization settings."
+        },
         UI,
         t.text_dim,
         t.content_bg,
@@ -94,6 +98,10 @@ fn theme_picker(ui: &mut Ui, r: Rect, mut choice: Choice, kept: Kept) -> Option<
     }
     picked
 }
+
+/// Under the theme's buttons while one of Windows' contrast themes is on.
+pub const IN_CONTRAST: &str =
+    "A Windows contrast theme is on: its colours are used, and your choice again when it is off.";
 
 /// Under a control whose choice can't be kept in this run, and while the last save failed.
 pub const NOT_KEPT: &str = "Not saved: this choice is lost when Mister Cleaner closes.";
