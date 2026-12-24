@@ -314,7 +314,8 @@ between would make the journal's word untrue. If it can't be, the undo isn't don
 A change whose undo can't be saved whole (a key whose security can't be read, or that
 this program couldn't make again: Windows lets an account remove a key of its own registry that belongs to
 the Administrators, and refuses to let it make one, `reg_can_make`) is skipped, not
-made without it.
+made without it. Not noticed: a key's own integrity label, which its copy doesn't have, and permissions that change
+between that question and the removal.
 
 **Counted, and stopped** (`RunProgress::counted`, `RunProgress::stop`): a preview, a batch, an undo and a
 deletion for good each count their changes from 0, those left or failed too, for a page to show

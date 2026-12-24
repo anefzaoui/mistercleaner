@@ -855,7 +855,7 @@ fn create_key(
     rights: (u32, u32),
     new: &NewKey<'_>,
 ) -> SysResult<(RegKeyHandle, bool)> {
-    use windows_sys::Win32::System::Registry::{KEY_CREATE_SUB_KEY, KEY_QUERY_VALUE};
+    use windows_sys::Win32::System::Registry::KEY_QUERY_VALUE;
     let view = view_flag(key.view);
     let names: Vec<&str> = key.path.split('\\').filter(|p| !p.is_empty()).collect();
     let Some((last, above)) = names.split_last() else {
@@ -864,16 +864,10 @@ fn create_key(
     let link = || changed("a link key is on the key's way");
     let mut here = open_part(hive(key.root)?, &[0], KEY_QUERY_VALUE, view)
         .map_err(|c| win_error(c, "its hive couldn't be opened"))?;
+    // The way is only read. Whether a key may be made in another Windows asks of that key's own rule as it
+    // is made, not of the handle: only where one is missing, and never of the keys further up.
     for name in above {
-        here = create_part(
-            here.0,
-            name,
-            view,
-            (KEY_CREATE_SUB_KEY, 0),
-            &NewKey::default(),
-            link,
-        )?
-        .0;
+        here = create_part(here.0, name, view, (0, 0), &NewKey::default(), link)?.0;
     }
     create_part(here.0, last, view, rights, new, link)
 }

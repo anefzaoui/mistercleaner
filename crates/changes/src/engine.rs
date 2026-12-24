@@ -3383,8 +3383,12 @@ impl<S: System> Engine<S> {
                         {
                             partial |= match self.seen((batch, seq), &step) {
                                 Ok(Seen::Old) => false,
-                                // Whole as changed: what is held stands, and can go back later.
-                                Ok(Seen::New) => matches!(step.change, Change::DeleteKey { .. }),
+                                // Whole as changed: a held file stands, and can go back later. An empty
+                                // folder may hold what a program put in it meanwhile.
+                                Ok(Seen::New) => matches!(
+                                    step.change,
+                                    Change::DeleteKey { .. } | Change::RemoveEmptyFolder { .. }
+                                ),
                                 _ => true,
                             };
                         }
