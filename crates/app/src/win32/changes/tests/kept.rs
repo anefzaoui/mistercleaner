@@ -582,3 +582,177 @@ fn a_stopped_batch_keeps_nothing_open() {
     assert!(open.get() > 0);
     assert_eq!(kept::open_now(), 0);
 }
+
+/// `path` through its volume's own name (`\\?\Volume{…}\…`): a text that isn't the real path, as the
+/// letter of a made-up drive (`subst`) is none. (Such a letter would be there for the whole account.)
+fn by_its_volume(path: &Path) -> PathBuf {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Storage::FileSystem::VOLUME_NAME_GUID;
+    let h = open_path(path, FILE_READ_ATTRIBUTES, SHARE_ALL, false).unwrap();
+    let text = super::super::super::final_path_as(&h, VOLUME_NAME_GUID).unwrap();
+    PathBuf::from(std::ffi::OsString::from_wide(&text))
+}
+
+/// Of a folder whose text isn't its real path nothing is kept: its files are refused in a group as
+/// they are without one.
+#[test]
+fn a_folder_that_isnt_where_its_path_says_isnt_kept() {
+    let (_w, cache) = cache(&["a.tmp"]);
+    let real = cache.join("a.tmp");
+    let given = by_its_volume(&real);
+    assert!(given.to_string_lossy().starts_with(r"\\?\Volume{"));
+    let sys = Win32System::new();
+    let id = sys.file_id(&real).unwrap().unwrap();
+    let refused = |when: &str| {
+        // The same file, by a name that isn't its place.
+        assert_eq!(sys.file_id(&given).unwrap(), Some(id), "{when}");
+        let e = sys.file_security(&given, id).expect_err(when);
+        assert_eq!(e.kind, ErrorKind::Changed, "{when}: {e}");
+    };
+    refused("without a group");
+    let _group = sys.keep_folders();
+    refused("in a group");
+    refused("in a group, asked again");
+    assert_eq!(kept::open_now(), 0);
+    sys.file_security(&real, id).expect("by its real path");
+    assert!(kept::open_now() > 0);
+}
+
+/// The folder a file goes to is made a link after its handle was opened: the file isn't moved.
+#[test]
+fn nothing_moves_into_a_folder_made_a_link_since() {
+    let (w, cache) = cache(&["a.tmp"]);
+    let (into, outside) = (w.work().join("into"), w.root().join("outside"));
+    std::fs::create_dir(&into).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    let parts = |p: &Path| Parts::of(p).unwrap();
+    let to = through(&parts(&into), parts(&into).names.len()).unwrap();
+    let alone = Relative {
+        access: DELETE | FILE_READ_ATTRIBUTES,
+        share: 0,
+        ..STEP
+    };
+    let file = reach(&parts(&cache.join("a.tmp")), &alone).unwrap();
+    make_link(&theirs(&into, Attack::Link).unwrap(), &outside).expect("empty: it can be");
+    let e = rename_into(&file, &to, OsStr::new("held")).expect_err("a link now");
+    assert_eq!(e.kind, ErrorKind::Changed, "{e}");
+    drop(file);
+    assert!(cache.join("a.tmp").exists());
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+/// Windows can show a program the cloud's folders as plain ones. Whatever it shows this thread, a
+/// kept folder is asked with them shown as what they are: when it is opened, each time a file is
+/// reached through it, and when it is asked itself.
+#[test]
+fn kept_folders_are_asked_with_the_clouds_shown() {
+    /// PHCM_DISGUISE_PLACEHOLDER and PHCM_EXPOSE_PLACEHOLDERS (ntifs.h).
+    const DISGUISED: i8 = 1;
+    const SHOWN: i8 = 2;
+    let (_w, cache) = cache(&["a.tmp"]);
+    let Some(before) = take::swap_mode(DISGUISED) else {
+        println!("not checked: this Windows hides no such folder");
+        return;
+    };
+    let asked = || kept::ASKED.take();
+    let parts = Parts::of(&cache).unwrap();
+    let n = parts.names.len();
+    let _group = kept::keep();
+    asked();
+    // Opened, each folder asked once below the root, then all of them for the first use.
+    through(&parts, n).unwrap();
+    assert_eq!(asked(), vec![SHOWN; n + n + 1]);
+    through(&parts, n).unwrap();
+    assert_eq!(asked(), vec![SHOWN; n + 1]);
+    assert!(kept::id_of(&parts).is_some());
+    assert_eq!(asked(), vec![SHOWN]);
+    // Given back each time.
+    assert_eq!(take::swap_mode(before), Some(DISGUISED));
+}
+
+/// The remembered identity is a plain folder's only: one made a link is looked up anew.
+#[test]
+fn a_kept_folder_made_a_link_is_known_by_no_remembered_identity() {
+    let (w, cache) = cache(&[]);
+    let _group = kept::keep();
+    let parts = Parts::of(&cache).unwrap();
+    through(&parts, parts.names.len()).unwrap();
+    assert!(kept::id_of(&parts).is_some());
+    make_link(&theirs(&cache, Attack::Link).unwrap(), &w.data()).expect("empty: it can be");
+    assert!(kept::id_of(&parts).is_none());
+}
+
+/// While the content of a file is copied, which can take long, no folder is kept.
+#[test]
+fn nothing_is_kept_while_a_content_is_copied() {
+    let (w, cache) = cache(&["a.log"]);
+    let (log, copy) = (cache.join("a.log"), w.work().join("copy"));
+    let mut sys = Win32System::new();
+    let _group = sys.keep_folders();
+    let id = sys.file_id(&log).unwrap().unwrap();
+    assert!(sys.look(&log).unwrap().is_some() && kept::open_now() > 0);
+    sys.copy_file(&log, &copy, id).unwrap();
+    assert_eq!(kept::open_now(), 0);
+    assert!(sys.look(&log).unwrap().is_some() && kept::open_now() > 0);
+    sys.write_back(&copy, &log, id, false).unwrap();
+    assert_eq!(kept::open_now(), 0);
+    assert_eq!(std::fs::read(&log).unwrap(), b"content of a.log");
+}
+
+/// An undo that can't move one file back looks at it again in the holding area and locks it again,
+/// all while the folders are open; the others come back, and the next undo brings it.
+#[test]
+fn a_file_that_couldnt_go_back_is_locked_again_while_folders_are_open() {
+    let names = ["a.tmp", "b.tmp", "c.tmp"];
+    let (w, cache) = cache(&names);
+    let mut engine = opened(&w);
+    let changes = names.map(|n| clean(&w, cache.join(n))).to_vec();
+    let preview = engine.preview("Test", changes);
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.done, vec![1, 2, 3], "{report:?}");
+    // Another program opens the second one alone, right before it is moved back.
+    type Steps = Vec<(String, PathBuf, bool)>;
+    let theirs = Rc::new(RefCell::new(None));
+    let steps = Rc::new(RefCell::new(Steps::new()));
+    let (open, seen, mut moves) = (theirs.clone(), steps.clone(), 0);
+    engine.system_mut().hook = Some(Box::new(move |what: &str, path: &Path| {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut steps = seen.borrow_mut();
+        steps.push((what.to_owned(), path.to_owned(), kept::open_now() > 0));
+        if what == "move_path" {
+            moves += 1;
+            if moves == 2 {
+                let alone = std::fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(0)
+                    .open(path);
+                *open.borrow_mut() = Some(alone.expect("its own rights are back"));
+            }
+        }
+    }));
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    engine.system_mut().hook = None;
+    assert_eq!(kept::open_now(), 0);
+    let failed: Vec<u32> = undo.failed.iter().map(|f| f.1).collect();
+    assert_eq!(failed, vec![2], "{:?}", undo.failed);
+    let there = names.map(|n| cache.join(n).exists());
+    assert_eq!(there, [true, false, true]);
+    // Its rights were set again after the move that failed, the folders open.
+    let steps = steps.borrow();
+    let moved: Vec<usize> = (0..steps.len())
+        .filter(|&i| steps[i].0 == "move_path")
+        .collect();
+    let (what, held, open) = &steps[moved[1] + 1];
+    assert_eq!((what.as_str(), *open), ("set_file_security", true));
+    assert_eq!(*held, steps[moved[1]].1);
+    let sys = engine.system_mut();
+    let id = sys.file_id(held).unwrap().expect("still held");
+    assert!(sys.has_held_security(held, id).unwrap(), "locked again");
+    drop(theirs.borrow_mut().take());
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(
+        std::fs::read(cache.join("b.tmp")).unwrap(),
+        b"content of b.tmp"
+    );
+}
