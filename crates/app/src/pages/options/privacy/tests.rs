@@ -184,6 +184,7 @@ fn the_made_up_states_draw() {
         ("some", "4 reports, 12 MB"),
         ("ask", "Delete 4 reports?"),
         ("unseen", "1 report wasn't shown yet"),
+        ("unread", "None could be read."),
         ("none", "None is kept."),
         ("reading", "Counting them..."),
         ("failed", "can't be read"),

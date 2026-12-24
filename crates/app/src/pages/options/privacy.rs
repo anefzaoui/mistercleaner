@@ -138,11 +138,24 @@ fn came_to(gone: Result<Gone, ()>) -> String {
 fn waiting(unseen: usize) -> Option<String> {
     match unseen {
         0 => None,
-        1 => Some("1 report wasn't shown yet: it stays until the next start shows it.".to_owned()),
+        1 => Some(
+            "1 report wasn't shown yet: it stays until a start of Mister Cleaner shows it."
+                .to_owned(),
+        ),
         n => Some(format!(
-            "{n} reports weren't shown yet: they stay until the next start shows them."
+            "{n} reports weren't shown yet: they stay, and each start of Mister Cleaner shows one."
         )),
     }
+}
+
+/// What the page says of those with a file that couldn't be read.
+fn couldnt_read(unread: usize) -> Option<String> {
+    (unread > 0).then(|| {
+        format!(
+            "{} couldn't be read: another program may have it open. The log says more.",
+            reports(unread)
+        )
+    })
 }
 
 /// The button's own word, for the tests and a screen reader.
@@ -186,7 +199,12 @@ pub fn privacy(ui: &mut Ui, r: Rect, title: &str, st: &mut State) {
         Stands::None => "This run of Mister Cleaner can't look after its crash reports.".to_owned(),
         Stands::Reading => "Counting them...".to_owned(),
         Stands::Failed => "Their folder can't be read. The log says why.".to_owned(),
-        Stands::Read(Kept { reports: 0, .. }) => "None is kept.".to_owned(),
+        Stands::Read(Kept {
+            reports: 0,
+            unread: 0,
+            ..
+        }) => "None is kept.".to_owned(),
+        Stands::Read(Kept { reports: 0, .. }) => "None could be read.".to_owned(),
         Stands::Read(kept) => format!("{}, {}", reports(kept.reports), size_text(kept.bytes)),
     };
     line(TOP + 20.0, &now, UI, t.text);
@@ -208,10 +226,14 @@ pub fn privacy(ui: &mut Ui, r: Rect, title: &str, st: &mut State) {
         "A report can have a snapshot of Mister Cleaner's memory beside it, which can hold private data."
             .to_owned(),
         format!(
-            "Once shown to you, a report is removed when it is {DAYS} days old, or when {MOST} newer ones are kept."
+            "Once shown to you, a report is removed when it is {DAYS} days old, or when {MOST} newer ones or {} of them are kept.",
+            size_text(ROOM)
         ),
     ];
-    for s in rules.into_iter().chain(waiting(kept.unseen)) {
+    let more = waiting(kept.unseen)
+        .into_iter()
+        .chain(couldnt_read(kept.unread));
+    for s in rules.into_iter().chain(more) {
         line(y, &s, UI, t.text_dim);
         y += LINE;
     }
@@ -260,7 +282,7 @@ fn ask(ui: &Ui, shown: usize, unseen: usize, st: &mut State) {
     }
 }
 
-/// A made-up state for pictures (`MCL_REPORTS_DEMO=some`, `unseen`, `none`, `reading`, `failed`, `off`,
+/// A made-up state for pictures (`MCL_REPORTS_DEMO=some`, `unseen`, `unread`, `none`, `reading`, `failed`, `off`,
 /// `deleted` or `ask`; debug and `dev` builds). Nothing is read then, and nothing deleted.
 fn demo(st: &mut State) -> bool {
     if !(cfg!(debug_assertions) || cfg!(feature = "dev")) {
@@ -277,10 +299,15 @@ fn set_demo(st: &mut State, asked: &str) -> bool {
         reports: 4,
         bytes: 13_000_000,
         unseen: 0,
+        unread: 0,
     };
     st.stands = match asked {
         "some" | "ask" => Stands::Read(some),
         "unseen" => Stands::Read(Kept { unseen: 1, ..some }),
+        "unread" => Stands::Read(Kept {
+            unread: 1,
+            ..Kept::default()
+        }),
         "none" | "deleted" => Stands::Read(Kept::default()),
         "reading" => Stands::Reading,
         "failed" => Stands::Failed,
