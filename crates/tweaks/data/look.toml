@@ -1721,3 +1721,167 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+# File Explorer: navigation pane.
+
+[[tweak]]
+id = "explorer-open-this-pc"
+name = "File Explorer opens on This PC"
+does = "File Explorer opens on your drives, not on Home or Quick access."
+loses = "Recent and favourite files are one click further."
+page = "explorer"
+group = "Navigation pane"
+words = ["Home", "Quick access", "start page"]
+level = "safe"
+after = "nothing"
+admin = false
+windows = [
+    { from = 10240, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "LaunchTo"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [2]
+
+[[tweak]]
+id = "explorer-pane-follow"
+name = "The side pane follows the open folder"
+does = "The side pane opens up to the folder you are in."
+loses = "The pane moves while you browse."
+page = "explorer"
+group = "Navigation pane"
+words = ["tree", "expand"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "NavPaneExpandToCurrentFolder"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "explorer-pane-all-folders"
+name = "Show all folders in the side pane"
+does = "The side pane also lists your own folder, Control Panel and the Recycle Bin."
+loses = "The pane gets longer."
+page = "explorer"
+group = "Navigation pane"
+words = ["tree"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 7601, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+name = "NavPaneShowAllFolders"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "explorer-pane-gallery"
+name = "Hide Gallery in the side pane"
+does = "Gallery leaves the side pane of File Explorer."
+loses = "You open your pictures from their folder or the Photos app."
+page = "explorer"
+group = "Navigation pane"
+words = ["photos"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 22621, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}'
+name = "System.IsPinnedToNameSpaceTree"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "explorer-pane-home"
+name = "Hide Home in the side pane"
+does = "Home leaves the side pane of File Explorer."
+loses = "Recent and favourite files are harder to reach."
+page = "explorer"
+group = "Navigation pane"
+words = ["Quick access"]
+level = "careful"
+after = "explorer"
+admin = false
+windows = [
+    { from = 22621, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Raphire/Win11Debloat", licence = "facts" },
+    { url = "https://github.com/ChrisTitusTech/winutil", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}'
+name = "System.IsPinnedToNameSpaceTree"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "explorer-pane-libraries"
+name = "Show Libraries in the side pane"
+does = "The side pane lists your libraries."
+loses = "The pane gets longer."
+page = "explorer"
+group = "Navigation pane"
+words = ["documents", "music"]
+level = "safe"
+after = "explorer"
+admin = false
+windows = [
+    { from = 9600, proof = "to check: undocumented, only tweak projects set it; no run on a test machine yet" },
+]
+source = [
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "facts" },
+    { url = "https://github.com/memstechtips/UnattendedWinstall", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Classes\CLSID\{031E4825-7B94-4dc3-B131-E946B44C8DD5}'
+name = "System.IsPinnedToNameSpaceTree"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
