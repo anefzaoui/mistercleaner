@@ -192,6 +192,12 @@ fn the_box_for_all_shows_its_focus() {
     let mut page = Page::shown("1");
     let all = table::all_id(issues_id());
     let mark = Rect::from_min_max(pos2(342.0, 125.0), pos2(359.0, 142.0));
+    // Focus that no key brought (a screen reader sets it) shows none, as in the rows.
+    page.ctx.memory_mut(|m| m.request_focus(all));
+    page.frame(vec![]);
+    assert!(page.ctx.memory(|m| m.has_focus(all)));
+    assert!(!page.marks(mark));
+    page.ctx.memory_mut(|m| m.surrender_focus(all));
     let mut stops = 0;
     while !page.ctx.memory(|m| m.has_focus(all)) {
         assert!(!page.marks(mark), "not before Tab is there");
