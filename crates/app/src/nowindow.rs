@@ -33,6 +33,10 @@ pub enum Cause {
     /// Started as administrator on a Windows 7 that lacks an update (win32/first.rs).
     #[cfg_attr(not(windows), expect(dead_code, reason = "Windows 7 only"))]
     Update,
+    /// Started as administrator, and Windows' own libraries can't be had the safe way
+    /// (win32/first.rs).
+    #[cfg_attr(not(windows), expect(dead_code, reason = "Windows only"))]
+    Libraries,
     /// Anything else.
     Other,
 }
@@ -138,6 +142,16 @@ pub fn words(cause: Cause, log: Option<&Path>) -> String {
              \u{2022} Until then, Mister Cleaner opens when it is started without administrator \
              rights, but can't do the jobs that need them. On a PC where every program has these \
              rights, it needs the update first."
+        }
+        Cause::Libraries => {
+            "Mister Cleaner can't run as administrator now: it couldn't load a part of Windows \
+             that it needs from Windows' own folder.\n\n\
+             What to do:\n\
+             \u{2022} Restart the PC, then start Mister Cleaner again.\n\
+             \u{2022} Until then, Mister Cleaner opens when it is started without administrator \
+             rights, but can't do the jobs that need them.\n\
+             \u{2022} If this message comes again, report it at \
+             github.com/anefzaoui/mistercleaner/issues."
         }
         Cause::Other => {
             "Mister Cleaner can't open its window: something went wrong as it started.\n\n\
@@ -430,6 +444,10 @@ mod tests {
         // The update's name, for a search, and who brings it.
         let update = words(Cause::Update, None);
         assert!(update.contains("KB2533623") && update.contains("Windows Update"));
+        // The rights are what it can't have, not the window; and it isn't the graphics driver.
+        let libraries = words(Cause::Libraries, None);
+        assert!(libraries.contains("as administrator") && libraries.contains("part of Windows"));
+        assert!(!libraries.contains("graphics"), "{libraries}");
     }
 
     /// Second starts while the message is open show no second one: the open one comes forward.

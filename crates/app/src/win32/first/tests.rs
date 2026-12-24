@@ -235,7 +235,7 @@ fn a_copy_with_rights_needs_the_setting() {
     // Only a Windows that lacks the setting is said to lack the update.
     let cause = |search| allowed(search, &[], Some(true)).unwrap_err().cause;
     assert_eq!(cause(Some(AsBefore)), Cause::Update);
-    assert_eq!(cause(Some(Refused)), Cause::Other);
+    assert_eq!(cause(Some(Refused)), Cause::Libraries);
     assert!(allowed(None, &[], Some(false)).is_err(), "no first step");
 }
 
@@ -404,7 +404,8 @@ fn a_library_that_can_t_be_loaded_ahead_is_told() {
         std::fs::write(folder.join(UNHEEDING), "no library").unwrap();
     });
     assert_eq!(said[0], "Windows");
-    let why = format!("stops, Other, started as administrator, and Windows' own {UNHEEDING} can't");
+    let why =
+        format!("stops, Libraries, started as administrator, and Windows' own {UNHEEDING} can't");
     assert!(said[1].starts_with(&why), "{said:?}");
     assert_eq!(said[2..], ["goes on", "warned: 1, named: true"]);
 }

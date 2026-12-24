@@ -150,11 +150,11 @@ fn allowed(
             "started as administrator on a Windows without KB2533623".into(),
         ),
         (Some(Search::Refused), _) => (
-            Cause::Other,
+            Cause::Libraries,
             "started as administrator, and Windows refused where to look for libraries".into(),
         ),
         (Some(Search::Windows), [first, ..]) => (
-            Cause::Other,
+            Cause::Libraries,
             format!(
                 "started as administrator, and Windows' own {} can't be loaded: {}",
                 first.name, first.why
