@@ -121,6 +121,26 @@ fn profile() -> Result<PathBuf, String> {
     Err("only Windows has a list of profiles".into())
 }
 
+/// Where Mister Cleaner keeps anything of this account's outside the program's folder, there or not:
+/// settings, logs, crash reports, and the undo data of the person's own changes.
+// Used on Windows only, by the remover (win32/removal.rs).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn account_places() -> Result<Vec<PathBuf>, String> {
+    Ok(once_each(account_places_in(&profile()?, local_app_data()?)))
+}
+
+/// [`account_places`] of the account with this profile folder and this Local AppData: both where the
+/// profile has it and where Windows says, as it can be moved, back too.
+fn account_places_in(profile: &Path, local: PathBuf) -> Vec<PathBuf> {
+    let roaming = profile.join("AppData").join("Roaming");
+    let mut places = vec![roaming.join(mcl_ipc::FOLDER)];
+    for local in [local_in(profile), local] {
+        places.push(local.join(mcl_ipc::FOLDER));
+        places.push(local.join(PERSON_CHANGES));
+    }
+    places
+}
+
 fn local_in(profile: &Path) -> PathBuf {
     profile.join("AppData").join("Local")
 }
@@ -192,18 +212,11 @@ impl Told {
         paths.extend(self.person);
         paths.extend(self.beside);
         paths.extend(self.log);
-        // Both where the profile has it and where Windows says: it can be moved, back too.
-        paths.push(
-            profile
-                .join("AppData")
-                .join("Roaming")
-                .join(mcl_ipc::FOLDER),
-        );
-        for local in [local_in(&profile), local] {
-            paths.push(local.join(mcl_ipc::FOLDER));
-            let changes = local.join(PERSON_CHANGES);
-            holding.push(changes.join(mcl_changes::HOLDING));
-            paths.push(changes);
+        for place in account_places_in(&profile, local) {
+            if place.ends_with(PERSON_CHANGES) {
+                holding.push(place.join(mcl_changes::HOLDING));
+            }
+            paths.push(place);
         }
         let mut program_data_closed = None;
         match self.homes {
