@@ -20,8 +20,9 @@ pub const SWITCH_STARTUP: bool = false;
 /// Tools > Uninstall: starting a program's own uninstaller.
 pub const UNINSTALL: bool = false;
 
-/// Tools > Software Updater: updating programs with winget. There is no way back from an update, so
-/// whether it may be done at all is to be decided first (#24).
+/// Tools > Software Updater: updating programs with winget. A named exception to the
+/// rule on undoing (docs/spec/software-updater.md): it stays off until its question, the restore
+/// point before it and a run in a test machine are done (#24).
 pub const UPDATE_PROGRAMS: bool = false;
 
 /// Removing Store apps (Debloat > Apps). No page has a button for it.

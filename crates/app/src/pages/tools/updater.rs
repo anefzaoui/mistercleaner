@@ -26,8 +26,8 @@ use crate::theme;
 use crate::tools::demo;
 use crate::tools::reading::{News, Reading, Stands, THREADS};
 
-// The two update buttons are off. The act has no way back, so the constant is set only once it is
-// decided how a person is protected (#24); this check goes with it.
+// The two update buttons are off. The act has no way back, so the constant is set only once a
+// restore point comes before it and it has run in a test machine (#24); this check goes with it.
 const _: () = assert!(!UPDATE_PROGRAMS, "no program is updated yet");
 
 const COLS: [Col; 7] = [
@@ -58,8 +58,8 @@ const ASK: [&str; 4] = [
 ];
 
 /// Why the update buttons are off.
-const OFF: &str = "Not available yet. An update can't be undone, so updating comes once it is \
-                   decided how to keep it safe.";
+const OFF: &str = "Not available yet. An update can't be undone, so updating comes once a \
+                   restore point is made before it.";
 
 /// Nothing to update.
 const NONE_TICKED: &str = "Tick a program first.";

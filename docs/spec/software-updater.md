@@ -75,5 +75,23 @@ sort by their numbers: 4.10 after 4.9. Programs that winget doesn't know aren't 
 A result says that nobody knows whether something was installed only when winget had been told to
 install it.
 
-An update has no exact way back. How a person is protected is to be decided before the constant is
-set.
+### An exception to the rule on undoing
+
+An update has no exact way back, and Mister Cleaner changes nothing that can't be undone. Updating
+other programs is a named exception to that rule, on these terms:
+
+- A clear question comes before every update. It names each program and says that there is no way
+  back. Several programs are never updated without a question that names each of them.
+- Where Windows can make a restore point, one is made first. This isn't written yet.
+- `UPDATE_PROGRAMS` stays `false` until the question, the restore point and a run in a test machine
+  are done.
+
+## The portable copy
+
+It always starts as administrator, so for now it shows no list, and says why.
+
+## The file it needs
+
+`Microsoft.Management.Deployment.winmd`, beside `mistercleaner.exe`: from Microsoft's own NuGet
+package `Microsoft.WindowsPackageManager.ComInterop` (MIT). It isn't packed yet; its licence goes into
+ATTRIBUTION.md and into the zip's licences with it.

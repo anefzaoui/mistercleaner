@@ -210,7 +210,7 @@ Phase E, the classic cleaner's features done properly:
 - 🔄 Software Updater (winget) ([#24](https://github.com/anefzaoui/mistercleaner/issues/24))
   - 🔄 The page: which programs have a newer version, asked of winget only after a click, and why there is no list where winget can't be asked. Not yet run against a real winget
   - 📋 Microsoft's description of winget's interface (`Microsoft.Management.Deployment.winmd`) beside the program: without it the page says that this copy can't ask winget
-  - 📋 Updating one program or the ticked ones: written and switched off, until it is decided how an update, which can't be undone, is kept safe
+  - 📋 Updating one program or the ticked ones: written and switched off. A named exception to the rule on undoing: it needs its question, a restore point first where Windows can make one, and a run in a test machine
 - 📋 System Restore ([#25](https://github.com/anefzaoui/mistercleaner/issues/25))
 - 📋 Disk Analyzer ([#26](https://github.com/anefzaoui/mistercleaner/issues/26))
 - 📋 Duplicate Finder ([#27](https://github.com/anefzaoui/mistercleaner/issues/27))
