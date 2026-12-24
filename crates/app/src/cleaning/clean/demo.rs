@@ -213,6 +213,7 @@ impl State {
                         files: 40,
                         bytes: 9 << 20,
                         registry: 18,
+                        folders: 0,
                     },
                     rest: Held::default(),
                     stuck: Held::default(),

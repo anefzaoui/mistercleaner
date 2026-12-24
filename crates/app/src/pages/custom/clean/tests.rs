@@ -703,7 +703,7 @@ fn a_double_click_deletes_nothing() {
 fn without_its_switch_no_clean_is_ordered() {
     const { assert!(!crate::abilities::CLEAN) };
     let mut h = Harness::fresh(State::Question);
-    h.st.clean = Clean::with(Box::new(Shared(Rc::clone(&h.demo))));
+    h.st.clean = Clean::with(Box::new(Rc::clone(&h.demo)));
     h.settle();
     let before = h.orders();
     h.st.clean.start_look();
