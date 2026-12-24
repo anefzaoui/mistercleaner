@@ -7,8 +7,12 @@ makes its Windows 7 build. That build runs on every Windows from 7 SP1 to 11, 64
 
 ## What Windows 7 needs
 
-- **Service Pack 1.** Nothing else: the C runtime is built into the program, so it needs neither
-  Microsoft's Visual C++ runtime nor the Universal C Runtime update.
+- **Service Pack 1.** To start it without administrator rights, nothing else: the C runtime is built
+  into the program, so it needs neither Microsoft's Visual C++ runtime nor the Universal C Runtime
+  update.
+- **To start it as administrator, one update more:** the one Microsoft calls KB2533623, or a later
+  one that has it too (KB3063858 should; that wasn't tried). Without it Mister Cleaner says so in a
+  plain Windows message and ends.
 - **A graphics driver with OpenGL 2.0 or later.** Mister Cleaner draws its window with OpenGL
   (Windows 7 has no Direct3D 12). Windows' own OpenGL 1.1, which a PC without its graphics
   driver or a virtual machine without 3D support gets, can't draw it: Mister Cleaner then says so
