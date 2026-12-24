@@ -3735,6 +3735,14 @@ impl<S: System> Engine<S> {
                                 self.free_to_undo((batch, seq), &step, over).and_then(|()| {
                                     let at = (batch, seq);
                                     let r = self.revert(at, &step, tree.as_ref(), &checked, over);
+                                    // Its program was faster.
+                                    if r.is_err() && self.made_again(at, &step) {
+                                        let left = self.leave_the_new_folder(at, &step);
+                                        if left.is_err() {
+                                            after.extend(self.lock_again(at, &step));
+                                        }
+                                        return left;
+                                    }
                                     if over == Over::Nothing && self.found_taken(at, &step, &r) {
                                         // Nothing was written: it stands as it was made.
                                     } else if r.is_err() && self.moved(at, &step).is_some() {
