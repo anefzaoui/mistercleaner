@@ -2192,3 +2192,32 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-eye-tracker"
+name = "Apps can't use the eye tracker"
+does = "No app from the Store can see where you look. Other programs are not affected."
+loses = "Apps that are controlled with the eyes stop working."
+page = "privacy"
+group = "What apps may use"
+words = ["gaze", "accessibility"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-eyetracker"
+windows = [
+    { from = 17134, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessgazeinput" },
+    { from = 17134, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessgazeinput", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessGazeInput"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
