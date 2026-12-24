@@ -357,7 +357,8 @@ pub(crate) fn net() -> Net {
 
 /// With `server` as the proxy: it logs what it is asked to pass on, by whole address.
 pub(crate) fn net_through(server: &Server) -> Net {
-    Net::build(Some(reqwest::Proxy::all(&server.base).unwrap())).unwrap()
+    let proxy = reqwest::Proxy::all(&server.base).unwrap();
+    Net::build(Some(proxy), crate::Ask::Any).unwrap()
 }
 
 /// The check, as a plain zip copy of 0.1.0 makes it; the release it found.
@@ -805,6 +806,40 @@ async fn only_loopback_goes_past_the_proxy() {
     let found = check(&net, &away, "0.1.0", Install::PlainZip).await;
     assert_eq!(proxy.paths(), [feed]);
     assert!(matches!(&found, Ok(Found::Newer(_))), "{found:?}");
+}
+
+/// As the app asks: nothing leaves this computer without encryption, whatever address a release
+/// names, and no redirect leads from https to http.
+#[tokio::test]
+async fn the_network_is_only_asked_over_https() {
+    let key = TestKey::ed25519();
+    let server = Fake::new(&key).serve();
+    let proxy = Server::start();
+    let system = reqwest::Proxy::all(&proxy.base).unwrap();
+    let net = Net::build(Some(system), crate::Ask::Https).unwrap();
+    // This computer itself is still asked.
+    let here = check(&net, &server.sources(), "0.1.0", Install::PlainZip).await;
+    assert!(matches!(here, Ok(Found::Newer(_))), "{here:?}");
+    let away = Sources {
+        feed: "http://example.invalid/latest".into(),
+        ..server.sources()
+    };
+    let found = check(&net, &away, "0.1.0", Install::PlainZip).await;
+    assert!(matches!(found, Err(Error::Http(_))), "{found:?}");
+    let assets = [SUMS, SUMS_SIG].map(|n| (n.to_owned(), format!("http://example.invalid/{n}")));
+    let dir = tempfile::tempdir().unwrap();
+    let progress = Progress::default();
+    let got = fetch_with(&net, &assets, "a.zip", dir.path(), &progress, &|_, _| true).await;
+    assert!(matches!(got, Err(Error::Http(_))), "{got:?}");
+    assert_eq!(proxy.paths(), [""; 0], "asked all the same");
+
+    let refused = |from: &str, to: &str| {
+        let url = |s: &str| reqwest::Url::parse(s).unwrap();
+        crate::refused(&url(from), &url(to)).is_some()
+    };
+    assert!(refused("https://a.example/", "http://a.example/"));
+    assert!(!refused("https://a.example/", "https://b.example/"));
+    assert!(refused("https://a.example/", "https://127.0.0.1/"));
 }
 
 #[test]

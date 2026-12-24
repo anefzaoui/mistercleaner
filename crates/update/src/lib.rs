@@ -99,6 +99,9 @@ pub enum Error {
     RateLimited(reqwest::Error),
     #[error("this program has no release key to check an update with")]
     NoKey,
+    /// The path of a file beside the program that isn't Mister Cleaner's.
+    #[error("{0} is somebody's own file, and the release has one of that name")]
+    NameTaken(String),
     /// The release offered, and the running version.
     #[error("version {0} is not a release newer than {1}")]
     NotNewer(String, String),
@@ -124,7 +127,7 @@ impl Error {
 }
 
 /// The connections updates are checked and downloaded with: through the system's proxy, except to
-/// this computer itself ([`Route`]), with [`USER_AGENT`], 20 s to connect and 20 s for each read.
+/// this computer itself ([`Route`]), over https alone, with [`USER_AGENT`], 20 s to connect and 20 s for each read.
 pub struct Net {
     /// Follows redirects (GitHub sends a release file on to where it is kept).
     pub(crate) client: Route,
@@ -166,24 +169,46 @@ fn on_this_computer(url: &reqwest::Url) -> bool {
 }
 
 /// Follows redirects as reqwest does, but none between this computer and the network: a redirect
-/// is asked by the same client, so it would go to the proxy, or past it, against [`Route`].
+/// is asked by the same client, so it would go to the proxy, or past it, against [`Route`]. Nor from
+/// https to http.
 fn redirects() -> Policy {
     Policy::custom(|attempt| {
-        let here = attempt.previous().last().is_some_and(on_this_computer);
-        if here != on_this_computer(attempt.url()) {
-            return attempt.error("a redirect between this computer and the network");
+        let from = attempt.previous().last();
+        if let Some(why) = from.and_then(|from| refused(from, attempt.url())) {
+            return attempt.error(why);
         }
         Policy::default().redirect(attempt)
     })
 }
 
+/// Why a redirect between these two isn't followed, if it isn't.
+fn refused(from: &reqwest::Url, to: &reqwest::Url) -> Option<&'static str> {
+    if on_this_computer(from) != on_this_computer(to) {
+        Some("a redirect between this computer and the network")
+    } else if from.scheme() == "https" && to.scheme() != "https" {
+        Some("a redirect from https to a connection that isn't encrypted")
+    } else {
+        None
+    }
+}
+
+/// What may be asked of the network. This computer itself may always be asked without encryption.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ask {
+    /// https alone, redirects included.
+    Https,
+    /// http too: tests, whose proxy on this computer answers for the network.
+    #[cfg(test)]
+    Any,
+}
+
 impl Net {
     pub fn new() -> Result<Net, Error> {
-        Net::build(None)
+        Net::build(None, Ask::Https)
     }
 
     /// Through `proxy` instead of the system's (tests).
-    pub(crate) fn build(proxy: Option<reqwest::Proxy>) -> Result<Net, Error> {
+    pub(crate) fn build(proxy: Option<reqwest::Proxy>, ask: Ask) -> Result<Net, Error> {
         let localhost = [
             SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
             SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
@@ -206,7 +231,7 @@ impl Net {
                     .resolve_to_addrs("localhost", &localhost)
                     .resolve_to_addrs("localhost.", &localhost)
                     .build()?,
-                proxied: proxied.build()?,
+                proxied: proxied.https_only(ask == Ask::Https).build()?,
             })
         };
         Ok(Net {
