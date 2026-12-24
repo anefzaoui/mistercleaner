@@ -84,6 +84,8 @@ pub fn state(prefs: &Prefs) -> State {
 /// The person picked `code` in Options: used from this frame on.
 pub fn switch(ctx: &egui::Context, code: &str) {
     choose(code);
+    #[cfg(windows)]
+    crate::crash::language_changed();
     ctx.set_fonts(crate::fonts());
     ctx.request_repaint();
 }

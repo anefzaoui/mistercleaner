@@ -14,7 +14,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use mcl_crash::client::Reporter;
@@ -39,6 +39,8 @@ const SLOW: Duration = Duration::from_millis(1000);
 const LOG_FOR_A_REPORT: Duration = Duration::from_secs(1);
 
 static REPORTER: OnceLock<Arc<Reporter>> = OnceLock::new();
+/// What the monitor was told of this run, to tell it again when the language changes.
+static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 static EPOCH: OnceLock<Instant> = OnceLock::new();
 /// When the window thread's current stretch began (ms since [`EPOCH`], + 1); 0 between them.
 static STRETCH: AtomicU64 = AtomicU64::new(0);
@@ -87,7 +89,9 @@ pub fn start(data: &Path, dark: bool) -> Result<(), String> {
     let Some(reporter) = Reporter::start(&exe, data).filter(|r| r.monitor_pid().is_some()) else {
         return Err("the program that writes them didn't start (the log says why)".to_owned());
     };
-    reporter.session(&session(Some(dark)));
+    let told = session(Some(dark));
+    reporter.session(&told);
+    *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = Some(told);
     if !crate::win32::attach_crash_handler(reporter.clone()) {
         tracing::warn!("crash reports: native crashes won't be caught");
     }
@@ -103,6 +107,24 @@ pub fn start(data: &Path, dark: bool) -> Result<(), String> {
     crate::win32::on_session_end(ending);
     tracing::info!("crash reports on: monitor {pid}");
     Ok(())
+}
+
+/// The window's language changed: a report from now on names the new one.
+pub fn language_changed() {
+    let mut told = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(session) = told.as_mut()
+        && in_language(session, mcl_language::english_name())
+        && let Some(reporter) = REPORTER.get()
+    {
+        reporter.session(session);
+    }
+}
+
+/// Puts `language` in `session` and leaves the rest, its start time too. False when it is there.
+fn in_language(session: &mut Session, language: &str) -> bool {
+    let changed = session.language != language;
+    session.language = language.to_owned();
+    changed
 }
 
 /// The session's description for the report.
@@ -683,6 +705,18 @@ mod tests {
 
     const FREEZE: u64 = FREEZE_AFTER.as_millis() as u64;
     const STEP: u64 = TICK.as_millis() as u64;
+
+    /// A language picked while the app runs is told once, and nothing else of the run changes.
+    #[test]
+    fn a_new_language_changes_only_the_language() {
+        let start = session(Some(true));
+        let mut told = start.clone();
+        assert!(in_language(&mut told, "French"));
+        assert_eq!(told.language, "French");
+        assert!(!in_language(&mut told, "French"));
+        assert!(in_language(&mut told, &start.language));
+        assert_eq!(told, start);
+    }
 
     /// The monitor's own description of the app has the versions a report needs, and leaves out
     /// what only the app knows.
