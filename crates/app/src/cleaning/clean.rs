@@ -1,7 +1,7 @@
 //! Cleaning, as Custom Clean's page has it (#19): what it orders ([`Cleaner`]) and what it is
-//! told ([`News`]). The page never sees the change engine. Until the engine's side is built, only
-//! the stand-in ([`demo`]) answers, with made-up files, in debug builds and tests; no build can
-//! clean anything, and Run Cleaner's button stays off.
+//! told ([`News`]). The page never sees the change engine: [`super::real`] is its side. While
+//! [`crate::abilities::CLEAN`] is off, only the stand-in ([`demo`]) answers, with made-up files, in debug
+//! builds and tests, and Run Cleaner's button stays off.
 
 #[cfg(any(test, debug_assertions))]
 pub mod demo;
@@ -375,6 +375,8 @@ pub struct CutFile {
 /// Why a file or a registry entry wasn't put back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept {
+    /// A program that has files in this clean runs: none of the clean is put back under it.
+    Open,
     /// Something newer is in its place.
     Newer,
     /// A later clean took the same file.
@@ -672,10 +674,6 @@ pub struct Day {
 }
 
 /// Why a file stays.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the engine's side tells the others (#19)")
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Why {
     InUse,
