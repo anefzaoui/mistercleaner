@@ -379,6 +379,7 @@ impl<S: System> Own<S> {
     }
 
     /// Where the copies are that an undo needs, to compare with.
+    #[expect(dead_code, reason = "their pages (#20, #30)")]
     pub fn holding_dir(&self) -> &std::path::Path {
         self.engine.holding_dir()
     }
