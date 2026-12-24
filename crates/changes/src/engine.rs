@@ -667,15 +667,13 @@ impl Preview {
 pub enum Outcome {
     /// The preview had nothing to change: no batch, no restore point.
     NothingToDo,
+    /// It went to its end. Not all of it need be made: read [`BatchReport::skipped`] too.
     Complete,
     /// It went to its end, and what became of some changes isn't known yet ([`BatchReport::unknown`]).
     Unsettled,
     /// Stopped at change `at`: the ones before it stay made. The caller offers to undo the batch
     /// ([`Engine::undo_batch`]).
-    Halted {
-        at: u32,
-        error: String,
-    },
+    Halted { at: u32, error: String },
     /// The person stopped it ([`RunProgress::stop`]): what was made stays made, and can be undone
     /// unless it is in [`BatchReport::deleted`].
     Stopped,

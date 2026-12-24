@@ -314,7 +314,10 @@ between would make the journal's word untrue. If it can't be, neither
 a change nor its undo gets an outcome: the step stays open and its saved copy is kept. Open steps are settled
 at the next start and before the next batch, by the same look at what is there once it is on the disk; until
 then a new change at the same place is skipped. An undo of an open step puts back what is there to put back
-in the running Windows, and stays open itself until that is on the disk.
+in the running Windows, and stays open itself until that is on the disk. As long as no write to the disk
+succeeds, only the newest of two changes at the same place comes back so: the older one waits, with its saved
+copy ([#328](https://github.com/anefzaoui/mistercleaner/issues/328)). Such a write has no time limit: on a slow
+disk the engine waits for it.
 A change whose undo can't be saved whole (a key whose security can't be read, or that
 this program couldn't make again, or couldn't go on with after a cut undo: Windows lets an account remove a key of its own registry that belongs to
 the Administrators, and refuses to let it make one, `reg_can_make`) is skipped, not
