@@ -1923,3 +1923,33 @@ on = 2
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "apps-messages"
+name = "Apps can't read my text messages"
+does = "No app from the Store can read or send text messages. Other programs are not affected."
+loses = "Messaging apps on a PC with a SIM card stop working."
+page = "privacy"
+group = "What apps may use"
+words = ["SMS", "chat"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:privacy-messaging"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessmessaging" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy#letappsaccessmessaging", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsAccessMessaging"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
