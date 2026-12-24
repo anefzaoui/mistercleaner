@@ -11,10 +11,9 @@ use std::time::{Duration, Instant};
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Libraries the program uses, in one build or another, itself or through Windows' own.
-const NAMES: [&str; 20] = [
+const NAMES: [&str; 19] = [
     "advapi32.dll",
     "bcrypt.dll",
-    "bcryptprimitives.dll",
     "combase.dll",
     "crypt32.dll",
     "cryptbase.dll",
@@ -33,6 +32,13 @@ const NAMES: [&str; 20] = [
     "winhttp.dll",
     "wtsapi32.dll",
 ];
+
+/// The random numbers' library since Windows 8. The Windows 7 build must not know it, and neither may
+/// its tests (tools/ci/win7_imports.py).
+#[cfg(not(target_vendor = "win7"))]
+const RANDOM: Option<&str> = Some("bcryptprimitives.dll");
+#[cfg(target_vendor = "win7")]
+const RANDOM: Option<&str> = None;
 
 /// The C runtime is in the program when it is built for other people. A plain build takes the one
 /// installed on the computer it was built on, by these names.
@@ -344,7 +350,7 @@ fn files_beside_the_program_don_t_change_its_start() {
     // Windows' own, harmless, and without the functions the program needs of the others.
     let harmless = windows_file("lz32.dll");
     let plain = |n: &str| !cfg!(target_feature = "crt-static") && RUNTIME.contains(&n);
-    for name in NAMES.into_iter().filter(|n| !plain(n)) {
+    for name in NAMES.into_iter().chain(RANDOM).filter(|n| !plain(n)) {
         std::fs::copy(&harmless, dir.path().join(name)).unwrap();
     }
     assert_eq!(ends(&exe, HELPERS[0], &[]), Some(2));
