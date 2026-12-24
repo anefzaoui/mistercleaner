@@ -102,6 +102,7 @@ fn to_item(file: &'static str, e: &Entry, problems: &mut Vec<String>) -> Option<
         source: Source::Winapp2,
         file,
         application: String::new(),
+        program: None,
         name: e.name.clone(),
         description: None,
         kind: ItemKind::Safe,

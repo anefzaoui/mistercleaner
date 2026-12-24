@@ -120,6 +120,7 @@ pub fn parse(source: Source, file: &'static str, text: &str) -> Result<Parsed, S
             source,
             file,
             application: application.clone(),
+            program: None,
             name: child_text(option, "label").unwrap_or_else(|| option_id.to_string()),
             description: child_text(option, "description"),
             kind: ItemKind::from_warning(&warning),
