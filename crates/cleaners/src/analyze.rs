@@ -192,6 +192,9 @@ pub struct Plan {
     pub targets: Vec<Target>,
     /// Listed by Analyze, and no longer sure not to be Mister Cleaner's own.
     pub left_out: Vec<Target>,
+    /// Listed by Analyze, and not at that place any more: a file or folder that is gone, or to which a
+    /// link leads now, or where that can't be told.
+    pub gone: Vec<Target>,
     /// Mister Cleaner's own folders, and what other copies met keep ([`crate::Copies`]): the change
     /// engine protects these too.
     pub own: Vec<PathBuf>,
@@ -218,22 +221,27 @@ impl Analysis {
         let mut own = self.own.settle(&mut disk)?;
         own.met(&self.copies);
         let mut seen = HashSet::new();
-        let (mut targets, left_out): (Vec<Target>, Vec<Target>) = self
+        let (there, gone): (Vec<Target>, Vec<Target>) = self
             .items
             .iter()
             .flat_map(|i| i.targets.iter())
             .filter(|t| seen.insert(identity(t)))
             .cloned()
             .partition(|t| match t {
-                Target::File { path, .. } => {
+                Target::File { path, .. } | Target::Folder { path } => {
                     is_still_real(path, &mut disk)
-                        && !own.holds(path, false)
+                }
+                Target::RegistryValue { .. } | Target::RegistryKey { .. } => true,
+            });
+        let (mut targets, left_out): (Vec<Target>, Vec<Target>) =
+            there.into_iter().partition(|t| match t {
+                Target::File { path, .. } => {
+                    !own.holds(path, false)
                         && !own.is_in_a_copy(path, &mut disk)
                         && !own.is_other_name(path, &mut disk)
                 }
                 Target::Folder { path } => {
-                    is_still_real(path, &mut disk)
-                        && !own.holds(path, true)
+                    !own.holds(path, true)
                         && !own.is_in_a_copy(path, &mut disk)
                         && !own.has_a_copy(path, &mut disk)
                 }
@@ -259,6 +267,7 @@ impl Analysis {
         Ok(Plan {
             targets,
             left_out,
+            gone,
             own: protect,
             cut_short: self.stopped,
         })
