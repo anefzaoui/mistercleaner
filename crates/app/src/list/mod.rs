@@ -814,6 +814,12 @@ pub fn show(
         }
     }
     ui.set_clip_rect(clip);
+    // The keys are here and on no row (an empty list, or none picked yet): the mark goes around
+    // the rows' place, so that Tab never seems to have gone nowhere.
+    if caret_shown && focus_idx.is_none() {
+        let place = Rect::from_min_max(g.rows.min, pos2(right, g.rows.bottom()));
+        focus_mark(ui, place.shrink(1.0), theme::get().panel_text);
+    }
 
     // For screen readers: the list, its rows in reach (in view and around it), the focused row
     // while the list has the keys.
@@ -1236,6 +1242,21 @@ pub fn focus_mark(ui: &Ui, r: Rect, c: Color32) {
         y += 2.0;
     }
     ui.painter().add(egui::Shape::mesh(mesh));
+}
+
+/// Tests: where a frame's shapes have a [`focus_mark`]: a mesh of many boxes a point wide.
+#[cfg(test)]
+pub fn marks(shapes: &[egui::epaint::ClippedShape]) -> Vec<Rect> {
+    let mesh = |s: &egui::Shape| match s {
+        egui::Shape::Mesh(m) if m.vertices.len() >= 80 => {
+            let first = Rect::from_points(&[m.vertices[0].pos, m.vertices[3].pos]);
+            let dots = first.size() == vec2(1.0, 1.0);
+            let gap = m.vertices[8].pos.x - m.vertices[0].pos.x;
+            (dots && gap == 2.0).then(|| m.calc_bounds())
+        }
+        _ => None,
+    };
+    shapes.iter().filter_map(|c| mesh(&c.shape)).collect()
 }
 
 /// The rows `ids` as text for the clipboard: one line each, its cells (`cells`) apart by tabs, in

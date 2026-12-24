@@ -51,6 +51,8 @@ struct Harness {
     second: Option<ListState>,
     /// What the last frame told screen readers, once AccessKit is on.
     update: Option<egui::accesskit::TreeUpdate>,
+    /// How many focus marks the list itself drew in the last frame.
+    marks: usize,
 }
 
 impl Harness {
@@ -72,6 +74,7 @@ impl Harness {
             text: None,
             second: None,
             update: None,
+            marks: 0,
         }
     }
 
@@ -171,6 +174,7 @@ impl Harness {
         });
         out.textures_delta.clear();
         self.painted = painted;
+        self.marks = marks(&out.shapes).len();
         self.update = out.platform_output.accesskit_update.take();
         result
     }
@@ -641,6 +645,44 @@ fn the_menu_key_opens_the_menu_and_its_keys_pick() {
     );
 }
 
+/// The menu is told as one, its items by name, and a reader follows the lit item while the keys
+/// stay with the list. Tab closes it: left open, it would take the next control's keys.
+#[test]
+fn the_menu_is_told_as_a_menu_and_tab_leaves_it() {
+    use egui::accesskit::Role;
+    let mut h = Harness::new(6);
+    h.ctx.enable_accesskit();
+    h.frame(vec![]);
+    h.click(at_row(3, 0, 80.0));
+    h.key_with(Key::F10, SHIFT);
+    h.key(Key::ArrowDown);
+    h.frame(vec![]);
+    let all = nodes(&h);
+    let menu = all.values().find(|n| n.role() == Role::Menu).expect("menu");
+    let items: Vec<_> = menu.children().iter().map(|id| &all[id]).collect();
+    assert!(items.iter().all(|n| n.role() == Role::MenuItem));
+    let names: Vec<_> = items.iter().filter_map(|n| n.label()).collect();
+    let all_of_it = [Command::Check, Command::Uncheck, Command::Copy].map(|c| c.label());
+    assert_eq!(names, all_of_it);
+    let focus = h.update.as_ref().unwrap().focus;
+    assert_eq!(all[&focus].label(), Some(Command::Uncheck.label()));
+    assert!(h.has_keys(), "the keys stay with the list");
+    h.key(Key::Tab);
+    assert!(!h.st.menu_open(), "Tab goes on, and the menu is gone");
+}
+
+/// The keys are in a list with no row to mark: the mark is around the rows' place.
+#[test]
+fn a_list_with_the_keys_and_no_row_has_a_mark_of_its_own() {
+    let mut h = Harness::new(0);
+    h.take_keys = true;
+    h.ctx.enable_accesskit();
+    h.frame(vec![]);
+    h.key(Key::ArrowDown);
+    assert!(h.has_keys() && h.painted.is_empty());
+    assert!(h.marks > 0, "nothing shows where the keys are");
+}
+
 #[test]
 fn copy_gives_the_selected_rows_in_the_order_shown() {
     let mut h = Harness::new(5);
@@ -827,8 +869,8 @@ fn screen_readers_read_the_list_its_rows_and_the_focused_row() {
         assert_eq!(r.role(), Role::ListBoxOption);
         assert_eq!(
             r.label(),
-            Some(["apple", "banana", "cherry"][i]),
-            "its name"
+            Some(["apple, checked", "banana, not checked", "cherry, checked"][i]),
+            "its name, and its box, which Windows tells no other way beside the selection"
         );
         assert_eq!(r.is_selected(), Some(i == 1), "selected or not");
         assert_eq!(r.position_in_set(), Some(i));
