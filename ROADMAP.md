@@ -16,6 +16,7 @@ changelog says.
   - ✅ Header, sidebar, bottom bar, Custom Clean, Registry, the logo
   - ✅ The pages fill a larger window: Custom Clean's and Registry's lists, panels and scroll bars stretch, their buttons keep their distance from the bottom ([#110](https://github.com/anefzaoui/mistercleaner/issues/110))
     - ✅ Checked at a maximized window's size, every page but System Info's in light and dark; System Info's pages by a test of their distances from the edges ([#110](https://github.com/anefzaoui/mistercleaner/issues/110))
+    - 🔄 On a small screen the window opens inside it, clear of the taskbar, and is drawn smaller where a page wouldn't fit (checked by tests; not yet seen on a small screen) ([#335](https://github.com/anefzaoui/mistercleaner/issues/335))
   - ✅ System Info, with this PC's facts
   - ✅ The 32-bit program says what Windows is, not what it is itself: in the header, System Info, the log and crash reports ([#244](https://github.com/anefzaoui/mistercleaner/issues/244))
   - ✅ The bottom bar shows the running version beside Check for updates ([#113](https://github.com/anefzaoui/mistercleaner/issues/113))
@@ -155,6 +156,8 @@ Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issue
   - ✅ One constant for each act that changes a PC, all off today: none can be set while its button starts nothing, and a button that is off takes no click ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The build for Windows 7 SP1 to 11, 64-bit and 32-bit (Rust's Windows 7 targets), and CI's check that Windows 7 SP1 has every function it imports ([#91](https://github.com/anefzaoui/mistercleaner/issues/91))
     - ✅ CI's Windows 7 checks tightened: the debug and test programs' imports too, the windows-link fork read as Cargo reads it, NASM from its pinned file only ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
+    - ✅ The Windows 7 import list has the functions the next pages need, and CI knows the folders of the release and installer scripts and runs their tests ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+    - ✅ The Windows 7 import list has the six functions that tell which programs are running, for Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
       - ✅ The list knows the function a test of the restore points' COM uses; the two changes had passed apart, not together
     - ✅ The check of the tests' programs fails when it finds none ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
     - ✅ The tests of the app and of System Info's readers check what the code did, not how fast the machine is, and the review asks it of every new test ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
