@@ -131,3 +131,30 @@ name = "WaitForIdleState"
 kind = "dword"
 on = 0
 off = "not there"
+
+[[tweak]]
+id = "performance-transparency-off"
+name = "Turn off transparency effects"
+does = "The taskbar, Start and windows get plain backgrounds instead of see-through ones."
+loses = "Windows looks flatter."
+page = "performance"
+group = "Visual effects"
+words = ["acrylic", "mica", "blur"]
+level = "safe"
+after = "nothing"
+admin = false
+settings = "ms-settings:personalization-colors"
+windows = [
+    { from = 10240, to = 19044, proof = "to check: Microsoft's page says Windows 10 without a version" },
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+name = "EnableTransparency"
+kind = "dword"
+on = 0
+off = 1
