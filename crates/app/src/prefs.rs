@@ -255,6 +255,28 @@ impl Prefs {
         nav::reopened(own.or(self.persons.last_section.as_deref())?)
     }
 
+    /// Whether a newer version is looked for at start and once a day: this copy's own answer, never
+    /// the person's other copy's ([`Prefs::follow`]).
+    pub fn check_updates(&self) -> bool {
+        self.own()
+            .map_or(Settings::default().check_updates_at_start, |s| {
+                s.check_updates_at_start
+            })
+    }
+
+    /// The person switched that; [`Prefs::keep`] saves it, in the same frame. Without a file to keep
+    /// it in, it counts for this run.
+    pub fn set_check_updates(&mut self, on: bool) {
+        match &mut self.store {
+            Some(store) => store.get_mut().check_updates_at_start = on,
+            None => {
+                self.looked
+                    .get_or_insert_default()
+                    .check_updates_at_start = on;
+            }
+        }
+    }
+
     /// Custom Clean's ticks of the earlier runs ([`crate::cleaning::ticks`]): this copy's own.
     pub fn ticks(&self) -> Object {
         let ticks = self.own().and_then(|s| s.ticks().ok());

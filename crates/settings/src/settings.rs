@@ -26,10 +26,8 @@ pub struct Settings {
     /// The interface language: a translation's code (`de`, `pt-br`…); `None` follows Windows'
     /// display language, the default (Mister Download Manager's choice too).
     pub language: Option<String>,
-    /// Look for a newer release when Mister Cleaner starts (Options → Updates). On by default,
-    /// as in Mister Download Manager. Nothing reads it yet, and no page shows it: the check at
-    /// start comes with the update window
-    /// ([#17](https://github.com/anefzaoui/mistercleaner/issues/17)).
+    /// Look for a newer release when Mister Cleaner starts, and once a day while it stays open
+    /// (Options → Updates). On by default, as in Mister Download Manager.
     pub check_updates_at_start: bool,
     /// The section the person last went to, by its command-line id (`health`, `custom`,
     /// `registry`, `tools`, `sysinfo`, `options`; a sub-page as `tools/startup`), to open there

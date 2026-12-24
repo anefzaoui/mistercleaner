@@ -852,3 +852,25 @@ fn ticks_that_are_no_list_cost_only_the_ticks() {
         );
     }
 }
+
+/// Options > Updates: the switch is on at first, a click and the keys switch it, and the answer is
+/// there at the next start.
+#[test]
+fn looking_for_updates_is_switched_on_its_page_and_kept() {
+    use crate::pages::options::check_updates_id;
+    const UPDATES: Asked = (Some("options/updates"), None);
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(dir.path(), UPDATES);
+    assert!(w.app.prefs.check_updates());
+    w.click_on(check_updates_id());
+    assert!(!w.app.prefs.check_updates());
+    w.close();
+    assert_eq!(saved(dir.path())["check_updates_at_start"], false);
+
+    let mut w = Window::open(dir.path(), UPDATES);
+    assert!(!w.app.prefs.check_updates());
+    w.tab_to_and_press(check_updates_id(), Key::Space);
+    assert!(w.app.prefs.check_updates());
+    w.close();
+    assert_eq!(saved(dir.path())["check_updates_at_start"], true);
+}
