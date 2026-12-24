@@ -15,6 +15,7 @@ use crate::metrics::Place;
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
 use mcl_cleaners::Stopped;
+use mcl_cleaners::steps::Reading;
 
 /// A group's icon: generic drawings (icons.rs), never a program's logo.
 #[derive(Clone, Copy)]
@@ -742,8 +743,17 @@ fn cells(f: &Finding) -> Vec<String> {
     if f.skipped > 0 {
         item.push_str(&format!(" ({} skipped)", count_text(f.skipped)));
     }
+    // Before the reason too: that there is something isn't that it can go.
+    if f.step
+        .is_some_and(|read| !matches!(read, Reading::NOTHING | Reading::Unknown))
+    {
+        item.push_str(&format!(" ({NOT_CLEANED_YET})"));
+    }
     if let Some(why) = no_numbers(f) {
         return vec![item, why.to_string()];
+    }
+    if matches!(f.step, Some(Reading::Found { more: true, .. })) && !f.cut_short {
+        item.push_str(&format!(" ({MORE})"));
     }
     if f.cut_short {
         item.push_str(&format!(" ({NOT_FINISHED})"));
@@ -799,6 +809,18 @@ const NOTHING_DELETED: &str =
 /// What a row that needs code not written yet says in place of its numbers.
 const NOT_YET: &str = "needs its own code, not yet";
 
+/// What is said of a row that Analyze reads and nothing can clean yet.
+const NOT_CLEANED_YET: &str = "can't be cleaned yet";
+
+/// What is said of a row whose numbers aren't all there is: not everything could be read or counted.
+const MORE: &str = "there is more";
+
+/// What is said of a row that has something without a number.
+const UNCOUNTED: &str = "there, can't be counted";
+
+/// What is said of a row that Windows gave no answer for.
+const UNKNOWN: &str = "couldn't be read";
+
 /// What is said of a row Analyze wasn't through with when it stopped.
 const NOT_FINISHED: &str = "not finished";
 
@@ -806,6 +828,10 @@ const NOT_FINISHED: &str = "not finished";
 fn no_numbers(f: &Finding) -> Option<&'static str> {
     if f.not_yet {
         Some(NOT_YET)
+    } else if f.step == Some(Reading::There) {
+        Some(UNCOUNTED)
+    } else if f.step == Some(Reading::Unknown) {
+        Some(UNKNOWN)
     } else if f.cut_short && f.files == 0 && f.registry == 0 {
         Some(NOT_FINISHED)
     } else {
@@ -1911,6 +1937,7 @@ mod tests {
             skipped: 0,
             not_yet,
             cut_short: false,
+            step: None,
         };
         let mut st = PageState::default();
         st.custom.run = Run::Done(Report {
@@ -1949,6 +1976,43 @@ mod tests {
         text.split("\r\n")
             .map(|line| line.split('\t').next().unwrap_or("").to_string())
             .collect()
+    }
+
+    /// A row that Analyze reads and nothing can clean says so beside its numbers, and never shows
+    /// zeros for what it couldn't tell.
+    #[test]
+    fn a_step_says_what_it_is() {
+        let found = |files, more| Reading::Found {
+            files,
+            bytes: 2048,
+            entries: 0,
+            more,
+        };
+        let cells = |read| {
+            let (files, bytes) = match read {
+                Reading::Found { files, bytes, .. } => (files, bytes),
+                _ => (0, 0),
+            };
+            cells(&Finding {
+                label: "x".into(),
+                step: Some(read),
+                files,
+                bytes,
+                ..Finding::default()
+            })
+        };
+        assert_eq!(cells(found(3, false))[0], "x (can't be cleaned yet)");
+        assert_eq!(cells(found(3, false))[2], "3");
+        assert_eq!(
+            cells(found(3, true))[0],
+            "x (can't be cleaned yet) (there is more)"
+        );
+        assert_eq!(
+            cells(Reading::There),
+            ["x (can't be cleaned yet)", UNCOUNTED]
+        );
+        assert_eq!(cells(Reading::Unknown), ["x", UNKNOWN]);
+        assert_eq!(cells(Reading::NOTHING)[0], "x");
     }
 
     /// #111: a click on Size sorts the results by their bytes (not by the text shown), again the
@@ -2096,6 +2160,7 @@ mod tests {
             skipped: 0,
             not_yet: false,
             cut_short: false,
+            step: None,
         };
         let ctx = egui::Context::default();
         let mut st = PageState::default();
