@@ -304,12 +304,12 @@ policy = true
 
 [[tweak]]
 id = "no-device-maker-apps"
-name = "No device makers' apps and pictures"
-does = "Windows no longer fetches the apps, names and pictures that device makers offer for their devices."
-loses = "Devices show a plain icon, and a maker's app has to be installed by hand."
+name = "No device makers' apps"
+does = "Windows no longer fetches the apps that device makers offer for their devices. Microsoft is ending this service anyway."
+loses = "A maker's app has to be installed by hand."
 page = "updates"
 group = "Drivers"
-words = ["metadata", "mouse software", "device icons"]
+words = ["metadata", "mouse software"]
 level = "safe"
 after = "nothing"
 admin = true
