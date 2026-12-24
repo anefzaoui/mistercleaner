@@ -725,7 +725,7 @@ open. A page gets this right by itself when:
    looks in one theme; a new one goes into `LIGHT`, `DARK` and `theme/contrast.rs`;
 3. text is given the colour really under it, and a new pair of text and background goes into
    `pairs` in `theme/readable.rs`, which asks for 4.5 to 1 in the dark and in contrast themes;
-4. disabled text is `action_off_text` on `action_off_bg`, or `text_dim` on `button_off_bg`; what a
+4. disabled text is `action_off_text` on `action_off_bg`, or `button_off_text` on `button_off_bg`, never `text_dim`; what a
    colour says (a bar, a state) is also said in words or by a shape;
 5. a one-colour icon is a mask with a tint from the theme; a coloured one that vanishes on dark grey
    gets a dark version from `tools/icon/build_dark_icons.py` and `dark` in its `icon!` line
