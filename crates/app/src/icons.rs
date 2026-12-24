@@ -428,7 +428,8 @@ mod tests {
                 dark_ones += 1;
                 let size = |png| image::load_from_memory(png).unwrap().width();
                 assert_eq!(size(png), size(icon.png), "{}", icon.name);
-                // It is needed: the icon's own master doesn't pass, or only just.
+                // It is needed: the icon's own master doesn't pass, or only just. 0.75, not 0.7: CPU
+                // and Operating System lie at 0.67 to 0.69, and one pixel is worth almost 0.01.
                 let own = shown(icon, false, DARK.left_bg);
                 assert!(own < 0.75, "{}: {:.0} % shows", icon.name, own * 100.0);
             }
