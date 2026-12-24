@@ -271,7 +271,7 @@ fn read_all(tell: &dyn Fn(News<Part, ()>) -> bool) {
     #[cfg(windows)]
     {
         use crate::win32::restore::{ThisPc, local_time};
-        read_from(&ThisPc, &|t| local_time(t), tell);
+        read_from(&ThisPc, &local_time, tell);
     }
     // System Restore is Windows' own.
     #[cfg(not(windows))]
