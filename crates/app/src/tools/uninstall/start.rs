@@ -13,6 +13,8 @@ use super::super::plain::shows;
 use super::super::{Found, Hive, Pc, file_to_start};
 use super::{Program, UNINSTALL, Values, product, program};
 
+mod arguments;
+
 /// The endings of what is started. A shortcut or a console file would lead to something else again,
 /// a script isn't started at all.
 const STARTED: [&str; 2] = ["exe", "com"];
@@ -154,6 +156,8 @@ pub enum Cant {
     Several,
     /// It would get an administrator's rights, and may not.
     Raised,
+    /// The same for a file or folder it is told about, or an argument that can't be judged.
+    RaisedArgument,
 }
 
 impl Cant {
@@ -203,6 +207,11 @@ impl Cant {
             Cant::Raised => {
                 "Mister Cleaner was started as administrator, and this uninstaller would get the \
                  same rights. Start Mister Cleaner normally to uninstall this program."
+            }
+            Cant::RaisedArgument => {
+                "Mister Cleaner was started as administrator, and other programs may be able to \
+                 change what this uninstall command names. Nothing is started. Start Mister Cleaner \
+                 normally, or use Windows' own list of programs."
             }
         }
     }
@@ -281,19 +290,19 @@ pub fn start(p: &Program, here: Here, pc: &dyn Pc) -> Result<Start, Cant> {
     {
         return Err(Cant::Raised);
     }
+    let folder = file.parent().unwrap_or(&file);
+    if let Some(only_administrators) = here.raised
+        && !arguments::all_kept(&arguments, folder, pc, only_administrators)
+    {
+        return Err(Cant::RaisedArgument);
+    }
     // What `rundll32` carries is the program here: a library that is on this PC.
     if one_of(&["rundll32"], name) {
-        match command::program(line, pc) {
-            Found::File(library) if library != file => {
-                let low = arguments.to_lowercase();
-                let own =
-                    carries(&library, here.windows) && !one_of(&[CARRIED], library.file_name());
-                if own || CARRIERS.iter().any(|c| low.contains(c)) {
-                    return Err(Cant::Script);
-                }
-            }
-            Found::File(_) => return Err(Cant::NoProgram),
-            other => return Err(other.into()),
+        let library = carried(&file, arguments::library(&arguments)?, here.windows, pc)?;
+        let low = arguments.to_lowercase();
+        let own = carries(&library, here.windows) && !one_of(&[CARRIED], library.file_name());
+        if own || CARRIERS.iter().any(|c| low.contains(c)) {
+            return Err(Cant::Script);
         }
     }
     let start = started(file, arguments);
@@ -305,6 +314,28 @@ pub fn start(p: &Program, here: Here, pc: &dyn Pc) -> Result<Start, Cant> {
         return Err(Cant::Unshown);
     }
     Ok(start)
+}
+
+/// The library that `rundll32` at `file` surely loads for the text `library`: by its full path with
+/// its ending, or [`CARRIED`] by its name alone. Any other text Windows looks for in several folders,
+/// or adds an ending to.
+fn carried(file: &Path, library: &str, windows: &Path, pc: &dyn Pc) -> Result<PathBuf, Cant> {
+    let path = if library.eq_ignore_ascii_case(CARRIED) && carries(file, windows) {
+        // Looked for beside `rundll32` first.
+        file.with_file_name(CARRIED)
+    } else {
+        PathBuf::from(library)
+    };
+    let ending = path.extension();
+    if !path.is_absolute() || !ending.is_some_and(|e| e.eq_ignore_ascii_case("dll")) {
+        return Err(Cant::Script);
+    }
+    match file_to_start(&path, pc) {
+        // `rundll32` gets the text, not what a link in it led to when it was judged.
+        Found::File(found) if low(&found) == low(&path) => Ok(found),
+        Found::File(_) => Err(Cant::Misread),
+        other => Err(other.into()),
+    }
 }
 
 /// Windows' own installer with `arguments`, which name the product `code`: only when it knows that
@@ -437,8 +468,12 @@ fn says_it_all(line: &str) -> bool {
 /// Whether `file` is one of Windows' own programs: as an uninstaller it only carries something
 /// else (`rundll32`, `cmd`, a script's program), which would have to be judged as well.
 fn carries(file: &Path, windows: &Path) -> bool {
-    let low = |p: &Path| p.to_string_lossy().to_lowercase();
-    Path::new(&low(file)).starts_with(low(windows))
+    low(file).starts_with(low(windows))
+}
+
+/// A path without its letter case: two that are equal so are one for Windows.
+fn low(path: &Path) -> PathBuf {
+    path.to_string_lossy().to_lowercase().into()
 }
 
 #[cfg(test)]

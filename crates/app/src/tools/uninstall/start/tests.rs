@@ -283,6 +283,7 @@ fn every_reason_has_its_own_words() {
         Cant::OtherProduct,
         Cant::Several,
         Cant::Raised,
+        Cant::RaisedArgument,
     ];
     let words: std::collections::HashSet<_> = all.iter().map(|c| c.why()).collect();
     assert_eq!(words.len(), all.len());
@@ -355,7 +356,8 @@ fn with_an_administrators_rights_only_what_is_safe_is_started() {
         "anyone writes the account's"
     );
     let machine = |pc, line| entry(pc, Hive::Machine, "x", line);
-    assert_eq!(raised(&machine(pc(), WHOLE)).as_deref(), Ok(WHOLE));
+    let whole = r#""C:\Program Files\Example\un ins.exe" /x"#;
+    assert_eq!(raised(&machine(pc(), whole)).as_deref(), Ok(whole));
     let open = || {
         pc().file(r"C:\Open\un.exe")
             .file(r"C:\Windows\un.exe")
@@ -379,6 +381,74 @@ fn with_an_administrators_rights_only_what_is_safe_is_started() {
     assert!(raised(&product).is_ok());
     let mine = entry(pc(), Hive::Account, CODE, "x");
     assert_eq!(raised(&mine), Err(Cant::Raised));
+}
+
+/// With an administrator's rights, a file or folder the arguments name is judged like the program:
+/// `java -jar C:\Open\x.jar` runs what is in that file. What can't be judged starts nothing.
+#[test]
+fn with_an_administrators_rights_the_arguments_are_judged() {
+    let own = Path::new(r"C:\Program Files\Example");
+    let safe = |p: &Path| p.starts_with(own) && !p.ends_with("open to all.jar");
+    let pc = |line: &str| {
+        let pc = pc()
+            .file(r"C:\Program Files\Example\kept.jar")
+            .file(r"C:\Program Files\Example\open to all.jar")
+            .dir(r"C:\taken")
+            .file(r"C:\Open\x.jar");
+        entry(pc, Hive::Machine, "x", line)
+    };
+    let command = |arguments: &str| format!(r#""{}\un ins.exe" {arguments}"#, own.display());
+    let raised = |arguments: &str| {
+        let pc = pc(&command(arguments));
+        let got = start(&listed(&pc), here(Some(&safe)), &pc);
+        pc.only_local_paths_were_asked();
+        got.map(|s| s.command())
+    };
+    for good in [
+        "",
+        "/remove -all --mode=ask -l0x0409 {0A1B2C3D-1111}",
+        "-jar kept.jar",
+        r#"-jar "C:\Program Files\Example\kept.jar""#,
+        r#"/log="C:\Program Files\Example\kept.jar" /x"#,
+        r#""/list:C:\Program Files\Example\kept.jar""#,
+    ] {
+        assert_eq!(raised(good), Ok(command(good).trim_end().into()), "{good}");
+    }
+    for bad in [
+        // Files and folders the account's programs can change, each way they can be named.
+        r"-jar C:\Open\x.jar",
+        r#"-jar "C:\Open\x.jar""#,
+        r"/dir=C:\Open",
+        r"/dir:C:/Open",
+        r#"-jar "open to all.jar""#,
+        r#""-jar=open to all.jar""#,
+        r#""-cp=kept.jar;open to all.jar""#,
+        r#""@open to all.jar""#,
+        "/taken",
+        // Not to be judged: which file it is, or whether it is one.
+        r"-jar C:\Program Files\Example\kept.jar",
+        r#""C:\Program Files\Example\..\..\Open\x.jar""#,
+        r#""C:\Program Files\Example\kept.jar.""#,
+        r#""C:\Program Files\Example\kept.jar;C:\Open\x.jar""#,
+        r#"-I"C:\Program Files\Example\kept.jar""#,
+        r"..\..\Open\x.jar",
+        "..",
+        r"sub\x.jar",
+        r"\Open\x.jar",
+        "/Open/x.jar",
+        "C:x.jar",
+        "*.jar",
+        r"\\server\share\x.jar",
+        r"N:\x.jar",
+        "http://a.example/x.jar",
+        r#"-jar "kept.jar"#,
+        r#"\"C:\Open\x.jar\""#,
+    ] {
+        assert_eq!(raised(bad), Err(Cant::RaisedArgument), "{bad}");
+        // Without those rights it is the person's own to answer.
+        let pc = pc(&command(bad));
+        assert!(start(&listed(&pc), here(None), &pc).is_ok(), "{bad}");
+    }
 }
 
 /// Anything at all as a command: an answer, and nothing outside this PC asked for.
@@ -511,6 +581,60 @@ fn a_library_that_starts_anything_isnt_carried() {
         );
     }
     assert!(of("rundll32.exe dfshim.dll,ShArpMaintain Example.application").is_ok());
+}
+
+/// The library that is judged is the one `rundll32` loads: a full path with its ending, or
+/// `dfshim.dll` beside Windows' own `rundll32`. And its function goes by its name.
+#[test]
+fn the_carried_library_is_surely_the_judged_one() {
+    let pc = || {
+        pc().file(r"C:\Windows\System32\dfshim.dll")
+            .file(r"C:\Windows\System32\help.dll")
+            .file(r"C:\Windows\help.exe")
+            .file(r"C:\Copied\rundll32.exe")
+            .file(r"C:\Program Files\Example\help.exe")
+            .file(r"C:\Example\help.dll")
+            .link(r"C:\Short", r"C:\Example")
+            .app_path_of("help.dll", r"C:\Example\help.dll")
+    };
+    let of = |line: &str| command_of(&entry(pc(), Hive::Machine, "x", line));
+    for good in [
+        r#"rundll32.exe "C:\Program Files\Example\help.dll",Remove a"#,
+        r"rundll32.exe C:\Example\help.dll,Remove",
+        r"rundll32.exe C:/Example/HELP.DLL Remove",
+        r"rundll32.exe DFSHIM.dll,ShArpMaintain a",
+        r"rundll32.exe C:\Windows\System32\dfshim.dll,ShArpMaintain a",
+    ] {
+        assert!(of(good).is_ok(), "{good}: {:?}", of(good));
+    }
+    for (bad, why) in [
+        // Looked for elsewhere, or with an ending added.
+        ("rundll32.exe help.dll,Remove", Cant::Script),
+        ("rundll32.exe help,Remove", Cant::Script),
+        (r"rundll32.exe Example\help.dll,Remove", Cant::Script),
+        (r"rundll32.exe C:help.dll,Remove", Cant::Script),
+        (r"rundll32.exe C:\Example\help,Remove", Cant::Script),
+        (
+            r#"rundll32.exe "C:\Program Files\Example\help.exe",Remove"#,
+            Cant::Script,
+        ),
+        (
+            r"rundll32.exe C:\Program Files\Example\help.dll,Remove",
+            Cant::Script,
+        ),
+        // Not beside Windows' own.
+        (r"C:\Copied\rundll32.exe dfshim.dll,Remove", Cant::Script),
+        // A number, or no function.
+        (r"rundll32.exe C:\Example\help.dll,#1", Cant::Script),
+        (r"rundll32.exe C:\Example\help.dll #1", Cant::Script),
+        (r#"rundll32.exe "C:\Example\help.dll" , #1"#, Cant::Script),
+        (r"rundll32.exe C:\Example\help.dll", Cant::Script),
+        (r#"rundll32.exe "C:\Example\help.dll"Go"#, Cant::Script),
+        // The link may lead elsewhere by then.
+        (r"rundll32.exe C:\Short\help.dll,Remove", Cant::Misread),
+    ] {
+        assert_eq!(of(bad), Err(why), "{bad}");
+    }
 }
 
 /// Windows' installer in a command: only told a product's code, never a package or a transform.
