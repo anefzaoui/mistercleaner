@@ -247,3 +247,32 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "performance-game-mode-off"
+name = "Turn off Game Mode"
+does = "Windows treats games like any other program. Only try this when a game runs worse with Game Mode."
+loses = "Games no longer go before background work. Most people should leave Game Mode on."
+page = "performance"
+group = "Games and graphics"
+words = ["AutoGameModeEnabled", "fps", "stutter"]
+level = "careful"
+after = "nothing"
+admin = false
+settings = "ms-settings:gaming-gamemode"
+windows = [
+    { from = 15063, to = 19045, proof = "to check: Microsoft's page is about Windows 11" },
+    { from = 22000, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/training/modules/optimize-windows-gaming/4-performance-gaming-features", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\GameBar'
+name = "AutoGameModeEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
