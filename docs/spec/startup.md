@@ -85,9 +85,12 @@ answers as they came; `crates/app/src/win32/startup_tabs.rs` asks Windows.
   entry: its file names Microsoft and is in the Windows folder. A service: its file names Microsoft. A
   file that is missing or can't be read, or a program that only does what it is told (`cmd`,
   `powershell`, `rundll32`, `dotnet`, `srvany`, .NET's and the script components' loaders, `svchost`
-  without a library...), is never Windows' own. Nor is an entry whose arguments, task data or
-  service parameters name a file outside the Windows folder, or couldn't be read. A bare name or a
-  path without its drive isn't recognised there. The company is what the file says of itself, not a
+  without a library...), is never Windows' own. Nor is an entry whose arguments, task data,
+  working folder or service parameters name a place outside the Windows folder, or couldn't be read.
+  Recognised there: a path from a drive (`C:\App\a.dll`), a share or the root (`\App\a.dll`,
+  `/App/a.dll`), one that goes up (`..\`), one with a variable that has no value, an address. Not
+  recognised: a bare name (`a.dll`) and a path that starts with a folder's name (`App\a.dll`); values
+  in keys below a service's `Parameters` aren't read. The company is what the file says of itself, not a
   check of its signature.
 - While files are being looked at, an entry that may be Windows' own waits; the others show at once.
 - **A slow PC:** a reading that gets no answer in ten seconds is left behind. The next one looks first
