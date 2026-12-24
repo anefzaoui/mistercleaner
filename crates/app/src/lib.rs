@@ -14,6 +14,7 @@ mod crashui;
 mod facts;
 mod icons;
 mod instance;
+mod languages;
 mod list;
 mod metrics;
 mod nav;
@@ -73,6 +74,7 @@ fn fonts() -> FontDefinitions {
             .unwrap()
             .insert(0, "ui".into());
     }
+    languages::add_fonts(&mut defs, &dir);
     let mut bold_list = defs.families[&FontFamily::Proportional].clone();
     if bold {
         bold_list.insert(0, "ui-bold".into());
@@ -273,6 +275,7 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
     let mut prefs = startup::options(&instance);
     prefs.demo();
     prefs.save_at_session_end();
+    languages::start(&prefs);
     // `--theme light|dark|system`, else MCL_THEME (shots take both), else the theme picked in
     // Options: the theme this run starts with.
     let args: Vec<String> = std::env::args().skip(1).collect();
