@@ -1,12 +1,14 @@
 //! Tools > Uninstall (#21): the installed programs, in the reference's layout
-//! (docs/spec/uninstall.md). It only reads: the buttons that would change something are off until
-//! each has its own way back.
+//! (docs/spec/uninstall.md). Uninstall starts the selected program's own uninstaller, after a
+//! question ([`asking`]); it is off outside test machines until that is proven. The other buttons
+//! that would change something are off until each has its own way back.
 
 use std::collections::HashMap;
 use std::time::Instant;
 
 use egui::{Id, Key, Rect, Ui, pos2, vec2};
 
+use self::asking::Asking;
 use super::parts::{self, Due};
 use crate::appicons::Known;
 use crate::list::{Command, SortKey};
@@ -18,6 +20,8 @@ use crate::theme;
 use crate::tools::demo;
 use crate::tools::reading::{News, Reading, Stands, THREADS};
 use crate::tools::uninstall::{Day, Listed, Program};
+
+mod asking;
 
 const COLS: [Col; 5] = [
     Col {
@@ -35,6 +39,9 @@ const COLS: [Col; 5] = [
 
 /// Why the buttons beside the list are off.
 const OFF: &str = "Not available yet. Mister Cleaner only shows this list for now.";
+
+/// The same once Uninstall works.
+const OTHERS_OFF: &str = "Repair, Rename, Delete and saving the list aren't available yet.";
 
 /// What this list leaves out.
 const STORE: &str = "Store apps aren't listed here, only programs.";
@@ -78,6 +85,8 @@ pub struct State {
     searched: String,
     /// This PC's Windows, asked once.
     windows: Option<(u32, u32)>,
+    /// The uninstaller that is asked about, or open.
+    asking: Asking,
 }
 
 impl State {
@@ -206,6 +215,13 @@ impl State {
             self.news(News::Detail(i, icon));
         }
         self.stands = Some(stands);
+        if demo::STARTS.contains(&which)
+            && let Some(item) = self.items.get(1)
+        {
+            self.table.list.sel.set(item.id);
+            let program = item.program.clone();
+            self.asking.made_up(which, &program);
+        }
     }
 
     fn program(&self, id: usize) -> Option<&Program> {
@@ -398,6 +414,10 @@ impl Rows for State {
 /// Draws the page in the section's content area `r` (the sub-page list is drawn already).
 pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
     st.update(ui);
+    if st.asking.update(ui) {
+        st.due.ask();
+        ui.ctx().request_repaint();
+    }
     let p = Place::new(r);
     let frame = parts::page(ui, r, "uninstall", &st.summary);
     let message = st.message();
@@ -422,26 +442,39 @@ pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
     st.table = own;
     st.shown = shown;
 
-    let buttons = [
-        ("Uninstall", 103.0),
-        ("Repair", 141.0),
-        ("Rename", 179.0),
-        ("Delete", 217.0),
-    ];
-    parts::off(ui, r, &buttons, OFF);
+    let others = [("Repair", 141.0), ("Rename", 179.0), ("Delete", 217.0)];
+    let open = st.asking.is_open();
+    let chosen = st.table.list.sel.ids_in(&st.shown);
+    let why = match open {
+        true => st.asking.off(chosen.len()),
+        false => Some(OFF),
+    };
+    if parts::button(ui, r, "Uninstall", 103.0, why)
+        && let Some(program) = chosen.first().and_then(|id| st.program(*id))
+    {
+        let program = program.clone();
+        st.asking.press(ui.ctx(), program);
+    }
+    parts::off(ui, r, &others, if open { OTHERS_OFF } else { OFF });
     let field = Rect::from_min_size(pos2(p.right(879.0), p.y(278.0)), vec2(116.0, 23.0));
     search(ui, field, &mut st.search);
     if st.search != st.searched {
         st.narrow();
         ui.ctx().request_repaint();
     }
-    parts::aside(ui, r, 314.0, OFF);
+    let mut store = 370.0f32;
+    match (open, st.asking.says()) {
+        // What just happened may take more lines.
+        (true, Some(says)) => store = store.max(parts::news(ui, r, 314.0, &says) + 14.0),
+        (true, None) => parts::aside(ui, r, 314.0, OTHERS_OFF),
+        (false, _) => parts::aside(ui, r, 314.0, OFF),
+    }
     #[cfg(windows)]
     if st.windows.is_none() {
         st.windows = crate::win32::windows_numbers();
     }
     if has_store(st.windows) {
-        parts::aside(ui, r, 370.0, STORE);
+        parts::aside(ui, r, store, STORE);
     }
 }
 

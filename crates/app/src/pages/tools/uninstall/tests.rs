@@ -1,7 +1,7 @@
 //! The Uninstall page run headless with made-up programs.
 
 use super::*;
-use crate::text::take_drawn;
+use crate::text::{Seen, take_drawn};
 use egui::{Context, Event, RawInput};
 
 const SIZE: (f32, f32) = (1008.0, 669.0);
@@ -9,11 +9,22 @@ const SIZE: (f32, f32) = (1008.0, 669.0);
 const WIDE: (f32, f32) = (1400.0, 669.0);
 
 /// One frame of the page; the texts it drew.
-fn frame(ctx: &Context, st: &mut State, events: Vec<Event>) -> Vec<String> {
+pub(super) fn frame(ctx: &Context, st: &mut State, events: Vec<Event>) -> Vec<String> {
     frame_in(SIZE, ctx, st, events)
 }
 
 fn frame_in(size: (f32, f32), ctx: &Context, st: &mut State, events: Vec<Event>) -> Vec<String> {
+    let drawn = seen_in(size, ctx, st, events);
+    drawn.into_iter().map(|s| s.text).collect()
+}
+
+/// One frame of the page in a window of this size: what it drew, and where.
+pub(super) fn seen_in(
+    size: (f32, f32),
+    ctx: &Context,
+    st: &mut State,
+    events: Vec<Event>,
+) -> Vec<Seen> {
     let input = RawInput {
         screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(size.0, size.1))),
         events,
@@ -24,7 +35,7 @@ fn frame_in(size: (f32, f32), ctx: &Context, st: &mut State, events: Vec<Event>)
     take_drawn();
     let mut out = ctx.run_ui(input, |ui| uninstall(ui, area, st));
     out.textures_delta.clear();
-    take_drawn().into_iter().map(|s| s.text).collect()
+    take_drawn()
 }
 
 fn shown(which: &str) -> (Context, State) {
