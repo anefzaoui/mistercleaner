@@ -17,6 +17,8 @@ pub enum Source {
     CleanerMl,
     /// The Winapp2 project's `Winapp2.ini` (its base flavour, `Non-CCleaner/Winapp2.ini`).
     Winapp2,
+    /// Mister Cleaner's own definitions ([`crate::windows`]): no vendored file.
+    Own,
 }
 
 /// A source's credits, as ATTRIBUTION.md gives them too.
@@ -31,6 +33,7 @@ pub struct Upstream {
 }
 
 impl Source {
+    /// The vendored ones, whose files are others' work.
     pub const ALL: [Source; 3] = [Source::BleachBit, Source::CleanerMl, Source::Winapp2];
 
     /// The first part of its items' ids.
@@ -39,6 +42,7 @@ impl Source {
             Source::BleachBit => "bleachbit",
             Source::CleanerMl => "cleanerml",
             Source::Winapp2 => "winapp2",
+            Source::Own => "own",
         }
     }
 
@@ -64,6 +68,13 @@ impl Source {
                 commit: "f967330a5cf0e701954fb51726e85722d0d36487",
                 licence: "CC-BY-SA-4.0",
                 licence_file: "winapp2/License.md",
+            },
+            Source::Own => Upstream {
+                project: "Mister Cleaner",
+                url: "https://github.com/anefzaoui/mistercleaner",
+                commit: "",
+                licence: "GPL-3.0-or-later",
+                licence_file: "",
             },
         }
     }
