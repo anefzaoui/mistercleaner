@@ -186,3 +186,33 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "defender-dangerous-sites"
+name = "Block dangerous addresses in every program"
+does = "Defender stops any program, not only the browser, from reaching addresses known for fraud and malware."
+loses = "A harmless site may be blocked now and then, in every browser."
+warning = "Works only while Defender is this PC's antivirus."
+page = "security"
+group = "Windows"
+words = ["network protection", "phishing"]
+level = "careful"
+after = "nothing"
+admin = true
+windows = [
+    { from = 16299, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#enablenetworkprotection" },
+    { from = 16299, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender#enablenetworkprotection", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/defender-endpoint/enable-network-protection", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\Network Protection'
+name = "EnableNetworkProtection"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
