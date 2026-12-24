@@ -916,3 +916,34 @@ fn threads_that_wait_at_once_each_get_their_answer() {
         });
     }
 }
+
+/// A thread that waits for its own answer notes another's that comes first, for whoever waits for it:
+/// the ping's answer reaches the thread that waits for a dump, and the dump's the one that waits for a
+/// ping. The answers come in the order they were asked for, so this one always reads both.
+#[test]
+fn an_answer_read_by_another_thread_is_kept_for_its_own() {
+    const WITHIN: Duration = Duration::from_secs(60);
+    let (mut client, go) = hanging();
+    client.dump_within = WITHIN;
+    let number = client.pings.fetch_add(1, Ordering::AcqRel) + 1;
+    client.send_message(1, b"").unwrap();
+    client.send(PING, &number.to_ne_bytes()).unwrap();
+    std::thread::scope(|s| {
+        let dump = s.spawn(|| client.request_dump(&context(0)));
+        go.send(()).unwrap();
+        dump.join().unwrap().unwrap();
+    });
+    // Nothing is left to read: what was noted is all there is.
+    let noted = || client.answered.load(Ordering::Acquire) >= number;
+    assert!(noted(), "the ping's answer was lost to the other thread");
+
+    let number = client.dumps.fetch_add(1, Ordering::AcqRel) + 1;
+    let mut asked = [0u8; DUMP_REQUEST];
+    asked[20..].copy_from_slice(&number.to_le_bytes());
+    client.send(CRASH, &asked).unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| client.ping_for(WITHIN)).join().unwrap().unwrap();
+    });
+    let noted = client.dumped.load(Ordering::Acquire) & dump_bit(number) != 0;
+    assert!(noted, "the dump's answer was lost to the other thread");
+}
