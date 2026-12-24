@@ -2337,3 +2337,42 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "settings-sync"
+name = "Don't sync my settings"
+does = "Windows no longer copies your settings to your Microsoft account and to your other PCs."
+loses = "A new PC doesn't take over your settings, and changes stay on the PC you make them on."
+page = "privacy"
+group = "Account and sync"
+words = ["OneDrive", "Windows Backup"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:sync"
+windows = [
+    { from = 9600, to = 19040, proof = "to check: Windows' own policy file names it, but Microsoft's page starts later" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-settingsync" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-settingsync", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/privacy/manage-connections-from-windows-operating-system-components-to-microsoft-services", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\SettingSync'
+name = "DisableSettingSync"
+kind = "dword"
+on = 2
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\SettingSync'
+name = "DisableSettingSyncUserOverride"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
