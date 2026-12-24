@@ -973,3 +973,32 @@ on = "not there"
 off = 1
 also-on = [0]
 policy = true
+
+[[tweak]]
+id = "smartscreen-on"
+name = "No policy turns SmartScreen off"
+does = "Windows warns before it starts an unknown program from the internet. A policy that stops this is taken away."
+loses = "Nothing: this is how Windows comes."
+page = "security"
+group = "Protections"
+words = ["SmartScreen", "unknown program"]
+kind = "protection"
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-smartscreen#enablesmartscreeninshell" },
+    { from = 15063, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-smartscreen#enablesmartscreeninshell", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
+name = "EnableSmartScreen"
+kind = "dword"
+on = "not there"
+off = 0
+also-on = [1]
+policy = true
