@@ -52,6 +52,9 @@ pub struct Settings {
     pub include: Value,
     /// Options > Cookies: the sites whose cookies stay.
     pub kept_cookies: Value,
+    /// The three lists above may miss something: a start found the settings unreadable, or took an
+    /// earlier copy of them, and the person hasn't looked at the lists since. Nothing is analyzed.
+    pub lists_unsure: bool,
     /// Options > Scheduling: when Windows would start a clean; `null` for never. Nothing starts by
     /// it yet.
     pub schedule: Value,
@@ -73,6 +76,7 @@ impl Default for Settings {
             exclude: Value::Array(Vec::new()),
             include: Value::Array(Vec::new()),
             kept_cookies: Value::Array(Vec::new()),
+            lists_unsure: false,
             schedule: Value::Null,
             extra: Object::new(),
         }

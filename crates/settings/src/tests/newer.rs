@@ -281,6 +281,7 @@ fn the_keys_of_format_1_keep_their_types() {
   "exclude": [{ "type": "folder", "path": "D:\\Work" }],
   "include": [{ "type": "file", "path": "D:\\old.log" }],
   "kept_cookies": ["example.com"],
+  "lists_unsure": true,
   "schedule": { "often": "day", "hour": 12, "minute": 0, "on_battery": false, "catch_up": true }
 }"#;
     let s = file::decode::<Settings>(file).expect("a format 1 file reads");
@@ -293,6 +294,7 @@ fn the_keys_of_format_1_keep_their_types() {
     assert_eq!(s.exclude[0]["path"], "D:\\Work");
     assert_eq!(s.include[0]["type"], "file");
     assert_eq!(s.kept_cookies[0], "example.com");
+    assert!(s.lists_unsure);
     assert_eq!(s.schedule["often"], "day");
     assert!(s.extra.is_empty(), "a key was renamed: {:?}", s.extra);
     // Written back under the same names, with the same types.
