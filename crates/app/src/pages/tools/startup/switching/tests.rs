@@ -911,8 +911,8 @@ fn a_cut_switch_that_isnt_on_the_disk_says_both() {
 #[test]
 fn an_older_open_switch_is_told_too() {
     let mut p = not_on_the_disk();
-    // As the engine opens for the next switch, whose own record reaches the disk.
-    the_disk_says_no(&p, 1);
+    // As the engine opens for the next switch and right before it, whose own record reaches the disk.
+    the_disk_says_no(&p, 2);
     p.press(&["Notes"], false);
     p.until(Switching::shows_a_question);
     assert_eq!(p.yes(), "Notes is switched off.");
