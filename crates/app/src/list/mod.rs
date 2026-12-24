@@ -499,8 +499,10 @@ pub fn show(
     }
 
     // Ctrl+A on the page selects all in its main list, even before the list was clicked (the
-    // list then takes the keys), unless a text field or another list has them.
+    // list then takes the keys), unless a text field or another list has them, or a question is
+    // open over the page.
     if list.take_keys
+        && ui.memory(|m| m.allows_interaction(ui.layer_id()))
         && n > 0
         && st.menu.is_none()
         && !ui.memory(|m| m.has_focus(list.id))
