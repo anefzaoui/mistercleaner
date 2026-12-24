@@ -126,6 +126,11 @@ fn the_searched_drive_is_refused() {
     let near = On(Some(drive("Volume{B}", 1)));
     assert_eq!(allowed(&searched(), dir.path(), &near), Ok(Near::SameDisk));
     assert_eq!(allowed(&searched(), dir.path(), &elsewhere()), Ok(Near::Other));
+    // Which disk it is on isn't known: the warning too.
+    let mut unknown = drive("Volume{B}", 2);
+    unknown.disks.clear();
+    let answer = allowed(&searched(), dir.path(), &On(Some(unknown)));
+    assert_eq!(answer, Ok(Near::SameDisk));
     let unnamed = drive("", 1);
     let answer = allowed(&unnamed, dir.path(), &elsewhere());
     assert_eq!(answer, Err(Refused::UnknownDrive));
@@ -207,7 +212,7 @@ fn what_fails_or_is_stopped_leaves_nothing() {
     let mut disk = Disk::new(Bad(Cursor::new(m.ntfs()), bad)).unwrap();
     let scan = quick(&mut disk, &mut |_, _, _| true).unwrap();
     let film = file(&scan, "Film.mp4");
-    assert_eq!(film.state, State::Excellent);
+    assert_eq!(film.state, State::Fair);
     let dir = tempfile::tempdir().unwrap();
     let two = [film, file(&scan, "Boat.png")];
     let done = restore(&mut disk, &two, &searched(), dir.path(), &elsewhere(), &mut |_, _| true);

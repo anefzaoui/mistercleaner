@@ -4,8 +4,8 @@
 //!   that are looked for. Which drive a folder is on is asked of the system ([`Drives`]) right before
 //!   each file, not taken from what the page thought; a folder whose drive can't be told is refused.
 //! - **Never over a file:** each copy is made as a new one ("Boat (2).jpg" beside "Boat.jpg").
-//! - **The truth for each file** ([`Done`]): copied, copied though a part of it is another file's now,
-//!   or not, and why. What failed halfway is taken away again.
+//! - **The truth for each file** ([`Done`]): copied, copied though nothing proves its content, or not,
+//!   and why. What failed halfway is taken away again.
 //!
 //! It only adds files, so its way back is deleting them: [`Done::Copied`] names each.
 
@@ -37,7 +37,8 @@ pub trait Drives {
 pub enum Near {
     /// On other disks.
     Other,
-    /// On another part of the same disk: allowed, with a warning, as a disk that fails takes both.
+    /// On another part of the same disk, or the system can't say on which: allowed, with a warning, as
+    /// a disk that fails takes both.
     SameDisk,
 }
 
@@ -73,7 +74,8 @@ pub fn allowed(searched: &Drive, folder: &Path, drives: &dyn Drives) -> Result<N
     if there.volume.eq_ignore_ascii_case(&searched.volume) {
         return Err(Refused::SameDrive);
     }
-    let shared = there.disks.iter().any(|d| searched.disks.contains(d));
+    let unknown = there.disks.is_empty() || searched.disks.is_empty();
+    let shared = unknown || there.disks.iter().any(|d| searched.disks.contains(d));
     Ok(if shared { Near::SameDisk } else { Near::Other })
 }
 
@@ -83,7 +85,7 @@ pub enum Done {
     /// All of its bytes were read and written to this new file.
     Copied {
         to: PathBuf,
-        /// It wasn't rated excellent: what was read may be another file's, in part or all.
+        /// It wasn't rated excellent: nothing proves that what was read is all its own.
         doubtful: bool,
     },
     Not(Reason),
