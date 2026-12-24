@@ -34,8 +34,14 @@ pub enum Ready {
 }
 
 /// The switches the setup is started with: none of its windows, no restart of Windows, and Mister
-/// Cleaner started again at its end. A contract with the setup program (to come), as Mister Download
-/// Manager's.
+/// Cleaner started again at its end. A contract with the setup program (its script is written in
+/// #302), as Mister Download Manager's.
+///
+/// `/relaunch=1` means: once the files are in place, the setup starts the installed Mister Cleaner,
+/// once, without a question and without arguments, as the person who is signed in and not with the
+/// setup's own administrator rights. Without that switch a silent setup starts nothing. A setup that
+/// fails or is given up starts nothing either and leaves the version from before as it was. Before it
+/// replaces a file it waits until Mister Cleaner has ended: this copy closes right after it starts it.
 pub const SETUP_ARGS: [&str; 4] = [
     "/VERYSILENT",
     "/SUPPRESSMSGBOXES",
@@ -174,7 +180,14 @@ fn run(
         .build()?;
     let fetched = runtime.block_on(first(
         &mut stopped,
-        fetch_with(net, &release.assets, name, &wanted.updates, progress, signed),
+        fetch_with(
+            net,
+            &release.assets,
+            name,
+            &wanted.updates,
+            progress,
+            signed,
+        ),
     ));
     // The download's own file operations end before its files are touched again.
     drop(runtime);
