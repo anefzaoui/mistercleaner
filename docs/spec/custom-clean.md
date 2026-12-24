@@ -60,12 +60,16 @@ than an unticked one's, its icon faded, its box filled with the list's grey. No 
 heading's icon ticks it; a heading's icon ticks the others of its group. Its tip, where the others
 say what goes, says "Not built yet.", and screen readers hear that and that it is off. A tick saved
 for it stays in the settings and counts once the item is built, except where the item then loses
-something: nobody could agree to that before. An item that is only an edit inside a database (Compact
-Databases, Edge's and Chrome's Saved Form Information) is such an item too.
+something: nobody could agree to that before.
 
-An item of which a part is such an edit (Cookies and Internet History of Edge, Firefox and Chrome) can be
-ticked. Under what goes, its tip has a second line: "Not built yet, so still there after a clean: the
-cookies themselves." Its row in the results names the same part behind its name.
+An item whose main job is in a database is off in the same way, for another reason: this version leaves
+every database whole. Its tip says "Not in this version: this is kept in a database, and Mister Cleaner
+leaves databases alone for now." These are Cookies, Internet History, Saved Form Information and Compact
+Databases of Edge, Firefox and Chrome, Saved Passwords of Edge and Chrome, and on the Applications tab
+every entry that names nothing but databases. An item that keeps its main job (a cache, a session) can be
+ticked; when it also names databases, its tip has a line saying that they stay, and its row in the results
+says so behind its name. One rule tells it from the definitions (`mcl_cleaners::page::built`), with no
+list of the page's own.
 
 ## Checking it against the reference
 
