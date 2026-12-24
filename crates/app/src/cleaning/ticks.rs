@@ -142,6 +142,7 @@ mod tests {
             note: None,
             unread: is == Is::Unread,
             defs: vec!["a definition".into()],
+            reach: mcl_cleaners::reach::Reach::Whole,
             icon: None,
         }
     }
@@ -206,8 +207,8 @@ mod tests {
         for is in [Is::Safe, Is::On, Is::Loses] {
             let built = row("a", is);
             let mut unbuilt = built.clone();
-            if let Row::Item { defs, .. } = &mut unbuilt {
-                defs.clear();
+            if let Row::Item { reach, .. } = &mut unbuilt {
+                *reach = mcl_cleaners::reach::Reach::MainJobStays;
             }
             for word in [
                 None,

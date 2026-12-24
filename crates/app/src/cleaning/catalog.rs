@@ -5,9 +5,11 @@
 use std::collections::{BTreeMap, HashSet};
 
 use mcl_cleaners::mark::{Agreed, State};
-use mcl_cleaners::page::{self, Built, PageItem, Tab};
+use mcl_cleaners::page::{self, PageItem, Tab};
+use mcl_cleaners::reach::Reach;
 use mcl_cleaners::{Item, ItemKind, Source, WinVer};
 
+use crate::abilities::SETS_PROVEN;
 use crate::appicons::Known;
 
 /// What kind of group a heading is, for its icon.
@@ -53,6 +55,8 @@ pub enum Row {
         /// The definition items that do its job, by id; empty when it needs Mister Cleaner's
         /// own code, which isn't written yet.
         defs: Vec<String>,
+        /// How much of its job a clean does today ([`page::built`]).
+        reach: Reach,
         /// What is known of the program or Windows item it names, for its own icon; none for
         /// a part of its group's program (Firefox's Cookies), under that program's icon.
         icon: Option<Known>,
@@ -60,30 +64,17 @@ pub enum Row {
 }
 
 impl Row {
-    /// Whether something does this item's job, or a part of it ([`page::built`]); never for a
-    /// heading. One that isn't built can't be ticked: the page says so, and a tick saved for it
-    /// waits.
+    /// Whether a clean does this item's job, or the main part of it; never for a heading. One that
+    /// isn't built can't be ticked: the page says why, and a tick saved for it waits.
     pub fn built(&self) -> bool {
-        self.how_built() != Built::Not
+        matches!(self, Row::Item { reach, .. } if reach.can_be_ticked())
     }
 
-    /// The parts of its job that nothing does yet, for an item of which some is built.
-    pub fn missing(&self) -> Vec<&'static str> {
-        match self.how_built() {
-            Built::Partly(missing) => missing,
-            Built::Not | Built::Whole => Vec::new(),
-        }
-    }
-
-    fn how_built(&self) -> Built {
+    /// Why it can't be ticked, or what of it stays; none when all of its job is done.
+    pub fn reach_said(&self) -> Option<&'static str> {
         match self {
-            Row::Group { .. } => Built::Not,
-            // An entry of the Applications tab is there because its definition was found, and a
-            // Winapp2 file knows only files and registry entries.
-            Row::Item { id, defs, .. } if !id.starts_with("mcl/") && !defs.is_empty() => {
-                Built::Whole
-            }
-            Row::Item { id, defs, .. } => page::built_by(defs, page::own_code(id)),
+            Row::Item { reach, .. } => reach.sentence(),
+            Row::Group { .. } => None,
         }
     }
 }
@@ -148,6 +139,7 @@ pub fn page_rows(page: &[PageItem], tab: Tab, only_group: Option<&str>) -> Vec<R
             // One nobody has sorted isn't offered, so it never gets here.
             unread: false,
             defs: p.definitions.iter().map(|d| d.to_string()).collect(),
+            reach: page::built_by(p.definitions, page::own_code(p.id), SETS_PROVEN),
             icon: None,
         });
     }
@@ -252,6 +244,7 @@ pub fn app_rows(
                 note: d.note().map(str::to_string),
                 unread: d.unread,
                 defs: vec![d.id.clone()],
+                reach: page::built([d], None, SETS_PROVEN),
                 icon: None,
             });
         }
@@ -888,9 +881,9 @@ mod tests {
         assert_eq!(starts.iter().filter(|on| **on).count(), 3);
     }
 
-    /// An item is built when a definition that can be carried out, or code of ours, does its job,
-    /// whichever tab it is on. An edit inside a database can't yet: an item that is nothing else
-    /// isn't built, and one that is more says which part isn't.
+    /// An item can be ticked when a definition that can be carried out, or code of ours, does its main
+    /// job, whichever tab it is on. This version leaves databases whole, so an item whose job is in
+    /// one is off, whatever its definition says; it is on by itself once that is proven.
     #[test]
     fn an_item_is_built_when_something_does_its_job() {
         let defs = &mcl_cleaners::definitions().items;
@@ -899,55 +892,69 @@ mod tests {
             def("bleachbit/firefox/cache"),
             def("bleachbit/firefox/vacuum"),
         );
-        assert_eq!(page::built([], None), Built::Not);
-        assert_eq!(page::built([files], None), Built::Whole);
-        assert_eq!(page::built([], Some("deletes them")), Built::Whole);
-        assert_eq!(page::built([edits], None), Built::Not);
-        let smaller = Built::Partly(vec!["making the databases smaller"]);
-        assert_eq!(page::built([files, edits], None), smaller);
+        let logins = def("bleachbit/google_chrome/passwords");
+        assert_eq!(page::built([], None, false), Reach::NotBuilt);
+        assert_eq!(page::built([], Some("deletes them"), false), Reach::Whole);
+        assert_eq!(page::built([edits], None, false), Reach::NothingLeft);
+        assert_eq!(page::built([edits], Some("edits it"), false), Reach::Whole);
+        assert_eq!(page::built([logins], None, false), Reach::NothingLeft);
+        // Once databases may go, what is still off has no code.
+        assert_eq!(page::built([logins], None, true), Reach::Whole);
+        assert_eq!(page::built([edits], None, true), Reach::NotBuilt);
         // Whatever a later version names an item's definition: its rules say it, and no list does.
         let mut later = files.clone();
         later.id = "own/windows/later".into();
-        assert_eq!(page::built([&later], None), Built::Whole);
+        assert!(page::built([&later], None, false).can_be_ticked());
 
-        let (mut not, mut partly) = (Vec::new(), Vec::new());
+        let mut not = Vec::new();
         for tab in [Tab::Windows, Tab::Applications] {
             for row in page_rows(page::PAGE_ITEMS, tab, None) {
                 let Row::Item { id, defs: jobs, .. } = &row else {
                     assert!(!row.built(), "a heading");
                     continue;
                 };
-                if !row.built() && !jobs.is_empty() {
+                if jobs.is_empty() {
+                    assert_eq!(row.built(), page::own_code(id).is_some(), "{id}");
+                } else if !row.built() {
+                    assert!(row.reach_said().unwrap().contains("database"), "{id}");
                     not.push(id.clone());
-                }
-                let nothing = jobs.is_empty() && page::own_code(id).is_none();
-                assert!(!nothing || !row.built(), "{id}");
-                if !row.missing().is_empty() {
-                    partly.push(id.clone());
                 }
             }
         }
         assert_eq!(
             not,
             [
-                "mcl/edge/saved-form-information",
-                "mcl/edge/compact-databases",
-                "mcl/firefox/compact-databases",
-                "mcl/chrome/saved-form-information",
-                "mcl/chrome/compact-databases",
-            ],
-            "a definition, and nothing of it can be done"
-        );
-        assert_eq!(
-            partly,
-            [
                 "mcl/edge/cookies",
                 "mcl/edge/internet-history",
+                "mcl/edge/saved-form-information",
+                "mcl/edge/saved-passwords",
+                "mcl/edge/compact-databases",
                 "mcl/firefox/internet-history",
                 "mcl/firefox/cookies",
+                "mcl/firefox/saved-form-information",
+                "mcl/firefox/compact-databases",
                 "mcl/chrome/internet-history",
                 "mcl/chrome/cookies",
-            ]
+                "mcl/chrome/saved-form-information",
+                "mcl/chrome/saved-passwords",
+                "mcl/chrome/compact-databases",
+            ],
+            "their job is in a database"
         );
+    }
+
+    /// The entries of the Applications tab go by the same rule: one that names only databases is off.
+    #[test]
+    fn an_application_of_which_only_databases_would_go_is_off() {
+        let rows = every_row(false);
+        let apps = rows.iter().filter(|r| match r {
+            Row::Item { id, .. } => !id.starts_with("mcl/"),
+            Row::Group { .. } => false,
+        });
+        let (on, off): (Vec<&Row>, Vec<&Row>) = apps.partition(|r| r.built());
+        assert!(off.len() > 100, "{}", off.len());
+        assert!(on.len() > off.len(), "{} on, {} off", on.len(), off.len());
+        assert!(off.iter().all(|r| r.reach_said().is_some()));
+        assert!(on.iter().any(|r| r.reach_said().is_some()), "a part stays");
     }
 }
