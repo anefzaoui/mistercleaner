@@ -1,7 +1,7 @@
 //! What can be checked of this without starting anything. The start itself runs in a test machine
 //! only (`vm_...`), on a made-up uninstaller put there for it.
 
-use super::super::tests::scratch;
+use super::super::{in_a_virtual_machine, tests::scratch};
 use super::*;
 
 /// Not opened: only a test build that was asked to, and only in a virtual machine: somebody's work
@@ -177,7 +177,7 @@ fn one_place_starts_and_one_place_says_yes() {
 fn vm_made_up_uninstallers() {
     use crate::tools::uninstall::programs;
     use crate::tools::uninstall::run::Question;
-    assert!(super::super::in_a_virtual_machine(), "only in a test machine");
+    assert!(in_a_virtual_machine(), "only in a test machine");
     assert!(is_open(), "only where the script asked for it");
     let starts = std::env::var("MCL_VM_NAME").expect("what the made-up programs' names start with");
     assert!(
