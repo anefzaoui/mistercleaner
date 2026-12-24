@@ -189,10 +189,12 @@ fn copies_of_a_persons_own_things_stay() {
         "winapp2/Pidgin",
         "winapp2/Scooter Software Beyond Compare",
         "winapp2/Windows Logs",
-        // Skill plans, VPN connections, a list of users.
+        // Skill plans, VPN connections, lists of users and servers, the state of downloads.
         "winapp2/EVE Online",
         "winapp2/SoftEther VPN",
         "winapp2/Nicotine+",
+        "winapp2/eMule",
+        "winapp2/BiglyBT",
     ] {
         let item = defs.get(id).expect(id);
         assert!(!item.rules.is_empty(), "{id}");

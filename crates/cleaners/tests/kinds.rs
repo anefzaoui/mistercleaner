@@ -272,6 +272,8 @@ fn ways_back_are_not_offered() {
         "winapp2/XWidget",
         // Copies of its address book and its mail filters.
         "winapp2/Sylpheed",
+        // Copies of its transfers and settings, and one small log.
+        "winapp2/Tixati",
     ] {
         assert!(defs.get(id).is_none(), "{id} can be asked for by its id");
         assert!(defs.not_offered.iter().any(|i| i.id == id), "{id}");
