@@ -67,3 +67,31 @@ kind = "dword"
 on = 0
 off = "not there"
 policy = true
+
+[[tweak]]
+id = "performance-hibernate-in-power-menu"
+name = "Show Hibernate in the power menu"
+does = "The power menu offers Hibernate, which saves your open programs to disk and uses no power, where the PC can do it."
+loses = "Nothing you would notice."
+page = "performance"
+group = "Power and start-up"
+words = ["shut down", "sleep", "hiberfil"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 9600, to = 19040, proof = "to check: Microsoft's page begins with Windows 10 2004; Windows' policy file says older ones have it" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\Explorer'
+name = "ShowHibernateOption"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
