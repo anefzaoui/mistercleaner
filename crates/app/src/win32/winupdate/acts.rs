@@ -23,7 +23,7 @@ use windows::core::{BSTR, Error, Interface, Result};
 
 use super::super::changes::Win32System;
 use super::super::{OsWin, icon, is_elevated, system_dir, wide};
-use super::{Fail, OsSystem, Waited, on_com, plain, restart_waits, session, text, told, wait, yes};
+use super::{Fail, OsSystem, Waited, on_com, plain, restart_waits, session, told, wait, yes};
 use crate::abilities;
 
 /// Whether the app does `act` for people at all.

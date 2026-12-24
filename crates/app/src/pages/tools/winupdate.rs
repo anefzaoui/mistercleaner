@@ -56,13 +56,16 @@ const _: () = assert!(
 /// Whether to stop.
 type Stop<'a> = &'a (dyn Fn() -> bool + Sync);
 
+/// Does a plan: whether without a restore point, who hears how far it is, whether to stop.
+type Change = fn(&Plan, bool, &dyn Fn(usize, u8), Stop) -> Report;
+
 /// Where the page's facts come from, and what does its acts: this PC, or made-up ones.
 #[derive(Clone, Copy)]
 struct Source {
     standing: fn() -> Standing,
     search: fn(What, Stop) -> Result<Answer, Fail>,
     history: fn(Stop) -> Result<History, Fail>,
-    change: fn(&Plan, bool, &dyn Fn(usize, u8), Stop) -> Report,
+    change: Change,
 }
 
 impl Source {
