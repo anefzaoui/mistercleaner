@@ -502,6 +502,7 @@ impl<W: Way> Mind<W> {
         match why {
             Failure::Refused(Refused::Busy) => Failed::OtherPage,
             Failure::Refused(Refused::Closed(Closed::Raised)) | Failure::Raised => Failed::Raised,
+            Failure::Refused(Refused::Ending) => Failed::Ending,
             Failure::Refused(_) => Failed::Inside,
             Failure::InUse => Failed::Busy,
             Failure::FolderInUse(_) => Failed::InUse,
@@ -523,6 +524,7 @@ fn label(why: &Failure) -> &'static str {
         Failure::Refused(Refused::Closed(_)) => "closed in this Mister Cleaner",
         Failure::Refused(Refused::NotAllowed) => "a change that no clean makes",
         Failure::Refused(Refused::NoThread) => "no thread",
+        Failure::Refused(Refused::Ending) => "Mister Cleaner is closing",
         Failure::InUse => "another Mister Cleaner has the journal",
         Failure::FolderInUse(_) => "another program is in the journal's folder",
         Failure::Insecure(_) => "the journal's folder isn't safe",

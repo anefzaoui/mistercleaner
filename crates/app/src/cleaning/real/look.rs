@@ -1,14 +1,16 @@
 //! What a clean would do: from the ticked items to the engine's preview, and what the page is told of it.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::SystemTime;
 
 use mcl_changes::{Action, BatchKind, Change, Exclusions, Left, Preview, State};
-use mcl_cleaners::{Item, ItemReport, Limits, Options, Target, fold_path, sets};
+use mcl_cleaners::pattern::{Glob, expand};
+use mcl_cleaners::{Item, ItemReport, Limits, Options, Rule, Target, fold_path, sets};
 
-use super::super::clean::{Counts, Failed, Fate, File, Looked, OpenProgram, Planned, Why};
+use super::super::account::Account;
+use super::super::clean::{Counts, Failed, Fate, File, Held, Looked, OpenProgram, Planned, Why};
 use super::super::contents::RealFiles;
-use super::super::plan::{self, CleanPlan, NotPlanned, Stay, Step, Together};
+use super::super::plan::{self, CleanPlan, NotPlanned, Stay, Step, Together, engine_key};
 use super::super::task::{Selected, definitions};
 use super::{Ends, Mind, Places, Way, Work};
 use crate::own_changes::Act;
@@ -17,31 +19,101 @@ use crate::win32::running::Process;
 /// The batch's title in the journal.
 const TITLE: &str = "Custom Clean";
 
+/// Programs whose files have the same name, as Chrome, Chromium and Helium all run as `chrome.exe`: who of
+/// them is on this PC, by that name in small letters.
+#[derive(Default)]
+pub(super) struct SameName(HashMap<String, BTreeSet<String>>);
+
+impl SameName {
+    pub fn on(account: &Account, defs: &[Item]) -> SameName {
+        let mut all: HashMap<String, BTreeMap<&str, Vec<&Item>>> = HashMap::new();
+        for item in defs {
+            for exe in &item.close_first {
+                let of = all.entry(exe.to_lowercase()).or_default();
+                of.entry(item.program_name()).or_default().push(item);
+            }
+        }
+        all.retain(|_, programs| programs.len() > 1);
+        let here = |items: &[&Item]| items.iter().any(|i| there(account, i));
+        let names = all.into_iter().map(|(exe, programs)| {
+            let here = programs.into_iter().filter(|(_, items)| here(items));
+            (exe, here.map(|(name, _)| name.to_owned()).collect())
+        });
+        SameName(names.collect())
+    }
+}
+
+/// Whether the program of `item` is on this PC: as the item itself detects it, else by a folder it names.
+fn there(account: &Account, item: &Item) -> bool {
+    if !item.detect.is_empty() {
+        return mcl_cleaners::detected(item, &account.env, &*account.registry);
+    }
+    item.rules.iter().any(|rule| {
+        let Rule::Files(rule) = rule else {
+            return false;
+        };
+        let folders = expand(&rule.folder, &account.env, rule.dialect).unwrap_or_default();
+        folders.iter().any(|f| {
+            let names = f.names.iter().map_while(Glob::as_literal);
+            let mut folder = std::path::PathBuf::from(format!("{}\\", f.drive));
+            folder.extend(names);
+            folder.is_dir()
+        })
+    })
+}
+
 /// The program an item belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Program {
-    pub name: String,
-    /// Its files' names, in small letters.
-    exes: BTreeSet<String>,
+    name: String,
+    /// Its files' names, in small letters, each with the programs here that share it.
+    exes: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Program {
-    /// The program that these items have to be closed for; none when they have none.
-    pub fn of<'a>(name: &str, items: impl IntoIterator<Item = &'a Item>) -> Option<Program> {
+    /// The program that these items of one row have to be closed for; none when none is known.
+    pub fn of<'a>(
+        items: impl IntoIterator<Item = &'a Item> + Clone,
+        same: &SameName,
+    ) -> Option<Program> {
+        let known = |i: &&Item| !i.close_first.is_empty();
+        let name = items.clone().into_iter().find(known)?.program_name();
         let exes = items.into_iter().flat_map(|i| &i.close_first);
-        let exes: BTreeSet<String> = exes.map(|exe| exe.to_lowercase()).collect();
-        (!exes.is_empty()).then(|| Program {
+        let exes = exes.map(|exe| {
+            let exe = exe.to_lowercase();
+            let shared = same.0.get(&exe).cloned().unwrap_or_default();
+            (exe, shared)
+        });
+        Some(Program {
             name: name.to_owned(),
-            exes,
+            exes: exes.collect(),
         })
     }
 
-    /// Whether it runs, and then whether nothing of it shows a window.
-    pub fn runs(&self, all: &[Process]) -> Option<bool> {
-        let mine = |p: &&Process| self.exes.contains(&p.exe.to_lowercase());
-        let mut windows = all.iter().filter(mine).map(|p| p.window).peekable();
-        windows.peek()?;
-        Some(!windows.any(|w| w))
+    /// The program as it runs, when it does. Of several with the same file name nobody can say which one it
+    /// is: it is called by the names of all that are here.
+    pub fn runs(&self, all: &[Process]) -> Option<OpenProgram> {
+        let mut names: BTreeSet<&str> = BTreeSet::new();
+        let (mut runs, mut window) = (false, false);
+        for p in all {
+            let Some(shared) = self.exes.get(&p.exe.to_lowercase()) else {
+                continue;
+            };
+            (runs, window) = (true, window || p.window);
+            match shared.is_empty() {
+                true => names.insert(&self.name),
+                false => {
+                    names.extend(shared.iter().map(String::as_str));
+                    true
+                }
+            };
+        }
+        let names: Vec<&str> = names.into_iter().collect();
+        let name = match &names[..] {
+            [rest @ .., last] if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+            names => names.concat(),
+        };
+        runs.then(|| OpenProgram::new(&name, !window))
     }
 }
 
@@ -51,13 +123,28 @@ pub(super) struct Row {
     pub label: String,
     loses: Option<String>,
     pub program: Option<Program>,
+    /// Its program's name, when nobody can see whether that one runs.
+    unseen: Option<String>,
     /// It ran at the look: nothing of the row is in the preview.
     pub open: Option<OpenProgram>,
     pub missing: Vec<&'static str>,
-    /// What stays by the plan and the preview.
+    /// What stays by the plan and the preview: files and folders, and registry entries.
     pub left: Vec<(Why, u64)>,
+    pub left_registry: Vec<(Why, u64)>,
     /// The same, file by file.
     pub stay: Vec<File>,
+}
+
+impl Row {
+    /// One more of it that stays.
+    fn stays(&mut self, file: File, why: Why) {
+        let left = match file.registry {
+            true => &mut self.left_registry,
+            false => &mut self.left,
+        };
+        Why::add(left, why, 1);
+        self.stay.push(file);
+    }
 }
 
 /// A look, as the clean that may follow has it.
@@ -83,6 +170,11 @@ pub(super) struct Kept {
 }
 
 impl Kept {
+    /// The rows that name the change at this place: the one it counts for, then the others.
+    pub fn rows_of(&self, n: usize) -> impl Iterator<Item = usize> {
+        rows_of(&self.row_of, &self.also, n)
+    }
+
     /// Everything that goes.
     pub fn files(&self) -> Vec<File> {
         let goes = self.preview.to_apply().filter(|i| !self.stays(i.seq));
@@ -98,6 +190,10 @@ impl Kept {
     pub fn torn(&self, seq: u32) -> bool {
         self.set_of[at(seq)].is_some_and(|set| self.torn[set])
     }
+}
+
+fn rows_of(row_of: &[usize], also: &[Vec<usize>], n: usize) -> impl Iterator<Item = usize> {
+    std::iter::once(row_of[n]).chain(also[n].iter().copied())
 }
 
 /// The place of change `seq` in a list: the first has the number 1.
@@ -138,13 +234,6 @@ pub(super) fn count(counts: &mut Counts, change: &Change, old: &State) {
         }
         Change::RemoveEmptyFolder { .. } => counts.folders += 1,
         _ => counts.registry += 1,
-    }
-}
-
-pub(super) fn add(left: &mut Vec<(Why, u64)>, why: Why, n: u64) {
-    match left.iter_mut().find(|(w, _)| *w == why) {
-        Some((_, all)) => *all += n,
-        None => left.push((why, n)),
     }
 }
 
@@ -273,6 +362,7 @@ impl<W: Way> Mind<W> {
         }
         // Asked once: the plan and the page have the same list.
         let running = self.running()?;
+        let same = SameName::on(&account, defs);
         let mut named = Named {
             rows: Vec::new(),
             of_item: vec![Vec::new(); items.len()],
@@ -284,9 +374,9 @@ impl<W: Way> Mind<W> {
             for i in &mine {
                 named.of_item[*i].push(n);
             }
-            let first = mine.iter().find(|i| !items[**i].close_first.is_empty());
-            let program = first
-                .and_then(|i| Program::of(&items[*i].application, mine.iter().map(|i| items[*i])));
+            let program = Program::of(mine.iter().map(|i| items[*i]), &same);
+            let unknown = mine.iter().find(|i| items[**i].program_unknown());
+            let unseen = unknown.filter(|_| program.is_none());
             let mut lacks = Vec::new();
             for what in mine.iter().flat_map(|i| missing(&analysis.items[*i])) {
                 if !lacks.contains(&what) {
@@ -298,13 +388,12 @@ impl<W: Way> Mind<W> {
                 label: s.label.clone(),
                 loses: (mine.iter().any(|i| items[*i].loses().is_some()))
                     .then(|| loses(&s.label, own_group)),
-                open: program.as_ref().and_then(|p| {
-                    let background = p.runs(&running)?;
-                    Some(OpenProgram::new(&p.name, background))
-                }),
+                open: program.as_ref().and_then(|p| p.runs(&running)),
                 program,
+                unseen: unseen.map(|i| items[*i].program_name().to_owned()),
                 missing: lacks,
                 left: Vec::new(),
+                left_registry: Vec::new(),
                 stay: Vec::new(),
             });
         }
@@ -388,6 +477,7 @@ fn marked(
     made: &CleanPlan,
     rows: &[Row],
     row_of: &[usize],
+    also: &[Vec<usize>],
 ) -> Result<Preview, Failed> {
     if !apart(&made.sets, made.changes.len()) {
         tracing::error!("cleaning: the plan's sets overlap, so nothing goes");
@@ -403,9 +493,10 @@ fn marked(
         in_a_set[at(set.first)..=at(set.last)].fill(true);
     }
     // Each file and entry of a program is a set of one: the program is looked for again right before
-    // each, as it can have been started since.
-    for (n, row) in row_of.iter().enumerate() {
-        if !in_a_set[n] && rows[*row].program.is_some() {
+    // each, as it can have been started since. Of all that name it, whichever it counts for.
+    for (n, in_a_set) in in_a_set.into_iter().enumerate() {
+        let mut named = rows_of(row_of, also, n);
+        if !in_a_set && named.any(|row| rows[row].program.is_some()) {
             preview = preview.together(n as u32 + 1, n as u32 + 1);
         }
     }
@@ -470,7 +561,14 @@ fn told(
     listed: &HashSet<String>,
 ) -> Result<(Kept, Looked), Failed> {
     let row_of: Vec<usize> = made.changes.iter().map(|s| named.first(s.item)).collect();
-    let preview = marked(preview, &made, &named.rows, &row_of)?;
+    let of_item = named.of_item;
+    let also = made.changes.iter().zip(&row_of).map(|(step, row)| {
+        let rows = step.takers.iter().flat_map(|t| &of_item[*t]);
+        let others: BTreeSet<usize> = rows.copied().filter(|r| r != row).collect();
+        others.into_iter().collect()
+    });
+    let also: Vec<Vec<usize>> = also.collect();
+    let preview = marked(preview, &made, &named.rows, &row_of, &also)?;
     let mut set_of = vec![None; made.changes.len()];
     for (n, set) in made.sets.iter().enumerate() {
         set_of[at(set.first)..=at(set.last)].fill(Some(n));
@@ -485,13 +583,6 @@ fn told(
             whole[set] -= 1;
         }
     }
-    let of_item = named.of_item;
-    let also = made.changes.iter().zip(&row_of).map(|(step, row)| {
-        let rows = step.takers.iter().flat_map(|t| &of_item[*t]);
-        let others: BTreeSet<usize> = rows.copied().filter(|r| r != row).collect();
-        others.into_iter().collect()
-    });
-    let also = also.collect();
     let mut kept = Kept {
         number,
         rows: named.rows,
@@ -510,12 +601,21 @@ fn told(
     let mut goes = vec![Counts::default(); kept.rows.len()];
     let (mut added, mut shared) = (vec![0; goes.len()], vec![0; goes.len()]);
     // What an open program keeps, by its row.
-    let mut open: HashMap<usize, (u64, u64)> = HashMap::new();
+    let mut open: HashMap<usize, Held> = HashMap::new();
     for Stay { item, target, why } in &made.stays {
-        let (path, size, folder) = match target {
-            Target::File { path, size, .. } => (path, *size, false),
-            Target::Folder { path } => (path, 0, true),
-            Target::RegistryValue { .. } | Target::RegistryKey { .. } => continue,
+        let (path, size) = match target {
+            Target::File { path, size, .. } => (path.display().to_string(), *size),
+            Target::Folder { path } => (path.display().to_string(), 0),
+            Target::RegistryValue { key, name } => (format!("{}: {name}", engine_key(key)), 0),
+            Target::RegistryKey { key } => (engine_key(key).to_string(), 0),
+        };
+        let folder = matches!(target, Target::Folder { .. });
+        let file = matches!(target, Target::File { .. });
+        let stays = |why| File {
+            path,
+            registry: !file && !folder,
+            bytes: size,
+            fate: Fate::Stayed(why),
         };
         if *why == plan::Why::Open {
             let opened = of_item[*item]
@@ -523,11 +623,12 @@ fn told(
                 .find(|r| kept.rows[**r].open.is_some());
             let row = *opened.unwrap_or(&of_item[*item][0]);
             let of = open.entry(row).or_default();
-            if !folder {
-                *of = (of.0 + 1, of.1 + size);
+            match (file, folder) {
+                (true, _) => (of.files, of.bytes) = (of.files + 1, of.bytes + size),
+                (_, true) => {}
+                _ => of.registry += 1,
             }
-            let stays = shown(path, size, Why::InUse);
-            kept.rows[row].stay.push(stays);
+            kept.rows[row].stay.push(stays(Why::InUse));
             continue;
         }
         let Some(why) = plan_why(*why) else {
@@ -537,9 +638,7 @@ fn told(
         if folder && why != Why::NotEmpty {
             continue;
         }
-        let row = &mut kept.rows[of_item[*item][0]];
-        add(&mut row.left, why, 1);
-        row.stay.push(shown(path, size, why));
+        kept.rows[of_item[*item][0]].stays(stays(why), why);
     }
     for item in kept.preview.items() {
         // One that didn't fit isn't in there.
@@ -561,35 +660,37 @@ fn told(
             (Action::Apply, _) => Why::Set,
             (Action::Missing | Action::AlreadyDone, _) => Why::Gone,
             (_, Some(left)) => why(left),
-            // Registry entries have no word of their own; the page counts files here.
-            (_, None) => continue,
+            // A registry entry's, of which the engine says no more.
+            (Action::Refused(refusal), None) => why(refusal.into()),
+            (Action::Unreadable(_), None) => Why::Denied,
         };
         let folder = matches!(item.change, Change::RemoveEmptyFolder { .. });
         if folder && why != Why::NotEmpty {
             continue;
         }
-        add(&mut kept.rows[row].left, why, 1);
         let stays = file(&item.change, &item.old, Fate::Stayed(why));
-        kept.rows[row].stay.push(stays);
+        kept.rows[row].stays(stays, why);
     }
     let mut planned = Vec::new();
     let mut programs: Vec<OpenProgram> = Vec::new();
     for (n, row) in kept.rows.iter_mut().enumerate() {
         let mut counts = std::mem::take(&mut goes[n]);
         counts.left = row.left.clone();
+        counts.left_registry = row.left_registry.clone();
         if let Some(program) = &mut row.open {
             if !programs.iter().any(|p| p.name == program.name) {
                 programs.push(program.clone());
             }
             // Its files are told with it, not as going.
-            let (files, bytes) = open.get(&n).copied().unwrap_or_default();
-            (program.files, program.bytes) = (files, bytes);
-            (counts.files, counts.bytes) = (files, bytes);
+            let of = open.get(&n).copied().unwrap_or_default();
+            (program.files, program.bytes, program.registry) = (of.files, of.bytes, of.registry);
+            (counts.files, counts.bytes, counts.registry) = (of.files, of.bytes, of.registry);
         }
         planned.push(Planned {
             label: row.label.clone(),
             loses: row.loses.clone(),
-            program: row.program.as_ref().map(|p| p.name.clone()),
+            program: row.open.as_ref().map(|p| p.name.clone()),
+            unseen: row.unseen.clone(),
             counts,
             missing: row.missing.clone(),
             added: added[n],
@@ -604,13 +705,4 @@ fn told(
         ..Looked::of(planned, programs)
     };
     Ok((kept, looked))
-}
-
-fn shown(path: &std::path::Path, bytes: u64, why: Why) -> File {
-    File {
-        path: path.display().to_string(),
-        registry: false,
-        bytes,
-        fate: Fate::Stayed(why),
-    }
 }
