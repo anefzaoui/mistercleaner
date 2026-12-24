@@ -10,7 +10,8 @@
 /.github/ @anefzaoui
 /REVIEW.md @anefzaoui
 /AGENTS.md @anefzaoui
-/.claude/skills/verify/ @anefzaoui
+/.claude/ @anefzaoui
+/tools/ci/ @anefzaoui
 
 # Examples for a monorepo (uncomment and adapt):
 # /services/api/      @your-org/api-team

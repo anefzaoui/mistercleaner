@@ -31,6 +31,8 @@ mcl-crash.workspace = true
 mcl-cleaners.workspace = true
 # The change engine's System, implemented for Windows in win32/changes.rs (#18).
 mcl-changes.workspace = true
+# The Debloat section's Store apps and their groups (#30).
+mcl-debloat.workspace = true
 mcl-ipc.workspace = true
 # The settings, kept between runs (prefs.rs, #16).
 mcl-settings.workspace = true

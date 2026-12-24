@@ -57,6 +57,8 @@ extend-ignore-re = [
 [default.extend-identifiers]
 # Windows' own name for this error code, misspelt there (winerror.h).
 ERROR_FILENAME_EXCED_RANGE = "ERROR_FILENAME_EXCED_RANGE"
+# The LinkedIn app's package name, as Microsoft wrote it (crates/debloat/data/store-apps.tsv).
+LinkedInforWindows = "LinkedInforWindows"
 
 [default.extend-words]
 # A product name or term spelled on purpose (example):

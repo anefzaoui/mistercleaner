@@ -356,7 +356,7 @@ const WMI_LIMIT: Duration = Duration::from_secs(60);
 const UPDATES_LIMIT: Duration = Duration::from_secs(30);
 
 /// A one-time read as its thread has it.
-enum Slot<T> {
+pub(super) enum Slot<T> {
     /// Not asked for on this visit.
     Idle,
     /// Being read since then.
@@ -379,7 +379,7 @@ impl<T> Clone for Slot<T> {
 
 impl<T> Slot<T> {
     /// The facts as a page takes them: a read still going after `limit` took too long.
-    fn got(&self, limit: Duration) -> Got<'_, T> {
+    pub(super) fn got(&self, limit: Duration) -> Got<'_, T> {
         match self {
             Slot::Idle => Got::Reading,
             Slot::Reading(since) if since.elapsed() > limit => Got::TimedOut,
@@ -431,7 +431,7 @@ impl PartialEq for Mark {
 /// At most `MOST` threads read at a time: one stuck in Windows for good stays, and without a
 /// limit each visit would leave another one behind. One, for a call with no time limit of its
 /// own; two elsewhere, so a read that hung is read anew.
-struct Once<T, const MOST: u32 = 2> {
+pub(super) struct Once<T, const MOST: u32 = 2> {
     slot: Arc<Mutex<Slot<T>>>,
     /// Its threads. Locked after `slot`, never before it.
     reads: Arc<Mutex<Reads>>,
@@ -462,14 +462,14 @@ impl<T: Send + Sync + 'static, const MOST: u32> Once<T, MOST> {
     }
 
     /// What has been read so far.
-    fn now(&self) -> Slot<T> {
+    pub(super) fn now(&self) -> Slot<T> {
         self.slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Starts reading `name` (for the log and the thread's name) with `read`, unless this visit
     /// already did, or `MOST` threads still read. A panic is caught as the crash reports know (caught.rs): logged, no report,
     /// and the page says the facts couldn't be read.
-    fn start(
+    pub(super) fn start(
         &self,
         ctx: &egui::Context,
         name: &'static str,
@@ -535,7 +535,7 @@ impl<T: Send + Sync + 'static, const MOST: u32> Once<T, MOST> {
     /// one call that hangs can't keep the page saying "didn't answer in time" until restart.
     /// With `MOST` threads reading already, no other is started before one of them ends, and
     /// the page goes on saying so until an answer comes.
-    fn forget(&self, limit: Duration) {
+    pub(super) fn forget(&self, limit: Duration) {
         let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         let done = match *s {
             Slot::Read(_) | Slot::Failed => true,

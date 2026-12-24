@@ -16,6 +16,8 @@ node_modules/
 
 # Personal Claude Code settings and agents' worktrees
 /.claude/settings.local.json
+# The guard's grant for one checkout (.claude/hooks/README.md)
+/.claude/guard.local.json
 /.claude/worktrees/
 
 # Keys (API keys, signing keys): never committed.

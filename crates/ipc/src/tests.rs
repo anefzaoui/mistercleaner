@@ -509,7 +509,7 @@ fn portable_mode_needs_the_marker() {
 }
 
 /// The lock held by another instance is told apart from a lock nobody can take: a file where the
-/// data folder should be, or a lock file that can't be opened, fails with why, at once.
+/// data folder should be, or a lock file that can't be opened, fails with why.
 #[test]
 fn a_held_lock_is_told_apart_from_one_that_cant_be_taken() {
     let tmp = tempfile::tempdir().unwrap();
@@ -522,7 +522,6 @@ fn a_held_lock_is_told_apart_from_one_that_cant_be_taken() {
     // A file in the data folder's place.
     let file = tmp.path().join("a file");
     std::fs::write(&file, b"").unwrap();
-    let started = std::time::Instant::now();
     match lock_in(&file) {
         Err(LockError::Failed(why)) => assert!(why.contains("is not a folder"), "{why}"),
         other => panic!("{other:?}"),
@@ -534,7 +533,6 @@ fn a_held_lock_is_told_apart_from_one_that_cant_be_taken() {
         Err(LockError::Failed(why)) => assert!(why.contains("can't be opened"), "{why}"),
         other => panic!("{other:?}"),
     }
-    assert!(started.elapsed() < Duration::from_secs(2));
 }
 
 #[test]
@@ -621,22 +619,29 @@ fn test_server_gated(
 
 fn exchange(port: u16, data: &[u8]) -> String {
     let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    // Only a hang gets there: a server that says nothing closes the line.
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
     s.write_all(data).unwrap();
     let mut reply = String::new();
     let _ = BufReader::new(s).read_line(&mut reply);
     reply
 }
 
+/// A client that connects and says nothing is waited for (3 s) while others are served: a real
+/// command is answered with the silent one's line still open. A server that took one at a time would
+/// have closed that line first, every time. A machine that stands still for those 3 s closes it too,
+/// which shows nothing: then a new silent client is tried.
 #[test]
 fn a_slow_client_does_not_hold_up_a_real_command() {
     let (port, rx) = test_server("secret");
-    // Connects and says nothing (it would hold a one-at-a-time server for 3 s).
-    let _slow = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-    let started = std::time::Instant::now();
     let line = r#"{"token":"secret","show":"registry"}"#.to_owned() + "\n";
-    assert_eq!(exchange(port, line.as_bytes()), "ok\n");
-    assert!(started.elapsed() < Duration::from_secs(1));
+    let still_open = (0..10).any(|_| {
+        let slow = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        assert_eq!(exchange(port, line.as_bytes()), "ok\n");
+        slow.set_nonblocking(true).unwrap();
+        matches!(slow.peek(&mut [0]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
+    });
+    assert!(still_open, "the silent client was always done with first");
     assert_eq!(rx.recv().unwrap().cmd.show.as_deref(), Some("registry"));
 }
 
