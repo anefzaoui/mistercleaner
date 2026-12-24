@@ -253,6 +253,7 @@ impl Clean {
             | S::UndoFailed
             | S::Unfinished
             | S::UndoRefused
+            | S::UndoUnseen
             | S::Unread => {
                 self.act(Act::Past);
                 let Some(newest) = self.past.first().map(|p| p.clean) else {
@@ -621,9 +622,10 @@ impl Clean {
             Act::Undo(mut cleans) if free => {
                 // The newest first, however the list is sorted ([`Cleaner::undo`]).
                 cleans.sort_unstable_by(|a, b| b.cmp(a));
-                self.files = None;
-                self.view = View::PuttingBack { stopping: false };
-                self.work = self.order(|c, n| c.undo(n, cleans));
+                match Confirm::undo(&self.past, &cleans) {
+                    Some(asked) => self.confirm = Some(asked),
+                    None => self.undo(cleans),
+                }
             }
             Act::AskAnyway(files) if free && self.over => {
                 self.confirm = Some(Confirm::anyway(files))
@@ -647,6 +649,13 @@ impl Clean {
         }
     }
 
+    /// Puts these back, the newest first: nothing had to be asked, or the person said yes.
+    fn undo(&mut self, cleans: Vec<u64>) {
+        self.files = None;
+        self.view = View::PuttingBack { stopping: false };
+        self.work = self.order(|c, n| c.undo(n, cleans));
+    }
+
     /// The person said yes to it.
     fn delete(&mut self, cleans: Vec<u64>) {
         if !self.deletes {
@@ -668,6 +677,7 @@ impl Clean {
                 self.files = None;
                 match c.doing {
                     Doing::DeleteForGood(cleans) => self.delete(cleans),
+                    Doing::Undo(cleans) => self.undo(cleans),
                     Doing::PutBackAnyway(files) => {
                         self.view = View::PuttingBack { stopping: false };
                         self.work = self.order(|c, n| c.put_back_anyway(n, files));

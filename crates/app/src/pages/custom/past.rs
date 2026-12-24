@@ -21,12 +21,16 @@ pub(super) enum Doing {
     DeleteForGood(Vec<u64>),
     /// These files, over what is in their place.
     PutBackAnyway(Vec<CutFile>),
+    /// These cleans, the newest first, with programs that have to be closed for it and that nobody can
+    /// see.
+    Undo(Vec<u64>),
 }
 
 /// Each paragraph in lines, and what they were broken for: the width and the scale.
 type Broken = ((f32, f32), Vec<Vec<String>>);
 
-/// The question before kept files are deleted for good, or put back over something.
+/// The question before kept files are deleted for good, or put back over something, or under a program
+/// that nobody can see running.
 pub(super) struct Confirm {
     pub doing: Doing,
     title: String,
@@ -72,6 +76,27 @@ impl Confirm {
         })
     }
 
+    /// Before an undo of these; none when every program of theirs can be seen, as then nothing has to be
+    /// asked.
+    pub fn undo(past: &[Past], cleans: &[u64]) -> Option<Confirm> {
+        let of = |clean: &u64| past.iter().find(|p| p.clean == *clean);
+        let held: Vec<&Past> = cleans.iter().filter_map(of).collect();
+        let held: Vec<&Past> = held.into_iter().filter(|p| p.state.held()).collect();
+        let mut unseen: Vec<String> = Vec::new();
+        for name in held.iter().flat_map(|p| &p.unseen) {
+            if !unseen.contains(name) {
+                unseen.push(name.clone());
+            }
+        }
+        let close = words::close_first(&unseen)?;
+        let which = held.iter().map(|p| words::which(p));
+        Some(Confirm::new(
+            Doing::Undo(held.iter().map(|p| p.clean).collect()),
+            words::undo_question(held.len()),
+            which.chain([close]).collect(),
+        ))
+    }
+
     /// For the files that an earlier undo was cut off in.
     pub fn anyway(files: Vec<CutFile>) -> Confirm {
         let names = files.iter().map(|f| f.path.clone()).collect();
@@ -84,23 +109,22 @@ impl Confirm {
 
     /// The same question of the list as it is now; none if there is nothing left to ask.
     pub fn renewed(self, past: &[Past]) -> Option<Confirm> {
-        match &self.doing {
-            Doing::DeleteForGood(cleans) => {
-                let new = Confirm::delete(past, cleans)?;
-                Some(if new.title == self.title && new.says == self.says {
-                    self
-                } else {
-                    new
-                })
-            }
+        let new = match &self.doing {
+            Doing::DeleteForGood(cleans) => Confirm::delete(past, cleans)?,
+            Doing::Undo(cleans) => Confirm::undo(past, cleans)?,
             Doing::PutBackAnyway(files) => {
                 let held = |f: &CutFile| {
                     past.iter()
                         .any(|p| p.clean == f.clean && words::held(p).any())
                 };
-                files.iter().all(held).then_some(self)
+                return files.iter().all(held).then_some(self);
             }
-        }
+        };
+        Some(if new.title == self.title && new.says == self.says {
+            self
+        } else {
+            new
+        })
     }
 
     fn paragraphs(&self) -> impl Iterator<Item = &String> {

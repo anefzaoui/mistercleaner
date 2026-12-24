@@ -423,6 +423,41 @@ fn what_stayed_adds_up() {
     }
 }
 
+/// Before an undo of files whose program nobody can see, the person is asked to close it; nothing is put
+/// back before the yes, and without such programs nothing is asked.
+#[test]
+fn an_undo_asks_to_close_what_nobody_can_see() {
+    let mut h = Harness::at(State::UndoUnseen);
+    h.says("Undo this clean?");
+    h.says("Mister Cleaner can't see whether these are running, so please close them first");
+    h.says("Sample Notes");
+    let undone = |h: &Harness| h.orders().iter().any(|o| matches!(o, Order::Undo(_)));
+    assert!(!undone(&h), "asked before anything is put back");
+    let asked = h.st.clean.confirm.take().expect("a question");
+    let renewed = asked
+        .renewed(&h.st.clean.past)
+        .expect("the list is the same");
+    assert_eq!(renewed.doing, Doing::Undo(vec![5]));
+    h.st.clean.past[0].unseen.clear();
+    assert!(
+        renewed.renewed(&h.st.clean.past).is_none(),
+        "nothing to ask"
+    );
+    h.st.clean.act(Act::Undo(vec![5]));
+    assert!(undone(&h) && h.st.clean.confirm.is_none());
+}
+
+/// The question before a clean names them too, and keeps "Keep" chosen.
+#[test]
+fn the_question_names_the_programs_nobody_can_see() {
+    let h = Harness::at(State::Unseen);
+    // As it is broken into lines.
+    h.says("Mister Cleaner can't see whether these are running, so please close");
+    h.says("them first: Sample Notes, Sample Player and Sample Browser.");
+    let h = Harness::at(State::Question);
+    assert!(!h.said().contains("can't see whether"));
+}
+
 /// What was deleted at once offers neither.
 #[test]
 fn what_was_deleted_offers_no_undo() {

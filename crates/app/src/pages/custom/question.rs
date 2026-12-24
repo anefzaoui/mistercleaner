@@ -156,6 +156,13 @@ impl Question {
                 ..Part::default()
             });
         }
+        if let Some(text) = words::close_first(&l.unseen) {
+            out.push(Part {
+                label: "Close",
+                text,
+                ..Part::default()
+            });
+        }
         if l.added > 0 {
             out.push(Part {
                 label: "Also",
@@ -207,7 +214,7 @@ impl Question {
                 ..Part::default()
             });
         }
-        let (stays, more) = words::stays(&l.all.left, self.all_reasons);
+        let (stays, more) = words::stays(&l.all, self.all_reasons);
         let last = stays.len().saturating_sub(1);
         for (n, text) in stays.into_iter().enumerate() {
             let what = if more == 1 { "reason" } else { "reasons" };
