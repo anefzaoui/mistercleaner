@@ -108,7 +108,8 @@ fn in_windows(file: &str, windows: &str) -> bool {
 
 /// Whether `text` (arguments, data) names a file that isn't surely in Windows' folder: a whole
 /// path, one from a drive's or a share's root, one that goes up, one with a variable that has no
-/// value, an address. A bare name or a path below an unknown folder isn't recognised as one.
+/// value, an address. Not recognised, since the text doesn't say where they are: a bare name
+/// (`a.dll`) and a path that starts with a folder's name (`App\a.dll`).
 fn names_outside(text: &str, windows: Option<&str>) -> bool {
     let low = text.to_lowercase();
     if ["://", r"..\", "../"].iter().any(|s| low.contains(s)) || has_variable(&low) {
@@ -139,7 +140,7 @@ fn names_outside(text: &str, windows: Option<&str>) -> bool {
             }
         } else {
             let starts = before.is_none_or(|b| b.is_whitespace() || "\"'=,;:(<>|&".contains(b));
-            if starts && (c == '\\' || rest.starts_with("//")) {
+            if starts && (c == '\\' || (c == '/' && is_rooted(&rest[1..], before))) {
                 return true;
             }
         }
@@ -147,6 +148,19 @@ fn names_outside(text: &str, windows: Option<&str>) -> bool {
         at += step;
     }
     false
+}
+
+/// Whether what follows a `/` is the rest of a path (`/App/a.dll`, `//server`) and not a switch
+/// (`/quiet`, `/file:C:\a`). `before` is what stands before the `/`: within quotes a blank is part
+/// of the path. Two switches in one (`/a/b`) count as a path, which only shows the entry.
+fn is_rooted(rest: &str, before: Option<char>) -> bool {
+    let quote = before.filter(|b| matches!(b, '"' | '\''));
+    let ends = |c: char| match quote {
+        Some(q) => c == q || matches!(c, ':' | '='),
+        None => c.is_whitespace() || "\"':=,;".contains(c),
+    };
+    let word = rest.split(ends).next().unwrap_or_default();
+    word.contains(['/', '\\'])
 }
 
 /// Whether the path at the start of `rest` is Windows' folder or in it, but not in its folder for
@@ -157,7 +171,16 @@ fn is_below(rest: &str, windows: &str) -> bool {
         return false;
     };
     match after.strip_prefix('\\') {
-        Some(more) => !more.starts_with('\\') && !more.starts_with(r"temp\"),
+        Some(more) => {
+            let ends = |c: char| c.is_whitespace() || "\\\"',;".contains(c);
+            let first = more.split(ends).next().unwrap_or_default();
+            // Windows drops the dots at a name's end; `.` and nothing are the same folder again.
+            match first.trim_end_matches('.') {
+                "temp" => false,
+                "" => first.is_empty() && !more.starts_with('\\'),
+                _ => true,
+            }
+        }
         None => after.is_empty() || after.starts_with(['"', '\'', ',', ';']),
     }
 }
@@ -271,6 +294,13 @@ mod tests {
             r"..\..\App\a.dll",
             r"C:\Windows\..\App\a.dll",
             r"C:\Windows\Temp\a.dll",
+            r"C:\Windows\.\Temp\a.dll",
+            r"C:\Windows\\Temp\a.dll",
+            r"C:\Windows\Temp.\a.dll",
+            r"C:\Windows\Temp",
+            "/App/a.dll",
+            r"/x /App\a.dll",
+            r#"/x "/My App/a.dll""#,
             r"C:\Windows2\a.dll",
             r"C:\Windows\a.dll;C:\App\b.dll",
             r"%SOMEWHERE%\a.dll",
@@ -287,6 +317,12 @@ mod tests {
             r"C:\Windows\System32\b.dll,Entry",
             r#""c:/windows/system32/b.dll" "%1" %*"#,
             r"C:\WINDOWS",
+            r"C:\Windows\",
+            r#"/file:"C:\Windows\System32\b.dll" /q"#,
+            "/out=C:/Windows/b.txt",
+            // Not recognised: where they are isn't known.
+            "a.dll",
+            r"App\a.dll",
         ] {
             assert!(own(text), "{text}");
         }
