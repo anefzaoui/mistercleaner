@@ -12,6 +12,7 @@
 //! - `analyze`: a dump made readable (stacks with function, file and line).
 //! - `dumpfile`: a dump's file, never under its `.dmp` name before it is whole.
 //! - `report`: the report's text, the problem's signature and a freeze's verdict.
+//! - `tidy`: the reports kept, and which of them go.
 //! - `symbols`: where a release's symbols are kept, and its symbols zip unpacked there.
 //! - `logs`: the log Mister Cleaner keeps in release builds too, and its last lines.
 //!
@@ -36,6 +37,8 @@ mod place;
 pub mod protocol;
 pub mod report;
 pub mod symbols;
+#[cfg(windows)]
+pub mod tidy;
 
 pub use crash_handler;
 
