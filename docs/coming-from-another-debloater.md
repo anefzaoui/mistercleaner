@@ -23,6 +23,8 @@ isn't affiliated with any of them.
 - **It installs no new programs.** Tools > Software Updater updates the ones you have.
 - **Only what fits your Windows.** An item says which versions it works on, and why it isn't for
   your PC when it isn't.
+- **No tweak that only sounds good.** What does nothing or harms, such as memory cleaners and TCP
+  tables, is left out: [Tweaks that do nothing, or do harm](tweaks-that-do-nothing.md) says why.
 
 ## WinUtil
 

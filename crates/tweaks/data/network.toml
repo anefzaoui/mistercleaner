@@ -1,2 +1,268 @@
-# The tweaks of the area "network". How an entry is written: README.md beside this file.
+# The tweaks of the area "network". How an entry is written: README.md beside this file. What was left
+# out because it does nothing or harms: docs/tweaks-that-do-nothing.md.
+# It also holds two of other pages: sharing updates (updates) and SMB 1 (security).
 area = "network"
+
+# Windows without the policy decides by edition and kind of network, so its 1 to 3 aren't an "off".
+# 99 shares with no other PC either.
+[[tweak]]
+id = "network-update-sharing-off"
+name = "Don't share updates with other PCs"
+does = "Windows downloads updates and Store apps from Microsoft's servers, not from other PCs, and sends them none."
+loses = "Each PC at home downloads everything itself. Updates still arrive as before."
+page = "updates"
+group = "Sharing downloads"
+words = ["Delivery Optimization", "peer", "upload", "bandwidth"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:delivery-optimization"
+windows = [
+    { from = 10240, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-deliveryoptimization" },
+    { from = 10240, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-deliveryoptimization", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\DeliveryOptimization'
+name = "DODownloadMode"
+kind = "dword"
+on = 0
+off = "not there"
+also-on = [99]
+policy = true
+
+# Offered elsewhere as a cure for DNS leaks. By Microsoft's text DNS still asks every network, so
+# it isn't called that here.
+[[tweak]]
+id = "network-dns-first"
+name = "Ask DNS before the local network for a name"
+does = "Windows asks DNS first, LLMNR only when DNS has no answer, and NetBIOS last, instead of all at once."
+loses = "Names of devices on your own network can take longer to find."
+page = "network"
+group = "DNS"
+words = ["VPN", "smart multi-homed name resolution"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 9600, to = 19040, proof = "to check: Microsoft's page begins with Windows 10 2004; Windows' policy file says older ones have it" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dnsclient" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dnsclient", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows NT\DNSClient'
+name = "DisableSmartNameResolution"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "network-projection-to-pc-off"
+name = "Turn off projecting to this PC"
+does = "Other phones and PCs can't find this PC to show their screen on it."
+loses = "You can't use this PC as a wireless screen."
+page = "network"
+group = "Sharing and discovery"
+words = ["Miracast", "Wireless Display", "Connect"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:project"
+windows = [
+    { from = 14393, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-wirelessdisplay" },
+    { from = 14393, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-wirelessdisplay", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\Connect'
+name = "AllowProjectionToPC"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+# Without the policy it depends on the edition, so its 1 isn't an "off".
+[[tweak]]
+id = "network-cross-device-off"
+name = "Turn off sharing across devices"
+does = "Your other devices can't find this PC, and it takes no part in continuing work from one device on another."
+loses = "Nearby sharing, Phone Link and continuing on another device can stop working."
+page = "network"
+group = "Sharing and discovery"
+words = ["Connected Devices Platform", "EnableCdp", "nearby sharing"]
+level = "careful"
+after = "restart"
+admin = true
+settings = "ms-settings:crossdevice"
+windows = [
+    { from = 15063, to = 19040, proof = "to check: Microsoft's page begins with Windows 10 2004; Windows' policy file says older ones have it" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-grouppolicy" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-grouppolicy", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\System'
+name = "EnableCdp"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+# Setting EnableLLTDIO and EnableRspndr to 0, as other tools do, only brings back Windows' default,
+# by Microsoft's own text. The policy has to be on, with every kind of network forbidden.
+[[tweak]]
+id = "network-mapping-off"
+name = "Turn off network mapping"
+does = "This PC doesn't draw a map of the network and doesn't answer PCs that do."
+loses = "The network map of older Windows versions can leave this PC out."
+page = "network"
+group = "Sharing and discovery"
+words = ["LLTD", "Link-Layer Topology Discovery", "responder"]
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Microsoft's page begins with Windows 10 2004; Windows' policy file says older ones have it" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-linklayertopologydiscovery" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-linklayertopologydiscovery", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\LLTD'
+name = "EnableLLTDIO"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\LLTD'
+name = "AllowLLTDIOOnDomain"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\LLTD'
+name = "AllowLLTDIOOnPublicNet"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\LLTD'
+name = "ProhibitLLTDIOOnPrivateNet"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\LLTD'
+name = "EnableRspndr"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\LLTD'
+name = "AllowRspndrOnDomain"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\LLTD'
+name = "AllowRspndrOnPublicNet"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\LLTD'
+name = "ProhibitRspndrOnPrivateNet"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+# Only this value is offered: Microsoft advises against turning IPv6 off.
+[[tweak]]
+id = "network-prefer-ipv4"
+name = "Prefer IPv4 over IPv6"
+does = "Windows tries a site's IPv4 address first. IPv6 stays on."
+loses = "On a network with good IPv6, connections no longer use it first."
+warning = "This helps only when your network's IPv6 is broken or slow. Windows is made to use IPv6 first."
+page = "network"
+group = "IP settings"
+words = ["DisabledComponents", "slow websites"]
+kind = "confirm"
+level = "expert"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, proof = "https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/configure-ipv6-in-windows" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/configure-ipv6-in-windows", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters'
+name = "DisabledComponents"
+kind = "dword"
+on = 32
+off = "not there"
+also-off = [0]
+
+# Windows 7 only: later ones have SMB 1 as an optional feature, which isn't a registry value.
+# The client's half needs another service's dependencies changed in one step with its own start.
+[[tweak]]
+id = "network-smb1-server-off"
+name = "Stop sharing files over SMB 1"
+does = "Other devices can no longer reach this PC's shared files over SMB 1, an old and unsafe protocol."
+loses = "Very old devices, such as Windows XP, some scanners and network drives, can't open this PC's shares."
+page = "security"
+group = "Network"
+words = ["SMBv1", "WannaCry", "EternalBlue"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, to = 7601, proof = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/troubleshoot/detect-enable-and-disable-smbv1-v2-v3" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/troubleshoot/detect-enable-and-disable-smbv1-v2-v3", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters'
+name = "SMB1"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]

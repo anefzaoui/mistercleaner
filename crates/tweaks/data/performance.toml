@@ -1,2 +1,423 @@
-# The tweaks of the area "performance". How an entry is written: README.md beside this file.
+# The tweaks of the area "performance". How an entry is written: README.md beside this file. What was left
+# out because it does nothing or harms: docs/tweaks-that-do-nothing.md.
 area = "performance"
+
+[[tweak]]
+id = "performance-fast-startup-off"
+name = "Turn off fast startup"
+does = "Shutting down closes Windows completely, so the next start is a full one, as after a restart."
+loses = "Starting after a shutdown takes longer."
+page = "performance"
+group = "Power and start-up"
+words = ["hiberboot", "hybrid shutdown", "dual boot"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 9600, to = 10239, proof = "to check: Microsoft's pages say 8.1 has fast startup, not that this value sets it there" },
+    { from = 10240, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/configuration/unified-write-filter/hibernate-once-resume-many-horm" },
+    { from = 10240, editions = ["home", "pro"], proof = "to check: the page names Enterprise and Education only; try it on Home and Pro" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/configuration/unified-write-filter/hibernate-once-resume-many-horm", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/troubleshoot/windows-client/setup-upgrade-and-drivers/fast-startup-causes-system-hibernation-shutdown-fail", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power'
+name = "HiberbootEnabled"
+kind = "dword"
+on = 0
+off = 1
+
+# The policy's 1 (always connected) isn't what Windows does without it, so it isn't an "off".
+[[tweak]]
+id = "performance-standby-network-off"
+name = "Let Wi-Fi go off in modern standby"
+does = "On a PC with modern standby, Windows no longer keeps Wi-Fi connected while it sleeps, on battery and plugged in."
+loses = "Mail, messages and calls arrive only after you wake the PC. Settings shows this choice as managed."
+page = "performance"
+group = "Power and start-up"
+words = ["battery", "sleep", "S0", "connected standby"]
+level = "careful"
+after = "restart"
+admin = true
+settings = "ms-settings:powersleep"
+windows = [
+    { from = 10240, to = 19040, proof = "to check: Microsoft's page begins with Windows 10 2004; Windows' policy file says older ones have it" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-power" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-power", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9'
+name = "ACSettingIndex"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9'
+name = "DCSettingIndex"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+[[tweak]]
+id = "performance-hibernate-in-power-menu"
+name = "Show Hibernate in the power menu"
+does = "The power menu offers Hibernate, which saves your open programs to disk and uses no power, where the PC can do it."
+loses = "Nothing you would notice."
+page = "performance"
+group = "Power and start-up"
+words = ["shut down", "sleep", "hiberfil"]
+level = "safe"
+after = "sign-out"
+admin = true
+windows = [
+    { from = 9600, to = 19040, proof = "to check: Microsoft's page begins with Windows 10 2004; Windows' policy file says older ones have it" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\Explorer'
+name = "ShowHibernateOption"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+# Microsoft documents the delay, not the two values. The second address holds the published
+# measurement: a trace with 2 min 30 s before and 30 s after, and people who gained 3 to 6 s.
+[[tweak]]
+id = "performance-startup-delay-off"
+name = "Start startup programs without a delay"
+does = "Programs that start with Windows start at once, not after Windows has settled down."
+loses = "The desktop can feel slower in its first moments, as everything starts together."
+page = "performance"
+group = "Power and start-up"
+words = ["StartupDelayInMSec", "boot", "autostart"]
+level = "careful"
+after = "sign-out"
+admin = false
+settings = "ms-settings:startupapps"
+windows = [
+    { from = 9600, proof = "to check: Microsoft documents the delay but neither value; measure a start with and without" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys", licence = "facts" },
+    { url = "https://www.windowslatest.com/2026/11/13/your-pc-isnt-slow-to-start-windows-11-is-quietly-holding-your-apps-back-on-purpose-and-one-tweak-cut-a-users-wait-from-2-5-minutes-to-30-seconds/", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize'
+name = "StartupDelayInMSec"
+kind = "dword"
+on = 0
+off = "not there"
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize'
+name = "WaitForIdleState"
+kind = "dword"
+on = 0
+off = "not there"
+
+[[tweak]]
+id = "performance-transparency-off"
+name = "Turn off transparency effects"
+does = "The taskbar, Start and windows get plain backgrounds instead of see-through ones."
+loses = "Windows looks flatter."
+page = "performance"
+group = "Visual effects"
+words = ["acrylic", "mica", "blur"]
+level = "safe"
+after = "nothing"
+admin = false
+settings = "ms-settings:personalization-colors"
+windows = [
+    { from = 10240, to = 19044, proof = "to check: Microsoft's page says Windows 10 without a version" },
+    { from = 19045, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+name = "EnableTransparency"
+kind = "dword"
+on = 0
+off = 1
+
+[[tweak]]
+id = "performance-window-animations-off"
+name = "Turn off window animations"
+does = "Windows open, close, shrink and grow at once, without moving there."
+loses = "You no longer see where a window goes when you minimize it."
+page = "performance"
+group = "Visual effects"
+words = ["dwm", "minimize", "maximize"]
+level = "safe"
+after = "sign-out"
+admin = true
+settings = "ms-settings:easeofaccess-visualeffects"
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Microsoft's page begins with Windows 10 2004; Windows' policy file says older ones have it" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dwm" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-dwm", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\DWM'
+name = "DisallowAnimations"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "performance-control-animations-off"
+name = "Turn off animations of menus and lists"
+does = "Menus, lists and buttons show at once. Microsoft says this can help speed and battery life in some cases."
+loses = "Menus and lists no longer fade or slide. Settings may show this choice as managed."
+page = "performance"
+group = "Visual effects"
+words = ["fade", "slide", "motion"]
+level = "safe"
+after = "sign-out"
+admin = true
+settings = "ms-settings:easeofaccess-visualeffects"
+windows = [
+    { from = 9600, to = 19040, proof = "to check: Microsoft's page begins with Windows 10 2004; Windows' policy file says older ones have it" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-explorer" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-explorer", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer'
+name = "TurnOffSPIAnimations"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "performance-game-recording-off"
+name = "Turn off Windows' game recording"
+does = "Windows no longer records games in the background or on request."
+loses = "The Game Bar can't record or stream any more. Other recorders still work."
+page = "performance"
+group = "Games and graphics"
+words = ["Game DVR", "Game Bar", "capture", "Xbox"]
+level = "careful"
+after = "restart"
+admin = true
+settings = "ms-settings:gaming-gamedvr"
+windows = [
+    { from = 10240, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-applicationmanagement" },
+    { from = 10240, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-applicationmanagement", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\GameDVR'
+name = "AllowGameDVR"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
+
+[[tweak]]
+id = "performance-game-mode-off"
+name = "Turn off Game Mode"
+does = "Windows treats games like any other program. Only try this when a game runs worse with Game Mode."
+loses = "Games no longer go before background work. Most people should leave Game Mode on."
+page = "performance"
+group = "Games and graphics"
+words = ["AutoGameModeEnabled", "fps", "stutter"]
+level = "careful"
+after = "nothing"
+admin = false
+settings = "ms-settings:gaming-gamemode"
+windows = [
+    { from = 15063, to = 19045, proof = "to check: Microsoft's page is about Windows 11" },
+    { from = 22000, proof = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-windows-11", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/training/modules/optimize-windows-gaming/4-performance-gaming-features", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\GameBar'
+name = "AutoGameModeEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+
+[[tweak]]
+id = "performance-background-apps-off"
+name = "Stop Store apps in the background"
+does = "Apps from the Store run only while they are open. Desktop programs are not affected."
+loses = "Mail, messages, calls and alarms from such apps may not arrive while the app is closed."
+page = "performance"
+group = "Background work"
+words = ["UWP", "battery", "LetAppsRunInBackground"]
+level = "careful"
+after = "restart"
+admin = true
+settings = "ms-settings:privacy-backgroundapps"
+windows = [
+    { from = 15063, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy" },
+    { from = 15063, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-privacy", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\AppPrivacy'
+name = "LetAppsRunInBackground"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [0]
+policy = true
+
+[[tweak]]
+id = "performance-power-throttling-off"
+name = "Turn off power throttling"
+does = "Background programs get the processor's full speed instead of its energy-saving one."
+loses = "The battery lasts less long. Microsoft saw up to 11 % less processor power with throttling, in its most demanding cases."
+page = "performance"
+group = "Background work"
+words = ["EcoQoS", "efficiency mode", "cpu"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 16299, to = 19040, proof = "to check: Microsoft's page begins with Windows 10 2004; Windows' policy file says older ones have it" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-power" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-power", licence = "facts" },
+    { url = "https://blogs.windows.com/windowsexperience/2017/04/18/introducing-power-throttling/", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling'
+name = "PowerThrottlingOff"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+
+[[tweak]]
+id = "performance-index-on-battery-off"
+name = "Pause search indexing on battery"
+does = "Windows adds no new files to its search index while the PC runs on battery."
+loses = "New and changed files show up in search only after you plug the PC in."
+page = "performance"
+group = "Background work"
+words = ["Windows Search", "indexer", "PreventIndexOnBattery"]
+level = "safe"
+after = "restart"
+admin = true
+settings = "ms-settings:search"
+windows = [
+    { from = 7601, proof = "to check: Windows' policy file has it, but no page of Microsoft's was found" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-7/dd744697(v=ws.10)", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\Windows Search'
+name = "PreventIndexOnBattery"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+
+# The policy's 1 forces Storage Sense on, which isn't Windows' default, so it isn't an "off".
+[[tweak]]
+id = "performance-storage-sense-off"
+name = "Turn off Storage Sense"
+does = "Windows no longer deletes temporary files and old files in the Recycle Bin by itself."
+loses = "Windows doesn't make room by itself when the disk is nearly full."
+page = "performance"
+group = "Storage"
+words = ["cleanup", "Recycle Bin", "free space"]
+level = "careful"
+after = "nothing"
+admin = true
+settings = "ms-settings:storagesense"
+windows = [
+    { from = 17763, to = 18361, proof = "to check: Microsoft's page begins with Windows 10 1903" },
+    { from = 18362, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-storage" },
+    { from = 18362, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-storage", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\StorageSense'
+name = "AllowStorageSenseGlobal"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+[[tweak]]
+id = "performance-storage-sense-keeps-downloads"
+name = "Never let Storage Sense empty Downloads"
+does = "Storage Sense never deletes files in your Downloads folder, whatever is chosen in Settings."
+loses = "Old downloads stay until you delete them."
+page = "performance"
+group = "Storage"
+words = ["Downloads folder", "cleanup"]
+level = "safe"
+after = "nothing"
+admin = true
+settings = "ms-settings:storagepolicies"
+windows = [
+    { from = 17763, to = 18361, proof = "to check: Microsoft's page begins with Windows 10 1903" },
+    { from = 18362, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-storage" },
+    { from = 18362, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-storage", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\StorageSense'
+name = "ConfigStorageSenseDownloadsCleanupThreshold"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
