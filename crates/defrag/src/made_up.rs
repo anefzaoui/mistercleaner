@@ -231,12 +231,24 @@ fn make() -> Vec<MadeUp> {
     let tidy = fill(232 * GB, 5, 500, &[], 60);
     let marked = fill(298 * GB, 3, 600, &DATA[..6], 90);
     vec![
-        MadeUp::new("C:", "Windows", Kind::Ssd, "NTFS", fill(476 * GB, 2, 900, &[], 120)),
+        MadeUp::new(
+            "C:",
+            "Windows",
+            Kind::Ssd,
+            "NTFS",
+            fill(476 * GB, 2, 900, &[], 120),
+        ),
         MadeUp::new("D:", "Data", Kind::HardDisk, "NTFS", data),
         MadeUp::new("E:", "Backup", Kind::HardDisk, "NTFS", backup),
         MadeUp::new("F:", "Music", Kind::HardDisk, "NTFS", tidy),
         MadeUp::new("G:", "Old PC", Kind::HardDisk, "NTFS", marked).marked(),
-        MadeUp::new("H:", "Stick", Kind::Unknown, "FAT32", fill(29 * GB, 4, 60, &[], 90)),
+        MadeUp::new(
+            "H:",
+            "Stick",
+            Kind::Unknown,
+            "FAT32",
+            fill(29 * GB, 4, 60, &[], 90),
+        ),
     ]
 }
 
@@ -295,7 +307,7 @@ fn fill(clusters: u64, seed: u64, whole: u64, broken: &[Broken], gap: u64) -> Di
     let average = (used.saturating_sub(sizes + 420 * MB) / whole.max(1)).max(8);
     let mut lies: Vec<Vec<(Option<u64>, u64)>> = vec![Vec::new(); broken.len()];
     let mut files = 0;
-    let mut place = |len: u64, at: &mut u64| -> Option<u64> {
+    let place = |len: u64, at: &mut u64| -> Option<u64> {
         // Around the file table and its zone.
         if *at < zone.end && *at + len > table.start {
             *at = zone.end;
