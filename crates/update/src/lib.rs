@@ -127,7 +127,8 @@ impl Error {
 }
 
 /// The connections updates are checked and downloaded with: through the system's proxy, except to
-/// this computer itself ([`Route`]), over https alone, with [`USER_AGENT`], 20 s to connect and 20 s for each read.
+/// this computer itself ([`Route`]), over https alone, with [`USER_AGENT`], 20 s to connect and 20 s
+/// for each read.
 pub struct Net {
     /// Follows redirects (GitHub sends a release file on to where it is kept).
     pub(crate) client: Route,
