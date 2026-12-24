@@ -601,7 +601,8 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
                 items.dedup();
                 Some((items, *command == Command::CheckGroup))
             }
-            Command::Copy => None,
+            // Not in this list's menu, or the list's own work.
+            Command::OpenFolder | Command::LeaveOut | Command::Copy => None,
         };
     }
     if let Some((items, on)) = set {

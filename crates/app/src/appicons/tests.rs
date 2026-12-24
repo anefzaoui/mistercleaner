@@ -758,6 +758,7 @@ fn the_generic_icons_uses_only_shrink() {
             "System Info's network connections Windows lists no device for",
             "System Info's antivirus without a program file",
             "a startup entry with no icon to read",
+            "Disk Analyzer's files that hold no icon of their own",
             "Debloat's apps without a picture in their package",
         ],
         "the generic icon uses changed: {GENERIC_USES:#?}"

@@ -217,17 +217,23 @@ fn says_nothing_there(e: &std::io::Error) -> bool {
 /// `path` as this program has to ask for it. A 32-bit program that asks 64-bit Windows for System32
 /// is given another folder; the real one goes by the name Sysnative there.
 fn asked_as(path: &Path) -> PathBuf {
-    if cfg!(target_pointer_width = "64") || !ThisPc.has_32_bit_view() {
-        return path.to_path_buf();
-    }
-    match super::machine_folders().windows {
+    match redirected_windows() {
         Some(windows) => native(path, &windows),
         None => path.to_path_buf(),
     }
 }
 
+/// Windows' folder, for a 32-bit program on a 64-bit Windows: its System32 has to be asked for with
+/// [`native`]. None for any other program.
+pub(super) fn redirected_windows() -> Option<PathBuf> {
+    if cfg!(target_pointer_width = "64") || !ThisPc.has_32_bit_view() {
+        return None;
+    }
+    super::machine_folders().windows
+}
+
 /// `path`, with Windows' System32 folder in it named Sysnative.
-fn native(path: &Path, windows: &Path) -> PathBuf {
+pub(super) fn native(path: &Path, windows: &Path) -> PathBuf {
     let mut parts = path.components();
     let same = |a: Option<std::path::Component>, b: &std::ffi::OsStr| {
         a.is_some_and(|a| a.as_os_str().eq_ignore_ascii_case(b))

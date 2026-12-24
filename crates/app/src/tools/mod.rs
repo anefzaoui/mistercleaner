@@ -3,6 +3,7 @@
 //! PC and sees every path that was asked for.
 //!
 //! - [`startup`]: the programs that start with Windows (#22);
+//! - [`disk`]: Disk Analyzer's search on threads of its own (#26);
 //! - [`command`]: the program a command line starts; [`lnk`]: what a shortcut starts;
 //! - [`plain`]: any text a program wrote, made fit for one line of a list;
 //! - [`reading`]: the reading on a thread of its own, with a limit;
@@ -16,6 +17,7 @@
 
 pub mod command;
 pub mod demo;
+pub mod disk;
 pub mod lnk;
 pub mod plain;
 pub mod reading;

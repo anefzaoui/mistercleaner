@@ -56,7 +56,7 @@ fn cloud(attributes: u32, tag: u32) -> bool {
 /// show them to a program as plain files. (`RtlSetThreadPlaceholderCompatibilityMode`, Windows
 /// 10 1803 and later; there are no placeholders to hide before 1709, whose own answer
 /// [`in_sync_root`] still gives.)
-struct Exposed(Option<i8>);
+pub struct Exposed(Option<i8>);
 
 type SetMode = unsafe extern "system" fn(i8) -> i8;
 
@@ -82,11 +82,17 @@ fn set_mode() -> Option<SetMode> {
 }
 
 impl Exposed {
-    fn now() -> Exposed {
+    pub fn now() -> Exposed {
         /// PHCM_EXPOSE_PLACEHOLDERS (ntifs.h).
         const EXPOSE: i8 = 2;
         // SAFETY: sets a mode of this thread only; a negative answer is an error, nothing set.
         Exposed(set_mode().map(|f| unsafe { f(EXPOSE) }).filter(|m| *m >= 0))
+    }
+
+    /// Whether this thread saw them already when this was made; none where Windows has no such mode.
+    #[cfg(test)]
+    pub fn before(&self) -> Option<bool> {
+        self.0.map(|m| m == 2)
     }
 }
 

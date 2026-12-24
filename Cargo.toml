@@ -29,6 +29,8 @@ mcl-cleaners = { path = "crates/cleaners" }
 mcl-changes = { path = "crates/changes" }
 # The Debloat section: the Store apps, their groups and totals (#30, #143).
 mcl-debloat = { path = "crates/debloat" }
+# Disk Analyzer's walk, kinds and totals (#26).
+mcl-disk = { path = "crates/disk" }
 # The Registry section: what counts as left behind, and why (#20).
 mcl-registry = { path = "crates/registry" }
 

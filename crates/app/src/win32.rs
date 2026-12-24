@@ -13,6 +13,9 @@ mod account;
 pub mod apps;
 pub use account::other_account;
 
+/// Disk Analyzer's side (#26): folders' lists, the drives, the window that picks a folder.
+pub mod disk;
+
 /// The change engine's Windows side (#18): `mcl_changes::System` for real, in a file of its own
 /// (`win32/changes.rs`), part of this module.
 pub mod changes;
