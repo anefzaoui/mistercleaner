@@ -710,6 +710,11 @@ mod tests {
     /// What every definition together lists on the made-up PC, with these variables. Its folders are
     /// the only ones looked at, never this PC's own, and all of them, however long it takes.
     fn listed(env: &Env, pc: &Pc) -> Vec<String> {
+        // Windows' drive is a real one, whatever is made up on it: the made-up PC's folder instead, as
+        // for a test profile.
+        let mut env = env.clone();
+        env.set("SystemDrive", [pc.root.display().to_string()]);
+        let env = &env;
         let (inside, _) = every_path_is_inside(env, &pc.root);
         assert!(inside > 1000, "{inside}");
         let defs = mcl_cleaners::definitions();
