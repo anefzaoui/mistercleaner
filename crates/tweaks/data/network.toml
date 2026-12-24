@@ -123,3 +123,89 @@ kind = "dword"
 on = 0
 off = "not there"
 policy = true
+
+# Setting EnableLLTDIO and EnableRspndr to 0, as other tools do, only brings back Windows' default,
+# by Microsoft's own text. The policy has to be on, with every kind of network forbidden.
+[[tweak]]
+id = "network-mapping-off"
+name = "Turn off network mapping"
+does = "This PC doesn't draw a map of the network and doesn't answer PCs that do."
+loses = "The network map of older Windows versions can leave this PC out."
+page = "network"
+group = "Sharing and discovery"
+words = ["LLTD", "Link-Layer Topology Discovery", "responder"]
+level = "safe"
+after = "restart"
+admin = true
+windows = [
+    { from = 7601, to = 19040, proof = "to check: Microsoft's page begins with Windows 10 2004; Windows' policy file says older ones have it" },
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-linklayertopologydiscovery" },
+    { from = 19041, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-linklayertopologydiscovery", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\LLTD'
+name = "EnableLLTDIO"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\LLTD'
+name = "AllowLLTDIOOnDomain"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\LLTD'
+name = "AllowLLTDIOOnPublicNet"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\LLTD'
+name = "ProhibitLLTDIOOnPrivateNet"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\LLTD'
+name = "EnableRspndr"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\LLTD'
+name = "AllowRspndrOnDomain"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\LLTD'
+name = "AllowRspndrOnPublicNet"
+kind = "dword"
+on = 0
+off = "not there"
+policy = true
+
+[[tweak.registry]]
+key = 'HKLM\Software\Policies\Microsoft\Windows\LLTD'
+name = "ProhibitRspndrOnPrivateNet"
+kind = "dword"
+on = 1
+off = "not there"
+policy = true
