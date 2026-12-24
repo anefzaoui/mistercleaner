@@ -54,13 +54,13 @@ fn a_row_can_be_copied_and_the_states_sort() {
     p.click("Click to Do");
     p.frame(vec![Event::Copy]);
     assert_eq!(p.copied.len(), 1);
-    assert!(p.copied[0].contains("Click to Do") && p.copied[0].contains("Available"));
+    assert!(p.copied[0].contains("Click to Do") && p.copied[0].contains("Depends on the PC"));
     let y = |p: &Page, name: &str| {
         let seen = p.drawn.iter().find(|s| s.text == name);
         seen.unwrap_or_else(|| panic!("{name}")).pos.y
     };
     assert!(y(&p, "Recall") < y(&p, "Click to Do"));
-    // Recall is off: after what is available.
+    // Recall is off: after what may run.
     p.click("State");
     assert!(y(&p, "Recall") > y(&p, "Click to Do"));
 }

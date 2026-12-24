@@ -8,7 +8,7 @@ use std::time::Duration;
 use mcl_debloat::ai::{Facts as Ai, Optional, Policy, Service, Set};
 use mcl_sysinfo::summary::Got;
 
-use crate::pages::debloat::programs::look::{build, number};
+use crate::pages::debloat::programs::look::{build, number, updated_copilot};
 use crate::pages::sysinfo::{Once, Slot};
 use crate::tools::{Data, Hive, Pc, Value};
 
@@ -51,6 +51,7 @@ pub fn facts(
     Ai {
         build,
         packages,
+        updated_copilot: updated_copilot(pc),
         recall: if (1..RECALL).contains(&build) {
             Optional::Missing
         } else {
@@ -187,7 +188,7 @@ mod tests {
 
     #[test]
     fn each_policy_is_read_where_it_is() {
-        assert_eq!(state(&windows_11(), "ai.recall"), State::Available);
+        assert_eq!(state(&windows_11(), "ai.recall"), State::DependsOnPc);
         for (hive, value, n, id) in [
             (Hive::Machine, "AllowRecallEnablement", 0, "ai.recall"),
             (Hive::Account, "DisableAIDataAnalysis", 1, "ai.recall"),
@@ -204,7 +205,7 @@ mod tests {
         }
         // Only the PC has this one: an account's own means nothing.
         let pc = windows_11().value(Hive::Account, AI, "AllowRecallEnablement", Data::Number(0));
-        assert_eq!(state(&pc, "ai.recall"), State::Available);
+        assert_eq!(state(&pc, "ai.recall"), State::DependsOnPc);
     }
 
     #[test]

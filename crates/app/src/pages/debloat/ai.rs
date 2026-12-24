@@ -128,8 +128,12 @@ impl Rows for View {
     }
 
     fn dim(&self, id: usize) -> bool {
-        self.row(id)
-            .is_some_and(|(f, _)| !matches!(f.state, Stands::Installed | Stands::Available))
+        self.row(id).is_some_and(|(f, _)| {
+            !matches!(
+                f.state,
+                Stands::Installed | Stands::Available | Stands::DependsOnPc
+            )
+        })
     }
 
     fn note(&self, id: usize) -> Option<String> {
@@ -146,8 +150,12 @@ fn summary(view: &View) -> String {
     let here = count(&[Stands::Installed, Stands::Available]);
     let off = count(&[Stands::Off, Stands::ByPolicy]);
     let unread = count(&[Stands::NotKnown]);
-    let not = view.rows.len() - here - off - unread;
+    let maybe = count(&[Stands::DependsOnPc]);
+    let not = view.rows.len() - here - off - unread - maybe;
     let mut said = format!("{here} here, {off} off, {not} not on this PC.");
+    if maybe > 0 {
+        said = format!("{said} {maybe} depend on the PC's speed.");
+    }
     if unread > 0 {
         said = format!("{said} {unread} not known: the log says why.");
     }
@@ -158,8 +166,8 @@ fn summary(view: &View) -> String {
 fn hardware(facts: &Ai) -> &'static str {
     match facts.npu {
         Some(true) => {
-            "This PC has a neural processor. Windows doesn't say whether it is fast enough for \
-             all of Copilot+."
+            "This PC has a neural processor. Windows doesn't say whether it is fast enough for a \
+             Copilot+ PC, which some of these need."
         }
         Some(false) => {
             "Windows lists no neural processor in this PC: what needs a Copilot+ PC can't run."

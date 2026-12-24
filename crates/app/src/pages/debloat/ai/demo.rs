@@ -51,6 +51,7 @@ pub fn copilot_pc() -> Facts {
             ("Microsoft.Paint".into(), [11, 2510, 0, 0]),
             ("Microsoft.WindowsNotepad".into(), [11, 2510, 0, 0]),
         ]),
+        updated_copilot: Some(false),
         recall: Optional::Off,
         policies: Policy::ALL.iter().map(|p| (*p, Set::Not)).collect(),
         npu: Some(true),
