@@ -77,8 +77,18 @@ too (`crates/app/src/win32/uninstaller.rs`).
 - **Nothing is started**, and the page says why, when the uninstaller is gone, can't be looked at, isn't on
   this PC's drives, is kept online only or is no program; when the command has no quotes and fits more than
   one program; when `NoRemove` is 1.
-- **No scripts:** not a `.bat` or `.cmd`, nor one of Windows' programs that run what they are told (`cmd`,
-  `powershell`, `wscript`, `mshta`, `explorer` and the like). `rundll32` is started only with a library
+- **No scripts:** not a `.bat` or `.cmd`.
+- **In the Windows folder only what is known is started:** Windows' installer and `rundll32`, by the rules
+  here, and the uninstallers that old installers put into that folder itself: InstallShield's (`IsUninst`,
+  `uninst`, `IsUn` or `unin` with a language's number), Visual Basic's (`st5unst`, `st6unst`), Installer
+  VISE's (`unvise32`) and Setup Factory's (`iun506`, `iun6002`). Every other program there is refused, also
+  one nobody has thought of, and the page says to use Windows' own list. Somewhere else a copy of one of
+  Windows' programs that do what they are told (`cmd`, `powershell`, `msbuild`, `reg`, `explorer` and the
+  like) is refused by its name.
+- **A short name is made long first.** A drive may keep `POWERS~1.EXE` beside `powershell.exe`, and both open
+  the file. The long name is judged, shown and started. When Windows doesn't say what a name with `~` and a
+  digit stands for, nothing starts.
+- **`rundll32`** is started only with a library
   that is on this PC and none of Windows' own, which start whatever they are told; the exception is
   `dfshim.dll`, which uninstalls ClickOnce programs. The library is named by its full path, ending in
   `.dll` and without a link in it, or it is `dfshim.dll` alone: any other text Windows looks for in several
@@ -100,6 +110,8 @@ too (`crates/app/src/win32/uninstaller.rs`).
 
 **What this doesn't see:**
 
+- A copy of one of Windows' programs outside the Windows folder that was given another name isn't known for
+  what it is.
 - The path and the arguments are compared after the yes, not the file itself. An uninstaller that is
   replaced at the same path between the question and the start isn't noticed. Without an administrator's
   rights of our own, whoever can do that has the account's rights already.
@@ -117,7 +129,8 @@ too (`crates/app/src/win32/uninstaller.rs`).
 |---|---|
 | Windows asked for permission: the answer was No, or none came | It wasn't started: Windows didn't get the permission |
 | It didn't start | Windows' error number |
-| It is open | Its window is to be followed; the button waits |
+| It is open | Its window is to be followed; the button waits. "Don't wait for it" under it, also while it is being started |
+| "Don't wait for it" was pressed | That Mister Cleaner no longer waits, and that it may still be open. The button is there again and the list is read again. The uninstaller isn't touched, and when it closes after all, the lines below are said |
 | Whether it has closed can't be seen (Windows gives nothing to follow, or the watching ended) | That, and the list is read again |
 | It has closed | The entry is read again, every 2 seconds for 10 minutes: many uninstallers go on in a copy of themselves |
 | The entry is gone | The program is no longer in the list, and the list is read again |
