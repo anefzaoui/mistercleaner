@@ -632,3 +632,33 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "no-remote-printing"
+name = "Printer service takes no orders from the network"
+does = "The print service no longer accepts connections from other devices, a way in that attacks have used."
+loses = "Other PCs can no longer print on a printer that this PC shares. Your own printing works as before."
+page = "security"
+group = "Remote access"
+words = ["print spooler", "PrintNightmare", "shared printer"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 19041, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-printing2#registerspoolerremoterpcendpoint" },
+    { from = 19041, editions = ["home"], proof = "to check: the page names Pro, Enterprise and Education only" },
+    { from = 7601, to = 18363, proof = "to check: no page found that names this Windows" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-printing2#registerspoolerremoterpcendpoint", licence = "facts" },
+]
+
+# 1 accept, 2 refuse: the numbers of Windows' own policy file.
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Printers'
+name = "RegisterSpoolerRemoteRpcEndPoint"
+kind = "dword"
+on = 2
+off = "not there"
+also-off = [1]
+policy = true
