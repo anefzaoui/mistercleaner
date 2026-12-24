@@ -116,6 +116,11 @@ INERT = [
     # Tools run by hand: the screenshots and pixel comparisons, the logo and the program icon
     # (whose output lies inside crates/app, which is what builds).
     "tools/dev/**",
+    # Run by hand to put a release together; no crate reads them. Their own tests run in the
+    # analyzer job on every run.
+    "tools/release/**",
+    # Run by hand to make the installer, likewise.
+    "tools/installer/**",
     "tools/art/**",
     "tools/icon/**",
 ]
