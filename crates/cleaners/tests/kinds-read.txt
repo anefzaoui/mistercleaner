@@ -564,7 +564,7 @@ dc9cef8baa3e8fa1 winapp2/Batman: Arkham City
 2b7aee82461dca23 winapp2/Battle.net
 cfdf807c09e509f9 winapp2/Be My Eyes
 e9dd03f186ba1730 winapp2/BeamNG.drive
-2447ffbd7ec8f762 winapp2/BiglyBT
+3a84a904aff0bc8d winapp2/BiglyBT
 8cb02a6fd72e3416 winapp2/BioShock Infinite
 af4df02868af2339 winapp2/Bitcoin
 b9a0657b11b13b55 winapp2/Bitdefender
@@ -2277,7 +2277,7 @@ bb525a337618aead winapp2/Zoner Photo Studio
 07482d1fbb3050bb winapp2/dupeGuru
 2dfa63792f9a90c7 winapp2/dvdcss
 7903163eb800c22e winapp2/eM Client
-11423ff66411af29 winapp2/eMule
+e277d5913338c11c winapp2/eMule
 f26664881b51cecd winapp2/gBurner
 66be0a8f4a6f59e1 winapp2/grepWin
 770df5ff004b13d0 winapp2/iFunbox
