@@ -526,7 +526,9 @@ pub fn show(ui: &mut Ui, full: Rect, offer: &mut Offer) -> Option<Effect> {
             ui.set_clip_rect(full);
             // The main window, dimmed, takes no clicks while the report is open.
             // Not a place Tab stops at: there is nothing to do there.
-            ui.allocate_rect(full, Sense::CLICK | Sense::DRAG);
+            let behind = ui.allocate_rect(full, Sense::CLICK | Sense::DRAG);
+            ui.ctx()
+                .accesskit_node_builder(behind.id, |b| b.set_hidden());
             ui.painter()
                 .rect_filled(full, 0.0, Color32::from_black_alpha(120));
             let size = vec2(SIZE.0, SIZE.1);

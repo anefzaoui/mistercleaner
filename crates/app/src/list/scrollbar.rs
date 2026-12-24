@@ -87,6 +87,9 @@ fn run(
     let max = (total - page).max(0.0);
     // For the pointer alone: the keys scroll the list itself, so Tab doesn't stop here.
     let resp = ui.interact(track, id, Sense::CLICK | Sense::DRAG);
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::accesskit::Role::ScrollBar, true, "Scroll bar")
+    });
     let along = |q: Pos2| match axis {
         Axis::Down => q.y - track.top(),
         Axis::Across => q.x - track.left(),
