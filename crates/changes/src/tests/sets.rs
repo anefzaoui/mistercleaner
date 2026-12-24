@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::fake::{Head, Op};
-use crate::journal::FILE;
+use crate::journal::{FILE, room};
 use crate::{
     Action, BatchKind, CHUNK, ErrorKind, Found, HOLDING, Left, Named, Names, Outcome, Refusal,
     Status, UndoError, UndoOptions,
@@ -368,6 +368,116 @@ fn a_cut_in_the_start_that_makes_it_whole_is_made_good() {
         }
     }
     assert!(cut_again > 20, "{cut_again}");
+}
+
+/// The journal can be written again when this ends.
+struct Hindered;
+
+impl Drop for Hindered {
+    fn drop(&mut self) {
+        room::set(None);
+        room::refuse_flush(None);
+    }
+}
+
+/// The drive refuses to flush one of the journal's writes, or has no room for it, whichever it is: at once
+/// and after the next start the set is whole, in a clean, one that deletes at once and an undo.
+#[test]
+fn a_journal_that_cant_be_written_leaves_the_set_whole() {
+    let before = disk(&world().0);
+    let gone = ([false; 3], [false; 3]);
+    for act in ["clean", "delete", "undo"] {
+        // How the act is hindered; what it left, and whether it was hindered at all.
+        let run = |hinder: &dyn Fn(&Env)| {
+            let (env, changes) = world();
+            let mut engine = env.open();
+            let mut preview = preview(&engine, changes);
+            if act == "delete" {
+                preview = preview.deleting_at_once();
+            }
+            if act == "undo" {
+                engine.run(&preview, &mut yes).expect("batch runs");
+            }
+            let _hindered = Hindered;
+            hinder(&env);
+            if act == "undo" {
+                drop(engine.undo_batch(1, force(false)));
+            } else {
+                drop(engine.run(&preview, &mut yes));
+            }
+            (env, !room::to_refuse())
+        };
+        let whole = |env: &Env, what: &str| {
+            let now = stand(env);
+            let ok = [ALL_HERE, ALL_HELD].contains(&now) || (act == "delete" && now == gone);
+            assert!(ok, "{act}, {what}: {now:?}");
+        };
+        let look = |env: &Env, what: &str| {
+            whole(env, what);
+            drop(env.reopen());
+            whole(env, what);
+            if act != "delete" {
+                let undo = env.open().undo_batch(1, force(false));
+                assert!(undo.failed.is_empty(), "{act}, {what}: {:?}", undo.failed);
+                assert_eq!(disk(env), before, "{act}, {what}");
+            }
+        };
+        let mut flushes = 0;
+        loop {
+            let (env, refused) = run(&|_| room::refuse_flush(Some(flushes)));
+            look(&env, &format!("flush {flushes}"));
+            if !refused {
+                break;
+            }
+            flushes += 1;
+        }
+        assert!(flushes >= 3, "{act}: {flushes}");
+        // The room, up to more than the whole act writes.
+        let size = |env: &Env| fs::metadata(env.dir().join(FILE)).expect("journal").len();
+        let all = size(&run(&|_| {}).0);
+        for left in (0..all + 200).step_by(97) {
+            let (env, _) = run(&|env| {
+                fs::remove_file(env.dir().join("journal.spare")).expect("spare room");
+                room::set(Some(left));
+            });
+            look(&env, &format!("room for {left}"));
+        }
+    }
+}
+
+/// After a power cut any of the moves can be there and any other not, whatever their order was: the next
+/// start still makes one whole of them.
+#[test]
+fn whichever_moves_a_power_cut_kept_the_set_is_whole() {
+    let before = disk(&world().0);
+    for back in 0..8_u8 {
+        let (env, changes) = world();
+        let rights = DB.map(|name| env.fake.security(&at(name)).expect("rights"));
+        let mut engine = env.open();
+        let preview = preview(&engine, changes);
+        // All of the set has moved, and nothing about it is in the journal but the intents.
+        env.fake.before_op(Op::Move, 4, |_| panic!("cut"));
+        let died = catch_unwind(AssertUnwindSafe(|| engine.run(&preview, &mut yes)));
+        assert!(died.is_err());
+        drop(engine);
+        assert_eq!(stand(&env), ALL_HELD);
+        let mut disk_itself = env.fake.clone();
+        for n in (0..3).filter(|n| back & (1 << n) != 0) {
+            let (from, to) = (held(&env, n as u32 + FIRST), at(DB[n]));
+            let id = |p: &Path| env.fake.file_id(p).expect("read").expect("there");
+            let (file, folder) = (id(&from), id(&p(r"D:\Junk")));
+            let own = &rights[n];
+            disk_itself.set_file_security(&from, file, own).expect("ok");
+            disk_itself.move_path(&from, &to, file, folder).expect("ok");
+        }
+        assert_eq!(stand(&env).0, [0, 1, 2].map(|n| back & (1 << n) != 0));
+        let (mut engine, _) = env.reopen();
+        let now = stand(&env);
+        assert!([ALL_HERE, ALL_HELD].contains(&now), "{back:03b}: {now:?}");
+        let undo = engine.undo_batch(1, force(false));
+        assert!(undo.failed.is_empty(), "{back:03b}: {:?}", undo.failed);
+        assert_eq!(disk(&env), before, "{back:03b}");
+    }
 }
 
 /// Its program started before Mister Cleaner and made a new database: none of the old files lies beside

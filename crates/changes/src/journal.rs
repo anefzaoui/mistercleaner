@@ -469,6 +469,26 @@ pub(crate) mod room {
 
     thread_local! {
         static LEFT: Cell<Option<u64>> = const { Cell::new(None) };
+        static FLUSHES: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    /// After so many flushes of the journal's lines the next one is refused, once; None: none is.
+    pub(crate) fn refuse_flush(after: Option<usize>) {
+        FLUSHES.set(after);
+    }
+
+    /// Whether a flush is still to be refused.
+    pub(crate) fn to_refuse() -> bool {
+        FLUSHES.get().is_some()
+    }
+
+    pub(super) fn flush() -> io::Result<()> {
+        let left = FLUSHES.get();
+        FLUSHES.set(left.and_then(|n| n.checked_sub(1)));
+        match left {
+            Some(0) => Err(io::Error::from_raw_os_error(1117)),
+            _ => Ok(()),
+        }
     }
 
     /// None: as much as there really is.
@@ -690,7 +710,13 @@ impl Journal {
 
     /// Writes lines at the journal's end, `end`, and takes them off again when the drive is full.
     fn write(&mut self, lines: &[u8], end: u64) -> Result<(), Unwritten> {
-        let Err(error) = put(&mut self.file, lines).and_then(|()| self.file.sync_data()) else {
+        let mut wrote = put(&mut self.file, lines);
+        #[cfg(test)]
+        {
+            wrote = wrote.and_then(|()| room::flush());
+        }
+        wrote = wrote.and_then(|()| self.file.sync_data());
+        let Err(error) = wrote else {
             return Ok(());
         };
         let full = is_full(&error) && self.cut_to(end).is_ok();
