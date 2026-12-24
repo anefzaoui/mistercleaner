@@ -24,7 +24,7 @@ pub mod sqlite;
 
 use std::sync::Arc;
 
-use mcl_cleaners::{Env, Item, NotProtected, Person};
+use mcl_cleaners::{Env, Item, KeepsFile, NotProtected, Person};
 use serde_json::Value;
 
 pub use cookies::Site;
@@ -172,7 +172,7 @@ impl Lists {
             env: vars.env,
             person: Person {
                 excludes,
-                files: (!jar.is_empty()).then(|| Arc::new(jar) as Arc<_>),
+                files: (!jar.is_empty()).then(|| Arc::new(jar) as Arc<dyn KeepsFile>),
             },
             include,
             refused,

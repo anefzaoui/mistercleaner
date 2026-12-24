@@ -41,7 +41,6 @@ pub struct Page {
     looking: Option<Reading<Vec<Judged>, ()>>,
     /// The entry in the form is being looked at.
     adding: Option<Reading<Vec<Judged>, ()>>,
-    stands: Option<Stands>,
     what: usize,
     path: String,
     kinds: String,
@@ -60,7 +59,6 @@ impl Default for Page {
             judged: Vec::new(),
             looking: None,
             adding: None,
-            stands: None,
             what: 1,
             path: String::new(),
             kinds: String::new(),

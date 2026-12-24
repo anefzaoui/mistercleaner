@@ -137,7 +137,9 @@ impl Page {
             } else {
                 let ctx = ui.ctx().clone();
                 let work = |tell: &dyn Fn(News<Found, ()>) -> bool| match read() {
-                    Ok(found) => drop(tell(News::Rows(found))),
+                    Ok(found) => {
+                        tell(News::Rows(found));
+                    }
                     // The page says that it couldn't be read; caught.rs has it for a failure.
                     Err(why) => {
                         tracing::warn!("Cookies: the browsers' files weren't looked for: {why}");

@@ -3,7 +3,7 @@
 //! undone.
 
 use egui::{Id, Rect, Ui, pos2, vec2};
-use mcl_lists::schedule::{DAYS, Often, Plan, When};
+use mcl_lists::schedule::{DAYS, Often, When};
 
 use super::demo;
 use super::lists::State;
@@ -194,6 +194,8 @@ pub fn page(ui: &mut Ui, r: Rect, st: &mut State, made_up: bool) {
 
 #[cfg(test)]
 mod tests {
+    use mcl_lists::schedule::Plan;
+
     use super::*;
 
     #[test]
