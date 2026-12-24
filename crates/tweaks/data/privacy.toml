@@ -2463,3 +2463,32 @@ on = 0
 off = "not there"
 also-off = [1]
 policy = true
+
+[[tweak]]
+id = "phone-linking"
+name = "Don't link this PC to a phone"
+does = "This PC can't be linked to a phone, and leaves the phones it is linked to."
+loses = "Phone Link and going on with a web page from the phone stop working."
+page = "privacy"
+group = "Account and sync"
+words = ["Phone Link", "Android", "iPhone"]
+level = "careful"
+after = "restart"
+admin = true
+settings = "ms-settings:mobile-devices"
+windows = [
+    { from = 17134, editions = ["pro", "enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-connectivity#allowphonepclinking" },
+    { from = 17134, editions = ["home"], proof = "to check: whether Home follows the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-connectivity#allowphonepclinking", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\System'
+name = "EnableMmx"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
