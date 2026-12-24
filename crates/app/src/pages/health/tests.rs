@@ -136,6 +136,18 @@ fn unticked_items_are_never_shown_as_clean() {
     assert!(!has(&all, "was found"), "{all:?}");
 }
 
+/// The page behind Speed says what was read, with a list and without one.
+#[test]
+fn speed_says_which_places_were_read() {
+    for which in ["speed", "clean"] {
+        let (ctx, mut st) = shown(which);
+        st.health.open = Some(Topic::Speed);
+        let all = frame(&ctx, &mut st, SIZE, vec![]);
+        assert!(has(&all, STARTUP_PLACES), "{which}: {all:?}");
+        assert!(!has(&all, "found that starts with Windows"), "{all:?}");
+    }
+}
+
 /// Without a list, the page behind Speed gives the check's reason, and no key it doesn't have.
 #[test]
 fn speed_without_a_list_gives_the_reason() {

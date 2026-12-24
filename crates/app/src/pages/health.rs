@@ -531,6 +531,10 @@ fn behind_page(ui: &mut Ui, r: Rect, st: &mut PageState, topic: Topic) -> Option
     let c = card_of(found, topic);
     let line = match topic {
         Topic::Security => format!("{} {}, as Windows reports them.", c.number, c.counts),
+        // Without a list, the note and the table say why.
+        Topic::Speed if found.startup.is_ok() => {
+            format!("{} {}. Read: {STARTUP_PLACES}.", c.number, c.counts)
+        }
         _ => format!("{} {}", c.number, c.counts),
     };
     super::heading(ui, r, topic.label(), &line);
@@ -572,12 +576,12 @@ fn behind_page(ui: &mut Ui, r: Rect, st: &mut PageState, topic: Topic) -> Option
         Topic::Speed => {
             st.startup.look(ui.ctx());
             // Startup's own words offer F5, which this page doesn't have.
-            let none = "No program was found that starts with Windows.";
+            let none = format!("No program was found in {STARTUP_PLACES}.");
             let instead = match &found.startup {
                 Err(why) => Some(why.as_str()),
                 Ok(s) if s.on + s.off + s.unknown > 0 => None,
                 Ok(s) if !s.unread.is_empty() => Some("Windows didn't give the whole list."),
-                Ok(_) => Some(none),
+                Ok(_) => Some(none.as_str()),
             };
             let at = (table_id(topic), area);
             st.startup.show_table(ui, at, true, instead, own);
@@ -636,6 +640,9 @@ fn behind_page(ui: &mut Ui, r: Rect, st: &mut PageState, topic: Topic) -> Option
     }
     asked
 }
+
+/// The places the Speed card's list is read from: no others.
+const STARTUP_PLACES: &str = "the registry's Run keys and the Startup folders";
 
 const OPEN: &str = "Open in Windows";
 
