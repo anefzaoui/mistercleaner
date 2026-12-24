@@ -1833,3 +1833,67 @@ fn a_failure_can_be_tried_again() {
     h.click("Try again");
     assert_eq!(looks(&h), before + 1);
 }
+
+/// A screen reader presses by name, wherever something is. Under a question nothing of the page is to be
+/// had: it is told as off, and a press that comes anyway changes nothing.
+#[test]
+fn a_reader_changes_nothing_under_the_question() {
+    for state in [State::Question, State::DeleteKept] {
+        let mut h = Harness::at(state);
+        h.read();
+        let boxed = |h: &Harness| h.nodes.iter().filter(|n| n.role() == Role::Dialog).count();
+        assert_eq!(boxed(&h), 1);
+        assert!(h.st.clean.holds_ticks());
+        let mut names = vec!["Analyze", "Past cleans", "Run Cleaner"];
+        if state == State::DeleteKept {
+            names.extend(["Back", "Undo", "Delete for good now"]);
+        }
+        for name in names {
+            let n = h.nodes.iter().find(|n| n.label() == Some(name));
+            assert!(n.is_some_and(|n| n.is_disabled()), "{state:?}: {name}");
+        }
+        // And all else that takes a press: the tabs, the lists, each row and its tick.
+        let inside = h.boxed();
+        let takes = |i: &usize| {
+            let n = &h.nodes[*i];
+            !inside.contains(i) && n.supports_action(egui::accesskit::Action::Click)
+        };
+        let behind: Vec<_> = (0..h.nodes.len())
+            .filter(takes)
+            .map(|i| (h.ids[i], h.nodes[i].is_disabled(), i))
+            .collect();
+        assert!(behind.len() > 10, "{}", behind.len());
+        let was = |h: &Harness| {
+            let ticks = [Tab::Windows, Tab::Applications].map(|t| h.st.custom.rows(t).1.to_vec());
+            let list = h.st.custom_lists.each_ref().map(|l| format!("{:?}", l.sel));
+            let view = format!("{:?}", h.st.clean.view);
+            (ticks, list, view, h.st.custom_tab, h.orders().len())
+        };
+        let before = was(&h);
+        for (id, off, i) in behind {
+            let node = format!("{state:?}: {:?}", h.nodes[i].label());
+            assert!(off, "{node}");
+            h.frame(vec![Harness::ask(id)]);
+            h.settle();
+            assert_eq!(was(&h), before, "{node}");
+            assert!(matches!(h.st.custom.run, Run::Idle), "{node}");
+            assert_eq!(boxed(&h), 1, "{node}");
+        }
+        // The box's own answers.
+        h.frame(h.asks_box("Cancel"));
+        h.settle();
+        assert_eq!(boxed(&h), 0);
+        assert!(h.button("Analyze").is_some());
+        let (name, view) = (
+            if state == State::Question {
+                "Past cleans"
+            } else {
+                "Back"
+            },
+            was(&h).2,
+        );
+        h.frame(h.asks(&[name]));
+        h.settle();
+        assert_ne!(was(&h).2, view, "the page takes presses again");
+    }
+}
