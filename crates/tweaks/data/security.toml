@@ -344,3 +344,33 @@ on = 0
 off = "not there"
 also-off = [1, 2, 3]
 policy = true
+
+# Enterprise and Education refuse guests by themselves, and so does Pro from 24H2 on.
+[[tweak]]
+id = "no-guest-shares"
+name = "No shared folders without a password"
+does = "Windows no longer opens a shared folder of a server that asks for no name and password."
+loses = "A network drive or router that shares files with everyone can't be opened until you set up an account on it."
+page = "security"
+group = "Network"
+words = ["guest", "NAS", "SMB", "insecure guest logon"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 17134, to = 22631, editions = ["pro"], proof = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/enable-insecure-guest-logons-smb2-and-smb3" },
+    { from = 17134, editions = ["home"], proof = "to check: the page says Home allows guests, not whether it reads the policy" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/enable-insecure-guest-logons-smb2-and-smb3", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-lanmanworkstation#enableinsecureguestlogons", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\LanmanWorkstation'
+name = "AllowInsecureGuestAuth"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+policy = true
