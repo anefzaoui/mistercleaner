@@ -94,7 +94,8 @@ pub trait Ask {
     ///   isn't as it was, that counts as a no for all of them, and so does a first one that is in use as it is
     ///   to move. A later one that is in use, or is written to after the first one was made, stays alone:
     ///   the set is left half made, and the report and the journal say which one stayed.
-    /// - It never holds open a file of the set itself: that one couldn't be moved.
+    /// - It never holds open a file of the set itself: that one couldn't be moved. Nor does it make,
+    ///   write or date anew one of its files, values or other targets: that is a change, and the set stays.
     /// - It never opens this engine's folder a second time: that is refused as in use.
     fn before_set(&mut self, set: &[u32]) -> Result<Box<dyn Any>, (Left, String)> {
         let _ = set;
