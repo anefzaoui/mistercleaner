@@ -360,3 +360,33 @@ on = "disabled"
 off = "enabled"
 from = 14393
 to = 14393
+
+[[tweak]]
+id = "services-xbox-accessories"
+name = "Turn off the Xbox accessories service"
+does = "The service that manages connected Xbox accessories can no longer start."
+loses = "Xbox controllers and headsets may lose functions or stop working."
+page = "services"
+group = "Services"
+words = ["Xbox controller", "gamepad"]
+level = "careful"
+after = "restart"
+admin = true
+windows = [
+    { from = 10240, to = 18362, proof = "to check: no page of Microsoft's says how it starts there" },
+    { from = 18363, to = 19045, proof = "https://learn.microsoft.com/en-us/previous-versions/windows-server/it-pro/windows-server-2019/remote/remote-desktop-services/rds-vdi-recommendations-2004" },
+    { from = 22000, to = 26200, editions = ["enterprise"], proof = "https://learn.microsoft.com/en-us/windows/iot/iot-enterprise/optimize/services" },
+    { from = 22000, to = 26200, editions = ["home", "pro", "education"], proof = "to check: Microsoft's table is of the Enterprise edition" },
+    { from = 26300, proof = "to check: Microsoft's page is older than this Windows" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/previous-versions/windows-server/it-pro/windows-server-2019/remote/remote-desktop-services/rds-vdi-recommendations-2004", licence = "facts" },
+    { url = "https://learn.microsoft.com/en-us/windows/iot/iot-enterprise/optimize/services", licence = "facts" },
+    { url = "https://github.com/hellzerg/optimizer/blob/061cb20b92e3fd688231886723d1e5ea80c2e7bb/Optimizer/OptimizeHelper.cs", licence = "facts" },
+    { url = "https://github.com/itsfatduck/optimizerDuck/blob/41a2913d14e8532c8667973af52d41c44eb033b1/optimizerDuck/Domain/Optimizations/Categories/BloatwareAndServices.cs", licence = "facts" },
+]
+
+[[tweak.service]]
+name = "XboxGipSvc"
+on = "disabled"
+off = "manual"
