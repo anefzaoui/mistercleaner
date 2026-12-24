@@ -99,18 +99,15 @@ fn value(sys: &Win32System, key: &RegKey, name: &str) -> Fact {
 /// How a service starts, from its key: what the Services window shows as its startup type.
 fn service(sys: &Win32System, control: u32, name: &str) -> Fact {
     let key = hklm(&format!(r"SYSTEM\ControlSet{control:03}\Services\{name}"));
-    let read = || -> SysResult<Option<(Option<RegValue>, Option<RegValue>)>> {
+    let read = || -> SysResult<Fact> {
         if sys.reg_key(&key)?.is_none() {
-            return Ok(None);
+            return Ok(Fact::Missing);
         }
         let start = sys.reg_value(&key, "Start")?;
-        Ok(Some((start, sys.reg_value(&key, "DelayedAutostart")?)))
+        let delayed = sys.reg_value(&key, "DelayedAutostart")?;
+        Ok(start_type(dword(start), dword(delayed)))
     };
-    match read() {
-        Ok(None) => Fact::Missing,
-        Ok(Some((start, delayed))) => start_type(dword(start), dword(delayed)),
-        Err(e) => unread(&e),
-    }
+    read().unwrap_or_else(|e| unread(&e))
 }
 
 fn start_type(start: Option<u32>, delayed: Option<u32>) -> Fact {
