@@ -240,7 +240,9 @@ Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout
 - 📋 Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
 - 📋 Privacy; AI features, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
 - 📋 Edge and other programs ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
-- 📋 Services and tasks ([#32](https://github.com/anefzaoui/mistercleaner/issues/32))
+- 🔄 Services and tasks ([#32](https://github.com/anefzaoui/mistercleaner/issues/32))
+  - 🔄 The first services and tasks as data, each with its sources and proven Windows ([the table](docs/services-and-tasks.md)); a list of those never offered, which a test holds every data file to
+  - 📋 The versions "to check", how each starts and what depends on it, read in virtual machines; what a large update of Windows sets back
 - 📋 Performance ([#33](https://github.com/anefzaoui/mistercleaner/issues/33))
 - 📋 Update settings ([#34](https://github.com/anefzaoui/mistercleaner/issues/34))
 - 📋 Network ([#35](https://github.com/anefzaoui/mistercleaner/issues/35))
