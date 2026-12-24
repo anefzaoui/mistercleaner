@@ -4,6 +4,7 @@
 //!
 //! - [`startup`]: the programs that start with Windows (#22);
 //! - [`command`]: the program a command line starts; [`lnk`]: what a shortcut starts;
+//! - [`plugins`]: the browsers' extensions (#23), read by `mcl-plugins`;
 //! - [`plain`]: any text a program wrote, made fit for one line of a list;
 //! - [`reading`]: the reading on a thread of its own, with a limit;
 //! - [`demo`]: made-up entries for tests and pictures.
@@ -18,6 +19,7 @@ pub mod command;
 pub mod demo;
 pub mod lnk;
 pub mod plain;
+pub mod plugins;
 pub mod reading;
 pub mod startup;
 
