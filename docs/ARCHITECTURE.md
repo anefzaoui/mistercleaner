@@ -156,14 +156,21 @@ and its channel: another launch brings the message forward (or gets it again, wh
 closing), `/exit` closes it. The program then ends with exit code 1. A test copy
 (`MCL_NO_FOREGROUND=1`), and a copy started where nobody sees a window (by a service), only log it.
 
-Every start begins with `win32/first.rs`, before the command line is read: from then on Windows' own
-libraries come from Windows' folder. Most are loaded at their first use (`build.rs`, `LATE`), so the
-program itself needs few from the start; `tests/start.rs` has the list and fails when a dependency
-adds one. The window draws with Windows' own OpenGL (`NativeOptions::wgl_only`), loaded before the
-window is made; if it can't be, the message about graphics comes instead. As administrator on a
-Windows 7 without update KB2533623 or KB3063858 there is a message that names it, and no window. This
-is for this program and its helpers, which are runs of it; another program started from here looks
-for its libraries as it always does. `MCL_FIRST_STEP=off` leaves the first step out, for comparison,
+Every start begins with `win32/first.rs`, before the command line is read: a library that is asked
+for by its name alone after that is looked for in Windows' folder only. Windows loads the few the
+program needs from the start before any line of ours, so they are kept few: the others are loaded at
+their first use, by their full path (`build.rs`, `LATE`). `tests/start.rs` has the list and fails
+when a dependency adds one, or when the Windows it runs on passes a function on to a library outside
+it. A library loaded by a full path of its own, as a graphics driver or another program's part in
+ours is, comes from where that path says. The window draws with Windows' own OpenGL
+(`NativeOptions::wgl_only`), loaded before the window is made; if it can't be, the message about
+graphics comes instead. A Windows 7 without update KB2533623 can't limit names to its folder: a copy
+without administrator rights then only leaves the working folder out and loads ahead the libraries
+known to be asked for by name (`BY_NAME`), and one with them doesn't go on. That is decided right
+after the first step, before the command line, the log or anything else: the app says it in a plain
+message, a helper fails. This is for this program and its helpers, which are runs of it; another
+program started from here looks for its libraries as it always does. `MCL_FIRST_STEP=off` leaves the
+first step out, for comparison, `update` starts as an administrator's copy without the update does,
 and `MCL_OPENGL=<folder>` names the OpenGL a test copy draws with (both: debug and `dev` builds).
 
 A launch that finds the lock held by a copy that doesn't answer yet (starting, or ending) tries
