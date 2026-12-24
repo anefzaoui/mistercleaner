@@ -172,7 +172,7 @@ pub enum Why {
 /// What Windows gave: each list on its own, so one that fails leaves the other.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
-    /// Windows' build number (22631).
+    /// Windows' build number (22631); 0 when it couldn't be read.
     pub build: u32,
     pub features: Result<Vec<Feature>, Why>,
     /// The packages [`wanted`] says yes to. Not asked before Windows 10.
@@ -416,6 +416,7 @@ impl Item {
                 .filter(|p| short(&p.name).eq_ignore_ascii_case(name));
             states.extend(own.map(|p| p.state));
         }
+        // Whether the packages answer for this one: only then is one that isn't there absent.
         let told = c.package.is_some() && packages.is_ok();
         let mut state = match told {
             true => State::of_packages(&states),
@@ -428,15 +429,20 @@ impl Item {
             _ if state == State::NotKnown => {
                 Some("Windows gives a state for it that says neither on nor off.".to_owned())
             }
+            (Some(name), Ok(_)) if states.is_empty() => {
+                Some(format!("Windows' list of packages has no {name}."))
+            }
             _ => None,
         };
-        // Not there, as far as is known: then the list of versions decides.
-        let absent = states.is_empty() || state == State::NotAdded;
-        if absent && c.flag == Flag::Found {
+        let absent = told && (states.is_empty() || state == State::NotAdded);
+        // What came with a later Windows can't be here, whether or not the packages were read.
+        // What went may have stayed on a PC that was upgraded: only the packages tell.
+        let early = build < c.first && (absent || !told);
+        if c.flag == Flag::Found && (absent || early) {
             return None;
         }
         let gone = c.end.filter(|end| build >= *end);
-        if absent && (build < c.first || gone.is_some()) {
+        if early || (absent && gone.is_some()) {
             state = State::NotHere;
             group = Group::NotHere;
             why = Some(match gone {
@@ -455,6 +461,12 @@ impl Item {
                 }
                 _ => None,
             };
+            if let (false, Some(end), Some(said)) = (told, gone, &mut why) {
+                said.push_str(&format!(
+                    " Microsoft's list has it for Windows before {}.",
+                    version(end)
+                ));
+            }
             if let Some(needed) = needed {
                 group = Group::Needed;
                 why = Some(match why {
@@ -502,7 +514,12 @@ impl Components {
                 out.items.push(Item::of_feature(f));
             }
         }
-        if build >= FIRST_WITH_CAPABILITIES {
+        if out.items.is_empty() && out.no_features.is_none() {
+            out.no_features = Some(Why::Empty);
+        }
+        if build == 0 {
+            out.no_packages = Some(Why::NoVersion);
+        } else if build >= FIRST_WITH_CAPABILITIES {
             out.no_packages = found.packages.as_ref().err().copied();
             let packages = found.packages.as_deref().map_err(|why| *why);
             let own = capabilities().iter();
