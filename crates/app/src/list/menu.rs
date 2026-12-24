@@ -1,8 +1,9 @@
 //! A list's context menu: opened by a right-click over the rows, Shift+F10 or the Menu key; its
-//! items act on the list's selection. Up and Down move through it, Enter or Space picks, Escape
-//! or a press anywhere else closes it.
+//! items act on the list's selection. Up and Down move through it, Enter or Space picks, Escape,
+//! Tab or a press anywhere else closes it.
 
-use egui::{Id, Key, Order, Pos2, Rect, Sense, Ui, pos2, vec2};
+use egui::accesskit::Role;
+use egui::{Id, Key, Order, Pos2, Rect, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 
 use crate::text::{self, UI};
 use crate::theme;
@@ -91,7 +92,10 @@ pub(super) fn show(ui: &Ui, id: Id, open: &mut Open, items: &[Command]) -> Menu 
                 || i.consume_key(egui::Modifiers::NONE, Key::Space),
         )
     });
-    if escape || items.is_empty() {
+    // Tab goes on to the next control, as it does without a menu; one left open would keep the
+    // arrows and Enter from it.
+    let tab = ui.input(|i| i.key_pressed(Key::Tab));
+    if escape || tab || items.is_empty() {
         return Menu::Closed;
     }
     let n = items.len();
@@ -128,6 +132,12 @@ pub(super) fn show(ui: &Ui, id: Id, open: &mut Open, items: &[Command]) -> Menu 
         .fixed_pos(at)
         .show(ui.ctx(), |ui| {
             ui.allocate_exact_size(size, Sense::hover());
+            // A reader finds the items in a menu, with their names; the keys stay with the list.
+            let menu = id.with("menu-items");
+            ui.interact(rect, menu, Sense::hover())
+                .widget_info(|| WidgetInfo::labeled(Role::Menu, true, "Actions"));
+            let inside = UiBuilder::new().max_rect(rect).accessibility_parent(menu);
+            let ui = &mut ui.new_child(inside);
             let fill = |r: Rect, c| crate::widgets::fill_px(ui, r, c);
             fill(rect, t.border);
             fill(rect.shrink(1.0), t.content_bg);
@@ -136,7 +146,8 @@ pub(super) fn show(ui: &Ui, id: Id, open: &mut Open, items: &[Command]) -> Menu 
                     pos2(at.x + PAD, at.y + PAD + k as f32 * ITEM_H),
                     vec2(w, ITEM_H),
                 );
-                let resp = ui.interact(item, id.with(("menu-item", k)), Sense::click());
+                let resp = ui.interact(item, id.with(("menu-item", k)), Sense::CLICK);
+                resp.widget_info(|| WidgetInfo::labeled(Role::MenuItem, true, c.label()));
                 if resp.hovered() {
                     open.hi = Some(k);
                 }
@@ -144,6 +155,9 @@ pub(super) fn show(ui: &Ui, id: Id, open: &mut Open, items: &[Command]) -> Menu 
                     picked = Some(*c);
                 }
                 let lit = open.hi == Some(k);
+                if lit {
+                    ui.ctx().set_accesskit_focus(resp.id);
+                }
                 let (fg, dim, bg) = if lit {
                     (t.select_text, t.select_text, t.select)
                 } else {
