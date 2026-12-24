@@ -469,7 +469,6 @@ pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
     st.table = own;
     st.shown = shown;
 
-    let others = [("Repair", 141.0), ("Rename", 179.0), ("Delete", 217.0)];
     // The button and the start behind it are there, and open in a test machine only. This goes, and
     // the constant is set, once the start is proven there.
     const _: () = assert!(
@@ -477,18 +476,21 @@ pub fn uninstall(ui: &mut Ui, r: Rect, st: &mut State) {
         "the start of an uninstaller isn't proven yet"
     );
     let open = st.asking.is_open();
-    let chosen = st.table.list.sel.ids_in(&st.shown);
-    let why = match open {
-        true => st.asking.off(chosen.len()),
-        false => Some(OFF),
-    };
-    if parts::button(ui, r, "Uninstall", 103.0, why)
-        && let Some(program) = chosen.first().and_then(|id| st.program(*id))
-    {
-        let program = program.clone();
-        st.asking.press(ui.ctx(), program);
+    let mut offs = vec![("Repair", 141.0), ("Rename", 179.0), ("Delete", 217.0)];
+    if open {
+        let chosen = st.table.list.sel.ids_in(&st.shown);
+        let why = st.asking.off(chosen.len());
+        if parts::button(ui, r, "Uninstall", 103.0, why)
+            && let Some(program) = chosen.first().and_then(|id| st.program(*id))
+        {
+            let program = program.clone();
+            st.asking.press(ui.ctx(), program);
+        }
+    } else {
+        // Closed, it takes no click at all.
+        offs.insert(0, ("Uninstall", 103.0));
     }
-    parts::off(ui, r, &others, if open { OTHERS_OFF } else { OFF });
+    parts::off(ui, r, &offs, if open { OTHERS_OFF } else { OFF });
     let field = Rect::from_min_size(pos2(p.right(879.0), p.y(278.0)), vec2(116.0, 23.0));
     search(ui, field, &mut st.search);
     if st.search != st.searched {
