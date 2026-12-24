@@ -285,7 +285,7 @@ and journalled with its old value, and can be undone where the table below names
 | `Remove` (file or folder), `RemoveEmptyFolder` | kind, size, write time; the item itself in the holding area | exact until the holding area is purged: moved back |
 | `Truncate` (empty a file in place) | size, write time; a copy of the content in the holding area | exact until purged: the copy written back into the same file |
 | `ServiceStart` | the start type (delayed included) | exact |
-| `ServiceRun` (start or stop it now) | whether it runs | exact, but only until Windows starts again: then the start type decides |
+| `ServiceRun` (start or stop it now) | whether it runs | exact, but only until Windows starts again: then the start type decides. Of a start: services Windows started along with it go on |
 | `Task` | on or off | exact |
 | `DeleteTask` | the whole task: its definition and its rule, in the journal line itself | registered again as it was, but for the record of its past runs |
 | `HideMenuEntry` | the `Blocked` or `LegacyDisable` value | exact (it is a registry value) |
@@ -611,15 +611,19 @@ first, the act, the proof that it is on the disk, then "done".
 - *When the disk says no* the change has failed in part and the batch stops: it is never "done", and its
   undo is still there. After a cut the next start looks at the target: as before is "not made"; as wanted
   is flushed first and only then "made". A start type that was half set (automatic and its delay are two
-  calls) or a task half removed is "in part", and can be put back.
+  calls) or a task half removed is "in part", and can be put back. Half set is only ever what a start
+  found after a cut (`Found::HalfSet`), never guessed later from how the start type looks.
 - *Whether a service runs is never on the disk.* Windows decides at each start, from the start type, and
   the preview says so. To switch a service off for good: stop it, then set its start type to disabled; to
   bring it back, the start type first.
 - *An undo writes only over what the engine left:* the state before, the one it made, or the half between
-  them. Anything else is newer, and is asked about (`UndoError::Drifted`).
+  them. Anything else is newer, and is asked about (`UndoError::Drifted`). A task put back doesn't start by
+  that, whatever its triggers say.
+- *An act Windows doesn't answer* (a hung task scheduler: a minute) has failed in part, since it may still
+  be done; the engine doesn't wait for it.
 - *Refused in the preview:* a service Windows protects (its launch protection, its rules, and a short list
-  Windows can't start or sign in without), one marked for deletion, a driver, one made for each account at
-  sign-in, one on its way between two states, one that takes no stop or that a running one needs, and the
+  Windows can't start, sign in or give administrator rights without: an undo needs all three), one marked
+  for deletion, a driver, one made for each account at sign-in, one on its way between two states, one that takes no stop or that a running one needs, and the
   start of a disabled one; a task this process may not write, the removal of one below
   `\Microsoft\Windows` (they can be switched off), and of one that couldn't be put back the same: it runs
   with a stored password, or by a start only Windows can register.
