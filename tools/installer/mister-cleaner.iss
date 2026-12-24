@@ -82,10 +82,11 @@ SolidCompression=yes
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
+; What ArchitecturesAllowed shows on another kind of Windows.
 #if Arch == "x86"
-WindowsVersionNotSupported=This is the setup for 32-bit Windows, and this PC runs 64-bit Windows. Take MisterCleaner-{#AppVersion}-setup.exe instead.
+WindowsVersionNotSupported=This is the setup for 32-bit Windows, and this PC runs another kind. Take MisterCleaner-{#AppVersion}-setup.exe instead.
 #else
-OnlyOnTheseArchitectures=This is the setup for 64-bit Windows, and this PC runs another kind:%n%n%1%n%nFor 32-bit Windows, take MisterCleaner-{#AppVersion}-setup-x86.exe instead.
+WindowsVersionNotSupported=This is the setup for 64-bit Windows, and this PC runs another kind. For 32-bit Windows, take MisterCleaner-{#AppVersion}-setup-x86.exe instead.
 #endif
 
 [Tasks]
