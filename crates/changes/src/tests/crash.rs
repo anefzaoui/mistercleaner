@@ -625,3 +625,85 @@ fn a_half_removed_key_written_into_since_is_asked_about() {
         assert_eq!(env.fake.value(&key, "x"), Some(RegValue::dword(2)));
     }
 }
+
+/// Half of a key is there, after a removal or an undo that was cut, and another program changed it since:
+/// a value, a new value, a new subkey, or who may use it. Before the start looks, or between that and the
+/// undo. A plain undo asks, and leaves it all as it is.
+#[test]
+fn half_a_key_that_another_program_changed_is_asked_about() {
+    type Theirs = (&'static str, fn(&Env, &RegKey));
+    let theirs: [Theirs; 5] = [
+        ("a value", |env, key| {
+            env.fake.put_value(key, "x", RegValue::dword(2));
+        }),
+        ("a new value", |env, key| {
+            env.fake.put_value(key, "new", RegValue::dword(2));
+        }),
+        ("a new subkey", |env, key| {
+            env.fake
+                .put_value(&key.child("New"), "n", RegValue::dword(2));
+        }),
+        ("its permissions", |env, key| {
+            env.fake
+                .set_key_security(key, "O:BAG:SYD:P(A;CI;KA;;;SY)(A;CI;KR;;;WD)");
+        }),
+        ("a subkey's permissions", |env, key| {
+            env.fake
+                .set_key_security(&key.child("Two"), "O:BAG:SYD:P(A;CI;KA;;;SY)(A;CI;KR;;;WD)");
+        }),
+    ];
+    for (what, change) in theirs {
+        for (cut_undo, early) in [(false, false), (false, true), (true, false), (true, true)] {
+            let what = format!("{what}, cut undo: {cut_undo}, early: {early}");
+            let env = Env::new();
+            let key = hkcu(r"Software\Half");
+            env.fake.put_value(&key, "x", RegValue::dword(1));
+            for sub in ["One", "Two"] {
+                env.fake
+                    .put_value(&key.child(sub), "y", RegValue::sz("one"));
+            }
+            let before = env.fake.snapshot();
+            let mut engine = env.open();
+            let delete = vec![Change::DeleteKey { key: key.clone() }];
+            if cut_undo {
+                run(&mut engine, delete);
+                env.fake.crash_before(Op::ImportKey);
+                let died = catch_unwind(AssertUnwindSafe(|| {
+                    engine.undo_change(1, 1, UndoOptions::default())
+                }));
+                assert!(died.is_err(), "{what}");
+                drop(engine);
+                // What a cut import leaves: its values, and some of its subkeys.
+                env.fake.put_value(&key, "x", RegValue::dword(1));
+                env.fake
+                    .put_value(&key.child("Two"), "y", RegValue::sz("one"));
+            } else {
+                let preview = engine.preview("Test", delete);
+                env.fake.crash_key_delete_partway();
+                run_crashing(engine, &preview);
+            }
+            assert!(!env.fake.key_exists(&key.child("One")), "{what}");
+            assert!(env.fake.key_exists(&key.child("Two")), "{what}");
+            if early {
+                change(&env, &key);
+            }
+            let (mut engine, recovery) = env.reopen();
+            match &recovery.found[..] {
+                [(1, 1, Found::Unknown(_))] if early => {}
+                [(1, 1, Found::Partial)] if !early => {}
+                other => panic!("{what}: {other:?}"),
+            }
+            if !early {
+                change(&env, &key);
+            }
+            let now = env.fake.snapshot();
+            let undo = engine.undo_batch(1, UndoOptions::default());
+            assert!(
+                matches!(undo.failed[..], [(1, 1, UndoError::Drifted(_))]),
+                "{what}: {undo:?}"
+            );
+            assert_eq!(env.fake.snapshot(), now, "{what}");
+            assert_ne!(now, before, "{what}");
+        }
+    }
+}
