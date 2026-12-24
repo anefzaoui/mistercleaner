@@ -31,6 +31,8 @@ mcl-changes = { path = "crates/changes" }
 mcl-debloat = { path = "crates/debloat" }
 # The Registry section: what counts as left behind, and why (#20).
 mcl-registry = { path = "crates/registry" }
+# The Debloat section's Windows tweaks: data files, states and plans (#31 to #37, #143).
+mcl-tweaks = { path = "crates/tweaks" }
 
 # Atomic file writes (ipc.json, later the settings), the same storytold craft-libs commit as
 # Mister Download Manager uses.
@@ -149,6 +151,8 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 # Custom Clean's definitions (crates/cleaners): BleachBit's CleanerML files are XML, and some of
 # their actions filter names with regular expressions.
 roxmltree = "0.21.3"
+# The tweaks' data files (crates/tweaks/data): the version the build already brings (winresource).
+toml = { version = "1.2.3", default-features = false, features = ["std", "parse", "serde"] }
 regex = { version = "1.12", default-features = false, features = ["std", "perf", "unicode"] }
 # Tests: the vendored definitions' SHA-256 against their manifest (crates/cleaners/data).
 sha2 = "0.11.3"

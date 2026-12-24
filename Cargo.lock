@@ -2393,6 +2393,16 @@ name = "mcl-sysinfo"
 version = "0.1.0-pre.1"
 
 [[package]]
+name = "mcl-tweaks"
+version = "0.1.0-pre.1"
+dependencies = [
+ "mcl-changes",
+ "serde",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "mcl-update"
 version = "0.1.0-pre.1"
 dependencies = [
