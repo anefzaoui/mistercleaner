@@ -206,3 +206,49 @@ fn after_a_stop_or_a_failure_no_set_is_asked_about() {
 fn full() -> SysError {
     SysError::new(ErrorKind::Other, "there is no room").with_code(112)
 }
+
+/// Whichever write finds no room: the holding area's, the journal's, or a key's saved copy.
+#[test]
+fn a_full_drive_is_told_apart_from_any_other_failure() {
+    let denied = SysError::new(ErrorKind::AccessDenied, "no").with_code(5);
+    for (error, why) in [(full(), Halt::Full), (denied, Halt::Broke)] {
+        let env = Env::new();
+        let key = hkcu(r"Software\Test");
+        env.fake.put_value(&key, "x", RegValue::dword(1));
+        let mut engine = env.open();
+        env.fake.fail(Op::DeleteValue, 0, error);
+        let name = "x".to_owned();
+        let report = run(&mut engine, vec![Change::DeleteValue { key, name }]);
+        assert_eq!(report.halt, Some(why));
+    }
+
+    let (env, changes) = files(crate::CHUNK as u32 + 1);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes);
+    env.fake
+        .before_op(Op::Move, crate::CHUNK - 1, |_| room::set(Some(0)));
+    let report = engine.run(&preview, &mut yes);
+    room::set(None);
+    let report = report.expect("a report");
+    assert_eq!(
+        (report.done.len(), report.halt),
+        (crate::CHUNK, Some(Halt::Full))
+    );
+
+    let env = Env::new();
+    let key = hkcu(r"Software\Large");
+    let large = RegValue::sz(&"x".repeat(200_000));
+    env.fake.put_value(&key, "large", large);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", vec![Change::DeleteKey { key: key.clone() }]);
+    room::set(Some(50_000));
+    let report = engine.run(&preview, &mut yes);
+    room::set(None);
+    let report = report.expect("a report");
+    assert!(env.fake.key_exists(&key));
+    assert_eq!(report.halt, Some(Halt::Full));
+
+    // One that comes to its end has none.
+    let (env, changes) = files(1);
+    assert_eq!(run(&mut env.open(), changes).halt, None);
+}
