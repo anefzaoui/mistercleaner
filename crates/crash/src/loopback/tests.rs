@@ -190,14 +190,16 @@ fn a_dump_request_reads_back() {
         process_id: 42,
         thread_id: 7,
         exception_code: 0xC000_0005_u32 as i32,
+        number: 9,
     };
     let mut b = [0u8; DUMP_REQUEST];
     b[..8].copy_from_slice(&req.exception_pointers.to_le_bytes());
     b[8..12].copy_from_slice(&req.process_id.to_le_bytes());
     b[12..16].copy_from_slice(&req.thread_id.to_le_bytes());
     b[16..20].copy_from_slice(&req.exception_code.to_le_bytes());
+    b[20..].copy_from_slice(&req.number.to_le_bytes());
     assert_eq!(DumpRequest::read(&b), Some(req));
-    assert_eq!(DumpRequest::read(&b[..19]), None);
+    assert_eq!(DumpRequest::read(&b[..DUMP_REQUEST - 1]), None);
 }
 
 /// The app's messages reach the handler in order, a ping waits for them, and the app's leaving
@@ -746,6 +748,7 @@ fn the_dump_is_given_up_once_the_app_left() {
         process_id: child.id(),
         thread_id: 0,
         exception_code: 0,
+        number: 1,
     };
     let dump = |name: &str| {
         let file = File::create(dir.path().join(name)).unwrap();
