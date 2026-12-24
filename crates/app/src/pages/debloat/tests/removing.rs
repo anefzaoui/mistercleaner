@@ -231,6 +231,8 @@ fn a_test_never_reaches_this_pc() {
     let mut p = Page::of(whole);
     p.until("measured", |p| p.st.facts.sizes_changed() == 8);
     p.frame(vec![]);
+    p.tick("Calculator");
+    assert!(p.ticked().is_empty());
     assert!(!p.node(words::REMOVE).on);
 }
 
