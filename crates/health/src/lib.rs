@@ -6,4 +6,5 @@
 //!
 //! The rule both keep: what couldn't be looked at is said, and never counts as fine.
 
+pub mod cards;
 pub mod protection;
