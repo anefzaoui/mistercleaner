@@ -196,6 +196,7 @@ Phase E, the classic cleaner's features done properly:
 - 🔄 Registry: low-risk checks with a backup before every fix ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
   - ✅ The rules of the first six checks (Missing Shared DLLs, Unused File Extensions, Applications, Application Paths, Run At Startup, MUI Cache), tried on a made-up PC
   - ✅ The scan and its list, each entry with why it is there, and Save to text file
+  - ✅ Four more checks: ActiveX and Class Issues, Type Libraries, Fonts, Help Files; classes and type libraries are never ticked by themselves
   - 📋 Fixing the account's own entries: a backup file, one by one or all at once, and Undo
   - 📋 Fixing what is everyone's on the PC, with one question for administrator rights
 - 📋 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
