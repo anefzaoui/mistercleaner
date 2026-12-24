@@ -174,14 +174,17 @@ impl View {
     }
 
     /// Works out the states and the rows again when the facts, the search or the filter changed.
-    /// `facts` has its number: 0 while there are none.
-    fn look(&mut self, facts: Option<&Facts>, number: usize) {
+    /// `facts` has its number: 0 while they are read, 1 when that went wrong, with why.
+    fn look(&mut self, facts: Result<&Facts, Option<&str>>, number: usize) {
         let from = (number, self.search.clone(), self.filter);
         if self.from.as_ref() == Some(&from) {
             return;
         }
         if self.from.as_ref().map(|f| f.0) != Some(number) {
-            let state = |t| facts.map(|f| mcl_tweaks::state(t, f));
+            let state = |t| match facts {
+                Ok(facts) => Some(mcl_tweaks::state(t, facts)),
+                Err(why) => why.map(|why| Now::Unread(why.to_owned())),
+            };
             self.now = self.tweaks.iter().map(state).collect();
         }
         self.from = Some(from);
@@ -217,7 +220,7 @@ impl View {
         (id >= FIRST_TWEAK).then_some(id)
     }
 
-    /// The line under the title: "12 tweaks for this PC, 3 of them on. 4 are for another Windows."
+    /// The line under the title: "12 tweaks for this PC, 3 of them on. 4 more aren't for this PC."
     fn summary(&self) -> String {
         if self.now.iter().any(Option::is_none) {
             return count(self.tweaks.len(), "tweak", "tweaks") + ".";
@@ -229,6 +232,10 @@ impl View {
         let on = match on {
             0 => "none of them on".to_owned(),
             n => format!("{n} of them on"),
+        };
+        let on = match of(|n| matches!(n, Now::Unread(_))) {
+            0 => on,
+            n => format!("{on}, {n} couldn't be read"),
         };
         let other = match other {
             0 => String::new(),
@@ -247,7 +254,6 @@ fn count(n: usize, one: &str, more: &str) -> String {
 /// this Windows has no such file.
 fn icon(page: &str) -> Known {
     let file = match page {
-        "components" => r"System32\OptionalFeatures.exe",
         "performance" => r"System32\perfmon.exe",
         "services" => r"System32\filemgmt.dll",
         "network" => r"System32\ncpa.cpl",
@@ -445,6 +451,7 @@ pub fn page(ui: &mut Ui, r: Rect, page: Page, st: &mut State) {
     let tweaks = v.tweaks.clone();
     v.facts.start(ui.ctx(), "tweaks", move || read(&tweaks));
     let slot = v.facts.now();
+    // What the page says of it, and what each state does.
     let trouble = match slot.got(LIMIT) {
         Got::Reading => {
             // The limit passes without anything else to wake the window.
@@ -452,20 +459,24 @@ pub fn page(ui: &mut Ui, r: Rect, page: Page, st: &mut State) {
             None
         }
         Got::Read(_) => None,
-        Got::TimedOut => Some(
+        Got::TimedOut => Some((
             "Windows didn't answer in time. Go to another page for a moment and come back to ask again.",
-        ),
-        Got::Failed => Some(
+            "Windows didn't answer in time",
+        )),
+        Got::Failed => Some((
             "The states couldn't be read: something went wrong inside Mister Cleaner. The log says more.",
-        ),
+            "something went wrong inside Mister Cleaner",
+        )),
     };
     let facts = match &slot {
         Slot::Read(facts) => Some(facts.clone()),
         _ => None,
     };
-    let number = facts
-        .as_ref()
-        .map_or(0, |f| std::sync::Arc::as_ptr(f) as usize);
+    let number = match &facts {
+        Some(facts) => std::sync::Arc::as_ptr(facts) as usize,
+        None => usize::from(trouble.is_some()),
+    };
+    let known = facts.as_deref().ok_or(trouble.map(|(_, why)| why));
 
     let t = theme::get();
     heading(ui, r, page.label, "");
@@ -484,9 +495,9 @@ pub fn page(ui: &mut Ui, r: Rect, page: Page, st: &mut State) {
         }
         x += wide + 6.0;
     }
-    v.look(facts.as_deref(), number);
+    v.look(known, number);
     match trouble {
-        Some(words) => line(ui, r.min + vec2(16.0, 38.0), words, t.text),
+        Some((words, _)) => line(ui, r.min + vec2(16.0, 38.0), words, t.text),
         None => line(ui, r.min + vec2(16.0, 38.0), &v.summary(), t.text_dim),
     }
 
@@ -528,18 +539,12 @@ pub fn page(ui: &mut Ui, r: Rect, page: Page, st: &mut State) {
     table::show(ui, &shown, &*v, &mut list);
     v.table = list;
     w::frame(ui, lower);
-    chosen(
-        ui,
-        lower.shrink2(vec2(12.0, 8.0)),
-        v,
-        facts.as_deref(),
-        number,
-    );
+    chosen(ui, lower.shrink2(vec2(12.0, 8.0)), v, known, number);
 }
 
 /// The chosen tweak, from top to bottom: what it is, what it takes away, its warning, what it
 /// changes; the switch comes last, so everything there is to read stands before it.
-fn chosen(ui: &mut Ui, r: Rect, v: &mut View, facts: Option<&Facts>, number: usize) {
+fn chosen(ui: &mut Ui, r: Rect, v: &mut View, facts: Result<&Facts, Option<&str>>, number: usize) {
     let c = theme::get();
     let Some(id) = v.chosen() else {
         line(
@@ -601,10 +606,9 @@ fn chosen(ui: &mut Ui, r: Rect, v: &mut View, facts: Option<&Facts>, number: usi
         // Without facts, the values are named all the same: only "now" isn't known.
         let none = Facts::default();
         v.details = mcl_tweaks::details(t, facts.unwrap_or(&none));
-        if facts.is_none() {
-            v.details
-                .iter_mut()
-                .for_each(|d| d.now = "Reading...".into());
+        if let Err(trouble) = facts {
+            let now = trouble.map_or("Reading...", |_| "couldn't be read");
+            v.details.iter_mut().for_each(|d| d.now = now.to_owned());
         }
         v.details_table = table::State::default();
     }
@@ -619,10 +623,7 @@ fn chosen(ui: &mut Ui, r: Rect, v: &mut View, facts: Option<&Facts>, number: usi
         cols: &DETAIL_COLS,
         ids: &ids,
         levels: &[],
-        message: ids.is_empty().then_some(match facts {
-            Some(_) => "Nothing on this Windows.",
-            None => "Reading...",
-        }),
+        message: ids.is_empty().then_some("Nothing on this Windows."),
         menu: &[Command::Copy],
         take_keys: false,
         dev: "tweak-details",
@@ -631,9 +632,11 @@ fn chosen(ui: &mut Ui, r: Rect, v: &mut View, facts: Option<&Facts>, number: usi
 }
 
 /// What stands beside the switch: why it can't be used.
-fn why_not(t: &Tweak, facts: Option<&Facts>, want: Want) -> String {
-    let Some(facts) = facts else {
-        return "Its state isn't known yet.".to_owned();
+fn why_not(t: &Tweak, facts: Result<&Facts, Option<&str>>, want: Want) -> String {
+    let facts = match facts {
+        Ok(facts) => facts,
+        Err(None) => return "Its state isn't known yet.".to_owned(),
+        Err(Some(why)) => return format!("It couldn't be read: {why}."),
     };
     match mcl_tweaks::plan(t, facts, want) {
         Err(mcl_tweaks::NoPlan::Already) if t.kind == Kind::Protection => {

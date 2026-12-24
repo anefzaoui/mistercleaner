@@ -168,7 +168,9 @@ fn the_made_up_tweaks_are_right_and_show_each_state() {
 fn the_page_lists_what_is_for_this_pc_by_group() {
     let mut p = Shown::ready();
     assert_eq!(p.listed(), NAMES[..6]);
-    assert!(p.shows("6 tweaks for this PC, 1 of them on. 1 more isn't for this PC."));
+    assert!(p.shows(
+        "6 tweaks for this PC, 1 of them on, 1 couldn't be read. 1 more isn't for this PC."
+    ));
     assert!(p.shows("Diagnostic data"));
     let row = "Turn off harbour reports, state: Off, level: Careful, takes effect: Restart";
     assert!(p.says(row), "{:?}", p.said);
@@ -323,6 +325,13 @@ fn what_isnt_known_is_never_shown_as_off() {
     let mut p = Shown::of(|_| panic!("on purpose"));
     p.until("failed", |p| p.shows("The states couldn't be read"));
     assert!(!p.says("state: Off"));
+    // Nothing is read any more, and no tweak is said to be for another PC.
+    assert!(p.says("state: Couldn't be read"));
+    for words in ["Reading...", "Not for this PC", "isn't known yet"] {
+        assert!(!p.shows(words) && !p.says(words), "{words}: {:?}", p.said);
+    }
+    assert!(p.shows("It couldn't be read: something went wrong"));
+    assert_eq!(p.listed(), NAMES);
 }
 
 /// The facts are read once a visit, and again on the next.
