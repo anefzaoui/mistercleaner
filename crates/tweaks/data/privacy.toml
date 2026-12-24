@@ -1101,3 +1101,43 @@ kind = "dword"
 on = 1
 off = "not there"
 also-off = [0]
+
+[[tweak]]
+id = "start-web-search"
+name = "No web results in Start's search"
+does = "What you type into Start's search stays on this PC instead of going to Bing."
+loses = "Search finds no web pages and answers, and File Explorer no longer suggests what you searched before."
+page = "privacy"
+group = "Search and Bing"
+words = ["Bing", "internet"]
+level = "careful"
+after = "explorer"
+admin = true
+settings = "ms-settings:search-permissions"
+windows = [
+    { from = 10240, proof = "to check: Microsoft's page names only File Explorer's search box; other projects say it also stops Bing" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-windowsexplorer#disablesearchboxsuggestions", licence = "facts" },
+    { url = "https://github.com/farag2/Sophia-Script-for-Windows", licence = "MIT" },
+    { url = "https://github.com/Disassembler0/Win10-Initial-Setup-Script", licence = "MIT" },
+]
+
+[[tweak.registry]]
+key = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Search'
+name = "BingSearchEnabled"
+kind = "dword"
+on = 0
+off = "not there"
+also-off = [1]
+to = 18363
+
+[[tweak.registry]]
+key = 'HKCU\Software\Policies\Microsoft\Windows\Explorer'
+name = "DisableSearchBoxSuggestions"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
+from = 19041
