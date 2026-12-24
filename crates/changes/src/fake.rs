@@ -118,6 +118,9 @@ struct Failure {
     crash: bool,
 }
 
+/// Files by path, as they were; none: there was none.
+type Were = Vec<(String, Option<FakeEntry>)>;
+
 #[derive(Debug, Default)]
 struct FakeState {
     keys: BTreeMap<String, FakeKey>,
@@ -125,7 +128,7 @@ struct FakeState {
     keys_on_disk: BTreeMap<String, FakeKey>,
     /// What the last step with files was before it, by path, and how often a journal had been put on
     /// the disk by then.
-    last_step: Option<(u64, Vec<(String, Option<FakeEntry>)>)>,
+    last_step: Option<(u64, Were)>,
     /// Link keys a test made, as (link, target) ids; Windows' own are in [`links`].
     key_links: Vec<(String, String)>,
     files: BTreeMap<String, FakeEntry>,
