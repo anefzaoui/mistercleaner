@@ -567,8 +567,17 @@ fn the_plan_leaves_out_what_became_ours_since() {
             })
             .collect()
     };
-    assert_eq!(paths(&plan.targets), [stays]);
-    assert_eq!(paths(&plan.left_out), [linked, swapped]);
+    assert_eq!(paths(&plan.targets), std::slice::from_ref(&stays));
+    assert_eq!(paths(&plan.left_out), std::slice::from_ref(&linked));
+    // Its folder is a link now: what was listed isn't there, wherever the link leads.
+    assert_eq!(paths(&plan.gone), std::slice::from_ref(&swapped));
+
+    // A file that something else has deleted since is gone, not ours.
+    fs::remove_file(&stays).unwrap();
+    let plan = a.plan(&NoRegistry).unwrap();
+    assert_eq!(plan.targets, []);
+    assert_eq!(paths(&plan.left_out), [linked]);
+    assert_eq!(paths(&plan.gone), [stays, swapped]);
 }
 
 /// Our folder's way leads elsewhere since: what was listed there is ours now, and so is no longer
@@ -612,8 +621,8 @@ fn the_plan_goes_by_our_folders_and_the_folders_listed_as_they_are_then() {
     assert_eq!(paths(&plan.targets), with_folder(&stays));
     let mut left = vec![f.at(r"Local\Now")];
     left.extend(with_folder(&file));
-    left.extend(with_folder(&gone));
     assert_eq!(paths(&plan.left_out), left);
+    assert_eq!(paths(&plan.gone), with_folder(&gone));
 }
 
 /// A registry value, or a key's default value, that names our folder since.

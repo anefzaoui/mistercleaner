@@ -10,6 +10,7 @@ use super::account::Account;
 use super::catalog::{self, Row};
 use super::task::{Analyzing, Detecting, Polled, Report, Selected};
 use super::ticks::Ticks;
+use crate::appicons::Known;
 
 /// What a tab is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,6 +129,24 @@ impl Custom {
         }
     }
 
+    /// The Applications tab's rows are there, and their ticks with them.
+    pub fn apps_found(&self) -> bool {
+        self.apps.is_some()
+    }
+
+    /// The installed applications are these, all as they start: nothing of this PC is looked at.
+    #[cfg(test)]
+    pub fn found(&mut self, rows: Vec<Row>) {
+        self.apps_on = vec![false; rows.len()];
+        self.apps = Some(rows);
+    }
+
+    /// The search for the installed applications failed.
+    #[cfg(test)]
+    pub fn not_found(&mut self) {
+        (self.apps, self.detecting, self.apps_failed) = (None, None, true);
+    }
+
     /// Whether the installed applications are being looked for.
     pub fn finding_apps(&self) -> bool {
         self.detecting.is_some()
@@ -178,6 +197,29 @@ impl Custom {
             account,
             move || wake(),
         ));
+    }
+
+    /// The icon of the row a result names "System - Temporary Files": its own, else its group's.
+    pub fn icon(&self, label: &str) -> Option<&Known> {
+        let apps = self.apps.as_deref().unwrap_or(&[]);
+        let mut of_group = None;
+        for row in self.windows.iter().chain(apps) {
+            match row {
+                Row::Group { icon, .. } => of_group = icon.as_ref(),
+                Row::Item {
+                    group,
+                    label: item,
+                    icon,
+                    ..
+                } => {
+                    let rest = label.strip_prefix(group.as_str());
+                    if rest.and_then(|r| r.strip_prefix(" - ")) == Some(item.as_str()) {
+                        return icon.as_ref().or(of_group);
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// The ticked rows of both tabs, Windows first.
@@ -254,7 +296,7 @@ impl Custom {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::cleaning::account::{memory_registry, test_env};
     use std::path::Path;
@@ -275,7 +317,9 @@ mod tests {
         })
     }
 
-    fn custom(root: &Path) -> Custom {
+    /// The list on a made-up account below `root`; "Delta Logs" is ticked where `Program Files\Delta`
+    /// is.
+    pub(crate) fn custom(root: &Path) -> Custom {
         let root = mcl_cleaners::real_path(root).unwrap();
         let account = Account {
             env: test_env(&root),

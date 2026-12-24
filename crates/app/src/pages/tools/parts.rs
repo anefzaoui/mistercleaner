@@ -90,6 +90,44 @@ pub fn off(ui: &mut Ui, r: Rect, buttons: &[(&str, f32)], why: &str) {
     }
 }
 
+/// The button `name` beside the list at `y`; true when it was pressed. `off`: why it can't be.
+pub fn button(ui: &mut Ui, r: Rect, name: &str, y: f32, off: Option<&str>) -> bool {
+    let c = theme::get();
+    let p = Place::new(r);
+    let r = Rect::from_min_size(pos2(p.right(879.0), p.y(y)), vec2(119.0, 33.0));
+    // One id whether it is on or off, so that the keys stay on it.
+    let id = Id::unique(("tools-button", name));
+    let resp = ui.interact(r, id, Sense::click());
+    let (ink, bg) = match off {
+        Some(_) => (c.action_off_text, c.action_off_bg),
+        None if resp.hovered() => (c.action_text, c.action_hover),
+        None => (c.action_text, c.action),
+    };
+    px_rect(ui, r, bg);
+    text::draw_centered(ui, r.center().x, r.top() + 10.0, name, UI_BOLD, ink, bg);
+    if resp.has_focus() {
+        crate::list::focus_mark(ui, r.shrink(3.0), ink);
+    }
+    resp.widget_info(|| WidgetInfo::labeled(accesskit::Role::Button, off.is_none(), name));
+    if let Some(why) = off {
+        ui.ctx()
+            .accesskit_node_builder(id, |b| b.set_description(why));
+    }
+    resp.clicked() && off.is_none()
+}
+
+/// `words` as [`aside`], said by a screen reader when they change.
+pub fn told(ui: &mut Ui, id: Id, r: Rect, y: f32, words: &str) {
+    aside(ui, r, y, words);
+    let p = Place::new(r);
+    let lines = wrap(ui, words, 117.0).len() as f32;
+    let at = Rect::from_min_size(pos2(p.right(880.0), p.y(y)), vec2(117.0, 14.0 * lines));
+    ui.interact(at, id, Sense::hover())
+        .widget_info(|| WidgetInfo::labeled(accesskit::Role::Label, true, words));
+    ui.ctx()
+        .accesskit_node_builder(id, |b| b.set_live(accesskit::Live::Polite));
+}
+
 /// `words` in the column of the buttons, from `y` down.
 pub fn aside(ui: &Ui, r: Rect, y: f32, words: &str) {
     let c = theme::get();
