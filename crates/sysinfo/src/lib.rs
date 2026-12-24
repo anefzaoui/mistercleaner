@@ -18,6 +18,7 @@ pub mod os;
 pub mod os_more;
 pub mod pci;
 pub mod ram;
+pub mod save;
 pub mod select;
 pub mod smbios;
 pub mod speak;
