@@ -2,15 +2,14 @@
 //! back or none, wherever the program is cut and whatever the browser made meanwhile.
 
 use super::*;
+use crate::engine::LOOKED;
 use crate::fake::{Head, Op};
 use crate::journal::{FILE, room};
 use crate::{
-    Action, BatchKind, CHUNK, ErrorKind, Found, HOLDING, Left, Named, Names, Outcome, Refusal,
-    Status, UndoError, UndoOptions,
+    Action, BatchKind, CHUNK, ErrorKind, Found, HOLDING, HalfSet, Left, Named, Names, Outcome,
+    Refusal, Status, UndoError, UndoOptions,
 };
 use std::fs;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// The database, its log and its index, in the order they go; and a file before and one after them that
@@ -417,7 +416,9 @@ fn a_journal_that_cant_be_written_leaves_the_set_whole() {
             drop(env.reopen());
             whole(env, what);
             if act != "delete" {
-                let undo = env.open().undo_batch(1, force(false));
+                let mut undo = env.open().undo_batch(1, force(false));
+                // Not even the line that begins the batch could be written.
+                undo.failed.retain(|f| f.2 != UndoError::NoSuchChange);
                 assert!(undo.failed.is_empty(), "{act}, {what}: {:?}", undo.failed);
                 assert_eq!(disk(env), before, "{act}, {what}");
             }
@@ -547,14 +548,15 @@ fn half_a_set_comes_back_once_its_place_is_free() {
 fn half_a_set_in_use_waits_for_the_next_start() {
     let (env, _) = cut_clean(4);
     let half = stand(&env);
-    env.fake
-        .fail(Op::OpenSet, 0, error(ErrorKind::InUse).with_code(32));
+    // One that never went.
+    env.fake.open_elsewhere(&at(DB[2]));
     let (engine, recovery) = env.reopen();
     assert_eq!(stand(&env), half);
     assert!(recovery.found.iter().all(|f| ![2, 3, 4].contains(&f.1)));
     let steps = &engine.batch(1).expect("the batch").steps;
     assert!((2..=4).all(|seq| steps[&seq].status == Status::Pending));
     drop(engine);
+    env.fake.close_elsewhere(&at(DB[2]));
     drop(env.reopen());
     assert_eq!(stand(&env), ALL_HERE);
 }
@@ -655,7 +657,12 @@ fn an_undo_in_two_halves_is_settled_at_the_next_start() {
     env.fake.fail(Op::Move, 2, error(ErrorKind::AccessDenied));
     // Counted from the first failure on: the very next move.
     env.fake.fail(Op::Move, 0, error(ErrorKind::AccessDenied));
-    assert_eq!(engine.undo_batch(1, force(false)).failed.len(), 3);
+    let undo = engine.undo_batch(1, force(false));
+    assert_eq!(undo.failed.len(), 3);
+    for (_, seq, why) in &undo.failed {
+        assert!(matches!(why, UndoError::Apart(_)), "{seq}: {why:?}");
+    }
+    assert_eq!(engine.half_sets().len(), 1);
     assert_eq!(stand(&env), ([false, false, true], [true, true, false]));
     assert_eq!(
         engine.undo_change(1, 2, force(true)),
@@ -895,48 +902,62 @@ fn a_database_whose_names_werent_told_stays() {
 
 // ---- What keeps its program away ----
 
-/// Asked once, before anything of the set is opened; kept until the last file has moved, and let go then.
-#[test]
-fn what_keeps_the_program_away_is_held_while_the_set_moves() {
-    struct Lock(Arc<AtomicUsize>);
-    impl Drop for Lock {
-        fn drop(&mut self) {
-            self.0.store(2, Ordering::SeqCst);
-        }
-    }
+/// The lock file of the set's program.
+fn lock() -> PathBuf {
+    at("parent.lock")
+}
+
+/// [`world`] with that file, and what the preview says of it.
+fn locked_world() -> (Env, Vec<Change>) {
     let (env, changes) = world();
+    env.fake.put_file(&lock(), 0);
+    (env, changes)
+}
+
+fn locked(engine: &Engine<FakeSystem>, changes: Vec<Change>) -> Preview {
+    preview(engine, changes).locked_by(FIRST, vec![lock()])
+}
+
+/// Its program is kept closed before anything of the set is opened, until the last file has moved, and no
+/// longer; so in a clean, an undo, and a start that makes the set whole.
+#[test]
+fn the_program_is_kept_closed_while_the_set_moves() {
+    let look = |env: &Env, op, n, want: bool| {
+        let looked = move |f: &FakeSystem| assert_eq!(f.keeps_closed(), want, "{op:?} {n}");
+        env.fake.before_op(op, n, looked);
+    };
+    let (env, changes) = locked_world();
     let mut engine = env.open();
-    // 0: not asked, 1: held, 2: let go.
-    let state = Arc::new(AtomicUsize::new(0));
-    let mine = state.clone();
-    let preview = preview(&engine, changes).held_by(FIRST, move || {
-        assert_eq!(mine.swap(1, Ordering::SeqCst), 0, "asked once");
-        Ok(Box::new(Lock(mine.clone())))
-    });
+    let preview = locked(&engine, changes);
     // Each counted from the one before it of its kind: the first file's move, the set's last and the one
     // after it.
-    for (op, n, want) in [
-        (Op::Move, 0, 0),
-        (Op::OpenSet, 0, 1),
-        (Op::Move, 2, 1),
-        (Op::Move, 0, 2),
-    ] {
-        let state = state.clone();
-        let looked =
-            move |_: &FakeSystem| assert_eq!(state.load(Ordering::SeqCst), want, "{op:?} {n}");
-        env.fake.before_op(op, n, looked);
-    }
+    look(&env, Op::Move, 0, false);
+    look(&env, Op::OpenSet, 0, true);
+    look(&env, Op::Move, 2, true);
+    look(&env, Op::Move, 0, false);
     let report = engine.run(&preview, &mut yes).expect("runs");
     assert_eq!(report.done.len(), 5);
-    assert_eq!(state.load(Ordering::SeqCst), 2);
+    // The undo begins with the last file.
+    look(&env, Op::Move, 0, false);
+    look(&env, Op::OpenSet, 0, true);
+    look(&env, Op::Move, 2, true);
+    assert!(engine.undo_batch(1, force(false)).failed.is_empty());
+    assert!(!env.fake.keeps_closed());
+
+    let env = locked_half();
+    look(&env, Op::OpenSet, 0, true);
+    drop(env.reopen());
+    assert_eq!(stand(&env), ALL_HERE);
+    assert!(!env.fake.keeps_closed());
 }
 
 /// Its browser runs: all of it stays, with that reason, and nothing was opened.
 #[test]
 fn a_set_whose_program_runs_stays() {
-    let (env, changes) = world();
+    let (env, changes) = locked_world();
     let mut engine = env.open();
-    let preview = preview(&engine, changes).held_by(FIRST, || Err(Left::InUse));
+    let preview = locked(&engine, changes);
+    env.fake.open_elsewhere(&lock());
     env.fake.before_op(Op::OpenSet, 0, |_| panic!("opened"));
     let report = engine.run(&preview, &mut yes).expect("runs");
     assert_eq!(report.done, vec![1, 5]);
@@ -945,6 +966,280 @@ fn a_set_whose_program_runs_stays() {
         vec![(2, Left::InUse), (3, Left::InUse), (4, Left::InUse)]
     );
     assert_eq!(stand(&env), ALL_HERE);
+}
+
+/// Nor does it come back while its browser runs, `force` or not.
+#[test]
+fn a_set_whose_program_runs_doesnt_come_back() {
+    let (env, changes) = locked_world();
+    let mut engine = env.open();
+    let preview = locked(&engine, changes);
+    engine.run(&preview, &mut yes).expect("runs");
+    env.fake.open_elsewhere(&lock());
+    for forced in [false, true] {
+        match engine.undo_change(1, 2, force(forced)) {
+            Err(UndoError::System(e)) => assert_eq!(e.kind, ErrorKind::InUse),
+            r => panic!("{r:?}"),
+        }
+        assert_eq!(stand(&env), ALL_HELD);
+    }
+    env.fake.take_away(&lock());
+    assert_eq!(engine.undo_change(1, 2, force(false)), Ok(()));
+}
+
+/// The clean of a set with a lock file, cut when its first file has moved.
+fn locked_half() -> Env {
+    let (env, changes) = locked_world();
+    let mut engine = env.open();
+    let preview = locked(&engine, changes);
+    env.fake.before_op(Op::Move, 2, |_| panic!("cut"));
+    let died = catch_unwind(AssertUnwindSafe(|| engine.run(&preview, &mut yes)));
+    assert!(died.is_err());
+    assert_eq!(stand(&env), ([false, true, true], [true, false, false]));
+    env
+}
+
+/// The browser started before Mister Cleaner: no start moves anything of its database, neither back nor on,
+/// and each says that the set waits. The first start after the browser has closed makes it whole.
+#[test]
+fn a_start_moves_nothing_while_the_program_runs() {
+    for new in [false, true] {
+        let env = locked_half();
+        if new {
+            env.fake.put_file(&at(DB[0]), 77);
+        }
+        env.fake.open_elsewhere(&lock());
+        let was = stand(&env);
+        for _ in 0..2 {
+            let (_, recovery) = env.reopen();
+            assert_eq!(stand(&env), was, "new {new}");
+            assert_eq!(recovery.halves.len(), 1, "new {new}");
+            assert!(recovery.halves[0].waiting, "new {new}");
+        }
+        env.fake.take_away(&lock());
+        let (_, recovery) = env.reopen();
+        assert!(recovery.halves.is_empty(), "new {new}: {recovery:?}");
+        match new {
+            false => assert_eq!(stand(&env), ALL_HERE),
+            true => assert_eq!(stand(&env), ([true, false, false], [true; 3])),
+        }
+    }
+}
+
+// ---- Two halves that stay ----
+
+/// The power goes after `a.db` moved. Its browser starts first, makes a new one and deletes the old log, as
+/// SQLite does: from now on the old one can't come back.
+fn left_in_halves() -> Env {
+    let (env, _) = cut_clean(4);
+    assert_eq!(stand(&env), ([false, true, true], [true, false, false]));
+    env.fake.put_file(&at(DB[0]), 77);
+    env.fake.take_away(&at(DB[1]));
+    env
+}
+
+/// It is said at every start, no purge deletes what is held of it, and the person can take it out: into
+/// an empty folder only, and the new files stay as they are.
+#[test]
+fn a_set_that_stays_in_halves_is_told_kept_and_can_be_taken_out() {
+    let env = left_in_halves();
+    let half = HalfSet {
+        batch: 1,
+        set: FIRST,
+        held: vec![at(DB[0])],
+        not_held: vec![at(DB[1]), at(DB[2])],
+        waiting: false,
+    };
+    for _ in 0..2 {
+        let (_, recovery) = env.reopen();
+        assert_eq!(recovery.halves, vec![half.clone()]);
+    }
+    let mut engine = env.open();
+    env.fake.advance(Duration::from_secs(9));
+    let later = env.fake.now();
+    let freed = engine.purge(BatchKind::Other, later).expect("purges");
+    assert!(freed.purged.iter().all(|at| at.1 != FIRST), "{freed:?}");
+    assert!(freed.kept.contains(&(1, FIRST)), "{freed:?}");
+    engine.purge_batch(1).expect("purges");
+    assert!(stand(&env).1[0], "the held part is all there is of it");
+    for forced in [false, true] {
+        assert!(engine.undo_change(1, FIRST, force(forced)).is_err());
+    }
+
+    // Not where the new files are, nor anywhere with something in it.
+    let new = env.fake.file(&at(DB[0]));
+    let full = p(r"D:\Full");
+    env.fake.put_dir(&full);
+    env.fake.put_file(&full.join("mine"), 5);
+    for folder in [p(r"D:\Junk"), full] {
+        match engine.take_out(1, FIRST, &folder) {
+            Err(UndoError::InTheWay(_)) => {}
+            r => panic!("{r:?}"),
+        }
+    }
+    let relative = engine.take_out(1, FIRST, &p("out"));
+    assert_eq!(relative, Err(UndoError::Refused(Refusal::NotAbsolute)));
+    assert!(stand(&env).1[0]);
+
+    let out = p(r"D:\Out");
+    let copies = engine.take_out(1, FIRST, &out).expect("taken out");
+    assert_eq!(copies, vec![out.join(DB[0])]);
+    assert_eq!(env.fake.file(&copies[0]).expect("there").size, 2);
+    assert_eq!(env.fake.file(&at(DB[0])), new);
+    assert_eq!(stand(&env).1, [false; 3]);
+    assert!(engine.half_sets().is_empty());
+    drop(engine);
+    let (_, recovery) = env.reopen();
+    assert!(recovery.halves.is_empty() && recovery.found.is_empty());
+}
+
+/// Taken out, a file is held or its copy is whole, wherever it is cut; and a copy that fails leaves all
+/// held and no copy.
+#[test]
+fn a_set_is_taken_out_whole_or_not_at_all() {
+    let out = p(r"D:\Out");
+    let blocked = || {
+        let (env, changes) = world();
+        drop(clean(&env, changes));
+        env.fake.put_file(&at(DB[0]), 77);
+        env
+    };
+    let copied = |env: &Env| DB.map(|name| exists(env, &out.join(name)));
+    for n in 0..3 {
+        let env = blocked();
+        let mut engine = env.open();
+        env.fake.fail(Op::Copy, n, error(ErrorKind::Other));
+        assert!(engine.take_out(1, FIRST, &out).is_err());
+        assert_eq!((copied(&env), stand(&env).1), ([false; 3], [true; 3]));
+        assert_eq!(engine.take_out(1, FIRST, &out).expect("later").len(), 3);
+        assert_eq!((copied(&env), stand(&env).1), ([true; 3], [false; 3]));
+    }
+    let mut cut = 0;
+    loop {
+        let env = blocked();
+        let mut engine = env.open();
+        env.fake.crash_after(cut);
+        let take = || engine.take_out(1, FIRST, &out).map(drop);
+        let died = catch_unwind(AssertUnwindSafe(take)).is_err();
+        env.fake.crash_after(usize::MAX);
+        drop(engine);
+        drop(env.reopen());
+        let (copies, held) = (copied(&env), stand(&env).1);
+        let whole = held == [true; 3] || copies == [true; 3];
+        assert!(whole, "cut {cut}: copies {copies:?}, held {held:?}");
+        if !died {
+            break;
+        }
+        cut += 1;
+    }
+    assert!(cut >= 6, "{cut}");
+}
+
+/// Files of several folders keep them, below the one they share.
+#[test]
+fn what_is_taken_out_keeps_its_folders() {
+    let env = Env::new();
+    let places = [r"D:\Junk\db\CURRENT", r"D:\Junk\db\more\1.ldb"].map(p);
+    let mut changes = Vec::new();
+    for path in &places {
+        env.fake.put_dir(path.parent().expect("a folder"));
+        env.fake.put_file(path, 3);
+        changes.push(Change::Clean {
+            path: path.clone(),
+            root: p(r"D:\Junk"),
+        });
+    }
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes).together(1, 2);
+    engine.run(&preview, &mut yes).expect("runs");
+    let copies = engine.take_out(1, 1, &p(r"D:\Out")).expect("taken out");
+    let want = [r"D:\Out\CURRENT", r"D:\Out\more\1.ldb"].map(p);
+    assert_eq!(copies, want);
+}
+
+/// The journal's lines reached the disk and some of the moves didn't: the lines say "done", or "undone", of
+/// files that aren't there. The start asks the disk, and a purge deletes no half of anything.
+#[test]
+fn moves_lost_after_their_lines_are_found() {
+    let before = disk(&world().0);
+    let id = |env: &Env, p: &Path| env.fake.file_id(p).expect("read").expect("there");
+    for lost in 1..8_u8 {
+        let (env, changes) = world();
+        let rights = DB.map(|name| env.fake.security(&at(name)).expect("rights"));
+        drop(clean(&env, changes));
+        let mut sys = env.fake.clone();
+        let of = |n: &usize| lost & (1 << *n) != 0;
+        for n in (0..3).filter(of) {
+            let (from, to) = (held(&env, n as u32 + FIRST), at(DB[n]));
+            let (file, folder) = (id(&env, &from), id(&env, &p(r"D:\Junk")));
+            sys.set_file_security(&from, file, &rights[n]).expect("ok");
+            sys.move_path(&from, &to, file, folder).expect("ok");
+        }
+        // One that nothing settles: its new database is there before the start.
+        let taken = lost & 1 == 0;
+        if taken {
+            env.fake.put_file(&at(DB[0]), 77);
+        }
+        let (mut engine, recovery) = env.reopen();
+        let now = stand(&env).1;
+        assert!(
+            [[true; 3], [false; 3]].contains(&now),
+            "{lost:03b}: {now:?}"
+        );
+        assert!(recovery.halves.is_empty(), "{lost:03b}");
+        // Made as the lines say after all, there is nothing to be told.
+        assert_eq!(recovery.found.is_empty(), taken, "{lost:03b}");
+        if taken {
+            env.fake.take_away(&at(DB[0]));
+        }
+        let undo = engine.undo_batch(1, force(false));
+        assert!(undo.failed.is_empty(), "{lost:03b}: {:?}", undo.failed);
+        assert_eq!(disk(&env), before, "{lost:03b}");
+    }
+    // The other way round: undone, and a file is still held.
+    for lost in 1..8_u8 {
+        let (env, changes) = world();
+        let (mut engine, _) = clean(&env, changes);
+        assert!(engine.undo_batch(1, force(false)).failed.is_empty());
+        drop(engine);
+        let mut sys = env.fake.clone();
+        let of = |n: &usize| lost & (1 << *n) != 0;
+        for n in (0..3).filter(of) {
+            let (from, to) = (at(DB[n]), held(&env, n as u32 + FIRST));
+            let folder = to.ancestors().skip(1).find(|a| exists(&env, a));
+            let folder = id(&env, folder.expect("the engine's folder"));
+            sys.move_path(&from, &to, id(&env, &from), folder)
+                .expect("ok");
+        }
+        drop(env.reopen());
+        assert_eq!(stand(&env), ALL_HERE, "{lost:03b}");
+    }
+}
+
+/// Sets that share a file, whichever way: none of both goes, and what is in neither does.
+#[test]
+fn sets_that_share_a_file_stay() {
+    for (one, two) in [
+        ((2, 3), (3, 4)),
+        ((3, 4), (2, 3)),
+        ((2, 4), (3, 3)),
+        ((3, 3), (2, 4)),
+        ((2, 4), (2, 4)),
+        ((2, 3), (2, 4)),
+    ] {
+        let (env, changes) = world();
+        let mut engine = env.open();
+        let preview = engine
+            .preview("Test", changes)
+            .together(one.0, one.1)
+            .together(two.0, two.1);
+        for item in &preview.items()[1..4] {
+            assert_eq!(item.action, Action::Refused(Refusal::TwoSets), "{one:?}");
+        }
+        let report = engine.run(&preview, &mut yes).expect("runs");
+        assert_eq!(report.done, vec![1, 5], "{one:?} {two:?}");
+        assert_eq!(stand(&env), ALL_HERE);
+    }
 }
 
 /// Only files to clean can be a set.
@@ -1144,7 +1439,7 @@ fn whatever_the_caller_got_wrong_for_one_keeps_all_of_it() {
 
 /// Thousands of sets in one clean: each is found by its number, not by going through all of them.
 #[test]
-fn many_sets_dont_take_long() {
+fn a_set_is_found_without_going_through_all_files() {
     let env = Env::new();
     env.fake.put_dir(&p(r"D:\Junk"));
     let mut changes = Vec::new();
@@ -1157,11 +1452,11 @@ fn many_sets_dont_take_long() {
     }
     let engine = env.open();
     let mut preview = engine.preview("Test", changes);
-    let begun = std::time::Instant::now();
+    LOOKED.set(0);
     for first in (1..=9_000).step_by(3) {
         preview = preview.together(first, first + 2);
     }
-    // Some milliseconds; going through all files for each set took over a hundred times as long.
-    let took = begun.elapsed();
-    assert!(took < Duration::from_secs(2), "{took:?}");
+    // Each file once, and not all files for each set.
+    assert_eq!(LOOKED.get(), 9_000);
+    assert_eq!(preview.items().len(), 9_000);
 }
