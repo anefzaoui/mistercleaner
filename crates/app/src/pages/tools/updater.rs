@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Id, Pos2, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
 use mcl_updater::act::{Done, Plan, summary};
-use mcl_updater::list::{Found, NoList, Update, sort_text};
+use mcl_updater::list::{Found, NoList, Update};
 
 use crate::abilities::UPDATE_PROGRAMS;
 use crate::appicons::Known;
@@ -34,13 +34,14 @@ const COLS: [Col; 7] = [
     Col::new("", 42.0),
     Col {
         icon: true,
-        ..Col::new("Software Name", 200.0)
+        ..Col::new("Software Name", 160.0)
     },
     Col::new("Installed Version", 110.0),
     Col::new("Latest Version", 110.0),
+    // Before the publisher: what became of an update stands here, in view.
+    Col::new("Note", 500.0),
     Col::new("Publisher", 150.0),
     Col::new("Source", 60.0),
-    Col::new("Note", 500.0),
 ];
 
 /// Said before anything is asked.
@@ -444,9 +445,9 @@ impl Rows for State {
             1 => p.name.clone(),
             2 => u.installed().into(),
             3 => u.new.clone(),
-            4 => p.publisher.clone().unwrap_or_default(),
-            5 => p.source.clone(),
-            6 => item.note(),
+            4 => item.note(),
+            5 => p.publisher.clone().unwrap_or_default(),
+            6 => p.source.clone(),
             _ => String::new(),
         }
     }
@@ -455,9 +456,8 @@ impl Rows for State {
         let text = self.cell(id, col);
         if text.is_empty() {
             SortKey::Missing
-        } else if matches!(col, 2 | 3) {
-            SortKey::text(&sort_text(&text))
         } else {
+            // Numbers in it sort by value, so a version does too.
             SortKey::text(&text)
         }
     }
@@ -473,7 +473,7 @@ impl Rows for State {
             u.installed(),
             u.new
         );
-        for part in [self.cell(id, 4), self.cell(id, 5), item.note()] {
+        for part in [self.cell(id, 5), self.cell(id, 6), item.note()] {
             if !part.is_empty() {
                 s += &format!(", {part}");
             }
@@ -668,7 +668,8 @@ fn say(ui: &mut Ui, id: Id, at: Pos2, width: f32, all: &[String], style: Style) 
         };
         let mut whole = Rect::NOTHING;
         for line in &lines {
-            whole |= text::draw(ui, pos2(at.x, y), line, style, c.panel_text, c.content_bg);
+            let at = pos2(at.x, y);
+            whole = whole.union(text::draw(ui, at, line, style, c.panel_text, c.content_bg));
             y += 16.0;
         }
         y += 8.0;

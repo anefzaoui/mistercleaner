@@ -41,8 +41,9 @@ is translated and cut to the window's width.
 
 ## The list
 
-The box, the name with the program's own icon, the installed version, the latest version, the
-publisher, the source, and a note:
+The box, the name with the program's own icon, the installed version, the latest version, a note, the
+publisher and the source. The note stands before the publisher so that it is in view in the smallest
+window; it says:
 
 - **Installed version not known:** the program doesn't tell its version, so the one offered may be
   the same. Not ticked at first.

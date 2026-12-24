@@ -61,16 +61,19 @@ fn the_list_shows_every_program_with_both_versions() {
         "Software Name",
         "Installed Version",
         "Latest Version",
-        "Publisher",
+        "Note",
         "Example Chat",
         "4.9.1",
         "4.10.0",
         "Not known",
-        "Example Software Ltd",
-        "winget",
+        "Installed version not known",
     ] {
         assert!(drawn.iter().any(|d| d == want), "{want} in {drawn:?}");
     }
+    // Right of what fits, a sideways scroll away.
+    let chat = row(&st, "Example Chat");
+    assert_eq!(st.cell(chat, 5), "Example Software Ltd");
+    assert_eq!(st.cell(chat, 6), "winget");
     // The one that is up to date isn't listed.
     assert!(!drawn.iter().any(|d| d == "Text Editor"));
 }
@@ -112,7 +115,7 @@ fn each_state_says_what_happened() {
         ("failed", "Its log says more"),
         (
             "results",
-            "2 updated, 1 not updated. Windows needs a restart.",
+            "3 updated, 1 not updated. Windows needs a restart.",
         ),
     ] {
         let s = said(which);
@@ -151,21 +154,15 @@ fn all_never_ticks_what_is_held_back() {
     assert!(!st.ticked(held));
 }
 
-/// With a hand's own scale, 4.10 is after 4.9.
+/// 4.10 comes after 4.9, as numbers and not as letters.
 #[test]
 fn versions_sort_by_their_numbers() {
-    let (_, st) = shown("1");
-    let key = |name: &str, col| st.key(row(&st, name), col);
-    assert!(key("Example Chat", 2) < key("Example Chat", 3));
-    assert!(
-        key(
-            "Example Studio 2026 with a Long Name for Its Column (64-bit)",
-            2
-        ) < key(
-            "Example Studio 2026 with a Long Name for Its Column (64-bit)",
-            3
-        )
-    );
+    let versions = ["4.10.0", "4.9.1", "17.2.1", "4.9", "24.08"];
+    let mut list = crate::list::ListState::default();
+    list.sort = Some((0, true));
+    let sorted = list.sorted(&[0, 1, 2, 3, 4], |id, _| SortKey::text(versions[id]));
+    let sorted: Vec<&str> = sorted.into_iter().map(|id| versions[id]).collect();
+    assert_eq!(sorted, ["4.9", "4.9.1", "4.10.0", "17.2.1", "24.08"]);
 }
 
 /// Both update buttons, clicked: no question, no thread.
@@ -201,7 +198,7 @@ fn results_stand_on_their_rows_and_failed_ones_stay_ticked() {
         .filter(|i| i.done.is_some())
         .map(|i| (i.ticked, i.note()))
         .collect();
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 4);
     assert_eq!(rows[0], (false, "Updated to 4.10.0".into()));
     assert!(rows[1].0 && rows[1].1.starts_with("Not updated"));
     assert!(!rows[2].0 && rows[2].1.contains("restarts"));
