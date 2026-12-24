@@ -335,6 +335,7 @@ pub fn rows(which: List) -> (Listed, Vec<Looked>) {
                 Some(why) if file.is_empty() => Runs::Nothing(why),
                 _ => Runs::Command(file.into()),
             }],
+            given: Some(Vec::new()),
             icon: None,
             package: None,
             publisher: None,

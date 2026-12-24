@@ -66,11 +66,13 @@ fn service(key: &str, path: &str, library: Option<&str>) -> services::Given {
         kind: 0x10,
         settings: Settings::Are {
             start: 2,
-            delayed: false,
-            triggered: false,
+            delayed: Some(false),
+            triggered: Some(false),
             path: path.into(),
-            library: library.map(Into::into),
+            library: Ok(library.map(Into::into)),
         },
+        deleted: Some(false),
+        parameters: Some(Vec::new()),
         ..services::Given::default()
     }
 }
@@ -114,6 +116,53 @@ fn only_windows_own_tasks_are_told_as_its_own() {
     assert_eq!(of("hidden").publisher.as_deref(), Some("Example Ltd"));
     assert_eq!(of("gone").why, Some("file not found"));
     assert_eq!(of("mine").file, r"%windir%\system32\own.exe /x");
+    pc.only_local_paths_were_asked();
+}
+
+/// Microsoft's programs in the Windows folder can be told to run somebody else's file.
+#[test]
+fn an_entry_that_hands_over_somebody_elses_file_is_shown() {
+    let pc = pc();
+    let own = r"%windir%\system32\own.exe";
+    let mut handed = service("P", own, None);
+    handed.parameters = Some(vec![r"%ProgramFiles%\App\app.exe".into()]);
+    let mut unknown = service("Q", own, None);
+    unknown.parameters = None;
+    let answers = Answers {
+        tasks: tasks::Found {
+            tasks: vec![
+                task(r"\Microsoft\Windows\a", own, r"%windir%\b.dll,Entry /x"),
+                task(r"\Microsoft\Windows\b", own, r"%ProgramFiles%\App\menu.dll"),
+            ],
+            ..tasks::Found::default()
+        },
+        services: services::Found {
+            services: vec![
+                service("M", &format!(r"{own} -k"), None),
+                service(
+                    "N",
+                    &format!(r#""{own}" "C:\Program Files\App\app.exe""#),
+                    None,
+                ),
+                handed,
+                unknown,
+            ],
+            cut: false,
+        },
+        ..Answers::default()
+    };
+    let told = |which| -> Vec<(String, bool)> {
+        let rows = answers.rows(which, &pc).into_iter();
+        rows.map(|(r, l)| (r.name, l.own)).collect()
+    };
+    let want = |of: &[(&str, bool)]| -> Vec<(String, bool)> {
+        of.iter().map(|(n, own)| (n.to_string(), *own)).collect()
+    };
+    assert_eq!(told(List::Tasks), want(&[("a", true), ("b", false)]));
+    assert_eq!(
+        told(List::Services),
+        want(&[("M", true), ("N", false), ("P", false), ("Q", false)])
+    );
     pc.only_local_paths_were_asked();
 }
 

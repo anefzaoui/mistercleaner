@@ -58,12 +58,12 @@ impl Registry for Asked<'_> {
 }
 
 /// Loads the text of that number from a file on this PC.
-type Load = dyn Fn(&Path, u32) -> Option<String>;
+type Load<'a> = dyn Fn(&Path, u32) -> Option<String> + 'a;
 
 /// The texts in files' resources. A file is loaded from only when it is on this PC.
 struct InFiles<'a> {
     pc: &'a dyn Pc,
-    load: &'a Load,
+    load: &'a Load<'a>,
 }
 
 impl Texts for InFiles<'_> {
@@ -79,7 +79,7 @@ impl Texts for InFiles<'_> {
 /// What the reading of one list needs of Windows, beside [`Pc`].
 pub struct Sources<'a> {
     pub pc: &'a dyn Pc,
-    pub load: &'a Load,
+    pub load: &'a Load<'a>,
     pub tasks: &'a dyn Fn() -> Result<tasks::Found, String>,
     pub services: &'a dyn Fn() -> Result<services::Found, String>,
     pub packages: &'a dyn Fn() -> Packages,
@@ -141,6 +141,17 @@ fn find(runs: &Runs, pc: &dyn Pc) -> Found {
     }
 }
 
+/// What an entry hands to `runs`, its variables in place; none when that isn't known.
+fn given(row: &Row, runs: &Runs, pc: &dyn Pc) -> Option<Vec<String>> {
+    let arguments = match runs {
+        Runs::Command(line) => command::arguments(line, pc)?,
+        Runs::Program { arguments, .. } => variables(arguments, pc)?,
+        _ => String::new(),
+    };
+    let more = row.given.as_ref()?.iter().map(|s| variables(s, pc));
+    [Some(arguments)].into_iter().chain(more).collect()
+}
+
 /// The icon an entry names itself: `C:\App\app.exe,-3`, or a file alone.
 fn own_icon(written: &str, pc: &dyn Pc) -> Option<(std::path::PathBuf, i32)> {
     let written = written.trim();
@@ -163,10 +174,12 @@ pub fn look(row: &Row, pc: &dyn Pc) -> Looked {
     let found: Vec<Found> = row.runs.iter().map(|r| find(r, pc)).collect();
     let behind: Vec<Behind> = found
         .iter()
-        .map(|f| match f {
+        .zip(&row.runs)
+        .map(|(f, runs)| match f {
             Found::File(p) => Behind {
                 file: Some(p.to_string_lossy().into_owned()),
                 company: pc.company(p).map(|c| plain(&c)).filter(|c| !c.is_empty()),
+                given: given(row, runs, pc),
             },
             _ => Behind::default(),
         })
@@ -242,6 +255,12 @@ fn packages() -> Packages {
         all: all.collect(),
         unread: found.unread > 0,
     }
+}
+
+/// A key's values as Windows shows them in its one list of classes, for the test machines.
+#[cfg(all(windows, test))]
+pub fn merged(pc: &dyn Pc, key: &str) -> Result<mcl_startup::classes::Values, Unread> {
+    mcl_startup::classes::Values::merged(&Asked(pc), key)
 }
 
 /// `which` on this PC.
