@@ -14,7 +14,7 @@ It uses what the other sections know, and it only looks. Nothing is cleaned or c
 |---|---|---|
 | Privacy | the size of what browsers keep of the pages visited | Custom Clean's Analyze, the rows under a browser |
 | Space | the size of the leftover files | Custom Clean's Analyze, every other row |
-| Speed | how many programs start with Windows | the list of Tools > Startup |
+| Speed | how many programs start with Windows; "?" when none is known to and some of it couldn't be read | the list of Tools > Startup: the Run keys and the Startup folders, not scheduled tasks or services |
 | Security | how many of Windows' protections are on, of those Windows told about | below |
 
 **Only the safe items of Custom Clean are looked at:** ticked as they start, losing nothing, and read by
@@ -26,7 +26,7 @@ With every one unticked, or none there, the card's number is "?": not looked at 
 
 | Protection | Asked |
 |---|---|
-| Antivirus | the Security Center's products, and Microsoft Defender's own state. Where the list has none that is on and Defender says it is, Defender's word counts, and both are told |
+| Antivirus | the Security Center's products, and Microsoft Defender's own state. Where the list has none that is on and Defender says it is, Defender's word counts, and both are told. Its word is on only with its antivirus and real-time protection on and signatures of the last 7 days. An empty list counts only while the Security Center's service runs |
 | Firewall | the setting of each kind of network, whether the service runs, and another maker's firewall in the Security Center |
 | Windows updates | the policies and settings that switch them off or pause them, and when Windows last looked |
 | User Account Control | its three settings |
