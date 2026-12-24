@@ -7,6 +7,7 @@ use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use mcl_changes::{EntryKind, System};
 use mcl_cleaners::sets::{Contents, Head, Lock};
@@ -19,6 +20,8 @@ const ERROR_SHARING_VIOLATION: i32 = 32;
 const ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 /// A link is opened itself, not what it leads to; nothing is fetched from the cloud.
 const OPEN_AS_IT_IS: u32 = 0x0020_0000 | 0x0010_0000;
+/// From Windows' first date, 1601-01-01, to Unix's.
+const BEFORE_UNIX: Duration = Duration::from_secs(11_644_473_600);
 
 /// This computer's files. `stop` is asked before each: once it says yes, nothing more is opened and
 /// every answer is that it can't be told. What was sorted with such answers isn't to be used.
@@ -52,18 +55,52 @@ impl<F: Fn() -> bool + Send + Sync> Contents for RealFiles<F> {
         if (self.stop)() {
             return Lock::Unknown;
         }
-        let mut options = OpenOptions::new();
-        options.read(true).share_mode(0).custom_flags(OPEN_AS_IT_IS);
-        match options.open(path) {
-            Ok(file) if is_link(&file) => Lock::Unknown,
-            Ok(_) => Lock::Free,
-            Err(e) => match e.raw_os_error() {
-                // Not "path not found": the folder of a lock file was there a moment ago.
-                Some(ERROR_FILE_NOT_FOUND) => Lock::NotThere,
-                Some(ERROR_SHARING_VIOLATION) => Lock::Held,
-                _ => Lock::Unknown,
-            },
+        alone(path).map_or_else(|lock| lock, |_| Lock::Free)
+    }
+}
+
+impl<F: Fn() -> bool + Send + Sync> RealFiles<F> {
+    /// Whether what is at `path` is kept in the cloud, or can't be told not to be: the engine's own
+    /// look, which opens nothing that is.
+    pub fn in_cloud(&self, path: &Path) -> bool {
+        (self.stop)()
+            || match Win32System::new().look(path) {
+                Ok(seen) => seen.is_some_and(|e| e.cloud),
+                Err(_) => true,
+            }
+    }
+
+    /// When what is at `path` was last changed in any way, by the file system's own time: a file that
+    /// was moved here keeps its other dates. `None`: it can't be told.
+    pub fn changed(&self, path: &Path) -> Option<SystemTime> {
+        if (self.stop)() {
+            return None;
         }
+        match Win32System::new().look(path).ok()??.changed {
+            // Not stored on this drive.
+            0 => None,
+            // In 100 ns since 1601.
+            at => (SystemTime::UNIX_EPOCH - BEFORE_UNIX)
+                .checked_add(Duration::from_secs(at / 10_000_000))?
+                .checked_add(Duration::from_nanos(at % 10_000_000 * 100)),
+        }
+    }
+}
+
+/// The file at `path`, opened so that no other program can open it while it is held. Else what that
+/// says of it, never [`Lock::Free`].
+pub(super) fn alone(path: &Path) -> Result<File, Lock> {
+    let mut options = OpenOptions::new();
+    options.read(true).share_mode(0).custom_flags(OPEN_AS_IT_IS);
+    match options.open(path) {
+        Ok(file) if is_link(&file) => Err(Lock::Unknown),
+        Ok(file) => Ok(file),
+        Err(e) => Err(match e.raw_os_error() {
+            // Not "path not found": the folder of a lock file was there a moment ago.
+            Some(ERROR_FILE_NOT_FOUND) => Lock::NotThere,
+            Some(ERROR_SHARING_VIOLATION) => Lock::Held,
+            _ => Lock::Unknown,
+        }),
     }
 }
 
@@ -75,7 +112,7 @@ fn is_link(file: &File) -> bool {
 
 /// The first `len` bytes, fewer only where the file ends: a read that fails on the way is no
 /// shorter file.
-fn first_bytes(file: impl Read, len: usize) -> Head {
+pub(super) fn first_bytes(file: impl Read, len: usize) -> Head {
     let mut bytes = Vec::new();
     match file.take(len as u64).read_to_end(&mut bytes) {
         Ok(_) => Head::Bytes(bytes),
@@ -96,6 +133,26 @@ mod tests {
         let mut options = OpenOptions::new();
         options.read(true).write(true).share_mode(share);
         options.open(path).unwrap()
+    }
+
+    /// A file with old dates, changed just now: only the file system's own time says so.
+    #[test]
+    fn a_change_shows_whatever_the_dates_say() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a");
+        let day = Duration::from_secs(24 * 3600);
+        let before = SystemTime::now() - Duration::from_secs(60);
+        let file = File::create(&path).unwrap();
+        file.set_modified(before - day).unwrap();
+        drop(file);
+        let later = SystemTime::now() + Duration::from_secs(60);
+        for path in [path.as_path(), dir.path()] {
+            let changed = real().changed(path).unwrap();
+            assert!(changed > before && changed < later, "{changed:?}");
+        }
+        assert_eq!(real().changed(&dir.path().join("none")), None);
+        let stopped = RealFiles { stop: || true };
+        assert_eq!(stopped.changed(&path), None);
     }
 
     #[test]
