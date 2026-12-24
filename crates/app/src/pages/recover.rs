@@ -5,12 +5,11 @@
 //! The section follows Mister Cleaner's own design, as System Info does: no reference has it. Until
 //! a step of it is released it is hidden (nav.rs `RECOVER`), and no real drive is opened.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{Color32, Id, Pos2, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
 use mcl_recover::kinds::Group;
-use mcl_recover::{Found, Origin, Step, When};
+use mcl_recover::{Found, Origin, Step, When, Why};
 
 use super::custom::{count_text, size_text};
 use super::heading;
@@ -110,8 +109,6 @@ struct View {
     /// Places in the search's own list.
     ids: Vec<usize>,
     bytes: u64,
-    /// The dates' texts: working one out asks Windows, so each is kept.
-    dates: HashMap<usize, [String; 2]>,
 }
 
 impl View {
@@ -133,11 +130,6 @@ impl View {
         self.bytes = (self.ids.iter())
             .map(|i| got.scan.files[*i].size)
             .fold(0, u64::saturating_add);
-        if !same {
-            let dates = |f: &Found| [f.changed, f.deleted].map(|w| w.map_or(String::new(), date));
-            let files = got.scan.files.iter().enumerate();
-            self.dates = files.map(|(i, f)| (i, dates(f))).collect();
-        }
         self.of = Some(got.clone());
         self.from = (kind, find.to_owned());
         true
@@ -148,19 +140,9 @@ impl View {
     }
 }
 
-/// A date by this PC's clock: `2026-12-24 02:34`.
-fn date(when: When) -> String {
-    #[cfg(windows)]
-    if when.utc {
-        use mcl_sysinfo::os::OsSystem;
-        if let Some(s) = crate::win32::OsWin.local(when.secs) {
-            return format!(
-                "{:04}-{:02}-{:02} {:02}:{:02}",
-                s.year, s.month, s.day, s.hour, s.minute
-            );
-        }
-    }
-    when.text(0)
+/// A file's size, unless what said it is gone.
+fn size(f: &Found) -> Option<u64> {
+    (f.size > 0 || matches!(f.why, Why::Empty | Why::InBin)).then_some(f.size)
 }
 
 const COLS: [Col; 6] = [
@@ -195,13 +177,13 @@ impl Rows for View {
             return String::new();
         };
         let date = |n: usize| {
-            let known = self.dates.get(&id).map(|d| d[n].clone());
-            known.filter(|d| !d.is_empty())
+            let known = self.of.as_ref()?.dates.get(id)?[n].clone();
+            Some(known).filter(|d| !d.is_empty())
         };
         match col {
             0 => f.name.clone(),
             1 => folder(f),
-            2 => size_text(f.size),
+            2 => size(f).map_or("Not known".into(), size_text),
             3 => date(0).unwrap_or_else(|| "Not known".into()),
             // Only the Recycle Bin writes it down.
             4 => date(1).unwrap_or_else(|| "Not known".into()),
@@ -218,7 +200,7 @@ impl Rows for View {
             0 => SortKey::text(&f.name),
             1 if f.origin == Origin::Content => SortKey::Missing,
             1 => SortKey::text(&f.folder),
-            2 => SortKey::Num(f.size as f64),
+            2 => size(f).map_or(SortKey::Missing, |n| SortKey::Num(n as f64)),
             3 => date(f.changed),
             4 => date(f.deleted),
             _ => SortKey::Num(f64::from(f.state as u8)),
@@ -595,8 +577,8 @@ fn results(ui: &mut Ui, r: Rect, st: &mut State) {
     );
     let chosen = if message.is_none() {
         let sel = &st.table.list.sel;
-        let focus = sel.focus();
-        focus.filter(|id| sel.contains(*id) && st.view.file(*id).is_some())
+        let focus = sel.focus_in(&st.view.ids).map(|at| st.view.ids[at]);
+        focus.filter(|id| sel.contains(*id))
     } else {
         None
     };
@@ -639,7 +621,7 @@ fn facts(view: &View, id: usize, f: &Found, letter: char, pixels: Option<(u32, u
         said.push(format!("Changed: {}{deleted}.", view.cell(id, 3)));
     }
     let pixels = pixels.map_or(String::new(), |(w, h)| format!(", {w} x {h} pixels"));
-    said.push(format!("Size: {}{pixels}.", size_text(f.size)));
+    said.push(format!("Size: {}{pixels}.", view.cell(id, 2)));
     said
 }
 

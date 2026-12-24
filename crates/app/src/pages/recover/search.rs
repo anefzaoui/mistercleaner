@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use mcl_recover::{Disk, Fs, Scan, Step, deep, quick};
+use mcl_recover::{Disk, Fs, Scan, Step, When, deep, quick};
 
 /// How far a search is, is shown this often.
 const SHOW_EVERY: Duration = Duration::from_millis(100);
@@ -51,6 +51,9 @@ pub struct Got {
     pub drive: Drive,
     pub scan: Scan,
     pub disk: Open,
+    /// When each file was changed and deleted, in words; empty where that isn't known. Worked out
+    /// here: each asks Windows, and there can be many.
+    pub dates: Vec<[String; 2]>,
     /// The deep scan was asked for.
     pub deep: bool,
 }
@@ -167,10 +170,29 @@ fn run(
     if all && !scan.stopped {
         deep(&mut disk, &mut scan, &mut watch);
     }
+    let words = |w: Option<When>| w.map_or(String::new(), date);
+    let dates = scan.files.iter();
+    let dates = dates.map(|f| [words(f.changed), words(f.deleted)]).collect();
     Now::Done(Arc::new(Got {
         drive,
+        dates,
         scan,
         disk: Arc::new(Mutex::new(disk)),
         deep: all,
     }))
+}
+
+/// A date by this PC's clock: `2026-12-24 02:34`.
+fn date(when: When) -> String {
+    #[cfg(windows)]
+    if when.utc {
+        use mcl_sysinfo::os::OsSystem;
+        if let Some(s) = crate::win32::OsWin.local(when.secs) {
+            return format!(
+                "{:04}-{:02}-{:02} {:02}:{:02}",
+                s.year, s.month, s.day, s.hour, s.minute
+            );
+        }
+    }
+    when.text(0)
 }
