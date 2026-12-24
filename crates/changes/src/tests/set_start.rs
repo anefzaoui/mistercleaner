@@ -176,3 +176,33 @@ fn a_caller_sees_that_a_part_of_the_set_stays_already() {
         assert!([3, 4].iter().all(|n| exists(&env, &file(*n))), "{name}");
     }
 }
+
+/// Nothing is asked, and so nothing held, for a set that isn't begun any more.
+#[test]
+fn after_a_stop_or_a_failure_no_set_is_asked_about() {
+    let (env, changes) = files(3);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes).together(2, 3);
+    let progress = RunProgress::new();
+    let stop = progress.clone();
+    env.fake.before_op(Op::Move, 0, move |_| stop.stop());
+    let mut caller = Caller::new(&env, &[]);
+    let report = engine
+        .run_with_progress(&preview, &mut caller, &progress)
+        .expect("batch runs");
+    assert_eq!((report.outcome, report.halt), (Outcome::Stopped, None));
+    assert!(caller.log.borrow().is_empty());
+
+    let (env, changes) = files(3);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes).together(2, 3);
+    env.fake.fail(Op::Move, 0, full());
+    let mut caller = Caller::new(&env, &[]);
+    let report = engine.run(&preview, &mut caller).expect("batch runs");
+    assert!(matches!(report.outcome, Outcome::Halted { at: 1, .. }));
+    assert!(caller.log.borrow().is_empty());
+}
+
+fn full() -> SysError {
+    SysError::new(ErrorKind::Other, "there is no room").with_code(112)
+}
