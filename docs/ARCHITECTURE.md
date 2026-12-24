@@ -208,7 +208,9 @@ dump: when it crashes, panics or its window stops answering, it asks, and the mo
 minidump of every thread from outside (`client.rs`, `monitor.rs`), of the app's process only. The
 two meet on 127.0.0.1 (`loopback.rs`): the app hands the monitor a random key over the monitor's
 standard input, the monitor says its port over its standard output (both pipes only the two
-hold), and each connection proves both sides with that key before anything else is said. The
+hold), and each connection proves both sides with that key before anything else is said. Each ping
+and each dump has a number that its answer gives back, so the late answer of one that was given up is
+taken for no other's (#269). The
 standard input carries nothing else but the session's end (below), and it also tells the monitor the app
 has ended: Windows closes it however the app ends.
 The monitor's standard error is always the null device: it never inherits the app's, which can be
