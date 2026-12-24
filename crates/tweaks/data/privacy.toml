@@ -852,3 +852,30 @@ on = 1
 off = "not there"
 also-off = [0]
 policy = true
+
+[[tweak]]
+id = "get-started"
+name = "Turn off the Get Started app"
+does = "The Get Started app no longer opens with tips for a new PC."
+loses = "You can't open Get Started to look around Windows."
+page = "privacy"
+group = "Ads and tips"
+words = ["tips"]
+level = "safe"
+after = "nothing"
+admin = true
+windows = [
+    { from = 26100, editions = ["enterprise", "education"], proof = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#disablegetstarted" },
+]
+source = [
+    { url = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-experience#disablegetstarted", licence = "facts" },
+]
+
+[[tweak.registry]]
+key = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent'
+name = "DisableGetStarted"
+kind = "dword"
+on = 1
+off = "not there"
+also-off = [0]
+policy = true
