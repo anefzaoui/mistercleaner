@@ -1922,6 +1922,14 @@ fn delete_in(h: &OwnedHandle) -> SysResult<()> {
     Ok(())
 }
 
+/// Whether what is at `path` could be deleted now, for all its own handle says: opened as a purge
+/// opens it, and let go again, nothing changed. A folder that a running copy holds is
+/// [`ErrorKind::InUse`].
+pub(super) fn may_delete(path: &Path) -> SysResult<()> {
+    let parts = Parts::of(path)?;
+    open_doomed(|how| reach(&parts, how)).map(drop)
+}
+
 // ---- The engine's folder: checked, made and held ----
 
 /// Who may own and change the engine's folder, and where its checks start.
