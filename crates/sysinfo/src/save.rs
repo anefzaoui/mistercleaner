@@ -113,6 +113,7 @@ mod tests {
             vec![
                 vec!["DIMM 1".into(), "SER-1".into()],
                 vec!["DIMM 2".into(), "SER-2".into()],
+                vec!["DIMM 3".into(), "not found".into()],
             ],
         );
         let chips = Chips {
@@ -145,7 +146,8 @@ mod tests {
         let all = File::page(&p);
         assert_eq!(all.plain, copy::page_text(&p, false));
         assert_eq!(all.hidden, copy::page_text(&p, true));
-        assert_eq!(all.details, 4);
+        assert_eq!(all.details, 6);
+        assert_eq!(all.hidden.matches(copy::HIDDEN).count(), 6);
         for secret in ["SER-0", "SER-1", "SER-2", "NAME-1"] {
             assert!(all.plain.contains(secret), "{secret} is missing");
             assert!(!all.hidden.contains(secret), "{secret} isn't hidden");
@@ -153,8 +155,8 @@ mod tests {
         let one = File::section(&p, 1);
         assert_eq!(one.plain, copy::section_text(&p, 1, false));
         assert!(!one.plain.contains("3200"), "{}", one.plain);
-        assert_eq!(one.details, 3);
-        assert_eq!(one.hidden.matches(copy::HIDDEN).count(), 3);
+        assert_eq!(one.details, 4);
+        assert_eq!(one.hidden.matches(copy::HIDDEN).count(), 4);
     }
 
     #[test]
