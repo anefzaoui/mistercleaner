@@ -3009,8 +3009,8 @@ policy = true
 [[tweak]]
 id = "edge-work-copilot"
 name = "No Copilot for work accounts in Edge"
-does = "For people signed in to Edge with a work or school account, Copilot has no button and can't read pages or help to write."
-loses = "You can't ask Copilot about a page. With a personal account nothing changes."
+does = "With a work or school account in Edge, Copilot has no button and can't read pages or help to write. With a personal Microsoft account nothing changes."
+loses = "You can't ask Copilot about a page."
 page = "ai"
 group = "AI inside apps"
 words = ["Microsoft Edge", "browser", "Copilot"]
